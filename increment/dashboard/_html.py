@@ -70,7 +70,7 @@ from increment.dashboard._format import (
     levels_by_metric,
     missing_html,
     monitoring_sentence,
-    null_text,
+    null_html,
     number_text,
     outcome_label,
     percent_text,
@@ -2257,6 +2257,16 @@ def _dashboard_results(
     return _section("results", "Results", body)
 
 
+def _ratio_control_reversed(row: Mapping[str, Any]) -> bool | None:
+    """Whether a negative control reverses a ratio row; ``None`` when its sign is unresolved."""
+    control = row.get("control_sign")
+    known = control is not None and not is_missing(control)
+    if known and control == 0:
+        return None
+    flag = row.get("reversed_control")
+    return (flag is not None and not is_missing(flag) and bool(flag)) or (known and control == -1)
+
+
 def _is_adverse(row: Mapping[str, Any]) -> bool:
     """True when the entire interval demonstrates an adverse result.
 
@@ -2272,6 +2282,10 @@ def _is_adverse(row: Mapping[str, Any]) -> bool:
             return False
         lower = row.get("abs_lb") if absolute else row.get("lower")
         higher = row.get("abs_ub") if absolute else row.get("higher")
+        # Under a reversed or unresolved control the stored margin and alternative are in the
+        # ratio's order, not the metric's; the decision and headline carry that verdict.
+        if not absolute and _ratio_control_reversed(row) is not False:
+            return False
         alternative = row.get("alternative")
         if alternative == "greater" and boundary <= 0:
             return higher is not None and higher < boundary
@@ -2285,6 +2299,16 @@ def _is_adverse(row: Mapping[str, Any]) -> bool:
     else:
         null = row.get("null_lift") or 0.0
         lower, higher = row.get("lower"), row.get("higher")
+        reversed_control = _ratio_control_reversed(row)
+        if reversed_control is None:
+            return False
+        if reversed_control:
+            # A higher ratio is a lower metric: mirror the interval and its null together.
+            lower, higher = (
+                (None if higher is None else -higher),
+                (None if lower is None else -lower),
+            )
+            null = -null
     if direction == "increase" and higher is not None:
         return higher < null
     if direction == "decrease" and lower is not None:
@@ -2352,7 +2376,7 @@ def _role_disclosure(
         values.extend(
             [
                 esc(tail_word(row)),
-                esc(null_text(row)),
+                null_html(row),
                 percent_text(*coverage) if coverage is not None else missing_html("no interval"),
             ]
         )
@@ -2566,12 +2590,12 @@ def render_result_reference(
             _kv(
                 [
                     ("Test", esc(tail_word(row))),
-                    ("Test boundary", esc(null_text(row))),
+                    ("Test boundary", null_html(row)),
                     ("Test outcome", esc(outcome_label(row))),
                     ("Inference", esc(inference_word(str(row.get("inference") or "not recorded")))),
                 ]
             )
-            + _reading_evidence(row),
+            + _reading_evidence(row, with_test_rows=False),
         )
     sources = {row.source_snapshot_id for row in snapshot.estimates}
     group_data = (
@@ -2883,8 +2907,13 @@ def _metric_detail_entries(
             + (f" at {percent_text(*coverage)}" if coverage is not None else ""),
         ),
         ("Favorable direction", direction_text),
-        ("Tested alternative", f"{esc(row.get('alternative'))} ({tail_word(row)})"),
-        ("Test boundary", esc(null_text(row))),
+        (
+            "Tested alternative",
+            esc(tail_word(row))
+            if row.get("alternative") is None
+            else f"{esc(row.get('alternative'))} ({tail_word(row)})",
+        ),
+        ("Test boundary", null_html(row)),
         ("Result", _result_detail(row)),
         ("Test outcome", esc(outcome_label(row))),
         ("Inference", esc(inference_word(str(row.get("inference", "fixed"))))),
@@ -3584,7 +3613,7 @@ def _trajectory_table(
         point = (
             f"{esc(str(reading['ds']))}: <strong>{effect_html(reading)}</strong>; "
             f"{interval_html(reading)} · {primary_method(reading)} · "
-            f"Tested null: {esc(null_text(reading))}"
+            f"Tested null: {null_html(reading)}"
         )
         latest.setdefault(point, []).append(name)
         entries = _latest_lift_qualifications(reading)

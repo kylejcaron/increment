@@ -141,6 +141,31 @@ def _experiment_frame(rng, n=400):
 _CUPED = Method(name="cuped", variance_reduction="cuped")
 
 
+def test_predeclared_centre_is_the_exact_pooled_covariate_mean():
+    """The sequential centre is the count-weighted pooled covariate mean in rationals, the
+    same anchor the fixed-horizon adjusted mean centres on. The covariate is integer-valued
+    with a pooled mean of 4/9, which no float holds exactly, so a centre rounded through a
+    float misses 4/9 by its rounding error."""
+    covariate = [1, 0, 1, 0, 1, 0, 1, 0, 0]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"p{i}" for i in range(9)],
+            "arm": ["control", "treatment"] * 4 + ["control"],
+            "outcome_pre": [1.0, 2.0, 3.0, 1.5, 2.5, 0.5, 4.0, 2.0, 1.0],
+            "covariate_pre": covariate,
+        }
+    )
+    adjustment = fit_predeclared_adjustment(
+        frame,
+        unit="unit",
+        group="arm",
+        control="control",
+        metric="outcome_pre",
+        covariate="covariate_pre",
+    )
+    assert adjustment.center == F(sum(covariate), len(covariate))
+
+
 def test_predeclared_cuped_narrows_the_asymptotic_interval_and_labels_the_row():
     rng = np.random.default_rng(7)
     adjustment = fit_predeclared_adjustment(

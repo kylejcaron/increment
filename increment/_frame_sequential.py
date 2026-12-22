@@ -6,13 +6,19 @@ from fractions import Fraction
 
 import narwhals as nw
 
-from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+from increment._labels import UNASSIGNED_LABEL
+from increment.sequential_source import (
+    frame_observation_mapping,
+    registered_arms,
+    sequential_definition_id,
+)
 from increment.sequential_state import (
     _observation,
     adjustment_kind,
     capture_sequential_snapshot,
     model_adjustment,
     require_public_laws,
+    resolve_capture_parent,
     sequential_refuse,
     validate_sequential_transform,
 )
@@ -270,11 +276,49 @@ def _labels_observed_by(source, as_of):
     return [label for label in labels if order[label] <= order[horizon]], horizon
 
 
+def _enrolled_counts_through(source, observable, arms):
+    """Per-group units enrolled by the capture horizon.
+
+    Enrollment follows the assignment anchor: a unit first exposed after the
+    horizon is not yet enrolled, whatever its outcome window. Registered arms
+    with no unit enrolled by then stay at zero; unassigned units remain a
+    whole-source accounting entry.
+    """
+    enrolled = (
+        source._day_identity()
+        .join(observable, on="unit_id", how="left")
+        .filter(nw.col("__observable_days__") >= 0)
+        .group_by("group_id")
+        .agg(nw.len().alias("n"))
+    )
+    counts = dict.fromkeys(arms, 0)
+    counts.update({str(row["group_id"]): int(row["n"]) for row in enrolled.iter_rows(named=True)})
+    if source._unassigned:
+        counts[UNASSIGNED_LABEL] = source._unassigned
+    return counts
+
+
+def _uptake_unit_totals(indexed, source, exposure, dimensions):
+    """Per-unit uptake total, renamed to the ``__y__`` model column."""
+    from increment._frame_moments import _collapse_to_unit_totals
+
+    unit_totals = _collapse_to_unit_totals(
+        indexed,
+        (),
+        uptake=source._uptake,
+        window_days=source._window_days,
+        exposure=exposure,
+        by=dimensions,
+    )
+    assert unit_totals.uptake is not None
+    return unit_totals.frame.rename({unit_totals.uptake: "__y__"})
+
+
 def capture_frame_panel(source, *, as_of, finalized, previous=None):
     """Reveal every metric only for the common longest-window unit cohort."""
     import narwhals as nw
 
-    from increment._frame_moments import _collapse_to_unit_totals, _reduce_spec
+    from increment._frame_moments import _reduce_spec
     from increment._frame_panel import (
         _observable_end_index,
         _resolve_window_days,
@@ -283,7 +327,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
         _with_day_index,
     )
 
-    previous = previous if previous is not None else getattr(source, "_sequential_snapshot", None)
+    previous = resolve_capture_parent(previous, getattr(source, "_sequential_snapshot", None))
     registration = getattr(source.context.plan.inference, "registration", None)
     if registration is None or not finalized:
         sequential_refuse(
@@ -321,14 +365,7 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
     columns = {}
     for i, model in enumerate(registration.models):
         if model.observable == "uptake":
-            uptake_totals = _collapse_to_unit_totals(
-                indexed,
-                (),
-                uptake=source._uptake,
-                window_days=source._window_days,
-                exposure=exposure,
-                by=dimensions,
-            ).rename({source._uptake: "__y__"})
+            uptake_totals = _uptake_unit_totals(indexed, source, exposure, dimensions)
             totals = kept.join(uptake_totals, on=keys, how="left").with_columns(
                 nw.col("__y__").fill_null(0.0)
             )
@@ -344,9 +381,9 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
                 by=dimensions,
                 day_index=day_index,
             )
-        rename = {"__y__": f"v{i}"}
+        rename = {"__y__": _scratch_name(joint, f"v{i}")}
         if model.law in ("gaussian_ratio", "ratio_mean"):
-            rename["__y_den__"] = f"d{i}"
+            rename["__y_den__"] = _scratch_name(joint, f"d{i}")
         keys = ["unit_id", "group_id", *dimensions]
         part = totals.select(*keys, *rename).rename(rename)
         joint = joint.join(part, on=keys, how="left")
@@ -400,7 +437,9 @@ def capture_frame_panel(source, *, as_of, finalized, previous=None):
         finalized=finalized,
         previous=previous,
         reveal_cursor=horizon,
-        assignment_counts=source.unit_counts(),
+        assignment_counts=_enrolled_counts_through(
+            source, observable, registered_arms(registration)
+        ),
     )
     source._sequential_snapshot = snapshot
     return snapshot

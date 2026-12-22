@@ -91,16 +91,23 @@ def format_interval(
     )
 
 
-def format_coverage(level: float, alpha: float | None = None) -> str:
+def _alpha_text(alpha: float | Fraction) -> str:
+    return repr(alpha) if isinstance(alpha, float) else _format_number(alpha, 6)
+
+
+def format_coverage(level: float | Fraction, alpha: float | Fraction | None = None) -> str:
     """Keep the retained error budget visible when coverage rounds to zero or one."""
-    percent = level * 100
+    coverage = float(level)
+    percent = coverage * 100
     text = f"{percent:.2f}".rstrip("0").rstrip(".") + "%"
-    if 0 < level < 1 and text in ("0%", "100%"):
+    if 0 < coverage < 1 and text in ("0%", "100%"):
         text = f"{percent:.15g}%"
         if text in ("0%", "100%"):
             text = f"{float(percent)!r}%"
-    if level == 1 and alpha is not None and alpha > 0:
-        text += f" (α={alpha!r})"
+    if coverage == 0 and level > 0:
+        text = f"{_format_number(level * 100, 6)}%"
+    if coverage == 1 and alpha is not None and alpha > 0:
+        text += f" (α={_alpha_text(alpha)})"
     return text
 
 
@@ -204,3 +211,41 @@ def _readout_interval(row: Mapping[str, Any], *, absolute: bool = False) -> _Rea
         "upper" if greater else "lower",
         one_sided=True,
     )
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def tested_boundary(row: Mapping[str, Any]) -> tuple[float | None, str]:
+    """The tested null and the scale it is stated on, decided by the row's ``decision_scale``.
+
+    An absolute decision tests a declared ``null_abs``; without one, a native absolute row tests
+    ``null_lift`` in its own units, and any other absolute row tests zero. A relative decision
+    tests ``null_lift``. A row without ``decision_scale`` keeps the legacy reading: a declared
+    additive margin, else the relative lift.
+    """
+    null_abs = _finite_number(row.get("null_abs"))
+    null_lift = _finite_number(row.get("null_lift"))
+    scale = row.get("decision_scale")
+    if scale == "absolute":
+        if null_abs is not None:
+            return null_abs, "absolute"
+        if row.get("value_scale") == "absolute" and null_lift is not None:
+            return null_lift, "absolute"
+        return 0.0, "absolute"
+    if scale == "relative":
+        return null_lift, "relative"
+    if null_abs is not None:
+        return null_abs, "absolute"
+    return null_lift, "relative"
+
+
+def format_boundary(value: float, scale: str) -> str:
+    """A tested null with its sign, stated in the units of its own decision scale."""
+    if scale == "absolute":
+        return f"{value:+,.4g} absolute"
+    return f"{value * 100:+.4g}% relative"

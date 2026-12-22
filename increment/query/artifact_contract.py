@@ -14,6 +14,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from increment._artifact_identity import (
     ARTIFACT_V1_DOMAIN_ROOT,
     context_digest,
@@ -43,6 +45,7 @@ from increment.errors import (
     _ArtifactContractErrorMarker,
     raiser,
     refusals,
+    unwrap_coded,
 )
 from increment.semantics.artifact import RelationRole
 from increment.semantics.design import Encouragement
@@ -50,6 +53,19 @@ from increment.semantics.design import Encouragement
 
 def canonical_json(value: object) -> str:
     return canonical_json_bytes(value).decode()
+
+
+RATIO_WINDOW_MISMATCH = "definition.ratio.window_mismatch"
+
+
+def surface_ratio_window_mismatch(exc: Exception) -> None:
+    """Re-raise the unequal-window refusal a stored metric declaration embeds.
+
+    Any other failure returns unchanged, so the caller keeps its own wrapping.
+    """
+    if not isinstance(exc, ValidationError):
+        return
+    unwrap_coded(exc, code=RATIO_WINDOW_MISMATCH)
 
 
 _BINARY64_U = 2.0**-53
@@ -754,7 +770,7 @@ def _require_hashed_recipe(recipe: Any) -> None:
 def artifact_source_mapping(context: Any) -> dict[str, Any]:
     """Return the validated digest envelope a context stores for its native source recipe."""
     validate_artifact_context(context)
-    mapping = json.loads(context.canonical_json).get("source_mapping")
+    mapping = canonical_json_loads(context.canonical_json).get("source_mapping")
     if (
         not isinstance(mapping, dict)
         or set(mapping) != {"source_mapping_format", "recipe_sha256"}
@@ -774,7 +790,7 @@ def unit_day_artifact_extension_catalog(
     """Validate and expose the immutable extension catalog in a context."""
     validate_artifact_context(context)
     try:
-        raw_entries = json.loads(context.canonical_json)["extension_catalog"]
+        raw_entries = canonical_json_loads(context.canonical_json)["extension_catalog"]
     except (KeyError, TypeError, ValueError) as exc:
         raise ArtifactContractError(
             "artifact.extension.invalid", "context lacks extension_catalog"

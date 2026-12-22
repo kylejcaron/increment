@@ -4,6 +4,7 @@ import pickle
 from collections.abc import MutableMapping
 from typing import cast
 
+import numpy as np
 import pytest
 from scipy.stats import norm
 
@@ -11,10 +12,16 @@ from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimation._tails import student_t_isf
 from increment.estimation.arm_contract import ArmPlanningProcedure
 from increment.estimation.sequential import GaussianScoreMixture
-from increment.power import segment_pairwise_achieved_power
+from increment.frame import MetricSpec, synthesise_metric
+from increment.power import (
+    segment_pairwise_achieved_power,
+    segment_pairwise_minimum_detectable_effect,
+    segment_pairwise_required_sample_size,
+)
 from increment.power.core import (
     Baseline,
     PowerDesign,
+    QuantileBaseline,
     _assigned_minimum_per_arm,
     _compute_arms,
     _power_at,
@@ -23,7 +30,7 @@ from increment.power.core import (
     required_sample_size,
 )
 from increment.power.curve import power_curve
-from increment.semantics.models import InferenceSpec
+from increment.semantics.models import InferenceSpec, QuantileMetric
 from tests.power._procedures import make_procedure
 
 
@@ -108,17 +115,35 @@ def test_triggered_population_refuses_under_sequential_inference() -> None:
     assert raised.value.code == "sequential.route.unsupported"
 
 
+def _median_baseline(**updates: float) -> QuantileBaseline:
+    """A named median baseline built from a physical pilot: positive, narrowly
+    spaced geometric values, so the quantile route and its floor apply to a
+    real pilot rather than to moments."""
+    metric = synthesise_metric(MetricSpec(name="latency_ms", type="quantile", quantile=0.5))
+    pilot = np.exp(0.05 * np.arange(1, 41))
+    baseline = QuantileBaseline.from_control_values(cast("QuantileMetric", metric), pilot)
+    return baseline.model_copy(update=updates)
+
+
+def _randomized_quantile_procedure() -> ArmPlanningProcedure:
+    return make_procedure(
+        metric_type="quantile",
+        identification="randomized",
+        variance_adjustment="none",
+    )
+
+
 def test_quantile_procedure_floor_is_enforced() -> None:
-    procedure = make_procedure(metric_type="quantile")
+    procedure = _randomized_quantile_procedure()
     with pytest.raises(InvalidRequestError) as exc_info:
-        achieved_power(19, 0.1, Baseline(mean=1.0, var=1.0), procedure=procedure)
+        achieved_power(19, 0.1, _median_baseline(), procedure=procedure)
     assert exc_info.value.code == "power.core.n_per_arm_min"
     assert exc_info.value.context["minimum"] == 20
 
 
 def test_triggered_quantile_floor_is_on_assigned_units() -> None:
-    procedure = make_procedure(metric_type="quantile")
-    baseline = Baseline(mean=1.0, var=1.0, trigger_rate=0.1)
+    procedure = _randomized_quantile_procedure()
+    baseline = _median_baseline(trigger_rate=0.1)
     with pytest.raises(InvalidRequestError) as exc_info:
         achieved_power(199, 0.1, baseline, procedure=procedure)
     assert exc_info.value.code == "power.core.n_per_arm_min"
@@ -128,10 +153,10 @@ def test_triggered_quantile_floor_is_on_assigned_units() -> None:
 
 
 def test_imbalanced_quantile_floor_applies_to_derived_control_arm() -> None:
-    procedure = make_procedure(metric_type="quantile")
+    procedure = _randomized_quantile_procedure()
     result = minimum_detectable_effect(
         20,
-        Baseline(mean=1.0, var=1.0),
+        _median_baseline(),
         procedure,
         PowerDesign(allocation=0.9),
     )
@@ -717,3 +742,206 @@ class TestGuardrailPlanning:
         assert raised.value.code == "arm_planning.guardrail_neutral_requires_direction"
         assert raised.value.context["preferred_direction"] == "neutral"
         assert raised.value.context["alternative"] == "two-sided"
+
+
+PERCENTILE_REFUSAL = "readout.metric.percentile_winsorization"
+POWER_BASELINE = Baseline(mean=12.5, var=26.3990563)
+
+
+def _randomized_percentile_procedure(alternative: str) -> ArmPlanningProcedure:
+    """A randomized, assigned, iid fixed-horizon plan whose only restriction is the metric."""
+    procedure = make_procedure(
+        alternative=alternative,
+        identification="randomized",
+        population="assigned",
+        variance_adjustment="none",
+    )
+    metric = procedure.metric.model_copy(update={"winsorization": "percentile"})
+    return procedure.model_copy(update={"metric": metric})
+
+
+@pytest.mark.parametrize(("alternative", "lift"), [("greater", 0.1), ("less", -0.1)])
+def test_directional_percentile_winsorization_refuses_every_solver(
+    alternative: str, lift: float
+) -> None:
+    procedure = _randomized_percentile_procedure(alternative)
+    refusals = [
+        lambda: required_sample_size(
+            relative_lift=lift, baseline=POWER_BASELINE, procedure=procedure
+        ),
+        lambda: achieved_power(
+            n_per_arm=40, relative_lift=lift, baseline=POWER_BASELINE, procedure=procedure
+        ),
+        lambda: minimum_detectable_effect(
+            n_per_arm=40, baseline=POWER_BASELINE, procedure=procedure
+        ),
+        lambda: power_curve(
+            n_per_arm=[40],
+            relative_lift=[lift],
+            baseline=POWER_BASELINE,
+            procedure=procedure,
+        ),
+        lambda: power_curve(
+            n_per_arm=[40],
+            target_power=[0.8],
+            baseline=POWER_BASELINE,
+            procedure=procedure,
+        ),
+    ]
+    for refuse in refusals:
+        with pytest.raises(CapabilityError) as raised:
+            refuse()
+        assert raised.value.code == PERCENTILE_REFUSAL
+
+
+def test_two_sided_percentile_winsorization_stays_plannable() -> None:
+    procedure = _randomized_percentile_procedure("two-sided")
+    result = achieved_power(
+        n_per_arm=40, relative_lift=0.1, baseline=POWER_BASELINE, procedure=procedure
+    )
+    assert 0.0 < result.power < 1.0
+
+
+def test_percentile_winsorization_refuses_absorbed_variance_for_every_solver() -> None:
+    # An ICC baseline derives factor absorption, which the percentile readout cannot apply.
+    procedure = _randomized_percentile_procedure("two-sided")
+    absorbed = Baseline.from_absorption(mean=12.5, var=26.3990563, icc=0.3)
+    refusals = [
+        lambda: required_sample_size(relative_lift=0.1, baseline=absorbed, procedure=procedure),
+        lambda: achieved_power(
+            n_per_arm=40, relative_lift=0.1, baseline=absorbed, procedure=procedure
+        ),
+        lambda: minimum_detectable_effect(n_per_arm=40, baseline=absorbed, procedure=procedure),
+    ]
+    for refuse in refusals:
+        with pytest.raises(CapabilityError) as raised:
+            refuse()
+        assert raised.value.code == PERCENTILE_REFUSAL
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+def test_percentile_segment_pairwise_refusal_routes_to_a_plannable_plan(alternative: str) -> None:
+    procedure = _randomized_percentile_procedure(alternative)
+    refusals = [
+        lambda: segment_pairwise_required_sample_size(
+            0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure
+        ),
+        lambda: segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure),
+        lambda: segment_pairwise_minimum_detectable_effect(40, 0.5, 0.5, POWER_BASELINE, procedure),
+    ]
+    for refuse in refusals:
+        with pytest.raises(CapabilityError) as raised:
+            refuse()
+        assert raised.value.code == PERCENTILE_REFUSAL
+        assert "route" in raised.value.context
+        # The route offers the two-sided plan of the same metric, which must be plannable.
+        routed = _randomized_percentile_procedure("two-sided")
+        result = achieved_power(
+            n_per_arm=40, relative_lift=0.1, baseline=POWER_BASELINE, procedure=routed
+        )
+        assert 0.0 < result.power < 1.0
+
+
+def test_percentile_segment_refusal_offers_no_route_for_a_sequential_plan() -> None:
+    procedure = make_procedure(
+        alternative="two-sided",
+        identification="randomized",
+        population="assigned",
+        variance_adjustment="none",
+        inference=GaussianScoreMixture(),
+    )
+    metric = procedure.metric.model_copy(update={"winsorization": "percentile"})
+    procedure = procedure.model_copy(update={"metric": metric})
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    # The whole-population solvers refuse this sequential plan with the same code, and so
+    # do its two-sided copy and the fixed-horizon-only segment solvers, so no route exists.
+    assert "route" not in raised.value.context
+
+
+def test_percentile_segment_refusal_offers_no_route_to_a_refusing_whole_population_plan() -> None:
+    # An iid plan with cluster knobs in its baseline is refused by the whole-population and
+    # segment solvers for a reason the percentile rule does not see, so no route exists.
+    procedure = _randomized_percentile_procedure("two-sided")
+    clustered = Baseline(mean=12.5, var=26.3990563, cluster_icc=0.1, avg_cluster_size=3.0)
+    with pytest.raises(CapabilityError) as whole:
+        achieved_power(n_per_arm=40, relative_lift=0.1, baseline=clustered, procedure=procedure)
+    assert whole.value.code == "arm.baseline.iid_cluster_knobs"
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, clustered, procedure)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    assert "route" not in raised.value.context
+
+
+def test_percentile_segment_refusal_judges_the_plan_after_baseline_derivation() -> None:
+    # A CUPED baseline makes the plan adjusted, which the whole-population solvers refuse
+    # for percentile winsorization, so the refusal must not route to the whole population.
+    procedure = _randomized_percentile_procedure("two-sided")
+    baseline = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
+    with pytest.raises(CapabilityError) as whole:
+        achieved_power(n_per_arm=40, relative_lift=0.1, baseline=baseline, procedure=procedure)
+    assert whole.value.code == PERCENTILE_REFUSAL
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, procedure)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    assert "required_sample_size" not in str(raised.value.context.get("route", ""))
+
+
+def test_percentile_segment_refusal_keeps_its_code_for_a_triggered_sequential_plan() -> None:
+    # Route-building must not raise the sequential refusal ahead of the percentile one.
+    procedure = make_procedure(
+        alternative="two-sided",
+        identification="randomized",
+        population="triggered",
+        variance_adjustment="none",
+        inference=GaussianScoreMixture(),
+    )
+    metric = procedure.metric.model_copy(update={"winsorization": "percentile"})
+    procedure = procedure.model_copy(update={"metric": metric})
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, POWER_BASELINE, procedure)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    # A fixed threshold does not rescue a triggered sequential plan, so none is offered.
+    assert "fixed value" not in str(raised.value.context.get("route", ""))
+
+
+_CUPED_BASELINE = Baseline(mean=1.0, var=1.0, cuped_rho=0.4)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "baseline_b", "sequential", "offers_fixed_threshold"),
+    [
+        # CUPED makes the plan adjusted, which percentile planning refuses everywhere, but a
+        # fixed threshold with CUPED is a plan the segment solver sizes.
+        (_CUPED_BASELINE, None, False, True),
+        # The segment solvers refuse partial compliance whatever the winsorization.
+        (Baseline(mean=1.0, var=1.0, compliance=0.5), None, False, False),
+        # ...including when only the second segment's baseline has it.
+        (_CUPED_BASELINE, Baseline(mean=1.0, var=1.0, compliance=0.5), False, False),
+        # The segment solvers are fixed-horizon only.
+        (_CUPED_BASELINE, None, True, False),
+    ],
+)
+def test_percentile_segment_offers_a_fixed_threshold_only_when_the_segment_solver_plans_it(
+    baseline: Baseline,
+    baseline_b: Baseline | None,
+    sequential: bool,
+    offers_fixed_threshold: bool,
+) -> None:
+    plan = _randomized_percentile_procedure("two-sided")
+    if sequential:
+        plan = plan.model_copy(update={"inference": GaussianScoreMixture()})
+    with pytest.raises(CapabilityError) as raised:
+        segment_pairwise_achieved_power(40, 0.1, 0.0, 0.5, 0.5, baseline, plan, baseline_b)
+    assert raised.value.code == PERCENTILE_REFUSAL
+    offered = "fixed value" in str(raised.value.context.get("route", ""))
+    assert offered is offers_fixed_threshold
+    if offered:
+        fixed = plan.model_copy(
+            update={"metric": plan.metric.model_copy(update={"winsorization": "fixed"})}
+        )
+        result = segment_pairwise_achieved_power(
+            40, 0.1, 0.0, 0.5, 0.5, baseline, fixed, baseline_b
+        )
+        assert 0.0 < result.power < 1.0

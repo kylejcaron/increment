@@ -351,6 +351,13 @@ When `missing="allow"` actually encounters NaN, IPTW reuses its fit instance
 for the capability probe; AIPW/DML create one extra discarded probe instance
 per factory. Finite inputs skip probing; infinities refuse before it.
 
+Under the default learners, the additive estimate and its standard error do not
+depend on the outcome's level: adding a constant to every outcome leaves them
+unchanged up to floating-point precision. Residuals are formed relative to one
+cohort origin (the finite median outcome), and the default ridge outcome model
+fits a centered response. Custom learners receive raw labels and carry no such
+guarantee.
+
 #### Flexible IPTW learners can overfit
 
 Memorizing treatment makes fitted propensities approach treatment indicators
@@ -822,7 +829,8 @@ re-materialization remedy.
 
 LATE divides additive ITT by the compliance first stage. Relative LATE uses
 the complier control mean; its `p_value()` reads its own log-scale reference
-and agrees with its interval. It adds no decision evidence beyond additive LATE.
+and agrees with its interval. It adds no decision evidence beyond additive LATE. Among
+LATE rows the program verdict gates on additive LATE alone.
 
 Secondary discovery and BH/e-BH interval correction are ITT-based. Selected
 LATE rows are re-estimated at ITT's corrected level (same null), but only ITT
@@ -850,6 +858,9 @@ outcome margin. Refused combinations:
 - Sequential margins: `plan.encouragement.margin`.
 - Design-level compliance-only `run(..., by=...)`:
   `readout.run.segment_unsupported`. Per-segment breakout-view compliance works.
+- Unknown explicit `metrics=` on a compliance-only request: `facade.analysis_config.unknown_metric_declared`.
+- On the whole-window `run` and as-of views, ITT or LATE with compliance and no selected outcome metric: `readout.encouragement.outcome_required`.
+- Breakout LATE without exclusion: `identification.encouragement.exclusion_required`; the message names the whole-window ITT/compliance route.
 
 The [notebook](../examples/encouragement.md)'s registered uptake sequence uses
 **ratio coordinates**, not lift. The display shows bounds, confidence level
@@ -1030,6 +1041,8 @@ hours later qualifies, but exactly 24 hours later does not. Frame panels
 contain day-reduced flags; use elapsed exposure days when reducing the same
 events for cross-source comparisons.
 
+The elapsed window is the fixed UTC interval `[assignment, assignment + 24h × window_days)`. A daylight-saving transition does not change its length; calendar-day scheduling of outcomes is unchanged.
+
 Qualifying uptake after the last outcome day remains visible as-of. It does not
 add outcome-observation days, change calendar averages or admit newer outcome
 cohorts; completed outcomes still need their last required observation day.
@@ -1056,7 +1069,9 @@ Frame as-of summaries preserve calendar, numeric and structured-string day label
 and the metric moments' chronological order. Open-ended native compliance timelines
 extend through the latest enrollment or post-enrollment uptake event, including
 repeats outside the uptake window. Outcome filters/missingness do not shorten
-them; an explicit observation horizon takes precedence.
+them; an explicit observation horizon takes precedence. With a source snapshot cutoff,
+timelines exclude units enrolled after the cutoff and stop at the snapshot's observed edge,
+even when the experiment declares a horizon, because uptake after the cutoff is unobserved.
 
 Custom stores supply `compliance_series(ComplianceSeriesRequest)` independently
 of outcome metrics, or receive the shared capability refusal. Outcome dates
@@ -1083,9 +1098,11 @@ Saved formats:
   uptake dates as a conservative coverage bound.
 - Boolean-only uptake artifacts and cubes missing the payload raise
   `source.compliance_summary.legacy_uptake_state`, with a re-export remedy.
-- Malformed current state is a separate error, including disagreement between
-  compliance member counts and cube assignment-unit counts. Mixed/unassigned
-  accounting entries are excluded from that comparison.
+- Malformed current state is a separate error, including compliance member counts that
+  disagree with cube assignment-unit counts. Mixed/unassigned accounting entries are
+  excluded from that comparison. A compliance cohort cut at a recorded observation cutoff
+  may hold fewer members than the assigned counts; any other mismatch is refused, and so
+  is a naive or unparseable cutoff.
 - Standalone summaries preserve ISO calendar dates, numeric values and tagged
   strings/datetimes; as-of lift JSON also preserves day labels.
 

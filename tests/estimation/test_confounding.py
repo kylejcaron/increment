@@ -245,6 +245,9 @@ def test_missing_threshold_side_limit_is_null_with_reason(row):
     assert result.bias_factor_interval is None
     assert result.interval_unavailable_reason == "interval_limit_unavailable"
     assert math.isfinite(result.e_value_point)
+    sampling = result.as_cell().components["sampling"][0]
+    assert sampling.state == "available"
+    assert sampling.code is None
 
 
 def test_extreme_ratios():
@@ -568,10 +571,20 @@ def test_result_round_trips(analysis_population):
     assert result.analysis_population == analysis_population
     assert result.source_snapshot_id == row.source_snapshot_id
     assert ConfoundingSensitivity.model_validate(result.model_dump()) == result
+    restored = ConfoundingSensitivity.model_validate_json(result.model_dump_json())
+    assert restored == result
+    assert restored.as_cell().identity == result.as_cell().identity
+    assert restored.as_cell().identity.hash() == result.as_cell().identity.hash()
     assert pickle.loads(pickle.dumps(result)) == result
     with pytest.raises(ValidationError) as frozen:
         cast(Any, result).e_value_point = 1.0
     assert frozen.value.errors()[0]["type"] == "frozen_instance"
+    identity = cast(Any, result.parent_identity)
+    with pytest.raises(TypeError):
+        identity["experiment_id"] = "changed"
+    with pytest.raises(TypeError):
+        identity["key"]["metric"] = "changed"
+    assert ConfoundingSensitivity.model_validate_json(result.model_dump_json()) == result
 
 
 @pytest.mark.parametrize(
@@ -618,3 +631,18 @@ def test_refusal_check_order():
     with pytest.raises(UnsupportedRequestError) as excinfo:
         confounding_sensitivity(_row(1.4, lift=Estimate(value=-1.0)), threshold_risk_ratio=5e-324)
     assert excinfo.value.code == "sensitivity.confounding.risk_ratio_unavailable"
+
+
+def test_result_without_parent_identity_refuses_cell():
+    result = confounding_sensitivity(_row(1.4)).model_copy(update={"parent_identity": None})
+    with pytest.raises(CodedError) as excinfo:
+        result.as_cell()
+    assert excinfo.value.code == "sensitivity.confounding.parent_identity_unavailable"
+    assert dict(excinfo.value.context) == {"metric": "conversion"}
+
+
+def test_sensitivity_cell_stores_parent_identity_once():
+    result = confounding_sensitivity(_row(1.4))
+    cell = result.as_cell()
+    assert "identity_context" not in cell.row_payload
+    assert cell.row_payload["data"]["parent_identity"] == result.parent_identity

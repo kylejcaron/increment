@@ -55,6 +55,11 @@ The $(1 - \rho^2)$ factor is a **planning approximation**, not the interval
 calculation. Reported intervals use each group's adjusted mean and full
 quadratic variance, not this correlation shortcut.
 
+Scalar CUPED forms each adjusted group mean and the additive contrast from exact
+centered moments and rounds once at the end. The contrast subtracts the adjustment
+$\theta$ times the difference in covariate means before rounding, so a constant
+shift of the covariate cannot move a true-null contrast away from zero.
+
 The coefficient targets the additive contrast, not relative lift. Relative
 lift is nonlinear, and its log-scale standard error accounts for the shared
 pooled mean $\bar{X}$. That mean cancels in a difference but not a ratio, so
@@ -121,6 +126,15 @@ These moments feed the same delta method, including the
 $-2\,\mathrm{Cov}$ term, as the unadjusted ratio. The interval retains its
 Welch-Satterthwaite $t$ reference and degrees of freedom. Keeping the raw
 $\mathrm{Cov}(N,D)$ instead would understate uncertainty.
+
+The ratio standard error is the delta-method variance of the residual
+$N - R D$ with $R = \bar N/\bar D$, evaluated from the stored moments as an
+exact rational quadratic over their float values, so only the final square root
+is rounded, within about one ulp for normal results. Subnormal results are
+coarser. A residual that is identically zero, such as
+a numerator proportional to its denominator, reports zero uncertainty; a residual
+that is small but nonzero keeps its positive variance. The same quadratic drives
+the CUPED-adjusted scalar residual.
 
 ## Comparing scalar and multicovariate procedures
 
@@ -412,8 +426,8 @@ Fixed-horizon and sequential inference recognize
 `procedure="unadjusted"` declaration. Decision-plan, YAML, and pickle round trips
 preserve that procedure and the declared label. Historical `naive` and
 `unadjusted` names remain supported. A bare `Method(name="m2")` has no such
-declaration and remains unsupported by sequential and observational adjustment
-dispatch. Registered observational names continue to select their adjustments.
+declaration and remains unsupported by sequential and observational adjustment dispatch.
+A bare `Method(name=...)` with a registered observational name selects that adjustment. `Method.unadjusted(name=...)` always runs crude inference, even when its name matches a registered adjustment.
 
 ### Per-metric method bindings
 
@@ -548,8 +562,10 @@ sequential guarantee unchanged.
     ([paper](https://svenschmit.com/assets/pdf/code_2022_ci.pdf)).
 
     Although $\theta$ is not predictable, its estimation error multiplies the
-    covariate imbalance. Both vanish at the law-of-the-iterated-logarithm
-    rate, so their product is smaller in order than the boundary width.
+    covariate imbalance. The coefficient converges almost surely, and the
+    imbalance shrinks at the law-of-the-iterated-logarithm rate, so their product
+    is smaller in order than that rate. At fixed tuning the boundary width is of
+    order $\sqrt{\log n / n}$, which is larger still.
     Retained state and boundary coefficients are exact rationals; the
     linearization and boundary are asymptotic.
 
@@ -561,7 +577,10 @@ center fixed from pre-period data before outcomes are read.
 capture then retains the single adjusted value $Y_i - \theta (X_i - c)$
 per unit. The exact Bernoulli method does not accept this adjustment.
 Capture retains only that adjusted value, not the covariate, so the covariate
-balance check above does not apply to this form.
+balance check above does not apply to this form. The centre $c$ is the count-weighted
+pooled covariate mean in exact rationals, the same anchor the fixed-horizon adjusted mean
+centres on. It is exact over the pre-period moments as stored, which are float sums, so
+their own rounding is not removed.
 
 <!-- skip: next "requires a prepared pre-period frame" -->
 ```python
@@ -1271,6 +1290,21 @@ design: the embedded plan supplies the decision and sensitivity methods,
 including scalar companions, so estimates, intervals and roles replay. The
 cube has no breakout dimension, so a breakout view refuses with
 `evidence.breakout_unavailable`.
+
+## Absorbed factors
+
+`absorb_factor` estimates the treatment effect with one factor's level means
+absorbed. Its `AbsorptionResult.se_reduction` compares the reported `se`
+with `se_unadjusted`, the independent-unit Welch SE of the unadjusted difference
+in means on the same retained cells. The two standard errors differ in more than
+absorption: the reported SE clusters at the factor level, and the reference
+treats units as independent. Read `se_reduction` as that comparison, not as the
+precision gained from absorbing the factor alone.
+
+With `pooling="none"` absorption is off, but the value can still be nonzero
+because the factor-level clustering stays active. A negative value means the
+reported SE is larger than the reference; it does not by itself show that
+absorbing the factor cost precision.
 
 
 ## References and assumptions

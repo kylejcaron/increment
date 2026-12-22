@@ -121,6 +121,7 @@ from increment.query.builders import (
     join_unit_covariates,
     measure_rows,
     metric_events,
+    observed_outcome_cohort,
     outcome_rows,
     panel_rows,
     panel_spine,
@@ -135,6 +136,7 @@ from increment.query.builders import (
     unit_day_panel,
     unit_day_spine_stats,
     unit_totals,
+    units_after_cutoff,
     warn_censored_units,
     window_bound_stats,
     winsorize_unit_totals,
@@ -210,7 +212,7 @@ from increment.semantics.shared import (
     _refuse_uncaptured_shared_metric,
     refuse_shared_metric,
 )
-from increment.sequential_source import SequentialSourceMixin
+from increment.sequential_source import SequentialSourceMixin, registered_arms
 from increment.sources import (
     MIXED_ASSIGNMENT_LABEL,
     UNASSIGNED_LABEL,
@@ -262,6 +264,7 @@ def _effective_snapshot_edge(*args: Any, **kwargs: Any) -> Any:
 
 _SNAPSHOT_HORIZON_RELATION_KEY = "__increment_readout_snapshot_horizon__"
 _SHARED_ROSTER_STREAM_PREFIX = "shared-roster:"
+_FACT_FRESHNESS_KEY_PREFIX = "fact-freshness:"
 
 
 def _shared_roster_stream(roster: SharedRoster) -> str:
@@ -286,6 +289,94 @@ class _ScalarBreakoutPreparation:
 _RETAINED_SNAPSHOT_INTEGRITY_SOURCES: ContextVar[tuple[int, ...]] = ContextVar(
     "_RETAINED_SNAPSHOT_INTEGRITY_SOURCES", default=()
 )
+
+
+def _merged_column_hints(
+    candidates: Mapping[str, list[tuple[str | None, str | None]]],
+) -> dict[str, tuple[str | None, str | None]]:
+    """Per-SQL hints that hold for every candidate; a disagreeing coordinate is unscoped."""
+    hints: dict[str, tuple[str | None, str | None]] = {}
+    for sql, candidate_hints in candidates.items():
+        unit_col, timestamp_col = candidate_hints[0]
+        hints[sql] = (
+            unit_col if all(hint[0] == unit_col for hint in candidate_hints) else None,
+            timestamp_col if all(hint[1] == timestamp_col for hint in candidate_hints) else None,
+        )
+    return hints
+
+
+def _fact_freshness_key(fact: str) -> str:
+    """Pin key of *fact*'s freshness aggregate, which no source SQL string can equal."""
+    return f"{_FACT_FRESHNESS_KEY_PREFIX}{fact}"
+
+
+def _fact_freshness_table(fact_tbl: Table, fact: str) -> Table:
+    """One row: *fact*'s latest timestamp over its whole source, null when it has none.
+
+    Nothing prunes this aggregate, so freshness survives a window that excludes
+    every row of the fact.
+    """
+    scoped = fact_tbl.filter(fact_tbl.event == fact)
+    return scoped.aggregate(loaded_through=scoped.ts.max())
+
+
+def _enrolled_accounting(enrolled: Table, observed: Table, keys: Sequence[str]) -> Table:
+    """Assigned accounting over every enrolled unit.
+
+    *enrolled* holds one ``enrolled`` count per key. *observed* holds the units the
+    observation cutoff left in the readout: ``observed_units`` is their number, and
+    ``no_observed`` and ``not_mature`` their exclusions. An enrolled unit that *observed*
+    omits was enrolled after the cutoff, so it has no observed outcome and counts as
+    ``no_observed``.
+    """
+    joined = enrolled.left_join(observed, list(keys))
+    return joined.mutate(
+        assigned=joined.enrolled,
+        no_observed=ibis.coalesce(joined.no_observed, 0)
+        + joined.enrolled
+        - ibis.coalesce(joined.observed_units, 0),
+        not_mature=ibis.coalesce(joined.not_mature, 0),
+    ).drop("enrolled", "observed_units")
+
+
+def _display_group_summary(
+    combined: Table, accounting_rows: Sequence[Table], metrics: Sequence[Metric], exposures: Table
+) -> Table:
+    """Display-grade group summary: normalized per-metric moments joined onto assigned accounting."""
+    keys = ["metric", "__request", "group_id"]
+    window = ibis.window(group_by=keys)
+    scaled = combined.mutate(
+        scale_y=combined.y.abs().max().over(window),
+        scale_y_den=combined.y_den.abs().max().over(window),
+    )
+    normalized = scaled.mutate(
+        y=scaled.y / (scaled.scale_y > 0).ifelse(scaled.scale_y, 1.0),
+        y_den=scaled.y_den / (scaled.scale_y_den > 0).ifelse(scaled.scale_y_den, 1.0),
+    )
+    scales = scaled.group_by(keys).aggregate(
+        scale_y=scaled.scale_y.max(), scale_y_den=scaled.scale_y_den.max()
+    )
+    summary = group_summary(normalized, by=["__request"]).left_join(scales, keys)
+    all_units = ibis.union(*accounting_rows)
+    enrolled = ibis.union(
+        *(
+            exposures.group_by("group_id")
+            .aggregate(enrolled=exposures.unit_id.nunique())
+            .mutate(metric=ibis.literal(item.name), __request=ibis.literal(index))
+            for index, item in enumerate(metrics)
+        )
+    )
+    observed_accounting = all_units.group_by(keys).aggregate(
+        observed_units=all_units.count(),
+        no_observed=ibis.coalesce(all_units.count(where=~all_units.observed), 0),
+        not_mature=ibis.coalesce(
+            all_units.count(where=all_units.observed & ~all_units.complete), 0
+        ),
+        observation_end=all_units.observation_end.max(),
+        event_count=all_units.event_count.sum(where=all_units.observed & all_units.complete),
+    )
+    accounting = _enrolled_accounting(enrolled, observed_accounting, keys)
+    return accounting.left_join(summary, keys, rname="{name}_summary")
 
 
 class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin):
@@ -756,6 +847,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         self._backend = backend
         self._declaration_schema: dict[str, str] | None = None
         self._mixed_timestamp_kinds: bool | None = None
+        self._unpruned_freshness_facts: frozenset[str] = frozenset()
         from increment.plan import refuse_observational_relative_margin
 
         refuse_observational_relative_margin(design, plan)
@@ -1330,18 +1422,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         if "unit" not in binding.roles:
             return None
 
-        source_relation = self._session.source_sql(binding.sql)
-        relation = source_relation.filter(
-            source_relation[binding.roles["experiment"]] == self._experiment.name
-        )
-        versions = relation.select(binding.roles["version"]).distinct().execute(limit=None)
+        ledger = Ledger(self._session.source_sql(binding.sql), binding.roles)
+        key = "cluster" if self._experiment.cluster is not None else None
         rows = []
-        for version in sorted(int(value) for value in versions[binding.roles["version"]]):
-            reduced = Ledger(relation, binding.roles).rows(
+        for version in ledger.versions(self._experiment.name):
+            reduced = ledger.rows(
                 experiment=self._experiment.name,
                 population="assigned",
                 version=version,
                 all_periods=True,
+                key=key,
             )
             rows.extend(
                 {
@@ -1482,6 +1572,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             )
         captured_streams: dict[str, str] = {}
         for query in tables:
+            # Freshness aggregates are read through the pinned session, not as evidence streams.
+            if query.startswith(_FACT_FRESHNESS_KEY_PREFIX):
+                continue
             identities = labels.get(query)
             if query.startswith(_SHARED_ROSTER_STREAM_PREFIX):
                 captured_streams[query] = query
@@ -1490,6 +1583,20 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             else:
                 captured_streams.update({identity: identity for identity in identities})
         return dict(sorted(captured_streams.items()))
+
+    def _capture_window_start(self) -> dt.datetime:
+        """UTC instant opening the calendar preperiod at the declared day boundary.
+
+        Builder windows still apply the exact rules. This only bounds the physical
+        capture, so no event that a builder could count is dropped.
+        """
+        preperiod_start_day = self._experiment.start_day - dt.timedelta(
+            days=self._experiment.n_pre_periods
+        )
+        return (
+            dt.datetime.combine(preperiod_start_day, dt.time(), tzinfo=dt.UTC)
+            - self._experiment.day_boundary_offset
+        )
 
     def _pinned_source(  # noqa: PLR0915, C901
         self,
@@ -1547,8 +1654,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 unscoped_queries.add(source.sql)
             return source.name
 
-        # Freshness sees every unit in each requested metric's fact stream,
-        # not just the enrolled units retained for outcome reduction.
+        # Freshness-bearing sources are never unit-scoped, so their outcome streams keep every
+        # unit. A pruned stream's freshness comes from its own per-fact aggregate instead
+        # (see `_freshness_relations`).
         freshness_source_names: set[str] = set()
         # The family horizon is inventory, not permission to read every declared
         # metric's source. Only requested outcome metrics contribute source data.
@@ -1679,25 +1787,20 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             required_columns = {"unit_id", "ts", "group_id", "experiment_id"}
             column_projections[sql] = tuple(sorted(set(column_projections[sql]) | required_columns))
             column_hint_candidates.setdefault(sql, []).append((None, None))
-        column_hints: dict[str, tuple[str | None, str | None]] = {}
-        for sql, hints in column_hint_candidates.items():
-            unit_col, timestamp_col = hints[0]
-            column_hints[sql] = (
-                unit_col if all(hint[0] == unit_col for hint in hints) else None,
-                timestamp_col if all(hint[1] == timestamp_col for hint in hints) else None,
-            )
+        column_hints = _merged_column_hints(column_hint_candidates)
+        # A fact whose source is pinned unpruned reads its freshness from that stream.
+        unpruned_freshness_facts = self._unpruned_freshness_of(horizon_metrics, column_hints)
         if queries:
             self._session._require_snapshot_temp_privilege()
         # Scoping, preflight validation and the pin read one resolution of each live source.
         with self._session.resolving_each_source_once():
-            # The generous lower margin limits only the snapshot copy, not builder
-            # windows, and absorbs day-boundary edge cases. Add no upper ts bound:
-            # `_data_as_of` needs later events to prove freshness; a horizon cap would
-            # stop it at the last in-window event and censor every enrolled unit.
+            # Capture starts at the preperiod's opening midnight, with no upper bound: the
+            # event horizon reads every unit's later events. Builder windows still apply
+            # the exact rules.
+            window_start = self._capture_window_start()
             scope = SourceScope(
                 enrolled_units=self._scope_enrolled_units(),
-                window_start=self._experiment.start
-                - dt.timedelta(days=self._experiment.n_pre_periods + 1),
+                window_start=window_start,
             )
             for source in sources.values():
                 self._session.preflight_fact_source_schema(
@@ -1708,9 +1811,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 column_hints=column_hints,
                 column_projections=column_projections,
                 scope=scope,
-                extra_relations=self._snapshot_auxiliary_relations(
-                    shared, snapshot_horizon_relation
-                ),
+                extra_relations={
+                    **self._snapshot_auxiliary_relations(shared, snapshot_horizon_relation),
+                    **self._freshness_relations(horizon_metrics, unpruned_freshness_facts),
+                },
                 retain_snapshot_inputs=interaction_facts,
             )
             mixed_timestamp_kinds = self._timestamp_kinds_mixed()
@@ -1734,6 +1838,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 require_values=False,
             )
         pinned._horizon_metrics = horizon_metrics
+        pinned._unpruned_freshness_facts = unpruned_freshness_facts
         if configs is not None:
             pinned._context = replace(pinned._context, configs=tuple(configs))
         sequential_snapshot = getattr(self, "_sequential_snapshot", None)
@@ -1767,7 +1872,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         """The `(unit_column, timestamp_column)` hint `pin_sources` scopes
         *source* by: never for an unscoped (exposure/trigger) or site-volume
         source; a freshness-bearing source (declared/selected metrics'
-        numerator/denominator) never by unit, since `_data_as_of` must see
+        numerator/denominator) never by unit, since the event horizon must see
         every unit; a property-bearing source (breakout/factor/covariate)
         never by the window's lower time bound, since it takes the latest
         value over the whole source or strictly before exposure."""
@@ -2050,6 +2155,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             *self._horizon_metrics,
             *(metric for metric in added if metric not in self._horizon_metrics),
         )
+        sibling._unpruned_freshness_facts = self._unpruned_freshness_facts
         return sibling
 
     def _metric_primary_events(self, metric: Metric) -> Table:
@@ -2948,8 +3054,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             data_as_of = cast(
                 ir.Scalar,
                 ibis.least(
-                    self._data_as_of(num_fact_tbl, metric.numerator.fact),
-                    self._data_as_of(den_fact_tbl, metric.denominator.fact),
+                    self._data_as_of(metric.numerator.fact),
+                    self._data_as_of(metric.denominator.fact),
                 ),
             )
         else:
@@ -2959,7 +3065,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             events = metric_events(
                 fact_tbl, metric, value_column=value_col, null_policy=fact_def.missing
             )
-            data_as_of = self._data_as_of(fact_tbl, metric.fact)
+            data_as_of = self._data_as_of(metric.fact)
 
         outcome_exposures = exposures
         evidence = (
@@ -2979,6 +3085,10 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if den_events is not None:
                 den_events = self._after_trigger_events(den_events, exposures)
             outcome_exposures = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        outcome_exposures = observed_outcome_cohort(
+            outcome_exposures, outcome_exposures.first_exposure_ts, observed_cutoff
+        )
         spine_experiment, horizon, spine_end = self._metric_spine_bounds(
             metric, horizon_metrics=horizon_metrics
         )
@@ -3119,8 +3229,60 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
     _NO_DATA_SIGNAL = NO_DATA_SIGNAL
 
-    def _data_as_of(self, fact_tbl: Table, fact: str) -> ir.Scalar:
-        """Lazy scalar: the latest date *fact_tbl* has loaded *fact* through.
+    def _unpruned_freshness_of(
+        self,
+        horizon_metrics: Sequence[Metric],
+        column_hints: Mapping[str, tuple[str | None, str | None]],
+    ) -> frozenset[str]:
+        """Horizon facts whose source the pin keeps unpruned; their freshness reads that stream."""
+        return frozenset(
+            fact
+            for fact in {ref.fact for metric in horizon_metrics for ref in fact_refs(metric)}
+            if column_hints.get(_find_fact_source(self._defs, fact)[0].sql, (None, None))
+            == (None, None)
+        )
+
+    def _freshness_relations(
+        self, horizon_metrics: Sequence[Metric], unpruned: frozenset[str]
+    ) -> dict[str, Table]:
+        """Per-fact freshness aggregates for pruned sources, pinned beside their rows.
+
+        Freshness reads each fact's whole source, unpruned by the capture window, so a
+        time- or unit-pruned source gets its own aggregate. A source pinned unpruned
+        already carries every row, so its freshness reads that stream instead.
+        """
+        facts = {ref.fact for metric in horizon_metrics for ref in fact_refs(metric)} - unpruned
+        return {
+            _fact_freshness_key(fact): _fact_freshness_table(self._fact_freshness_rows(fact), fact)
+            for fact in sorted(facts)
+        }
+
+    def _fact_freshness_rows(self, fact: str) -> Table:
+        """*fact*'s source rows in builder columns, without its dimension joins.
+
+        Freshness reads only the event and timestamp columns, so a dimension join would
+        add live dimension checks and a full-history join for no change to the result.
+        """
+        source, _ = _find_fact_source(self._defs, fact)
+        tbl = resolve_fact_source_sql(self._session.source_sql, source)
+        validate_fact_source_schema(tbl, source, require_values=False)
+        return _rename_to_builder_cols(
+            tbl, source, self._experiment.unit, naive_utc=self._timestamp_kinds_mixed()
+        )
+
+    def _fact_freshness(self, fact: str) -> Table:
+        """One row: *fact*'s latest loaded timestamp over its whole source.
+
+        A pruned source's aggregate is pinned beside its time-bounded rows, so freshness
+        survives pruning. A source pinned unpruned reads its freshness from that stream.
+        Live reads derive it from the source directly.
+        """
+        if self._session._source_tables is not None and fact not in self._unpruned_freshness_facts:
+            return self._session.source_sql(_fact_freshness_key(fact))
+        return _fact_freshness_table(self._fact_freshness_rows(fact), fact)
+
+    def _data_as_of(self, fact: str) -> ir.Scalar:
+        """Lazy scalar: the latest date *fact* has loaded through.
 
         A max(ts) lower bound on true pipeline freshness, not an exact
         watermark. Scoped to rows where ``event == fact``, since a fact
@@ -3138,11 +3300,11 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         through ``ibis.least`` and wrongly cap censoring to nothing;
         :meth:`_censoring_bookkeeping` reports that case instead.
         """
-        scoped = fact_tbl.filter(fact_tbl.event == fact)
+        loaded_through = self._fact_freshness(fact).loaded_through
         return cast(
             "ir.Scalar",
             ibis.coalesce(
-                _local_date(scoped.ts, self._experiment).max(),
+                _local_date(loaded_through, self._experiment).as_scalar(),
                 ibis.literal(self._NO_DATA_SIGNAL),
             ),
         )
@@ -3175,10 +3337,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
 
         def execute(query: Table) -> list[dict[str, Any]]:
             flags = {name: count.null_rows for name, count in null_counts.items()}
-            for index, (fact, source) in enumerate(zip(facts, sources, strict=True)):
-                fact_tbl = self._get_fact_table(source)
-                loaded_through = fact_tbl.filter(fact_tbl.event == fact).ts.max()
-                flags[f"_fact_unloaded_{index}"] = loaded_through.isnull().as_scalar()
+            for index, fact in enumerate(facts):
+                never_loaded = self._fact_freshness(fact).loaded_through.isnull().as_scalar()
+                flags[f"_fact_unloaded_{index}"] = never_loaded
             rows = self._session.fetch_arrow(query.mutate(**flags)).to_pylist()
             for row in rows:
                 refuse_null_fact_values(null_counts, row)
@@ -3391,11 +3552,22 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         table = self._get_fact_table(uptake_fs)
         uptake = self._uptake_source_events(table, design.uptake.fact)
         exposures = self._get_exposures()
-        spine = panel_spine(
-            exposures,
-            self._experiment,
-            end_date=compliance_event_horizon(exposures, uptake, self._experiment),
+        observed = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
         )
+        horizon = compliance_event_horizon(observed, uptake, self._experiment)
+        spine = panel_spine(observed, self._experiment, end_date=horizon)
+        evidence = self._session.source_snapshot_evidence
+        if evidence is not None:
+            # Uptake after the cutoff is unobserved even when the experiment declares a horizon;
+            # panel_spine ignores end_date for declared horizons, so cap the built spine.
+            snapshot_edge, _ = _effective_snapshot_edge(
+                evidence.observation_cutoff_ts,
+                evidence.complete_through_by_feed.get(uptake_fs.name),
+                self._experiment.day_boundary_offset,
+                self._experiment.observation_horizon_day,
+            )
+            spine = spine.filter(spine.ds <= ibis.literal(snapshot_edge))
         days = spine.filter(spine.ds.notnull()).select("ds").distinct().order_by("ds")
         return [row["ds"] for row in self._session.fetch_arrow(days).to_pylist()]
 
@@ -3521,14 +3693,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     _window_complete=window_complete,
                     _observation_end=observation_end,
                 )
-                accounting = flagged.group_by("group_id").aggregate(
-                    assigned=flagged.unit_id.nunique(),
+                enrolled = exposures.group_by("group_id").aggregate(
+                    enrolled=exposures.unit_id.nunique()
+                )
+                observed = flagged.group_by("group_id").aggregate(
+                    observed_units=flagged.unit_id.nunique(),
                     no_observed=flagged.unit_id.nunique(where=~flagged._has_observed_day),
                     not_mature=flagged.unit_id.nunique(
                         where=flagged._has_observed_day & ~flagged._window_complete
                     ),
                     observation_end=flagged._observation_end.max(),
                 )
+                accounting = _enrolled_accounting(enrolled, observed, ["group_id"])
                 eligible_days = flagged.semi_join(raw_totals.select("unit_id"), "unit_id")
                 event_dense = window_bound_stats(eligible_days, metric)
                 if isinstance(metric, RetentionMetric):
@@ -3636,6 +3812,17 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             uptake_events = uptake_events.filter(
                 _local_date(uptake_events.ts, self._experiment) <= ibis.literal(as_of)
             )
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker. The summary names the cutoff only when
+        # it removed an enrolled unit; otherwise the cohort is the full enrollment.
+        anchor = exposures.first_trigger_ts if triggered else exposures.first_exposure_ts
+        cutoff = self._site_observation_cutoff()
+        removed_units = units_after_cutoff(exposures, anchor, cutoff)
+        cutoff_removed_units = (
+            removed_units is not None
+            and self._session.fetch_arrow(removed_units.limit(1)).num_rows > 0
+        )
+        exposures = observed_outcome_cohort(exposures, anchor, cutoff)
         uptake_exposures = exposures
         if triggered:
             uptake_exposures = self._get_exposures().semi_join(
@@ -3700,6 +3887,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
+            observation_cutoff=cutoff if cutoff_removed_units else None,
         )
 
     def _preflight_breakout(self, breakout: Breakout, *, operation: str) -> FactSource:
@@ -4154,6 +4342,8 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         if first.population == "triggered":
             anchors = exposures.mutate(first_exposure_ts=exposures.first_trigger_ts)
         evidence = self._session.source_snapshot_evidence
+        observed_cutoff = None if evidence is None else evidence.observation_cutoff_ts
+        anchors = observed_outcome_cohort(anchors, anchors.first_exposure_ts, observed_cutoff)
         experiment = self._experiment
         horizon = self._union_event_horizon(horizon_metrics)
         pinned_end = None
@@ -4187,9 +4377,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             dense, windows, grain=first.grain, n_components=len(components)
         )
         for index, (fact, _, _, _) in enumerate(components):
-            edge = (
-                ibis.literal(pinned_end) if pinned_end is not None else self._data_as_of(raw, fact)
-            )
+            edge = ibis.literal(pinned_end) if pinned_end is not None else self._data_as_of(fact)
             values = values.cross_join(edge.name(f"__data_as_of_{index}").as_table())
         # Small selections stay in the statement's common relation; wider ones
         # amortize a TEMP relation across their projections and eligibility count.
@@ -4354,7 +4542,6 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     rows = rows.filter(
                         rows.ds >= rows.first_exposure_date + ibis.interval(days=days)
                     )
-                if days is not None and isinstance(item, RatioMetric):
                     rows = _censor_to_observable_window(
                         rows, item, self._experiment, data_as_of, warn_on_censoring=False
                     )
@@ -4374,33 +4561,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             long.append(rows.select(*columns))
         combined = ibis.union(*long)
         if display:
-            keys = ["metric", "__request", "group_id"]
-            window = ibis.window(group_by=keys)
-            scaled = combined.mutate(
-                scale_y=combined.y.abs().max().over(window),
-                scale_y_den=combined.y_den.abs().max().over(window),
-            )
-            normalized = scaled.mutate(
-                y=scaled.y / (scaled.scale_y > 0).ifelse(scaled.scale_y, 1.0),
-                y_den=scaled.y_den / (scaled.scale_y_den > 0).ifelse(scaled.scale_y_den, 1.0),
-            )
-            scales = scaled.group_by(keys).aggregate(
-                scale_y=scaled.scale_y.max(), scale_y_den=scaled.scale_y_den.max()
-            )
-            summary = group_summary(normalized, by=["__request"]).left_join(scales, keys)
-            all_units = ibis.union(*accounting_rows)
-            accounting = all_units.group_by(keys).aggregate(
-                assigned=all_units.count(),
-                no_observed=ibis.coalesce(all_units.count(where=~all_units.observed), 0),
-                not_mature=ibis.coalesce(
-                    all_units.count(where=all_units.observed & ~all_units.complete), 0
-                ),
-                observation_end=all_units.observation_end.max(),
-                event_count=all_units.event_count.sum(
-                    where=all_units.observed & all_units.complete
-                ),
-            )
-            summary = accounting.left_join(summary, keys, rname="{name}_summary")
+            summary = _display_group_summary(combined, accounting_rows, metrics, exposures)
         elif first.grain == "total":
             summary = group_summary(combined, by=["__request"])
         else:
@@ -5368,7 +5529,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if pinned_edge is not None:
                 horizon = ibis.literal(pinned_edge)
                 outcome_edge = horizon
-                spine = panel_spine(outcome_exposures, spine_experiment, end_date=horizon)
+                outcome_cohort = observed_outcome_cohort(
+                    outcome_exposures,
+                    outcome_exposures.first_exposure_ts,
+                    evidence.observation_cutoff_ts,
+                )
+                spine = panel_spine(outcome_cohort, spine_experiment, end_date=horizon)
                 panel = _dense_unit_days(spine.filter(spine.ds.notnull()), stats).mutate(
                     metric=ibis.literal(metric.name)
                 )
@@ -5735,7 +5901,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     compliance=cast("DefinitionsMomentSource", pinned)._compliance_wire_payload(),
                     metric_missingness=self._context.metric_missingness,
                 )
-                write_moments_table(path, rows, CUPED_EVIDENCE_FORMAT)
+                write_moments_table(
+                    path,
+                    rows,
+                    CUPED_EVIDENCE_FORMAT,
+                    constructor=type(self).__name__,
+                    metric_declared=bool(self._context.metrics),
+                )
             return
         moments = self._moments_for_metrics().to_pylist()
         counts = json.dumps(self.unit_counts(), sort_keys=True, separators=(",", ":"))
@@ -5748,7 +5920,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             compliance=self._compliance_wire_payload(),
             metric_missingness=self._context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT)
+        write_moments_table(
+            path,
+            rows,
+            MOMENTS_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self._context.metrics),
+        )
 
     # - integrity/counting helpers ------------------------------------
 
@@ -5765,9 +5943,19 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         return {arm: (triggered.get(arm, 0) / n if n else 0.0) for arm, n in assigned.items()}
 
     def _counts_for_population(
-        self, population: Literal["assigned", "triggered"], *, operation: str
+        self,
+        population: Literal["assigned", "triggered"],
+        *,
+        operation: str,
+        through: dt.date | None = None,
+        arms: Sequence[str] = (),
     ) -> tuple[Literal["unit", "cluster"], dict[str, int], dict[str, int]]:
-        """Return assignment counts for one source-owned population."""
+        """Return assignment counts for one source-owned population.
+
+        With *through*, a unit counts once its population anchor falls on or
+        before that day, so enrollment does not move with later assignments.
+        Registered *arms* with no unit enrolled by then are reported at zero.
+        """
         if population == "triggered":
             self._validate_trigger_capability(operation=operation)
         self._validate_mixed_assignments()
@@ -5776,6 +5964,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if population == "triggered"
             else self._get_exposures()
         )
+        whole_source = exposures
+        if through is not None:
+            anchor = (
+                exposures.first_trigger_ts
+                if population == "triggered"
+                else exposures.first_exposure_ts
+            )
+            exposures = exposures.filter(
+                _local_date(anchor, self._experiment) <= ibis.literal(through)
+            )
         cluster = self._experiment.cluster
         if cluster is None:
             counts = self._arm_counts(exposures)
@@ -5789,10 +5987,16 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             counts = {str(r["group_id"]): int(r["n_clusters"]) for r in rows}
             unit_counts = {str(r["group_id"]): int(r["n_units"]) for r in rows}
             grain = "cluster"
+        enrolled = bool(counts)
+        if through is not None:
+            counts = {**dict.fromkeys(arms, 0), **counts}
         if population == "assigned":
             mixed = self._mixed_assignment_units or 0
             unassigned = self._unassigned_assignment_units or 0
-            if not (counts or mixed or unassigned):
+            # A horizon before every exposure narrows the counts, not the match: the
+            # experiment key is probed against the whole source.
+            matched = enrolled or (through is not None and bool(self._arm_counts(whole_source)))
+            if not (matched or mixed or unassigned):
                 self._refuse_unmatched_experiment_key()
             if mixed:
                 counts[MIXED_ASSIGNMENT_LABEL] = mixed
@@ -5811,6 +6015,18 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
     ) -> dict[str, int]:
         """Source-level enrolled counts independent of metric maturity."""
         return self._counts_for_population(population, operation="assignment_counts")[1]
+
+    def _enrolled_counts(
+        self,
+        population: Literal["assigned", "triggered"],
+        *,
+        through: dt.date,
+        arms: Sequence[str],
+    ) -> dict[str, int]:
+        """Enrolled counts at a capture horizon, independent of outcome maturity."""
+        return self._counts_for_population(
+            population, operation="capture_sequential", through=through, arms=arms
+        )[1]
 
     def allocation_history(
         self, *, population: Literal["assigned", "triggered"] = "assigned"
@@ -5925,7 +6141,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         validate_relational_capture = (
             artifact_query_ports().sequential_capture.validate_relational_capture
         )
-        from increment.sequential_state import sequential_refuse
+        from increment.sequential_state import resolve_capture_parent, sequential_refuse
 
         recipe_id = artifact_context(
             self._defs,
@@ -5936,7 +6152,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             if isinstance(self.context.design, Encouragement)
             else None,
         ).sha256
-        previous = previous if previous is not None else getattr(self, "_sequential_snapshot", None)
+        previous = resolve_capture_parent(previous, getattr(self, "_sequential_snapshot", None))
         covariate = self._experiment.n_pre_periods > 0
         registration, _ = validate_relational_capture(
             self, finalized=finalized, as_of=as_of, previous=previous, covariate=covariate
@@ -5964,7 +6180,6 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             uptake_facts=uptake_facts,
         ) as pinned:
             pinned._validate_mixed_assignments()
-            assignment_counts = pinned.assignment_counts(population="assigned")
 
             def capture_population(population, parent, triggered=None):
                 selected_registration = (
@@ -5982,7 +6197,13 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 final_day = pinned._window_close_day(
                     selected_registration.reveal.longest_window_days
                 )
-                cohort = anchors.filter(final_day(anchors) <= ibis.literal(as_of))
+                enrolled_counts = pinned._enrolled_counts(
+                    population, through=as_of, arms=registered_arms(selected_registration)
+                )
+                observed = observed_outcome_cohort(
+                    anchors, anchors.first_exposure_ts, pinned._site_observation_cutoff()
+                )
+                cohort = observed.filter(final_day(observed) <= ibis.literal(as_of))
                 metrics = {metric.name: metric for metric in pinned.context.metrics}
                 outcomes = [
                     metrics[model.metric]
@@ -6018,11 +6239,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                     as_of=as_of,
                     previous=parent,
                     covariate=covariate,
-                    assignment_counts=(
-                        assignment_counts
-                        if population == "assigned"
-                        else pinned.assignment_counts(population="triggered")
-                    ),
+                    assignment_counts=enrolled_counts,
                     population=population,
                     triggered=triggered,
                     final_day=final_day if monitor_triggered else None,
@@ -6321,9 +6538,9 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                 if spine_experiment.observation_horizon is not None
                 else horizon
             )
-            anchors = exposures.mutate(
-                first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment)
-            )
+            anchors = observed_outcome_cohort(
+                exposures, exposures.first_exposure_ts, self._site_observation_cutoff()
+            ).mutate(first_exposure_date=_local_date(exposures.first_exposure_ts, self._experiment))
             # Zero-defined outcomes keep every mature unit with an observed day.
             # Its last spine day suffices; no day expansion or outcome join is needed.
             anchors = anchors.mutate(

@@ -21,9 +21,14 @@ from integration.warehouse_execution._suite import (
     run_materialized_cache_correction_probe,
     run_ratio_metric_probe,
     run_summary_sql_probe,
+    run_whole_window_comparison_probe,
 )
 
 pytestmark = pytest.mark.warehouse_bigquery
+
+
+def test_whole_window_comparisons(bigquery_con):
+    run_whole_window_comparison_probe(bigquery_con, dialect="bigquery")
 
 
 def test_summary_sql_preview(bigquery_con):
@@ -267,6 +272,14 @@ def test_bigquery_float64_token_matches_pinned_python_binary64(bigquery_con):
     from integration.warehouse_execution._float_tokens import run_float_token_probe
 
     run_float_token_probe(bigquery_con, dialect="bigquery")
+
+
+def test_assignment_identity_matches_legacy_oracle_bigquery(bigquery_con):
+    from integration.warehouse_execution._assignment_identity import (
+        run_assignment_identity_probe,
+    )
+
+    run_assignment_identity_probe(bigquery_con)
 
 
 def test_artifact_cleanup_qualifies_bigquery_metadata_tables():

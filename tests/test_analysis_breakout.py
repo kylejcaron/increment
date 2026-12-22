@@ -2605,3 +2605,77 @@ def test_custom_breakout_scope_rechecks_scoped_unit_row_capability(tmp_path):
 
 
 pytestmark = pytest.mark.integration
+
+
+def _conversion_encouragement_frame(*, exclusion: bool):
+    """Control converts 0 and 1, treatment converts 1 and 1; uptake is 0 in both arms."""
+    from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
+
+    frame = pd.DataFrame(
+        [
+            {"unit": "c0", "arm": "control", "country": "US", "clicked": 0.0, "out": 0.0},
+            {"unit": "c1", "arm": "control", "country": "US", "clicked": 0.0, "out": 1.0},
+            {"unit": "t0", "arm": "treatment", "country": "US", "clicked": 0.0, "out": 1.0},
+            {"unit": "t1", "arm": "treatment", "country": "US", "clicked": 0.0, "out": 1.0},
+        ]
+    )
+    design = Encouragement(
+        control_group="control",
+        uptake=UptakeSpec(fact="clicked"),
+        exclusion_restriction=(
+            ExclusionRestriction(justification="encouragement moves the outcome only via uptake")
+            if exclusion
+            else None
+        ),
+    )
+    return from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics={"out": "mean"},
+        design=design,
+        uptake="clicked",
+        breakouts=["country"],
+        experiment_id="breakout_route",
+    )
+
+
+def test_exclusion_free_breakout_refusal_names_a_route_that_runs():
+    from increment import run
+    from increment.errors import CodedError
+
+    experiment, reader = _conversion_encouragement_frame(exclusion=False)
+    try:
+        with pytest.raises(CodedError) as caught:
+            run(experiment.with_views(View(view="breakout", grain="total")), reader)
+        assert caught.value.code == "identification.encouragement.exclusion_required"
+        named = cast(tuple[str, ...], caught.value.context["available_estimands"])
+        assert named == ("itt", "compliance")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            result = run(experiment, reader, estimands=list(named))
+    finally:
+        reader.close()
+    points = {cell.identity.key.estimand: _summary_point(cell) for cell in result.cells}
+    assert points == {"itt": pytest.approx(0.5), "compliance": pytest.approx(0.0)}
+
+
+def test_identified_breakout_still_runs_itt_with_declared_exclusion():
+    from increment import run
+
+    experiment, reader = _conversion_encouragement_frame(exclusion=True)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IncrementWarning)
+            result = run(experiment.with_views(View(view="breakout", grain="total")), reader)
+    finally:
+        reader.close()
+    itt = [cell for cell in result.cells if cell.identity.key.estimand == "itt"]
+    assert itt and all(_summary_point(cell) == pytest.approx(0.5) for cell in itt)
+
+
+def _summary_point(cell):
+    assert cell.summary is not None
+    return cell.summary.point

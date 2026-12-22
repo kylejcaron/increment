@@ -147,13 +147,23 @@ class AbsorptionResult(BaseModel):
     n_units_dropped: int
     icc: float
     mean_shrinkage: float
+    #: Welch SE of the unadjusted difference in means on the same retained cells,
+    #: treating every unit as independent. It is the independent-unit reference
+    #: the reported ``se`` is compared with, not the SE absorption alone produces.
     se_unadjusted: float
 
     @property
     def se_reduction(self) -> float:
-        """Fractional reduction in standard error against no adjustment.
+        """Fractional change in SE from the independent-unit reference to ``se``.
 
-        Negative means absorbing the factor cost precision.
+        Equal to ``(se_unadjusted - se) / se_unadjusted``, and 0.0 when
+        ``se_unadjusted`` is not positive. The two standard errors differ in
+        more than absorption: ``se_unadjusted`` treats units as independent,
+        while ``se`` clusters at the factor level. With ``pooling="none"``
+        absorption is off, yet the value can still be nonzero because the
+        clustering remains active. A negative value means ``se`` is larger
+        than the independent-unit reference, which does not by itself show
+        that absorbing the factor cost precision.
         """
         if self.se_unadjusted <= 0:
             return 0.0

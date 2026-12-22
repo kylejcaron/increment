@@ -21,10 +21,10 @@ from increment.store.types import (
     HistorySelector,
     Run,
     RunHandle,
-    _matches_contrast,
     history_table,
     pinned_run,
     run_record_key,
+    select_history,
 )
 
 
@@ -287,34 +287,12 @@ class ParquetResultsStore:
         return self.open_run(experiment_id, analysis_spec_hash, run_id).envelope().to_arrow()
 
     def history(self, experiment_id: str, selector: HistorySelector):
-        records = []
-        for path in self.path.glob("*.parquet"):
-            if not self._is_committed_path(path):
-                continue
-            if _read_routed_manifest(path).get("experiment_id") != experiment_id:
-                continue
-            run = self._load_committed(path)
-            found = [
-                cell
-                for cell in run.cells
-                if (
-                    cell.identity.metric_hash == selector.metric_hash
-                    and cell.identity.estimator_id == selector.estimator_id
-                    and cell.identity.method_config_hash == selector.method_config_hash
-                    and cell.identity.method_instance_id == selector.method_instance_id
-                    and cell.identity.scope is not None
-                    and cell.identity.scope.hash() == selector.scope_hash
-                )
-                and (selector.contrast is None or _matches_contrast(run, cell, selector.contrast))
-                and (selector.role is None or cell.identity.key.method_role == selector.role)
-            ]
-            if len(found) > 1:
-                refuse_store(
-                    "store.history.ambiguous",
-                    "History selector resolves ambiguously",
-                    run_id=run.run_id,
-                    matches=len(found),
-                )
-            if found:
-                records.append((run, found[0]))
-        return history_table(records)
+        def committed_runs():
+            for path in self.path.glob("*.parquet"):
+                if not self._is_committed_path(path):
+                    continue
+                if _read_routed_manifest(path).get("experiment_id") != experiment_id:
+                    continue
+                yield self._load_committed(path)
+
+        return history_table(select_history(committed_runs(), selector))

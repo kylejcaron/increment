@@ -44,11 +44,33 @@ means) treated as fixed. Under the declared contract (iid units, fixed
 randomization probability, finite ``2 + delta`` moments of the retained
 vector, positive limiting variance of the linearised contrast, positive
 within-arm covariate variance for the adjusted laws, denominator mean bounded
-away from zero for the ratio laws) the plug-in error is an order below the
-boundary width: ``theta_hat - theta*`` and the covariate imbalance
-``Xbar_t - Xbar_c`` are each ``O(sqrt(log log n / n))`` a.s. by the law of
-the iterated logarithm, so their product moves the contrast by
-``O(log log n / n)`` while the boundary shrinks like ``sqrt(log log n / n)``.
+away from zero for the ratio laws) the plug-in error is of lower order than
+the boundary width. Write ``N = n_c + n_t``, ``p_a = lim n_a / N > 0`` and
+``a_N = sqrt(log log N / N)``. Finite ``2 + delta`` moments make every product
+of two retained coordinates integrable, so the strong law applies to each
+arm's ``U X`` and ``X^2``, where ``U`` is the outcome, numerator or denominator.
+The fitted slope is therefore strongly consistent for
+``theta* = [sum_a Cov_a(U, X) / p_a] / [sum_a Var_a(X) / p_a]``, a limit that
+positive within-arm covariate variance keeps well defined. No covariance-score
+LIL is used: the centred covariance score can have infinite variance under
+these moments (``X`` Pareto with tail index 3, ``Y = 10 + B X`` with a random
+sign ``B``: ``E X^4 = infinity`` while ``E|X|^{2.5} < infinity``), so no
+finite-variance rate for the slope is asserted. The Hartman-Wintner law needs
+only the finite variance of ``X``, so the covariate imbalance
+``Xbar_t - Xbar_c`` is ``O(a_N)`` a.s. The shared-anchor identities
+``Xbar_t - anchor = (n_c / N)(Xbar_t - Xbar_c)`` and
+``Xbar_c - anchor = -(n_t / N)(Xbar_t - Xbar_c)`` keep every anchor gradient in
+that one quantity. Hence ``(theta_hat - theta*)(Xbar_t - Xbar_c) = o(a_N)`` a.s.,
+and replacing the observed allocation weights by their limits, an error of
+``O(a_N)``, contributes ``O(a_N^2)``. For the ratio laws, positive population
+denominators make ``N'/D'`` smooth in the observed means eventually, so Taylor
+remainders are ``O(a_N^2)``, and the fitted numerator and denominator slope
+errors contribute ``o(a_N)``. Consistent scatters and gradients give
+``N Vhat(r) -> v(r) > 0``. At fixed ``rho`` and ``alpha``,
+``K_N = (1 + lambda/N)(log(1 + N/lambda) - 2 log alpha)`` is ``Theta(log N)``,
+so the regular width is ``Theta(sqrt(log N / N))``. Every remainder above is
+``o(a_N)`` and ``a_N / sqrt(log N / N) -> 0``, so each is negligible against
+the width. The count-clock boundary and its coverage argument are unchanged.
 That is the heteroskedasticity-robust asymptotic construction for
 regression-adjusted causal effects of Lindon, Ham, Tingley and Bojinov
 (2022, arXiv:2210.08589), which covers a coefficient fitted from the

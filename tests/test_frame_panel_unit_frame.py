@@ -441,3 +441,85 @@ def test_unit_panel_unit_frame_refuses_covariate_null_on_some_rows_only():
     units_ctx = raised.value.context["units"]
     assert isinstance(units_ctx, (list, tuple))
     assert "u0" in units_ctx
+
+
+def test_unit_panel_unit_frame_refuses_a_multi_day_conversion_total():
+    """A conversion flag summed over days is a day count, not a 0/1 flag.
+
+    Two controls never convert; treated t0 flags on days 0, 1 and 2 (total 3);
+    treated t1 never converts. The moments refuse the total, so the unit rows
+    must refuse it with the same code.
+    """
+    from increment.frame import from_unit_panel
+
+    flags = {
+        "c0": ("control", (0, 0, 0)),
+        "c1": ("control", (0, 0, 0)),
+        "t0": ("treatment", (1, 1, 1)),
+        "t1": ("treatment", (0, 0, 0)),
+    }
+    df = pl.DataFrame(
+        [
+            {
+                "user_id": unit,
+                "variant": arm,
+                "date": f"2025-01-0{day + 1}",
+                "converted": float(flag),
+            }
+            for unit, (arm, days) in flags.items()
+            for day, flag in enumerate(days)
+        ]
+    )
+    source = from_unit_panel(
+        df,
+        unit="user_id",
+        group="variant",
+        date="date",
+        control="control",
+        metrics=[MetricSpec(name="converted", type="conversion")],
+    )
+    with pytest.raises(CodedError) as raised:
+        _unit_rows(source, source.context.metrics[0])
+    assert raised.value.code == "frame.moments.metric_type_conversion"
+    assert raised.value.context["metric"] == "converted"
+    assert raised.value.context["value"] == pytest.approx(3.0)
+
+
+def test_unit_panel_covariate_ignores_writable_numpy_mutation_of_arrow_input():
+    """An Arrow panel covariate keeps the values the panel was built from."""
+    import pyarrow as pa
+
+    n = 120
+    tenure = np.array([100.0 + i % 13 for i in range(n)], dtype=np.float64)
+    units = [f"u{i}" for i in range(n) for _ in range(2)]
+    variant = ["control" if i % 2 == 0 else "treatment" for i in range(n) for _ in range(2)]
+    dates = ["2025-01-01", "2025-01-02"] * n
+    revenue = np.array([5.0 + 0.1 * i + day for i in range(n) for day in range(2)])
+    tenure_rows = np.repeat(tenure, 2)
+    table = pa.table(
+        {
+            "user_id": units,
+            "variant": variant,
+            "date": dates,
+            "revenue": revenue,
+            "tenure": tenure_rows,
+        }
+    )
+    assert table.column("tenure").chunk(0).buffers()[1].address == tenure_rows.ctypes.data
+    _experiment, resolver = from_frame(
+        table,
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="date",
+        metrics={"revenue": "mean"},
+        design=Observational(
+            control_group="control", adjustment=AdjustmentSet(covariates=("tenure",))
+        ),
+    )
+    tenure_rows += 50.0
+    bound = bound_source(resolver)
+    rows = _frame_records(_unit_rows(bound, bound.context.metrics[0], covariates=["tenure"]))
+    assert {r["unit_id"]: r["tenure"] for r in rows} == pytest.approx(
+        {f"u{i}": tenure[i] for i in range(n)}
+    )

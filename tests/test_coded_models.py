@@ -268,6 +268,39 @@ def test_ordinary_model_boundary_supports_explicit_coded_error_recovery():
     assert coded.value.context["v"] == "EST"
 
 
+def test_unwrap_coded_with_code_surfaces_only_the_requested_refusal():
+    class _Fields(CodedModel, BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        count: int = Field(ge=1)
+
+    with pytest.raises(DefinitionError) as first:
+        Definitions(day_boundary="EST")
+    with pytest.raises(InvalidRequestError) as second:
+        _Fields.model_validate({"count": 0})
+    exc = ValidationError.from_exception_data(
+        "Envelope",
+        [
+            {
+                "type": "value_error",
+                "loc": ("definitions",),
+                "input": {},
+                "ctx": {"error": first.value},
+            },
+            {
+                "type": "value_error",
+                "loc": ("fields",),
+                "input": {},
+                "ctx": {"error": second.value},
+            },
+        ],
+    )
+
+    with pytest.raises(InvalidRequestError) as raised:
+        unwrap_coded(exc, code="model.field.range")
+    assert raised.value.code == "model.field.range"
+    assert unwrap_coded(exc, code="model.field.unknown") is None
+
+
 def test_field_translation_walks_aliases_unknown_keys_and_scalar_items():
     class _Fields(CodedModel, BaseModel):
         model_config = ConfigDict(extra="forbid")

@@ -17,8 +17,9 @@ from __future__ import annotations
 import datetime as dt
 import warnings
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from statistics import fmean
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import ibis
 import pyarrow as pa
@@ -34,14 +35,18 @@ from increment import (
     from_unit_day_artifact,
     run,
 )
-from increment.artifacts import artifact_context, publish_unit_day_artifact
+from increment.artifacts import SourceSnapshotEvidence, artifact_context, publish_unit_day_artifact
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.estimators import estimate_cate
 from increment.query.fact_resolution import NullValueCount, null_value_count
+from increment.query.session import WarehouseArtifactStore
 from increment.results import LiftEstimate
+from increment.semantics.design import Encouragement, ExclusionRestriction, UptakeSpec
 from increment.semantics.models import Fact
 from increment.workflows import allocation_history, metrics
+from tests._evidence_requests import _moments
 from tests.analysis_factory import bound_source, held_source, view_readout
+from tests.source_conformance import _captured_source_session
 from tests.warning_codes import warning_codes, warning_context
 
 pytestmark = pytest.mark.integration
@@ -523,8 +528,13 @@ def test_experiment_key_mismatch_refuses_before_estimation(tmp_path):
             "frame.censoring.dropped_units",
             "source.native.fact_no_rows",
         ),
+        (
+            {"bought": dt.datetime(2024, 12, 25)},
+            "frame.censoring.dropped_units",
+            "source.native.fact_no_rows",
+        ),
     ],
-    ids=["label_mismatch", "stale_feed"],
+    ids=["label_mismatch", "stale_feed", "history_before_window"],
 )
 def test_fact_with_no_rows_warns(tmp_path, feed, expected, absent):
     """A fact whose label matches no loaded row warns with the labels the source does
@@ -555,6 +565,49 @@ def test_fact_with_no_rows_warns(tmp_path, feed, expected, absent):
         context = warning_context(record, expected)
         assert (context["fact"], context["fact_source"]) == ("purchase", "events")
         assert "Purchase" in cast("tuple[str, ...]", context["observed_events"])
+
+
+def test_pre_launch_feed_on_separate_source_is_censored_not_unloaded(tmp_path):
+    """A purchase source loaded only before launch falls outside the capture window, so its
+    outcome stream is empty. Its freshness still reads the loaded feed, so the run censors
+    the units as history instead of reporting the feed as never loaded."""
+    con = ibis.duckdb.connect()
+    con.create_table("events", _feed_events())
+    con.create_table(
+        "orders",
+        pa.table(
+            {
+                "user_id": ["c1", "c2", "t1", "t2"],
+                "ts": [dt.datetime(2024, 12, 25)] * 4,
+                "event": ["purchase"] * 4,
+                "revenue": [5.0] * 4,
+            }
+        ),
+    )
+    defs_path = _write_defs(
+        tmp_path,
+        """
+fact_sources:
+  - {name: events, sql: SELECT * FROM events, timestamp_column: ts, entities: [user_id],
+     facts: [{name: page_view, column: null}]}
+  - {name: orders, sql: SELECT * FROM orders, timestamp_column: ts, entities: [user_id],
+     facts: [{name: purchase, column: revenue}]}
+exposures: [{name: enrolled, fact: page_view}]
+metrics:
+  - {name: converted, type: conversion, entity: user_id, fact: purchase, window_days: 3}
+experiments:
+  - {name: exp, exposure: enrolled, unit: user_id, start: 2025-01-01, end: 2025-01-01,
+     n_pre_periods: 3, observation_end: 2025-01-06, control_group: control,
+     plan: {primary: converted}}
+""",
+    )
+    experiment, reader = from_definitions(defs_path, con, experiment_name="exp")
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        run(experiment, reader)
+    codes = warning_codes(record)
+    assert "frame.censoring.dropped_units" in codes
+    assert "source.native.fact_no_rows" not in codes
 
 
 def test_empty_warehouse_enrollment_is_none_enrolled(tmp_path):
@@ -1121,3 +1174,541 @@ experiments:
             artifact[1].close()
         cast(Any, resolver).close()
         con.disconnect()
+
+
+def test_cluster_assignment_publication_refuses_a_cluster_on_two_arms(tmp_path):
+    from increment.query.session import WarehouseArtifactStore
+
+    yaml = """
+fact_sources:
+  - name: events
+    sql: SELECT * FROM events
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: enrolled
+        column: null
+      - name: purchase
+        column: value
+exposures:
+  - name: enrolled
+    fact: enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: user_id
+    fact: purchase
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: enrolled
+    unit: user_id
+    cluster: store_id
+    start: 2025-01-01T00:00:00
+    control_group: control
+    plan: {secondaries: [revenue]}
+    assignment_ledger:
+      sql: SELECT * FROM events
+      roles:
+        unit: subject
+        cluster: store_id
+        experiment: experiment_key
+        arm: arm_name
+        version: allocation_version
+        period: allocation_period
+"""
+
+    def enrolled(unit: str, assigned_arm: str) -> dict[str, Any]:
+        # Exposure groups agree, so the conflict exists only in the assignment ledger.
+        return {
+            "user_id": unit,
+            "subject": unit,
+            "store_id": "s1",
+            "ts": dt.datetime(2025, 1, 1, 9),
+            "event": "enrolled",
+            "group_id": "control",
+            "value": 10.0,
+            "experiment_key": "exp",
+            "arm_name": assigned_arm,
+            "allocation_version": 1,
+            "allocation_period": "campaign",
+        }
+
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=[enrolled("u1", "control"), enrolled("u2", "treatment")])
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        store = WarehouseArtifactStore(con, schema_name="assignment_cluster_arms")
+        with pytest.raises(CapabilityError) as refused:
+            publish_unit_day_artifact(experiment, resolver, store)
+        assert refused.value.code == "evidence.assignment.invalid"
+        assert refused.value.context["reason"] == "conflicting_cluster_arms"
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+_ORACLE_RELATIVE_LIFT = 13 / 7.5 - 1
+
+
+def _local_start_day_rows() -> tuple[list[dict], list[dict]]:
+    """Sixteen units enrolled at 12:01Z on Jan 1: control i<8, treatment i>=8.
+
+    Unit i's outcome sum is ``2 + i%8 + i%6 + 5*(i>=8)``, split between a 15:00Z event on
+    Jan 1 and a 00:00Z event on Jan 2. Both are day zero at UTC+12. The oracle lift is
+    mean(treatment) / mean(control) - 1 = 13 / 7.5 - 1, the readout's relative lift.
+    """
+    enrollments: list[dict] = []
+    outcomes: list[dict] = []
+    for i in range(16):
+        unit = f"u{i:02d}"
+        total = float(2 + i % 8 + i % 6 + 5 * (i >= 8))
+        enrollments.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 1, 12, 1),
+                "group_id": "control" if i < 8 else "treatment",
+            }
+        )
+        outcomes.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 1, 15, 0),
+                "event": "purchase",
+                "value": total - 1.0,
+            }
+        )
+        outcomes.append(
+            {
+                "unit_id": unit,
+                "ts": dt.datetime(2025, 1, 2, 0, 0),
+                "event": "purchase",
+                "value": 1.0,
+            }
+        )
+    # An unenrolled event on Jan 12 moves the data as-of bound past every enrolled window.
+    outcomes.append(
+        {"unit_id": "late", "ts": dt.datetime(2025, 1, 12), "event": "purchase", "value": 0.0}
+    )
+    return enrollments, outcomes
+
+
+_LOCAL_START_DAY_YAML = """
+fact_sources:
+  - name: outcomes
+    sql: SELECT * FROM outcome_events
+    timestamp_column: ts
+    entities: [unit_id]
+    facts:
+      - name: purchase
+        column: value
+exposures:
+  - name: enrollment
+    sql: SELECT unit_id, ts, group_id FROM enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: unit_id
+    fact: purchase
+    aggregation: sum
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: enrollment
+    unit: unit_id
+    start: {start}
+    end: 2025-01-09T00:00:00
+    day_boundary: UTC+12:00
+    control_group: control
+    plan: {{secondaries: [revenue]}}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("start", ["2025-01-02", "2025-01-02T00:00:00", "2025-01-02T23:30:00"])
+def test_local_start_day_capture_keeps_day_zero_outcomes_at_positive_offset(tmp_path, start):
+    """At UTC+12 every spelling of Jan 2 is local day Jan 2, whose midnight is Jan 1 12:00Z.
+
+    Capture must not prune from the raw wall clock (Jan 2 23:30Z), which drops the 15:00Z
+    day-zero outcomes. Captured and live readouts both report the oracle lift.
+    """
+    enrollments, outcomes = _local_start_day_rows()
+    con = ibis.duckdb.connect()
+    con.create_table("enrolled", obj=enrollments)
+    con.create_table("outcome_events", obj=outcomes)
+    yaml = _LOCAL_START_DAY_YAML.format(start=start)
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        captured = view_readout(experiment, resolver)
+        live = view_readout(experiment, resolver, coherence="live")
+        assert captured[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        assert live[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+@pytest.mark.integration
+def test_local_start_day_capture_opens_at_preperiod_midnight(tmp_path):
+    """Capture opens at the UTC instant of local midnight that starts the experiment's day.
+
+    At UTC+12 the start day Jan 2 opens at Jan 1 12:00Z. The Dec 31 23:00Z row lies before
+    that bound, and the Jan 1 12:00:00Z row sits exactly on it. Captured outcomes must start
+    at 12:00:00Z: an earlier bound keeps the Dec 31 row, a later one drops the 12:00:00 row.
+    Both rows carry large values, but each unit's 12:01Z enrollment makes them ineligible,
+    so the captured and live readouts both report the oracle lift.
+    """
+    enrollments, outcomes = _local_start_day_rows()
+    outcomes += [
+        {
+            "unit_id": "u01",
+            "ts": dt.datetime(2024, 12, 31, 23, 0),
+            "event": "purchase",
+            "value": 1000.0,
+        },
+        {
+            "unit_id": "u02",
+            "ts": dt.datetime(2025, 1, 1, 12, 0),
+            "event": "purchase",
+            "value": 1000.0,
+        },
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("enrolled", obj=enrollments)
+    con.create_table("outcome_events", obj=outcomes)
+    yaml = _LOCAL_START_DAY_YAML.format(start="2025-01-02")
+    experiment, resolver = from_definitions(_write_defs(tmp_path, yaml), con, experiment_name="exp")
+    try:
+        captured = view_readout(experiment, resolver)
+        live = view_readout(experiment, resolver, coherence="live")
+        assert captured[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        assert live[0].require_lift().value == pytest.approx(_ORACLE_RELATIVE_LIFT)
+        with bound_source(resolver).readout_snapshot(
+            metrics=metrics(experiment, resolver), population="assigned"
+        ) as pinned:
+            session = _captured_source_session(pinned)
+            earliest = session.source_sql("SELECT * FROM outcome_events").ts.min().execute()
+        assert earliest == dt.datetime(2025, 1, 1, 12, 0)
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+_CUTOFF_YAML = """
+dialect: duckdb
+fact_sources:
+  - name: events
+    sql: SELECT * FROM events
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: revenue
+        column: value
+      - name: enrolled
+        column: null
+      - name: clicked
+        column: null
+exposures:
+  - name: assignment
+    fact: enrolled
+metrics:
+  - name: revenue
+    type: mean
+    entity: user_id
+    fact: revenue
+    aggregation: sum
+    window_days: 1
+experiments:
+  - name: exp
+    exposure: assignment
+    unit: user_id
+    start: 2025-03-01T00:00:00
+    end: 2025-03-31T00:00:00
+    control_group: C
+    plan:
+      secondaries: [revenue]
+    design:
+      mechanism: encouragement
+      uptake:
+        fact: clicked
+      one_sided: true
+      exclusion_restriction:
+        justification: Only uptake changes the outcome
+"""
+
+_CUTOFF = dt.datetime(2025, 3, 9, 9, 0, tzinfo=dt.UTC)
+
+
+def _cutoff_event(uid: str, arm: str, event: str, value: float, ts: dt.datetime) -> dict[str, Any]:
+    return {
+        "user_id": uid,
+        "group_id": arm,
+        "ts": ts,
+        "event": event,
+        "value": value,
+        "experiment_id": "exp",
+    }
+
+
+def _cutoff_analysis(
+    tmp_path,
+    late_enrolled_at: dt.datetime,
+    store: Literal["auto", "always", "none"] = "auto",
+    definitions_yaml: str = _CUTOFF_YAML,
+):
+    """Two pre-cutoff units per arm, plus one treatment enrollment at *late_enrolled_at*.
+
+    Pre-cutoff outcomes are C=[2, 4] and T=[6, 8], all inside the one-day window.
+    """
+    enrolled = dt.datetime(2025, 3, 1, 10)
+    revenue = dt.datetime(2025, 3, 1, 12)
+    rows = [
+        _cutoff_event("C1", "C", "enrolled", 0.0, enrolled),
+        _cutoff_event("C2", "C", "enrolled", 0.0, enrolled),
+        _cutoff_event("T1", "T", "enrolled", 0.0, enrolled),
+        _cutoff_event("T2", "T", "enrolled", 0.0, enrolled),
+        _cutoff_event("C1", "C", "revenue", 2.0, revenue),
+        _cutoff_event("C2", "C", "revenue", 4.0, revenue),
+        _cutoff_event("T1", "T", "revenue", 6.0, revenue),
+        _cutoff_event("T2", "T", "revenue", 8.0, revenue),
+        _cutoff_event("T1", "T", "clicked", 0.0, revenue),
+        _cutoff_event("T3", "T", "enrolled", 0.0, late_enrolled_at),
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=rows)
+    experiment, resolver = from_definitions(
+        _write_defs(tmp_path, definitions_yaml),
+        con,
+        experiment_name="exp",
+        source_snapshot_evidence=SourceSnapshotEvidence(_CUTOFF),
+        store=store,
+    )
+    return con, experiment, resolver
+
+
+def _outcome_arms(resolver) -> dict[str, tuple[int, float]]:
+    """Per-arm (outcome n, outcome mean) from the live moments the readout consumes."""
+    source = bound_source(resolver)
+    metric = next(item for item in source.context.metrics if item.name == "revenue")
+    return {
+        row["group_id"]: (row["n"], row["ref_y"] + row["cy1"] / row["n"])
+        for row in _moments(source, metric, grain="total")
+    }
+
+
+def test_materialized_outcomes_exclude_post_cutoff_enrollment_on_repeat_reads(tmp_path):
+    """A materialized spine built from the cutoff cohort drops late enrollees on each read."""
+    con, _experiment, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 9, 10), store="always"
+    )
+    try:
+        assert _outcome_arms(resolver) == {"C": (2, 3.0), "T": (2, 7.0)}
+        assert _outcome_arms(resolver) == {"C": (2, 3.0), "T": (2, 7.0)}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_outcomes_exclude_post_cutoff_enrollment_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        assert _outcome_arms(adopted[1]) == {"C": (2, 3.0), "T": (2, 7.0)}
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+_CUTOFF_DESIGN = Encouragement(
+    control_group="C",
+    uptake=UptakeSpec(fact="clicked"),
+    exclusion_restriction=ExclusionRestriction(justification="Only uptake changes the outcome"),
+    one_sided=True,
+)
+
+
+def _cutoff_compliance_arms(summary) -> dict[str, tuple[int, float]]:
+    return {arm.group_id: (arm.n_units, arm.uptake_total) for arm in summary.arms}
+
+
+def test_compliance_excludes_post_cutoff_enrollment_like_outcomes(tmp_path):
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    try:
+        summary = bound_source(resolver).compliance_summary(_CUTOFF_DESIGN)
+        assert _cutoff_compliance_arms(summary) == {"C": (2, 0.0), "T": (2, 1.0)}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+# An open-ended experiment has no declared horizon, so the day axis follows the data.
+_OPEN_ENDED_CUTOFF_YAML = _CUTOFF_YAML.replace("    end: 2025-03-31T00:00:00\n", "")
+
+
+def test_compliance_dates_stop_at_the_cutoff_for_post_cutoff_enrollment(tmp_path):
+    """A post-cutoff enrollee does not extend the compliance day axis past the cutoff."""
+    con, _, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-01"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_stop_at_the_cutoff_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(
+        tmp_path, dt.datetime(2025, 3, 20, 10), definitions_yaml=_OPEN_ENDED_CUTOFF_YAML
+    )
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_compliance_dates_stop_at_the_cutoff_under_a_declared_horizon(tmp_path):
+    """A declared horizon does not extend the compliance day axis past the snapshot cutoff."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    try:
+        days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        assert days[-1] == "2025-03-09"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_dates_match_live_under_a_declared_horizon(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 20, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        live_days = sorted(str(day) for day in bound_source(resolver).compliance_dates())
+        adopted_days = sorted(str(day) for day in bound_source(adopted[1]).compliance_dates())
+        assert live_days[-1] == "2025-03-09"
+        assert adopted_days == live_days
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+def test_group_data_assigned_counts_keep_post_cutoff_enrollee(tmp_path):
+    """The dashboard's assigned count includes a unit enrolled after the cutoff; that unit has
+    no observed outcome, so it is not eligible."""
+    con, _, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    try:
+        metric = next(item for item in resolver._binding.metrics if item.name == "revenue")
+        cells = {
+            row.group_id: row
+            for row in bound_source(resolver).dashboard_group_data(metrics=(metric,))
+        }
+        assert (cells["C"].assigned_units, cells["C"].eligible_units) == (2, 2)
+        assert (cells["T"].assigned_units, cells["T"].eligible_units) == (3, 2)
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_adopted_compliance_excludes_post_cutoff_enrollment_like_live(tmp_path):
+    con, experiment, resolver = _cutoff_analysis(tmp_path, dt.datetime(2025, 3, 9, 10))
+    adopted = None
+    try:
+        con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+        store = WarehouseArtifactStore(con, schema_name="artifacts")
+        context = artifact_context(experiment, resolver)
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        summary = bound_source(adopted[1]).compliance_summary(_CUTOFF_DESIGN)
+        assert _cutoff_compliance_arms(summary) == {"C": (2, 0.0), "T": (2, 1.0)}
+    finally:
+        if adopted is not None:
+            adopted[1].close()
+        resolver.close()
+        con.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("late_enrolled_at", "treatment_outcome_n"),
+    [
+        # Exactly at the cutoff is still observed, so the unit is an eligible zero.
+        (dt.datetime(2025, 3, 9, 9, 0), 3),
+        # One microsecond after the cutoff is excluded from outcomes.
+        (dt.datetime(2025, 3, 9, 9, 0, 0, 1), 2),
+        # Earlier the same day is observed, so the unit stays eligible.
+        (dt.datetime(2025, 3, 9, 8, 0), 3),
+        # Later the same day is after the cutoff, so the unit is excluded.
+        (dt.datetime(2025, 3, 9, 10, 0), 2),
+        # The next day is after the cutoff, so the unit is excluded.
+        (dt.datetime(2025, 3, 10, 8, 0), 2),
+    ],
+)
+def test_cutoff_boundary_controls_decide_outcome_eligibility(
+    tmp_path, late_enrolled_at, treatment_outcome_n
+):
+    """Control: only exposures strictly after the observation cutoff leave the outcome cohort."""
+    con, experiment, resolver = _cutoff_analysis(tmp_path, late_enrolled_at)
+    try:
+        outcomes = _outcome_arms(resolver)
+        assert outcomes["C"] == (2, pytest.approx(3.0))
+        treatment_n, treatment_mean = outcomes["T"]
+        assert treatment_n == treatment_outcome_n
+        # The third treatment unit contributes a zero when it is eligible.
+        expected_mean = 7.0 if treatment_n == 2 else 14.0 / 3.0
+        assert treatment_mean == pytest.approx(expected_mean)
+        assert _enrolled_by_arm((experiment, resolver)) == {"C": 2, "T": 3}
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+def _asof_cells(directory: Path, late_enrolled_at: dt.datetime) -> dict[tuple[str, Any], Any]:
+    """Per-arm, per-day as-of outcome values from the live as-of view."""
+    con, experiment, resolver = _cutoff_analysis(directory, late_enrolled_at)
+    try:
+        rows = view_readout(experiment, resolver, View(view="asof", grain="asof", values=True))
+        return {
+            (row.group_id, row.ds): None if row.value is None else row.value.value for row in rows
+        }
+    finally:
+        cast(Any, resolver).close()
+        con.disconnect()
+
+
+def test_asof_view_excludes_same_day_post_cutoff_enrollment_like_next_day(tmp_path):
+    """A same-day enrollment after the cutoff adds no as-of outcome row, as a next-day one does."""
+    same_day = tmp_path / "same_day"
+    next_day = tmp_path / "next_day"
+    same_day.mkdir()
+    next_day.mkdir()
+    observed = _asof_cells(same_day, dt.datetime(2025, 3, 9, 10))
+    excluded = _asof_cells(next_day, dt.datetime(2025, 3, 10, 8))
+    assert observed
+    assert observed == excluded
+    by_group = sorted(observed.items(), key=lambda item: item[0][1])
+    latest = {group: value for (group, _ds), value in by_group}
+    assert latest == pytest.approx({"C": 3.0, "T": 7.0})

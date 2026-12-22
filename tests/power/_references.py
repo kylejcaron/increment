@@ -21,6 +21,8 @@
   probabilities, so Genz's own integration noise (observed to drift up to
   ~2.6e-7 across SciPy's Genz implementations) dominates the result --
   prefer ``simpson_walk`` for upper-only validation.
+* ``mixture_boundary``: the documented Gaussian-mixture z boundary at an
+  information time, with its tuning root found by ``scipy.optimize.brentq``.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.integrate import quad
+from scipy.optimize import brentq
 from scipy.stats import norm
 
 JOINT_NORMAL_ABS_TOL = 2e-7
@@ -42,6 +45,16 @@ def exact_one_look(c: float, drift_z: float) -> tuple[float, float]:
     top = float(norm.sf(c - drift_z))
     bottom = float(norm.sf(c + drift_z))
     return top, top + bottom
+
+
+def mixture_boundary(t: float, alpha: float, *, upper_only: bool = False) -> float:
+    """``c(t)`` with ``c^2 = (1 + 1/(r t)) (log(1 + r t) - 2 log alpha_b)``,
+    where ``r - log(1 + r) = -2 log alpha`` and ``alpha_b`` is ``alpha`` for
+    an either-side exit and ``2 alpha`` for a one-sided cell."""
+    target = -2.0 * math.log(alpha)
+    r = brentq(lambda x: x - math.log1p(x) - target, 1e-12, 2.0 * target + 2.0, xtol=1e-15)
+    boundary_alpha = 2.0 * alpha if upper_only else alpha
+    return math.sqrt((1.0 + 1.0 / (r * t)) * (math.log1p(r * t) - 2.0 * math.log(boundary_alpha)))
 
 
 def quad_two_look(

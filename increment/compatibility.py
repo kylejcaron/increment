@@ -10,6 +10,7 @@ from typing import Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from increment import errors as _errors
 from increment.errors import (
     CapabilityError,
     CodedError,
@@ -17,8 +18,8 @@ from increment.errors import (
     InvalidRequestError,
     RefusalSpec,
     UnsupportedRequestError,
-    raiser,
     refusals,
+    refuse,
 )
 
 
@@ -266,7 +267,14 @@ _REFUSALS: dict[str, RefusalSpec] = {
         "compatibility.multiplier": "multiplier must be >= 1",
     },
 )
-_raise = raiser(_REFUSALS)
+
+
+def _raise(code: str, /, **context: object) -> NoReturn:
+    # Codes raised by several modules (such as the readout's percentile refusal) are
+    # owned by increment.errors; this module re-raises them without owning them.
+    spec = _REFUSALS[code] if code in _REFUSALS else _errors.SHARED_REFUSALS[code]
+    refuse(spec, **context)
+
 
 # Public read-only view limited to the arm/contrast compatibility catalog;
 # _REFUSALS also holds this module's own non-compatibility refusals.

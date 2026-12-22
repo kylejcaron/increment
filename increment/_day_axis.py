@@ -56,7 +56,11 @@ from increment.errors import (
     UnsupportedRequestError,
     refuse,
 )
-from increment.estimation.encouragement import ESTIMANDS, estimate_compliance
+from increment.estimation.encouragement import (
+    ESTIMANDS,
+    estimate_compliance,
+    validate_day_axis_lift_identification,
+)
 from increment.estimation.engine import (
     UNBOUNDED_RETENTION_DAILY_REMEDY,
     _validate_methods,
@@ -206,7 +210,10 @@ def validate_lift_request(
         route=route,
         experiment=experiment,
     )
-    return _resolve_lift_estimands(req.estimands, design)
+    normalized = _resolve_lift_estimands(req.estimands, design)
+    if req.caller == "run_asof_lift":
+        validate_day_axis_lift_identification(design, req.estimands, req.metrics)
+    return normalized
 
 
 def _compliance_readouts(
@@ -1271,6 +1278,7 @@ def _fill_daily_domain_gaps(rows: list[Any], req: DayAxisRequest) -> list[Any]:
                         update={
                             "ds": day,
                             "value": None,
+                            "interval_unavailable_reason": None,
                             "unavailable": "missing_metric_observations",
                             "n": 0,
                         }
@@ -1373,6 +1381,7 @@ def _scope_day_axis_rows(  # noqa: PLR0913
     identity_rows: Sequence[Any] | None = None,
     advisories: CellAdvisories | None = None,
     family_cells: Sequence[CellKey] = (),
+    checkpoint_accounting: Any = None,
 ):
     """Attach source-local scope, and a skip metric's population to its lift rows.
 
@@ -1429,6 +1438,7 @@ def _scope_day_axis_rows(  # noqa: PLR0913
         artifact_provenance=artifact_provenance(source),
         advisories={} if advisories is None else advisories,
         family_cells=family_cells,
+        checkpoint_accounting=checkpoint_accounting,
     )
     if result.metadata is not None:
         from increment._immutable import _FrozenMapping
@@ -1802,6 +1812,7 @@ class DayAxisReadouts:
             correction = normalize_display_correction(asof_policy.correction)
             checkpoint_advisories: dict[CellKey, tuple[ReadoutAdvisory, ...]] = {}
             unrequested: list[Any] = []
+            checkpoint: list[Any] = []
             rows = readouts.asof_lift(
                 self._src,
                 metrics=[m.name for m in req.metrics],
@@ -1813,6 +1824,7 @@ class DayAxisReadouts:
                 _population=req.population,
                 _cell_advisories=checkpoint_advisories,
                 _unrequested=unrequested,
+                _checkpoint=checkpoint,
             )
             source_by_dimension = {
                 breakout.property: breakout.source
@@ -1838,6 +1850,7 @@ class DayAxisReadouts:
                     execution_context=self._metadata_context,
                     scope=scope,
                     family_cells=tuple(CellKey.from_row(row) for row in unrequested_projected),
+                    checkpoint_accounting=checkpoint[0] if checkpoint else None,
                     advisories=carried_advisories(
                         checkpoint_advisories, zip(rows, projected, strict=True)
                     ),
@@ -2106,9 +2119,9 @@ def _validate_day_axis_before_context(
     binding: SourceBinding, req: DayAxisRequest, execution_context=None
 ) -> None:
     source = binding.source
-
     if day_axis_requires_preflight(source, req, execution_active=execution_context is not None):
-        validate_day_axis(
+        validate = validate_lift_request if req.caller.endswith("_lift") else validate_day_axis
+        validate(
             req,
             src=source,
             design=binding.design,

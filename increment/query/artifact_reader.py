@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, Self, cast
 import ibis
 import ibis.expr.types as ir
 
+from increment._canonical import canonical_json_loads
 from increment._evidence_types import (
     BreakoutIdentity,
     ComplianceArm,
@@ -30,6 +31,7 @@ from increment._evidence_types import (
     validate_compliance_design_match,
 )
 from increment._frame_validation import FRAME_UNIT_FRAME_PANEL
+from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._metric_specs import MetricSpec, coerce_metrics, synthesise_metric
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW
 from increment._source_types import EvidenceCapabilities, _BuiltinMomentSource
@@ -44,17 +46,19 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation._readout_refusals import refuse_observational_quantile
-from increment.query._timestamps import _utc_timestamp_literal
+from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS,
     ArtifactSnapshot,
     ArtifactStore,
     _with_sum_within_extrema_sql,
     open_trusted_manifest_snapshot,
+    surface_ratio_window_mismatch,
 )
 from increment.query.artifact_publish import _effective_snapshot_edge
 from increment.query.builders import (
     _censor_to_observable_window,
+    _elapsed_uptake_end,
     _final_maturity_day,
     _local_date_at_offset,
     asof_group_summary,
@@ -66,8 +70,10 @@ from increment.query.builders import (
     group_summary,
     join_breakout_dimension,
     join_pre_period_covariate,
+    observed_outcome_cohort,
     panel_spine,
     unit_totals,
+    units_after_cutoff,
     window_bound_stats,
     winsorize_unit_totals,
 )
@@ -96,7 +102,7 @@ from increment.semantics.models import (
     RatioMetric,
     RetentionMetric,
 )
-from increment.sequential_source import SequentialSourceMixin
+from increment.sequential_source import SequentialSourceMixin, registered_arms
 from increment.sources import Grain, SourceOperation
 
 if TYPE_CHECKING:
@@ -710,7 +716,7 @@ def _declared_metric_definitions(canonical_json: str) -> dict[str, Mapping[str, 
     invalid = False
     declared: dict[str, Mapping[str, Any]] = {}
     try:
-        payload = json.loads(canonical_json)
+        payload = canonical_json_loads(canonical_json)
         items = payload["definitions"]["metrics"]
         adapter: TypeAdapter[Metric] = TypeAdapter(Metric)
         for item in items:
@@ -736,6 +742,7 @@ def _declared_metric_definitions(canonical_json: str) -> dict[str, Mapping[str, 
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         if isinstance(exc, CodedError) and exc.code == "design.mechanism_unsupported":
             raise
+        surface_ratio_window_mismatch(exc)
         invalid = True
     if invalid:
         _relation_refuse(
@@ -929,13 +936,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
             population=request.population,
             versions=reduced.versions,
             periods=(
-                tuple(None if period is None else json.loads(period) for period in reduced.periods)
+                tuple(
+                    None if period is None else canonical_json_loads(period)
+                    for period in reduced.periods
+                )
                 if json_periods
                 else tuple(None if period == "" else period for period in reduced.periods)
             ),
             arm_counts=(
                 tuple(
-                    (version, None if period is None else json.loads(period), arm, count)
+                    (version, None if period is None else canonical_json_loads(period), arm, count)
                     for version, period, arm, count in reduced.arm_counts
                 )
                 if json_periods
@@ -951,7 +961,6 @@ class ArtifactMomentSource(SequentialSourceMixin):
 
     def declaration_identity(self) -> Mapping[str, Any]:
         """Return artifact schema declarations, excluding generation identity."""
-        import json
 
         def relation_schema(reference):
             return {
@@ -965,7 +974,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             "artifact_format": self._manifest.artifact_format,
             "experiment_id": self._manifest.experiment_id,
             "day_boundary": self._manifest.day_boundary,
-            "context": json.loads(self._manifest.context.canonical_json),
+            "context": canonical_json_loads(self._manifest.context.canonical_json),
             "base_relations": {
                 "exposures": relation_schema(self._manifest.base.exposures),
                 "measure_stats": relation_schema(self._manifest.base.measure_stats),
@@ -1402,7 +1411,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
 
     def _declared_observation_end(self) -> dt.date | None:
         """The experiment's declared observation edge day, from the admitted context."""
-        stored = json.loads(self._manifest.context.canonical_json)["window_days"]
+        stored = canonical_json_loads(self._manifest.context.canonical_json)["window_days"]
         horizon = stored["observation_horizon"]
         return None if horizon is None else dt.date.fromisoformat(horizon)
 
@@ -1773,7 +1782,10 @@ class ArtifactMomentSource(SequentialSourceMixin):
             spine_edge = calendar_end if spine_edge is None else min(spine_edge, calendar_end)
             metric_edge = calendar_end if metric_edge is None else min(metric_edge, calendar_end)
         end_date_expr = _day_edge_scalar(spine_edge)
-        spine = panel_spine(exposures, experiment, end_date=end_date_expr)
+        outcome_exposures = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
+        spine = panel_spine(outcome_exposures, experiment, end_date=end_date_expr)
 
         def panel_for(measure_key: str) -> Any:
             # A day axis never includes a late enrollee's null-date
@@ -1899,11 +1911,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 ),
             )
         else:
-            if (
-                completed_windows_only
-                and (isinstance(metric, RatioMetric) or uptake_panel is not None)
-                and _final_maturity_day(metric) is not None
-            ):
+            if completed_windows_only and _final_maturity_day(metric) is not None:
                 panel = _censor_to_observable_window(
                     panel, metric, experiment, metric_edge, warn_on_censoring=False
                 )
@@ -2150,9 +2158,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             capture_relations,
             validate_relational_capture,
         )
-        from increment.sequential_state import model_adjustment, sequential_refuse
+        from increment.sequential_state import (
+            model_adjustment,
+            resolve_capture_parent,
+            sequential_refuse,
+        )
 
-        previous = previous if previous is not None else getattr(self, "_sequential_snapshot", None)
+        previous = resolve_capture_parent(previous, getattr(self, "_sequential_snapshot", None))
         # A registered adjustment reads the metric's published cuped_preperiod
         # extension, the same per-unit total fixed-horizon CUPED reads here.
         declared = getattr(self.context.plan.inference, "registration", None)
@@ -2193,7 +2205,10 @@ class ArtifactMomentSource(SequentialSourceMixin):
         def final_day(table):
             return _local_date(table.first_exposure_ts, experiment) + window
 
-        cohort = exposures.filter(final_day(exposures) <= ibis.literal(as_of))
+        observed = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
+        cohort = observed.filter(final_day(observed) <= ibis.literal(as_of))
 
         def uptake():
             design = self.context.design
@@ -2217,8 +2232,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             inputs = trigger_source._triggered_reduction_inputs(
                 metrics[triggered_registration.models[0].metric]
             )
-            trigger_cohort = inputs.exposures.filter(
-                final_day(inputs.exposures) <= ibis.literal(as_of)
+            observed_trigger = observed_outcome_cohort(
+                inputs.exposures,
+                inputs.exposures.first_exposure_ts,
+                self._manifest.observation_cutoff_ts,
+            )
+            trigger_cohort = observed_trigger.filter(
+                final_day(observed_trigger) <= ibis.literal(as_of)
             )
 
             def trigger_outcome(model):
@@ -2236,6 +2256,8 @@ class ArtifactMomentSource(SequentialSourceMixin):
                     pre_stats=self._cuped_pre_stats(metric) if metric.name in adjusted else None,
                 )
 
+            # triggered_counts() also checks the published counts against trigger membership.
+            published_triggered = facade.triggered_counts()[1]
             triggered = capture_relations(
                 self,
                 trigger_outcome,
@@ -2247,7 +2269,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 previous=None if previous is None else previous.triggered,
                 covariate=covariate,
                 population="triggered",
-                assignment_counts=facade.triggered_counts()[1],
+                assignment_counts=self._enrolled_unit_counts(
+                    inputs.exposures,
+                    experiment,
+                    as_of,
+                    arms=registered_arms(triggered_registration),
+                    published=published_triggered,
+                ),
                 final_day=final_day,
             )
 
@@ -2272,7 +2300,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             as_of=as_of,
             previous=previous,
             covariate=covariate,
-            assignment_counts=self.assignment_counts(population="assigned"),
+            assignment_counts=self._enrolled_unit_counts(
+                exposures,
+                experiment,
+                as_of,
+                arms=registered_arms(registration),
+                published=self.assignment_counts(population="assigned"),
+            ),
             triggered=triggered,
             final_day=final_day if monitor_triggered else None,
         )
@@ -2328,7 +2362,9 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """Per-group enrolled unit counts -- a bounded `group_by` aggregate
         over `exposures`, never a caller of the per-unit reduction
         `unit_frame()` executes."""
-        exposures = self._ensure("exposures")
+        return self._group_unit_counts(self._ensure("exposures"))
+
+    def _group_unit_counts(self, exposures) -> dict[str, int]:
         counts = exposures.group_by("group_id").agg(n=exposures.count())
         return {
             str(row["group_id"]): int(row["n"])
@@ -2336,14 +2372,42 @@ class ArtifactMomentSource(SequentialSourceMixin):
             if row["group_id"] is not None
         }
 
+    def _enrolled_unit_counts(
+        self, exposures, experiment, as_of, *, arms: Sequence[str], published: dict[str, int]
+    ) -> dict[str, int]:
+        """Per-group units first exposed on or before the capture horizon.
+
+        Registered ``arms`` with no unit enrolled by the horizon stay in the
+        result, at zero. Mixed and unassigned accounting has no dated
+        counterpart, so those source-wide entries carry over from ``published``.
+        """
+        from increment.query.builders import _local_date
+
+        counts = dict.fromkeys(arms, 0)
+        counts.update(
+            self._group_unit_counts(
+                exposures.filter(
+                    _local_date(exposures.first_exposure_ts, experiment) <= ibis.literal(as_of)
+                )
+            )
+        )
+        for label in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL):
+            if label in published:
+                counts[label] = published[label]
+        return counts
+
     def cluster_counts(self) -> dict[str, int]:
         """This reader carries no cluster extension -- only the facade's
         `cluster_identity` extension can answer a cluster-grain count."""
         if isinstance(self.context.design, Encouragement) and self.context.cluster is not None:
+            cluster = self.context.cluster
+            # Assignment counts span every enrolled unit, not the observation-cutoff cohort.
+            exposures = self._with_cluster_identity(self._assigned_exposures(), cluster)
+            counts = exposures.group_by("group_id").aggregate(n=exposures[cluster].nunique())
             return {
-                arm.group_id: arm.n_clusters
-                for arm in self.compliance_summary(self.context.design).arms
-                if arm.n_clusters is not None
+                str(row["group_id"]): int(row["n"])
+                for row in _rows(self._snapshot.execute(counts))
+                if row["group_id"] is not None
             }
         refuse(
             _ARTIFACT_GRAIN,
@@ -2623,11 +2687,12 @@ class ArtifactMomentSource(SequentialSourceMixin):
         )
         invalid_time = joined.first_uptake_ts < joined.first_exposure_ts
         if design.uptake.window_days is not None:
-            window_end = joined.first_exposure_ts + ibis.interval(days=design.uptake.window_days)
+            window_end = _elapsed_uptake_end(joined.first_exposure_ts, design.uptake.window_days)
+            uptake_ts = _naive_utc(joined.first_uptake_ts)
             invalid_time = (
                 invalid_time
-                | (joined.first_uptake_ts > window_end)
-                | ((joined.first_uptake_ts == window_end) & ~joined.uptake)
+                | (uptake_ts > window_end)
+                | ((uptake_ts == window_end) & ~joined.uptake)
             )
         checks = joined.aggregate(
             n=joined.count(),
@@ -2659,6 +2724,9 @@ class ArtifactMomentSource(SequentialSourceMixin):
         """Enrollment dates, or a dense trigger-entry history through uptake."""
         design = cast(Encouragement, self.context.design)
         exposures = self._ensure("exposures")
+        exposures = observed_outcome_cohort(
+            exposures, exposures.first_exposure_ts, self._manifest.observation_cutoff_ts
+        )
         uptake = self._uptake_relation(design)
         extension = next(
             ext for ext in self._manifest.extensions if ext.kind == "encouragement_uptake"
@@ -2723,7 +2791,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
                 trigger_days[0] + dt.timedelta(days=offset)
                 for offset in range((last - trigger_days[0]).days + 1)
             ]
-        edge = self._declared_observation_end() or extension.observation_edge
+        declared_end = self._declared_observation_end()
+        stored_edge = extension.observation_edge
+        # The stored edge already carries the cutoff cap, so it can only tighten the declared end.
+        edge = (
+            declared_end
+            if stored_edge is None
+            else stored_edge
+            if declared_end is None
+            else min(declared_end, stored_edge)
+        )
         if edge is not None:
             end_date = ibis.literal(edge)
         elif "observation_edge" in extension.model_fields_set:
@@ -2736,6 +2813,48 @@ class ArtifactMomentSource(SequentialSourceMixin):
         spine = panel_spine(exposures, experiment, end_date=cast("ir.Scalar", end_date))
         days = spine.filter(spine.ds.notnull()).select("ds").distinct().order_by("ds")
         return [row["ds"] for row in _rows(self._snapshot.execute(days))]
+
+    def _assigned_exposures(self):
+        """Every enrolled unit in the population, before the observation cutoff."""
+        exposures = self._ensure("exposures")
+        if self._population_units is not None:
+            exposures = restrict_to_units(exposures, self._population_units)
+        return exposures
+
+    def _with_cluster_identity(self, exposures: Any, cluster: str) -> Any:
+        """Attach the certified cluster identity, refusing incomplete or arm-impure identities."""
+        from increment.query.schemas import ARTIFACT_RELATION_SCHEMAS
+
+        matches = [
+            ext
+            for ext in self._manifest.extensions
+            if ext.kind == "cluster_identity" and ext.cluster_name == cluster
+        ]
+        if len(matches) != 1:
+            invalid_compliance_state("clustered compliance requires cluster identity evidence")
+        identities = self._snapshot.verify_relation(
+            matches[0].relation, expected_role="cluster_identity"
+        )
+        if _schema_names(identities) != tuple(
+            field[0] for field in ARTIFACT_RELATION_SCHEMAS["cluster_identity"]
+        ):
+            invalid_compliance_state("invalid cluster identity relation")
+        joined = exposures.left_join(identities, ["experiment_id", "unit_id"])
+        exposures = joined.select(
+            *[exposures[name] for name in exposures.columns], **{cluster: identities.cluster_id}
+        )
+        checks = exposures.aggregate(n=exposures.count(), missing=exposures[cluster].isnull().any())
+        distinct = exposures.select("unit_id").distinct()
+        row = _rows(
+            self._snapshot.execute(checks.cross_join(distinct.aggregate(unique=distinct.count())))
+        )[0]
+        purity = exposures.group_by(cluster).aggregate(arms=exposures.group_id.nunique())
+        mixed = _rows(self._snapshot.execute(purity.aggregate(mixed=(purity.arms > 1).any())))[0][
+            "mixed"
+        ]
+        if row["missing"] or row["n"] != row["unique"] or mixed:
+            invalid_compliance_state("cluster identities must be complete, unique and arm-pure")
+        return exposures
 
     def compliance_summary(
         self,
@@ -2767,10 +2886,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
             uptake = uptake.filter(
                 _local_date_at_offset(uptake.first_uptake_ts, offset) <= ibis.literal(as_of)
             )
+        # The compliance cohort is the population the cutoff observed: a unit anchored after
+        # the cutoff must not count as a non-uptaker. The summary names the cutoff only when
+        # it removed an enrolled unit; otherwise the cohort is the full enrollment.
+        cutoff = self._manifest.observation_cutoff_ts
+        removed_units = units_after_cutoff(exposures, exposures.first_exposure_ts, cutoff)
+        cutoff_removed_units = removed_units is not None and bool(
+            _rows(self._snapshot.execute(removed_units.limit(1)))
+        )
+        exposures = observed_outcome_cohort(exposures, exposures.first_exposure_ts, cutoff)
         if completed_windows_only:
-            uptake_completion_ts = exposures.first_exposure_ts + ibis.interval(
-                days=design.uptake.window_days
-            )
             exposures = exposures.filter(
                 exposures.first_exposure_date + ibis.interval(days=design.uptake.window_days)
                 <= ibis.literal(as_of)
@@ -2784,46 +2909,16 @@ class ArtifactMomentSource(SequentialSourceMixin):
                     - day_boundary_offset(self._manifest.day_boundary)
                 ).replace(tzinfo=dt.UTC)
                 exposures = exposures.filter(
-                    uptake_completion_ts
-                    <= _utc_timestamp_literal(exposures.first_exposure_ts, certified_edge_exclusive)
+                    exposures.first_exposure_ts
+                    <= _utc_timestamp_literal(
+                        exposures.first_exposure_ts,
+                        certified_edge_exclusive
+                        - dt.timedelta(days=cast(int, design.uptake.window_days)),
+                    )
                 )
         cluster = self.context.cluster
         if cluster is not None:
-            from increment.query.schemas import ARTIFACT_RELATION_SCHEMAS
-
-            matches = [
-                ext
-                for ext in self._manifest.extensions
-                if ext.kind == "cluster_identity" and ext.cluster_name == cluster
-            ]
-            if len(matches) != 1:
-                invalid_compliance_state("clustered compliance requires cluster identity evidence")
-            identities = self._snapshot.verify_relation(
-                matches[0].relation, expected_role="cluster_identity"
-            )
-            if _schema_names(identities) != tuple(
-                field[0] for field in ARTIFACT_RELATION_SCHEMAS["cluster_identity"]
-            ):
-                invalid_compliance_state("invalid cluster identity relation")
-            joined = exposures.left_join(identities, ["experiment_id", "unit_id"])
-            exposures = joined.select(
-                *[exposures[name] for name in exposures.columns], **{cluster: identities.cluster_id}
-            )
-            checks = exposures.aggregate(
-                n=exposures.count(), missing=exposures[cluster].isnull().any()
-            )
-            distinct = exposures.select("unit_id").distinct()
-            row = _rows(
-                self._snapshot.execute(
-                    checks.cross_join(distinct.aggregate(unique=distinct.count()))
-                )
-            )[0]
-            purity = exposures.group_by(cluster).aggregate(arms=exposures.group_id.nunique())
-            mixed = _rows(self._snapshot.execute(purity.aggregate(mixed=(purity.arms > 1).any())))[
-                0
-            ]["mixed"]
-            if row["missing"] or row["n"] != row["unique"] or mixed:
-                invalid_compliance_state("cluster identities must be complete, unique and arm-pure")
+            exposures = self._with_cluster_identity(exposures, cluster)
         joined = exposures.left_join(uptake, ["experiment_id", "unit_id"])
         totals = joined.select(
             *[exposures[name] for name in exposures.columns],
@@ -2857,6 +2952,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
             cluster=cluster,
             as_of=as_of,
             arms=tuple(ComplianceArm(**row) for row in rows.values()),
+            observation_cutoff=cutoff if cutoff_removed_units else None,
         )
 
     def _refuse_bound_observational_quantile(self, metric: Metric) -> NoReturn:
@@ -2906,7 +3002,11 @@ class ArtifactMomentSource(SequentialSourceMixin):
             return
         from increment._source_identity import source_identity
         from increment.decision_wire import compiled_plan_to_json
-        from increment.sources import MOMENTS_FORMAT, stamp_fixed_rows, write_moments_table
+        from increment.sources import (
+            MOMENTS_FORMAT,
+            stamp_fixed_rows,
+            write_moments_table,
+        )
 
         compliance = (
             self.compliance_summary(self.context.design)
@@ -2932,14 +3032,20 @@ class ArtifactMomentSource(SequentialSourceMixin):
             ),
             metric_missingness=self.context.metric_missingness,
         )
-        write_moments_table(path, rows, MOMENTS_FORMAT)
+        write_moments_table(
+            path,
+            rows,
+            MOMENTS_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self.context.metrics),
+        )
 
     def _export_counts(self, compliance: Any) -> dict[str, int] | None:
         """Assignment counts carried by an export, when the artifact certifies them."""
         if any(ext.kind == "assignment_counts" for ext in self._manifest.extensions):
             return self.unit_counts()
         if compliance is not None:
-            return {arm.group_id: arm.n_units for arm in compliance.arms}
+            return self._group_unit_counts(self._assigned_exposures())
         return None
 
     def _export_portable_moments(self, path: str | Path, requests: Any) -> None:
@@ -2994,7 +3100,13 @@ class ArtifactMomentSource(SequentialSourceMixin):
             ),
             metric_missingness=self.context.metric_missingness,
         )
-        write_moments_table(path, rows, CUPED_EVIDENCE_FORMAT)
+        write_moments_table(
+            path,
+            rows,
+            CUPED_EVIDENCE_FORMAT,
+            constructor=type(self).__name__,
+            metric_declared=bool(self.context.metrics),
+        )
 
     def sql(self, *, grain: Grain = "total") -> dict[str, str]:
         from increment._evidence_refusals import refuse_operation

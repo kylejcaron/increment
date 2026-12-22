@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date, datetime
 from fractions import Fraction
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -29,6 +29,7 @@ from increment._evidence_types import (
     ContrastStatsRequest,
     DayAxisRequest,
     MetricEvidenceRequest,
+    UnitDayRowsRequest,
 )
 from increment.errors import CodedError
 from increment.evidence import (
@@ -329,6 +330,7 @@ ROUTE_ANSWERS: dict[tuple[str, str], object] = {
         "daily": {"slices": (_DAILY_SLICE,), "rows": _day_rows(("2025-01-10",))},
         "asof": {"slices": (_ASOF_SLICE,), "rows": _day_rows(_PANEL_ASOF_DAYS)},
     },
+    ("UnitDayRowsRequest", "frame_panel"): ("2025-01-10",),
 }
 
 
@@ -444,6 +446,7 @@ _UNROUTED = (
             "MethodFitRequest",
             "MomentsRequest",
             "SequentialCaptureRequest",
+            "UnitDayRowsRequest",
             "UnitRowsRequest",
         ),
         "route": "use one of the supported evidence request types",
@@ -457,6 +460,19 @@ REFUSALS: dict[tuple[str, str], tuple[str, Mapping[str, object]]] = {
     ("DayAxisRequest", "frame_summary"): _grain("FrameTotalsSource", "daily", ("total",)),
     ("DayAxisRequest", "moments"): _grain("MomentsSource", "daily", ("total",)),
     ("DayAxisRequest", "switchback_frame"): _grain(_SWITCHBACK, "daily", ()),
+    **{
+        ("UnitDayRowsRequest", loader): (
+            "evidence.grain_unavailable",
+            {
+                "constructor": _CONSTRUCTORS[loader],
+                "requested": "daily",
+                "offered": (),
+                "route": "use a unit_panel source with an exposure_date and the requested grain",
+            },
+        )
+        for loader in LOADERS
+        if loader != "frame_panel"
+    },
     ("UnitRowsRequest", "frame_panel"): _PANEL_UNIT_FRAME,
     ("UnitRowsRequest", "moments"): _no_unit_rows("MomentsSource"),
     ("UnitRowsRequest", "switchback_frame"): _no_unit_rows(_SWITCHBACK),
@@ -756,6 +772,19 @@ def _unit_rows(source: Any) -> object:
     }
 
 
+def _unit_day_rows(source: Any) -> object:
+    metric = cast(
+        Any,
+        next(
+            (metric for metric in source.context.metrics if metric.name == "revenue"),
+            MetricSpec(name="revenue"),
+        ),
+    )
+    return tuple(
+        str(ds) for ds, _frame in _ask(source, UnitDayRowsRequest(metric=metric, grain="daily"))
+    )
+
+
 def _counts(source: Any) -> object:
     answer = _ask(source, CountsRequest(kind="unit"))
     return {
@@ -887,6 +916,7 @@ _KINDS: dict[type, _Kind] = {
     EvidenceScope: _Kind(_scope, _MOMENTS_TOLERANCE),
     DayAxisRequest: _Kind(_day_axis, _MOMENTS_TOLERANCE),
     UnitRowsRequest: _Kind(_unit_rows, _VALUE_TOLERANCE),
+    UnitDayRowsRequest: _Kind(_unit_day_rows, _VALUE_TOLERANCE),
     CountsRequest: _Kind(_counts, _VALUE_TOLERANCE),
     AssignmentRequest: _Kind(_assignment, _VALUE_TOLERANCE),
     MethodFitRequest: _Kind(_method_fit, _VALUE_TOLERANCE),
@@ -1053,7 +1083,10 @@ def loaded() -> Iterator[_Loaded]:
 
 def declared_request_kinds_of_builtin_loaders(sources: Mapping[str, Any]) -> set[type]:
     """The union of request kinds the built-in loaders' declarations answer."""
-    return set().union(*(_declared_kinds(source.evidence) for source in sources.values()))
+    kinds = set().union(*(_declared_kinds(source.evidence) for source in sources.values()))
+    if "frame_panel" in sources:
+        kinds.add(UnitDayRowsRequest)
+    return kinds
 
 
 def test_conformance_covers_every_declared_request_kind(loaded):
@@ -1074,7 +1107,10 @@ def test_loader_answers_request_kind(kind, loader, loaded):
         code, context = REFUSALS[cell]
         assert outcome == Refused(code, context)
         return
-    assert kind in _declared_kinds(loaded.sources[loader].evidence), (cell, outcome)
+    if kind is UnitDayRowsRequest:
+        assert loader == "frame_panel", (cell, outcome)
+    else:
+        assert kind in _declared_kinds(loaded.sources[loader].evidence), (cell, outcome)
     assert not isinstance(outcome, Refused), (cell, outcome)
     tolerance = _KINDS[kind].tolerance
     if cell in ROUTE_ANSWERS:

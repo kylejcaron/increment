@@ -32,9 +32,9 @@ One source execution captures facts, exposures, dimensions, triggers and extensi
 
 `SourceSnapshotEvidence` supplies an aware event-time cutoff and optional per-feed `complete_through` certifications. Missing certifications stay unknown. Trigger membership uses the trigger feed's certification; each metric's triggered outcomes use its contributing fact feeds, at that same cutoff.
 
-Percentile-winsorization snapshots, artifact publication, `prepare_dashboard` and sequential capture scope each captured fact/dimension source to enrolled units. For sources bounded by the analysis window, the lower limit is `start - (n_pre_periods + 1)` days. There is no pushed upper limit: freshness and breakout/factor/covariate lookups need later rows.
+Percentile-winsorization snapshots, artifact publication, `prepare_dashboard` and sequential capture scope each captured fact/dimension source to enrolled units. For sources bounded by the analysis window, the lower limit is the boundary-local midnight that opens the calendar preperiod (`start_day - n_pre_periods` days), as a UTC instant. There is no pushed upper limit: freshness and breakout/factor/covariate lookups need later rows.
 
-The manifest is written last. It records identity, experiment/day boundary, coverage, freshness, required `exposures` and `measure_stats` relations, metric bindings, trusted `ArtifactContext` and extensions. Every relation reference is bound to that generation and role.
+The manifest is written last. It records identity, experiment/day boundary, coverage, freshness, required `exposures` and `measure_stats` relations, metric bindings, trusted `ArtifactContext` and extensions. Every relation reference is bound to that generation and role. When the source snapshot supplies an observation cutoff, the manifest also records it as `observation_cutoff_ts`. Adopted outcome statistics then include only units whose anchor (first exposure, or first trigger for triggered populations) is at or before that instant, inclusive. Assignment and roster counts are unchanged. Manifests without the field, including artifacts published before it existed, keep the legacy outcome cohort; the cutoff is never inferred from observed edges. The field enters the manifest digest only when present, so existing digests are unchanged.
 
 ### Stored relation digests
 
@@ -244,6 +244,8 @@ UTF-16BE code units. Its `sha256` is
 `SHA256(b"increment.unit-day-artifact\x00v1\x00context\x00" +
 canonical_json_bytes)`, where `\x00` denotes the actual NUL separator byte.
 
+Canonical JSON numbers have one value domain at every boundary. An integer token is accepted when its magnitude is below 2^53, or when it is how a finite binary64 value prints, such as `10000000000000000` for `1e16`. Other integer tokens of magnitude 2^53 or more, and non-finite values, refuse. The Experiment JSON reader applies these value rules and accepts any finite float spelling, such as `1.50` or `1E5`. Artifact JSON must additionally be byte-for-byte canonical, so those spellings refuse there.
+
 A format-2 context carries the typed experiment (including the effective
 encouragement design), the complete selected metric roster, the dialect
 and day boundary, and the extension catalog. It never carries fact,
@@ -362,6 +364,18 @@ such an object, names another policy, or differs between rows is refused
 with `moments.format.invalid`, and one that repeats a metric with
 `moments.duplicate_key`.
 
+A source that declares metrics but has no moment rows, such as a summary frame
+whose metric is missing for every unit, refuses export with
+`evidence.operation_unavailable` before any file is opened, so an existing file
+is left unchanged. A cube whose export records a `missing="skip"` metric
+reopens with that metric's enrolled and observed units per arm, each unit
+counted once, so the missing-value cell is still reported after reload.
+
+A CUPED metric with no observed rows cannot share an export with metrics that have
+rows: the reader cannot reopen the adjusted families it declares, so the export
+refuses with `moments.cuped_evidence.empty_family` before any file is opened. Remove
+that metric from the export, or analyse the source directly.
+
 An empty-metric fixed-horizon Encouragement export carries one current
 format-12 `design_summary` envelope instead of outcome rows. It includes
 the experiment identity, complete assignment counts and compliance state,
@@ -379,6 +393,10 @@ Their embedded compiled plan uses wire version 3. The preceding sequential
 format 9 remains readable. See
 [Sequential inference](../guides/sequential-inference.md) for explicit finalization,
 idempotent replay and append-only continuation.
+
+A saved as-of-only run keeps the assigned checkpoint's assignment check and declared roster
+when it is reopened from the store, including a failed check. The as-of view stays monitoring
+only, so the program verdict remains `not_evaluated`.
 
 ## Versioned assignment evidence
 
@@ -458,6 +476,20 @@ which remains an aggregate count operation. Assignment rows use an explicit
 identity key `(unit or cluster, experiment, version, period)`; a period is not
 the panel's outcome date. Allocation, first exposure and trigger timestamps are
 separate nullable fields. Unknown times remain null.
+
+Versions must be finite integral values in the int64 range; fractional, boolean,
+string, non-finite, and missing versions refuse with `evidence.assignment.invalid`
+before any grouping. Periods are compared by their canonical string form, so null
+and empty periods stay distinct. Integral periods render as their integer string, so a
+nullable integer column gives `17` on the dataframe and warehouse paths alike. Dates render
+as ISO `yyyy-mm-dd` on every backend, independent of session settings. Warehouse periods
+must be string, integer, or date values; other period types refuse with
+`evidence.assignment.invalid` (reason `unsupported_period_type`) because their text
+rendering is not portable across backends.
+On the dataframe path, identities that
+render identically refuse with `estimation.crossfit.identity_collision`.
+Cluster grain requires one arm per cluster, version and period; unit grain admits units
+that share a cluster on different arms.
 
 When a source retains no assignment relation or exact reduced assignment
 evidence, the typed request refuses with `evidence.assignment.unavailable`.

@@ -16,7 +16,7 @@ sequence" are one event.
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Literal
+from typing import Literal, NoReturn
 
 from increment._literals import ALTERNATIVE_VALUES
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
@@ -399,13 +399,12 @@ class ConfidenceBounds:
         return "interval"
 
     def __repr__(self) -> str:
-        from increment._display import format_interval
+        from increment._display import format_coverage, format_interval
 
         interval = format_interval(self.lower, self.upper, empty=self.empty)
-        confidence = float(1 - self.alpha)
+        confidence = format_coverage(1 - self.alpha, self.alpha)
         return (
-            f"ConfidenceBounds({interval} ratio, confidence={confidence:.1%}, "
-            f"status={self.status!r})"
+            f"ConfidenceBounds({interval} ratio, confidence={confidence}, status={self.status!r})"
         )
 
 
@@ -755,6 +754,36 @@ def bernoulli_confidence_sequence(
         prefix_reason="empty prefix has Q=L=1" if not control.n and not treatment.n else None,
         no_lower=treatment.successes == 0,
         no_upper=control.successes == 0,
+    )
+
+
+def _no_ratio_evaluated(ratio: Fraction, direction: _Direction, error: Fraction) -> NoReturn:
+    raise AssertionError("an abstained inversion evaluates no ratio")
+
+
+def missing_arm_confidence_sequence(
+    *,
+    alpha: Fraction,
+    alternative: Alternative,
+    nonnegative: bool,
+    max_width: Fraction = Fraction(1, 10**8),
+) -> ConfidenceBounds:
+    """Abstain when either arm has no retained units; no ratio is inverted.
+
+    The ratio is undefined without both arms, so the sequence makes no claim:
+    both endpoints are abstained with reason ``missing_arm``. The domain is the
+    nonnegative half-line for a Bernoulli ratio and the whole real line otherwise.
+    """
+    alpha, width = _arguments(alpha, max_width, alternative)
+    return _assemble(
+        _no_ratio_evaluated,
+        alpha=alpha,
+        alternative=alternative,
+        width=width,
+        nonnegative=nonnegative,
+        scale=Fraction(1),
+        prefix_reason="missing_arm",
+        abstain=True,
     )
 
 
