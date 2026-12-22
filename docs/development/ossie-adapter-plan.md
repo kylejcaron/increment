@@ -124,14 +124,20 @@ Tasks run in order. Nothing runs in parallel, so no file or concept has two owne
 
 ```python
 # _document.py
-class CatalogError(ValueError): ...            # moved unchanged; re-exported by loader and the package
+class CatalogError(ValueError): ...  # moved unchanged; re-exported by loader and the package
+
+
 @dataclass(frozen=True, slots=True)
 class Document:
     path: Path
     data: object
     marks: Mapping[Location, Mark]
+
     def error(self, location: Location, code: str, detail: str) -> CatalogError: ...
+
+
 def read_document(path: Path, *, aliases: bool = False) -> Document: ...
+
 
 # _ossie_sql.py; every sqlglot import is inside a function
 @dataclass(frozen=True, slots=True)
@@ -139,32 +145,46 @@ class FieldRef:
     dataset: str | None
     name: str
     quoted: bool
-    physical: bool          # written as source.column
+    physical: bool  # written as source.column
+
+
 @dataclass(frozen=True, slots=True)
 class Condition:
     field: FieldRef
     op: Literal["eq", "ne", "lt", "le", "gt", "ge", "in"]
     value: FilterValue
     literal: Literal["boolean", "string", "number", "date"]
+
+
 @dataclass(frozen=True, slots=True)
 class Aggregate:
     kind: Literal["sum", "count_field", "count_rows"]
     field: FieldRef | None
     conditions: tuple[Condition, ...] = ()
-    names_table: bool = True        # False when only a FILTER mentions a dataset
+    names_table: bool = True  # False when only a FILTER mentions a dataset
+
+
 @dataclass(frozen=True, slots=True)
 class MetricRef:
     dataset: str
     name: str
-class UnsupportedExpression(ValueError): ...    # str(exc) says what is unsupported
-def parse_metric(sql: str) -> Expression: ...   # Aggregate | MetricRef | number | negation | binary
-def parse_field(sql: str) -> str | None: ...    # the column, or None when computed
-def parse_table(sql: str) -> str | None: ...    # dotted name without quotes, or None for a query
+
+
+class UnsupportedExpression(ValueError): ...  # str(exc) says what is unsupported
+
+
+def parse_metric(sql: str) -> Expression: ...  # Aggregate | MetricRef | number | negation | binary
+def parse_field(sql: str) -> str | None: ...  # the column, or None when computed
+def parse_table(sql: str) -> str | None: ...  # dotted name without quotes, or None for a query
+
 
 # _ossie_spec.py
 VERSION = "0.3.0.dev0"
-CATALOG_TYPES: Mapping[str, ValueType]                 # Ossie datatype to catalog type
-def name_key(name: str, *, quoted: bool = False) -> str: ...   # upper case unless quoted
+CATALOG_TYPES: Mapping[str, ValueType]  # Ossie datatype to catalog type
+
+
+def name_key(name: str, *, quoted: bool = False) -> str: ...  # upper case unless quoted
+
 
 # _ossie_import.py
 class Declarations(NamedTuple):
@@ -172,7 +192,10 @@ class Declarations(NamedTuple):
     filters: dict[str, object]
     measures: dict[str, object]
     metrics: dict[str, object]
+
+
 def resolve_import(block: object, declared_in: Document) -> Declarations: ...
+
 
 # loader.py
 def imported_files(path: str | Path) -> tuple[Path, ...]: ...
@@ -201,32 +224,47 @@ metrics:
 - [ ] **Step 2: write the failing tests.** A `write(tmp_path, metric_sql, **settings)` helper builds a two-dataset model whose `amount` field reads the `net_amount` column, then calls `load()`.
 
 ```python
-@pytest.mark.parametrize(("sql", "measure"), [
-    ("SUM(orders.amount)", {"source": "orders", "sum": "net_amount"}),
-    ("sum(ORDERS.Amount)", {"source": "orders", "sum": "net_amount"}),
-    ("COALESCE(SUM(orders.amount), 0)", {"source": "orders", "sum": "net_amount"}),
-    ("COUNT(orders.order_id)", {"source": "orders", "count_rows": True}),
-    ("COUNT(DISTINCT orders.order_id)", {"source": "orders", "count_rows": True}),
-    ("SUM(CASE WHEN orders.order_id IS NOT NULL THEN 1 ELSE 0 END)", {"source": "orders", "count_rows": True}),
-])
-    # also runs once each with a dotted, a quoted and a structured table: table == "shop_db.main.orders"
+@pytest.mark.parametrize(
+    ("sql", "measure"),
+    [
+        ("SUM(orders.amount)", {"source": "orders", "sum": "net_amount"}),
+        ("sum(ORDERS.Amount)", {"source": "orders", "sum": "net_amount"}),
+        ("COALESCE(SUM(orders.amount), 0)", {"source": "orders", "sum": "net_amount"}),
+        ("COUNT(orders.order_id)", {"source": "orders", "count_rows": True}),
+        ("COUNT(DISTINCT orders.order_id)", {"source": "orders", "count_rows": True}),
+        (
+            "SUM(CASE WHEN orders.order_id IS NOT NULL THEN 1 ELSE 0 END)",
+            {"source": "orders", "count_rows": True},
+        ),
+    ],
+)
+# also runs once each with a dotted, a quoted and a structured table: table == "shop_db.main.orders"
 def test_single_aggregate_becomes_a_measure(tmp_path, sql, measure): ...
 
-def test_dataset_metric_reads_its_source_column(tmp_path): ...
+
+def test_dataset_metric_reads_its_source_column(tmp_path):
+    ...
     # datasets[].metrics "SUM(source.amount)" -> sum == "amount", not "net_amount"
     # datasets[].metrics "COUNT(*)" -> count_rows, without row_counts
 
+
 def test_row_key_fills_in_a_missing_primary_key(tmp_path): ...
 
-def test_population_attaches_to_an_imported_measure(tmp_path): ...
+
+def test_population_attaches_to_an_imported_measure(tmp_path):
+    ...
     # entities + populations + per_unit_mean and conversion load; the measure source has
     # entities == {"customer": "customer_id"}, time == "placed_at", row_key == "order_id"
 
-def test_only_used_metrics_and_needed_fields_are_read(tmp_path): ...
+
+def test_only_used_metrics_and_needed_fields_are_read(tmp_path):
+    ...
     # an unparseable unused metric is ignored; dimensions == {} without a request,
     # and {"region": string} with dimensions: {region: string}
 
+
 def test_use_map_renames_and_native_measures_share_an_imported_source(tmp_path): ...
+
 
 @pytest.mark.parametrize(("change", "code"), [...])
 def test_import_refusals_name_the_code_and_line(tmp_path, change, code): ...
@@ -253,34 +291,52 @@ Add three single tests: a file with a YAML anchor loads; `imported_files` return
 ```python
 WEB = {"source": "orders", "conditions": [{"dimension": "channel", "op": "eq", "value": "web"}]}
 
-@pytest.mark.parametrize("sql", [
-    "SUM(orders.amount) FILTER (WHERE orders.channel = 'web')",
-    "SUM(CASE WHEN orders.channel = 'web' THEN orders.amount END)",
-    "SUM(CASE WHEN (orders.channel = 'web') THEN orders.amount ELSE 0 END)",
-])  # and COUNT(CASE WHEN orders.channel = 'web' THEN 1 END) gives the same filter on a count
-def test_equivalent_conditions_become_one_filter(tmp_path, sql): ...   # filter == WEB
 
-def test_ratio_keeps_each_filter_on_its_own_operand(tmp_path): ...
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SUM(orders.amount) FILTER (WHERE orders.channel = 'web')",
+        "SUM(CASE WHEN orders.channel = 'web' THEN orders.amount END)",
+        "SUM(CASE WHEN (orders.channel = 'web') THEN orders.amount ELSE 0 END)",
+    ],
+)  # and COUNT(CASE WHEN orders.channel = 'web' THEN 1 END) gives the same filter on a count
+def test_equivalent_conditions_become_one_filter(tmp_path, sql): ...  # filter == WEB
+
+
+def test_ratio_keeps_each_filter_on_its_own_operand(tmp_path):
+    ...
     # (SUM(CASE WHEN orders.channel = 'web' THEN orders.amount END)) / NULLIF(SUM(orders.amount), 0)
     # -> share_numerator filtered, share_denominator unfiltered, formula "/" of the two references
 
-def test_other_formulas_number_distinct_operands(tmp_path): ...
+
+def test_other_formulas_number_distinct_operands(tmp_path):
+    ...
     # "-(SUM(orders.amount) - 2 * COUNT(orders.order_id)) + SUM(orders.amount)" -> margin_1, margin_2 only
 
-def test_dataset_metric_reference_expands(tmp_path): ...
+
+def test_dataset_metric_reference_expands(tmp_path):
+    ...
     # "AGG(orders.revenue) / NULLIF(AGG(orders.order_count), 0)" equals the inline form
 
-def test_row_counts_name_the_table_for_a_ratio(tmp_path): ...
+
+def test_row_counts_name_the_table_for_a_ratio(tmp_path):
+    ...
     # "(SUM(orders.amount)) / NULLIF(SUM(1), 0)" with row_counts under orders
 
-def test_conditions_infer_only_true_false_and_text(tmp_path): ...
+
+def test_conditions_infer_only_true_false_and_text(tmp_path):
+    ...
     # bare field and "= true" -> boolean; "= 'web'" -> string; "IN ('web','app')" -> string
 
-def test_number_and_date_conditions_use_the_declared_type(tmp_path): ...
+
+def test_number_and_date_conditions_use_the_declared_type(tmp_path):
+    ...
     # ">= 20" typed by datatype Decimal or Float -> number, and by dimensions integer -> integer;
     # ">= DATE '2026-01-01'" on a Date field -> {"op": "ge", "value": "2026-01-01"}
 
-def test_ansi_expressions_need_the_opt_in(tmp_path): ...
+
+def test_ansi_expressions_need_the_opt_in(tmp_path):
+    ...
     # without dialect: ossie_dialect_required; with it: same catalog as portable sql;
     # portable sql wins when both exist
 ```
@@ -299,8 +355,12 @@ Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filt
 **Produces**
 
 ```python
-class OssieExportError(ExportError):  # the base in _export_error.py, shared with MalloyExportError; target is "ossie"
+class OssieExportError(
+    ExportError
+):  # the base in _export_error.py, shared with MalloyExportError; target is "ossie"
     ...
+
+
 def export_ossie(catalog: Catalog, *, name: str, metrics: Sequence[str]) -> str: ...
 ```
 
@@ -309,12 +369,18 @@ Codes: `ossie.invalid_selection`, `ossie.unknown_metric`, `ossie.unsupported_met
 - [ ] **Step 1: write the failing tests.**
 
 ```python
-def test_export_round_trips_the_shop_arithmetic(tmp_path): ...
+def test_export_round_trips_the_shop_arithmetic(tmp_path):
+    ...
     # export the five formula metrics, import with entities, time and channel: string,
     # compare arithmetic(...) for each metric; repeat with a number filter, a date filter
     # and the text "O'Brien", importing those without dimensions
-def test_exported_document_keeps_its_shape(): ...
+
+
+def test_exported_document_keeps_its_shape():
+    ...
     # each source is a dotted string; placed_at has is_time true and no datatype
+
+
 @pytest.mark.parametrize(("change", "code"), [...])
 def test_export_refuses_what_ossie_cannot_carry(change, code): ...
 ```
@@ -334,11 +400,14 @@ Refusal rows: a mean and a conversion, a filter on `channel_details.marketing_gr
 - [ ] **Step 1: write the failing tests.** Give `_native` and `_malloy` a fixture-directory argument. The imported variant is a temporary directory with the shop's SQL, expected values and report, the Ossie file, and `imported.metrics.yaml` saved as `metrics.yaml`.
 
 ```python
-def test_imported_shop_gives_the_known_answers(tmp_path, expected): ...
+def test_imported_shop_gives_the_known_answers(tmp_path, expected):
+    ...
     # Malloy: fact, eligible and buyer totals, by_customer, only_c equal expected.json
     # Terrine: net_revenue, average_order_value, purchase_conversion per customer equal expected.json
 
-def test_exported_shop_gives_the_known_answers_in_ossie(tmp_path, expected): ...
+
+def test_exported_shop_gives_the_known_answers_in_ossie(tmp_path, expected):
+    ...
     # totals: average_order_value 40, net_revenue 105, web_revenue_per_order 80/3
     # store filter changed to a value with no rows: revenue_less_store_refunds == 120
     # after deleting all orders: average_order_value is None, net_revenue == 0
@@ -363,8 +432,10 @@ The report groups by `marketing_group`, a joined dimension the import does not c
 
 ```python
 class SharedFiles(NamedTuple):
-    document: Path                  # what bind_shared passes to md.load
+    document: Path  # what bind_shared passes to md.load
     imported: tuple[Path, ...]
+
+
 def shared_files(raw: object, path: Path, root: Path) -> SharedFiles: ...
 ```
 
