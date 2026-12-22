@@ -7,7 +7,7 @@ import json
 import pickle
 import shutil
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from math import log, sqrt
 from pathlib import Path
@@ -27,7 +27,6 @@ from increment import (
     run,
 )
 from increment._replication_evidence import declared_ordinary_mean
-from increment.decision import CompiledDecisionPlan, FixedInference
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.evidence import BreakoutIdentity
@@ -648,7 +647,10 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
         {
             "unit": list(range(2 * n)),
             "arm": ["control"] * n + ["treatment"] * n,
-            "revenue": [10.0 + i % 7 + (i >= n) for i in range(2 * n)],
+            "revenue": [
+                float(i % 3 == 0) if spec.type == "conversion" else 10.0 + i % 7 + (i >= n)
+                for i in range(2 * n)
+            ],
             "visits": [1.0 + i % 2 for i in range(2 * n)],
             "store": [i // 2 for i in range(2 * n)],
             "exposure": list(range(2 * n)),
@@ -671,12 +673,9 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
         else None,
         exposure_date="exposure" if sequential else None,
     )
-    context = experiment.analysis_context
-    plan = CompiledDecisionPlan.model_validate(dict(cast("dict[str, Any]", context["plan"])))
     declared = declared_ordinary_mean(
         cast("dict[str, object]", experiment.metrics["revenue"]),
-        clustered=context.get("cluster") is not None,
-        fixed=isinstance(plan.procedures["revenue"].inference, FixedInference),
+        clustered=experiment.analysis_context.get("cluster") is not None,
     )
     envelope = run(experiment, reader).envelope
     try:
@@ -699,6 +698,7 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             False,
         ),
         (MetricSpec(name="revenue", type="mean"), False, True, True),
+        (MetricSpec(name="revenue", type="conversion"), False, False, True),
         (MetricSpec(name="revenue", type="mean"), True, False, False),
         (
             MetricSpec(name="revenue", winsorization=Winsorization(upper_value=15.0)),
@@ -707,7 +707,7 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             False,
         ),
     ],
-    ids=["mean", "ratio", "sequential", "clustered", "winsorized"],
+    ids=["mean", "ratio", "sequential", "conversion", "clustered", "winsorized"],
 )
 def test_declared_ordinary_mean_agrees_with_the_run_rows(spec, cluster, sequential, ordinary):
     declared, ran = _declared_and_run_ordinary(spec, cluster=cluster, sequential=sequential)
@@ -913,29 +913,61 @@ def _welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, floa
     return means[1] - means[0], sqrt(se2), df
 
 
-@pytest.mark.parametrize("kind", ["mean", "conversion"])
-@pytest.mark.parametrize("method", [None, _CUPED], ids=["unadjusted", "cuped"])
-def test_monitored_run_gives_the_fixed_run_estimate(kind, method):
+@pytest.mark.parametrize(
+    ("kind", "method", "converted"),
+    [
+        ("mean", None, None),
+        ("mean", _CUPED, None),
+        ("conversion", None, None),
+        ("conversion", _CUPED, None),
+        ("conversion", None, ("treatment",)),
+        ("conversion", None, ()),
+    ],
+    ids=[
+        "mean-unadjusted",
+        "mean-cuped",
+        "conversion-unadjusted",
+        "conversion-cuped",
+        "no-control-conversions",
+        "no-conversions",
+    ],
+)
+def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted):
     frame = _units(kind)
+    if converted is not None:
+        # Only the arms in ``converted`` keep their conversions.
+        frame = frame.with_columns(rev=pl.col("rev") * pl.col("arm").is_in(converted))
     member = _member("checkout-a", method=method)
     # Conversions without CUPED are monitored by the exact Bernoulli route.
     inference = "always_valid" if kind == "conversion" and method is None else "asymptotic_mean"
     fixed_run = _analyzed(frame, kind, method)
-    (fixed,) = (cell.retained_row() for cell in fixed_run.cells)
-    record = capture(member, _analyzed(frame, kind, method, inference), scale="difference")
-    record = Replication.from_json(record.to_json())
-    df = fixed.abs_reference_df
-    if df is None:
-        # A fixed conversion's score interval keeps no df.
-        df = _welch(*_arm_values(frame, pl.col("rev")))[2]
-    assert record.monitored is True
-    assert record.reference == "t"
-    assert (record.y, record.se, record.reference_df) == pytest.approx(
-        (fixed.abs_diff, fixed.abs_se, df), rel=1e-9
+    (fixed_row,) = (cell.retained_row() for cell in fixed_run.cells)
+    records = [
+        Replication.from_json(capture(member, envelope, scale="difference").to_json())
+        for envelope in (fixed_run, _analyzed(frame, kind, method, inference))
+    ]
+    assert [record.monitored for record in records] == [False, True]
+    if converted == ():
+        assert [record.status for record in records] == ["unavailable", "unavailable"]
+        assert records[0].reason is not None and records[1].reason is not None
+        assert records[0].reason.code == records[1].reason.code
+        return
+    # Unadjusted: Welch on the outcome. CUPED: the fixed run's fitted estimate.
+    expected = (
+        _welch(*_arm_values(frame, pl.col("rev")))
+        if method is None
+        else (fixed_row.abs_diff, fixed_row.abs_se, fixed_row.abs_reference_df)
     )
-    if kind == "mean":
-        assert capture(member, fixed_run, scale="difference").monitored is False
-    assert_support("monitored_replication_synthesis", "from_unit_summary", record, stage="capture")
+    for record in records:
+        assert record.reference == "t"
+        assert (record.y, record.se, record.reference_df) == pytest.approx(expected, rel=1e-9)
+    assert_support(
+        "monitored_replication_synthesis", "from_unit_summary", records[1], stage="capture"
+    )
+    if kind == "conversion":
+        assert_support(
+            "replication_synthesis", "from_unit_summary_conversion", records[0], stage="capture"
+        )
 
 
 def test_monitored_cuped_with_a_coefficient_fixed_in_advance_uses_the_saved_adjusted_outcome():
@@ -1035,3 +1067,100 @@ def test_program_declared_not_one_fixed_look_accepts_monitored_and_fixed_runs():
     result = synthesize(_roster(*members), records)
     assert result.k_estimable == 2
     assert [record.monitored for record in result.records] == [False, True]
+
+
+_WINDOW_DAYS = 3
+_LAST_DAY = date(2025, 1, 10)
+
+
+def _exposed_units() -> pl.DataFrame:
+    """400 units exposed 40 a day over ten days, arms alternating. A unit converts at most
+    once, ``lag`` days after exposure, inside its three-day window."""
+    import numpy as np
+
+    rng = np.random.default_rng(5)
+    n = 400
+    arm = ["control", "treatment"] * (n // 2)
+    treated = np.array(arm) == "treatment"
+    return pl.DataFrame(
+        {
+            "unit": range(n),
+            "arm": arm,
+            "exposed_on": [_LAST_DAY - timedelta(days=9 - i * 10 // n) for i in range(n)],
+            "converted": (rng.random(n) < 0.3 + 0.1 * treated).astype(int),
+            "lag": rng.integers(0, _WINDOW_DAYS, n),
+        }
+    )
+
+
+def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
+    """One row per unit per day from exposure to the last day; monitored runs look twice."""
+    from increment.workflows import capture_sequential
+
+    rows = [
+        {
+            "unit": unit["unit"],
+            "arm": unit["arm"],
+            "ds": day,
+            "exposed_on": unit["exposed_on"],
+            "rev": int(bool(unit["converted"]) and day == unit["exposed_on"] + lag),
+        }
+        for unit in units.to_dicts()
+        for lag in [timedelta(days=unit["lag"])]
+        for day in (
+            unit["exposed_on"] + timedelta(days=d)
+            for d in range((_LAST_DAY - unit["exposed_on"]).days + 1)
+        )
+    ]
+    plan = AnalysisPlan(
+        primary="rev", inference=InferenceSpec(kind="always_valid", baseline_rate=Fraction(3, 10))
+    )
+    experiment, reader = from_frame(
+        pl.DataFrame(rows),
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="ds",
+        exposure_date="exposed_on",
+        experiment_id="checkout-b",
+        metrics=[MetricSpec(name="rev", type="conversion", window_days=_WINDOW_DAYS)],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        observation_end=_LAST_DAY,
+        **({"plan": plan} if monitored else {}),
+    )
+    with reader:
+        if monitored:
+            for as_of in (_LAST_DAY - timedelta(days=4), _LAST_DAY):
+                capture_sequential(experiment, reader, finalized=True, as_of=as_of)
+        return run(experiment, reader).envelope
+
+
+@allow_warning_codes("frame.censoring.dropped_units")
+def test_a_run_stopped_with_open_windows_combines_the_units_it_measured():
+    units = _exposed_units()
+    member = _member("checkout-b")
+    fixed = capture(member, _daily_run(units, monitored=False), scale="difference")
+    assert fixed.reason is not None
+    assert fixed.reason.code == "synthesis.incomplete_assigned_outcomes"
+    record = capture(member, _daily_run(units, monitored=True), scale="difference")
+    closed = units.filter(pl.col("exposed_on") <= _LAST_DAY - timedelta(days=_WINDOW_DAYS - 1))
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        _welch(*_arm_values(closed, pl.col("converted"))), rel=1e-9
+    )
+    assert_support("monitored_replication_synthesis", "from_unit_panel", record, stage="capture")
+
+    other = _member("checkout-a")
+    result = synthesize(
+        _roster(other, member),
+        (capture(other, _terminal("checkout-a"), scale="difference"), record),
+    )
+    assert result.mean.point is not None
+    (named,) = [c.context for c in result.cautions if c.code == "synthesis.unfinished_units"]
+    (unfinished,) = cast("tuple[dict[str, Any], ...]", named["experiments"])
+    assert unfinished["experiment_id"] == "checkout-b"
+    for counts, frame in ((unfinished["assigned"], units), (unfinished["analyzed"], closed)):
+        assert dict(counts) == {arm: frame.filter(pl.col("arm") == arm).height for arm in _ARMS}

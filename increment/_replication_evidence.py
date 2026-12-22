@@ -95,9 +95,9 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
     ),
     "no_supported_comparison": (
         "no estimate for this metric is a whole-window mean of the assigned population",
-        "A ratio metric, a clustered or winsorized analysis, a triggered population, or a "
-        "conversion analyzed at one fixed look cannot be combined. Where the metric is a "
-        "mean, rerun it as an ordinary mean, unadjusted or with scalar CUPED on a named "
+        "A ratio metric, a clustered or winsorized analysis, or a triggered population "
+        "cannot be combined, and a learned prior takes only means. Where the metric is a "
+        "mean or a conversion, rerun it unadjusted or with scalar CUPED on a named "
         "covariate, and declare that method; otherwise leave the metric out of the "
         "synthesis. In an archive, register the experiment again with methods={} before "
         "its first run.",
@@ -581,7 +581,7 @@ def _whole_window_arm_cell(identity: CellIdentity) -> bool:
 _SUPPORTED_ESTIMATORS = frozenset({"randomized.unadjusted", "randomized.cuped"})
 # One fixed look, or a run checked repeatedly as it ran.
 _LOOKS = frozenset({"fixed", "asymptotic_mean", "always_valid"})
-_MONITORED_METRIC_TYPES = frozenset({"mean", "conversion"})
+_COMBINED_METRIC_TYPES = frozenset({"mean", "conversion"})
 
 
 def supported_identity(identity: CellIdentity) -> bool:
@@ -698,9 +698,9 @@ def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
         )
 
 
-def _ordinary_mean(cell: ResultCell) -> bool:
-    """Whether a retained row, if any, is an unclustered, untransformed mean at one fixed
-    look, or a mean or conversion whose monitored last look can be combined."""
+def _ordinary_mean(cell: ResultCell, *, means_only: bool) -> bool:
+    """Whether a retained row, if any, is an unclustered, untransformed mean or conversion
+    (a mean with ``means_only``) at one fixed look or at a combinable monitored last look."""
     if cell.components["sampling"][1] is None:
         return True
     try:
@@ -709,22 +709,21 @@ def _ordinary_mean(cell: ResultCell) -> bool:
         # An unavailable cell may keep a row this build cannot restore; judge it
         # on its identity, as capture records it from its status.
         return True
-    if row.sequential_result is None:
-        admitted = row.metric_type == "mean"
-    else:
-        admitted = (
-            row.metric_type in _MONITORED_METRIC_TYPES and _combinable_checkpoint(row) is not None
-        )
-    return admitted and all(
-        value is None
-        for value in (
-            row.n_clusters,
-            row.dof,
-            row.winsor_lower_percentile,
-            row.winsor_upper_percentile,
-            row.winsor_lower_bound,
-            row.winsor_upper_bound,
-            row.confidence_set,
+    kinds = {"mean"} if means_only else _COMBINED_METRIC_TYPES
+    return (
+        row.metric_type in kinds
+        and (row.sequential_result is None or _combinable_checkpoint(row) is not None)
+        and all(
+            value is None
+            for value in (
+                row.n_clusters,
+                row.dof,
+                row.winsor_lower_percentile,
+                row.winsor_upper_percentile,
+                row.winsor_lower_bound,
+                row.winsor_upper_bound,
+                row.confidence_set,
+            )
         )
     )
 
@@ -750,16 +749,14 @@ def _combinable_checkpoint(row: LiftEstimate) -> SequentialCheckpoint | None:
     return None
 
 
-def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool, fixed: bool) -> bool:
+def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool) -> bool:
     """Whether a declared metric and plan give the rows ``_ordinary_mean`` accepts.
 
-    ``metric`` is the metric's recorded declaration; ``clustered`` and ``fixed`` say
-    whether the analysis clusters units and decides at one fixed look. A conversion is
-    combined only when it was checked repeatedly.
+    ``metric`` is the metric's recorded declaration; ``clustered`` says whether the
+    analysis clusters units.
     """
-    kind = metric.get("type")
     return (
-        (kind == "mean" or (kind == "conversion" and not fixed))
+        metric.get("type") in _COMBINED_METRIC_TYPES
         and metric.get("winsorization") is None
         and not clustered
     )
@@ -769,11 +766,14 @@ def _is_reference_decision(cell: ResultCell) -> bool:
     return cell.identity.key.method_role == "decision" and _whole_window_arm_cell(cell.identity)
 
 
-def select_declared(member: Member, envelope: AnalysisEnvelope) -> tuple[ResultCell, str | None]:
+def select_declared(
+    member: Member, envelope: AnalysisEnvelope, *, means_only: bool = False
+) -> tuple[ResultCell, str | None]:
     """Select the member's declared cell and, for a sensitivity cell, the run's decision estimator.
 
     Refuses at the first failing step: no cell for the member or none a
     supported comparison, none the declared method, then more than one.
+    ``means_only`` takes a mean and not a conversion.
     """
     cells = [
         cell
@@ -795,7 +795,7 @@ def select_declared(member: Member, envelope: AnalysisEnvelope) -> tuple[ResultC
         for cell in cells
         if cell.row_kind == "lift_estimate"
         and supported_identity(cell.identity)
-        and _ordinary_mean(cell)
+        and _ordinary_mean(cell, means_only=means_only)
     ]
     if not supported:
         refuse(_UNSUPPORTED, **_declaration_context(member, "no_supported_comparison", run_method))
@@ -870,11 +870,19 @@ def _has_incomplete_outcomes(
     member: Member,
     counts: tuple[int | None, int | None],
     integrity: IntegrityResult | None,
+    *,
+    monitored: bool,
 ) -> bool:
+    """Whether an arm's analyzed count differs from its assigned count.
+
+    A monitored run may stop before late-assigned units' measurement windows end, which
+    its saved record cannot tell from missing outcomes; it is incomplete only when an arm
+    analyzed more units than were assigned.
+    """
     if integrity is None or integrity.observed is None:
         return False
     return any(
-        analyzed is not None and enrolled != analyzed
+        analyzed is not None and (analyzed > enrolled if monitored else analyzed != enrolled)
         for arm, analyzed in zip((member.control, member.treatment), counts, strict=True)
         if (enrolled := integrity.observed.get(arm)) is not None
     )
@@ -894,7 +902,7 @@ def _sampling(
         else (checkpoint.control.n, checkpoint.treatment.n)
     )
     count_fields = {"n_control": counts[0], "n_treat": counts[1]}
-    if _has_incomplete_outcomes(member, counts, integrity):
+    if _has_incomplete_outcomes(member, counts, integrity, monitored=checkpoint is not None):
         assert integrity is not None and integrity.observed is not None
         return {
             **count_fields,
@@ -914,6 +922,14 @@ def _sampling(
             row.abs_reference_df,
         )
         why = "additive_sampling_not_retained"
+        if reference == "score" and se is not None:
+            # A conversion's score interval keeps no df; its standard error is the Welch one.
+            binomial = row.binomial_set
+            assert binomial is not None
+            reference, df = (
+                "t",
+                _bernoulli_welch_df((binomial.x_t, binomial.n_t), (binomial.x_c, binomial.n_c)),
+            )
     else:
         lift = row.lift if row.relative_confidence_set is None and row.scale == "log" else None
         y, se = (lift.log_mean, lift.log_se) if lift is not None else (None, None)
@@ -1006,11 +1022,20 @@ def _last_look(
 def _mean_and_variance(arm: SequentialArmState) -> tuple[Fraction, Fraction]:
     """An arm's exact mean and the variance of that mean, with n - 1 in the variance."""
     if arm.successes is not None:
-        mean = Fraction(arm.successes, arm.n)
-        scatter = Fraction(arm.successes * (arm.n - arm.successes), arm.n)
-    else:
-        mean, scatter = Fraction(arm.mean[0]), Fraction(arm.scatter[0][0])
-    return mean, scatter / (arm.n * (arm.n - 1))
+        return _bernoulli(arm.successes, arm.n)
+    return Fraction(arm.mean[0]), Fraction(arm.scatter[0][0]) / (arm.n * (arm.n - 1))
+
+
+def _bernoulli(successes: int, n: int) -> tuple[Fraction, Fraction]:
+    """A 0/1 arm's exact mean and the variance of that mean, with n - 1 in the variance."""
+    return Fraction(successes, n), Fraction(successes * (n - successes), n * n * (n - 1))
+
+
+def _bernoulli_welch_df(treatment: tuple[int, int], control: tuple[int, int]) -> float:
+    """Welch-Satterthwaite df of a difference of two 0/1 arms' ``(successes, n)``."""
+    (x_t, n_t), (x_c, n_c) = treatment, control
+    var_t, var_c = _bernoulli(x_t, n_t)[1], _bernoulli(x_c, n_c)[1]
+    return welch_satterthwaite_df(float(var_t), n_t - 1, float(var_c), n_c - 1)
 
 
 def _covariate_stats(member: Member, arm: SequentialArmState) -> ArmStats:

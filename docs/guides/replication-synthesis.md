@@ -299,7 +299,8 @@ result does not record how many units each experiment filled.
   for all assigned units. When the analyzed counts differ from the assigned
   counts, synthesis keeps that experiment in the roster but withholds the
   combined estimate. If an older saved summary pooled such a study, reload the
-  original study records and run synthesis again.
+  original study records and run synthesis again. An experiment checked as it
+  ran is the exception, below.
 - Do not combine experiments sharing a control group. Use one final comparison
   per independent experiment: its unadjusted estimate, or its CUPED estimate
   when the member declares CUPED, as
@@ -312,6 +313,18 @@ result does not record how many units each experiment filled.
   so the result names these experiments in the caution `synthesis.monitored`
   (`experiment_ids`). A summary-table row with `stopped_early=True` is named the
   same way.
+- When such an experiment stops, units assigned near the end may not have
+  finished their measurement window, and the saved run cannot tell them from
+  units whose outcome is missing. It contributes the units it analyzed, and the
+  caution `synthesis.unfinished_units` gives each arm's assigned and analyzed
+  counts (`experiments`: `experiment_id`, `assigned`, `analyzed`), so you can see
+  whether one arm lost a larger share. It is withheld only when an arm analyzed
+  more units than were assigned.
+- A conversion contributes its difference in conversion rates with the Welch
+  standard error, as a mean does. On the log-ratio scale, an unadjusted
+  conversion read at one fixed look keeps only an exact interval for the ratio
+  and no standard error of its log, so it is recorded as unavailable with reason
+  `log_sampling_not_retained`; with scalar CUPED it contributes its log ratio.
 - Approximate intervals require at least 2 independent experiments, at least
   200 observed independent units in each arm, no assignment check that found
   an imbalance, and the stated outcome assumptions. For an exchangeable mean
@@ -387,7 +400,7 @@ reason is `recorded_before_cuped_hash_format`.
 | CUPED | An unadjusted decision, with or without a CUPED sensitivity estimate | Refuses `synthesis.target_mismatch` |
 | CUPED | The declared CUPED estimate is unavailable, for example because the covariate does not vary | Records it as unavailable, and the combined estimate is withheld; no other estimate replaces it |
 | Either | No estimate for this experiment, metric and treatment | Refuses `synthesis.identity_conflict` |
-| Either | No estimate is a whole-window mean comparison (ratio metrics, clustered, winsorized, triggered and segment estimates, multicovariate CUPED, a conversion read at one fixed look) | Refuses `synthesis.unsupported_evidence` |
+| Either | No estimate is a whole-window mean or conversion comparison (ratio metrics, clustered, winsorized, triggered and segment estimates, multicovariate CUPED) | Refuses `synthesis.unsupported_evidence` |
 | Either | More than one estimate matches the declaration | Refuses `synthesis.identity_conflict` |
 
 Each of these refusals names the experiment, the metric, the declared method,
@@ -401,8 +414,9 @@ the run's decision method and a `reason`, and its message gives the route:
   method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
   named covariate. A ratio metric, or a clustered or winsorized analysis, cannot
-  be combined: where the metric is a mean, rerun it as an ordinary mean and
-  declare that method; otherwise leave the metric out of the synthesis.
+  be combined: where the metric is a mean or a conversion, rerun it without
+  them and declare that method; otherwise leave the metric out of the
+  synthesis. A learned prior takes only means.
 - `synthesis.identity_conflict`: capture from a run of this experiment that
   analyzed this metric for this treatment, or keep one method that matches the
   declaration in the run.
@@ -708,9 +722,9 @@ For a definitions experiment, register the experiment itself, or
 `register(experiment, replace=True)` before its first run is recorded: a by-ID
 declaration of a bare covariate does not name the alias binding the run's hash records.
 
-`register(experiment)` declares CUPED only for a mean, or a conversion checked as it
-ran, without clustering or winsorization, because synthesis combines no other
-estimate. For a ratio metric, or a clustered or winsorized analysis, it leaves the
+`register(experiment)` declares CUPED only for a mean or a conversion, without
+clustering or winsorization, because synthesis combines no other estimate. For a
+ratio metric, or a clustered or winsorized analysis, it leaves the
 metric unadjusted, so its runs are still added and the experiment still counts in
 the archive's other summaries. A `methods=` entry beside the experiment only
 confirms what it reads: an entry it would not store refuses at `register` with the
@@ -737,8 +751,8 @@ that they are fixed.
       estimate if it has one.
 - `synthesis.unsupported_evidence` from `add_run`: a metric declared CUPED with
   `methods=` has no estimate synthesis can combine, because the run analyzed it as a
-  ratio, or with clustering or winsorization. Rerun it as a mean without clustering
-  or winsorization. When the metric cannot be
+  ratio, or with clustering or winsorization. Rerun it as a mean or conversion
+  without clustering or winsorization. When the metric cannot be
   analyzed that way, such as a ratio metric, clear the declaration before the
   experiment's first run is recorded, then add the run.
 - `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not

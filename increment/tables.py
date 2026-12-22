@@ -2432,6 +2432,11 @@ _REASON_TEXT: dict[str, str] = {
         "An experiment stopped after a good result reads higher than its true effect, so "
         "the combined estimate may lean high."
     ),
+    "synthesis.unfinished_units": (
+        "Some assigned units were not measured, because their measurement window had not "
+        "ended when the experiment stopped or their data is missing; the estimate uses the "
+        "measured units."
+    ),
     "synthesis.incomplete_assigned_outcomes": (
         "An experiment is missing outcomes for some assigned units, "
         "so the experiments are not combined."
@@ -2561,6 +2566,7 @@ _NAMED_EXPERIMENTS = {
     "synthesis.assignment_not_checked": "Experiments whose assignment was not checked",
     "synthesis.monitored": "Experiments checked as they ran or stopped early",
 }
+_UNFINISHED = "synthesis.unfinished_units"
 _ASSUMED = "synthesis.assumptions_defaulted"
 _BEYOND_MEASURED = "synthesis.study_count_beyond_measured"
 # Each assumption ``synthesis.assumptions_defaulted`` names, completing "Assumed: <texts>.".
@@ -2593,6 +2599,18 @@ def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
     if (lead := _NAMED_EXPERIMENTS.get(caution.code)) is not None:
         names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
         return f"{lead}: {names}. {sentence}"
+    if caution.code == _UNFINISHED:
+        experiments = cast(Sequence[Mapping[str, Any]], context["experiments"])
+        counts = "; ".join(
+            f"{by_id[item['experiment_id']]} ("
+            + ", ".join(
+                f"{arm} {analyzed:,} of {item['assigned'][arm]:,}"
+                for arm, analyzed in item["analyzed"].items()
+            )
+            + ")"
+            for item in experiments
+        )
+        return f"Measured of assigned units: {counts}. {sentence}"
     if caution.code == _ASSUMED:
         assumed = cast(Sequence[str], context["assumptions"])
         return f"Assumed: {'; '.join(_ASSUMPTION_TEXT[a] for a in assumed)}. {sentence}"

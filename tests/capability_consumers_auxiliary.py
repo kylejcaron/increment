@@ -1729,6 +1729,17 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 stage="capture",
             ),
             _expectation(
+                "from_unit_summary_conversion",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a conversion read at one fixed look, unadjusted or with scalar CUPED",
+                "supported",
+                "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
+                reason="An unadjusted conversion contributes its difference with the Welch "
+                "standard error and degrees of freedom.",
+                stage="capture",
+            ),
+            _expectation(
                 "record_replay",
                 "Replication.from_json() → synthesize()",
                 "standalone",
@@ -1751,6 +1762,18 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
                 reason="The record holds the fixed-horizon estimate at the last look, from "
                 "the run's saved arm moments, and is named in the caution synthesis.monitored.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_panel",
+                "capture() → synthesize()",
+                "from_unit_panel",
+                "a conversion checked as it ran and stopped while some units' measurement "
+                "windows were still open",
+                "supported",
+                "tests.test_replication_evidence::test_a_run_stopped_with_open_windows_combines_the_units_it_measured",
+                reason="The record combines the units whose window ended, and the caution "
+                "synthesis.unfinished_units gives each arm's assigned and analyzed counts.",
                 stage="capture",
             ),
             _expectation(

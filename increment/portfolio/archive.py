@@ -57,7 +57,7 @@ from increment._replication_evidence import (
 from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
 from increment.decide import Registration, decide
-from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan, FixedInference
+from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan
 from increment.declarations import Method
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -983,9 +983,8 @@ class ExperimentArchive:
         declarations, a mapping replaces them and ``{}`` clears them; once the experiment
         has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
         program metric's method is read from its decision plan: scalar CUPED with a named
-        covariate on an unwinsorized mean, or a conversion checked as it ran, analyzed
-        without clustering, is declared, and any other method or analysis leaves the metric
-        unadjusted. A
+        covariate on an unwinsorized mean or conversion, analyzed without clustering, is
+        declared, and any other method or analysis leaves the metric unadjusted. A
         ``methods`` entry that differs refuses with the code ``records`` would give its run:
         ``synthesis.target_mismatch`` for another method than the experiment decides with,
         ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
@@ -2966,7 +2965,7 @@ def _experiment_methods(
 
     Each metric's decision method is read from the recorded decision plan. A metric
     stores nothing without an arm procedure, when synthesis cannot combine its method,
-    or when its declared type or plan cannot give the ordinary fixed-horizon mean
+    or when its declared type or plan cannot give the ordinary mean or conversion
     synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
     same covariate bindings, must equal what its metric stores; one that differs refuses
     with the code and reason ``records`` would give its run under that declaration.
@@ -3007,7 +3006,6 @@ def _experiment_methods(
             ordinary = declared_ordinary_mean(
                 cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
                 clustered=context.get("cluster") is not None,
-                fixed=isinstance(procedure.inference, FixedInference),
             )
             if stored is not None and ordinary:
                 declared[metric] = stored

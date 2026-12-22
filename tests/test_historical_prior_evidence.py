@@ -36,7 +36,13 @@ _MULTICOVARIATE = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessio
 
 
 def _terminal(
-    counts=(197, 203), *, scheme="independent", decision=None, sensitivity=(), monitored=False
+    counts=(197, 203),
+    *,
+    scheme="independent",
+    decision=None,
+    sensitivity=(),
+    monitored=False,
+    kind="mean",
 ):
     total = sum(counts)
     sequential = (
@@ -52,7 +58,12 @@ def _terminal(
             {
                 "unit": range(total),
                 "arm": ["control"] * counts[0] + ["treatment"] * counts[1],
-                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(total)],
+                "rev": [
+                    float(i % 3 == 0)
+                    if kind == "conversion"
+                    else 10 + (i % 17) / 10 + (i >= counts[0]) * 0.1
+                    for i in range(total)
+                ],
                 "pre_rev": [float(i % 7) + (i % 3) / 5 for i in range(total)],
                 "pre_sessions": [float(i % 5) + (i % 11) / 7 for i in range(total)],
             }
@@ -65,7 +76,7 @@ def _terminal(
         metrics=[
             MetricSpec(
                 name="rev",
-                type="mean",
+                type=kind,
                 decision_method=decision,
                 sensitivity_methods=sensitivity,
             )
@@ -401,12 +412,20 @@ def test_prior_does_not_admit_a_captured_cuped_record():
     assert row.reason.context["method_role"] == "decision"
 
 
-def test_learned_prior_refuses_a_monitored_run_with_its_current_code():
-    terminal = _terminal((200, 200), monitored=True)
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [({"monitored": True}, "monitored_run"), ({"kind": "conversion"}, "no_supported_comparison")],
+    ids=["monitored", "conversion"],
+)
+def test_learned_prior_refuses_monitored_runs_and_conversions(change, reason):
+    terminal = _terminal((200, 200), **change)
     history, member = _history(terminal)
     with pytest.raises(CapabilityError) as error:
         capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
-    assert error.value.code == "synthesis.unsupported_evidence"
+    assert (error.value.code, error.value.context["reason"]) == (
+        "synthesis.unsupported_evidence",
+        reason,
+    )
 
 
 def test_non_admission_reason_context_renders_through_its_own_spec():

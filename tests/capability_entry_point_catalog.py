@@ -593,6 +593,7 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
                     "replication_synthesis",
                     "switchback_refused" if ingress == SB else ingress,
                 ),
+                *((_consumer("replication_synthesis", f"{S}_conversion"),) if ingress == S else ()),
             )
             for ingress in INGRESSES
         },
@@ -619,7 +620,7 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
                 _consumer("monitored_replication_synthesis", f"{S}_ratio"),
                 _consumer("monitored_replication_synthesis", f"{S}_uptake"),
             ),
-            P: (_unmeasured(_MONITORED_UNMEASURED),),
+            P: (_consumer("monitored_replication_synthesis", P),),
             SB: (_consumer("replication_synthesis", "switchback_refused"),),
             D: (
                 _unmeasured(_MONITORED_UNMEASURED),

@@ -4267,6 +4267,7 @@ _SYNTHESIS_REASONS = (
     "synthesis.assignment_integrity_missing",
     "synthesis.assignment_not_checked",
     "synthesis.monitored",
+    "synthesis.unfinished_units",
     "synthesis.incomplete_assigned_outcomes",
     "synthesis.incomplete_roster",
     "synthesis.too_few",

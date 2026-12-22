@@ -24,6 +24,7 @@ from increment._replication_evidence import (
     _method_label,
     capture,
     is_unadjusted_decision,
+    select_declared,
 )
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 from increment.result_envelope import AnalysisEnvelope
@@ -297,7 +298,10 @@ def _admit_record(
     member: Member, receipt: PinnedRun, scale: Scale, basis: SamplingBasis | None
 ) -> _Admission:
     run = receipt.run
-    record = capture(member, AnalysisEnvelope(run.cells, run.metadata), scale=scale)
+    envelope = AnalysisEnvelope(run.cells, run.metadata)
+    # A learned prior takes only means.
+    select_declared(member, envelope, means_only=True)
+    record = capture(member, envelope, scale=scale)
     if record.monitored:
         refuse(_UNSUPPORTED, **_declaration_context(member, "monitored_run", None))
     if receipt.replay is not None and receipt.replay.to_json() != record.to_json():
