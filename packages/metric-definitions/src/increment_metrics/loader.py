@@ -48,11 +48,9 @@ def load(path: str | Path) -> Catalog:
     """Read and validate a versioned YAML catalog from disk, including what it imports."""
     document = read_document(Path(path))
     data = document.data
-    unimported: dict[str, str] = {}
     if isinstance(data, dict) and "import" in data:
         data = dict(data)
-        imported, unimported = resolve_import(data.pop("import"), document)
-        _merge(document, data, imported)
+        _merge(document, data, resolve_import(data.pop("import"), document))
     try:
         return Catalog.model_validate(data)
     except ValidationError as exc:
@@ -72,7 +70,4 @@ def load(path: str | Path) -> Catalog:
             "wrong_population_entity",
         ):
             code = "invalid_definition"
-        detail = error["msg"]
-        if code == "unknown_reference" and error["loc"][-1] == "source":
-            detail = unimported.get(error["input"], detail)
-        raise document.error(error["loc"], code, detail) from exc
+        raise document.error(error["loc"], code, error["msg"]) from exc

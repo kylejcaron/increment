@@ -122,7 +122,8 @@ metrics:
 `time: placed_at` and the second `customer` in `{customer: customer}` are Ossie
 fields. Populations, entities and event times are never guessed. If you leave
 out `time`, the source loads with no event time, even when Ossie marks a time
-field.
+field. A population needs its Ossie dataset listed under `datasets`; otherwise the
+error says only that the name is not declared.
 
 To rename metrics, write `use` as a map from new names to Ossie names, such as
 `use: {sales: revenue, orders_placed: order_count}`.
@@ -163,7 +164,7 @@ that it prints while it converts, so check its output. Leave these out of `use`:
   `ordered_on` less refunds by `shipped_on`. The import dates every part by the
   one `time` of its table. Keep a formula across several tables only if each part
   uses its table's default date in dbt and `time` is that date. Otherwise leave
-  it out, even if an error suggests another `time`.
+  it out.
 
 Any other metric that dbt dates by a column other than the table's `time` is
 refused, because a time window would select the wrong rows. If that column is

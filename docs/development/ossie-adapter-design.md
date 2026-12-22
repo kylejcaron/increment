@@ -107,7 +107,7 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 
 **Operand names.** `<metric>` is the catalog name. A ratio of two aggregates creates `<metric>_numerator` and `<metric>_denominator`. Any other formula numbers its distinct aggregates `<metric>_1`, `<metric>_2`, from left to right. Adding to `use` never renames another metric's operands. Increment users bind these names to native events. A measure's filter is named `<measure>_filter`.
 
-**Types.** A filtered field uses its Ossie `datatype` or its `dimensions` entry; if they disagree, the import is refused. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. Text written as `'2026-01-01'` counts as a date when that type is `Date`. dbt output declares no types.
+**Types.** A filtered field uses its Ossie `datatype` or its `dimensions` entry; if they disagree, the import is refused. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. A `datatype` that Ossie does not define is refused only where a filter or `dimensions` needs it. Text written as `'2026-01-01'` counts as a date when that type is `Date`. dbt output declares no types.
 
 **Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling, so a name must also be a valid catalog name. Any two imported, generated or native names that match are an error, never an overwrite. Rename a metric in `use`, or rename the native declaration when a table name matches. Native measures may use an imported source.
 
@@ -141,7 +141,7 @@ Four points affect the numbers:
 1. **Empty sums.** Ossie's `SUM` over no rows is null; the catalog's is zero when the data is complete. Import adopts zero. Revenue less phone refunds is then defined when there were no phone refunds.
 2. **`ANSI_SQL`.** Ossie leaves these entries' meaning undefined. Opting in confirms that names are Ossie fields and `/` keeps fractions. Otherwise a count ratio from a database with integer division could change from 0 to a fraction unnoticed.
 3. **dbt cumulative metrics.** Ossie's dbt converter writes a cumulative metric as an ordinary sum. It warns when converting, but the file does not say so. We cannot detect this, so the guide tells dbt users to check cumulative metrics before listing them.
-4. **dbt dates.** A dbt metric can use a different date from the rest of its table. Ossie's converter records that date in the metric's `DBT` extension, and the table's default date in the dataset's. A metric without its own date uses the default. If the date it uses differs from the dataset's `time`, the metric is refused. When that date is the default, the usual fix is to set `time` to it. For a formula, that is safe only if the converter gave no `AGG_TIME_DIMENSION_LOSS` warning for it. Otherwise the route is a hand-written source and measure with the other date. A ratio, a difference or any other formula whose sums and counts use different dates carries no record, and the import dates each of them by the one `time` of its table. The converter only warns, with `AGG_TIME_DIMENSION_LOSS`, as it does for a cumulative metric with `CUMULATIVE_SEMANTICS_LOSS`. The guide tells dbt users to leave out the metrics these warnings name.
+4. **dbt dates.** A dbt metric can use a different date from the rest of its table. Ossie's converter records that date in the metric's `DBT` extension, and the table's default date in the dataset's. A metric without its own date uses the default. If the date it uses differs from the dataset's `time`, the metric is refused. When that date is the default, the usual fix is to set `time` to it. For a formula, that is safe only if the converter gave no `AGG_TIME_DIMENSION_LOSS` warning for it. Otherwise the route is a hand-written source and measure with the other date. One message states these conditions for every such metric. A ratio, a difference or any other formula whose sums and counts use different dates carries no record, and the import dates each of them by the one `time` of its table. The converter only warns, with `AGG_TIME_DIMENSION_LOSS`, as it does for a cumulative metric with `CUMULATIVE_SEMANTICS_LOSS`. The guide tells dbt users to leave out the metrics these warnings name.
 
 ## Export
 
@@ -179,7 +179,7 @@ Export needs no extra. We claim Ossie's validator and its `ost` engine. A trial 
 
 ## Errors
 
-Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add. If several `use` entries fail, the error takes the first one's code and location and lists the rest, so a user fixes them in one pass. For example:
+Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add. If several `use` entries fail, the error takes the first one's code and location and lists the rest, so a user fixes them in one pass. A population whose dataset is not listed under `datasets` gets the ordinary error for an undeclared name. For example:
 
 ```text
 shop.ossie.yaml:41:12: 'order_count' counts rows but names no table.

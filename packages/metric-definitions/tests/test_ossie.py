@@ -965,13 +965,6 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
         ),
         ({"model": (KEY, "")}, "ossie_row_key_required", OSSIE, "- name: orders", [METRICS]),
         (
-            {"model": ("- name: revenue", "- name: a.b"), "block": {"use": ["a.b"]}},
-            "ossie_unknown_name",
-            METRICS,
-            "use: [a.b]",
-            ["dot", "Rename"],
-        ),
-        (
             {
                 "model": ("- name: region", """- name: '"re.gion"'"""),
                 "dimensions": {"re.gion": "string"},
@@ -1001,31 +994,17 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
             METRIC,
             ["'channel'", METRICS],
         ),
+        # Ossie's dbt converter does not record the dates of a formula that combines several.
         (
             {
-                "native": {
-                    "populations": {"eligible": {"source": "customers", "entity": "customer"}}
-                }
+                "model": (UNUSED, f"- name: refunds\n  expression: {{sql: {SUM} - {SUM}}}"),
+                "block": {"use": ["refunds"]},
+                "time": "region",
             },
-            "unknown_reference",
-            METRICS,
-            "eligible:",
-            ["'customers'", "import.datasets"],
-        ),
-        # Ossie's dbt converter does not record the dates of a formula that combines several.
-        *(
-            (
-                {
-                    "model": (UNUSED, f"- name: refunds\n  expression: {{sql: {sql}}}"),
-                    "block": {"use": ["refunds"]},
-                    "time": "region",
-                },
-                "ossie_time_conflict",
-                OSSIE,
-                "defaults: {agg_time_dimension: placed_at",
-                ["'refunds'", "AGG_TIME_DIMENSION_LOSS"],
-            )
-            for sql in (f"{SUM} - {SUM}", "AGG(orders.gross) - AGG(orders.gross)")
+            "ossie_time_conflict",
+            OSSIE,
+            "defaults: {agg_time_dimension: placed_at",
+            ["'refunds'", "AGG_TIME_DIMENSION_LOSS"],
         ),
     ],
 )

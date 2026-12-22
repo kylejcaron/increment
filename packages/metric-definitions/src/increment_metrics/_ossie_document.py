@@ -5,15 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal, NamedTuple
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Discriminator,
-    Field,
-    Tag,
-    ValidationError,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ._document import CatalogError, Document, read_document
 from ._ossie_spec import VERSION
@@ -35,12 +27,6 @@ class OssieExpression(Strict):
     sql: Text | None = None
     nonportable_dialects: list[_DialectExpression] | None = None
 
-    @model_validator(mode="after")
-    def _has_text(self) -> OssieExpression:
-        if self.sql is None and not self.nonportable_dialects:
-            raise ValueError("Give the expression sql or nonportable_dialects.")
-        return self
-
 
 class OssieExtension(Strict):
     vendor_name: Text
@@ -57,21 +43,7 @@ class _Described(Strict):
 class OssieField(_Described):
     name: Text
     expression: OssieExpression
-    datatype: (
-        Literal[
-            "String",
-            "Integer",
-            "Decimal",
-            "Float",
-            "Boolean",
-            "Date",
-            "Time",
-            "DateTime",
-            "DateTimeTz",
-            "Opaque",
-        ]
-        | None
-    ) = None
+    datatype: str | None = None
     dimension: object = None
     label: object = None
     display_name: object = None
@@ -93,10 +65,7 @@ class OssieTable(Strict):
 
 class OssieDataset(_Described):
     name: Text
-    source: Annotated[
-        Annotated[Text, Tag("text")] | Annotated[OssieTable, Tag("table")],
-        Discriminator(lambda value: "text" if isinstance(value, str) else "table"),
-    ]
+    source: OssieTable | Text
     primary_key: Annotated[list[str], Field(min_length=1)] = []
     unique_keys: object = None
     fields: list[OssieField] = []
@@ -122,6 +91,13 @@ class Place(NamedTuple):
 
     def error(self, code: str, detail: str) -> CatalogError:
         return self.document.error(self.location, code, detail)
+
+
+def first_problem(exc: ValidationError) -> tuple[Location, str]:
+    """Return the location and description of the first problem."""
+    error = exc.errors(include_url=False)[0]
+    detail = "Use a mapping" if error["type"] == "model_type" else error["msg"].rstrip(".")
+    return error["loc"], ": ".join(filter(None, (".".join(map(str, error["loc"])), detail)))
 
 
 def read_model(path: Path, place: Place) -> tuple[Document, OssieModel]:
@@ -150,13 +126,7 @@ def read_model(path: Path, place: Place) -> tuple[Document, OssieModel]:
     try:
         return document, OssieModel.model_validate(data)
     except ValidationError as exc:
-        error = exc.errors(include_url=False)[0]
-        location = error["loc"]
-        detail = error["msg"].rstrip(".")
-        if error["type"] == "model_type":
-            detail = f"Use a mapping for {location[-1] if location else 'the document'}"
-        elif error["type"] in ("missing", "extra_forbidden"):
-            detail = f"{location[-1]}: {detail}"
+        location, detail = first_problem(exc)
         # The validation error holds the input, whose text nested aliases can expand without limit.
         raise document.error(
             location, "ossie_invalid_document", f"{detail}. Correct it to follow Ossie {VERSION}."
