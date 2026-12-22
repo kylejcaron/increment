@@ -7,6 +7,8 @@ by a consumer. It does not read warehouse data or evaluate metrics.
 The distribution is `increment-metrics`; it imports as `increment_metrics` and
 does not require Increment or Terrine.
 
+Run this from the package folder, which holds `examples/`:
+
 ```python
 from increment_metrics import Catalog, load
 
@@ -63,7 +65,34 @@ exposure rules and snapshot windows belong in the consumer, not in this file.
 If your team already has an [Apache Ossie](https://github.com/apache/ossie)
 model, you can use its metrics instead of writing them again. This package
 imports sums, counts and ratios from Ossie 0.3. It reads version `0.3.0.dev0`
-and needs the `increment-metrics[ossie]` extra.
+and needs the `increment-metrics[ossie]` extra. Increment does not support
+metrics files with `import` yet: it reads every YAML file in a definitions
+directory as its own, including the Ossie file.
+
+Suppose `shop.ossie.yaml` holds this model. The shop example has a
+[longer one](examples/shop/shop.ossie.yaml):
+
+```yaml
+version: 0.3.0.dev0
+name: shop
+datasets:
+- name: orders
+  source: orders
+  primary_key: [order_id]
+  fields:
+  - {name: order_id, expression: {sql: order_id}}
+  - {name: customer, expression: {sql: customer_id}}
+  - {name: placed_at, expression: {sql: placed_at}, dimension: {is_time: true}}
+  - {name: amount, expression: {sql: gross_amount}}
+- name: customers
+  source: customers
+  primary_key: [customer]
+  fields: [{name: customer, expression: {sql: customer_id}}]
+metrics:
+- {name: revenue, expression: {sql: SUM(orders.amount)}}
+- {name: order_count, expression: {sql: SUM(1)}}
+- {name: average_order_value, expression: {sql: "SUM(orders.amount) / NULLIF(SUM(1), 0)"}}
+```
 
 The Ossie file is usually generated, so leave it unchanged. Beside it, write a
 metrics file that names the metrics to import and adds what Ossie cannot say:
@@ -91,7 +120,12 @@ metrics:
 
 `load` reads this file like any other. Inside `import`, names are Ossie names:
 `time: placed_at` and the second `customer` in `{customer: customer}` are Ossie
-fields. Populations, entities and event times are never guessed.
+fields. Populations, entities and event times are never guessed. If you leave
+out `time`, the source loads with no event time, even when Ossie marks a time
+field.
+
+To rename metrics, write `use` as a map from new names to Ossie names, such as
+`use: {sales: revenue, orders_placed: order_count}`.
 
 One sum or count, such as `revenue`, becomes a measure. Anything else becomes a
 formula. To report a sum on its own, add a metric such as
@@ -102,13 +136,15 @@ Three settings often matter:
 
 - **`row_counts`** names the table for a count that does not. Ossie's dbt
   converter writes row counts as `SUM(1)`, so list those metrics under the
-  dataset whose rows they count.
+  dataset whose rows they count. Check that dataset: the wrong one loads without
+  an error and gives a different count or ratio.
 - **`dialect: ANSI_SQL`**, directly under `import`, also reads expressions that
   have only an `ANSI_SQL` form. Ossie leaves their meaning open. Add this only
   if their names are Ossie fields and `/` keeps fractions in your database.
-- **`dimensions`** lists more fields to group by, with their types, such as
-  `dimensions: {channel: string}`. A filter on a number or date also needs a
-  type here if Ossie declares none.
+- **`dimensions`** lists fields to group by, with their types, such as
+  `dimensions: {channel: string}`. Only fields that are listed or that a used
+  metric needs are imported. A filter on a number or date also needs a type here
+  if Ossie declares none.
 
 If a listed metric cannot be imported, `load` raises an error with the file, the
 line and what to change. Averages, medians, computed fields, keys of several
@@ -158,11 +194,12 @@ nothing is exported. That includes per-unit means and conversions, because Ossie
 cannot restrict a measure to an eligible population, and filters on timestamps
 or joined dimensions.
 
-Entity names and populations are not written, so importing the file again needs
-a `datasets` block. Some engines reject column names that are SQL keywords, such
-as `desc` or `on`; expose such a column under another name in a view. The export
-is checked with Ossie's own validator and test engine, not with its converters;
-its dbt converter drops these metrics.
+Entity names and populations are not written. The exported file imports again
+without a `datasets` block, but its sources then have no entities or event time.
+Some engines reject column names that are SQL keywords, such as `desc` or `on`;
+expose such a column under another name in a view. The export is checked with
+Ossie's own validator and test engine, not with its converters; its dbt
+converter drops these metrics.
 
 ## Use the same metric in another tool
 

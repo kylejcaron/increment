@@ -77,7 +77,7 @@ The metric name and entity are entered twice, and each ratio needs two operand b
 - Ossie version constant: `0.3.0.dev0`, at [apache/ossie](https://github.com/apache/ossie) commit `58478883eb6e9e2bd99dacda30a116de0c269cbb`. Its `core-spec/ossie-schema.json` lists every allowed key and `core-spec/spec.md` explains them. Real converter output comes from [apache/ossie-converters](https://github.com/apache/ossie-converters) at `fb84844e4a24c2db009b94573c3584e628661fc1`. No release task here.
 - Refuse, never approximate. Every import error is a `CatalogError` with a file, line, stable code and next step.
 - Public additions are exactly `increment_metrics.imported_files`, `increment_metrics.ossie.export_ossie` and `increment_metrics.ossie.OssieExportError`.
-- Each task runs only: `uv run --project packages/metric-definitions ruff check packages/metric-definitions`, `uv run --project packages/metric-definitions ty check packages/metric-definitions`, `uv run --directory packages/metric-definitions tach check`, and its named test files. Task 5 runs `make lint`, `uv run ty check` and its named modules instead. Show each new test failing first.
+- Each task runs only: `uv run --project packages/metric-definitions ruff check packages/metric-definitions`, `uv run --directory packages/metric-definitions ty check`, `uv run --directory packages/metric-definitions tach check`, and its named test files. Task 5 runs `make lint`, `uv run ty check` and its named modules instead. Show each new test failing first.
 - Wider checks run once per PR head in CI. If the work stays local, run them once on the final branch.
 
 ## Pull requests
@@ -96,8 +96,11 @@ Tasks run in order. Nothing runs in parallel, so no file or concept has two owne
 | `src/increment_metrics/_document.py` (new) | Read YAML with locations; owns `CatalogError` |
 | `src/increment_metrics/_ossie_sql.py` (new) | Only sqlglot user: expression text to a small typed form |
 | `src/increment_metrics/_ossie_spec.py` (new) | Rules import and export share: version, name comparison, type mapping, reserved words. No sqlglot |
+| `src/increment_metrics/_ossie_document.py` (new) | Read and validate an Ossie file |
 | `src/increment_metrics/_ossie_import.py` (new) | `import` block and Ossie document to raw declarations |
+| `src/increment_metrics/_export_error.py` (new) | The base class of both export errors |
 | `src/increment_metrics/ossie.py` (new) | `export_ossie` |
+| `src/increment_metrics/malloy.py` | `MalloyExportError` takes its shape from the shared base |
 | `src/increment_metrics/loader.py` | Merge imported declarations; `imported_files` |
 | `examples/shop/shop.ossie.yaml`, `examples/shop/imported.metrics.yaml` (new) | The shop as a dbt-style Ossie model, and a file that imports it |
 | `tests/test_ossie.py` (new) | Import and export tables |
@@ -296,7 +299,7 @@ Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filt
 **Produces**
 
 ```python
-class OssieExportError(ValueError):   # code, context and str() match MalloyExportError; target is "ossie"
+class OssieExportError(ExportError):  # the base in _export_error.py, shared with MalloyExportError; target is "ossie"
     ...
 def export_ossie(catalog: Catalog, *, name: str, metrics: Sequence[str]) -> str: ...
 ```
@@ -319,7 +322,7 @@ def test_export_refuses_what_ossie_cannot_carry(change, code): ...
 Refusal rows: a mean and a conversion, a filter on `channel_details.marketing_group`, a timestamp filter, and a constant formula → `ossie.unsupported_metric`; a dimension named `source`, a measure and dimension that differ only by case, and a dimension named `case` → `ossie.name_collision`; an empty selection → `ossie.invalid_selection`. Also assert the error survives `pickle` and `deepcopy`.
 
 - [ ] **Step 2: run and see them fail** with a missing module.
-- [ ] **Step 3: implement.** Build plain dictionaries and write them with `yaml.safe_dump(..., sort_keys=False)`. Escape a quote in a string literal by doubling it. Write dates as `DATE '2026-01-01'`. Reserved words are the keyword tokens in Ossie's `core-spec/grammar/OssieExpression.g4` that `nonReservedWord` does not list; keep them in `_ossie_spec.RESERVED`. Take the version, types and name comparison from the same module. Do not import sqlglot.
+- [ ] **Step 3: implement.** Build plain dictionaries and write them with `yaml.dump(..., Dumper=_Dumper, sort_keys=False)`, where `_Dumper` is a `SafeDumper` that also quotes strings that other YAML versions read as another type. Escape a quote in a string literal by doubling it. Write dates as `DATE '2026-01-01'`. Reserved words are the keyword tokens in Ossie's `core-spec/grammar/OssieExpression.g4` that `nonReservedWord` does not list; keep them in `_ossie_spec.RESERVED`. Take the version, types and name comparison from the same module. Do not import sqlglot.
 - [ ] **Step 4: run `tests/test_ossie.py`.** Expected: pass. Commit: `Export metric catalogs to Ossie`.
 
 ### Task 4: Check values in Ossie, Malloy and Terrine
