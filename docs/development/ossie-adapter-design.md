@@ -172,6 +172,8 @@ metrics:
 - The row key, entity columns, time column and dimensions become fields. Time fields have `is_time: true`. A `timestamp` has no `datatype`, because the catalog does not record whether it has a time zone.
 - Entity names and joined tables are not written, so importing the file again needs its `datasets` block. A formula that names one measure comes back as a measure.
 - Refused: per-user means, conversions, constant-only formulas, filters on joined dimensions or timestamps, and names that Ossie reserves or that collide under its case rules. A catalog field named `source` is also refused, because it changes what `source.column` means.
+- Also refused: a dataset, field, measure or column named after a SQL function that is called without parentheses, because an engine may call it instead: `current_catalog`, `current_date`, `current_datetime`, `current_role`, `current_schema`, `current_time`, `current_timestamp`, `current_user`, `localtime`, `localtimestamp`, `session_user`, `system_user` and `user`. Import refuses these names too where they stand alone without quotes.
+- A model cannot have the name of a table's schema, such as model `shop` with `shop.orders` or `db.shop.orders`, because `ost` may read that table as the model's own dataset. The user passes another `name`.
 
 Export needs no extra. We claim Ossie's validator and its `ost` engine. A trial export with a three-part table name also passed Ossie's Snowflake converter, which we do not test continuously. We do not claim dbt: its converter drops these metrics.
 

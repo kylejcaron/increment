@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Literal
 
-from ._ossie_spec import as_written, split_name, unquote, written_key
+from ._ossie_spec import VALUE_FUNCTIONS, as_written, name_key, split_name, unquote, written_key
 from .formula import Operator
 from .models import FilterValue
 
@@ -392,6 +392,8 @@ def _field(node: exp.Expr) -> FieldRef | None:
     *qualifiers, name = node.parts
     if len(qualifiers) > 1 or not isinstance(name, exp.Identifier):
         return None
+    if not qualifiers and not _quoted(name) and name_key(name.name) in VALUE_FUNCTIONS:
+        raise UnsupportedExpression(f"{name.name!r} may be a SQL function instead of a field")
     dataset = as_written(qualifiers[0].name, quoted=_quoted(qualifiers[0])) if qualifiers else None
     physical = dataset is not None and written_key(dataset) == "SOURCE"
     return FieldRef(dataset, name.name, _quoted(name), physical)

@@ -1,3 +1,4 @@
+import importlib
 import json
 import pickle
 import sys
@@ -392,6 +393,11 @@ def test_dataset_metric_reads_its_source_column(tmp_path):
     assert catalog.measures["order_rows"].count_rows is True
 
 
+def test_quoted_function_name_is_a_column(tmp_path):
+    catalog = write(tmp_path, model=("sql: net_amount", """sql: '"user"'"""))
+    assert catalog.measures["revenue"].sum == "user"
+
+
 def test_row_key_fills_in_a_missing_primary_key(tmp_path):
     catalog = write(tmp_path, "COUNT(orders.order_id)", model=(KEY, ""), row_key="order_id")
     assert catalog.sources["orders"].row_key == "order_id"
@@ -564,6 +570,26 @@ SOURCE = "source: shop_db.main.orders"
         ({"metric_sql": "SUM(orders.margin)"}, "ossie_unsupported_source", OSSIE, "- cost"),
         ({"metric_sql": "SUM(orders.ordered_on)"}, "ossie_unsupported_source", OSSIE, "Order Date"),
         ({"metric_sql": "SUM(orders.tax)"}, "ossie_dialect_required", OSSIE, "ANSI_SQL"),
+        # Databases disagree on whether an unquoted `user` is a column or the session's user.
+        (
+            {"model": ("sql: net_amount", "sql: user")},
+            "ossie_unsupported_source",
+            OSSIE,
+            "sql: user",
+        ),
+        (
+            {
+                "model": (
+                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(source.amount)}",
+                    "  - name: user\n    expression: {sql: region_code}\n"
+                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(user)}",
+                ),
+                "block": {"use": ["orders.gross"]},
+            },
+            "ossie_unsupported_metric",
+            OSSIE,
+            "SUM(user)",
+        ),
         (
             {"model": (SOURCE, "source: SELECT * FROM orders")},
             "ossie_unsupported_source",
@@ -991,6 +1017,24 @@ FORMULAS = [
         (with_formula("revenue - (net_revenue - -(-refunds))"), ["tested"], {}),
         (with_formula("-net_revenue * (1 - net_revenue) / (0.1 / net_revenue)"), ["tested"], {}),
         (with_formula("1e-7 * revenue + 1e23"), ["tested"], {}),
+        # Only the table's schema can clash with the model's name, which is shop.
+        (
+            with_formula(
+                "web_orders / visits",
+                **{
+                    "sources.orders.table": "shop.main.orders",
+                    "sources.visits": {"table": "visits", "row_key": "id"},
+                    "measures.web_orders": {
+                        "source": "orders",
+                        "count_rows": True,
+                        "filter": "web_only",
+                    },
+                    "measures.visits": {"source": "visits", "count_rows": True},
+                },
+            ),
+            ["tested"],
+            {},
+        ),
     ],
 )
 def test_export_round_trips_the_shop_arithmetic(tmp_path, changes, metrics, dimensions):
@@ -1068,6 +1112,17 @@ def test_exported_strings_stay_strings_in_other_yaml_versions():
     }
 
 
+def test_export_needs_no_parser(monkeypatch):
+    expected = export_ossie(shop({}), name="shop", metrics=FORMULAS)
+    for name in list(sys.modules):
+        if name.partition(".")[0] == "increment_metrics":
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "sqlglot", None)
+    ossie = importlib.import_module("increment_metrics.ossie")
+    catalog = importlib.import_module("increment_metrics").load(SHOP / "metrics.yaml")
+    assert ossie.export_ossie(catalog, name="shop", metrics=FORMULAS) == expected
+
+
 MEAN = {"measure": "revenue", "population": "eligible_customers"}
 CONVERSION = {"event_count": "order_count", "population": "eligible_customers"}
 DIMENSION = {"column": "c", "type": "string"}
@@ -1106,6 +1161,19 @@ UNSUPPORTED, COLLISION = "ossie.unsupported_metric", "ossie.name_collision"
             COLLISION,
         ),
         (with_formula("revenue", **{"measures.refunds.sum": "order"}), COLLISION),
+        (
+            with_formula("revenue", **{"sources.orders.dimensions.current_user": DIMENSION}),
+            COLLISION,
+        ),
+        (
+            with_formula(
+                "revenue",
+                **{"sources.orders.dimensions.d": {"column": "Current_User", "type": "string"}},
+            ),
+            COLLISION,
+        ),
+        (with_formula("revenue", **{"sources.orders.table": "SHOP.orders"}), COLLISION),
+        (with_formula("revenue", **{"sources.orders.table": "db.shop.orders"}), COLLISION),
         (with_formula("revenue", **{"measures.refunds.sum": "GROSS_AMOUNT"}), COLLISION),
         (
             with_formula(

@@ -6,11 +6,11 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
-from types import MappingProxyType
 
 import yaml
 
-from ._ossie_spec import OSSIE_TYPES, RESERVED, VERSION, name_key
+from ._export_error import ExportError
+from ._ossie_spec import OSSIE_TYPES, RESERVED, VALUE_FUNCTIONS, VERSION, name_key
 from .formula import Binary, Formula, Literal, Negation, Reference, references
 from .models import Catalog, Condition, FormulaMetric, Scalar, ValueType
 
@@ -19,28 +19,11 @@ __all__ = ["OssieExportError", "export_ossie"]
 _OPERATORS = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">=", "in": "IN"}
 
 
-class OssieExportError(ValueError):
+class OssieExportError(ExportError):
     """A selected definition cannot be written in Ossie without changing its meaning."""
 
-    def __init__(self, code: str, metric: str | None, requirement: str) -> None:
-        super().__init__(code, metric, requirement)
-
-    @property
-    def code(self) -> str:
-        """Return the cause of the refusal."""
-        return self.args[0]
-
-    @property
-    def context(self) -> Mapping[str, str | None]:
-        """Return the metric, requirement, and target of the refusal."""
-        return MappingProxyType(
-            {"metric": self.args[1], "requirement": self.args[2], "target": "ossie"}
-        )
-
-    def __str__(self) -> str:
-        _, metric, requirement = self.args
-        subject = f"metric {metric!r}" if metric is not None else "the selection"
-        return f"Ossie cannot export {subject}: {requirement}"
+    product = "Ossie"
+    target = "ossie"
 
 
 class _Dumper(yaml.SafeDumper):
@@ -149,14 +132,21 @@ def _measure(name: str, catalog: Catalog, metric: str) -> str:
     return f"COALESCE({total}, 0)" if measure.sum is not None else total
 
 
-def _check_names(names: Iterable[tuple[str, str]], scope: str, route: str) -> None:
-    """Refuse names in one scope, each with a metric that needs it, that Ossie cannot tell apart."""
+def _check_names(
+    names: Iterable[tuple[str, str]], scope: str, route: str, *, in_sql: bool = True
+) -> None:
+    """Refuse names that Ossie reads as something else, or cannot tell apart, in one scope.
+
+    Each name comes with a metric that needs it; `in_sql` says whether expressions use the names.
+    """
     seen: dict[str, str] = {}
     for name, metric in names:
         key = name_key(name)
         problem = None
         if key in RESERVED:
             problem = f"{name!r}, among {scope}, is a reserved word in Ossie."
+        elif in_sql and key in VALUE_FUNCTIONS:
+            problem = f"{name!r}, among {scope}, is also a SQL function, and engines may call it."
         elif key in seen:
             problem = f"{seen[key]!r} and {name!r}, among {scope}, are the same name to Ossie."
         if problem is not None:
@@ -269,13 +259,25 @@ def export_ossie(catalog: Catalog, *, name: str, metrics: Sequence[str]) -> str:
         if measure in users:
             by_source[definition.source][measure] = users[measure]
     sources = [source for source in catalog.sources if source in by_source]
+    for source in sources:
+        table = catalog.sources[source].table
+        *_, schema, _ = ["", *table.split(".")]
+        if name_key(schema) == name_key(name):
+            raise OssieExportError(
+                "ossie.name_collision",
+                next(iter(by_source[source].values())),
+                f"The table {table!r} is in a schema with the name of the model, and an engine may"
+                f" read it as a dataset of the model. Pass another name than {name!r}.",
+            )
     route = "Rename it in the catalog."
     _check_names(
         ((source, next(iter(by_source[source].values()))) for source in sources),
         "the sources",
         route,
     )
-    _check_names(((metric, metric) for metric in formulas), "the selected metrics", route)
+    _check_names(
+        ((metric, metric) for metric in formulas), "the selected metrics", route, in_sql=False
+    )
     document = {
         "version": VERSION,
         "name": name,

@@ -43,6 +43,15 @@ RESERVED = frozenset(
     """.split()
 )
 
+# SQL calls these functions without parentheses, so an engine may not read them as names, although
+# Ossie's grammar allows most of them.
+VALUE_FUNCTIONS = frozenset(
+    """
+    CURRENT_CATALOG CURRENT_DATE CURRENT_DATETIME CURRENT_ROLE CURRENT_SCHEMA CURRENT_TIME
+    CURRENT_TIMESTAMP CURRENT_USER LOCALTIME LOCALTIMESTAMP SESSION_USER SYSTEM_USER USER
+    """.split()
+)
+
 _PART = r'"(?:[^"]|"")+"|[^\s".()]+'
 _DOTTED = re.compile(rf"(?:{_PART})(?:\.(?:{_PART}))*")
 

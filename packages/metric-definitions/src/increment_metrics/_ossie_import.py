@@ -22,7 +22,16 @@ from pydantic import (
 )
 
 from ._document import CatalogError, Document, read_document
-from ._ossie_spec import CATALOG_TYPES, VERSION, as_written, split_name, unquote, written_key
+from ._ossie_spec import (
+    CATALOG_TYPES,
+    VALUE_FUNCTIONS,
+    VERSION,
+    as_written,
+    name_key,
+    split_name,
+    unquote,
+    written_key,
+)
 from ._ossie_sql import (
     Aggregate,
     Binary,
@@ -728,6 +737,12 @@ class _Importer:
         sql, place = self._sql(entry.value.expression, entry.place)
         column = parse_field(sql)
         if column is None:
+            if name_key(sql.strip()) in VALUE_FUNCTIONS:
+                raise place.error(
+                    "ossie_unsupported_source",
+                    f"Field {entry.label!r} is {sql!r}, which may be a SQL function instead of a"
+                    " column. If it is a column, write it in double quotes in the Ossie file.",
+                )
             raise place.error(
                 "ossie_unsupported_source",
                 f"Field {entry.label!r} is computed as {sql!r}. Compute it in the table or a view,"
