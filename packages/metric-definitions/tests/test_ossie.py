@@ -243,12 +243,6 @@ SOURCE = "source: shop_db.main.orders"
         ({"model": ("vendor_name:", "vendor:")}, "ossie_invalid_document", OSSIE, "vendor:"),
         ({"model": (KEY, "  primary_key: []\n")}, "ossie_invalid_document", OSSIE, "key: []"),
         ({"time": "region"}, "ossie_time_conflict", OSSIE, "agg_time_dimension: PLACED_AT"),
-        (
-            {"time": "region", "block": {"use": ["orders.gross"]}},
-            "ossie_time_conflict",
-            OSSIE,
-            "defaults: {agg_time_dimension: placed_at",
-        ),
         ({"metric_sql": "COUNT()"}, "ossie_unsupported_metric", OSSIE, "COUNT()"),
         ({"model": (VERSION, "version: [")}, "ossie_invalid_document", OSSIE, "datasets:"),
         ({"block": {"colour": "red"}}, "invalid_definition", METRICS, "colour: red"),
@@ -355,22 +349,46 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
 
 
 @pytest.mark.parametrize(
-    ("block", "code", "fragment", "named"),
+    ("block", "code", "file", "fragment", "named"),
     [
-        ({"use": ["revenu"]}, "ossie_unknown_name", "use:", ["'revenu'", "'revenue'"]),
-        ({"use": ["revenu", "refunds"]}, "ossie_unknown_name", "use:", ["'revenu'", "'refunds'"]),
+        ({"use": ["revenu"]}, "ossie_unknown_name", METRICS, "use:", ["'revenu'", "'revenue'"]),
+        (
+            {"use": ["revenu", "refunds"]},
+            "ossie_unknown_name",
+            METRICS,
+            "use:",
+            ["'revenu'", "'refunds'"],
+        ),
         (
             {"use": ["revenu", "refunds"], "datasets": {"order": {}}},
             "ossie_unknown_name",
+            METRICS,
             "order:",
             ["'order'", "'orders'", "'revenu'", "'refunds'"],
         ),
-        ({"use": "revenue"}, "invalid_definition", "use:", ["use"]),
+        ({"use": "revenue"}, "invalid_definition", METRICS, "use:", ["use"]),
+        (
+            {
+                "use": ["orders.gross", "orders.order_rows"],
+                "datasets": {"orders": {"time": "region"}},
+            },
+            "ossie_time_conflict",
+            OSSIE,
+            "defaults: {agg_time_dimension: placed_at",
+            ["'orders.gross'", "'orders.order_rows'"],
+        ),
     ],
 )
-def test_import_errors_name_everything_to_correct(tmp_path, block, code, fragment, named):
+def test_import_errors_name_everything_to_correct(tmp_path, block, code, file, fragment, named):
     with pytest.raises(CatalogError) as exc:
         write(tmp_path, block=block)
-    assert (exc.value.code, exc.value.path) == (code, tmp_path / METRICS)
+    assert (exc.value.code, exc.value.path) == (code, tmp_path / file)
     assert fragment in exc.value.path.read_text().splitlines()[exc.value.line - 1]
     assert all(name in exc.value.detail for name in named)
+
+
+def test_misspelled_dataset_hides_errors_that_its_settings_would_prevent(tmp_path):
+    with pytest.raises(CatalogError) as exc:
+        write(tmp_path, model=(KEY, ""), block={"datasets": {"order": {"row_key": "order_id"}}})
+    assert exc.value.code == "ossie_unknown_name"
+    assert len(exc.value.detail.splitlines()) == 1

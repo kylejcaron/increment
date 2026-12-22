@@ -38,6 +38,9 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 _VALUE_TYPES = get_args(ValueType.__value__)
 
+# Errors in a metric that a setting of its dataset prevents.
+_SETTINGS_CODES = frozenset({"ossie_row_key_required"})
+
 type _Text = Annotated[str, Field(min_length=1)]
 
 
@@ -345,6 +348,7 @@ class _Importer:
         self._place = place
         self._declared = Declarations({}, {}, {}, {})
         self._problems: dict[tuple[str, Path, int, int, str], list[str]] = {}
+        self._settings_failed = False
         root = _Place(document, ())
         datasets: list[tuple[tuple[str, ...], _DatasetEntry]] = []
         metrics: list[tuple[tuple[str, ...], _MetricEntry]] = []
@@ -375,6 +379,7 @@ class _Importer:
         for name, settings in self._block.datasets.items():
             with self._collect():
                 configured.append(self._configure(name, settings))
+        self._settings_failed = bool(self._problems)
         use = self._block.use
         entries = use.items() if isinstance(use, dict) else enumerate(use)
         for key, written in entries:
@@ -394,6 +399,8 @@ class _Importer:
         try:
             yield
         except CatalogError as exc:
+            if metrics and self._settings_failed and exc.code in _SETTINGS_CODES:
+                return  # The setting may be in the entry that already failed.
             problem = (exc.code, exc.path, exc.line, exc.column, exc.detail)
             self._problems.setdefault(problem, []).extend(metrics)
 
@@ -561,13 +568,15 @@ def _check_time(metric: _MetricEntry, dataset: _DatasetEntry) -> None:
         if isinstance(date, str) and written_key(date) == written_key(time):
             continue
         # Other values are not printed, because nested aliases can expand them without limit.
-        shown, route = "a value that is not a field name", "Remove"
-        if isinstance(date, str):
-            shown = repr(date)
-            route = f"Set time to {shown}, or remove" if is_default else route
+        shown = repr(date) if isinstance(date, str) else "a value that is not a field name"
+        subject, route = repr(metric.label), "Remove"
+        if is_default:
+            subject = f"metrics of {dataset.label!r} without their own date"
+            if isinstance(date, str):
+                route = f"Set time to {shown}, or remove"
         raise place.error(
             "ossie_time_conflict",
-            f"dbt dates this metric by {shown}, but the time of {dataset.label!r} is {time!r}."
+            f"dbt dates {subject} by {shown}, but the time of {dataset.label!r} is {time!r}."
             f" {route} the metric from use and declare a source with the other time and a measure"
             " on it in the metrics file.",
         )
