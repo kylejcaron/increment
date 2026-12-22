@@ -79,7 +79,7 @@
         }
       ],
       "treatment": null,
-      "unmeasured_only_while_open": []
+      "unmeasured_only_while_open": {}
     },
     "north": {
       "backfilled": true,
@@ -105,7 +105,7 @@
       "setting": "north",
       "stops": [],
       "treatment": "new",
-      "unmeasured_only_while_open": []
+      "unmeasured_only_while_open": {}
     },
     "west": {
       "backfilled": false,
@@ -134,7 +134,7 @@
       "setting": "west",
       "stops": [],
       "treatment": null,
-      "unmeasured_only_while_open": []
+      "unmeasured_only_while_open": {}
     }
   },
   "programs": {

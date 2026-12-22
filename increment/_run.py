@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import require_reader
 from increment._compile_gaps import translating_compile_gaps
-from increment._execute import _run_identity_hashes
+from increment._execute import run_hashes
 from increment._interpretation import EffectEstimate
 from increment.errors import CodedError, InvalidRequestError, RefusalSpec, WireFormatError, refuse
 from increment.estimation.readout_types import (
@@ -1055,13 +1055,9 @@ def _experiment_result(
     decision_log: DecisionLogPort | None,
 ) -> RunResult:
     """Convert the executed scoped readouts into one identified, decided run."""
-    single = len(scoped) == 1
-    identity_options = (
-        scoped[0].options
-        if single
-        else {"views": tuple({"scope": item.scope, "options": item.options} for item in scoped)}
+    analysis_spec_hash, execution_identity_hash = run_hashes(
+        experiment, [(item.scope, item.options) for item in scoped]
     )
-    analysis_spec_hash, execution_identity_hash = _run_identity_hashes(experiment, identity_options)
     return _run_rows(
         binding,
         tuple(scoped),

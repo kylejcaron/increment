@@ -301,7 +301,8 @@ result does not record how many units each experiment filled.
   counts, synthesis keeps that experiment in the roster but withholds the
   combined estimate. If an older saved summary pooled such a study, reload the
   original study records and run synthesis again. An experiment checked as it
-  ran is the exception, below.
+  ran, and one read at one fixed look whose registered metric leaves an open
+  window as the only gap, are the exceptions, below.
 - Do not combine experiments sharing a control group. Use one final comparison
   per independent experiment: its unadjusted estimate, or its CUPED estimate
   when the member declares CUPED, as
@@ -322,10 +323,11 @@ result does not record how many units each experiment filled.
   counts (`experiments`: `experiment_id`, `assigned`, `analyzed`), so you can see
   whether one arm lost a larger share. It is withheld only when an arm analyzed
   more units than were assigned.
-- An experiment read at one fixed look is treated the same way when it was
-  registered with `register(experiment)` and its metric shows that an open
-  window is the only reason a unit has no outcome: the metric has a measurement
-  window, does not skip missing values (`missing="error"` or `"zero"`), and
+- An experiment read at one fixed look is treated the same way when its run was
+  declared as the experiment registered with `register(experiment)` and its
+  metric shows that an open window is the only reason a unit has no outcome: the
+  metric has a measurement window, does not skip missing values
+  (`missing="error"` or `"zero"`), and
   gives every unit a value once its window ends, as a conversion and every
   aggregation except `avg_event` do. Otherwise, the units without an outcome
   could be missing for another reason, so the combined estimate is withheld with

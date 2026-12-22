@@ -345,7 +345,7 @@ def _assignment_issue(
     counts: tuple[int | None, int | None],
     population_label: str | None,
     *,
-    monitored: bool,
+    unfinished: bool,
 ) -> tuple[str, str] | None:
     if check is not None and check.status == "failed":
         return "assignment_integrity_failed", "The saved assignment balance check failed."
@@ -358,7 +358,7 @@ def _assignment_issue(
     ):
         if any(
             analyzed is not None
-            and outcomes_incomplete(assigned[arm], analyzed, unfinished=monitored)
+            and outcomes_incomplete(assigned[arm], analyzed, unfinished=unfinished)
             for arm, analyzed in zip((control, treatment), counts, strict=True)
         ):
             return (
@@ -426,7 +426,8 @@ def _read_sampling(
         trial.registration.treatment,
         (row.n_control, row.n_treat),
         row.population,
-        monitored=cell.identity.key.inference != "fixed",
+        unfinished=cell.identity.key.inference != "fixed"
+        or cell.identity.key.metric in trial._unmeasured_only_while_open,
     )
     return replace(
         base,

@@ -115,7 +115,7 @@ ENTRY_V2_DEFAULTS = {
     "rule_available_at": None,
     "backfilled": False,
     "methods": {},
-    "unmeasured_only_while_open": [],
+    "unmeasured_only_while_open": {},
     "decision": None,
     "stops": [],
     "deployments": [],
@@ -743,7 +743,7 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
             "deployments": [],
             "integrity_findings": [],
             "methods": {},
-            "unmeasured_only_while_open": [],
+            "unmeasured_only_while_open": {},
         }
     # A version 2 file saved before these fields existed reads them at the same defaults.
     for version in (1, 2):
@@ -6141,7 +6141,9 @@ def test_a_fixed_run_with_open_windows_combines_the_units_it_measured(tmp_path):
 
     store = ParquetResultsStore(tmp_path / "runs")
     archive = ExperimentArchive.create(tmp_path / "archive.json")
-    _add_program(archive, control="control", treatment="treatment", metrics={"rev": CONVERTED})
+    _add_program(
+        archive, control="control", treatment="treatment", metrics={"rev": CONVERTED}, **RULE
+    )
     units = {eid: _exposed_units() for eid in ("checkout-a", "checkout-b")}
     units["checkout-a"] = units["checkout-a"].with_columns(pl.col("unit") + 1000)
     for eid, frame in units.items():
@@ -6178,23 +6180,35 @@ def test_a_fixed_run_with_open_windows_combines_the_units_it_measured(tmp_path):
             assert dict(counts) == {
                 arm: frame.filter(pl.col("arm") == arm).height for arm in ("control", "treatment")
             }
+    # The program report reads the same runs by the same rule.
+    report = reopened.program_report(
+        store, "checkout", metric="rev", cutoff=datetime.now(UTC), selection="outcome_independent"
+    )
+    assert len(report.rows) == 2
+    for row in report.rows:
+        assert (row.status, row.reason_code) == ("observed", None)
+        assert row.estimate == pytest.approx(expected[0], rel=1e-9)
 
 
 @pytest.mark.integration
 @allow_warning_codes("frame.censoring.dropped_units")
 @pytest.mark.parametrize(
-    ("aggregation", "missing", "status"),
+    ("registered", "ran", "status"),
     [
-        ("sum", "error", "available"),
-        ("sum", "skip", "unavailable"),
-        ("avg_event", "error", "unavailable"),
+        (("sum", "error"), ("sum", "error"), "available"),
+        (("sum", "skip"), ("sum", "skip"), "unavailable"),
+        (("avg_event", "error"), ("avg_event", "error"), "unavailable"),
+        # The run, not the registration, decides whether only open windows leave a gap.
+        (("sum", "error"), ("sum", "skip"), "unavailable"),
+        (("sum", "error"), ("avg_event", "error"), "unavailable"),
     ],
 )
 def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
-    tmp_path, aggregation, missing, status
+    tmp_path, registered, ran, status
 ):
+    import yaml
+
     from increment.semantics.models import AnalysisPlan, Definitions
-    from tests.analysis_factory import make_binding
     from tests.parity_harness import dataset as ds
 
     rows = ds.event_rows()
@@ -6203,21 +6217,29 @@ def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
         # A quarter of the units enroll the day before the end, so their window stays open.
         if row["event"] == "exposure" and int(row["user_id"][1:]) % 4 == 0:
             row["event_at"] = late
-    definitions = ds.definitions_dict(
-        plan=AnalysisPlan(primary="revenue"), allocation={"control": 0.5, "treatment": 0.5}
-    )
-    definitions["metrics"] = [
-        definitions["metrics"][0] | {"aggregation": aggregation, "window_days": 3}
-    ]
-    definitions["fact_sources"][0]["facts"][1]["missing"] = missing
-    del definitions["experiments"][0]["n_pre_periods"]
+    con = ds.duckdb_connection(rows)
+
+    def build(name, aggregation, missing):
+        definitions = ds.definitions_dict(
+            plan=AnalysisPlan(primary="revenue"), allocation={"control": 0.5, "treatment": 0.5}
+        )
+        definitions["metrics"] = [
+            definitions["metrics"][0] | {"aggregation": aggregation, "window_days": 3}
+        ]
+        definitions["fact_sources"][0]["facts"][1]["missing"] = missing
+        del definitions["experiments"][0]["n_pre_periods"]
+        declared = Definitions.model_validate(definitions)
+        path = tmp_path / name / "definitions.yaml"
+        path.parent.mkdir()
+        path.write_text(yaml.safe_dump(declared.model_dump(mode="json", exclude_unset=True)))
+        return from_definitions(path, cast("Any", con), experiment_name="exp")
+
     store = ParquetResultsStore(tmp_path / "runs")
     archive = _definitions_archive(tmp_path)
-    con = ds.duckdb_connection(rows)
-    experiment, reader = make_binding(
-        con, Definitions.model_validate(definitions), experiment="exp"
-    )
+    experiment, reader = build("registered", *registered)
+    reader.close()
     _register_experiment(archive, experiment, planned_control=None, planned_treatment=None)
+    experiment, reader = build("ran", *ran)
     with reader:
         archive.add_run(store, run(experiment, reader, results_store=store).run)
 

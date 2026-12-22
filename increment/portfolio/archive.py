@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -27,6 +27,7 @@ from pydantic_core import PydanticCustomError
 
 from increment._analysis_config import identity_method
 from increment._canonical import canonical_json_bytes, canonical_json_loads
+from increment._execute import default_run_analysis_hash
 from increment._pin_refusals import (
     DUPLICATE_ARCHIVE,
     INVALID_CHRONOLOGY,
@@ -456,7 +457,7 @@ _EVENT_LABELS: dict[str, type[_Event]] = {
 }
 
 
-def _sorted_once[RowT: Hashable](
+def _sorted_once[RowT: _Record](
     rows: tuple[RowT, ...], key: Callable[[RowT], tuple[object, ...]]
 ) -> tuple[RowT, ...]:
     """Sort recorded rows by ``key``, refusing two equal rows."""
@@ -488,8 +489,9 @@ class _Entry(_Record):
     backfilled: bool = False
     # Scalar CUPED declarations by metric; a metric left out is unadjusted.
     methods: dict[_Name, DeclaredMethod] = {}
-    # Metrics whose assigned units lack an outcome only while their window is open.
-    unmeasured_only_while_open: tuple[_Name, ...] = ()
+    # Metrics whose assigned units lack an outcome only while their window is open, each
+    # with the analysis hash of a run declared as registered.
+    unmeasured_only_while_open: dict[_Name, _Name] = {}
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
@@ -509,8 +511,6 @@ class _Entry(_Record):
         object.__setattr__(self, "removed_runs", removed)
         for field in ("stops", "deployments", "integrity_findings"):
             object.__setattr__(self, field, _sorted_once(getattr(self, field), _event_key))
-        open_only = _sorted_once(self.unmeasured_only_while_open, lambda name: (name,))
-        object.__setattr__(self, "unmeasured_only_while_open", open_only)
         if self.excluded is not None and self.run is not None:
             raise PydanticCustomError("excluded_with_run", "an excluded experiment has a run")
         _require_whole_rule(self.rule_id, self.rule_version, self.rule_available_at)
@@ -1187,7 +1187,7 @@ class ExperimentArchive:
             methods,
             {} if current is None or isinstance(experiment, Experiment) else current.methods,
         )
-        open_only = () if current is None else current.unmeasured_only_while_open
+        open_only = {} if current is None else current.unmeasured_only_while_open
         if isinstance(experiment, Experiment):
             stored_methods = _experiment_methods(experiment, declared, methods)
             open_only = _unmeasured_only_while_open(experiment, declared)
@@ -2628,7 +2628,7 @@ class ExperimentArchive:
                 else _run_not_added(resolved.removal)
             )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, _ = self._open_checked(
+        handle, trial = self._open_checked(
             store,
             member.experiment_id,
             row=resolved.rows[0],
@@ -2641,7 +2641,7 @@ class ExperimentArchive:
             handle.envelope(),
             scale=scale,
             stopped_early=stopped_early,
-            unmeasured_only_while_open=member.metric in entry.unmeasured_only_while_open,
+            unmeasured_only_while_open=member.metric in trial._unmeasured_only_while_open,
         )
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
@@ -2829,7 +2829,14 @@ class ExperimentArchive:
             except (OSError, ValueError):
                 refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
             joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
-        return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
+        trial = TrialEvidence.capture(registration, handle.run, joint=joint)
+        # The registered declaration applies only to a run declared the same way.
+        trial._unmeasured_only_while_open = frozenset(  # ty: ignore[invalid-assignment]
+            metric
+            for metric, analysis in self._entries[experiment_id].unmeasured_only_while_open.items()
+            if analysis == row.analysis_spec_hash
+        )
+        return handle, trial
 
     def _paired_path(self, manifest_hash: str) -> Path:
         return self._paired_dir / f"{manifest_hash.removeprefix('sha256:')}.json"
@@ -3065,14 +3072,15 @@ _VALUED_AGGREGATIONS = frozenset(
 )
 
 
-def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> tuple[str, ...]:
+def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> dict[str, str]:
     """The program metrics of ``experiment`` whose assigned units lack an outcome only while
-    their measurement window is open.
+    their measurement window is open, each with the analysis hash of a run of ``experiment``.
 
     Such a metric has a window, a conversion or an aggregation in ``_VALUED_AGGREGATIONS``,
     and a missing-value policy of ``"error"`` or ``"zero"``: from the frame's metric
     declaration, or from its definitions fact. A policy the declaration does not record
-    counts as one that may skip.
+    counts as one that may skip. The analysis hash, that of a run with no readout option
+    set at the call, covers the window, aggregation and missing-value policy.
     """
     context = experiment.analysis_context.get("source_declaration")
     declaration = cast("Mapping[str, Any]", context) if isinstance(context, Mapping) else {}
@@ -3098,7 +3106,7 @@ def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> tu
             and policies <= {"error", "zero"}
         ):
             found.append(name)
-    return tuple(found)
+    return dict.fromkeys(found, default_run_analysis_hash(experiment)) if found else {}
 
 
 def _declared_mismatches(

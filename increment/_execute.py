@@ -633,6 +633,26 @@ def selected_binding(binding: SourceBinding, experiment: Experiment, scope: View
     return binding.with_breakouts(selected)
 
 
+def run_hashes(
+    experiment: Experiment, views: Sequence[tuple[View | None, Mapping[str, object]]]
+) -> tuple[str, str]:
+    """The analysis and execution identity hashes of a run of ``experiment`` reading each
+    view with its options."""
+    options = (
+        views[0][1]
+        if len(views) == 1
+        else {"views": tuple({"scope": scope, "options": kwargs} for scope, kwargs in views)}
+    )
+    return _run_identity_hashes(experiment, options)
+
+
+def default_run_analysis_hash(experiment: Experiment) -> str:
+    """The analysis hash ``run`` saves a run of ``experiment`` under when no readout option
+    is set at the call."""
+    views = [(scope, operation_options(experiment, scope, {})) for scope in experiment.views]
+    return run_hashes(experiment, views)[0]
+
+
 def _run_identity_hashes(
     experiment: Experiment, runtime_options: Mapping[str, object]
 ) -> tuple[str, str]:
