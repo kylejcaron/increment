@@ -642,6 +642,7 @@ SOURCE = "source: shop_db.main.orders"
                 f"{SUM} FILTER (WHERE orders.channel IN ('web',, 'app'))",
                 f"{SUM} FILTER (WHERE orders.channel IN (, 'app'))",
                 f"{SUM} FILTER (WHERE orders.channel IN ('web', ))",
+                f"{SUM} FILTER (WHERE orders.channel IN ('web', +, 'app'))",
                 f"COALESCE({SUM},, 0)",
                 f"{SUM} / NULLIF({SUM},, 0)",
                 f"{SUM} / . 2",

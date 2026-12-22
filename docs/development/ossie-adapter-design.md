@@ -122,7 +122,7 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 | `SUM(field)` or `SUM(source.column)`, with or without `COALESCE(…, 0)` | `sum` |
 | `COUNT(key)`, `COUNT(DISTINCT key)`, `COUNT(*)`, `SUM(1)` | `count_rows` |
 | `SUM(CASE WHEN key IS NOT NULL THEN 1 ELSE 0 END)` | `count_rows` |
-| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `COUNT(CASE WHEN p THEN 1 END)`. `ELSE 0` is allowed in a `SUM`, not a `COUNT` | Filter on that measure |
+| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `COUNT(CASE WHEN p THEN 1 END)`. `ELSE NULL` is allowed in both, `ELSE 0` only in a `SUM` | Filter on that measure |
 | `+ - * /`, unary minus, numbers, parentheses, `NULLIF(x, 0)` only as a divisor, `AGG(dataset.metric)` | Formula |
 
 | Ossie type | Catalog type |

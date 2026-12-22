@@ -161,6 +161,8 @@ def _check_tokens(sql: str) -> None:
                 raise UnsupportedExpression("NOT NULL needs the form IS NOT NULL")
         elif kind == TokenType.ALIAS and after in ends:
             raise UnsupportedExpression("AS has no name after it")
+        elif kind == TokenType.PLUS and after in ends:
+            raise UnsupportedExpression("a plus sign has no value after it")
 
 
 def _parse(sql: str) -> exp.Expr:
