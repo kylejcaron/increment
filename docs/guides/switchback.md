@@ -280,7 +280,7 @@ all 256 judged cells pass, and the weakest has relative coverage 0.9458. The tab
 `calibration/protocols/switchback_percent_lift_table.md`, shows how often a row has a point
 without bounds. With few stores and a noisy control level, that is common. Cells at 80%
 order probability are published but not judged. For continuous outcomes with a fixed additive
-effect, each unit-cycle drawn independently at 80% order probability, the nominal 95% percent
+effect, each unit-cycle drawn independently at 80% order probability, the planned 95% percent
 interval covered the true value in 89–94% of runs. With conversions near 5%, bounds appeared
 in under 1% to about 10% of runs with 4 replicates (stores or blocks), and in about 1% to 42%
 with 6.
