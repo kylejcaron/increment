@@ -52,7 +52,7 @@ datasets:
 metrics:
 - name: revenue
   expression: {sql: METRIC_SQL}
-  nonportable_extensions: [{vendor_name: DBT, data: {agg_time_dimension: placed_at}}]
+  nonportable_extensions: [{vendor_name: DBT, data: {agg_time_dimension: PLACED_AT}}]
 - name: refunds
   expression: {sql: "not ( sql"}
 """
@@ -169,8 +169,15 @@ def test_use_map_renames_and_native_measures_share_an_imported_source(tmp_path):
     }
 
 
-def test_ossie_file_may_use_yaml_anchors(tmp_path):
-    shared = "  primary_key: &key [order_id]\n  unique_keys: [*key]\n"
+# Each level holds the previous one twice, so following every path would never finish.
+NESTED = "[&a0 [x]" + "".join(f", &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 60)) + "]"
+
+
+@pytest.mark.parametrize(
+    "shared",
+    ["  primary_key: &key [order_id]\n  unique_keys: [*key]\n", f"{KEY}  ai_context: {NESTED}\n"],
+)
+def test_ossie_file_may_use_yaml_anchors(tmp_path, shared):
     assert write(tmp_path, model=(KEY, shared)).sources["orders"].row_key == "order_id"
 
 
@@ -209,6 +216,11 @@ SOURCE = "source: shop_db.main.orders"
         ),
         ({"block": {"ossie": "absent.yaml"}}, "ossie_invalid_document", METRICS, "ossie:"),
         ({"block": {"ossie": "."}}, "ossie_invalid_document", METRICS, "ossie:"),
+        ({"block": {"ossie": "a\0b"}}, "ossie_invalid_document", METRICS, "ossie:"),
+        ({"model": ("vendor_name:", "vendor:")}, "ossie_invalid_document", OSSIE, "vendor:"),
+        ({"model": (KEY, "  primary_key: []\n")}, "ossie_invalid_document", OSSIE, "key: []"),
+        ({"time": "region"}, "ossie_time_conflict", OSSIE, "agg_time_dimension"),
+        ({"metric_sql": "COUNT()"}, "ossie_unsupported_metric", OSSIE, "COUNT()"),
         ({"model": (VERSION, "version: [")}, "ossie_invalid_document", OSSIE, "datasets:"),
         ({"block": {"colour": "red"}}, "invalid_definition", METRICS, "colour: red"),
         ({"metric_sql": 'SUM(orders."amount")'}, "ossie_unknown_name", OSSIE, "SUM(orders."),
@@ -268,6 +280,12 @@ SOURCE = "source: shop_db.main.orders"
         ({"row_key": "customer"}, "invalid_definition", METRICS, "row_key:"),
         ({"dimensions": {"region": "integer"}}, "ossie_type_required", METRICS, "region:"),
         (
+            {"model": ("datatype: String", "datatype: Time"), "dimensions": {"region": "string"}},
+            "ossie_unsupported_source",
+            METRICS,
+            "region:",
+        ),
+        (
             {"native": {"measures": {"revenue": {"source": "orders", "sum": "tax"}}}},
             "ossie_name_conflict",
             METRICS,
@@ -308,12 +326,22 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
 
 
 @pytest.mark.parametrize(
-    ("use", "named"),
-    [(["revenu"], ["revenu", "revenue"]), (["revenu", "refunds"], ["revenu", "refunds"])],
+    ("block", "code", "fragment", "named"),
+    [
+        ({"use": ["revenu"]}, "ossie_unknown_name", "use:", ["'revenu'", "'revenue'"]),
+        ({"use": ["revenu", "refunds"]}, "ossie_unknown_name", "use:", ["'revenu'", "'refunds'"]),
+        (
+            {"use": ["revenu", "refunds"], "datasets": {"order": {}}},
+            "ossie_unknown_name",
+            "order:",
+            ["'order'", "'orders'", "'revenu'", "'refunds'"],
+        ),
+        ({"use": "revenue"}, "invalid_definition", "use:", ["use"]),
+    ],
 )
-def test_missing_metric_names_close_matches_and_later_failures(tmp_path, use, named):
+def test_import_errors_name_everything_to_correct(tmp_path, block, code, fragment, named):
     with pytest.raises(CatalogError) as exc:
-        write(tmp_path, block={"use": use})
-    assert (exc.value.code, exc.value.path) == ("ossie_unknown_name", tmp_path / METRICS)
-    assert "revenu" in exc.value.path.read_text().splitlines()[exc.value.line - 1]
-    assert all(repr(name) in exc.value.detail for name in named)
+        write(tmp_path, block=block)
+    assert (exc.value.code, exc.value.path) == (code, tmp_path / METRICS)
+    assert fragment in exc.value.path.read_text().splitlines()[exc.value.line - 1]
+    assert all(name in exc.value.detail for name in named)

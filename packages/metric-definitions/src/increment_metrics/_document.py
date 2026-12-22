@@ -83,10 +83,14 @@ def _at(path: Path, mark: Mark | None, code: str, detail: str) -> CatalogError:
 
 def _index(node: Node, path: Path) -> dict[Location, Mark]:
     marks: dict[Location, Mark] = {}
+    entered: set[int] = set()  # Nested aliases reach one node by exponentially many paths.
     pending: list[tuple[Node, Location]] = [(node, ())]
     while pending:
         child, location = pending.pop()
         marks[location] = child.start_mark
+        if id(child) in entered:
+            continue
+        entered.add(id(child))
         if isinstance(child, MappingNode):
             names: set[str] = set()
             for key, item in child.value:
@@ -107,7 +111,10 @@ def _index(node: Node, path: Path) -> dict[Location, Mark]:
 
 @dataclass(frozen=True, slots=True)
 class Document:
-    """Parsed YAML with the position of every value."""
+    """Parsed YAML with the position of its values.
+
+    The contents of a value that aliases repeat have positions under only one of its uses.
+    """
 
     path: Path
     data: object
@@ -116,7 +123,7 @@ class Document:
     def error(self, location: Location, code: str, detail: str) -> CatalogError:
         """Report `detail` at `location`, or at its nearest enclosing value.
 
-        Skips parts that are not in the file, such as the union tags that Pydantic inserts.
+        Skips parts without a position, such as the union tags that Pydantic inserts.
         """
         found: Location = ()
         for part in location:

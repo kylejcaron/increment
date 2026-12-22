@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from difflib import get_close_matches
 from keyword import iskeyword
 from pathlib import Path
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple, get_args
 
 from pydantic import (
     BaseModel,
@@ -36,6 +36,8 @@ from .models import Identifier, Location, ValueType
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
+_VALUE_TYPES = get_args(ValueType.__value__)
+
 type _Text = Annotated[str, Field(min_length=1)]
 
 
@@ -52,22 +54,29 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+# In the import block, each description completes "Write <key> as".
 class _DatasetSettings(_Strict):
-    entities: dict[Identifier, str] = {}
-    time: str | None = None
-    row_counts: list[str] | None = None
-    row_key: str | None = None
-    dimensions: dict[str, ValueType] = {}
+    entities: dict[Identifier, str] = Field(
+        default={}, description="a mapping from entity names, which are identifiers, to fields"
+    )
+    time: str | None = Field(default=None, description="one field name")
+    row_counts: list[str] | None = Field(default=None, description="a list of metric names")
+    row_key: str | None = Field(default=None, description="one field name")
+    dimensions: dict[str, ValueType] = Field(
+        default={}, description=f"a mapping from fields to {', '.join(_VALUE_TYPES)}"
+    )
 
 
 class _ImportBlock(_Strict):
-    ossie: _Text
+    ossie: _Text = Field(description="a path relative to this file")
     use: Annotated[
         Annotated[dict[str, str], Tag("map")] | Annotated[list[str], Tag("list")],
         Discriminator(lambda value: "map" if isinstance(value, dict) else "list"),
-    ]
-    dialect: Literal["ANSI_SQL"] | None = None
-    datasets: dict[str, _DatasetSettings] = {}
+    ] = Field(description="a list of metric names, or a map from new names to metric names")
+    dialect: Literal["ANSI_SQL"] | None = Field(default=None, description="ANSI_SQL")
+    datasets: dict[str, _DatasetSettings] = Field(
+        default={}, description="a mapping from dataset names to mappings of settings"
+    )
 
 
 class _DialectExpression(_Strict):
@@ -86,11 +95,16 @@ class _Expression(_Strict):
         return self
 
 
+class _Extension(_Strict):
+    vendor_name: _Text
+    data: dict[str, object]
+
+
 class _Described(_Strict):
-    # Carried by Ossie without changing any result.
+    # Fields typed object are carried by Ossie without changing any result.
     description: object = None
     ai_context: object = None
-    nonportable_extensions: object = None
+    nonportable_extensions: list[_Extension] = []
 
 
 class _Field(_Described):
@@ -136,7 +150,7 @@ class _Dataset(_Described):
         Annotated[_Text, Tag("text")] | Annotated[_Table, Tag("table")],
         Discriminator(lambda value: "text" if isinstance(value, str) else "table"),
     ]
-    primary_key: list[str] = []
+    primary_key: Annotated[list[str], Field(min_length=1)] = []
     unique_keys: object = None
     fields: list[_Field] = []
     metrics: list[_Metric] = []
@@ -222,24 +236,35 @@ def _find[T: _Entry](
     raise place.error("ossie_unknown_name", f"No {kind} is named {written!r}. {route}")
 
 
-def _first_error(exc: ValidationError, root: str) -> tuple[Location, str]:
-    """Return where validation first failed, and what to correct there."""
-    error = exc.errors(include_url=False)[0]
-    location = error["loc"]
-    detail = error["msg"].rstrip(".")
-    if error["type"] == "model_type":
-        detail = f"Use a mapping for {location[-1] if location else root}"
-    elif error["type"] in ("missing", "extra_forbidden"):
-        detail = f"{location[-1]}: {detail}"
-    return location, f"{detail}."
-
-
 def _read_block(block: object, declared_in: Document) -> _ImportBlock:
     try:
         return _ImportBlock.model_validate(block)
     except ValidationError as exc:
-        location, detail = _first_error(exc, "import")
+        error = exc.errors(include_url=False)[0]
+        location = path = error["loc"]
+        fields = _ImportBlock.model_fields
+        if path[:1] == ("datasets",) and len(path) > 2:
+            path, fields = path[2:], _DatasetSettings.model_fields
+        key = str(path[0]) if path else "import"
+        if not path:
+            detail = "Write import as a mapping with ossie and use."
+        elif key not in fields:
+            detail = f"{key!r} is not a setting here. Use {', '.join(fields)}."
+        else:
+            detail = f"Write {key} as {fields[key].description}."
+            if error["type"] != "model_type":
+                detail = f"{error['msg'].rstrip('.')}. {detail}"
         raise declared_in.error(("import", *location), "invalid_definition", detail) from exc
+
+
+def _ossie_path(block: _ImportBlock, declared_in: Document) -> Path:
+    if "\0" in block.ossie:
+        raise declared_in.error(
+            ("import", "ossie"),
+            "ossie_invalid_document",
+            f"{block.ossie!r} cannot be a file name. Give a path relative to this file.",
+        )
+    return declared_in.path.parent / block.ossie
 
 
 def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
@@ -248,11 +273,13 @@ def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
     except OSError as exc:
         raise place.error(
             "ossie_invalid_document",
-            f"Cannot read {str(path)!r}: {exc.strerror}. Give a path relative to this file.",
+            f"Cannot read {str(path)!r}: {exc.strerror}. Give the path of a readable file, relative to"
+            " this one, or generate the Ossie file again.",
         ) from exc
     except CatalogError as exc:
+        detail = f"{exc.detail.rstrip('.')}. Correct the file, or generate it again."
         raise CatalogError(
-            "ossie_invalid_document", exc.path, exc.line, exc.column, exc.detail
+            "ossie_invalid_document", exc.path, exc.line, exc.column, detail
         ) from exc
     data = document.data
     version = data.get("version", VERSION) if isinstance(data, dict) else VERSION
@@ -266,15 +293,21 @@ def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
     try:
         return document, _Model.model_validate(data)
     except ValidationError as exc:
-        location, detail = _first_error(exc, "document")
+        error = exc.errors(include_url=False)[0]
+        location = error["loc"]
+        detail = error["msg"].rstrip(".")
+        if error["type"] == "model_type":
+            detail = f"Use a mapping for {location[-1] if location else 'the document'}"
+        elif error["type"] in ("missing", "extra_forbidden"):
+            detail = f"{location[-1]}: {detail}"
         raise document.error(
-            location, "ossie_invalid_document", f"{detail} Correct it to follow Ossie {VERSION}."
+            location, "ossie_invalid_document", f"{detail}. Correct it to follow Ossie {VERSION}."
         ) from exc
 
 
 def imported_file(block: object, declared_in: Document) -> Path:
     """Return the path of the Ossie file that an import block names."""
-    return declared_in.path.parent / _read_block(block, declared_in).ossie
+    return _ossie_path(_read_block(block, declared_in), declared_in)
 
 
 def resolve_import(block: object, declared_in: Document) -> Declarations:
@@ -299,7 +332,7 @@ def resolve_import(block: object, declared_in: Document) -> Declarations:
             "ossie_extra_missing",
             "Reading an Ossie file needs a SQL parser. Install increment-metrics[ossie].",
         )
-    document, model = _read_model(declared_in.path.parent / settings.ossie, place.at("ossie"))
+    document, model = _read_model(_ossie_path(settings, declared_in), place.at("ossie"))
     return _Importer(settings, place, model, document).run()
 
 
@@ -337,9 +370,10 @@ class _Importer:
         self._metrics = _index(metrics)
 
     def run(self) -> Declarations:
-        configured = [
-            self._configure(name, settings) for name, settings in self._block.datasets.items()
-        ]
+        configured: list[_DatasetEntry] = []
+        for name, settings in self._block.datasets.items():
+            with self._collect():
+                configured.append(self._configure(name, settings))
         use = self._block.use
         entries = use.items() if isinstance(use, dict) else enumerate(use)
         for key, written in entries:
@@ -396,25 +430,25 @@ class _Importer:
             raise _unsupported_metric(at, str(exc)) from exc
         if not isinstance(parsed, Aggregate):
             raise _unsupported_metric(at, "formulas are not supported")
-        measure = self._measure(parsed, metric.dataset, at)
+        measure = self._measure(parsed, metric, at)
         if rename is None:
             rename = unquote(metric.value.name)[0]
             place = metric.place.at("name")
         self._declare(self._declared.measures, rename, measure, place)
 
     def _measure(
-        self, aggregate: Aggregate, scope: _DatasetEntry | None, place: _Place
+        self, aggregate: Aggregate, metric: _MetricEntry, place: _Place
     ) -> dict[str, object]:
-        if aggregate.field is None:
-            if scope is None:
-                raise _unsupported_metric(place, "it counts rows but names no table")
-            self._import_source(scope)
-            return {"source": scope.label, "count_rows": True}
-        dataset, column = self._resolve(aggregate.field, scope, place)
+        dataset, column = metric.dataset, None
+        if aggregate.field is not None:
+            dataset, column = self._resolve(aggregate.field, dataset, place)
+        elif dataset is None:
+            raise _unsupported_metric(place, "it counts rows but names no table")
         self._import_source(dataset)
+        _check_time(metric, dataset)
         if aggregate.kind == "sum":
             return {"source": dataset.label, "sum": column}
-        if column != dataset.row_key:
+        if aggregate.kind == "count_field" and column != dataset.row_key:
             raise _unsupported_metric(
                 place, f"a count needs the row key {dataset.row_key!r}, not {column!r}"
             )
@@ -459,11 +493,18 @@ class _Importer:
         for name, dtype in settings.dimensions.items():
             at = place.at("dimensions", name)
             entry = _named_field(dataset, name, at)
-            declared = CATALOG_TYPES.get(entry.value.datatype or "")
-            if declared is not None and declared != dtype:
+            datatype = entry.value.datatype
+            declared = dtype if datatype is None else CATALOG_TYPES.get(datatype)
+            if declared is None:
+                raise at.error(
+                    "ossie_unsupported_source",
+                    f"Ossie declares {name!r} as {datatype}, which has no catalog type. Remove it"
+                    " from dimensions.",
+                )
+            if declared != dtype:
                 raise at.error(
                     "ossie_type_required",
-                    f"Ossie declares {name!r} as {entry.value.datatype}. Use {declared} here.",
+                    f"Ossie declares {name!r} as {datatype}. Use {declared} here.",
                 )
             dimension = {"column": _field_column(entry), "type": dtype}
             self._declare(dimensions, entry.label, dimension, at)
@@ -490,6 +531,25 @@ class _Importer:
             section[name] = value
             return
         raise place.error(code, f"{name!r} {reason}. {route}.")
+
+
+def _check_time(metric: _MetricEntry, dataset: _DatasetEntry) -> None:
+    """Refuse a metric that dbt dates by another field than the dataset's time."""
+    time = dataset.settings.time
+    if time is None:
+        return
+    for i, extension in enumerate(metric.value.nonportable_extensions):
+        date = extension.data.get("agg_time_dimension")
+        if extension.vendor_name != "DBT" or date is None:
+            continue
+        if not isinstance(date, str) or written_key(date) != written_key(time):
+            place = metric.place.at("nonportable_extensions", i, "data", "agg_time_dimension")
+            raise place.error(
+                "ossie_time_conflict",
+                f"dbt dates this metric by {date!r}, but the time of {dataset.label!r} is {time!r}."
+                " Remove it from use, and declare a source with the other time and a measure on it"
+                " in the metrics file.",
+            )
 
 
 def _unsupported_metric(place: _Place, reason: str) -> CatalogError:

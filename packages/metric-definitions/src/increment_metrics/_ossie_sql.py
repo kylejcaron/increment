@@ -86,13 +86,13 @@ def parse_metric(sql: str) -> Expression:
 
     node = _parse(sql)
     if isinstance(node, exp.Coalesce) and len(node.expressions) == 1:
-        total = node.this.unnest()
+        total = _argument(node)
         if isinstance(total, exp.Sum) and _is_number(node.expressions[0], "0"):
             node = total
     if isinstance(node, exp.Sum):
-        return _sum(node.this.unnest())
+        return _sum(_argument(node))
     if isinstance(node, exp.Count) and not node.expressions:
-        return _count(node.this.unnest())
+        return _count(_argument(node))
     raise UnsupportedExpression(f"{sql!r} is not one SUM or COUNT")
 
 
@@ -124,6 +124,13 @@ def _parse(sql: str) -> exp.Expr:
     if len(statements) != 1 or statements[0] is None:
         raise UnsupportedExpression(f"{sql!r} is not one SQL expression")
     return statements[0].unnest()
+
+
+def _argument(call: exp.Expr) -> exp.Expr:
+    argument = call.args.get("this")
+    if argument is None:
+        raise UnsupportedExpression(f"{call.sql()} has no argument")
+    return argument.unnest()
 
 
 def _sum(argument: exp.Expr) -> Aggregate:
