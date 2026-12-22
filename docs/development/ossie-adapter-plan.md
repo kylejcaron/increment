@@ -72,9 +72,9 @@ The metric name and entity are entered twice, and each ratio needs two operand b
 
 ## Global constraints
 
-- Core runtime dependencies stay `pydantic` and `pyyaml`. The new extra is `ossie = ["sqlglot>=29,<31"]`. Tests pass on sqlglot 29 and on 30.17.
+- Core runtime dependencies stay `pydantic` and `pyyaml`. The new extra is `ossie = ["sqlglot>=29,<30.18"]`. Tests pass on sqlglot 29 and on 30.17, which the package lock selects.
 - `import increment_metrics` and `increment_metrics.ossie` work without sqlglot.
-- Ossie version constant: `0.3.0.dev0`, at Ossie commit `58478883eb6e9e2bd99dacda30a116de0c269cbb`. No release task here.
+- Ossie version constant: `0.3.0.dev0`, at [apache/ossie](https://github.com/apache/ossie) commit `58478883eb6e9e2bd99dacda30a116de0c269cbb`. Its `core-spec/ossie-schema.json` lists every allowed key and `core-spec/spec.md` explains them. Real converter output comes from [apache/ossie-converters](https://github.com/apache/ossie-converters) at `fb84844e4a24c2db009b94573c3584e628661fc1`. No release task here.
 - Refuse, never approximate. Every import error is a `CatalogError` with a file, line, stable code and next step.
 - Public additions are exactly `increment_metrics.imported_files`, `increment_metrics.ossie.export_ossie` and `increment_metrics.ossie.OssieExportError`.
 - Each task runs only: `uv run --project packages/metric-definitions ruff check packages/metric-definitions`, `uv run --project packages/metric-definitions ty check packages/metric-definitions`, `uv run --directory packages/metric-definitions tach check`, and its named test files. Task 5 runs `make lint`, `uv run ty check` and its named modules instead. Show each new test failing first.
@@ -161,7 +161,6 @@ def parse_table(sql: str) -> str | None: ...    # dotted name without quotes, or
 # _ossie_spec.py
 VERSION = "0.3.0.dev0"
 CATALOG_TYPES: Mapping[str, ValueType]                 # Ossie datatype to catalog type
-RESERVED: frozenset[str]
 def name_key(name: str, *, quoted: bool = False) -> str: ...   # upper case unless quoted
 
 # _ossie_import.py
@@ -180,6 +179,21 @@ def imported_files(path: str | Path) -> tuple[Path, ...]: ...
 
 `Condition` parsing and formulas arrive in Task 2; until then they raise `UnsupportedExpression`.
 
+The three document shapes the reader must accept beyond the spec's examples:
+
+```yaml
+datasets:
+- name: orders
+  source: {kind: table, identifier: [shop_db, main, orders]}   # or 'shop_db.main.orders', or '"shop_db"."main"."orders"'
+  fields:
+  - name: amount
+    expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: net_amount}]}
+metrics:
+- name: shipped_revenue
+  expression: {sql: SUM(orders.amount)}
+  nonportable_extensions: [{vendor_name: DBT, data: {agg_time_dimension: shipped_at}}]
+```
+
 - [ ] **Step 1: write the example files.** `shop.ossie.yaml` follows the converter's real output: `version: 0.3.0.dev0`, quoted sources such as `'"orders"'`, a `customer` field over `customer_id`, `is_time: true` on `placed_at`, no `datatype`, and model-level metrics. Entities are `{customer: customer}`, as in the spec. It defines datasets `orders`, `customers` and `buyers`. Metrics: `revenue`, `refunds`, `order_count` as `SUM(1)`, `web_revenue`, `store_refunds`, `average_order_value`, `net_revenue`, `web_revenue_per_order`, `revenue_less_store_refunds`. `imported.metrics.yaml` imports them and declares the shop's two populations, four population metrics and `scaled_net_revenue`, plus a native `channels` source.
 - [ ] **Step 2: write the failing tests.** A `write(tmp_path, metric_sql, **settings)` helper builds a two-dataset model whose `amount` field reads the `net_amount` column, then calls `load()`.
 
@@ -192,10 +206,14 @@ def imported_files(path: str | Path) -> tuple[Path, ...]: ...
     ("COUNT(DISTINCT orders.order_id)", {"source": "orders", "count_rows": True}),
     ("SUM(CASE WHEN orders.order_id IS NOT NULL THEN 1 ELSE 0 END)", {"source": "orders", "count_rows": True}),
 ])
+    # also runs once each with a dotted, a quoted and a structured table: table == "shop_db.main.orders"
 def test_single_aggregate_becomes_a_measure(tmp_path, sql, measure): ...
 
 def test_dataset_metric_reads_its_source_column(tmp_path): ...
     # datasets[].metrics "SUM(source.amount)" -> sum == "amount", not "net_amount"
+    # datasets[].metrics "COUNT(*)" -> count_rows, without row_counts
+
+def test_row_key_fills_in_a_missing_primary_key(tmp_path): ...
 
 def test_population_attaches_to_an_imported_measure(tmp_path): ...
     # entities + populations + per_unit_mean and conversion load; the measure source has
@@ -211,7 +229,7 @@ def test_use_map_renames_and_native_measures_share_an_imported_source(tmp_path):
 def test_import_refusals_name_the_code_and_line(tmp_path, change, code): ...
 ```
 
-Refusal rows: version `0.1.1` and `0.4.0` → `ossie_unsupported_version`; unknown dataset key → `ossie_invalid_document`; missing metric → `ossie_unknown_name`, with the close match in the message; `AVG(orders.amount)` and `COUNT(orders.amount)` → `ossie_unsupported_metric`; computed field and `SELECT` source → `ossie_unsupported_source`; no key, and a two-column key even with `row_key` set → `ossie_row_key_required` and `ossie_unsupported_source`; a native measure with an imported name, two unquoted metrics that differ only by case, and a metric named `yield` → `ossie_name_conflict`; a used column named `"Order Date"` → `ossie_unsupported_source`. Each asserts that `exc.path` is the file holding the offending name. Each also asserts `exc.code` and `exc.line`. One more row has two unsupported metrics and asserts that the message names both.
+Refusal rows: version `0.1.1` and `0.4.0` → `ossie_unsupported_version`; an unknown key in an Ossie dataset, and a missing or unreadable Ossie file, reported at `import.ossie` → `ossie_invalid_document`; an unknown key inside `import` → the existing `invalid_definition`; missing metric → `ossie_unknown_name`, with the close match in the message; `SUM(orders."amount")` against the unquoted field → `ossie_unknown_name`; `AVG(orders.amount)`, `COUNT(orders.amount)`, `COUNT(DISTINCT orders.customer)` and `COALESCE(SUM(orders.amount), 1)` → `ossie_unsupported_metric`; computed field and `SELECT` source → `ossie_unsupported_source`; no key, and a two-column key even with `row_key` set → `ossie_row_key_required` and `ossie_unsupported_source`; a native measure or source with an imported name, two unquoted metrics that differ only by case, and a metric named `yield` → `ossie_name_conflict`; a used column named `"Order Date"` → `ossie_unsupported_source`. Each asserts that `exc.path` is the file holding the offending name. Each also asserts `exc.code` and `exc.line`. One more row has a missing metric and then an unsupported one: the code and location are the first's, and the message names both.
 
 Add three single tests: a file with a YAML anchor loads; `imported_files` returns the resolved path; and with sqlglot blocked in `sys.modules`, `load()` raises `ossie_extra_missing` naming `increment-metrics[ossie]`.
 
@@ -236,7 +254,7 @@ WEB = {"source": "orders", "conditions": [{"dimension": "channel", "op": "eq", "
     "SUM(orders.amount) FILTER (WHERE orders.channel = 'web')",
     "SUM(CASE WHEN orders.channel = 'web' THEN orders.amount END)",
     "SUM(CASE WHEN (orders.channel = 'web') THEN orders.amount ELSE 0 END)",
-])
+])  # and COUNT(CASE WHEN orders.channel = 'web' THEN 1 END) gives the same filter on a count
 def test_equivalent_conditions_become_one_filter(tmp_path, sql): ...   # filter == WEB
 
 def test_ratio_keeps_each_filter_on_its_own_operand(tmp_path): ...
@@ -255,12 +273,16 @@ def test_row_counts_name_the_table_for_a_ratio(tmp_path): ...
 def test_conditions_infer_only_true_false_and_text(tmp_path): ...
     # bare field and "= true" -> boolean; "= 'web'" -> string; "IN ('web','app')" -> string
 
+def test_number_and_date_conditions_use_the_declared_type(tmp_path): ...
+    # ">= 20" typed by datatype Decimal -> number, and by dimensions integer -> integer;
+    # ">= DATE '2026-01-01'" on a Date field -> {"op": "ge", "value": "2026-01-01"}
+
 def test_ansi_expressions_need_the_opt_in(tmp_path): ...
     # without dialect: ossie_dialect_required; with it: same catalog as portable sql;
     # portable sql wins when both exist
 ```
 
-Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filtered `count_rows`. Add refusal rows: `use: [margin, margin_1]` and `use: [share, share_numerator]`, where the second is also a generated operand → `ossie_name_conflict`; `OR`, `COUNT(CASE WHEN orders.channel = 'web' THEN 1 ELSE 0 END)`, a condition on another dataset, `ROUND(...)`, and a timestamp filter → `ossie_unsupported_metric`; `>= 20` with no type, and a type that contradicts `datatype` → `ossie_type_required`; `SUM(1)` with no `row_counts`, `(SUM(1)) / NULLIF(SUM(1), 0)`, `COUNT(*) FILTER (WHERE orders.channel = 'web')` with no `row_counts`, one metric under two datasets, and a listed metric with no table-less count → `ossie_row_count_table`; a metric whose `DBT` extension has `agg_time_dimension` different from `time` → `ossie_time_conflict`.
+Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filtered `count_rows`. Add refusal rows: `use: [margin, margin_1]` and `use: [share, share_numerator]`, where the second is also a generated operand → `ossie_name_conflict`; `OR`, `COUNT(CASE WHEN orders.channel = 'web' THEN 1 ELSE 0 END)`, a condition on another dataset, `ROUND(...)`, `SUM(orders.amount) - NULLIF(SUM(orders.tax), 0)`, and a timestamp filter → `ossie_unsupported_metric`; `>= 20` with no type, and a type that contradicts `datatype` → `ossie_type_required`; `SUM(1)` with no `row_counts`, `(SUM(1)) / NULLIF(SUM(1), 0)`, `COUNT(*) FILTER (WHERE orders.channel = 'web')` with no `row_counts`, one metric under two datasets, and a listed metric with no table-less count → `ossie_row_count_table`; a metric whose `DBT` extension has `agg_time_dimension` different from `time` → `ossie_time_conflict`.
 
 - [ ] **Step 2: run and see them fail** with `ossie_unsupported_metric`, using Task 1's command.
 - [ ] **Step 3: implement.** Turn an expression into aggregates first, then name them, then build the formula text with explicit parentheses for the existing formula parser. `x / NULLIF(y, 0)` becomes `x / y`.
@@ -269,7 +291,7 @@ Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filt
 
 ### Task 3: Export formula metrics to Ossie
 
-**Files:** create `src/increment_metrics/ossie.py`; modify `tests/test_ossie.py`, `tach.toml`.
+**Files:** create `src/increment_metrics/ossie.py`; modify `_ossie_spec.py` (add `RESERVED: frozenset[str]`), `tests/test_ossie.py`, `tach.toml`.
 
 **Produces**
 
@@ -286,7 +308,10 @@ Codes: `ossie.invalid_selection`, `ossie.unknown_metric`, `ossie.unsupported_met
 ```python
 def test_export_round_trips_the_shop_arithmetic(tmp_path): ...
     # export the five formula metrics, import with entities, time and channel: string,
-    # compare arithmetic(...) for each metric
+    # compare arithmetic(...) for each metric; repeat with a number filter, a date filter
+    # and the text "O'Brien", importing those without dimensions
+def test_exported_document_keeps_its_shape(): ...
+    # each source is a dotted string; placed_at has is_time true and no datatype
 @pytest.mark.parametrize(("change", "code"), [...])
 def test_export_refuses_what_ossie_cannot_carry(change, code): ...
 ```
@@ -364,6 +389,9 @@ def test_offline_catalog_tracks_used_ossie_metrics(...): ...
 - [ ] **Step 5: add Increment to the imported conformance test.** `_increment_shop.py` copies the metrics file and everything `imported_files` returns, and takes its `measures` binding as an argument. The imported variant binds `average_order_value_numerator`, `average_order_value_denominator`, `web_revenue_per_order_numerator` and `web_revenue_per_order_denominator` to `ordered`; the hand-written binding is unchanged. Assert both ratios against `expected.json`.
 - [ ] **Step 6: extend the Metrics section of `data-model.md`** with a short import example, the operand names to bind, a note that moving from a hand-written ratio changes its `measures` keys, and one job that generates the Ossie file and copies it in. Commit: `Bind imported Ossie metrics to experiments`.
 
-## Before either PR opens
+## Before a PR opens
 
-Run the branch review against its base and resolve the findings. Then a fresh reader follows only `README.md` and `data-model.md` to import one ratio and one per-customer mean, use both in an experiment, and export the ratio. Record every fact they enter twice.
+Run the branch review against the PR's base and resolve its findings. Then a fresh reader follows only the guide and records every fact they enter twice.
+
+- **PR A:** from `README.md`, import one ratio and one per-customer mean, then export the ratio.
+- **PR B:** from `README.md` and `data-model.md`, use both in an experiment.

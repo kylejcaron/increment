@@ -107,9 +107,9 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 
 **Operand names.** `<metric>` is the catalog name. A ratio of two aggregates creates `<metric>_numerator` and `<metric>_denominator`. Any other formula numbers its distinct aggregates `<metric>_1`, `<metric>_2`, from left to right. Adding to `use` never renames another metric's operands. Increment users bind these names to native events. A measure's filter is named `<measure>_filter`.
 
-**Types.** A filtered field uses its Ossie `datatype`, then `dimensions`. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. dbt output declares none.
+**Types.** A filtered field uses its Ossie `datatype` or its `dimensions` entry; if they disagree, the import is refused. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. dbt output declares none.
 
-**Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling, so a name must also be a valid catalog name. Any two imported, generated or native names that match are an error, never an overwrite; renaming one in `use` fixes it. Native measures may use an imported source.
+**Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling, so a name must also be a valid catalog name. Any two imported, generated or native names that match are an error, never an overwrite. Rename a metric in `use`, or rename the native declaration when a table name matches. Native measures may use an imported source.
 
 `load()` resolves the import and returns an ordinary `Catalog`. `imported_files(path)` returns the files a metrics file reads, for consumers that manage directories.
 
@@ -122,8 +122,15 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 | `SUM(field)` or `SUM(source.column)`, with or without `COALESCE(…, 0)` | `sum` |
 | `COUNT(key)`, `COUNT(DISTINCT key)`, `COUNT(*)`, `SUM(1)` | `count_rows` |
 | `SUM(CASE WHEN key IS NOT NULL THEN 1 ELSE 0 END)` | `count_rows` |
-| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `ELSE 0` is allowed in a `SUM`, not a `COUNT` | Filter on that measure |
-| `+ - * /`, unary minus, numbers, parentheses, `NULLIF(x, 0)` as a divisor, `AGG(dataset.metric)` | Formula |
+| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `COUNT(CASE WHEN p THEN 1 END)`. `ELSE 0` is allowed in a `SUM`, not a `COUNT` | Filter on that measure |
+| `+ - * /`, unary minus, numbers, parentheses, `NULLIF(x, 0)` only as a divisor, `AGG(dataset.metric)` | Formula |
+
+| Ossie type | Catalog type |
+|---|---|
+| `String`, `Integer`, `Boolean`, `Date` | `string`, `integer`, `boolean`, `date` |
+| `Decimal`, `Float` | `number`; export writes `Decimal` |
+| `DateTime`, `DateTimeTz` | `timestamp`; export writes no type |
+| `Time`, `Opaque` | None; a filter on one is refused |
 
 `key` is the row key. A condition `p` is one or more comparisons, `IN` lists or true/false fields joined by `AND`, all on the measure's own dataset. `COUNT(*)` and `SUM(1)` need `row_counts` unless the metric belongs to a dataset or a `CASE` condition inside the sum names one. A `FILTER` does not name the table, by Ossie's own rule.
 
@@ -170,7 +177,7 @@ Export needs no extra. We claim Ossie's validator and its `ost` engine. A trial 
 
 ## Errors
 
-Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add. If several `use` entries fail, one error lists them all, so a user fixes them in one pass. For example:
+Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add. If several `use` entries fail, the error takes the first one's code and location and lists the rest, so a user fixes them in one pass. For example:
 
 ```text
 shop.ossie.yaml:41:12: 'order_count' counts rows but names no table.
@@ -183,7 +190,7 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Packaging and versions
 
-- Import uses sqlglot behind an `increment-metrics[ossie]` extra. Its range is `>=29,<31`, because Terrine needs 29 and Increment needs 30.14 to 30.17. The core keeps its two dependencies.
+- Import uses sqlglot behind an `increment-metrics[ossie]` extra. Its range is `>=29,<30.18`, because Terrine needs 29 and Increment needs 30.14 to 30.17. Later 30.x releases parse `AGG` differently. The core keeps its two dependencies.
 - Build against Ossie commit `58478883eb`; development builds read and write its version, `0.3.0.dev0`. Publishing waits for the official 0.3.0 release, a passing rerun against it, and separate owner approval. The published version writes `0.3.0` and reads 0.3.x only.
 - `Catalog.model_json_schema()` describes a file without `import`, and the README says so.
 - Version 0.1.0a1 rejects a file with `import` rather than ignoring it.
@@ -196,7 +203,7 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Practicality audit
 
-On 2026-12-22 two public dbt projects were converted with Ossie's dbt converter, and each metric was checked against these rules with a throwaway script. These are tidy demo projects; real ones may do worse.
+On 2026-12-22 two public dbt projects, dbt's Jaffle Shop (22 metrics) and Rill's sample shop (6), were converted with Ossie's dbt converter, and each metric was checked against these rules with a throwaway script. These are tidy demo projects; real ones may do worse.
 
 | Check | What happened | Response |
 |---|---|---|
