@@ -4,13 +4,16 @@
 
 ## Scope
 
-| Capability | Status |
-|---|---|
-| Import and export designed and shipped together, against 0.3 | Owner agreed |
-| Refuse per-user means and conversions on export | Recommended; owner asked for the design on that basis |
-| Users attach populations to imported measures | Owner asked how; answered below |
-| `import` block in the metrics file | Proposed here |
-| Opt-in reading of `ANSI_SQL` when portable `sql` is absent | Proposed here |
+| What would an analyst try? | What works today? | What will this plan do? | Why, or how will we check? |
+|---|---|---|---|
+| Use an Ossie sum, count or ratio in an Increment experiment | Only [hand-written shared metrics](../guides/data-model.md#metrics) | Add | Proof 1, 6 |
+| Measure an imported metric per eligible user, or as a conversion | Hand-written metrics only | Add, through the user's metrics file | Owner asked how; Proof 2 |
+| Use the same import in Terrine or Malloy | Both read a hand-written catalog | Add; no new API expected | Proof 4; check Terrine in its repository |
+| Send formula metrics to Ossie | Malloy export only | Add | Owner agreed to ship both directions together; Proof 3–5 |
+| Send per-user means or conversions to Ossie | Not possible | Refuse | Ossie 0.3 cannot carry the roster restriction |
+| Import from a model with only `ANSI_SQL` expressions | Not possible | Add as an opt-in | Decision 3 |
+| Import computed fields or composite keys | The catalog has neither | Refuse with a route | Decision 4 |
+| Keep using existing metrics files | [Conformance tests](https://github.com/kylejcaron/increment/tree/main/packages/metric-definitions/conformance) | Keep unchanged | Those tests still pass |
 
 Not proposed: editing Ossie files, storing populations inside them, Ossie's query interfaces or ontology, computed columns, composite row keys.
 
@@ -43,7 +46,7 @@ Attaching a population takes two steps:
 1. Under `datasets`, say which field identifies the customer in the fact and in the roster. `entities` means what it already means on a catalog source.
 2. Declare the population and the metrics that use it, exactly as for hand-written measures.
 
-Increment needs the entity even for an ordinary ratio, so step 1 applies to every imported metric used in an experiment.
+Increment needs the entity and the event `time` of each fact even for an ordinary ratio, so step 1 applies to every imported metric used in an experiment.
 
 **The roster can live outside Ossie.** An eligible group is often a separate table. Declare it as an ordinary source beside the import:
 
@@ -121,6 +124,8 @@ Three rules affect the numbers:
 `export_ossie(catalog, *, name, metrics) -> str` mirrors `export_malloy`: it writes the selected metrics and their dependencies, or refuses the whole selection.
 
 - Sums become dataset metrics such as `COALESCE(SUM(source.gross_amount), 0)`, so the measure and every formula using it agree with the catalog.
+- Row counts become `COUNT(order_id)`, using the row key.
+- Filters stay on their own measure: `COALESCE(SUM(source.gross_amount) FILTER (WHERE channel = 'web'), 0)`.
 - Formulas become model metrics using `AGG(orders.revenue)`. References to other formulas are expanded, because Ossie does not allow them.
 - Division becomes `x / NULLIF(y, 0)`.
 - Entity names, event time and time-zone intent are not fully preserved. Importing the file again needs its `datasets` block.
@@ -148,7 +153,9 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Consumer changes
 
-**Increment** reads every YAML file in a definitions directory, so it must skip the imported Ossie file, and must keep it inside that directory as it does the metrics file. The core exposes the paths a metrics file reads. The offline digest already hashes the resolved selection, so a relevant Ossie edit makes a saved catalog stale and an unrelated one does not.
+**Increment's** `metric-definitions` extra moves to `increment-metrics[ossie]`, with a minimum version that accepts `import`. If sqlglot is still missing, `load()` raises a `CatalogError` with an install route, which Increment already turns into its own coded refusal.
+
+Increment also reads every YAML file in a definitions directory, so it must skip the imported Ossie file, and must keep it inside that directory as it does the metrics file. The core exposes the paths a metrics file reads. The offline digest already hashes the resolved selection, so a relevant Ossie edit makes a saved catalog stale and an unrelated one does not.
 
 Import does not remove Increment's own binding: users still map each measure to a native fact source and event, and set the window and unit.
 
