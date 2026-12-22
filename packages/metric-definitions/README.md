@@ -133,6 +133,12 @@ formula. To report a sum on its own, add a metric such as
 `total_revenue: {formula: revenue}`. A sum over no rows is null in Ossie but
 zero here when the data is complete.
 
+Table and column names keep the case written in the Ossie file. Imported models
+have been checked on DuckDB, which ignores case. Snowflake stores unquoted names
+in capitals, so a tool that matches case exactly can fail to find `customer_id`
+there. In that case, declare the source and its measures by hand with the stored
+names.
+
 Three settings often matter:
 
 - **`row_counts`** names the table for a count that does not. Ossie's dbt
