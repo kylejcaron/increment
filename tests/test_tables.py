@@ -4275,8 +4275,6 @@ _SYNTHESIS_REASONS = (
     "synthesis.metric_definitions_differ",
     "synthesis.covariate_fill_share_unmeasured",
     "run_not_added",
-    "summary_missing",
-    "summary_not_adjusted",
     "results.component.unavailable",
     "estimation.tails.unresolvable",
 )
