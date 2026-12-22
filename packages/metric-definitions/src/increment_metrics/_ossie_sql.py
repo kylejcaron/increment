@@ -5,7 +5,9 @@ Only this module uses sqlglot, and only inside functions, because it is an optio
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 from ._ossie_spec import as_written, split_name, unquote, written_key
@@ -14,6 +16,24 @@ from .models import FilterValue
 
 if TYPE_CHECKING:
     from sqlglot import exp
+
+type _Comparison = Literal["eq", "ne", "lt", "le", "gt", "ge"]
+type _LiteralKind = Literal["boolean", "string", "number", "date"]
+
+# Each comparison by its sqlglot key, and the same comparison with its sides exchanged.
+_COMPARISONS: dict[str, tuple[_Comparison, _Comparison]] = {
+    "eq": ("eq", "eq"),
+    "neq": ("ne", "ne"),
+    "lt": ("lt", "gt"),
+    "lte": ("le", "ge"),
+    "gt": ("gt", "lt"),
+    "gte": ("ge", "le"),
+}
+_ARITHMETIC: dict[str, Operator] = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
+
+# Formula text gives each operation its own parentheses, and Python reads at most 200 levels.
+# A reference to a dataset metric puts one expression inside another.
+_MAX_DEPTH = 90
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,9 +49,9 @@ class FieldRef:
 @dataclass(frozen=True, slots=True)
 class Condition:
     field: FieldRef
-    op: Literal["eq", "ne", "lt", "le", "gt", "ge", "in"]
+    op: _Comparison | Literal["in"]
     value: FilterValue
-    literal: Literal["boolean", "string", "number", "date"]
+    literal: _LiteralKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,18 +74,19 @@ class Number:
 
 
 @dataclass(frozen=True, slots=True)
-class Negation:
-    operand: Expression
+class Negation[Leaf]:
+    operand: Tree[Leaf]
 
 
 @dataclass(frozen=True, slots=True)
-class Binary:
+class Binary[Leaf]:
     operator: Operator
-    left: Expression
-    right: Expression
+    left: Tree[Leaf]
+    right: Tree[Leaf]
 
 
-type Expression = Aggregate | MetricRef | Number | Negation | Binary
+type Tree[Leaf] = Leaf | Number | Negation[Leaf] | Binary[Leaf]
+type Expression = Tree[Aggregate | MetricRef]
 
 
 class UnsupportedExpression(ValueError):
@@ -82,18 +103,10 @@ def parser_installed() -> bool:
 
 def parse_metric(sql: str) -> Expression:
     """Read a metric expression."""
-    from sqlglot import exp
-
-    node = _parse(sql)
-    if isinstance(node, exp.Coalesce) and len(node.expressions) == 1:
-        total = _argument(node)
-        if isinstance(total, exp.Sum) and _is_number(node.expressions[0], "0"):
-            node = total
-    if isinstance(node, exp.Sum):
-        return _sum(_argument(node))
-    if isinstance(node, exp.Count) and not node.expressions:
-        return _count(_argument(node))
-    raise UnsupportedExpression(f"{sql!r} is not one SUM or COUNT")
+    try:
+        return _expression(_parse(sql), 0)
+    except RecursionError as exc:
+        raise UnsupportedExpression("the expression is nested too deeply") from exc
 
 
 def parse_field(sql: str) -> str | None:
@@ -126,6 +139,62 @@ def _parse(sql: str) -> exp.Expr:
     return statements[0].unnest()
 
 
+def _expression(node: exp.Expr, depth: int) -> Expression:
+    from sqlglot import exp
+
+    if depth > _MAX_DEPTH:
+        raise UnsupportedExpression(f"the expression nests more than {_MAX_DEPTH} operations")
+    node = node.unnest()
+    if (aggregate := _aggregate(node)) is not None:
+        return aggregate
+    if isinstance(node, exp.Literal) and not node.is_string:
+        return Number(_number(node.this))
+    if isinstance(node, exp.Neg):
+        return Negation(_expression(node.this, depth + 1))
+    if (operator := _ARITHMETIC.get(node.key)) is not None:
+        right = node.expression.unnest()
+        # A formula is already undefined where it divides by zero.
+        if operator == "/" and isinstance(right, exp.Nullif) and _is_number(right.expression, "0"):
+            right = right.this
+        return Binary(operator, _expression(node.this, depth + 1), _expression(right, depth + 1))
+    if (
+        isinstance(node, exp.Anonymous)
+        and isinstance(node.this, str)
+        and node.this.upper() == "AGG"
+    ):
+        ref = _field(node.expressions[0]) if len(node.expressions) == 1 else None
+        if ref is not None and ref.dataset is not None:
+            return MetricRef(ref.dataset, as_written(ref.name, quoted=ref.quoted))
+        raise UnsupportedExpression("AGG takes one name, written as dataset.metric")
+    raise UnsupportedExpression(
+        f"{node.sql()!r} is not a SUM or COUNT, or arithmetic on them. NULLIF(x, 0) may only be a"
+        " divisor"
+    )
+
+
+def _aggregate(node: exp.Expr) -> Aggregate | None:
+    """Read a SUM or COUNT with its FILTER, or return None for another expression."""
+    from sqlglot import exp
+
+    if isinstance(node, exp.Coalesce) and len(node.expressions) == 1:
+        total = _argument(node)
+        summed = total.this if isinstance(total, exp.Filter) else total
+        if not isinstance(summed, exp.Sum) or not _is_number(node.expressions[0], "0"):
+            return None
+        node = total
+    conditions: tuple[Condition, ...] = ()
+    if isinstance(node, exp.Filter):
+        conditions = _conditions(node.expression.this)
+        node = node.this
+    if isinstance(node, exp.Sum):
+        aggregate = _sum(_argument(node))
+    elif isinstance(node, exp.Count) and not node.expressions:
+        aggregate = _count(_argument(node))
+    else:
+        return None
+    return replace(aggregate, conditions=aggregate.conditions + conditions)
+
+
 def _argument(call: exp.Expr) -> exp.Expr:
     argument = call.args.get("this")
     if argument is None:
@@ -139,9 +208,15 @@ def _sum(argument: exp.Expr) -> Aggregate:
     if (field := _field(argument)) is not None:
         return Aggregate("sum", field)
     if _is_number(argument, "1"):
-        return Aggregate("count_rows", None)
+        return Aggregate("count_rows", None, names_table=False)
     if isinstance(argument, exp.Case):
-        return Aggregate("count_field", _present_field(argument))
+        test, value = _branch(argument, zero_otherwise=True)
+        if _is_number(value, "1") and (field := _present_field(test)) is not None:
+            return Aggregate("count_field", field)
+        aggregate = _sum(value)
+        return replace(
+            aggregate, conditions=_conditions(test) + aggregate.conditions, names_table=True
+        )
     raise UnsupportedExpression(f"SUM({argument.sql()}) does not add up one field")
 
 
@@ -149,7 +224,11 @@ def _count(argument: exp.Expr) -> Aggregate:
     from sqlglot import exp
 
     if isinstance(argument, exp.Star) and not any(argument.args.values()):
-        return Aggregate("count_rows", None)
+        return Aggregate("count_rows", None, names_table=False)
+    if isinstance(argument, exp.Case):
+        test, value = _branch(argument, zero_otherwise=False)
+        if _is_number(value, "1"):
+            return Aggregate("count_rows", None, _conditions(test))
     counted = argument
     if isinstance(argument, exp.Distinct) and len(argument.expressions) == 1:
         counted = argument.expressions[0].unnest()
@@ -158,21 +237,106 @@ def _count(argument: exp.Expr) -> Aggregate:
     raise UnsupportedExpression(f"COUNT({argument.sql()}) does not count one field")
 
 
-def _present_field(case: exp.Case) -> FieldRef:
-    """Return the field of CASE WHEN field IS NOT NULL THEN 1 ELSE 0 END."""
+def _branch(case: exp.Case, *, zero_otherwise: bool) -> tuple[exp.Expr, exp.Expr]:
+    """Return the test and value of CASE WHEN test THEN value END."""
+    branches = case.args["ifs"]
+    if case.args.get("this") is not None or len(branches) != 1:
+        raise UnsupportedExpression("a CASE must have the form CASE WHEN condition THEN value END")
+    default = case.args.get("default")
+    if default is not None and not (zero_otherwise and _is_number(default, "0")):
+        allowed = "Only ELSE 0 is allowed in a SUM" if zero_otherwise else "COUNT also counts it"
+        raise UnsupportedExpression(f"a CASE has ELSE {default.sql()}. {allowed}")
+    return branches[0].this.unnest(), branches[0].args["true"].unnest()
+
+
+def _present_field(test: exp.Expr) -> FieldRef | None:
+    """Return the field of a test written as field IS NOT NULL."""
     from sqlglot import exp
 
-    default = case.args.get("default")
-    branches = case.args["ifs"]
-    if case.this is None and len(branches) == 1 and (default is None or _is_number(default, "0")):
-        test = branches[0].this.unnest()
-        if isinstance(test, exp.Not) and _is_number(branches[0].args["true"], "1"):
-            null_test = test.this
-            if isinstance(null_test, exp.Is) and isinstance(null_test.expression, exp.Null):
-                field = _field(null_test.this)
-                if field is not None:
-                    return field
-    raise UnsupportedExpression("a condition inside SUM is not supported")
+    if isinstance(test, exp.Not) and isinstance(test.this, exp.Is):
+        null_test = test.this
+        if isinstance(null_test.expression, exp.Null):
+            return _field(null_test.this)
+    return None
+
+
+def _conditions(test: exp.Expr) -> tuple[Condition, ...]:
+    """Read comparisons joined by AND, in written order."""
+    from sqlglot import exp
+
+    found: list[Condition] = []
+    pending = [test]
+    while pending:
+        node = pending.pop().unnest()
+        if isinstance(node, exp.And):
+            pending += (node.expression, node.this)
+        else:
+            found.append(_condition(node))
+    return tuple(found)
+
+
+def _condition(node: exp.Expr) -> Condition:
+    from sqlglot import exp
+
+    if (field := _field(node)) is not None:
+        return Condition(field, "eq", True, "boolean")
+    if isinstance(node, exp.In):
+        field = _field(node.this.unnest())
+        literals = [_literal(item.unnest()) for item in node.expressions]
+        values = tuple(literal[0] for literal in literals if literal is not None)
+        kinds = {literal[1] for literal in literals if literal is not None}
+        if field is not None and len(kinds) == 1 and len(values) == len(literals):
+            return Condition(field, "in", values, kinds.pop())
+    elif (operators := _COMPARISONS.get(node.key)) is not None:
+        left, right = node.this.unnest(), node.expression.unnest()
+        op, exchanged = operators
+        if (field := _field(left)) is None:
+            field, right, op = _field(right), left, exchanged
+        literal = _literal(right)
+        if field is not None and literal is not None:
+            value, kind = literal
+            if kind != "boolean" or op in ("eq", "ne"):
+                return Condition(field, op, value, kind)
+    raise UnsupportedExpression(
+        f"the condition {node.sql()!r} is not supported. Use true/false fields, comparisons of a"
+        " field with a value, and IN lists, joined by AND"
+    )
+
+
+def _literal(node: exp.Expr) -> tuple[str | bool | int | float, _LiteralKind] | None:
+    """Return the value and kind of a literal, or None for another expression."""
+    from sqlglot import exp
+
+    if isinstance(node, exp.Boolean):
+        return bool(node.this), "boolean"
+    if isinstance(node, exp.Literal):
+        return (node.this, "string") if node.is_string else (_number(node.this), "number")
+    if isinstance(node, exp.Neg):
+        operand = node.this.unnest()
+        if isinstance(operand, exp.Literal) and not operand.is_string:
+            return -_number(operand.this), "number"
+    # DATE 'x' is also read as a cast. TRY_CAST is a subclass.
+    if type(node) is exp.Cast and node.is_type("date"):
+        text = node.this
+        if isinstance(text, exp.Literal) and text.is_string:
+            try:
+                if date.fromisoformat(text.this).isoformat() == text.this:
+                    return text.this, "date"
+            except ValueError:
+                pass
+            raise UnsupportedExpression(f"{text.this!r} is not a date written as YYYY-MM-DD")
+    return None
+
+
+def _number(text: str) -> int | float:
+    """Return the exact value of a numeric literal."""
+    try:
+        value = int(text) if text.isdigit() else float(text)
+    except ValueError:  # Python limits the digits of an integer.
+        value = None
+    if value is None or Decimal(text) != Decimal(repr(value)):
+        raise UnsupportedExpression(f"the number {text} has too many digits to keep exactly")
+    return value
 
 
 def _field(node: exp.Expr) -> FieldRef | None:
