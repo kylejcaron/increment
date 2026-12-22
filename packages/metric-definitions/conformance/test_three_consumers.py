@@ -17,6 +17,25 @@ CONFORMANCE = Path(__file__).resolve().parent
 CORE = CONFORMANCE.parent
 SHOP = CORE / "examples" / "shop"
 MALLOY = CONFORMANCE / "malloy"
+# Ossie's validator needs jsonschema, which is not in the lock of the engine. These are all its packages.
+VALIDATOR_PACKAGES = (
+    "jsonschema==4.26.0,attrs==26.1.0,jsonschema-specifications==2025.9.1,referencing==0.37.0,"
+    "rpds-py==2026.9.1,typing-extensions==4.16.0"
+)
+TOTALS = {
+    "fact_totals": (
+        "revenue",
+        "refunds",
+        "order_count",
+        "average_order_value",
+        "net_revenue",
+        "scaled_net_revenue",
+        "web_revenue_per_order",
+        "revenue_less_store_refunds",
+    ),
+    "eligible_totals": ("revenue_per_customer", "purchase_conversion", "order_count"),
+    "buyer_totals": ("revenue_per_buyer", "buyer_conversion"),
+}
 pytestmark = pytest.mark.integration
 
 
@@ -49,14 +68,7 @@ def _malloy(tmp_path, db, shop=SHOP):
     request = {
         "database": str(db),
         "model": str(report),
-        "queries": [
-            "fact_totals",
-            "eligible_totals",
-            "buyer_totals",
-            "by_channel",
-            "by_customer",
-            "only_c",
-        ],
+        "queries": [*TOTALS, "by_channel", "by_customer", "only_c"],
         "keys": sorted({(source.table, source.row_key) for source in catalog.sources.values()}),
     }
     return _run([os.environ["MALLOY_NODE"], str(MALLOY / "run.mjs")], input=json.dumps(request))
@@ -121,6 +133,9 @@ def _check_terrine(temporal, expected):
     assert sum(row["purchase_conversion"] for row in temporal.values()) / len(
         eligible
     ) == pytest.approx(totals["purchase_conversion"])
+    assert _ratio(
+        [(row["captured_web_revenue"], row["captured_order_count"]) for row in temporal.values()]
+    ) == pytest.approx(totals["web_revenue_per_order"])
 
 
 def _check_malloy(descriptive, expected):
@@ -129,9 +144,9 @@ def _check_malloy(descriptive, expected):
         row["customer"]: {key: value for key, value in row.items() if key != "customer"}
         for row in descriptive["by_customer"]
     } == per_customer
-    for query in ("fact_totals", "eligible_totals", "buyer_totals"):
+    for query, names in TOTALS.items():
         [row] = descriptive[query]
-        assert row == pytest.approx({name: totals[name] for name in row})
+        assert row == pytest.approx({name: totals[name] for name in names})
     assert descriptive["only_c"] == [
         {"customer": "C", "order_count": 0, "average_order_value": None}
     ]
@@ -163,9 +178,6 @@ def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expect
     }
     assert terrine_parts == malloy_parts == incremental["average_order_value"]
     assert _ratio(terrine_parts.values()) == fact_totals["average_order_value"]
-    assert _ratio(
-        [(row["captured_web_revenue"], row["captured_order_count"]) for row in temporal.values()]
-    ) == pytest.approx(fact_totals["web_revenue_per_order"])
 
 
 def test_noon_anchor_is_intentionally_not_a_matched_boundary(tmp_path, expected):
@@ -227,7 +239,7 @@ def test_exported_shop_gives_the_known_answers_in_ossie(tmp_path, expected):
 
     validator = Path(os.environ["OSSIE_CHECKOUT"]) / "validation" / "validate.py"
     checked = subprocess.run(
-        _ossie_command("--with", "jsonschema==4.26.0", "python", str(validator), str(model)),
+        _ossie_command("--with", VALIDATOR_PACKAGES, "python", str(validator), str(model)),
         text=True,
         capture_output=True,
         check=False,

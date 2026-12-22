@@ -393,9 +393,28 @@ def test_dataset_metric_reads_its_source_column(tmp_path):
     assert catalog.measures["order_rows"].count_rows is True
 
 
-def test_quoted_function_name_is_a_column(tmp_path):
-    catalog = write(tmp_path, model=("sql: net_amount", """sql: '"user"'"""))
-    assert catalog.measures["revenue"].sum == "user"
+@pytest.mark.parametrize(
+    ("used", "model"),
+    [
+        ("revenue", ("sql: net_amount", """sql: '"user"'""")),
+        ("orders.gross", ("SUM(source.amount)", "SUM(source.user)")),
+    ],
+)
+def test_function_name_can_be_written_as_a_column(tmp_path, used, model):
+    catalog = write(tmp_path, model=model, block={"use": [used]})
+    assert [measure.sum for measure in catalog.measures.values()] == ["user"]
+
+
+def test_source_column_is_not_offered_when_a_field_is_named_source(tmp_path):
+    fields = "  - name: source\n    expression: {sql: region_code}\n  metrics:\n  - name: gross\n"
+    model = (
+        "  metrics:\n  - name: gross\n    expression: {sql: SUM(source.amount)}",
+        f"{fields}    expression: {{sql: SUM(user)}}",
+    )
+    with pytest.raises(CatalogError) as exc:
+        write(tmp_path, model=model, block={"use": ["orders.gross"]})
+    assert exc.value.code == "ossie_unsupported_metric"
+    assert "source.user" not in exc.value.detail
 
 
 def test_row_key_fills_in_a_missing_primary_key(tmp_path):
@@ -921,7 +940,7 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
             "ossie_unsupported_metric",
             OSSIE,
             "SUM(user)",
-            ["source.user", "view"],
+            ["source.user", "Rename the field"],
         ),
         ({"block": {"use": "revenue"}}, "invalid_definition", METRICS, "use:", ["use"]),
         (

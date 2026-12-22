@@ -2,7 +2,7 @@
   "python": "3.12.11",
   "core": {
     "version": "0.1.0a2",
-    "wheel_sha256": "e6702c6af596c64fa4d8369fb9402792bfc5c30921622d300b856477ff5e58e9",
+    "wheel_sha256": "371e988e167cc8f783c1653da4d2b14211a402e36978bec989fdbf88eaa65200",
     "source_date_epoch": 315532800
   },
   "increment": {

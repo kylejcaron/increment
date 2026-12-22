@@ -669,11 +669,11 @@ class _Importer:
                 " metric names its fields alone",
             )
         elif ref.may_be_function:
+            route = "Rename the field, and use its new name in this metric"
+            if ("SOURCE",) not in scope.fields:
+                route = f"To sum or count the table's column, write source.{ref.name}. {route}"
             raise _unsupported_metric(
-                place,
-                f"{ref.name!r} may be a SQL function instead of a field. To sum or count the"
-                f" table's column, write source.{ref.name}. Otherwise rename the field, or its"
-                " column in a view",
+                place, f"{ref.name!r} may be a SQL function instead of a field. {route}"
             )
         else:
             dataset = scope

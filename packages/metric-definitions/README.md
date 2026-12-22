@@ -116,17 +116,22 @@ columns and most distinct counts are refused.
 
 ### Check dbt metrics before you list them
 
-Leave these two kinds out of `use`. The Ossie file does not mark them, so
-importing them gives wrong numbers without an error:
+Two kinds of dbt metric can import with wrong numbers and no error, because the
+Ossie file does not mark them. Ossie's dbt converter names them only in warnings
+that it prints while it converts, so check its output. Leave these out of `use`:
 
-- **Cumulative metrics.** Ossie's dbt converter writes them as ordinary sums.
-  It warns only while converting.
-- **Ratios whose two sides use different dates.** The import counts both sides
-  by the one `time` of their table.
+- **`CUMULATIVE_SEMANTICS_LOSS`** names a cumulative metric. The file has it as
+  an ordinary sum.
+- **`AGG_TIME_DIMENSION_LOSS`** names a ratio, a difference or any other formula
+  that combines sums or counts dated by different columns, such as revenue by
+  `ordered_on` less refunds by `shipped_on`. The import dates every part by the
+  one `time` of its table. You can keep a formula across several tables if each
+  part is dated by the `time` you give its own table.
 
-A single metric that dbt dates by another column than the table's `time` is
-refused, because a time window would select the wrong rows. Instead, declare a
-source with that date as its `time`, and a measure on it, in your metrics file.
+Any other metric that dbt dates by a column other than the table's `time` is
+refused, because a time window would select the wrong rows. If that column is
+the table's default date in dbt, set `time` to it. Otherwise, declare a source
+with that column as its `time`, and a measure on it, in your metrics file.
 
 `Catalog.model_json_schema()` describes a file without `import`, so do not use
 it to check a file that has one.
@@ -154,7 +159,8 @@ or joined dimensions.
 
 Entity names and populations are not written, so importing the file again needs
 a `datasets` block. Some engines reject column names that are SQL keywords, such
-as `desc` or `on`. The export is checked with Ossie's own validator and test
+as `desc` or `on`; expose such a column under another name in a view. The export
+is checked with Ossie's own validator and test
 engine, not with its converters; its dbt converter drops these metrics.
 
 ## Use the same metric in another tool
