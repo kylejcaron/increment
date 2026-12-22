@@ -102,6 +102,22 @@ likely; it is not a verdict for every numerator/denominator relationship. A
 `ratio_denominator_skew: unavailable` note means the check could not be computed, not
 that skew was found. The unchanged interval may under-cover in some measured regimes.
 
+The log-ratio and absolute-scale standard errors are computed from the stored numerator and
+denominator variances and covariance directly. Before either is computed, the stored covariance is
+screened against the Cauchy-Schwarz bound: a covariance whose magnitude exceeds
+`sqrt(var_num * var_den)` beyond the moments' own rounding refuses by code, on either sign, because
+no sample produces it. The implied correlation never enters the SE. The screen also applies when
+either variance is zero: a covariance beyond the rounding of the moments refuses by the same code,
+and a rounding-scale covariance is zeroed, since a zero variance forces a zero covariance.
+A near-proportional cell therefore keeps only the covariance deficit that those
+float moments represent. Deficits smaller than the moments' own rounding are not
+recoverable, and a result whose scale cannot be represented refuses by code rather
+than returning a rounded value.
+
+Mean and CUPED-adjusted arms whose variance is below about 2.2e-308 still get an absolute-scale
+standard error, but with reduced precision. A variance too small to store rounds to exactly zero,
+and the arm is then read as constant.
+
 ??? info "Statistical details: how each family estimates uncertainty"
     - **Conversion and retention arm lift (unadjusted, unit-grain), all four
       success and failure counts dense:** delta-method log-scale uncertainty
@@ -216,7 +232,6 @@ that skew was found. The unchanged interval may under-cover in some measured reg
 
     [Recorded measurements and scope](reference/validation-evidence.md#ratio-denominator-skew-calibration).
 
-
     The check runs where its inputs are defined. `from_definitions`, `from_unit_day_artifact`,
     `from_frame` summaries and panels and current `from_moments` cubes carry the third
     moment through every partition merge (day slices, breakout cells) and reach the same
@@ -240,6 +255,8 @@ relative lift is unavailable, and the additive difference with its Welch `t` int
 row's result. `r.relative_unavailable_reason` names the cause:
 
 - `"nonpositive_arm_mean"`: an arm mean is zero or negative, so the log ratio is undefined.
+  For a CUPED ratio metric, an arm whose CUPED-adjusted numerator is zero or negative takes
+  this reason and keeps its additive row; a non-positive adjusted denominator is still refused.
 - `"delta_method_unreliable"`: an arm mean is close to zero relative to its standard error
   (a combined log-scale standard error of 0.5 or more), where the log-scale approximation
   no longer holds.
@@ -248,7 +265,8 @@ row's result. `r.relative_unavailable_reason` names the cause:
 
 With no declared margin, the additive difference tested against zero decides the row: its
 `p_value()`, `stat_sig()` and family selection. A declared relative margin has no additive
-counterpart, so such a row stays a conservative non-rejection with `p_value()` 1.0. A declared
+counterpart, so such a row has no individual decision: its `p_value()` is 1.0 and its
+`stat_sig()` is false, but its verdict is unavailable rather than a non-rejection. A declared
 prior marks only the posterior unavailable and leaves an otherwise estimable sampling row
 unchanged. When both arms are constant, neither scale has uncertainty: the cell has
 `estimation.engine.lift_guard` with reason `"zero_variance"`, whether its means are positive,
@@ -279,6 +297,10 @@ is an observational selector, not a general randomized arm-lift option.
     a zero one can leave no finite ratio point. Absolute-scale estimation is supported
     directly by observational adjusted methods, encouragement LATE, switchback contrasts,
     and sitewide impact APIs.
+
+    Scalar CUPED's additive contrast is formed the same way, from exact centered moments
+    and rounded once, so translating its covariate by a constant leaves a true-null
+    contrast at zero.
 
     A randomized experiment is not shut out, though. `sitewide()` derives an additive
     effect directly from enrolled-arm moments, so it is a conditional randomized route for a
@@ -345,8 +367,9 @@ t reference alone does not correct it.
     difference tested against zero under the reference its additive interval was cut
     from, so `p_value()`, `stat_sig()` and family selection read that scale. A
     declared relative margin also prevents this zero-reference fallback; in that
-    case the row remains a conservative non-rejection. Without an additive interval,
-    it likewise remains a conservative non-rejection. A directional row decided this way
+    case the row has no individual decision: its `p_value()` is 1.0 and `stat_sig()` is
+    false, but its verdict is unavailable rather than a non-rejection. Without an additive
+    interval, it likewise has no individual decision. A directional row decided this way
     and selected by its family has that interval reissued
     centrally (each tail at half the family level), so it can show `discovery=True`
     beside `stat_sig()` False when its p-value lies between half the family level and
@@ -364,6 +387,14 @@ unequal allocation and arm-specific slopes were not tested. Treat these figures 
 evidence for that design, not as a correction factor for your interval.
 
 [Recorded measurements and scope](reference/validation-evidence.md#scalar-cuped-coefficient-measurement).
+
+### Exact contrasts start from stored float moments
+
+The exact ratio absolute differences cover unadjusted, CUPED-adjusted, and clustered ratios; the
+exact ratio log lift covers unadjusted and CUPED-adjusted ratios that are not clustered. Both, and the exact sequential
+covariate centre, are exact over the arm moments as stored. Those moments are
+float sums, so the float rounding inside their computation is not removed; the rationals only
+avoid rounding again after them.
 
 
 ### Mixed-covariate linear CUPED is fixed-horizon approximate

@@ -690,8 +690,9 @@ def _chunk_size(rules, requested):
     The simulator vectorises in batches and a curtailed run can only end on a
     batch boundary, so the batch IS the resolution of curtailment: a case
     overshoots its rule's stopping time by up to one batch. Where the rules
-    stop sooner than the simulator's own batching, say so and bound the
-    overshoot by one expected stopping time; where they do not, the default
+    stop sooner than the simulator's own batching, say so and size the overshoot
+    allowance from the rule's no-overshoot expected stopping time, an approximation
+    rather than a bound on any one case; where they do not, the default
     batching is already the tighter of the two and vectorises better, so
     leave it alone. This only ever narrows a batch, never widens one.
     """

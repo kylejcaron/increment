@@ -47,15 +47,12 @@ from increment._literals import Alternative, PreferredDirection
 from increment._literals import ConversionInference as ConversionInference
 from increment._moment_plan import CORE_SLOTS, OPTIONAL_SLOTS, X_ROLE_VARIABLES
 from increment.declarations import (
-    ADJUSTMENTS,
-    Method,
-)
-from increment.declarations import (
     VARIANCE_REDUCTION as VARIANCE_REDUCTION,
 )
 from increment.declarations import (
     CovariateArg as CovariateArg,
 )
+from increment.declarations import Method
 from increment.declarations import (
     _as_covariate as _as_covariate,
 )
@@ -89,13 +86,19 @@ from increment.estimation._fixed_horizon import (
     _joint_additive_bounds,
     binomial_abs_interval,
 )
-from increment.estimation._readout_refusals import READOUT_REFUSALS as _READOUT_REFUSALS
+from increment.estimation._readout_refusals import (
+    READOUT_REFUSALS as _READOUT_REFUSALS,
+)
+from increment.estimation._readout_refusals import (
+    refuse_percentile_winsorization,
+)
 from increment.estimation._tails import (
     resolvable_expm1,
 )
 from increment.estimation.advisory import ReadoutAdvisory
 from increment.estimation.armstats import (
     ArmStats,
+    _float_or_inf,
     binary_counts,
     canonical_bernoulli_arm,
     welch_satterthwaite_df,
@@ -156,7 +159,7 @@ from increment.estimation.variance import (
     ratio_moments,
     require_positive_denominator_mean,
     se_log_mean,
-    stable_log_ratio,
+    stable_log_ratio_from_difference,
 )
 from increment.estimation.variance import ratio_abs_diff_se as variance_ratio_abs_diff_se
 from increment.semantics.models import (
@@ -672,9 +675,7 @@ def _winsorization_result_fields(control: ArmStats, treatment: ArmStats) -> _Win
 def _is_unadjusted_method(method: Method) -> bool:
     """Whether a declared procedure or historical label selects unadjusted inference."""
     return method.variance_reduction == "none" and (
-        method.name in {"naive", "unadjusted"}
-        or method.procedure == "unadjusted"
-        and not method.is_observational
+        method.name in {"naive", "unadjusted"} or method.procedure == "unadjusted"
     )
 
 
@@ -722,19 +723,16 @@ def resolve_method_roles(
 
 
 def _validate_methods(methods: Sequence[Method]) -> None:
-    """Refuse duplicate labels and observational estimator names on a randomized path.
+    """Refuse duplicate labels and observational methods on a randomized path.
 
-    Every name registered in ``ADJUSTMENTS`` (``"iptw"``/``"dml"``/``"aipw"``
-    built in, plus any adjustment registered later) is an ``estimate_ate``
-    dispatch key the randomized path never applies, so the label would
-    always be a mislabel here -- but they are required names on the
-    observational path, which is why this rule is per-call rather than a
-    ``Method`` constructor rule. Shared with ``estimate_encouragement``,
+    A method is refused only when ``is_observational`` selects an observational
+    adjustment. Explicit unadjusted procedures remain valid even when their
+    name matches a registered selector. Shared with ``estimate_encouragement``,
     whose ``estimands=("late",)`` calls never reach ``estimate_lift``.
     """
     _validate_unique_method_names(methods, caller="estimate_lift")
     for m in methods:
-        if m.name in ADJUSTMENTS:
+        if m.is_observational:
             _refuse("estimation.engine.method_name_observational", m=m.name)
 
 
@@ -754,7 +752,7 @@ def _validate_conversion_inference(
             continue
         if metric.type not in ("conversion", "retention"):
             refuse_finite_sample_metric_type(metric.type, metric=metric.name)
-        if any(method.name in ADJUSTMENTS for method in explicit):
+        if any(method.is_observational for method in explicit):
             refuse_finite_sample_unavailable(
                 metric.name,
                 "the method is an observational adjustment, which fits propensity or "
@@ -893,29 +891,31 @@ def _validate_percentile_winsor_readout(
 ) -> None:
     if not names:
         return
-    from increment.estimation.decision_types import FixedInference
+    from increment.estimation.arm_contract import percentile_winsor_outside_scope
     from increment.estimation.winsor import validate_winsor_metric
 
     selected = set(names)
-    methods = tuple(
-        method
+    scoped = tuple(
+        (config, metric_methods)
         for config, metric_methods in zip(configs, method_catalog, strict=True)
         if config.metric.name in selected
-        for method in metric_methods
     )
-    configs = tuple(config for config in configs if config.metric.name in selected)
-    unsupported = (
-        request.view != "run"
-        or bool(request.by)
-        or request.cluster is not None
-        or getattr(request.design, "mechanism", None) != "randomized"
-        or not isinstance(request.plan.inference, FixedInference)
-        or any(config.prior is not None for config in configs)
-        or any(method.variance_reduction == "cuped" for method in methods)
-        or any(request.plan.procedures[name].alternative != "two-sided" for name in names)
+    unsupported = any(
+        percentile_winsor_outside_scope(
+            winsorization="percentile",
+            view="total" if request.view == "run" else request.view,
+            segmented=bool(request.by),
+            identification=getattr(request.design, "mechanism", None),
+            dependence="cluster" if request.cluster is not None else "iid",
+            inference=request.plan.inference,
+            alternative=request.plan.procedures[config.metric.name].alternative,
+            adjusted=any(method.variance_reduction != "none" for method in metric_methods),
+            prior_present=config.prior is not None,
+        )
+        for config, metric_methods in scoped
     )
     if unsupported:
-        _refuse("readout.metric.percentile_winsorization", view=request.view, names=names)
+        refuse_percentile_winsorization(request.view, names)
     for metric in metrics:
         if metric.name in selected:
             validate_winsor_metric(metric)
@@ -1464,29 +1464,42 @@ def _mean_abs_from_log(mean: float, se_log: float) -> tuple[float, float]:
 
 
 def _ratio_abs_diff_se(arm: ArmStats) -> tuple[float, float]:
-    """Absolute-scale (R, SE) for a ratio arm, DIRECT form (not ``R *
-    sqrt(var_log_r)``).
+    """Absolute-scale (R, SE) for a ratio arm, evaluated on its stored moments.
 
-    The two forms are algebraically identical but not equal in floating
-    point: ``var_log_r`` carries a ``var_n/n_bar^2`` term that ``R^2``
-    cancels analytically, not numerically. On the package's pinned
-    ``n=200``/``d_bar=10`` test configuration, the relative route divides
-    by an underflowed ``n_bar**2``/``n_bar*d_bar`` and raises
-    ``ZeroDivisionError`` once ``n_bar`` drops below roughly ``1e-161``;
-    this direct form divides only by ``d_bar``, so it survives there,
-    though below roughly ``1e-159`` it can itself correctly underflow to
-    exactly zero - a legitimately negligible variance, not an error.
-    That range is precisely what the signed/near-zero-numerator ratio
-    metric exists to rescue, though through ``estimate_lift`` the rescue
-    window is only ``n_bar`` in roughly ``(1e-161, 1e-159)``: below it
-    the relative path's ``ZeroDivisionError`` aborts the whole call first.
+    Delegates to :func:`ratio_abs_diff_se`, whose residual is exact over the
+    stored floats. No range of ``n_bar`` is special-cased here.
     """
     n_bar, d_bar, var_n, var_d, cov_nd = ratio_moments(arm)
     return ratio_abs_diff_se(n_bar, d_bar, var_n, var_d, cov_nd, arm.n)
 
 
+def _exact_ratio(arm: ArmStats) -> Fraction:
+    """Exact ``mean(num) / mean(den)`` for *arm*.
+
+    Stored arm levels are rounded to the origin at a large offset, so a contrast is taken
+    between these rational levels rather than the float ones.
+    """
+    return arm.exact_mean_y() / arm.exact_mean_den()
+
+
+def _ratio_exact_absolute_difference(treatment: ArmStats, control: ArmStats) -> Fraction:
+    """Exact ``R_t - R_c`` for the ratio levels of two arms, rounded once by the caller."""
+    return _exact_ratio(treatment) - _exact_ratio(control)
+
+
+def _ratio_absolute_difference(treatment: ArmStats, control: ArmStats) -> float:
+    """:func:`_ratio_exact_absolute_difference`, rounded once."""
+    return _float_or_inf(_ratio_exact_absolute_difference(treatment, control))
+
+
 def ratio_abs_diff_se(
-    num_bar: float, den_bar: float, var_num: float, var_den: float, cov_num_den: float, n: int
+    num_bar: float,
+    den_bar: float,
+    var_num: float,
+    var_den: float,
+    cov_num_den: float,
+    n: int,
+    cov_rounding_bound_sq: Fraction = Fraction(0),
 ) -> tuple[float, float]:
     """Absolute-scale (R, SE) for R = num/den, factored out so the
     cluster-robust LATE reduction reuses the identical delta method for
@@ -1499,7 +1512,14 @@ def ratio_abs_diff_se(
     """
     try:
         return variance_ratio_abs_diff_se(
-            num_bar, den_bar, var_num, var_den, cov_num_den, n, what="ratio absolute-scale SE"
+            num_bar,
+            den_bar,
+            var_num,
+            var_den,
+            cov_num_den,
+            n,
+            what="ratio absolute-scale SE",
+            cov_rounding_bound_sq=cov_rounding_bound_sq,
         )
     except ValueError as exc:
         _refuse("estimation.engine.ratio.negative_variance", reason=str(exc))
@@ -1883,16 +1903,16 @@ def _infer_clustered_lift_result(
     null_abs: float | None,
     preferred_direction: PreferredDirection | None,
 ) -> LiftEstimate:
-    from fractions import Fraction
-
     treatment, control = contrast
     assert strategy.absolute_moments is not None and strategy.dof is not None
-    abs_t, se_t, abs_c, se_c = strategy.absolute_moments
-    abs_diff, abs_se = abs_t - abs_c, math.hypot(se_t, se_c)
+    _, se_t, _, se_c = strategy.absolute_moments
+    exact_abs_c = _exact_ratio(control)
+    exact_abs_diff = _exact_ratio(treatment) - exact_abs_c
+    abs_diff, abs_se = _float_or_inf(exact_abs_diff), math.hypot(se_t, se_c)
     vt, vc = Fraction(se_t) ** 2, Fraction(se_c) ** 2
     reference, reason = _joint_reference_from_exact(
-        a=Fraction(abs_t) - Fraction(abs_c),
-        c=abs_c,
+        a=exact_abs_diff,
+        c=exact_abs_c,
         var_a=vt + vc,
         var_c=vc,
         cov_ac=-vc,
@@ -1904,7 +1924,7 @@ def _infer_clustered_lift_result(
         if reference is not None
         else None
     )
-    point = abs_diff / abs_c if abs_c != 0.0 else None
+    point = _float_or_inf(exact_abs_diff / exact_abs_c) if exact_abs_c != 0 else None
     displayed = (
         confidence_set.estimate()
         if confidence_set is not None
@@ -1995,7 +2015,7 @@ def _additive_welch_df(
 def _infer_lift_result(
     contrast: tuple[ArmStats, ArmStats],
     method: Method,
-    moments: tuple[float, float, float, float, float, float, float] | None,
+    moments: tuple[float, float, float, float, float, float] | None,
     strategy: _LiftVarianceStrategy,
     prior: Prior | None,
     alpha: float,
@@ -2036,8 +2056,7 @@ def _infer_lift_result(
                 }
             )
         return cluster_result, None
-    log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c = moments
-    abs_diff = abs_t - abs_c
+    log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff = moments
     abs_se: float | None = math.hypot(abs_se_t, abs_se_c)
     if abs_se == 0.0:
         # Both arms clamped to exactly zero variance (degenerate ratio arm).
@@ -2578,9 +2597,9 @@ def _binomial_abs_sidecar(treatment: ArmStats, control: ArmStats) -> tuple[float
     ``_infer_lift_result`` already uses for a degenerate ratio arm.
     """
     if treatment.n < 2 or control.n < 2:
-        return treatment.mean_y() - control.mean_y(), None
+        return treatment.mean_y_difference(control), None
     t_summary, c_summary = treatment.to_summary(), control.to_summary()
-    abs_diff = t_summary.mean - c_summary.mean
+    abs_diff = treatment.mean_y_difference(control)
     abs_se = math.hypot(
         math.sqrt(t_summary.var / t_summary.n), math.sqrt(c_summary.var / c_summary.n)
     )
@@ -2814,7 +2833,8 @@ def _ratio_denominator_precisions(
     """Each arm's relative standard error, by group, of the denominator mean *method*'s
     ratio row divides by: the raw mean for an unadjusted method; for a CUPED method, the
     adjusted mean, whose uncertainty includes the pooled covariate anchor's. A CUPED row
-    reads it once its adjusted components are known to be positive."""
+    reads it once its adjusted denominator is known to be positive; the adjusted numerator
+    may have any sign."""
     if method.variance_reduction == "cuped":
         treatment, control = contrast
         fit = fit_ratio_cuped([control, treatment])
@@ -2876,8 +2896,13 @@ def _lift_guard_cell_failure(
     )
 
 
-def _ratio_log_lift(num_c: float, den_c: float, num_t: float, den_t: float) -> float:
-    """Preserve the joint contrast before rounding finite positive component means."""
+def _ratio_log_lift(
+    num_c: Fraction | float,
+    den_c: Fraction | float,
+    num_t: Fraction | float,
+    den_t: Fraction | float,
+) -> float:
+    """Preserve the joint contrast before rounding; exact rationals pass through unrounded."""
     ratio = (Fraction(num_t) * Fraction(den_c)) / (Fraction(num_c) * Fraction(den_t))
     relative = ratio - 1
     if abs(relative) <= 0.5:
@@ -2897,19 +2922,23 @@ def _compute_lift_arm_moments(
     control: ArmStats,
     method_strategy: _LiftMethodStrategy,
     strategy: _LiftVarianceStrategy,
-) -> tuple[float, float, float, float, float, float, float]:
-    """Return the joint log lift, arm log-scale SEs, and absolute sidecars.
+) -> tuple[float, float, float, float, float, float]:
+    """Return the joint log lift, arm log-scale SEs, absolute sidecars, and additive contrast.
 
     Mean paths compare raw means; ratio paths preserve the exact cross ratio.
-    Clustered inference bypasses these log moments.
+    Clustered inference bypasses these log moments. The additive contrast (last element)
+    is formed from the retained centered pieces for mean metrics, so a large shared level
+    cancels before rounding.
     """
     if method_strategy.use_cuped and strategy.metric_type == "ratio":
         return _ratio_cuped_arm_moments(treatment, control)
     if method_strategy.use_cuped:
         fit = fit_cuped([control, treatment])
         c_summary, t_summary = fit.adjust()
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
+        # sqrt(var) / sqrt(n): var / n underflows for a subnormal variance.
+        abs_se_t = math.sqrt(t_summary.var) / math.sqrt(t_summary.n)
+        abs_se_c = math.sqrt(c_summary.var) / math.sqrt(c_summary.n)
+        abs_diff = fit.adjusted_contrast(treatment, control)
         try:
             check_positive_mean(
                 control.metric, control.group_id, c_summary.mean, what="CUPED-adjusted arm mean"
@@ -2924,11 +2953,11 @@ def _compute_lift_arm_moments(
             raise _RelativeScaleUnavailable(
                 str(exc),
                 reason="non_positive_mean",
-                abs_diff=abs_t - abs_c,
+                abs_diff=abs_diff,
                 abs_se_t=abs_se_t,
                 abs_se_c=abs_se_c,
             ) from exc
-        log_rr = stable_log_ratio(c_summary.mean, t_summary.mean)
+        log_rr = stable_log_ratio_from_difference(abs_diff, c_summary.mean, t_summary.mean)
         # The log ratio's arm scores carry the shared pooled anchor: each arm
         # is linearised at its own slope (theta only when the adjusted means
         # agree), so the per-arm variance is NOT the adjusted-mean variance
@@ -2943,10 +2972,12 @@ def _compute_lift_arm_moments(
         # protocol implementations and subclasses retain their model-owned SE.
         c_summary = control.to_summary()
         t_summary = treatment.to_summary()
-        # sqrt(var/n) equals mean*se_log (see _mean_abs_from_log); computing it directly keeps
-        # the absolute SE available when the positivity guard below fails.
-        abs_c, abs_se_c = c_summary.mean, math.sqrt(c_summary.var / c_summary.n)
-        abs_t, abs_se_t = t_summary.mean, math.sqrt(t_summary.var / t_summary.n)
+        # sqrt(var) / sqrt(n) equals mean*se_log (see _mean_abs_from_log). It is computed
+        # directly so the absolute SE survives a failed positivity guard, and so a subnormal
+        # variance does not underflow in var / n.
+        abs_se_c = math.sqrt(c_summary.var) / math.sqrt(c_summary.n)
+        abs_se_t = math.sqrt(t_summary.var) / math.sqrt(t_summary.n)
+        abs_diff = treatment.mean_y_difference(control)
         try:
             check_positive_mean(control.metric, control.group_id, c_summary.mean)
             check_positive_mean(treatment.metric, treatment.group_id, t_summary.mean)
@@ -2954,13 +2985,13 @@ def _compute_lift_arm_moments(
             raise _RelativeScaleUnavailable(
                 str(exc),
                 reason="non_positive_mean",
-                abs_diff=abs_t - abs_c,
+                abs_diff=abs_diff,
                 abs_se_t=abs_se_t,
                 abs_se_c=abs_se_c,
             ) from exc
         se_c = se_log_mean(c_summary.var, c_summary.mean, c_summary.n)
         se_t = se_log_mean(t_summary.var, t_summary.mean, t_summary.n)
-        log_rr = stable_log_ratio(c_summary.mean, t_summary.mean)
+        log_rr = stable_log_ratio_from_difference(abs_diff, c_summary.mean, t_summary.mean)
     else:
         try:
             log_c, se_c = strategy.variance_model.log_mean_se(control)
@@ -2970,11 +3001,11 @@ def _compute_lift_arm_moments(
                 exc.code == "estimation.variance.metric_group_log"
                 and strategy.absolute_moments is not None
             ):
-                abs_t, abs_se_t, abs_c, abs_se_c = strategy.absolute_moments
+                _, abs_se_t, _, abs_se_c = strategy.absolute_moments
                 raise _RelativeScaleUnavailable(
                     str(exc),
                     reason="non_positive_mean",
-                    abs_diff=abs_t - abs_c,
+                    abs_diff=_ratio_absolute_difference(treatment, control),
                     abs_se_t=abs_se_t,
                     abs_se_c=abs_se_c,
                 ) from exc
@@ -2982,18 +3013,23 @@ def _compute_lift_arm_moments(
         if strategy.absolute_moments is None:
             mean_c = control.to_summary().mean
             mean_t = treatment.to_summary().mean
-            log_rr = stable_log_ratio(mean_c, mean_t)
-            abs_t, abs_se_t = _mean_abs_from_log(mean_t, se_t)
-            abs_c, abs_se_c = _mean_abs_from_log(mean_c, se_c)
+            abs_diff = treatment.mean_y_difference(control)
+            log_rr = stable_log_ratio_from_difference(abs_diff, mean_c, mean_t)
+            _, abs_se_t = _mean_abs_from_log(mean_t, se_t)
+            _, abs_se_c = _mean_abs_from_log(mean_c, se_c)
         else:
-            abs_t, abs_se_t, abs_c, abs_se_c = strategy.absolute_moments
+            _, abs_se_t, _, abs_se_c = strategy.absolute_moments
+            abs_diff = _ratio_absolute_difference(treatment, control)
             if strategy.metric_type == "ratio":
                 log_rr = _ratio_log_lift(
-                    control.mean_y(), control.mean_den(), treatment.mean_y(), treatment.mean_den()
+                    control.exact_mean_y(),
+                    control.exact_mean_den(),
+                    treatment.exact_mean_y(),
+                    treatment.exact_mean_den(),
                 )
             else:
                 log_rr = log_t - log_c
-    return log_rr, se_t, se_c, abs_t, abs_se_t, abs_c, abs_se_c
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_diff
 
 
 class _PosteriorGuardFields(TypedDict):
@@ -3206,7 +3242,7 @@ def _relative_unavailable_outcome(
 
 def _ratio_cuped_arm_moments(
     treatment: ArmStats, control: ArmStats
-) -> tuple[float, float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """A CUPED-adjusted ratio metric's log ratio, per-arm log-scale SEs, and
     absolute-scale sidecars.
 
@@ -3218,21 +3254,41 @@ def _ratio_cuped_arm_moments(
     """
     fit = fit_ratio_cuped([control, treatment])
     for arm in (control, treatment):
-        num_bar, den_bar = fit.adjusted_components(arm)
-        check_positive_mean(
-            arm.metric, arm.group_id, num_bar, what="CUPED-adjusted ratio numerator"
-        )
+        _, den_bar = fit.adjusted_components(arm)
         check_positive_mean(
             arm.metric, arm.group_id, den_bar, what="CUPED-adjusted ratio denominator"
         )
-    rel_t, rel_c = fit.relative_moments(treatment, control)
-    log_t, se_t = _adjusted_log_mean_se(treatment, rel_t)
-    log_c, se_c = _adjusted_log_mean_se(control, rel_c)
     abs_t, abs_c = fit.absolute_moments(treatment, control)
-    ratio_t, abs_se_t = _adjusted_abs_diff_se(abs_t)
-    ratio_c, abs_se_c = _adjusted_abs_diff_se(abs_c)
-    log_rr = _ratio_log_lift(rel_c.num_bar, rel_c.den_bar, rel_t.num_bar, rel_t.den_bar)
-    return log_rr, se_t, se_c, ratio_t, abs_se_t, ratio_c, abs_se_c
+    _, abs_se_t = _adjusted_abs_diff_se(abs_t)
+    _, abs_se_c = _adjusted_abs_diff_se(abs_c)
+    abs_contrast = fit.adjusted_absolute_contrast(treatment, control)
+    # A nonpositive adjusted numerator blocks only the log scale: the additive sidecar above is
+    # well defined for any sign, so it rides on the guard rather than being discarded.
+    try:
+        for arm in (control, treatment):
+            num_bar, _ = fit.adjusted_components(arm)
+            check_positive_mean(
+                arm.metric, arm.group_id, num_bar, what="CUPED-adjusted ratio numerator"
+            )
+    except InvalidRequestError as exc:
+        raise _RelativeScaleUnavailable(
+            str(exc),
+            reason="non_positive_mean",
+            abs_diff=abs_contrast,
+            abs_se_t=abs_se_t,
+            abs_se_c=abs_se_c,
+        ) from exc
+    rel_t, rel_c = fit.relative_moments(treatment, control)
+    _, se_t = _adjusted_log_mean_se(treatment, rel_t)
+    _, se_c = _adjusted_log_mean_se(control, rel_c)
+    if math.isfinite(fit.numerator.theta) and math.isfinite(fit.denominator.theta):
+        num_t, den_t = fit.exact_adjusted_components(treatment)
+        num_c, den_c = fit.exact_adjusted_components(control)
+    else:
+        num_t, den_t = rel_t.num_bar, rel_t.den_bar
+        num_c, den_c = rel_c.num_bar, rel_c.den_bar
+    log_rr = _ratio_log_lift(num_c, den_c, num_t, den_t)
+    return log_rr, se_t, se_c, abs_se_t, abs_se_c, abs_contrast
 
 
 def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple[float, float]:
@@ -3245,6 +3301,7 @@ def _adjusted_log_mean_se(arm: ArmStats, moments: AdjustedRatioMoments) -> tuple
         moments.n,
         group_id=arm.group_id,
         metric=arm.metric,
+        cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
     )
 
 
@@ -3256,6 +3313,7 @@ def _adjusted_abs_diff_se(moments: AdjustedRatioMoments) -> tuple[float, float]:
         moments.var_den,
         moments.cov_num_den,
         moments.n,
+        cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
     )
 
 

@@ -1028,7 +1028,6 @@ class WarehouseArtifactStore:
 
     def _digest_table_for_write(self, table: ir.Table, role: str):
         """Write only the warehouse-verifiable format-4 codec."""
-        self._require_warehouse_digest_verifier(relation=role, digest_format=BUCKETED_DIGEST_FORMAT)
         return self._digest_table(table, role, digest_format=SQL_DIGEST_FORMAT)
 
     def _write_relation(
@@ -1038,6 +1037,7 @@ class WarehouseArtifactStore:
             _raise("query.session.warehouse_artifact.unknown_relation_role", role=role)
         if generation.manifest is not None:
             _raise("query.session.warehouse_artifact.publication_handle_sealed")
+        self._require_warehouse_digest_verifier(relation=role, digest_format=BUCKETED_DIGEST_FORMAT)
         self._retry_pending_cleanup()
 
         relation_suffix = role
@@ -1074,6 +1074,7 @@ class WarehouseArtifactStore:
                 database=cast("Any", self._create_database),
                 overwrite=False,
             )
+            _validate_artifact_schema(persisted, role)
             digest = self._digest_table_for_write(persisted, role)
         except BaseException:
             try:
@@ -1555,8 +1556,9 @@ class SourceScope:
     """Predicates `pin_sources` pushes into each fact/dim branch before the
     union, so a scoped snapshot (percentile winsorization, artifact publish)
     copies only the rows the readout can reference. No upper time bound
-    exists: freshness reads the same fact source and must see events past
-    every unit's window, so only a lower bound is ever pushed."""
+    exists: the event horizon reads each unit's events past its window, so only
+    a lower bound is ever pushed. A pruned fact source's freshness is pinned as
+    a separate per-fact aggregate, not read from the pruned stream."""
 
     enrolled_units: ir.Table  # distinct (unit_id, experiment_id) columns
     window_start: datetime | None

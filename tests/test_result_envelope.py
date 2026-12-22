@@ -2483,8 +2483,8 @@ def test_brief_joint_set_uses_displayed_level_and_preserves_available_point():
 
     brief = render(AnalysisEnvelope((restored,), metadata=None), "brief")
     assert "point unavailable" not in brief
-    assert "95.0% confidence" in brief
-    assert "90.0% confidence" not in brief
+    assert "95% confidence" in brief
+    assert "90% confidence" not in brief
 
 
 def test_cell_rejects_conflicting_source_snapshot_identity():
@@ -3085,8 +3085,7 @@ def test_confidence_set_only_report_cells_stay_available():
             None,
         )
         assert dict(again.supports) == dict(cell.supports)
-        # A report verdict is reject or retain exactly when the cell's portable row carries
-        # a test result and lies in its decision scope, live and reopened alike.
+        # The portable row keeps its test result and decision scope, live and reopened alike.
         for projected in portable:
             assert projected[index].stat_sig() == rows[index].stat_sig()
             assert projected[index].decision_scope_complete is not False

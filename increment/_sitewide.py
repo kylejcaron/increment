@@ -452,7 +452,9 @@ def sitewide(
     end, retention or quantile metrics, designs that are not randomized, and
     clusters that do not decompose or whose mean cluster sizes differ by more
     than 20%. Use an unwindowed sum or count metric. Unexposed units in a
-    treated cluster can bias relative impact downward.
+    treated cluster leave the absolute impact of a sum or count metric
+    unaffected and can understate its relative impact for a positive lift; for
+    a ratio metric they imply no directional bound on either impact.
 
     Raises :class:`ValueError` for an undeclared metric, no enrolled arm, an
     unknown requested arm, or alpha outside the open unit interval.

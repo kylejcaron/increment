@@ -609,12 +609,18 @@ def _inverted_p_value(control: _SortedArm, treatment: _SortedArm, null: float) -
     if not excludes_at(hi):
         # Non-exclusion must remain unselected for every admissible family threshold.
         return 1.0
+    # Bisect in log-alpha: multiplying two tiny endpoints underflows to zero.
+    log_lo, log_hi = math.log(lo), math.log(hi)
     for _ in range(60):
-        mid = math.sqrt(lo * hi)  # log-spaced midpoint
+        log_mid = (log_lo + log_hi) / 2.0
+        mid = math.exp(log_mid)
+        if not lo < mid < hi:
+            # Rounding left no interior alpha: hi is the tested excluding bound.
+            break
         if excludes_at(mid):
-            hi = mid
+            hi, log_hi = mid, log_mid
         else:
-            lo = mid
+            lo, log_lo = mid, log_mid
     return hi
 
 

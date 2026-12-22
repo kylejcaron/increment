@@ -1494,6 +1494,40 @@ def test_constant_denominator_ratio_contrasts_match_mean_contrasts(denominator):
     assert log.dof == pytest.approx(expected_log.dof, rel=1e-9)
 
 
+def _constant_denominator_log_fits(denominator):
+    arm = np.array(["c"] * 3 + ["t"] * 3)
+    numerator = np.array([7.0, 8.0, 9.0, 9.0, 10.0, 11.0])
+    mean_log = fit_cuped_multicovariate(numerator, arm, control="c", arm_order=("c", "t")).relative(
+        "t"
+    )
+    ratio_log = fit_cuped_multicovariate(
+        None,
+        arm,
+        control="c",
+        arm_order=("c", "t"),
+        numerator=numerator,
+        denominator=np.full(6, denominator),
+    ).ratio("t", scale="log")
+    return mean_log, ratio_log
+
+
+@pytest.mark.parametrize("denominator", [1.0, 8.0])
+def test_constant_denominator_log_se_matches_mean_reference_across_units(denominator):
+    mean_log, ratio_log = _constant_denominator_log_fits(denominator)
+    assert ratio_log.se == pytest.approx(mean_log.se, rel=1e-12)
+
+
+@pytest.mark.parametrize("denominator", [1.0, 8.0])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="public ratio BM cutover pending owner approval (6yj6)",
+)
+def test_constant_denominator_log_dof_matches_mean_reference_across_units(denominator):
+    mean_log, ratio_log = _constant_denominator_log_fits(denominator)
+    assert ratio_log.dof == pytest.approx(mean_log.dof, rel=1e-9)
+
+
 # Subnormal outcomes carry at most 44 significant bits at 1e-310 and lose
 # further bits in each arm-mean subtraction, so a relative tolerance near
 # 1e-10 is the representability bound, not an estimator slack.

@@ -25,6 +25,7 @@ _CODES = (
     "store.run.not_found",
     "store.cell.not_found",
     "store.history.ambiguous",
+    "store.history.contrast_invalid",
     "store.decision.timestamp_invalid",
     "store.decision.reference_invalid",
     "store.decision.log_corrupt",

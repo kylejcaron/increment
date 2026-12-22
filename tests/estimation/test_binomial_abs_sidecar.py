@@ -246,3 +246,11 @@ def test_score_margin_test_holds_its_size_at_the_margin_boundary(events):
         if score_p_value(x_c, n, x_t, n, -margin, "greater") < alpha
     )
     assert size <= 0.0505
+
+
+def test_score_p_value_is_one_when_the_exact_difference_equals_the_null():
+    """The exact difference 60/200 - 20/200 is 1/5, which rounds to the float null 0.2: the
+    observed difference sits exactly on the null, so the score statistic is zero and the
+    two-sided p-value is one. Rounding each proportion before subtracting leaves a gap of
+    about 3e-17 and a p-value just below one."""
+    assert score_p_value(20, 200, 60, 200, 0.2, "two-sided") == 1.0

@@ -17,6 +17,7 @@ from increment.estimation._sequential_inversion import (
     ConfidenceBounds,
     bernoulli_confidence_sequence,
     gaussian_confidence_sequence,
+    missing_arm_confidence_sequence,
 )
 from increment.estimation._sequential_likelihood import (
     BernoulliState,
@@ -322,9 +323,27 @@ def _bounds(
 ) -> ConfidenceBounds:
     """Invert the same process the certificate scores, at one error level."""
     control, treatment = control_state.kernel(), treatment_state.kernel()
-    if isinstance(model, SequentialModel) and model.law == "bernoulli":
-        if not isinstance(control, BernoulliState) or not isinstance(treatment, BernoulliState):
-            sequential_refuse("source.invalid", "Bernoulli model requires exact event counts")
+    bernoulli = isinstance(model, SequentialModel) and model.law == "bernoulli"
+    if bernoulli and not (
+        isinstance(control, BernoulliState) and isinstance(treatment, BernoulliState)
+    ):
+        sequential_refuse("source.invalid", "Bernoulli model requires exact event counts")
+    if not bernoulli and not (
+        isinstance(control, GaussianState) and isinstance(treatment, GaussianState)
+    ):
+        sequential_refuse("source.invalid", "Gaussian model requires exact joint state")
+    if not bernoulli and isinstance(model, ScalarMeanModel):
+        sequential_refuse("route.unsupported", "asymptotic sets use their registered allocation")
+    if not control.n or not treatment.n:
+        return missing_arm_confidence_sequence(
+            alpha=alpha, alternative=cell.alternative, nonnegative=bernoulli
+        )
+    if (
+        isinstance(model, SequentialModel)
+        and isinstance(control, BernoulliState)
+        and isinstance(treatment, BernoulliState)
+        and bernoulli
+    ):
         return bernoulli_confidence_sequence(
             control,
             treatment,
@@ -333,10 +352,7 @@ def _bounds(
             alpha=alpha,
             alternative=cell.alternative,
         )
-    if not isinstance(control, GaussianState) or not isinstance(treatment, GaussianState):
-        sequential_refuse("source.invalid", "Gaussian model requires exact joint state")
-    if isinstance(model, ScalarMeanModel):
-        sequential_refuse("route.unsupported", "asymptotic sets use their registered allocation")
+    assert isinstance(control, GaussianState) and isinstance(treatment, GaussianState)
     return gaussian_confidence_sequence(
         control,
         treatment,
@@ -475,6 +491,31 @@ def checkpoint_mean_bounds(
     return _mean_bounds_memo(
         checkpoint.cell, checkpoint.model, checkpoint.control, checkpoint.treatment, resolved
     )
+
+
+def stopped_control_sign(result: AsymptoticSequentialResult) -> Literal[-1, 0, 1]:
+    """The sign of the stopped control functional, or 0 when the set does not establish it.
+
+    The sign is established only when the set's own boundary excludes a zero control
+    functional: ``c**2 > k * v`` in exact arithmetic, with ``v`` the control's estimator
+    variance. It reads the stopped state, takes no new look and allocates no alpha.
+    """
+    bounds = result.bounds
+    if not bounds.available or bounds.k is None:
+        return 0
+    checkpoint = result.checkpoint
+    if checkpoint.model.law == "scalar_mean":
+        control = checkpoint.control
+        if control.n == 0:
+            return 0
+        value = control.mean[0]
+        variance = control.scatter[0][0] / (control.n * control.n)
+    else:
+        joint = checkpoint_joint(checkpoint)
+        value, variance = joint.control_value, joint.forms[0]
+    if value * value <= bounds.k * variance:
+        return 0
+    return 1 if value > 0 else -1
 
 
 _CHECKPOINT_MEMOS = (_certificate_memo, _bounds_memo, _joint_memo, _mean_bounds_memo)

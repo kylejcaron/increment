@@ -14,12 +14,13 @@ import textwrap
 import warnings
 
 import ibis
+import pyarrow as pa
 import pytest
 
 from increment import View, from_definitions
 from increment.estimators import MetricTrends
 from increment.query import summary_sql
-from increment.semantics.models import AnalysisPlan, MultiplicitySpec
+from increment.semantics.models import AnalysisPlan, Definitions, MultiplicitySpec
 from tests._unit_boundary import backend_fixture
 from tests.analysis_factory import make_binding_like, view_readout
 from tests.warning_codes import warning_codes
@@ -324,3 +325,72 @@ def test_two_fact_sources_sharing_one_dim_join_their_own_rows():
 
     assert tbl_a.execute()["country"].tolist() == ["DE"]
     assert tbl_b.execute()["country"].tolist() == ["US"]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles"])
+def test_standalone_trend_does_not_credit_fact_before_utc_version_start(zone):
+    # The version starts at 2025-03-09 00:00 UTC. A naive 2025-03-08 23:30 fact is UTC
+    # too, so it precedes the version and has no plan. A west-of-UTC session must not
+    # move it past the start and credit it to NEW.
+    con = ibis.duckdb.connect()
+    con.raw_sql(f"SET TimeZone = '{zone}'")
+    con.create_table(
+        "dim_plan_versions",
+        pa.table(
+            {
+                "user_id": ["u1"],
+                "plan": ["NEW"],
+                "valid_from": pa.array(
+                    [dt.datetime(2025, 3, 9, tzinfo=dt.UTC)], pa.timestamp("us", "UTC")
+                ),
+                "valid_to": pa.array([None], pa.timestamp("us", "UTC")),
+            }
+        ),
+    )
+    con.create_table(
+        "fact_plan_orders",
+        ibis.memtable(
+            {
+                "user_id": ["u1", "u1"],
+                "ts": [dt.datetime(2025, 3, 8, 23, 30), dt.datetime(2025, 3, 9, 12)],
+                "amount": [7.0, 5.0],
+            }
+        ),
+    )
+    defs = Definitions.model_validate(
+        {
+            "dim_sources": [
+                {
+                    "name": "plans",
+                    "sql": "SELECT user_id, plan, valid_from, valid_to FROM dim_plan_versions",
+                    "entity": "user_id",
+                    "validity": {"valid_from": "valid_from", "valid_to": "valid_to"},
+                    "properties": [{"name": "plan", "column": "plan", "as_of": "pre_exposure"}],
+                }
+            ],
+            "fact_sources": [
+                {
+                    "name": "orders",
+                    "sql": "SELECT 'purchase' AS event, user_id, ts, amount FROM fact_plan_orders",
+                    "timestamp_column": "ts",
+                    "entities": ["user_id"],
+                    "dims": ["plans"],
+                    "facts": [{"name": "purchase", "column": "amount"}],
+                }
+            ],
+            "metrics": [
+                {"name": "revenue", "type": "total", "fact": "purchase", "aggregation": "sum"}
+            ],
+        }
+    )
+    trend = MetricTrends.from_definitions(defs, con).metric(
+        "revenue",
+        by=["plan"],
+        start=dt.date(2025, 3, 8),
+        end=dt.date(2025, 3, 10),
+    )
+    frame = trend.to_frame(backend="pyarrow")
+    totals: dict[str | None, float] = {}
+    for plan, value in zip(frame["plan"].to_pylist(), frame["value"].to_pylist(), strict=True):
+        totals[plan] = totals.get(plan, 0.0) + value
+    assert totals == {None: 7.0, "NEW": 5.0}

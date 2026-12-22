@@ -60,10 +60,17 @@ def resolve_value_scale(
     )
 
 
+_ABSOLUTE_ESTIMAND_UNITS = {
+    "ate": "additive ATE",
+    "overlap_subpopulation_ate": "additive ATE",
+    "plr_slope": "additive partially-linear slope",
+}
+
+
 def _compose_absolute_note(
-    note: str | None, metric_name: str, value_scale: ValueScale
+    note: str | None, metric_name: str, value_scale: ValueScale, estimand: str
 ) -> str | None:
-    """Append the additive-units caveat to whatever caveat the contrast
+    """Append the additive-units caveat for the estimand to whatever caveat the contrast
     already carries (e.g. the impute-indicator note); never overwrite it.
     """
     if value_scale != "absolute":
@@ -73,7 +80,7 @@ def _compose_absolute_note(
             None,
             [
                 note,
-                "additive ATE in the metric's own units "
+                f"{_ABSOLUTE_ESTIMAND_UNITS[estimand]} in the metric's own units "
                 f"(value_scale='absolute' requested for metric {metric_name!r})",
             ],
         )

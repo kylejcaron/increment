@@ -75,6 +75,14 @@ def test_directional_boundary_spends_its_alpha_on_one_tail(alternative):
         assert result.bounds.lower is None and result.bounds.upper is not None
 
 
+def test_count_boundary_grows_like_log_n_at_fixed_tuning():
+    # K_N = (1 + lambda/N)(log(1 + N/lambda) - 2 log alpha) with lambda = 1/rho^2 fixed.
+    # Squaring the count roughly doubles the log term; a log-log boundary would
+    # change by a factor near 1.2 over the same step.
+    ratio = count_boundary(2**80, F(1, 20), F(1)) / count_boundary(2**40, F(1, 20), F(1))
+    assert 1.8 < float(ratio) < 1.9
+
+
 @pytest.mark.parametrize("alternative,endpoint", [("greater", "lower"), ("less", "upper")])
 def test_one_sided_endpoint_equals_the_two_sided_endpoint_at_twice_alpha(alternative, endpoint):
     one, _ = _evaluate([1, 2, 3] * 40, [8, 10, 12] * 40, alpha=F(1, 20), alternative=alternative)
@@ -112,7 +120,7 @@ def test_one_sided_set_unions_the_never_rejected_half_line():
 
     interpretation = render_effect_interpretation(greater)
     assert interpretation is not None
-    assert "direction not established" in interpretation
+    assert "effect direction supported (increase)" in interpretation
 
 
 @pytest.mark.parametrize(
@@ -211,6 +219,20 @@ def test_extreme_alpha_and_overflowing_second_moments_keep_exact_state():
     assert bounds.alpha == alpha
     assert row.require_lift().value == pytest.approx(F(5, 3))
     assert LiftEstimate.model_validate_json(row.model_dump_json()) == row
+
+
+def test_sub_binary64_alpha_keeps_its_budget_in_the_confidence_label():
+    alpha = F(1, 10**400)
+    scale = 10**200
+    row, _ = _evaluate([scale, 2 * scale] * 8, [3 * scale, 5 * scale] * 8, alpha=alpha)
+    assert "confidence=100% (α=1e-400)" in str(row)
+
+
+def test_alpha_near_one_keeps_nonzero_coverage_out_of_the_zero_label():
+    alpha = F(2**1200 - 1, 2**1200)
+    scale = 10**200
+    row, _ = _evaluate([scale, 2 * scale] * 8, [3 * scale, 5 * scale] * 8, alpha=alpha)
+    assert "confidence=5.80771e-360%" in str(row)
 
 
 def test_large_offset_neighbor_values_preserve_centered_scatter():
@@ -433,3 +455,56 @@ def test_exact_and_asymptotic_policies_cannot_reinterpret_each_others_models():
         AlwaysValid(registration=mean_registration())
     with pytest.raises(InvalidRequestError):
         AsymptoticMean(registration=registration("gaussian"))
+
+
+def test_disconnected_rays_straddling_the_null_ratio_have_no_rejection_side():
+    """C alternating -9/11 and T 29/31 give two rays on opposite sides of ratio 1.
+
+    The contrast sign points at the increase, but the set lies on both sides of the
+    null ratio, so no coordinate side is established.
+    """
+    row, _ = _evaluate([-9, 11] * 16, [29, 31] * 16, alternative="greater", null=F(0))
+    result = row.require_asymptotic_sequential_result()
+    assert result.bounds.rejects()
+    assert result.bounds.status == "disconnected"
+    assert row.rejection_side() == "split"
+
+
+def test_negative_stopped_control_reverses_the_metric_side():
+    """C alternating -10.1/-9.9 and T -12.1/-11.9 give a ratio near 1.2, above the null,
+    so the ratio side is greater. The control is negative, so the metric fell by about
+    two: a decrease, which is the favorable side for alternative less."""
+    row, _ = _evaluate([-10.1, -9.9] * 16, [-12.1, -11.9] * 16, alternative="less", null=F(0))
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_takes_the_metric_side_from_the_contrast_at_a_zero_null():
+    """A zero-mean control leaves the stopped sign unresolved, yet at a zero null the
+    contrast ``t - c`` is already in the metric's order, so the rejection names the side
+    the treatment moved, even though the ratio set rejects on both sides of the null ratio."""
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(0))
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "split"
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_names_no_metric_side_when_the_contrast_side_depends_on_it():
+    """At a nonzero null on the side the null does not cover, the contrast sign does not fix
+    the metric side while the control sign is unresolved, so the rejection names no side."""
+    row, _ = _evaluate([-5.0, 5.0] * 16, [8.0, 12.0] * 16, alternative="greater", null=F(1, 10))
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "split"
+
+
+def test_unresolved_control_sign_takes_the_less_side_at_a_positive_null():
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(1, 10))
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "less"
+
+
+def test_unresolved_control_sign_names_no_side_at_a_negative_null_on_the_less_side():
+    row, _ = _evaluate([-5.0, 5.0] * 16, [-12.0, -8.0] * 16, alternative="less", null=F(-1, 10))
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "split"

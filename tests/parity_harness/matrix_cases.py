@@ -632,11 +632,6 @@ def _expectations(outcomes: Mapping[str, Outcome], attempted: tuple[str, ...]) -
         "waive": waive,
         "waived_refusal_codes": codes,
         "expected_absence": absence,
-        "limited_fields": {
-            name: outcome.limited
-            for name in attempted
-            if isinstance(outcome := outcomes[name], Runs) and outcome.limited
-        },
         "refusal_only": not any(isinstance(outcomes[n], Runs) for n in attempted),
     }
 

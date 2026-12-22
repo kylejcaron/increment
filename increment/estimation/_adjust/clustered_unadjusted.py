@@ -178,19 +178,13 @@ def _unadjusted_cluster_arm(
     metric: Metric,
     group: str,
 ) -> _UnadjustedClusterArm:
-    from increment.estimation.variance import _raise as variance_refuse
+    from increment.estimation.variance import require_positive_denominator_mean
 
     y = tuple(float(row["y"]) for row in rows)
     den = tuple(float(row["y_den"]) if metric.type == "ratio" else 1.0 for row in rows)
     mean_y, residual_y = _unadjusted_centered_average(y)
     mean_den, residual_den = _unadjusted_centered_average(den)
-    if mean_den <= 0.0:
-        variance_refuse(
-            "estimation.variance.ratio_moments_nonpositive_denominator_mean",
-            metric=metric.name,
-            group_id=group,
-            d_bar=mean_den,
-        )
+    require_positive_denominator_mean(metric=metric.name, group_id=group, d_bar=mean_den)
     n = len(rows)
     point = mean_y / mean_den
     cluster_ids = tuple(row["cluster_id"] for row in rows)

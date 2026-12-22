@@ -25,6 +25,7 @@ from increment.semantics.models import Breakout, Metric, RetentionMetric
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
+    from narwhals.stable.v2 import DataFrame as StableDataFrame
     from narwhals.typing import IntoDataFrame
 
     from increment._analysis_config import ResolvedMetricConfig
@@ -297,6 +298,11 @@ class EvidenceScope:
     interaction_facts: bool = False
 
 
+def scope_populations(scope: EvidenceScope) -> tuple[Literal["assigned", "triggered"], ...]:
+    """Every population a scope names; the plural field replaces the singular default."""
+    return scope.populations or (scope.population,)
+
+
 EVIDENCE_REQUEST_DEPENDENCIES: tuple[tuple[str, str, Callable[[Any], str] | None], ...] = (
     ("outcomes", "metrics", lambda metric: str(getattr(metric, "name", metric))),
     ("horizons", "horizon_metrics", lambda metric: str(getattr(metric, "name", metric))),
@@ -331,7 +337,10 @@ class ComplianceRequest:
 
 @dataclass(frozen=True, slots=True)
 class AssignmentRequest:
-    """Select one experiment's assignment evidence without pooling identities."""
+    """Select one experiment's assignment evidence without pooling identities.
+
+    ``period`` is compared against the canonical string form of each period identity.
+    """
 
     experiment: str
     version: int | None = None
@@ -481,6 +490,23 @@ class UnitRowsRequest:
 
 
 type UnitRows = IntoDataFrame
+
+
+@dataclass(frozen=True, slots=True)
+class UnitDayRowsRequest:
+    """Select per-unit per-day observations for custom unit comparisons."""
+
+    metric: Metric
+    grain: Literal["daily", "asof"]
+    population: Literal["assigned"] = "assigned"
+
+
+@dataclass(frozen=True, slots=True)
+class UnitSlice:
+    """Per-unit rows for a custom comparison; ds=None denotes the whole window."""
+
+    ds: object | None
+    units: StableDataFrame[Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -914,6 +940,9 @@ class ComplianceSummary:
     combining or reloading summaries validates them before use rather than
     trusting a numerically-agreeing-by-accident pair.
 
+    ``observation_cutoff`` is set when the cohort was cut at an observation
+    instant; only such a cohort may hold fewer units than the enrolled counts.
+
     Frozen and duplicate-checked at construction: mutating a caller's own
     nested arms sequence after passing it in cannot alter this summary
     (``arms`` is copied into an immutable tuple), and reassigning any field
@@ -928,6 +957,7 @@ class ComplianceSummary:
     as_of: object | None
     arms: tuple[ComplianceArm, ...]
     control_group: str = "control"
+    observation_cutoff: datetime | None = None
 
     def __post_init__(self) -> None:
         if not all(
@@ -951,6 +981,11 @@ class ComplianceSummary:
             invalid_compliance_state(
                 "as_of must be a calendar, string or finite numeric day scalar"
             )
+        if self.observation_cutoff is not None and (
+            not isinstance(self.observation_cutoff, datetime)
+            or self.observation_cutoff.utcoffset() is None
+        ):
+            invalid_compliance_state("observation_cutoff must be a timezone-aware datetime or null")
         if not isinstance(self.arms, Sequence) or not all(
             isinstance(arm, ComplianceArm) for arm in self.arms
         ):
@@ -1002,7 +1037,7 @@ class ComplianceSummary:
         Total cubes require as_of=null. Direct summary serialization retains
         ISO dates and numbers; strings and datetimes are tagged to retain their type.
         """
-        return {
+        payload: dict[str, object] = {
             "version": 1,
             "study_id": self.study_id,
             "control_group": self.control_group,
@@ -1021,6 +1056,9 @@ class ComplianceSummary:
             "cluster": self.cluster,
             "arms": [arm.to_wire() for arm in self.arms],
         }
+        if self.observation_cutoff is not None:
+            payload["observation_cutoff"] = self.observation_cutoff.isoformat()
+        return payload
 
     @classmethod
     def from_wire(cls, payload: Mapping[str, object], *, study_id: str) -> ComplianceSummary:
@@ -1037,8 +1075,9 @@ class ComplianceSummary:
             "cluster",
             "arms",
         }
+        optional = {"observation_cutoff"}
         if (
-            set(payload) != expected
+            not expected <= set(payload) <= expected | optional
             or type(payload["version"]) is not int
             or payload["version"] != 1
         ):
@@ -1068,6 +1107,11 @@ class ComplianceSummary:
                 cluster=payload["cluster"],
                 as_of=as_of,
                 arms=tuple(ComplianceArm.from_wire(cast_mapping(row)) for row in arms_payload),
+                observation_cutoff=(
+                    None
+                    if "observation_cutoff" not in payload
+                    else datetime.fromisoformat(payload["observation_cutoff"])
+                ),
             )
         except CodedError:
             raise

@@ -94,14 +94,38 @@ design, `MetricSpec` transformations and required `source_mapping` before
 constructing the source. A panel mapping is
 `{"unit": "user_id", "group": "variant", "uptake": None, "date": "ds", "exposure_date": "enrolled_on"}`.
 Summary frames also require an `exposure_date` role. Uptake must name its
-resolved column. Reveal order is ascending exposure date, then canonical
-string unit ID; null exposure follows `on_unassigned`.
+resolved column. Reveal order is ascending exposure (chronological for typed columns; string
+exposures use the panel day-axis label order), then canonical string unit ID. Null exposure
+follows `on_unassigned`, which refuses or excludes the unit before capture. Frame sources
+record the first exposure as the string form of the exposure value, such as `2025-01-01` for
+a date column. They are not normalized to UTC and have no sub-microsecond refusal; frame
+checkpoints stay version 2. The UTC proof rules below apply only to warehouse and artifact
+capture.
 
 Native registrations bind the full exposure, fact, dimension, timestamp,
 entity and experiment recipes. Artifacts retain the same digest in saved
 context, not the recipes themselves. A mismatch refuses **initial capture**,
 not just continuation. Bind a manual registration with
 `AnalysisPlan(inference=InferenceSpec(kind="always_valid", registration=registration))`.
+
+Warehouse and artifact exposure instants are each proved as one UTC text with microseconds,
+such as `2025-01-01T00:00:00.000000Z`. A naive source timestamp is read as UTC, so naive and
+aware forms of the same instant prove identically. Reveal order is ascending instant, then
+unit ID. Native warehouse capture refuses an instant with sub-microsecond precision with
+`sequential.source.invalid`, because it cannot be proved without rounding. Artifact
+publication already rounds each exposure to the microsecond within its local day (up, or down
+when rounding up would cross local midnight), so an artifact never carries a sub-microsecond
+instant. Every warehouse or artifact checkpoint
+written before this release is version 2 and refuses continuation with
+`sequential.continuation.legacy`. This is the upgrade boundary, not evidence that the source
+changed. Continue the checkpoint only on the release that wrote it. Otherwise replay its
+stored records without continuing: export the checkpoint, reload it with `from_moments`, and
+do not pass it as `previous=` to `capture_sequential`; see
+[checkpoint encoding](#checkpoint-encoding). Then stop monitoring that registration. A new
+registration is a new experiment with its own alpha and
+must not re-test outcomes that the old registration already inspected. A version 3
+checkpoint from warehouse or artifact data that continues from a frame source refuses with
+`sequential.continuation.rewrite`.
 
 ## Capture and continuation
 
@@ -113,6 +137,28 @@ before a decision. Reading first raises `sequential.capture.required`, whose
 the common reveal window determines which units can enter. The reader's source
 keeps the capture, so later `run(experiment, reader)` reads it. Native and
 artifact capture streams bounded Arrow batches through source relations.
+
+Enrollment and outcomes run on separate clocks. A unit counts as enrolled at
+`as_of` when its assignment anchor (its first exposure, or its trigger for
+triggered populations) is on or before `as_of`, even if its longest outcome
+window has not closed. Its outcome enters the analysis only once that window
+matures. A unit first assigned after the horizon therefore does not change the per-arm
+enrollment counts of an earlier capture. Mixed-assignment and unassigned totals
+stay whole-source, so a later unit of either kind can still change them.
+
+A capture whose assigned counts total zero, such as a registered panel that has no
+enrolled units yet, is not checked for assignment integrity. Its status is
+`not_checked_missing_counts` with code `integrity.counts_missing`; the observed
+counts are empty and the declared allocation is kept. That status is neither a pass
+nor a failure. A positive enrollment with an empty arm is still checked, and a direct
+sample-ratio check on a zero total still refuses. Declaration and unsupported-scheme
+refusals take precedence over the zero-total status.
+
+A registered as-of look over a finalized assigned checkpoint keeps that checkpoint's
+assignment check and declared roster, including a failed check, in the as-of result and in
+a saved run reopened from the store. The as-of view stays monitoring only: the check does
+not become a program verdict, which stays `not_evaluated`. Generic daily rows, triggered
+as-of rows, and unsupported historical rows do not carry the assigned checkpoint's check.
 
 Retrieve the exact prefix with `increment.workflows.sequential_snapshot`.
 Pass it as `previous=` when continuing from a new source object. This complete
@@ -191,6 +237,13 @@ Raw-record producers may use `capture_sequential_snapshot(..., previous=parent,
 append=True)` for **new units only**. Full-prefix capture verifies every old
 record and reuses the parent's exact sufficient state.
 
+An explicit `previous=` on a mutable capture restores a genuine earlier checkpoint
+or links it, and linking keeps any freeze already declared. Once the reader's live
+snapshot holds a freeze, a parent that does not continue that freeze -- one captured
+before it, or one that rewinds the live prefix -- is refused with
+`sequential.continuation.rewrite`, and the live snapshot is unchanged. Live
+replacement of a committed stop is refused rather than restored.
+
 Native capture and artifact publication pin assignment, outcomes, uptake,
 property streams, freshness and coverage in one backend execution. Reductions
 use those pinned inputs. Cluster identity is checked on raw admitted assignments;
@@ -199,8 +252,9 @@ cluster-grain inference remains fixed-horizon.
 ## Checkpoint encoding
 
 `increment.workflows.export_moments(experiment, reader, path)` writes a format-10
-sequential envelope containing version-2 registration/snapshot/checkpoint,
-version-3 compiled plan and originating source identity. Use the reader that
+sequential envelope containing a version-2 registration and checkpoint, a snapshot (version
+2 from dataframe sources, version 3 from warehouse or artifact sources), and a version-3
+compiled plan and originating source identity. Use the reader that
 captured or adopted the checkpoint; a fresh `from_definitions(...)` pair does
 not own it. Reload with `from_moments`.
 
@@ -413,7 +467,9 @@ Frame exports include `sequential_validity_regime`, float `sequential_alpha`,
 `sequential_components` and a **numeric-null** `sequential_log_e`, rather than
 mislabeling that plug-in value as exact evidence. JSON replay recomputes
 geometry and rejects changed evidence. Identical capture is idempotent;
-frozen results require a verified ancestor prefix.
+a frozen result needs its own freeze declaration retained on the chain being
+decoded; a verified ancestor alone is not enough (see
+[freezing a metric](family-inference.md#freezing-a-metric)).
 
 On exact Bernoulli rows, `sequential_log_e` is a float log e-value, usable even
 when exponentiation would overflow. `sequential_alpha` is a float; exact
@@ -425,6 +481,12 @@ not a halved central level: at the true ratio they are bounded by one test
 martingale, so Ville's inequality bounds their union by `alpha`.
 `row.stat_sig()` tests whether the registered null lies outside that sequence.
 See [result fields](result-fields.md#sequential-inference-two-coordinate-systems).
+
+An exact sequential row (Bernoulli or Gaussian law) with an arm that has no retained observations abstains. Its
+sequence is the vacuous set `[0, ∞)` for a Bernoulli ratio and the whole real line for a Gaussian one, its `status` is `abstained`, and it carries no individual
+decision: its `decision_available` field is false. The observations already captured are kept, the
+missing arm stays in its family as an unselected member, and revealing that arm later restores
+inference. An enrolled arm with zero events is observed, so its row keeps its decision.
 
 ## Adjusted means and ratio metrics: the joint laws
 
@@ -458,8 +520,11 @@ that coupling. Ratio laws retain the `-2 Cov(N,D)` cross term, and adjusted
 ratios also retain shared-covariate covariance.
 
 Retained state, coefficients, anchors, gradients, quadratic coefficients and
-`K_N` are exact. The boundary and nuisance-plug-in linearization are asymptotic;
-under the contract, the linearization error is lower order than boundary width
+`K_N` are exact. The boundary and nuisance-plug-in linearization are asymptotic.
+Under the contract the fitted slope converges almost surely, the covariate
+imbalance is of order `sqrt(log log n / n)`, and at fixed tuning the boundary
+width is of order `sqrt(log n / n)`. Every linearization remainder is smaller than
+the imbalance order, so it is negligible against the width
 ([Lindon, Ham, Tingley and Bojinov 2022](https://arxiv.org/abs/2210.08589);
 [Schmit and Miller 2022](https://svenschmit.com/assets/pdf/code_2022_ci.pdf)).
 No snapshot version change or migration of existing `scalar_mean` state was
@@ -548,6 +613,18 @@ use declared correction (e-BH by default); asymptotic breakouts use fixed-roster
 Bonferroni by default and refuse BH. Both retain the explicit uncorrected
 option. Manual registration cannot be combined with `InferenceSpec.segments`.
 See [family construction](family-inference.md#segmented-views).
+
+Segment dimension names are ordinary column names. Names such as `v0`, `d0` and
+`safe` are accepted on panel frames, including when a ratio model allocates
+denominator columns. These names are refused with `InvalidRequestError`
+(`frame.validation.breakout_reserved_internal`):
+
+- any name beginning with an underscore;
+- `unit_id`, `group_id`, `ds`, `experiment_id`, `metric`, `n`, `x`, `y`, `y_den`
+  and `d`;
+- the stored moment field names `ref_y`, `cy1`, `cy2`, `ref_x`, `cx1`, `cx2`,
+  `cxy`, `ref_den`, `cden1`, `cden2`, `cden3`, `cyden`, `cxden`, `sum_d`, `cyd`,
+  `cy2d`, `cxd`, and `x_role`.
 
 Boolean labels are `"true"`/`"false"`, missing labels `"__null__"`; strings keep
 case/content (`"True"` differs from `"true"`), and numerics use existing string

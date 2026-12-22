@@ -21,6 +21,7 @@ from typing import Any, cast
 import ibis
 import narwhals as nw
 
+from increment._canonical import canonical_json_loads
 from increment._source_types import declared_evidence
 from increment.errors import refuse
 from increment.query.artifact_contract import (
@@ -736,14 +737,10 @@ def _definition(
     if definition is not None:
         value = dict(definition)
     else:
-        import json
-
-        value = json.loads(entry.canonical_definition_json)
+        value = canonical_json_loads(entry.canonical_definition_json)
     if definition is not None:
-        import json
-
         supplied = dict(value)
-        trusted = json.loads(entry.canonical_definition_json)
+        trusted = canonical_json_loads(entry.canonical_definition_json)
         for field in ("mixed_unit_count", "unassigned_unit_count", "assignment_fingerprint_sha256"):
             supplied.pop(field, None)
             trusted.pop(field, None)
@@ -764,9 +761,7 @@ def _source_recipe(
     if recipe is not None:
         value = dict(recipe)
     else:
-        import json
-
-        value = json.loads(entry.canonical_source_recipe_json)
+        value = canonical_json_loads(entry.canonical_source_recipe_json)
     if (
         extension_source_provenance_sha256(entry.request.kind, canonical_json(value))
         != entry.source_provenance_sha256
@@ -1478,9 +1473,7 @@ def validate_extension(
             )
     definition_payload = None
     if entry is not None:
-        import json
-
-        definition_payload = json.loads(entry.canonical_definition_json)
+        definition_payload = canonical_json_loads(entry.canonical_definition_json)
     if entry is not None:
         _bind_request_definition(kind, cast(Any, request_identity), definition_payload or {})
     if not _extension_identity_matches(ext, cast(Any, request_identity), definition_payload):

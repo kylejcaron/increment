@@ -2,6 +2,7 @@
   "name": "@increment/assignment",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Deterministic experiment assignment using the Increment v1 protocol",
   "type": "module",
   "exports": {
@@ -10,9 +11,9 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": ["dist", "LICENSE", "NOTICE"],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/stage-notices.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/lint.mjs && tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "npm run build && node --test"

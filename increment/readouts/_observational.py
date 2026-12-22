@@ -282,8 +282,13 @@ def _estimate_observational(
     order = {metric.name: i for i, metric in enumerate(selected)}
     results.sort(key=lambda result: order[result.metric])
     return [
-        row.model_copy(update=weight_diagnostics_projection(row.method, row=row))
-        if row.method not in {"iptw", "aipw"} and row.weight_diagnostics_available is None
+        row.model_copy(
+            update=weight_diagnostics_projection(
+                row.method, row=row, weighted=False if row.estimand == "itt" else None
+            )
+        )
+        if row.estimand == "itt"
+        or (row.method not in {"iptw", "aipw"} and row.weight_diagnostics_available is None)
         else row
         for row in results
     ]

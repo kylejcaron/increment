@@ -36,6 +36,16 @@ is not a promise that execution will succeed; see
 
 ::: increment.estimators.MetricTrends
 
+::: increment.estimators.UnitComparison
+
+::: increment.estimators.PairwiseComparison
+
+::: increment.estimators.ComparisonResult
+
+::: increment.estimators.ComparisonUnavailable
+
+::: increment.estimators.ComparisonResults
+
 ::: increment.Definitions
 
 `increment.__version__` reports the installed package version.
@@ -290,8 +300,10 @@ alpha release is 1.0.0. Dependency changes are reflected in `pyproject.toml`.
 
 | Installation | Dependency floors |
 | --- | --- |
-| Core | Pydantic 2.14.1, packaging 24.0, NumPy 2.5.4, SciPy 1.18.1, Narwhals 2.27.1, PyArrow 26.0.0 (25.0.0 excluded); PyYAML 6.0.1 on Python 3.12, 6.0.2 on 3.13, and 6.0.3 on 3.14 and newer |
-| `warehouse` extra | Ibis 10.1.0 on Python 3.12–3.13 and 11.0.0 on 3.14; SQLGlot `>=30.14,<30.18` (the verified compatible warehouse-extra range) |
+| Core | Pydantic 2.14.2, packaging 24.0, NumPy 2.5.4, SciPy 1.18.1, Narwhals 2.28.0, PyArrow 26.0.0 (25.0.0 excluded); PyYAML 6.0.1 on Python 3.12, 6.0.2 on 3.13, and 6.0.3 on 3.14 and newer |
+| `warehouse` extra | Ibis 12.0.0 on Python 3.12–3.14; SQLGlot `>=30.14,<30.18` (the verified compatible warehouse-extra range) |
+
+The `demo` and `metric-definitions` selections also require PyYAML 6.0.3, because `increment-metrics` requires `pyyaml>=6.0.3`. Installs without extras use the core PyYAML floors above, which the core-only floor session installs and checks. The `demo` extra also requires DuckDB 1.3.1 or newer on Python 3.12–3.13 and 1.4.3 or newer on Python 3.14, because DuckDB 1.2.x fails the DuckDB smoke test with Ibis 12.
 
 The standalone `tables` extra accepts pandas 3.1; its CoefTable rendering path
 does not require Ibis. The `warehouse` extra retains `pandas>=3.0.5,<3.1`
@@ -311,6 +323,16 @@ numerical corrections in release notes; compatibility does not preserve wrong
 values.
 
 ### Current changes
+
+- November audit repairs: corrected contrasts, variances and planning numbers;
+  new refusals for requests whose answer depended on input order, rounding or
+  dropped rows; time-zone-independent warehouse windows and periods. Upgrade
+  steps that need action: Ibis 12.0.0 or newer for `increment[warehouse]` and
+  `increment[demo]`; warehouse and artifact sequential checkpoints are now
+  version 3, so continue an earlier one only on the release that wrote it;
+  pass `HistorySelector.contrast` as an ordered `(control, treatment)` pair
+  (joined strings are deprecated and removed in 1.0.0). The full list is in
+  the [November audit repair notes](reference/release-history.md#november-audit-repairs).
 
 - Warehouse definitions and published unit-day artifacts now warn when a
   scalar CUPED covariate with `missing="impute"` or `missing="zero"` has
@@ -396,6 +418,12 @@ values.
   with valid data can now report an interval instead of refusing because
   of rounding. Invalid statistics and days without a usable denominator
   are still handled as before.
+
+- `run(..., comparisons=...)` accepts analyst-defined `UnitComparison`
+  instances, including `PairwiseComparison` for one-treatment-at-a-time
+  statistics, and returns nominal rows on `RunResult.comparisons`. The
+  [custom comparisons guide](guides/custom-comparisons.md) covers prepared unit
+  slices, unavailable rows, repeated looks, and user-managed multiplicity.
 
 - `increment.estimators.RelativeLiftPrior` explicitly declares a Normal,
   zero-centered Student-t, or Normal-mixture distribution on fractional

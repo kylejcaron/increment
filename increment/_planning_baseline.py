@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from increment._analysis_config import select_metrics
@@ -72,6 +73,12 @@ _REFUSALS = refusals(
             CapabilityError,
             template="metric {metric!r}: clustered triggered planning needs assigned and contributing cluster memberships to derive participation; republish source evidence with assigned and triggered counts",
             keys=frozenset({"control_group", "assigned_clusters", "analyzed_clusters", "route"}),
+        ),
+        "analysis.planning_baseline.ambiguous_compliance": RefusalSpec(
+            "analysis.planning_baseline.ambiguous_compliance",
+            CapabilityError,
+            template="the pilot's treatment arms give different sample uptake contrasts against control {control_group!r} ({candidates!r}), so a scalar compliance would depend on which arm is used; restrict the source to control and the one treatment arm the plan targets",
+            keys=frozenset({"control_group", "candidates"}),
         ),
         "analysis.planning_baseline.trigger_population_inconsistent": RefusalSpec(
             "analysis.planning_baseline.trigger_population_inconsistent",
@@ -514,12 +521,44 @@ def _compliance(
     *,
     population: Literal["assigned", "triggered"],
 ) -> float:
-    """Read design-level uptake from the baseline's analyzed population."""
+    """Read the pilot's scalar compliance from the design-level uptake state.
+
+    Each treatment arm's uptake rate, compared as an exact rational over its
+    retained total and unit count, must give the same contrast against the
+    control. When the treatment arms' contrasts differ, the scalar compliance
+    depends on which arm is used, so the pilot refuses instead of selecting one.
+    """
     request = ComplianceRequest(design=design, population=population)
     summary = load_compliance(source, request)
-    rates = {arm.group_id: arm.uptake_total / arm.n_units for arm in summary.arms}
-    control = rates.pop(design.control_group)
-    return next(iter(rates.values())) - control
+    arms = {arm.group_id: arm for arm in summary.arms}
+    control_arm = arms.pop(design.control_group)
+    control_rate = Fraction(control_arm.uptake_total) / control_arm.n_units
+    stages = {
+        group: Fraction(arm.uptake_total) / arm.n_units - control_rate
+        for group, arm in arms.items()
+    }
+    if len(set(stages.values())) > 1:
+        ordered = sorted(
+            arms.values(),
+            key=lambda arm: (stages[arm.group_id], arm.n_units, arm.uptake_total, arm.group_id),
+        )
+        _raise(
+            "analysis.planning_baseline.ambiguous_compliance",
+            control_group=design.control_group,
+            candidates=[
+                {
+                    "group_id": arm.group_id,
+                    "n_units": arm.n_units,
+                    "uptake_total": arm.uptake_total,
+                    "contrast": float(stages[arm.group_id]),
+                }
+                for arm in ordered
+            ],
+        )
+    treatment = next(iter(arms.values()))
+    return (
+        treatment.uptake_total / treatment.n_units - control_arm.uptake_total / control_arm.n_units
+    )
 
 
 def _one_way_cluster_design(

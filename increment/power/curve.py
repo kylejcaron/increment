@@ -405,7 +405,7 @@ def power_curve(
         procedures_raw = _as_tuple("procedure", procedure)
     procedures: tuple[ArmPlanningProcedure, ...] = ()
     for item in procedures_raw:
-        validated_procedure, _ = _prepare_solver(item, baseline)
+        validated_procedure, _ = _prepare_solver(item, baseline, solver="power_curve")
         _planned_looks(validated_procedure, planned_looks)
         procedures += (validated_procedure,)
 

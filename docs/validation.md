@@ -155,7 +155,7 @@ across sources, not interval coverage.
 ## Methods without an independent reference
 
 Use the [method evidence index](reference/validation-evidence.md#methods-without-an-independent-reference)
-for the exact status, guarantee and input-path coverage of all 25 methods and
+for the exact status, guarantee and input-path coverage of all 26 methods and
 planning routes. No matching external comparison is recorded for the complete
 binomial risk-ratio set, sequential selection, CUPED or the planning solvers.
 Only the single-arm Clopper–Pearson primitive has a frozen binomial comparison.
