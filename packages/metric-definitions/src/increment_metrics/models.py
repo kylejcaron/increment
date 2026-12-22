@@ -217,11 +217,13 @@ def _subset[V](mapping: Mapping[str, V], names: set[str]) -> Mapping[str, V]:
     return MappingProxyType({name: value for name, value in mapping.items() if name in names})
 
 
-def _bad(code: LiteralString, location: Location, detail: str) -> ValidationError:
+def _bad(
+    code: LiteralString, location: Location, detail: str, value: str | None = None
+) -> ValidationError:
     error: InitErrorDetails = {
         "type": PydanticCustomError(code, "{detail}", {"detail": detail}),
         "loc": location,
-        "input": None,
+        "input": value,
     }
     return ValidationError.from_exception_data("Catalog", [error])
 
@@ -230,7 +232,8 @@ def _lookup[V](mapping: Mapping[str, V], name: str, location: Location) -> V:
     try:
         return mapping[name]
     except KeyError:
-        raise _bad("unknown_reference", location, f"No declaration named {name!r}.") from None
+        detail = f"No declaration named {name!r}."
+        raise _bad("unknown_reference", location, detail, name) from None
 
 
 def _validate_sources(catalog: Catalog) -> None:

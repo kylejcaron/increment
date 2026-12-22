@@ -405,6 +405,12 @@ def test_function_name_can_be_written_as_a_column(tmp_path, used, model):
     assert [measure.sum for measure in catalog.measures.values()] == ["user"]
 
 
+@pytest.mark.parametrize("column", ["comment", "grant"])
+def test_field_column_may_begin_an_sql_statement(tmp_path, column):
+    catalog = write(tmp_path, model=("sql: net_amount", f"sql: {column}"))
+    assert catalog.measures["revenue"].sum == column
+
+
 def test_source_column_is_not_offered_when_a_field_is_named_source(tmp_path):
     fields = "  - name: source\n    expression: {sql: region_code}\n  metrics:\n  - name: gross\n"
     model = (
@@ -601,7 +607,6 @@ SOURCE = "source: shop_db.main.orders"
             OSSIE,
             "main.orders",
         ),
-        ({"model": (KEY, "")}, "ossie_row_key_required", OSSIE, "- name: orders"),
         (
             {"model": (KEY, "  primary_key: [order_id, region]\n"), "row_key": "order_id"},
             "ossie_unsupported_source",
@@ -685,6 +690,7 @@ SOURCE = "source: shop_db.main.orders"
                 "AGG(orders.gross) FILTER (WHERE orders.is_food)",
                 "AGG(orders.gross, orders.order_rows)",
                 "orders.gross",
+                "grant",
             )
         ),
         *(
@@ -726,7 +732,6 @@ SOURCE = "source: shop_db.main.orders"
                 METRIC,
             )
             for test, change in (
-                ("orders.channel >= 20", {}),
                 ("orders.channel = DATE '2026-01-01'", {}),
                 ("orders.channel >= '2026-01-01'", {}),
                 ("orders.channel = 'web' AND orders.channel", {}),
@@ -752,7 +757,6 @@ SOURCE = "source: shop_db.main.orders"
             OSSIE,
             "- cost",
         ),
-        ({"metric_sql": "SUM(1)"}, "ossie_row_count_table", OSSIE, METRIC),
         ({"metric_sql": ROWS_PER_WEB}, "ossie_row_count_table", OSSIE, METRIC),
         (
             {"metric_sql": "(SUM(1)) / NULLIF(SUM(1), 0)", "row_counts": ["revenue"]},
@@ -950,17 +954,48 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
             "defaults: {agg_time_dimension: placed_at",
             ["'orders.gross'", "'orders.order_rows'"],
         ),
-        # Ossie's dbt converter does not record the dates of a formula that combines several.
+        # The setting to add belongs in the metrics file, not where the error is.
+        ({"metric_sql": "SUM(1)"}, "ossie_row_count_table", OSSIE, METRIC, ["row_counts", METRICS]),
+        (
+            {"metric_sql": f"{SUM} FILTER (WHERE orders.channel >= 20)"},
+            "ossie_type_required",
+            OSSIE,
+            METRIC,
+            ["dimensions", METRICS],
+        ),
+        ({"model": (KEY, "")}, "ossie_row_key_required", OSSIE, "- name: orders", [METRICS]),
+        (
+            {"model": ("- name: revenue", "- name: a.b"), "block": {"use": ["a.b"]}},
+            "ossie_unknown_name",
+            METRICS,
+            "use: [a.b]",
+            ["dot", "Rename"],
+        ),
         (
             {
-                "model": (UNUSED, f"- name: refunds\n  expression: {{sql: {SUM} - {SUM}}}"),
-                "block": {"use": ["refunds"]},
-                "time": "region",
+                "native": {
+                    "populations": {"eligible": {"source": "customers", "entity": "customer"}}
+                }
             },
-            "ossie_time_conflict",
-            OSSIE,
-            "defaults: {agg_time_dimension: placed_at",
-            ["'refunds'", "AGG_TIME_DIMENSION_LOSS"],
+            "unknown_reference",
+            METRICS,
+            "eligible:",
+            ["'customers'", "import.datasets"],
+        ),
+        # Ossie's dbt converter does not record the dates of a formula that combines several.
+        *(
+            (
+                {
+                    "model": (UNUSED, f"- name: refunds\n  expression: {{sql: {sql}}}"),
+                    "block": {"use": ["refunds"]},
+                    "time": "region",
+                },
+                "ossie_time_conflict",
+                OSSIE,
+                "defaults: {agg_time_dimension: placed_at",
+                ["'refunds'", "AGG_TIME_DIMENSION_LOSS"],
+            )
+            for sql in (f"{SUM} - {SUM}", "AGG(orders.gross) - AGG(orders.gross)")
         ),
     ],
 )

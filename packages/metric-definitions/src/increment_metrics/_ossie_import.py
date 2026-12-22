@@ -284,7 +284,14 @@ def _find[T: _Entry](
             f"More than one {kind} is named {written!r}, because unquoted names ignore case."
             " Rename one in the Ossie file.",
         )
-    labels = {entry.label.upper(): entry.label for entries in names.values() for entry in entries}
+    entries = [entry for entries in names.values() for entry in entries]
+    if any(entry.label == written and "." in unquote(entry.value.name)[0] for entry in entries):
+        raise place.error(
+            "ossie_unknown_name",
+            f"The name of the {kind} {written!r} contains a dot, which separates a dataset from"
+            " its metric. Rename it in the Ossie model.",
+        )
+    labels = {entry.label.upper(): entry.label for entry in entries}
     close = [repr(labels[name]) for name in get_close_matches(written.upper(), labels)]
     route = f"Did you mean {' or '.join(close)}?" if close else "Use a name from the Ossie file."
     raise place.error("ossie_unknown_name", f"No {kind} is named {written!r}. {route}")
@@ -365,8 +372,11 @@ def imported_file(block: object, declared_in: Document) -> Path:
     return _ossie_path(_read_block(block, declared_in), declared_in)
 
 
-def resolve_import(block: object, declared_in: Document) -> Declarations:
-    """Read the metrics that an import block uses, and the sources they need."""
+def resolve_import(block: object, declared_in: Document) -> tuple[Declarations, dict[str, str]]:
+    """Read the metrics that an import block uses, and the sources they need.
+
+    Also return, for each dataset that is not imported, how to import it.
+    """
     settings = _read_block(block, declared_in)
     place = _Place(declared_in, ("import",))
     if not parser_installed():
@@ -375,7 +385,8 @@ def resolve_import(block: object, declared_in: Document) -> Declarations:
             "Reading an Ossie file needs a SQL parser. Install increment-metrics[ossie].",
         )
     document, model = _read_model(_ossie_path(settings, declared_in), place.at("ossie"))
-    return _Importer(settings, place, model, document).run()
+    importer = _Importer(settings, place, model, document)
+    return importer.run(), importer.unimported()
 
 
 class _Importer:
@@ -384,6 +395,7 @@ class _Importer:
     ) -> None:
         self._block = block
         self._place = place
+        self._settings_file = place.document.path.name
         self._declared = Declarations({}, {}, {}, {})
         self._problems: dict[tuple[str, Path, int, int, str], list[str]] = {}
         self._settings_failed = False
@@ -445,6 +457,16 @@ class _Importer:
             raise self._combined_error()
         return self._declared
 
+    def unimported(self) -> dict[str, str]:
+        """Return how to import each dataset that is not a source, by name."""
+        return {
+            dataset.label: f"{dataset.label!r} is an Ossie dataset that is not imported. Add it under"
+            f" import.datasets: {{{dataset.label}: {{entities: {{<entity>: <field>}}}}}}"
+            for datasets in self._datasets.values()
+            for dataset in datasets
+            if dataset.row_key is None
+        }
+
     @contextmanager
     def _collect(self, *metrics: str) -> Iterator[None]:
         """Record a failure, so that one load reports every entry to correct."""
@@ -495,7 +517,8 @@ class _Importer:
         else:
             name = rename
         expression, at = self._parse(metric)
-        table = _row_count_table(expression, metric, self._row_counts.get(key), at)
+        listed = self._row_counts.get(key)
+        table = _row_count_table(expression, metric, listed, at, self._settings_file)
         in_formula = not isinstance(expression, Aggregate | MetricRef)
         tree = self._operands(expression, _Reading(metric, at, table, in_formula=in_formula))
         metrics = self._declared.metrics
@@ -639,16 +662,15 @@ class _Importer:
                 place, f"a condition needs a declared field, not source.{condition.field.name}"
             )
         column = self._field_column(entry)
-        dtype = _condition_type(condition, entry, dataset, place)
+        dtype = _condition_type(condition, entry, dataset, place, self._settings_file)
         dimension: dict[str, str] = {"column": column, "type": dtype}
         existing = dataset.dimensions.get(entry.label)
         if existing is None:
             self._declare(dataset.dimensions, entry.label, dimension, entry.place.at("name"))
         elif existing != dimension:
             if existing["column"] == dimension["column"]:
-                raise _type_required(
-                    dataset, entry, place, f"compared both as {existing['type']} and as {dtype}"
-                )
+                reason = f"compared both as {existing['type']} and as {dtype}"
+                raise _type_required(dataset, entry, place, reason, self._settings_file)
             raise entry.place.at("name").error(
                 "ossie_name_conflict",
                 f"Dataset {dataset.label!r} has two fields named {entry.label!r}, one of them"
@@ -787,8 +809,8 @@ class _Importer:
         if given is None:
             error = dataset.place.at("name").error(
                 "ossie_row_key_required",
-                f"Dataset {dataset.label!r} declares no primary key. Name its unique, non-null"
-                f" field: datasets: {{{dataset.label}: {{row_key: <field>}}}}",
+                f"Dataset {dataset.label!r} declares no primary key. In {self._settings_file}, name"
+                f" its unique, non-null field: datasets: {{{dataset.label}: {{row_key: <field>}}}}",
             )
             raise _missing_setting(error, dataset)
         return given
@@ -803,7 +825,11 @@ def _metric_key(written: str) -> tuple[str, ...]:
 
 
 def _row_count_table(
-    expression: Expression, metric: _MetricEntry, listed: _RowCount | None, place: _Place
+    expression: Expression,
+    metric: _MetricEntry,
+    listed: _RowCount | None,
+    place: _Place,
+    settings_file: str,
 ) -> _DatasetEntry | None:
     """Return the dataset that the metric's one table-less count counts, if it has one."""
     counts = 0 if metric.dataset is not None else _table_less_counts(expression)
@@ -818,8 +844,8 @@ def _row_count_table(
     if counts and listed is None:
         error = place.error(
             "ossie_row_count_table",
-            f"{name!r} counts rows but names no table. Add it to row_counts under the dataset it"
-            f" counts: datasets: {{<dataset>: {{row_counts: [{name}]}}}}",
+            f"{name!r} counts rows but names no table. In {settings_file}, add it to row_counts"
+            f" under the dataset it counts: datasets: {{<dataset>: {{row_counts: [{name}]}}}}",
         )
         raise _MissingEntryError(error)  # Its dataset is unknown, so it may have no entry.
     if listed is None:
@@ -862,7 +888,11 @@ def _formula_text(tree: Tree[_Operand], names: dict[_Operand, str], metric: str)
 
 
 def _condition_type(
-    condition: Condition, entry: _FieldEntry, dataset: _DatasetEntry, place: _Place
+    condition: Condition,
+    entry: _FieldEntry,
+    dataset: _DatasetEntry,
+    place: _Place,
+    settings_file: str,
 ) -> ValueType:
     """Return the catalog type of a filtered field, which its value must match."""
     datatype, literal = entry.value.datatype, condition.literal
@@ -881,7 +911,8 @@ def _condition_type(
     if declared is None:
         if literal == "boolean" or (literal == "string" and condition.op in ("eq", "ne", "in")):
             return literal
-        raise _type_required(dataset, entry, place, f"compared with a {literal} but has no type")
+        reason = f"compared with a {literal} but has no type"
+        raise _type_required(dataset, entry, place, reason, settings_file)
     values = condition.value if isinstance(condition.value, tuple) else (condition.value,)
     if literal == declared or (
         declared == "integer" and literal == "number" and all(type(v) is int for v in values)
@@ -900,12 +931,12 @@ def _condition_type(
 
 
 def _type_required(
-    dataset: _DatasetEntry, entry: _FieldEntry, place: _Place, reason: str
+    dataset: _DatasetEntry, entry: _FieldEntry, place: _Place, reason: str, settings_file: str
 ) -> CatalogError:
     types = ", ".join(dtype for dtype in _VALUE_TYPES if dtype != "timestamp")  # Never filtered.
     error = place.error(
         "ossie_type_required",
-        f"{entry.label!r} is {reason}. Add its type, one of {types}:"
+        f"{entry.label!r} is {reason}. In {settings_file}, add its type, one of {types}:"
         f" datasets: {{{dataset.label}: {{dimensions: {{{entry.label}: <type>}}}}}}",
     )
     return _missing_setting(error, dataset)

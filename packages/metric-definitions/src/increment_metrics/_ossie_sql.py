@@ -5,12 +5,21 @@ Only this module uses sqlglot, and only inside functions, because it is an optio
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Literal
 
-from ._ossie_spec import VALUE_FUNCTIONS, as_written, name_key, split_name, unquote, written_key
+from ._ossie_spec import (
+    RESERVED,
+    VALUE_FUNCTIONS,
+    as_written,
+    name_key,
+    split_name,
+    unquote,
+    written_key,
+)
 from .formula import Operator
 from .models import FilterValue
 
@@ -30,6 +39,8 @@ _COMPARISONS: dict[str, tuple[_Comparison, _Comparison]] = {
     "gte": ("ge", "le"),
 }
 _ARITHMETIC: dict[str, Operator] = {"add": "+", "sub": "-", "mul": "*", "div": "/"}
+
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 # Formula text gives each operation its own parentheses, and Python reads at most 200 levels.
 # A reference to a dataset metric puts one expression inside another.
@@ -116,6 +127,9 @@ def parse_metric(sql: str) -> Expression:
 
 def parse_field(sql: str) -> str | None:
     """Return the column that a field expression names, or None when it is computed."""
+    name = sql.strip()
+    if _PLAIN_NAME.fullmatch(name) and name_key(name) not in RESERVED | VALUE_FUNCTIONS:
+        return name  # sqlglot reads some of these, such as comment, as the start of a statement.
     try:
         ref = _field(_parse(sql))
     except UnsupportedExpression:
@@ -179,7 +193,9 @@ def _parse(sql: str) -> exp.Expr:
     try:
         _check_tokens(sql)
         statements = sqlglot.parse(sql)
-    except (SqlglotError, RecursionError) as exc:
+    except UnsupportedExpression:
+        raise
+    except (SqlglotError, RecursionError, ValueError) as exc:  # sqlglot raises both kinds.
         raise UnsupportedExpression(f"{sql!r} is not valid SQL") from exc
     if len(statements) != 1 or statements[0] is None:
         raise UnsupportedExpression(f"{sql!r} is not one SQL expression")
