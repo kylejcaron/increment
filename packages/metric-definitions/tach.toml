@@ -27,9 +27,14 @@ layer = "core"
 depends_on = []
 
 [[modules]]
+path = "increment_metrics._ossie_document"
+layer = "core"
+depends_on = ["increment_metrics._document", "increment_metrics._ossie_spec", "increment_metrics.models"]
+
+[[modules]]
 path = "increment_metrics._ossie_import"
 layer = "core"
-depends_on = ["increment_metrics._document", "increment_metrics._ossie_spec", "increment_metrics._ossie_sql", "increment_metrics.models"]
+depends_on = ["increment_metrics._document", "increment_metrics._ossie_document", "increment_metrics._ossie_spec", "increment_metrics._ossie_sql", "increment_metrics.models"]
 
 [[modules]]
 path = "increment_metrics._ossie_spec"

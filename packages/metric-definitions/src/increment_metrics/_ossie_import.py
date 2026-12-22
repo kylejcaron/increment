@@ -12,20 +12,29 @@ from pathlib import Path
 from typing import Annotated, Literal, NamedTuple, get_args
 
 from pydantic import (
-    BaseModel,
-    ConfigDict,
     Discriminator,
     Field,
     Tag,
     ValidationError,
-    model_validator,
 )
 
-from ._document import CatalogError, Document, read_document
+from ._document import CatalogError, Document
+from ._ossie_document import (
+    OssieDataset,
+    OssieExpression,
+    OssieExtension,
+    OssieField,
+    OssieMetric,
+    OssieModel,
+    OssieTable,
+    Place,
+    Strict,
+    Text,
+    read_model,
+)
 from ._ossie_spec import (
     CATALOG_TYPES,
     VALUE_FUNCTIONS,
-    VERSION,
     as_written,
     name_key,
     split_name,
@@ -49,13 +58,11 @@ from ._ossie_sql import (
     parse_table,
     parser_installed,
 )
-from .models import FilterValue, Identifier, Location, ValueType
+from .models import FilterValue, Identifier, ValueType
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 _VALUE_TYPES = get_args(ValueType.__value__)
-
-type _Text = Annotated[str, Field(min_length=1)]
 
 
 class Declarations(NamedTuple):
@@ -67,12 +74,8 @@ class Declarations(NamedTuple):
     metrics: dict[str, object]
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-
 # In the import block, each description completes "Write <key> as".
-class _DatasetSettings(_Strict):
+class _DatasetSettings(Strict):
     entities: dict[Identifier, str] = Field(
         default={}, description="a mapping from entity names, which are identifiers, to fields"
     )
@@ -84,8 +87,8 @@ class _DatasetSettings(_Strict):
     )
 
 
-class _ImportBlock(_Strict):
-    ossie: _Text = Field(description="a path relative to this file")
+class _ImportBlock(Strict):
+    ossie: Text = Field(description="a path relative to this file")
     use: Annotated[
         Annotated[dict[str, str], Tag("map")] | Annotated[list[str], Tag("list")],
         Discriminator(lambda value: "map" if isinstance(value, dict) else "list"),
@@ -94,104 +97,6 @@ class _ImportBlock(_Strict):
     datasets: dict[str, _DatasetSettings] = Field(
         default={}, description="a mapping from dataset names to mappings of settings"
     )
-
-
-class _DialectExpression(_Strict):
-    dialect: _Text
-    expression: _Text
-
-
-class _Expression(_Strict):
-    sql: _Text | None = None
-    nonportable_dialects: list[_DialectExpression] | None = None
-
-    @model_validator(mode="after")
-    def _has_text(self) -> _Expression:
-        if self.sql is None and not self.nonportable_dialects:
-            raise ValueError("Give the expression sql or nonportable_dialects.")
-        return self
-
-
-class _Extension(_Strict):
-    vendor_name: _Text
-    data: dict[str, object]
-
-
-class _Described(_Strict):
-    # Fields typed object are carried by Ossie without changing any result.
-    description: object = None
-    ai_context: object = None
-    nonportable_extensions: list[_Extension] = []
-
-
-class _Field(_Described):
-    name: _Text
-    expression: _Expression
-    datatype: (
-        Literal[
-            "String",
-            "Integer",
-            "Decimal",
-            "Float",
-            "Boolean",
-            "Date",
-            "Time",
-            "DateTime",
-            "DateTimeTz",
-            "Opaque",
-        ]
-        | None
-    ) = None
-    dimension: object = None
-    label: object = None
-    display_name: object = None
-    extended_metadata: object = None
-
-
-class _Metric(_Described):
-    name: _Text
-    expression: _Expression
-    datatype: object = None
-    display_name: object = None
-    extended_metadata: object = None
-
-
-class _Table(_Strict):
-    kind: Literal["table"]
-    identifier: Annotated[list[_Text], Field(min_length=1)]
-
-
-class _Dataset(_Described):
-    name: _Text
-    source: Annotated[
-        Annotated[_Text, Tag("text")] | Annotated[_Table, Tag("table")],
-        Discriminator(lambda value: "text" if isinstance(value, str) else "table"),
-    ]
-    primary_key: Annotated[list[str], Field(min_length=1)] = []
-    unique_keys: object = None
-    fields: list[_Field] = []
-    metrics: list[_Metric] = []
-
-
-class _Model(_Described):
-    version: str
-    name: _Text
-    datasets: Annotated[list[_Dataset], Field(min_length=1)]
-    relationships: object = None
-    metrics: list[_Metric] = []
-
-
-class _Place(NamedTuple):
-    """A value in one of the two files."""
-
-    document: Document
-    location: Location
-
-    def at(self, *path: str | int) -> _Place:
-        return _Place(self.document, (*self.location, *path))
-
-    def error(self, code: str, detail: str) -> CatalogError:
-        return self.document.error(self.location, code, detail)
 
 
 class _MissingEntryError(CatalogError):
@@ -207,18 +112,18 @@ type _Names[T] = dict[tuple[str, ...], list[T]]
 @dataclass(frozen=True, slots=True)
 class _FieldEntry:
     label: str
-    value: _Field
-    place: _Place
+    value: OssieField
+    place: Place
 
 
 @dataclass(slots=True)
 class _DatasetEntry:
     label: str
-    value: _Dataset
-    place: _Place
+    value: OssieDataset
+    place: Place
     fields: _Names[_FieldEntry]
     settings: _DatasetSettings = field(default_factory=_DatasetSettings)
-    settings_place: _Place | None = None
+    settings_place: Place | None = None
     row_key: str | None = None  # The column, once the source is declared.
     dimensions: dict[str, dict[str, str]] = field(default_factory=dict)  # Shared with the source.
 
@@ -226,8 +131,8 @@ class _DatasetEntry:
 @dataclass(frozen=True, slots=True)
 class _MetricEntry:
     label: str
-    value: _Metric
-    place: _Place
+    value: OssieMetric
+    place: Place
     dataset: _DatasetEntry | None
 
 
@@ -245,7 +150,7 @@ class _Reading:
     """A metric whose expression is being resolved."""
 
     metric: _MetricEntry
-    place: _Place  # The expression's.
+    place: Place  # The expression's.
     table: _DatasetEntry | None = None  # What a count that names no table counts.
     user: _MetricEntry | None = None  # The metric that refers to this one.
     in_formula: bool = False  # Whether the used metric has arithmetic.
@@ -257,7 +162,7 @@ class _RowCount:
 
     written: str
     dataset: _DatasetEntry
-    place: _Place
+    place: Place
 
 
 type _Entry = _FieldEntry | _DatasetEntry | _MetricEntry
@@ -271,7 +176,7 @@ def _index[T: _Entry](entries: Iterable[tuple[tuple[str, ...], T]]) -> _Names[T]
 
 
 def _find[T: _Entry](
-    names: _Names[T], key: tuple[str, ...], written: str, kind: str, place: _Place
+    names: _Names[T], key: tuple[str, ...], written: str, kind: str, place: Place
 ) -> T:
     """Return the one entry with this key, or report the name at `place`."""
     found = names.get(key, ())
@@ -328,45 +233,6 @@ def _ossie_path(block: _ImportBlock, declared_in: Document) -> Path:
     return declared_in.path.parent / block.ossie
 
 
-def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
-    try:
-        document = read_document(path, aliases=True)
-    except OSError as exc:
-        raise place.error(
-            "ossie_invalid_document",
-            f"Cannot read {str(path)!r}: {exc.strerror}. Give the path of a readable file, relative to"
-            " this one, or generate the Ossie file again.",
-        ) from exc
-    except CatalogError as exc:
-        detail = f"{exc.detail.rstrip('.')}. Correct the file, or generate it again."
-        raise CatalogError(
-            "ossie_invalid_document", exc.path, exc.line, exc.column, detail
-        ) from exc
-    data = document.data
-    version = data.get("version") if isinstance(data, dict) else None
-    if isinstance(version, str | int | float) and version != VERSION:
-        raise document.error(
-            ("version",),
-            "ossie_unsupported_version",
-            f"Ossie version {version} is not supported. Generate the file again with a"
-            f" converter that writes {VERSION}.",
-        )
-    try:
-        return document, _Model.model_validate(data)
-    except ValidationError as exc:
-        error = exc.errors(include_url=False)[0]
-        location = error["loc"]
-        detail = error["msg"].rstrip(".")
-        if error["type"] == "model_type":
-            detail = f"Use a mapping for {location[-1] if location else 'the document'}"
-        elif error["type"] in ("missing", "extra_forbidden"):
-            detail = f"{location[-1]}: {detail}"
-        # The validation error holds the input, whose text nested aliases can expand without limit.
-        raise document.error(
-            location, "ossie_invalid_document", f"{detail}. Correct it to follow Ossie {VERSION}."
-        ) from None
-
-
 def imported_file(block: object, declared_in: Document) -> Path:
     """Return the path of the Ossie file that an import block names."""
     return _ossie_path(_read_block(block, declared_in), declared_in)
@@ -378,20 +244,20 @@ def resolve_import(block: object, declared_in: Document) -> tuple[Declarations, 
     Also return, for each dataset that is not imported, how to import it.
     """
     settings = _read_block(block, declared_in)
-    place = _Place(declared_in, ("import",))
+    place = Place(declared_in, ("import",))
     if not parser_installed():
         raise place.error(
             "ossie_extra_missing",
             "Reading an Ossie file needs a SQL parser. Install increment-metrics[ossie].",
         )
-    document, model = _read_model(_ossie_path(settings, declared_in), place.at("ossie"))
+    document, model = read_model(_ossie_path(settings, declared_in), place.at("ossie"))
     importer = _Importer(settings, place, model, document)
     return importer.run(), importer.unimported()
 
 
 class _Importer:
     def __init__(
-        self, block: _ImportBlock, place: _Place, model: _Model, document: Document
+        self, block: _ImportBlock, place: Place, model: OssieModel, document: Document
     ) -> None:
         self._block = block
         self._place = place
@@ -400,7 +266,7 @@ class _Importer:
         self._problems: dict[tuple[str, Path, int, int, str], list[str]] = {}
         self._settings_failed = False
         self._row_counts: dict[tuple[str, ...], _RowCount] = {}
-        root = _Place(document, ())
+        root = Place(document, ())
         datasets: list[tuple[tuple[str, ...], _DatasetEntry]] = []
         metrics: list[tuple[tuple[str, ...], _MetricEntry]] = []
         for i, metric in enumerate(model.metrics):
@@ -509,7 +375,7 @@ class _Importer:
             )
         self._row_counts[key] = listed
 
-    def _import_metric(self, written: str, place: _Place, rename: str | None) -> None:
+    def _import_metric(self, written: str, place: Place, rename: str | None) -> None:
         key = _metric_key(written)
         metric = _find(self._metrics, key, written, "metric", place)
         if rename is None:
@@ -542,7 +408,7 @@ class _Importer:
         for operand, operand_name in names.items():
             self._declare_measure(operand_name, operand, place)
 
-    def _declare_measure(self, name: str, operand: _Operand, place: _Place) -> None:
+    def _declare_measure(self, name: str, operand: _Operand, place: Place) -> None:
         measure: dict[str, object] = {"source": operand.source}
         if operand.column is None:
             measure["count_rows"] = True
@@ -561,7 +427,7 @@ class _Importer:
                 ],
             }
 
-    def _sql(self, expression: _Expression, place: _Place) -> tuple[str, _Place]:
+    def _sql(self, expression: OssieExpression, place: Place) -> tuple[str, Place]:
         """Return the text to read from an expression, with its place."""
         place = place.at("expression")
         if expression.sql is not None:
@@ -586,7 +452,7 @@ class _Importer:
             f"This expression has no portable sql and {reason}. Add sql to it in the Ossie file.",
         )
 
-    def _parse(self, metric: _MetricEntry) -> tuple[Expression, _Place]:
+    def _parse(self, metric: _MetricEntry) -> tuple[Expression, Place]:
         sql, place = self._sql(metric.value.expression, metric.place)
         try:
             return parse_metric(sql), place
@@ -679,7 +545,7 @@ class _Importer:
         return entry.label, condition.op, condition.value
 
     def _resolve(
-        self, ref: FieldRef, scope: _DatasetEntry | None, place: _Place
+        self, ref: FieldRef, scope: _DatasetEntry | None, place: Place
     ) -> tuple[_DatasetEntry, _FieldEntry | None]:
         """Return the dataset and the field that a metric refers to, or None for a column."""
         if scope is None:
@@ -745,7 +611,7 @@ class _Importer:
         self._declare(self._declared.sources, dataset.label, source, dataset.place.at("name"))
         dataset.row_key = row_key
 
-    def _declare[T](self, section: dict[str, T], name: str, value: T, place: _Place) -> None:
+    def _declare[T](self, section: dict[str, T], name: str, value: T, place: Place) -> None:
         """Add a declaration whose name the catalog accepts and nothing else uses."""
         operands = (self._declared.measures, self._declared.metrics)
         is_operand = any(section is names for names in operands)
@@ -785,7 +651,7 @@ class _Importer:
             )
         return _column(column, place)
 
-    def _row_key(self, dataset: _DatasetEntry, settings: _Place) -> str:
+    def _row_key(self, dataset: _DatasetEntry, settings: Place) -> str:
         """Return the one column that identifies a row."""
         declared = dataset.value.primary_key
         place = dataset.place.at("primary_key")
@@ -828,7 +694,7 @@ def _row_count_table(
     expression: Expression,
     metric: _MetricEntry,
     listed: _RowCount | None,
-    place: _Place,
+    place: Place,
     settings_file: str,
 ) -> _DatasetEntry | None:
     """Return the dataset that the metric's one table-less count counts, if it has one."""
@@ -891,7 +757,7 @@ def _condition_type(
     condition: Condition,
     entry: _FieldEntry,
     dataset: _DatasetEntry,
-    place: _Place,
+    place: Place,
     settings_file: str,
 ) -> ValueType:
     """Return the catalog type of a filtered field, which its value must match."""
@@ -931,7 +797,7 @@ def _condition_type(
 
 
 def _type_required(
-    dataset: _DatasetEntry, entry: _FieldEntry, place: _Place, reason: str, settings_file: str
+    dataset: _DatasetEntry, entry: _FieldEntry, place: Place, reason: str, settings_file: str
 ) -> CatalogError:
     types = ", ".join(dtype for dtype in _VALUE_TYPES if dtype != "timestamp")  # Never filtered.
     error = place.error(
@@ -943,8 +809,8 @@ def _type_required(
 
 
 def _dbt_values(
-    extensions: Iterable[_Extension], place: _Place, *path: str
-) -> Iterator[tuple[object, _Place]]:
+    extensions: Iterable[OssieExtension], place: Place, *path: str
+) -> Iterator[tuple[object, Place]]:
     """Yield each value that a DBT extension holds under `path`, with its place."""
     for i, extension in enumerate(extensions):
         value: object = extension.data if extension.vendor_name == "DBT" else None
@@ -1001,19 +867,19 @@ def _check_time(
         )
 
 
-def _unsupported_metric(place: _Place, reason: str) -> CatalogError:
+def _unsupported_metric(place: Place, reason: str) -> CatalogError:
     return place.error(
         "ossie_unsupported_metric",
         f"{reason}. Remove it from use, or define it in the metrics file from sums and counts.",
     )
 
 
-def _named_field(dataset: _DatasetEntry, written: str, place: _Place) -> _FieldEntry:
+def _named_field(dataset: _DatasetEntry, written: str, place: Place) -> _FieldEntry:
     kind = f"field in {dataset.label!r}"
     return _find(dataset.fields, (written_key(written),), written, kind, place)
 
 
-def _column(name: str, place: _Place) -> str:
+def _column(name: str, place: Place) -> str:
     if _IDENTIFIER.fullmatch(name):
         return name
     raise place.error(
@@ -1026,7 +892,7 @@ def _column(name: str, place: _Place) -> str:
 def _table(dataset: _DatasetEntry) -> str:
     source = dataset.value.source
     place = dataset.place.at("source")
-    if isinstance(source, _Table):
+    if isinstance(source, OssieTable):
         names = source.identifier
     else:
         try:
