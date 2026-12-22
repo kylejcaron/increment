@@ -281,7 +281,8 @@ were checked with 30% of units filled (its `measured_share`), and a saved
 result does not record how many units each experiment filled.
 
 - `difference` combines additive effects in the metric's units. `log_ratio`
-  combines log ratios of two positive arm means on an ordinary mean metric.
+  combines log ratios of two positive arm means on an ordinary mean or
+  conversion metric.
   Its `display_point` is the resulting ratio minus one, not an arithmetic
   average of experiment-level percentage lifts. A ratio *metric* such as
   revenue per order is a different analysis.
@@ -299,12 +300,44 @@ result does not record how many units each experiment filled.
   for all assigned units. When the analyzed counts differ from the assigned
   counts, synthesis keeps that experiment in the roster but withholds the
   combined estimate. If an older saved summary pooled such a study, reload the
-  original study records and run synthesis again.
-- Do not combine repeated looks or experiments sharing a control group. Use
-  one final comparison per independent experiment: its unadjusted estimate, or
-  its CUPED estimate when the member declares CUPED, as
+  original study records and run synthesis again. An experiment checked as it
+  ran, and one read at one fixed look whose registered metric leaves an open
+  window as the only gap, are the exceptions, below.
+- Do not combine experiments sharing a control group. Use one final comparison
+  per independent experiment: its unadjusted estimate, or its CUPED estimate
+  when the member declares CUPED, as
   [below](#which-estimate-each-experiment-contributes). A prior on an eligible
   readout does not replace the original sampling estimate.
+- An experiment checked as it ran with sequential inference contributes the
+  ordinary estimate at its last look, computed from the arm totals the run
+  saved: a mean or conversion, unadjusted or with scalar CUPED, of the assigned
+  population. One stopped after a good result reads higher than its true effect,
+  so the result names these experiments in the caution `synthesis.monitored`
+  (`experiment_ids`). A summary-table row with `stopped_early=True` is named the
+  same way, and so is a recorded run used in its place; both are treated as
+  checked as they ran in the next point.
+- When such an experiment stops, units assigned near the end may not have
+  finished their measurement window, and the saved run cannot tell them from
+  units whose outcome is missing. It contributes the units it analyzed, and the
+  caution `synthesis.unfinished_units` gives each arm's assigned and analyzed
+  counts (`experiments`: `experiment_id`, `assigned`, `analyzed`), so you can see
+  whether one arm lost a larger share. It is withheld when an arm analyzed more
+  units than were assigned, or when the estimate covers only units with an
+  observed outcome, as one with `missing="skip"` on a summary table does.
+- An experiment read at one fixed look is treated the same way when it was
+  registered with `register(experiment)`, its run reads the metric with the
+  registered measurement window and aggregation, and that aggregation gives
+  every unit a value once its window ends, as a conversion and every aggregation
+  except `avg_event` do; a value skipped with `missing="skip"` leaves the unit
+  in. Options passed to `run`, such as `metrics=[...]`, do not matter. Otherwise,
+  the units without an outcome could be missing for another reason, so the
+  combined estimate is withheld with `synthesis.incomplete_assigned_outcomes`.
+- A conversion contributes its difference in conversion rates with the Welch
+  standard error, as a mean does. On the log-ratio scale, it contributes the log
+  ratio of its conversion rates and that ratio's standard error, computed from
+  its counts as for a mean, whether it was read at one fixed look or checked as
+  it ran. A group with no conversions has no log ratio, so the experiment is
+  recorded as unavailable with reason `nonpositive_arm_mean`.
 - Approximate intervals require at least 2 independent experiments, at least
   200 observed independent units in each arm, no assignment check that found
   an imbalance, and the stated outcome assumptions. For an exchangeable mean
@@ -380,7 +413,7 @@ reason is `recorded_before_cuped_hash_format`.
 | CUPED | An unadjusted decision, with or without a CUPED sensitivity estimate | Refuses `synthesis.target_mismatch` |
 | CUPED | The declared CUPED estimate is unavailable, for example because the covariate does not vary | Records it as unavailable, and the combined estimate is withheld; no other estimate replaces it |
 | Either | No estimate for this experiment, metric and treatment | Refuses `synthesis.identity_conflict` |
-| Either | No estimate is a whole-window mean comparison (ratio metrics, clustered, sequential, winsorized and segment estimates, multicovariate CUPED) | Refuses `synthesis.unsupported_evidence` |
+| Either | No estimate is a whole-window mean or conversion comparison (ratio metrics, clustered, winsorized, triggered and segment estimates, multicovariate CUPED) | Refuses `synthesis.unsupported_evidence` |
 | Either | More than one estimate matches the declaration | Refuses `synthesis.identity_conflict` |
 
 Each of these refusals names the experiment, the metric, the declared method,
@@ -393,10 +426,10 @@ the run's decision method and a `reason`, and its message gives the route:
   or, for an unadjusted declaration, add `Method.unadjusted()` as a sensitivity
   method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
-  named covariate. A ratio metric, or a clustered, sequential or winsorized
-  analysis, cannot be combined: where the metric is a mean, rerun it as an
-  ordinary fixed-horizon mean and declare that method; otherwise leave the metric
-  out of the synthesis.
+  named covariate. A ratio metric, or a clustered or winsorized analysis, cannot
+  be combined: where the metric is a mean or a conversion, rerun it without
+  them and declare that method; otherwise leave the metric out of the
+  synthesis. A learned prior takes only means.
 - `synthesis.identity_conflict`: capture from a run of this experiment that
   analyzed this metric for this treatment, or keep one method that matches the
   declaration in the run.
@@ -702,9 +735,9 @@ For a definitions experiment, register the experiment itself, or
 `register(experiment, replace=True)` before its first run is recorded: a by-ID
 declaration of a bare covariate does not name the alias binding the run's hash records.
 
-`register(experiment)` declares CUPED only for a mean analyzed at one fixed look,
-without clustering or winsorization, because synthesis combines no other estimate.
-For a ratio metric, or a clustered, sequential or winsorized analysis, it leaves the
+`register(experiment)` declares CUPED only for a mean or a conversion, without
+clustering or winsorization, because synthesis combines no other estimate. For a
+ratio metric, or a clustered or winsorized analysis, it leaves the
 metric unadjusted, so its runs are still added and the experiment still counts in
 the archive's other summaries. A `methods=` entry beside the experiment only
 confirms what it reads: an entry it would not store refuses at `register` with the
@@ -731,8 +764,8 @@ that they are fixed.
       estimate if it has one.
 - `synthesis.unsupported_evidence` from `add_run`: a metric declared CUPED with
   `methods=` has no estimate synthesis can combine, because the run analyzed it as a
-  ratio, or with clustering, sequential looks or winsorization. Rerun it as a mean
-  at one fixed look without clustering or winsorization. When the metric cannot be
+  ratio, or with clustering or winsorization. Rerun it as a mean or conversion
+  without clustering or winsorization. When the metric cannot be
   analyzed that way, such as a ratio metric, clear the declaration before the
   experiment's first run is recorded, then add the run.
 - `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not
@@ -951,14 +984,15 @@ If the archive refuses a request:
 - `synthesis.outcome_selected`, `synthesis.dependent` or
   `synthesis.unsupported_evidence` from `combine`, before any run is read: the
   selection is not `"outcome_independent"`; two experiments share an
-  `independence_group`; or the program does not declare one final look on
-  independent units, or the metric is transformed. Experiments that share
+  `independence_group`; or the program does not declare independent units, or
+  the metric is transformed. Experiments that share
   assigned units or controls cannot be combined as independent replications; if
   a group was entered by mistake, correct it with `register(..., replace=True)`.
   While the experiment has a run, call `remove_run` first and `add_run` again
   after the correction; without its run the experiment is missing and the
-  combined estimate is withheld. A program declared with repeated looks,
-  dependent units or a transformed metric cannot be combined.
+  combined estimate is withheld. A program declared with dependent units or a
+  transformed metric cannot be combined; one declared `one_fixed_look=False`
+  can, and each run then contributes as above.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection
@@ -978,6 +1012,7 @@ the same per-arm numbers would. Give `store=`, `summaries=` or both.
 | `mean_control`, `mean_treatment`, `sd_control`, `sd_treatment` | one form | Each arm's mean and sample standard deviation (divided by n − 1) |
 | `successes_control`, `successes_treatment` | or the other | For a metric whose values are 0 or 1, such as converted or not: units with a 1 in each arm |
 | `assigned_control`, `assigned_treatment` | no | Units assigned to each arm, both or neither, at least the analyzed counts |
+| `stopped_early` | no | `True` for an experiment stopped before its planned end; it is named in the caution `synthesis.monitored`, also when its recorded run is used, and its assigned units not measured are named in `synthesis.unfinished_units` |
 | `metric` | no | The metric each row measured; rows for other metrics are ignored |
 
 Rows for experiments outside the program's set are ignored too, so one catalog

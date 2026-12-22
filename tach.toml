@@ -112,8 +112,8 @@ depends_on = ["increment._frame_validation", "increment.errors"]
 path = "increment.portfolio._archive_summaries"
 layer = "program"
 depends_on = [
-  "increment", "increment.errors", "increment.estimators", "increment.portfolio._archive_frames",
-  "increment.synthesis",
+  "increment", "increment._replication_evidence", "increment.errors", "increment.estimators",
+  "increment.portfolio._archive_frames", "increment.synthesis",
 ]
 
 [[modules]]
@@ -137,7 +137,7 @@ depends_on = ["increment._pin_refusals", "increment.errors"]
 [[modules]]
 path = "increment.portfolio.program_report"
 layer = "program"
-depends_on = ["increment._pin_refusals", "increment.errors", "increment.portfolio.corpus", "increment.portfolio.ledger", "increment.store"]
+depends_on = ["increment._pin_refusals", "increment._replication_evidence", "increment.errors", "increment.portfolio.corpus", "increment.portfolio.ledger", "increment.store"]
 
 [[modules]]
 path = "increment.portfolio.relationships"
@@ -305,6 +305,10 @@ depends_on = [
   "increment.declarations",
   "increment.errors",
   "increment.estimation.advisory",
+  "increment.estimation.armstats",
+  "increment.estimation.cuped.scalar",
+  "increment.estimation.diagnostics",
+  "increment.estimation.engine",
   "increment.kernel.contracts",
   "increment.semantics",
 ]

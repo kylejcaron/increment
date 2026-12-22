@@ -48,6 +48,7 @@ from increment._replication_evidence import (
     EvidenceReason,
     _method_label,
     admit_roster,
+    capture_record,
     classify_declaration,
     declare_method,
     declared_ordinary_mean,
@@ -57,7 +58,7 @@ from increment._replication_evidence import (
 from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
 from increment.decide import Registration, decide
-from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan, FixedInference
+from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan
 from increment.declarations import Method
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -84,7 +85,7 @@ from increment.historical_prior_evidence import (
     check_receipt_time,
     phase_roster,
 )
-from increment.kernel.contracts import method_estimator_id
+from increment.kernel.contracts import contract_hash, method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -127,7 +128,7 @@ from increment.portfolio.ledger import (
     _check_timeline,
     _registered_by,
 )
-from increment.portfolio.program_report import summarize_program
+from increment.portfolio.program_report import _summarize_program
 from increment.store import SavedRun
 from increment.synthesis import (
     Member,
@@ -136,7 +137,6 @@ from increment.synthesis import (
     SummaryRows,
     SynthesisResult,
     _note_summary_rows,
-    capture,
     synthesize,
 )
 
@@ -488,6 +488,9 @@ class _Entry(_Record):
     backfilled: bool = False
     # Scalar CUPED declarations by metric; a metric left out is unadjusted.
     methods: dict[_Name, DeclaredMethod] = {}
+    # Metrics whose assigned units lack an outcome only while their window is open, each
+    # with the definition digest a run's cell of that metric keeps.
+    unmeasured_only_while_open: dict[_Name, _Name] = {}
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
@@ -983,7 +986,7 @@ class ExperimentArchive:
         declarations, a mapping replaces them and ``{}`` clears them; once the experiment
         has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
         program metric's method is read from its decision plan: scalar CUPED with a named
-        covariate on an unwinsorized mean, analyzed without clustering at one fixed look, is
+        covariate on an unwinsorized mean or conversion, analyzed without clustering, is
         declared, and any other method or analysis leaves the metric unadjusted. A
         ``methods`` entry that differs refuses with the code ``records`` would give its run:
         ``synthesis.target_mismatch`` for another method than the experiment decides with,
@@ -1183,8 +1186,10 @@ class ExperimentArchive:
             methods,
             {} if current is None or isinstance(experiment, Experiment) else current.methods,
         )
+        open_only = {} if current is None else current.unmeasured_only_while_open
         if isinstance(experiment, Experiment):
             stored_methods = _experiment_methods(experiment, declared, methods)
+            open_only = _unmeasured_only_while_open(experiment, declared)
         override = _declared_rule(
             method,
             _NO_RULE if current is None else _rule_of(current),
@@ -1233,6 +1238,7 @@ class ExperimentArchive:
             rule_available_at=override[2],
             backfilled=backfilled,
             methods=stored_methods,
+            unmeasured_only_while_open=open_only,
             **recorded,
         )
         if len(set(_arms(declared, entry))) == 1:
@@ -1901,13 +1907,18 @@ class ExperimentArchive:
                 trials.append(trial)
             if availability is not None:
                 archives.append(availability)
-        return summarize_program(
+        return _summarize_program(
             roster,
             EvidenceCorpus(trials=tuple(trials), selection=selection),
             cutoff=cutoff,
             archives=archives,
             metric=metric,
             replications=replications,
+            open_windows={
+                eid: digest
+                for eid in visible
+                if (digest := self._entries[eid].unmeasured_only_while_open.get(metric))
+            },
         )
 
     def _visible_at(self, experiment_ids: Sequence[str], cutoff: datetime) -> tuple[str, ...]:
@@ -1985,7 +1996,10 @@ class ExperimentArchive:
         either ``mean_*`` and ``sd_*`` (sample SD, n - 1) or, for a metric whose values
         are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
         given together and at least the analyzed counts, are the units assigned; without
-        them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
+        them every assigned unit is taken to be analyzed. ``stopped_early=True`` names the
+        experiment in the caution ``synthesis.monitored``, also when its run is used in
+        place of the row, and treats its assigned units without an outcome as those of an
+        experiment checked as it ran. A ``metric`` column keeps only
         rows for the combined metric. Rows for experiments outside the set are ignored.
         Every kept row is checked before any run is read: the refusal is the first
         refusing row's, with every refusing row in its context's ``rows``. Every
@@ -2090,7 +2104,16 @@ class ExperimentArchive:
         for member, source in zip(roster.members, chosen, strict=True):
             if source is None:
                 assert store is not None  # a run is chosen only with a store
-                records.append(self._record(store, member, roster.scale, method=method))
+                row = table.rows.get(member.experiment_id)
+                records.append(
+                    self._record(
+                        store,
+                        member,
+                        roster.scale,
+                        method=method,
+                        stopped_early=row is not None and row.stopped_early,
+                    )
+                )
             elif isinstance(source, SummaryRow):
                 split = splits.get(member.experiment_id)
                 records.append(summary_record(member, source, roster.scale, split))
@@ -2598,6 +2621,7 @@ class ExperimentArchive:
         scale: Literal["difference", "log_ratio"],
         *,
         method: str,
+        stopped_early: bool = False,
     ) -> Replication:
         entry = self._entries[member.experiment_id]
         resolved = _on_record(entry, None, inclusive=False)
@@ -2616,7 +2640,13 @@ class ExperimentArchive:
             paired=False,
             method=method,
         )
-        return capture(member, handle.envelope(), scale=scale)
+        return capture_record(
+            member,
+            handle.envelope(),
+            scale=scale,
+            stopped_early=stopped_early,
+            open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
+        )
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
         """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""
@@ -2964,7 +2994,7 @@ def _experiment_methods(
 
     Each metric's decision method is read from the recorded decision plan. A metric
     stores nothing without an arm procedure, when synthesis cannot combine its method,
-    or when its declared type or plan cannot give the ordinary fixed-horizon mean
+    or when its declared type or plan cannot give the ordinary mean or conversion
     synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
     same covariate bindings, must equal what its metric stores; one that differs refuses
     with the code and reason ``records`` would give its run under that declaration.
@@ -3005,7 +3035,6 @@ def _experiment_methods(
             ordinary = declared_ordinary_mean(
                 cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
                 clustered=context.get("cluster") is not None,
-                fixed=isinstance(procedure.inference, FixedInference),
             )
             if stored is not None and ordinary:
                 declared[metric] = stored
@@ -3031,6 +3060,32 @@ def _experiment_methods(
             run_method=run_method,
         )
     return declared
+
+
+# Aggregations that give every unit whose window ended a value: a unit with no event sums
+# and counts to 0, and its min, max and distinct count are 0. ``avg_event`` drops it.
+_VALUED_AGGREGATIONS = frozenset(
+    {"sum", "count", "count_distinct", "min", "max", "avg_calendar_day"}
+)
+
+
+def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> dict[str, str]:
+    """The program metrics of ``experiment`` whose assigned units lack an outcome only while
+    their measurement window is open, each with its definition digest.
+
+    Such a metric has a window and is a conversion or uses an aggregation in
+    ``_VALUED_AGGREGATIONS``; skipping a missing value then leaves the unit in place. The
+    digest, the one a run's cell keeps as ``metric_hash``, changes with the window and the
+    aggregation.
+    """
+    found = {}
+    for name in program.metrics:
+        metric = cast("Mapping[str, object]", experiment.metrics.get(name, {}))
+        if isinstance(metric.get("window_days"), int) and (
+            metric.get("type") == "conversion" or metric.get("aggregation") in _VALUED_AGGREGATIONS
+        ):
+            found[name] = contract_hash("metric", metric)
+    return found
 
 
 def _declared_mismatches(

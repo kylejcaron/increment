@@ -464,6 +464,28 @@ def test_a_mixed_set_equals_the_all_run_set(tmp_path, runs):
 
 
 @pytest.mark.integration
+def test_a_run_in_place_of_a_row_stopped_early_is_named_in_a_caution(tmp_path, runs):
+    variant = VARIANTS["continuous"]
+    ids = variant.experiment_ids()
+    archive = _variant_archive(tmp_path, variant, runs, ids[:1])
+    rows = [variant.row(i, assigned=False) for i in range(len(EFFECTS))]
+    arguments = {"store": runs, "scale": "difference", **SETTING_EFFECTS}
+
+    unstopped = archive.combine("checkout-v1", summaries=pl.DataFrame(rows), **arguments)
+    rows[0] |= {"stopped_early": True}
+    stopped = archive.combine("checkout-v1", summaries=pl.DataFrame(rows), **arguments)
+
+    assert stopped.summary_rows.ignored_for_runs == (ids[0],)
+    assert [record.monitored for record in stopped.records] == [True, False, False, False]
+    named = [
+        c.context["experiment_ids"] for c in stopped.cautions if c.code == "synthesis.monitored"
+    ]
+    assert named == [(ids[0],)]
+    assert stopped.records[0].y == unstopped.records[0].y
+    assert stopped.mean.point == unstopped.mean.point
+
+
+@pytest.mark.integration
 def test_rows_are_checked_after_the_set_and_before_any_run_is_read(tmp_path, runs):
     variant = VARIANTS["continuous"]
     ids = variant.experiment_ids()
@@ -627,3 +649,38 @@ def test_a_removed_run_without_a_row_keeps_its_removal(tmp_path, runs):
     for store in (None, runs):
         result = archive.combine("checkout-v1", store=store, summaries=table, **arguments)
         assert result.records[0] == from_runs
+
+
+def test_a_row_stopped_early_is_named_in_a_caution(tmp_path):
+    archive = _archive(tmp_path, experiments=("east", "north", "south"))
+    rows = [
+        # Ten units per arm assigned near the stop were not measured.
+        _mean_row("east", stopped_early=True, assigned_control=210, assigned_treatment=210),
+        _mean_row("north", stopped_early=False),
+        _mean_row("south", stopped_early=None),
+    ]
+    result = archive.combine("checkout-v1", summaries=pl.DataFrame(rows), **JUDGMENTS)
+    assert [record.monitored for record in result.records] == [True, False, False]
+    assert [record.status for record in result.records] == ["available"] * 3
+    named = {caution.code: caution.context for caution in result.cautions}
+    assert named["synthesis.monitored"]["experiment_ids"] == ("east",)
+    (unfinished,) = cast(
+        "tuple[dict[str, Any], ...]", named["synthesis.unfinished_units"]["experiments"]
+    )
+    assert (
+        unfinished["experiment_id"],
+        dict(unfinished["assigned"]),
+        dict(unfinished["analyzed"]),
+    ) == (
+        "east",
+        {"current": 210, "new": 210},
+        {"current": 200, "new": 200},
+    )
+
+    numbered = [row | {"stopped_early": 1} for row in rows]
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("checkout-v1", summaries=pl.DataFrame(numbered), **JUDGMENTS)
+    assert (excinfo.value.code, excinfo.value.context["field"]) == (
+        "model.field.type",
+        "stopped_early",
+    )

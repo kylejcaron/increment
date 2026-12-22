@@ -1445,3 +1445,37 @@ def test_log_ratio_display_bounds_match_the_readout_relative_interval():
     assert (row["display_lower"], row["display_upper"]) == pytest.approx(
         (lift.lb, lift.ub), rel=1e-9
     )
+
+
+def _one_monitored_result():
+    """Two experiments combined: checkout-a at one fixed look, checkout-b monitored."""
+    from increment.synthesis import capture, synthesize
+    from tests.test_replication_evidence import _analyzed, _units
+
+    members = (_member("checkout-a"), _member("checkout-b"))
+    monitored = _analyzed(
+        _units("mean"), "mean", inference="asymptotic_mean", experiment_id="checkout-b"
+    )
+    records = (
+        capture(members[0], _terminal("checkout-a"), scale="difference"),
+        capture(members[1], monitored, scale="difference"),
+    )
+    return synthesize(_roster(*members), records)
+
+
+def test_monitored_experiments_are_named_in_a_caution():
+    result = _one_monitored_result()
+    named = [caution for caution in result.cautions if caution.code == "synthesis.monitored"]
+    assert [caution.context["experiment_ids"] for caution in named] == [("checkout-b",)]
+
+
+def test_a_saved_result_with_a_monitored_record_round_trips():
+    from increment.synthesis import SynthesisResult
+
+    result = _one_monitored_result()
+    saved = result.to_json()
+    records = json.loads(saved)["records"]
+    assert [record.get("monitored") for record in records] == [None, True]
+    reopened = SynthesisResult.from_json(saved)
+    assert reopened == result
+    assert reopened.to_json() == saved

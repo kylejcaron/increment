@@ -16,6 +16,7 @@ from increment._pin_refusals import (
     on_or_after,
     utc_iso,
 )
+from increment._replication_evidence import outcomes_incomplete
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.portfolio.corpus import _is_paired_cell, _matches_comparison
 from increment.portfolio.ledger import summarize_decisions
@@ -343,6 +344,8 @@ def _assignment_issue(
     treatment: str,
     counts: tuple[int | None, int | None],
     population_label: str | None,
+    *,
+    unfinished: bool,
 ) -> tuple[str, str] | None:
     if check is not None and check.status == "failed":
         return "assignment_integrity_failed", "The saved assignment balance check failed."
@@ -353,7 +356,11 @@ def _assignment_issue(
         and treatment in assigned
         and None not in counts
     ):
-        if (assigned[control], assigned[treatment]) != counts:
+        if any(
+            analyzed is not None
+            and outcomes_incomplete(assigned[arm], analyzed, unfinished=unfinished)
+            for arm, analyzed in zip((control, treatment), counts, strict=True)
+        ):
             return (
                 "incomplete_assigned_outcomes",
                 "The saved interval does not include every assigned unit in these arms.",
@@ -367,7 +374,11 @@ def _assignment_issue(
 
 
 def _read_sampling(
-    base: ProgramEvidenceRow, trial: TrialEvidence, run: Run, cell: ResultCell
+    base: ProgramEvidenceRow,
+    trial: TrialEvidence,
+    run: Run,
+    cell: ResultCell,
+    open_window_metric_hash: str | None,
 ) -> ProgramEvidenceRow:
     sampling, state = cell.components["sampling"]
     check = _assigned_integrity(run, cell)
@@ -419,6 +430,12 @@ def _read_sampling(
         trial.registration.treatment,
         (row.n_control, row.n_treat),
         row.population,
+        # A row observed for only some units has lost outcomes, whatever its windows.
+        unfinished=(
+            cell.identity.key.inference != "fixed"
+            or open_window_metric_hash == cell.identity.metric_hash
+        )
+        and row.population is None,
     )
     return replace(
         base,
@@ -455,6 +472,7 @@ def _evidence_row(
     archive: TrialAvailability | None,
     metric: str,
     selection: str,
+    open_window_metric_hash: str | None,
 ) -> ProgramEvidenceRow:
     base = ProgramEvidenceRow(decision.experiment_id, "missing")
     if decision.integrity_finding is not None:
@@ -522,7 +540,7 @@ def _evidence_row(
             reason_code="unknown_metric_definition",
             reason="The saved result does not identify its metric definition.",
         )
-    return _read_sampling(base, trial, run, cell)
+    return _read_sampling(base, trial, run, cell, open_window_metric_hash)
 
 
 def _cohort(row: ProgramEvidenceRow) -> _Cohort | None:
@@ -720,6 +738,30 @@ def summarize_program(
     Returns:
         ProgramReport: Descriptive evidence and separate counts for decisions and launches.
     """
+    return _summarize_program(
+        experiments,
+        corpus,
+        cutoff=cutoff,
+        archives=archives,
+        metric=metric,
+        replications=replications,
+        open_windows={},
+    )
+
+
+def _summarize_program(
+    experiments: Sequence[PortfolioExperiment],
+    corpus: EvidenceCorpus,
+    *,
+    cutoff: datetime,
+    archives: Sequence[TrialAvailability],
+    metric: str,
+    replications: Sequence[ReplicationComparison],
+    open_windows: Mapping[str, str],
+) -> ProgramReport:
+    """``summarize_program``, where ``open_windows`` maps an experiment to the digest of a
+    ``metric`` definition whose assigned units lack an outcome only while their window is
+    open; a fixed run's cell with that digest leaves such units out as a monitored one does."""
     decisions = summarize_decisions(experiments, as_of=cutoff)
     cutoff = decisions.as_of
     if not isinstance(metric, str) or not metric.strip():
@@ -738,6 +780,7 @@ def summarize_program(
             visible.get(row.experiment_id),
             metric,
             corpus.selection,
+            open_windows.get(row.experiment_id),
         )
         for row in ordered
     )

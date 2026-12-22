@@ -78,7 +78,8 @@
           "reason": "paused for a holiday code freeze"
         }
       ],
-      "treatment": null
+      "treatment": null,
+      "unmeasured_only_while_open": {}
     },
     "north": {
       "backfilled": true,
@@ -103,7 +104,8 @@
       "run": null,
       "setting": "north",
       "stops": [],
-      "treatment": "new"
+      "treatment": "new",
+      "unmeasured_only_while_open": {}
     },
     "west": {
       "backfilled": false,
@@ -131,7 +133,8 @@
       "run": null,
       "setting": "west",
       "stops": [],
-      "treatment": null
+      "treatment": null,
+      "unmeasured_only_while_open": {}
     }
   },
   "programs": {

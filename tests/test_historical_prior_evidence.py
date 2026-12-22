@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from increment import CupedCovariate, Method, from_frame, run
+from increment import AnalysisPlan, CupedCovariate, InferenceSpec, Method, from_frame, run
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.frame import MetricSpec
 from increment.historical_prior_evidence import (
@@ -35,17 +35,39 @@ _CUPED = Method.cuped(covariates=CupedCovariate(name="pre_rev", kind="continuous
 _MULTICOVARIATE = Method.cuped_multicovariate(covariates=["pre_rev", "pre_sessions"])
 
 
-def _terminal(counts=(197, 203), *, scheme="independent", decision=None, sensitivity=()):
+def _terminal(
+    counts=(197, 203),
+    *,
+    scheme="independent",
+    decision=None,
+    sensitivity=(),
+    monitored=False,
+    kind="mean",
+):
     total = sum(counts)
+    sequential = (
+        {
+            "plan": AnalysisPlan(primary="rev", inference=InferenceSpec(kind="asymptotic_mean")),
+            "exposure_date": "exposure",
+        }
+        if monitored
+        else {}
+    )
     experiment, reader = from_frame(
         pl.DataFrame(
             {
                 "unit": range(total),
                 "arm": ["control"] * counts[0] + ["treatment"] * counts[1],
-                "rev": [10 + (i % 17) / 10 + (i >= counts[0]) * 0.1 for i in range(total)],
+                "rev": [
+                    float(i % 3 == 0)
+                    if kind == "conversion"
+                    else 10 + (i % 17) / 10 + (i >= counts[0]) * 0.1
+                    for i in range(total)
+                ],
                 "pre_rev": [float(i % 7) + (i % 3) / 5 for i in range(total)],
                 "pre_sessions": [float(i % 5) + (i % 11) / 7 for i in range(total)],
             }
+            | ({"exposure": range(total)} if monitored else {})
         ),
         shape="summary",
         unit="unit",
@@ -54,7 +76,7 @@ def _terminal(counts=(197, 203), *, scheme="independent", decision=None, sensiti
         metrics=[
             MetricSpec(
                 name="rev",
-                type="mean",
+                type=kind,
                 decision_method=decision,
                 sensitivity_methods=sensitivity,
             )
@@ -64,6 +86,7 @@ def _terminal(counts=(197, 203), *, scheme="independent", decision=None, sensiti
             allocation={"control": 0.5, "treatment": 0.5},
             allocation_scheme=scheme,
         ),
+        **sequential,
     )
     return run(experiment, reader, run_id="original-terminal")
 
@@ -387,6 +410,22 @@ def test_prior_does_not_admit_a_captured_cuped_record():
     assert row.reason.code == _WORKING_LIKELIHOOD
     assert row.reason.context["run_method"] == "randomized.cuped"
     assert row.reason.context["method_role"] == "decision"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [({"monitored": True}, "monitored_run"), ({"kind": "conversion"}, "no_supported_comparison")],
+    ids=["monitored", "conversion"],
+)
+def test_learned_prior_refuses_monitored_runs_and_conversions(change, reason):
+    terminal = _terminal((200, 200), **change)
+    history, member = _history(terminal)
+    with pytest.raises(CapabilityError) as error:
+        capture_phase(history, "training", {member.experiment_id: _pin(terminal)})
+    assert (error.value.code, error.value.context["reason"]) == (
+        "synthesis.unsupported_evidence",
+        reason,
+    )
 
 
 def test_non_admission_reason_context_renders_through_its_own_spec():

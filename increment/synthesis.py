@@ -76,6 +76,8 @@ _COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 _ReasonLabel = Literal[
     "assignment_integrity_missing",
     "assignment_not_checked",
+    "monitored",
+    "unfinished_units",
     "incomplete_roster",
     "too_few",
     "interval_not_qualified",
@@ -266,10 +268,11 @@ class SynthesisResult(_WireRecord):
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Name differing metric definitions, unchecked assignments, filled covariates,
-        assumed setting declarations and a study count past the measured range.
+        """Name differing metric definitions, unchecked assignments, experiments checked
+        repeatedly or stopped early, those with assigned units not analyzed, filled
+        covariates, assumed setting declarations and a study count past the measured range.
 
-        All but the first two are named only when the result has an interval.
+        All but the first four are named only when the result has an interval.
         """
         cautions = []
         groups: dict[str, list[str]] = {}
@@ -286,6 +289,11 @@ class SynthesisResult(_WireRecord):
             )
         if unchecked := _assignment_verdicts(self.records)[1]:
             cautions.append(_reason("assignment_not_checked", experiment_ids=unchecked))
+        # One stopped after a good result overstates its effect, so the average leans high.
+        if monitored := tuple(r.member.experiment_id for r in self.records if r.monitored):
+            cautions.append(_reason("monitored", experiment_ids=monitored))
+        if unfinished := tuple(filter(None, map(_unfinished_units, self.records))):
+            cautions.append(_reason("unfinished_units", experiments=unfinished))
         # A record keeps no count of filled units; the campaign measured one share.
         filled = tuple(
             record.member.experiment_id
@@ -565,8 +573,30 @@ def _incomplete_outcomes(record: Replication) -> bool:
     return (
         record.reason is not None and record.reason.code == _INCOMPLETE_ASSIGNED_OUTCOMES
     ) or _has_incomplete_outcomes(
-        record.member, (record.n_control, record.n_treat), record.integrity
+        record.member,
+        (record.n_control, record.n_treat),
+        record.integrity,
+        unfinished=_unfinished(record),
     )
+
+
+def _unfinished(record: Replication) -> bool:
+    return record.monitored or record.unmeasured_only_while_open
+
+
+def _unfinished_units(record: Replication) -> dict[str, object] | None:
+    """Each arm's assigned and analyzed counts of an estimate that left some assigned units
+    unanalyzed: a monitored one, whose window was still open or whose outcome is missing,
+    or one whose declaration shows that their window was still open."""
+    check, member = record.integrity, record.member
+    if not _unfinished(record) or record.y is None or check is None or check.observed is None:
+        return None
+    arms = (member.control, member.treatment)
+    analyzed = dict(zip(arms, (record.n_control, record.n_treat), strict=True))
+    assigned = {arm: check.observed.get(arm) for arm in arms}
+    if None in assigned.values() or assigned == analyzed:
+        return None
+    return {"experiment_id": member.experiment_id, "assigned": assigned, "analyzed": analyzed}
 
 
 def _aggregate_reason(records: Sequence[Replication]) -> EvidenceReason | None:

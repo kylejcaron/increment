@@ -7,10 +7,11 @@ import json
 import pickle
 import shutil
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from fractions import Fraction
 from math import log, sqrt
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -25,16 +26,18 @@ from increment import (
     from_frame,
     run,
 )
-from increment._replication_evidence import declared_ordinary_mean
-from increment.decision import CompiledDecisionPlan, FixedInference
+from increment._replication_evidence import capture_record, declared_ordinary_mean
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.evidence import BreakoutIdentity
 from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope, ResultCell
 from increment.semantics.design import Randomized
+from increment.semantics.sequential import PredeclaredAdjustment
 from increment.store import ParquetResultsStore
 from increment.synthesis import Member, Replication, ReplicationSet, capture, synthesize
+from tests.capability_consumers_auxiliary import assert_refusal, assert_support
+from tests.warning_codes import allow_warning_codes
 
 _CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
 _DECLARATION_KEYS = {"experiment_id", "reason", "metric", "declared", "covariate", "run_method"}
@@ -240,10 +243,10 @@ def test_set_not_declared_independent_refuses_synthesis(dependence):
         ({"selection": "outcome_selected"}, None, "synthesis.outcome_selected"),
         ({"dependence": "dependent"}, None, "synthesis.dependent"),
         (None, "shared_group", "synthesis.dependent"),
-        (None, {"fixed_terminal": False}, "synthesis.unsupported_evidence"),
+        (None, {"independent_units": False}, "synthesis.unsupported_evidence"),
         (None, {"metric_unit": "EUR"}, "synthesis.target_mismatch"),
     ],
-    ids=["selected", "dependent", "shared-group", "repeated-looks", "mixed-units"],
+    ids=["selected", "dependent", "shared-group", "dependent-units", "mixed-units"],
 )
 def test_synthesize_refuses_each_set_hazard_before_reading_records(
     roster_update, member_update, code
@@ -282,11 +285,6 @@ def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():
     with pytest.raises(InvalidRequestError) as exc:
         capture(wrong_control, native, scale="difference")
     assert exc.value.code == "synthesis.target_mismatch"
-
-    repeated_looks = a.model_copy(update={"fixed_terminal": False})
-    with pytest.raises(CapabilityError) as exc:
-        capture(repeated_looks, native, scale="difference")
-    assert exc.value.code == "synthesis.unsupported_evidence"
 
 
 def test_replay_refuses_retained_row_from_another_snapshot():
@@ -387,6 +385,10 @@ def test_synthesis_retains_the_slot_but_never_pools_observed_only_outcomes():
     assert (masked.n_control, masked.n_treat) == (400, 200)
     assert Replication.from_json(masked.to_json()) == masked
     assert synthesize(roster, (complete, masked)).mean.point is None
+    # Stopping early leaves windows open, but these outcomes are missing.
+    stopped = capture_record(b, envelope, scale="difference", stopped_early=True)
+    assert stopped.monitored and stopped.y is None and stopped.reason is not None
+    assert stopped.reason.code == "synthesis.incomplete_assigned_outcomes"
 
 
 def test_member_rejects_evidence_from_before_enrollment_across_repeated_hour():
@@ -649,7 +651,10 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
         {
             "unit": list(range(2 * n)),
             "arm": ["control"] * n + ["treatment"] * n,
-            "revenue": [10.0 + i % 7 + (i >= n) for i in range(2 * n)],
+            "revenue": [
+                float(i % 3 == 0) if spec.type == "conversion" else 10.0 + i % 7 + (i >= n)
+                for i in range(2 * n)
+            ],
             "visits": [1.0 + i % 2 for i in range(2 * n)],
             "store": [i // 2 for i in range(2 * n)],
             "exposure": list(range(2 * n)),
@@ -672,12 +677,9 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
         else None,
         exposure_date="exposure" if sequential else None,
     )
-    context = experiment.analysis_context
-    plan = CompiledDecisionPlan.model_validate(dict(cast("dict[str, Any]", context["plan"])))
     declared = declared_ordinary_mean(
         cast("dict[str, object]", experiment.metrics["revenue"]),
-        clustered=context.get("cluster") is not None,
-        fixed=isinstance(plan.procedures["revenue"].inference, FixedInference),
+        clustered=experiment.analysis_context.get("cluster") is not None,
     )
     envelope = run(experiment, reader).envelope
     try:
@@ -699,7 +701,8 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             False,
             False,
         ),
-        (MetricSpec(name="revenue", type="mean"), False, True, False),
+        (MetricSpec(name="revenue", type="mean"), False, True, True),
+        (MetricSpec(name="revenue", type="conversion"), False, False, True),
         (MetricSpec(name="revenue", type="mean"), True, False, False),
         (
             MetricSpec(name="revenue", winsorization=Winsorization(upper_value=15.0)),
@@ -708,7 +711,7 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             False,
         ),
     ],
-    ids=["mean", "ratio", "sequential", "clustered", "winsorized"],
+    ids=["mean", "ratio", "sequential", "conversion", "clustered", "winsorized"],
 )
 def test_declared_ordinary_mean_agrees_with_the_run_rows(spec, cluster, sequential, ordinary):
     declared, ran = _declared_and_run_ordinary(spec, cluster=cluster, sequential=sequential)
@@ -825,3 +828,392 @@ def test_declaration_refusals_survive_pickle_and_deepcopy():
                 dict(error.context),
                 str(error),
             )
+
+
+_IMBALANCE = "estimation.cuped.covariate_imbalance"
+
+
+def _units(
+    kind: Literal["mean", "conversion"],
+    *,
+    n: int = 400,
+    pre_shift: float = 0.0,
+    arms: list[str] | None = None,
+):
+    """Alternating arms; ``rev`` is a mean or a 0/1 outcome tracking ``pre_revenue``.
+
+    ``pre_shift`` moves the treatment arm's covariate.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    arm = np.array(arms or ["control", "treatment"] * (n // 2))
+    treated = arm == "treatment"
+    pre = rng.normal(5.0, 1.0, len(arm)) + pre_shift * treated
+    if kind == "conversion":
+        rev = (rng.random(len(arm)) < 0.04 * pre + 0.05 * treated).astype(int)
+    else:
+        rev = 3.0 + 0.8 * pre + rng.normal(0.0, 1.0, len(arm)) + 0.3 * treated
+    return pl.DataFrame(
+        {"unit": range(len(arm)), "arm": arm, "exposure": range(len(arm)), "rev": rev}
+        | {"pre_revenue": pre}
+    )
+
+
+def _analyzed(
+    frame: pl.DataFrame,
+    kind: Literal["mean", "conversion"],
+    method: Method | None = None,
+    inference: Literal["always_valid", "asymptotic_mean"] | None = None,
+    *,
+    experiment_id: str = "checkout-a",
+    adjustment: PredeclaredAdjustment | None = None,
+    metric: MetricSpec | None = None,
+) -> AnalysisEnvelope:
+    """One run of ``frame`` at a fixed look, or monitored under ``inference``."""
+    spec = metric or MetricSpec(name="rev", type=kind, decision_method=method)
+    adjustments = {} if adjustment is None else {"rev": adjustment}
+    monitored: dict[str, Any] = (
+        {}
+        if inference is None
+        else {
+            "plan": AnalysisPlan(
+                primary="rev", inference=InferenceSpec(kind=inference, adjustments=adjustments)
+            ),
+            "exposure_date": "exposure",
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        **monitored,
+    )
+    return run(experiment, reader).envelope
+
+
+def _arm_values(frame: pl.DataFrame, values: pl.Expr) -> list[pl.Series]:
+    return [frame.filter(pl.col("arm") == arm).select(values).to_series() for arm in _ARMS]
+
+
+_ARMS = ("control", "treatment")
+
+
+def _welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, float]:
+    """Difference of means, Welch standard error and Welch-Satterthwaite df."""
+    arms = (control, treatment)
+    parts = [cast(float, series.var()) / series.len() for series in arms]
+    se2 = sum(parts)
+    df = se2**2 / sum(part**2 / (s.len() - 1) for part, s in zip(parts, arms, strict=True))
+    means = [cast(float, series.mean()) for series in arms]
+    return means[1] - means[0], sqrt(se2), df
+
+
+@pytest.mark.parametrize(
+    ("kind", "method", "converted", "offset"),
+    [
+        ("mean", None, None, 0.0),
+        ("mean", _CUPED, None, 0.0),
+        ("conversion", None, None, 0.0),
+        ("conversion", _CUPED, None, 0.0),
+        ("conversion", None, ("treatment",), 0.0),
+        ("conversion", None, (), 0.0),
+        ("mean", None, None, -10.0),
+    ],
+    ids=[
+        "mean-unadjusted",
+        "mean-cuped",
+        "conversion-unadjusted",
+        "conversion-cuped",
+        "no-control-conversions",
+        "no-conversions",
+        "negative-means",
+    ],
+)
+def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted, offset):
+    frame = _units(kind).with_columns(rev=pl.col("rev") + offset)
+    if converted is not None:
+        # Only the arms in ``converted`` keep their conversions.
+        frame = frame.with_columns(rev=pl.col("rev") * pl.col("arm").is_in(converted))
+    member = _member("checkout-a", method=method)
+    # Conversions without CUPED are monitored by the exact Bernoulli route.
+    inference = "always_valid" if kind == "conversion" and method is None else "asymptotic_mean"
+    fixed_run = _analyzed(frame, kind, method)
+    runs = (fixed_run, _analyzed(frame, kind, method, inference))
+    records = {
+        scale: [
+            Replication.from_json(capture(member, envelope, scale=scale).to_json())
+            for envelope in runs
+        ]
+        for scale in ("difference", "log_ratio")
+    }
+    for pair in records.values():
+        assert [record.monitored for record in pair] == [False, True]
+    if converted == ():
+        for pair in records.values():
+            assert [record.status for record in pair] == ["unavailable", "unavailable"]
+            assert pair[0].reason is not None and pair[1].reason is not None
+            assert pair[0].reason.code == pair[1].reason.code
+        return
+    (fixed_row,) = (cell.retained_row() for cell in fixed_run.cells)
+    # A 0/1 outcome analyzed as a mean keeps its log ratio and its standard error.
+    (log_row,) = (
+        cell.retained_row()
+        for cell in (fixed_run if kind == "mean" else _analyzed(frame, "mean", method)).cells
+    )
+    expected = {
+        # Unadjusted: Welch on the outcome. CUPED: the fixed run's fitted estimate.
+        "difference": _welch(*_arm_values(frame, pl.col("rev")))
+        if method is None
+        else (fixed_row.abs_diff, fixed_row.abs_se, fixed_row.abs_reference_df),
+        "log_ratio": None
+        if log_row.lift is None
+        else (log_row.lift.log_mean, log_row.lift.log_se, log_row.reference_df),
+    }
+    for scale, pair in records.items():
+        if expected[scale] is None:
+            # A non-positive arm mean has no log ratio, at one look or many.
+            assert [record.status for record in pair] == ["unavailable", "unavailable"]
+            assert pair[0].reason is not None and pair[0].reason == pair[1].reason
+            continue
+        for record in pair:
+            assert record.reference == "t"
+            assert (record.y, record.se, record.reference_df) == pytest.approx(
+                expected[scale], rel=1e-9
+            )
+    fixed, monitored = records["difference"]
+    assert_support(
+        "monitored_replication_synthesis", "from_unit_summary", monitored, stage="capture"
+    )
+    if kind == "conversion":
+        assert_support(
+            "replication_synthesis", "from_unit_summary_conversion", fixed, stage="capture"
+        )
+
+
+def test_monitored_cuped_with_a_coefficient_fixed_in_advance_uses_the_saved_adjusted_outcome():
+    frame = _units("mean")
+    adjustment = PredeclaredAdjustment(coefficient=Fraction(4, 5), center=Fraction(5))
+    envelope = _analyzed(frame, "mean", _CUPED, "asymptotic_mean", adjustment=adjustment)
+    member = _member("checkout-a", method=_CUPED)
+    record = capture(member, envelope, scale="difference")
+    adjusted = pl.col("rev") - 0.8 * (pl.col("pre_revenue") - 5.0)
+    assert record.monitored is True
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        _welch(*_arm_values(frame, adjusted)), rel=1e-9
+    )
+    # On the log scale it equals a fixed run of the adjusted outcome.
+    (fixed,) = (
+        cell.retained_row() for cell in _analyzed(frame.with_columns(rev=adjusted), "mean").cells
+    )
+    assert fixed.lift is not None
+    record = capture(member, envelope, scale="log_ratio")
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        (fixed.lift.log_mean, fixed.lift.log_se, fixed.reference_df), rel=1e-9
+    )
+
+
+# Half a covariate SD at 200 units per arm: a Welch t near 5, past the 0.001 check.
+@pytest.mark.parametrize("pre_shift", [0.0, 0.5], ids=["balanced", "imbalanced"])
+@allow_warning_codes(_IMBALANCE)
+def test_monitored_cuped_reports_covariate_imbalance_as_a_fixed_run_does(pre_shift):
+    frame = _units("mean", pre_shift=pre_shift)
+    member = _member("checkout-a", method=_CUPED)
+    monitored_run = _analyzed(frame, "mean", _CUPED, "asymptotic_mean")
+    # The monitored run's own look-by-look check does not flag this shift.
+    assert monitored_run.metadata is not None
+    assert not any(item.advisories for item in monitored_run.metadata.cells)
+    records = (
+        capture(member, _analyzed(frame, "mean", _CUPED), scale="difference"),
+        capture(member, monitored_run, scale="difference"),
+    )
+    fixed, monitored = (
+        [dict(item.context) for item in record.advisories if item.code == _IMBALANCE]
+        for record in records
+    )
+    assert len(fixed) == len(monitored) == (pre_shift > 0)
+    for expected, context in zip(fixed, monitored, strict=True):
+        assert context.keys() == expected.keys()
+        for key, value in expected.items():
+            assert context[key] == (
+                pytest.approx(value, rel=1e-9) if isinstance(value, float) else value
+            )
+
+
+def _other_monitored(change: str, tmp_path: Path) -> tuple[Member, AnalysisEnvelope]:
+    if change == "ratio":
+        frame = _units("mean")
+        ratio = MetricSpec(name="rev", type="ratio", numerator="rev", denominator="pre_revenue")
+        envelope = _analyzed(frame, "mean", inference="asymptotic_mean", metric=ratio)
+        return _member("checkout-a"), envelope
+    if change == "uptake":
+        from tests.test_sequential_public_sources import _registered_uptake_family
+
+        envelope = run(*_registered_uptake_family(), estimands=("itt", "compliance")).envelope
+        return _member(str(envelope.cells[0].identity.experiment_id), metric="uptake"), envelope
+    from increment.kernel.contracts import View
+    from increment.workflows import capture_sequential
+    from tests.test_dashboard_population import _triggered_dashboard
+
+    experiment, reader = _triggered_dashboard(tmp_path, sequential=True)
+    try:
+        capture_sequential(experiment, reader, finalized=True, as_of=date(2024, 1, 15))
+        triggered = View(view="run", grain="total", population="triggered")
+        envelope = run(replace(experiment, views=(triggered,)), reader).envelope
+    finally:
+        reader.close()
+    member = _member(str(envelope.cells[0].identity.experiment_id), metric="revenue")
+    return member.model_copy(update={"control": "C", "treatment": "T"}), envelope
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["ratio", pytest.param("triggered", marks=pytest.mark.integration), "uptake"],
+)
+def test_other_monitored_runs_still_refuse(change, tmp_path):
+    member, envelope = _other_monitored(change, tmp_path)
+    with pytest.raises(CapabilityError) as exc:
+        capture(member, envelope, scale="difference")
+    ingress = "from_definitions" if change == "triggered" else "from_unit_summary"
+    outcome = f"{ingress}_{change}"
+    assert_refusal("monitored_replication_synthesis", outcome, exc.value, stage="capture")
+
+
+def test_one_unit_arm_at_the_last_look_is_unavailable_with_a_reason():
+    frame = _units("mean", arms=["control"] + ["treatment"] * 39)
+    member = _member("checkout-a")
+    with pytest.warns(IncrementWarning):
+        fixed = capture(member, _analyzed(frame, "mean"), scale="difference")
+    monitored = _analyzed(frame, "mean", inference="asymptotic_mean")
+    record = capture(member, monitored, scale="difference")
+    assert (record.status, record.monitored, record.y) == ("unavailable", True, None)
+    assert record.reason is not None and fixed.reason is not None
+    assert record.reason.code == fixed.reason.code
+    assert record.reason.context["n"] == 1
+
+
+def test_program_declared_not_one_fixed_look_accepts_monitored_and_fixed_runs():
+    members = tuple(
+        _member(eid).model_copy(update={"fixed_terminal": False})
+        for eid in ("checkout-a", "checkout-b")
+    )
+    monitored = _analyzed(
+        _units("mean"), "mean", inference="asymptotic_mean", experiment_id="checkout-b"
+    )
+    records = (
+        capture(members[0], _terminal("checkout-a"), scale="difference"),
+        capture(members[1], monitored, scale="difference"),
+    )
+    result = synthesize(_roster(*members), records)
+    assert result.k_estimable == 2
+    assert [record.monitored for record in result.records] == [False, True]
+
+
+_WINDOW_DAYS = 3
+_LAST_DAY = date(2025, 1, 10)
+
+
+def _exposed_units() -> pl.DataFrame:
+    """400 units exposed 40 a day over ten days, arms alternating. A unit converts at most
+    once, ``lag`` days after exposure, inside its three-day window."""
+    import numpy as np
+
+    rng = np.random.default_rng(5)
+    n = 400
+    arm = ["control", "treatment"] * (n // 2)
+    treated = np.array(arm) == "treatment"
+    return pl.DataFrame(
+        {
+            "unit": range(n),
+            "arm": arm,
+            "exposed_on": [_LAST_DAY - timedelta(days=9 - i * 10 // n) for i in range(n)],
+            "converted": (rng.random(n) < 0.3 + 0.1 * treated).astype(int),
+            "lag": rng.integers(0, _WINDOW_DAYS, n),
+        }
+    )
+
+
+def _daily_build(units: pl.DataFrame, *, monitored: bool, experiment_id: str = "checkout-b"):
+    """One row per unit per day from exposure to the last day, read with a ``rev`` window."""
+    rows = [
+        {
+            "unit": unit["unit"],
+            "arm": unit["arm"],
+            "ds": day,
+            "exposed_on": unit["exposed_on"],
+            "rev": int(bool(unit["converted"]) and day == unit["exposed_on"] + lag),
+        }
+        for unit in units.to_dicts()
+        for lag in [timedelta(days=unit["lag"])]
+        for day in (
+            unit["exposed_on"] + timedelta(days=d)
+            for d in range((_LAST_DAY - unit["exposed_on"]).days + 1)
+        )
+    ]
+    plan = AnalysisPlan(
+        primary="rev", inference=InferenceSpec(kind="always_valid", baseline_rate=Fraction(3, 10))
+    )
+    return from_frame(
+        pl.DataFrame(rows),
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="ds",
+        exposure_date="exposed_on",
+        experiment_id=experiment_id,
+        metrics=[MetricSpec(name="rev", type="conversion", window_days=_WINDOW_DAYS)],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        observation_end=_LAST_DAY,
+        **({"plan": plan} if monitored else {}),
+    )
+
+
+def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
+    """A run of ``_daily_build``; monitored runs look twice."""
+    from increment.workflows import capture_sequential
+
+    experiment, reader = _daily_build(units, monitored=monitored)
+    with reader:
+        if monitored:
+            for as_of in (_LAST_DAY - timedelta(days=4), _LAST_DAY):
+                capture_sequential(experiment, reader, finalized=True, as_of=as_of)
+        return run(experiment, reader).envelope
+
+
+@allow_warning_codes("frame.censoring.dropped_units")
+def test_a_run_stopped_with_open_windows_combines_the_units_it_measured():
+    units = _exposed_units()
+    member = _member("checkout-b")
+    fixed = capture(member, _daily_run(units, monitored=False), scale="difference")
+    assert fixed.reason is not None
+    assert fixed.reason.code == "synthesis.incomplete_assigned_outcomes"
+    record = capture(member, _daily_run(units, monitored=True), scale="difference")
+    closed = units.filter(pl.col("exposed_on") <= _LAST_DAY - timedelta(days=_WINDOW_DAYS - 1))
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        _welch(*_arm_values(closed, pl.col("converted"))), rel=1e-9
+    )
+    assert_support("monitored_replication_synthesis", "from_unit_panel", record, stage="capture")
+
+    other = _member("checkout-a")
+    result = synthesize(
+        _roster(other, member),
+        (capture(other, _terminal("checkout-a"), scale="difference"), record),
+    )
+    assert result.mean.point is not None
+    (named,) = [c.context for c in result.cautions if c.code == "synthesis.unfinished_units"]
+    (unfinished,) = cast("tuple[dict[str, Any], ...]", named["experiments"])
+    assert unfinished["experiment_id"] == "checkout-b"
+    for counts, frame in ((unfinished["assigned"], units), (unfinished["analyzed"], closed)):
+        assert dict(counts) == {arm: frame.filter(pl.col("arm") == arm).height for arm in _ARMS}

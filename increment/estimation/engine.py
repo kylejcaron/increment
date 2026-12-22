@@ -3030,6 +3030,50 @@ def _compute_lift_arm_moments(
     return log_rr, se_t, se_c, abs_t - abs_c, abs_se_t, abs_se_c
 
 
+def fixed_log_lift(
+    treatment: ArmStats, control: ArmStats, *, metric_type: str, cuped: bool
+) -> tuple[float, float, float] | str:
+    """The log lift, its standard error and Welch-Satterthwaite df that a fixed-horizon,
+    unclustered, prior-free row of these arms retains, or the reason that row gives for
+    having none (``relative_unavailable_reason`` or a lift guard's reason).
+
+    ``cuped`` fits scalar CUPED on the arms' covariate moments.
+    """
+    method = Method.cuped() if cuped else Method.unadjusted()
+    method_strategy = _LiftMethodStrategy(method=method, use_cuped=cuped)
+    contrast = (treatment, control)
+    strategy = _select_lift_variance_strategy(
+        treatment,
+        control,
+        metric_type,
+        control.group_id,
+        None,
+        (method_strategy,),
+        fixed_horizon=False,
+    )
+    try:
+        log_rr, se_t, se_c, *_ = _compute_lift_arm_moments(
+            treatment, control, method_strategy, strategy
+        )
+        row = infer_lift(
+            metric=treatment.metric,
+            group_id=treatment.group_id,
+            method=method.name,
+            log_rr=log_rr,
+            se_t=se_t,
+            se_c=se_c,
+            arm_ns=_welch_arm_ns(contrast, strategy, None),
+            method_role="decision",
+        )
+    except LiftGuardError as exc:
+        reason = str(exc.context["reason"])
+        return _RELATIVE_UNAVAILABLE_REASONS.get(reason, reason)
+    lift = row.lift
+    assert lift is not None and lift.log_mean is not None and lift.log_se is not None
+    assert row.reference_df is not None
+    return lift.log_mean, lift.log_se, row.reference_df
+
+
 class _PosteriorGuardFields(TypedDict):
     posterior_available: Literal[False]
     posterior_reason_code: str
