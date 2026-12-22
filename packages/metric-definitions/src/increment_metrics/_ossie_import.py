@@ -668,6 +668,13 @@ class _Importer:
                 f"{ref.dataset}.{ref.name} is not a field of dataset {scope.label!r}; a dataset"
                 " metric names its fields alone",
             )
+        elif ref.may_be_function:
+            raise _unsupported_metric(
+                place,
+                f"{ref.name!r} may be a SQL function instead of a field. To sum or count the"
+                f" table's column, write source.{ref.name}. Otherwise rename the field, or its"
+                " column in a view",
+            )
         else:
             dataset = scope
         written = as_written(ref.name, quoted=ref.quoted)
@@ -741,7 +748,8 @@ class _Importer:
                 raise place.error(
                     "ossie_unsupported_source",
                     f"Field {entry.label!r} is {sql!r}, which may be a SQL function instead of a"
-                    " column. If it is a column, write it in double quotes in the Ossie file.",
+                    " column. If it is a column, rename it in a view and point the field at the new"
+                    " name, or write it in double quotes in the Ossie file.",
                 )
             raise place.error(
                 "ossie_unsupported_source",

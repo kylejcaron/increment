@@ -45,6 +45,11 @@ class FieldRef:
     quoted: bool
     physical: bool  # Written as source.column.
 
+    @property
+    def may_be_function(self) -> bool:
+        """Whether SQL also reads the name as a function that is called without parentheses."""
+        return self.dataset is None and not self.quoted and name_key(self.name) in VALUE_FUNCTIONS
+
 
 @dataclass(frozen=True, slots=True)
 class Condition:
@@ -115,7 +120,9 @@ def parse_field(sql: str) -> str | None:
         ref = _field(_parse(sql))
     except UnsupportedExpression:
         return None
-    return ref.name if ref is not None and ref.dataset is None else None
+    if ref is None or ref.dataset is not None or ref.may_be_function:
+        return None
+    return ref.name
 
 
 def parse_table(sql: str) -> str | None:
@@ -392,8 +399,6 @@ def _field(node: exp.Expr) -> FieldRef | None:
     *qualifiers, name = node.parts
     if len(qualifiers) > 1 or not isinstance(name, exp.Identifier):
         return None
-    if not qualifiers and not _quoted(name) and name_key(name.name) in VALUE_FUNCTIONS:
-        raise UnsupportedExpression(f"{name.name!r} may be a SQL function instead of a field")
     dataset = as_written(qualifiers[0].name, quoted=_quoted(qualifiers[0])) if qualifiers else None
     physical = dataset is not None and written_key(dataset) == "SOURCE"
     return FieldRef(dataset, name.name, _quoted(name), physical)

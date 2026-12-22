@@ -570,26 +570,6 @@ SOURCE = "source: shop_db.main.orders"
         ({"metric_sql": "SUM(orders.margin)"}, "ossie_unsupported_source", OSSIE, "- cost"),
         ({"metric_sql": "SUM(orders.ordered_on)"}, "ossie_unsupported_source", OSSIE, "Order Date"),
         ({"metric_sql": "SUM(orders.tax)"}, "ossie_dialect_required", OSSIE, "ANSI_SQL"),
-        # Databases disagree on whether an unquoted `user` is a column or the session's user.
-        (
-            {"model": ("sql: net_amount", "sql: user")},
-            "ossie_unsupported_source",
-            OSSIE,
-            "sql: user",
-        ),
-        (
-            {
-                "model": (
-                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(source.amount)}",
-                    "  - name: user\n    expression: {sql: region_code}\n"
-                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(user)}",
-                ),
-                "block": {"use": ["orders.gross"]},
-            },
-            "ossie_unsupported_metric",
-            OSSIE,
-            "SUM(user)",
-        ),
         (
             {"model": (SOURCE, "source: SELECT * FROM orders")},
             "ossie_unsupported_source",
@@ -920,6 +900,28 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
             OSSIE,
             METRIC,
             ["'region'", "DATE '2026-01-01'"],
+        ),
+        # Databases disagree on whether an unquoted `user` is a column or the session's user.
+        (
+            {"model": ("sql: net_amount", "sql: user")},
+            "ossie_unsupported_source",
+            OSSIE,
+            "sql: user",
+            ["double quotes", "view"],
+        ),
+        (
+            {
+                "model": (
+                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(source.amount)}",
+                    "  - name: user\n    expression: {sql: region_code}\n"
+                    "  metrics:\n  - name: gross\n    expression: {sql: SUM(user)}",
+                ),
+                "block": {"use": ["orders.gross"]},
+            },
+            "ossie_unsupported_metric",
+            OSSIE,
+            "SUM(user)",
+            ["source.user", "view"],
         ),
         ({"block": {"use": "revenue"}}, "invalid_definition", METRICS, "use:", ["use"]),
         (
