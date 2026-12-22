@@ -1,5 +1,6 @@
 import json
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,7 @@ datasets:
     expression: {sql: SUM(source.amount)}
   - name: order_rows
     expression: {sql: COUNT(*)}
+  nonportable_extensions: [{vendor_name: DBT, data: {defaults: {agg_time_dimension: placed_at}}}]
 - name: customers
   source: '"customers"'
   primary_key: [customer]
@@ -181,6 +183,27 @@ def test_ossie_file_may_use_yaml_anchors(tmp_path, shared):
     assert write(tmp_path, model=(KEY, shared)).sources["orders"].row_key == "order_id"
 
 
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        ("name: shop", "ossie_invalid_document"),
+        ("version: 0.3.0.dev0", "ossie_invalid_document"),
+        ("agg_time_dimension: PLACED_AT", "ossie_time_conflict"),
+    ],
+)
+def test_refused_nested_anchors_can_be_printed(tmp_path, value, code):
+    key = value.partition(":")[0]
+    with pytest.raises(CatalogError) as exc:
+        write(tmp_path, model=(value, f"{key}: {NESTED}"), time="placed_at")
+    assert exc.value.code == code
+    assert exc.value.detail in "".join(traceback.format_exception(exc.value))
+
+
+def test_metric_date_takes_precedence_over_the_dataset_default(tmp_path):
+    change = ("agg_time_dimension: PLACED_AT", "agg_time_dimension: region")
+    assert write(tmp_path, model=change, time="region").sources["orders"].time == "region_code"
+
+
 def test_imported_files_are_resolved_without_reading_them(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "sqlglot", None)
     path = tmp_path / METRICS
@@ -219,7 +242,13 @@ SOURCE = "source: shop_db.main.orders"
         ({"block": {"ossie": "a\0b"}}, "ossie_invalid_document", METRICS, "ossie:"),
         ({"model": ("vendor_name:", "vendor:")}, "ossie_invalid_document", OSSIE, "vendor:"),
         ({"model": (KEY, "  primary_key: []\n")}, "ossie_invalid_document", OSSIE, "key: []"),
-        ({"time": "region"}, "ossie_time_conflict", OSSIE, "agg_time_dimension"),
+        ({"time": "region"}, "ossie_time_conflict", OSSIE, "agg_time_dimension: PLACED_AT"),
+        (
+            {"time": "region", "block": {"use": ["orders.gross"]}},
+            "ossie_time_conflict",
+            OSSIE,
+            "defaults: {agg_time_dimension: placed_at",
+        ),
         ({"metric_sql": "COUNT()"}, "ossie_unsupported_metric", OSSIE, "COUNT()"),
         ({"model": (VERSION, "version: [")}, "ossie_invalid_document", OSSIE, "datasets:"),
         ({"block": {"colour": "red"}}, "invalid_definition", METRICS, "colour: red"),

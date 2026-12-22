@@ -282,8 +282,8 @@ def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
             "ossie_invalid_document", exc.path, exc.line, exc.column, detail
         ) from exc
     data = document.data
-    version = data.get("version", VERSION) if isinstance(data, dict) else VERSION
-    if version != VERSION:
+    version = data.get("version") if isinstance(data, dict) else None
+    if isinstance(version, str | int | float) and version != VERSION:
         raise document.error(
             ("version",),
             "ossie_unsupported_version",
@@ -300,9 +300,10 @@ def _read_model(path: Path, place: _Place) -> tuple[Document, _Model]:
             detail = f"Use a mapping for {location[-1] if location else 'the document'}"
         elif error["type"] in ("missing", "extra_forbidden"):
             detail = f"{location[-1]}: {detail}"
+        # The validation error holds the input, whose text nested aliases can expand without limit.
         raise document.error(
             location, "ossie_invalid_document", f"{detail}. Correct it to follow Ossie {VERSION}."
-        ) from exc
+        ) from None
 
 
 def imported_file(block: object, declared_in: Document) -> Path:
@@ -533,23 +534,43 @@ class _Importer:
         raise place.error(code, f"{name!r} {reason}. {route}.")
 
 
+def _dbt_values(
+    extensions: Iterable[_Extension], place: _Place, *path: str
+) -> Iterator[tuple[object, _Place]]:
+    """Yield each value that a DBT extension holds under `path`, with its place."""
+    for i, extension in enumerate(extensions):
+        value: object = extension.data if extension.vendor_name == "DBT" else None
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is not None:
+            yield value, place.at("nonportable_extensions", i, "data", *path)
+
+
 def _check_time(metric: _MetricEntry, dataset: _DatasetEntry) -> None:
     """Refuse a metric that dbt dates by another field than the dataset's time."""
     time = dataset.settings.time
     if time is None:
         return
-    for i, extension in enumerate(metric.value.nonportable_extensions):
-        date = extension.data.get("agg_time_dimension")
-        if extension.vendor_name != "DBT" or date is None:
+    key = "agg_time_dimension"
+    dates = list(_dbt_values(metric.value.nonportable_extensions, metric.place, key))
+    is_default = not dates
+    if is_default:
+        extensions = dataset.value.nonportable_extensions
+        dates = list(_dbt_values(extensions, dataset.place, "defaults", key))
+    for date, place in dates:
+        if isinstance(date, str) and written_key(date) == written_key(time):
             continue
-        if not isinstance(date, str) or written_key(date) != written_key(time):
-            place = metric.place.at("nonportable_extensions", i, "data", "agg_time_dimension")
-            raise place.error(
-                "ossie_time_conflict",
-                f"dbt dates this metric by {date!r}, but the time of {dataset.label!r} is {time!r}."
-                " Remove it from use, and declare a source with the other time and a measure on it"
-                " in the metrics file.",
-            )
+        # Other values are not printed, because nested aliases can expand them without limit.
+        shown, route = "a value that is not a field name", "Remove"
+        if isinstance(date, str):
+            shown = repr(date)
+            route = f"Set time to {shown}, or remove" if is_default else route
+        raise place.error(
+            "ossie_time_conflict",
+            f"dbt dates this metric by {shown}, but the time of {dataset.label!r} is {time!r}."
+            f" {route} the metric from use and declare a source with the other time and a measure"
+            " on it in the metrics file.",
+        )
 
 
 def _unsupported_metric(place: _Place, reason: str) -> CatalogError:
