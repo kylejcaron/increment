@@ -2,7 +2,9 @@
 
 **Goal:** a metrics file can import sums, counts and ratios from an Ossie 0.3 model, and a catalog can export the same kinds back.
 
-**Spec:** [Ossie import and export](ossie-adapter-design.md). Read it first; this plan does not repeat its rules.
+**Spec:** docs/development/ossie-adapter-design.md
+
+Read the spec first; this plan does not repeat its rules.
 
 | What would an analyst try? | What works today? | What will this plan do? | Why, or how will we check? |
 |---|---|---|---|
