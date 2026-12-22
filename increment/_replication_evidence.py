@@ -452,6 +452,8 @@ class Replication(_WireRecord):
 
     ``monitored`` marks a run checked repeatedly as it ran, or a run or summary row
     stopped early; its estimate is the ordinary one at its last look.
+    ``unmeasured_only_while_open`` marks a run whose declaration shows that an assigned
+    unit lacks an outcome only while its measurement window is open.
     """
 
     member: Member
@@ -468,6 +470,7 @@ class Replication(_WireRecord):
     integrity: IntegrityResult | None = None
     advisories: tuple[ReadoutAdvisory, ...] = ()
     monitored: bool = Field(default=False, exclude_if=lambda value: not value)
+    unmeasured_only_while_open: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @classmethod
     def missing(cls, member: Member, *, scale: Scale, reason: str) -> Replication:
@@ -867,14 +870,15 @@ def _source_records(
 _INCOMPLETE_ASSIGNED_OUTCOMES = "synthesis.incomplete_assigned_outcomes"
 
 
-def outcomes_incomplete(assigned: int, analyzed: int, *, monitored: bool) -> bool:
+def outcomes_incomplete(assigned: int, analyzed: int, *, unfinished: bool) -> bool:
     """Whether an arm that analyzed ``analyzed`` of its ``assigned`` units lacks outcomes.
 
-    A monitored run may stop before late-assigned units' measurement windows end, which
-    its saved record cannot tell from missing outcomes; its arm lacks outcomes only when
-    it analyzed more units than were assigned.
+    ``unfinished`` marks a run whose late-assigned units' measurement windows may not have
+    ended: a monitored run, whose saved record cannot tell them from missing outcomes, or
+    one whose declaration leaves an open window the only way to lack an outcome. Its arm
+    lacks outcomes only when it analyzed more units than were assigned.
     """
-    return analyzed > assigned if monitored else analyzed != assigned
+    return analyzed > assigned if unfinished else analyzed != assigned
 
 
 def _has_incomplete_outcomes(
@@ -882,13 +886,13 @@ def _has_incomplete_outcomes(
     counts: tuple[int | None, int | None],
     integrity: IntegrityResult | None,
     *,
-    monitored: bool,
+    unfinished: bool,
 ) -> bool:
     """Whether an arm's analyzed count leaves assigned outcomes missing (``outcomes_incomplete``)."""
     if integrity is None or integrity.observed is None:
         return False
     return any(
-        analyzed is not None and outcomes_incomplete(enrolled, analyzed, monitored=monitored)
+        analyzed is not None and outcomes_incomplete(enrolled, analyzed, unfinished=unfinished)
         for arm, analyzed in zip((member.control, member.treatment), counts, strict=True)
         if (enrolled := integrity.observed.get(arm)) is not None
     )
@@ -901,7 +905,7 @@ def _sampling(
     integrity: IntegrityResult | None,
     advisories: tuple[ReadoutAdvisory, ...],
     *,
-    monitored: bool,
+    unfinished: bool,
 ) -> dict[str, object]:
     checkpoint = _combinable_checkpoint(row)
     counts = (
@@ -910,7 +914,7 @@ def _sampling(
         else (checkpoint.control.n, checkpoint.treatment.n)
     )
     count_fields = {"n_control": counts[0], "n_treat": counts[1]}
-    if _has_incomplete_outcomes(member, counts, integrity, monitored=monitored):
+    if _has_incomplete_outcomes(member, counts, integrity, unfinished=unfinished):
         assert integrity is not None and integrity.observed is not None
         return {
             **count_fields,
@@ -1182,10 +1186,17 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
 
 
 def capture_record(
-    member: Member, envelope: AnalysisEnvelope, *, scale: Scale, stopped_early: bool
+    member: Member,
+    envelope: AnalysisEnvelope,
+    *,
+    scale: Scale,
+    stopped_early: bool,
+    unmeasured_only_while_open: bool = False,
 ) -> Replication:
     """``capture``, with a run ``stopped_early`` marked monitored like one checked as it ran:
-    its assigned units without an outcome follow the monitored rule."""
+    its assigned units without an outcome follow the monitored rule. So do those of a run
+    marked ``unmeasured_only_while_open``, whose declaration shows that an assigned unit
+    lacks an outcome only while its measurement window is open."""
     _check_protocol(member)
     cell, decision_estimator_id = select_declared(member, envelope)
     identity, provenance = cell.identity, cell.provenance
@@ -1280,7 +1291,14 @@ def capture_record(
                 experiment_id=member.experiment_id,
                 reason="retained sampling cell mismatch",
             )
-        fields = _sampling(member, row, scale, integrity, record.advisories, monitored=monitored)
+        fields = _sampling(
+            member,
+            row,
+            scale,
+            integrity,
+            record.advisories,
+            unfinished=monitored or unmeasured_only_while_open,
+        )
     return Replication.model_validate(
         {
             "member": member,
@@ -1289,6 +1307,7 @@ def capture_record(
             "integrity": integrity,
             "advisories": record.advisories,
             "monitored": monitored,
+            "unmeasured_only_while_open": unmeasured_only_while_open,
             **fields,
         }
     )

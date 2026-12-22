@@ -1128,10 +1128,8 @@ def _exposed_units() -> pl.DataFrame:
     )
 
 
-def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
-    """One row per unit per day from exposure to the last day; monitored runs look twice."""
-    from increment.workflows import capture_sequential
-
+def _daily_build(units: pl.DataFrame, *, monitored: bool, experiment_id: str = "checkout-b"):
+    """One row per unit per day from exposure to the last day, read with a ``rev`` window."""
     rows = [
         {
             "unit": unit["unit"],
@@ -1150,14 +1148,14 @@ def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
     plan = AnalysisPlan(
         primary="rev", inference=InferenceSpec(kind="always_valid", baseline_rate=Fraction(3, 10))
     )
-    experiment, reader = from_frame(
+    return from_frame(
         pl.DataFrame(rows),
         shape="panel",
         unit="unit",
         group="arm",
         date="ds",
         exposure_date="exposed_on",
-        experiment_id="checkout-b",
+        experiment_id=experiment_id,
         metrics=[MetricSpec(name="rev", type="conversion", window_days=_WINDOW_DAYS)],
         design=Randomized(
             control_group="control",
@@ -1167,6 +1165,13 @@ def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
         observation_end=_LAST_DAY,
         **({"plan": plan} if monitored else {}),
     )
+
+
+def _daily_run(units: pl.DataFrame, *, monitored: bool) -> AnalysisEnvelope:
+    """A run of ``_daily_build``; monitored runs look twice."""
+    from increment.workflows import capture_sequential
+
+    experiment, reader = _daily_build(units, monitored=monitored)
     with reader:
         if monitored:
             for as_of in (_LAST_DAY - timedelta(days=4), _LAST_DAY):

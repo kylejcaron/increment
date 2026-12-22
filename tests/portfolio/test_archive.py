@@ -86,6 +86,7 @@ from increment.synthesis import (
 from increment.workflows import export_moments
 from tests._unit_boundary import backend_fixture
 from tests.covariate_cases import allow_tenure_imbalance
+from tests.warning_codes import allow_warning_codes
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
@@ -114,6 +115,7 @@ ENTRY_V2_DEFAULTS = {
     "rule_available_at": None,
     "backfilled": False,
     "methods": {},
+    "unmeasured_only_while_open": [],
     "decision": None,
     "stops": [],
     "deployments": [],
@@ -741,6 +743,7 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
             "deployments": [],
             "integrity_findings": [],
             "methods": {},
+            "unmeasured_only_while_open": [],
         }
     # A version 2 file saved before these fields existed reads them at the same defaults.
     for version in (1, 2):
@@ -6122,6 +6125,110 @@ def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
     )
     archive.save()
     assert path.read_bytes() == before
+
+
+@pytest.mark.integration
+@allow_warning_codes("frame.censoring.dropped_units")
+def test_a_fixed_run_with_open_windows_combines_the_units_it_measured(tmp_path):
+    from tests.test_replication_evidence import (
+        _LAST_DAY,
+        _WINDOW_DAYS,
+        _arm_values,
+        _daily_build,
+        _exposed_units,
+        _welch,
+    )
+
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, control="control", treatment="treatment", metrics={"rev": CONVERTED})
+    units = {eid: _exposed_units() for eid in ("checkout-a", "checkout-b")}
+    units["checkout-a"] = units["checkout-a"].with_columns(pl.col("unit") + 1000)
+    for eid, frame in units.items():
+        experiment, reader = _daily_build(frame, monitored=False, experiment_id=eid)
+        _register_experiment(archive, experiment)
+        with reader:
+            archive.add_run(store, run(experiment, reader, results_store=store).run)
+    archive.save()
+
+    reopened = ExperimentArchive.open(tmp_path / "archive.json")
+    result = reopened.combine(
+        "checkout-v1",
+        store=store,
+        model="common",
+        scale="difference",
+        selection="outcome_independent",
+    )
+    assert result.mean.point is not None
+    closed = units["checkout-b"].filter(
+        pl.col("exposed_on") <= _LAST_DAY - timedelta(days=_WINDOW_DAYS - 1)
+    )
+    expected = _welch(*_arm_values(closed, pl.col("converted")))
+    for record in result.records:
+        assert not record.monitored
+        assert (record.y, record.se, record.reference_df) == pytest.approx(expected, rel=1e-9)
+    (named,) = [c.context for c in result.cautions if c.code == "synthesis.unfinished_units"]
+    unfinished = cast("tuple[dict[str, Any], ...]", named["experiments"])
+    assert [entry["experiment_id"] for entry in unfinished] == ["checkout-a", "checkout-b"]
+    for entry in unfinished:
+        for counts, frame in (
+            (entry["assigned"], units["checkout-b"]),
+            (entry["analyzed"], closed),
+        ):
+            assert dict(counts) == {
+                arm: frame.filter(pl.col("arm") == arm).height for arm in ("control", "treatment")
+            }
+
+
+@pytest.mark.integration
+@allow_warning_codes("frame.censoring.dropped_units")
+@pytest.mark.parametrize(
+    ("aggregation", "missing", "status"),
+    [
+        ("sum", "error", "available"),
+        ("sum", "skip", "unavailable"),
+        ("avg_event", "error", "unavailable"),
+    ],
+)
+def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
+    tmp_path, aggregation, missing, status
+):
+    from increment.semantics.models import AnalysisPlan, Definitions
+    from tests.analysis_factory import make_binding
+    from tests.parity_harness import dataset as ds
+
+    rows = ds.event_rows()
+    late = datetime(2025, 1, 19, 9)
+    for row in rows:
+        # A quarter of the units enroll the day before the end, so their window stays open.
+        if row["event"] == "exposure" and int(row["user_id"][1:]) % 4 == 0:
+            row["event_at"] = late
+    definitions = ds.definitions_dict(
+        plan=AnalysisPlan(primary="revenue"), allocation={"control": 0.5, "treatment": 0.5}
+    )
+    definitions["metrics"] = [
+        definitions["metrics"][0] | {"aggregation": aggregation, "window_days": 3}
+    ]
+    definitions["fact_sources"][0]["facts"][1]["missing"] = missing
+    del definitions["experiments"][0]["n_pre_periods"]
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _definitions_archive(tmp_path)
+    con = ds.duckdb_connection(rows)
+    experiment, reader = make_binding(
+        con, Definitions.model_validate(definitions), experiment="exp"
+    )
+    _register_experiment(archive, experiment, planned_control=None, planned_treatment=None)
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+
+    (record,) = _records(archive, store, "revenue").values()
+    assert record.integrity is not None and record.integrity.observed is not None
+    assert record.n_control is not None
+    assert record.n_control < record.integrity.observed["control"]
+    assert record.status == status
+    if status == "unavailable":
+        assert record.reason is not None
+        assert record.reason.code == "synthesis.incomplete_assigned_outcomes"
 
 
 def _ratio_registration(tmp_path):

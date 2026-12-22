@@ -322,6 +322,14 @@ result does not record how many units each experiment filled.
   counts (`experiments`: `experiment_id`, `assigned`, `analyzed`), so you can see
   whether one arm lost a larger share. It is withheld only when an arm analyzed
   more units than were assigned.
+- An experiment read at one fixed look is treated the same way when it was
+  registered with `register(experiment)` and its metric shows that an open
+  window is the only reason a unit has no outcome: the metric has a measurement
+  window, does not skip missing values (`missing="error"` or `"zero"`), and
+  gives every unit a value once its window ends, as a conversion and every
+  aggregation except `avg_event` do. Otherwise, the units without an outcome
+  could be missing for another reason, so the combined estimate is withheld with
+  `synthesis.incomplete_assigned_outcomes`.
 - A conversion contributes its difference in conversion rates with the Welch
   standard error, as a mean does. On the log-ratio scale, it contributes the log
   ratio of its conversion rates and that ratio's standard error, computed from

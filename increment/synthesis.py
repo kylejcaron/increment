@@ -576,15 +576,20 @@ def _incomplete_outcomes(record: Replication) -> bool:
         record.member,
         (record.n_control, record.n_treat),
         record.integrity,
-        monitored=record.monitored,
+        unfinished=_unfinished(record),
     )
 
 
+def _unfinished(record: Replication) -> bool:
+    return record.monitored or record.unmeasured_only_while_open
+
+
 def _unfinished_units(record: Replication) -> dict[str, object] | None:
-    """Each arm's assigned and analyzed counts of a monitored estimate that left some
-    assigned units unanalyzed, whose window was still open or whose outcome is missing."""
+    """Each arm's assigned and analyzed counts of an estimate that left some assigned units
+    unanalyzed: a monitored one, whose window was still open or whose outcome is missing,
+    or one whose declaration shows that their window was still open."""
     check, member = record.integrity, record.member
-    if not record.monitored or record.y is None or check is None or check.observed is None:
+    if not _unfinished(record) or record.y is None or check is None or check.observed is None:
         return None
     arms = (member.control, member.treatment)
     analyzed = dict(zip(arms, (record.n_control, record.n_treat), strict=True))

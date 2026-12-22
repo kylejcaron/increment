@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -456,7 +456,7 @@ _EVENT_LABELS: dict[str, type[_Event]] = {
 }
 
 
-def _sorted_once[RowT: _Record](
+def _sorted_once[RowT: Hashable](
     rows: tuple[RowT, ...], key: Callable[[RowT], tuple[object, ...]]
 ) -> tuple[RowT, ...]:
     """Sort recorded rows by ``key``, refusing two equal rows."""
@@ -488,6 +488,8 @@ class _Entry(_Record):
     backfilled: bool = False
     # Scalar CUPED declarations by metric; a metric left out is unadjusted.
     methods: dict[_Name, DeclaredMethod] = {}
+    # Metrics whose assigned units lack an outcome only while their window is open.
+    unmeasured_only_while_open: tuple[_Name, ...] = ()
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
@@ -507,6 +509,8 @@ class _Entry(_Record):
         object.__setattr__(self, "removed_runs", removed)
         for field in ("stops", "deployments", "integrity_findings"):
             object.__setattr__(self, field, _sorted_once(getattr(self, field), _event_key))
+        open_only = _sorted_once(self.unmeasured_only_while_open, lambda name: (name,))
+        object.__setattr__(self, "unmeasured_only_while_open", open_only)
         if self.excluded is not None and self.run is not None:
             raise PydanticCustomError("excluded_with_run", "an excluded experiment has a run")
         _require_whole_rule(self.rule_id, self.rule_version, self.rule_available_at)
@@ -1183,8 +1187,10 @@ class ExperimentArchive:
             methods,
             {} if current is None or isinstance(experiment, Experiment) else current.methods,
         )
+        open_only = () if current is None else current.unmeasured_only_while_open
         if isinstance(experiment, Experiment):
             stored_methods = _experiment_methods(experiment, declared, methods)
+            open_only = _unmeasured_only_while_open(experiment, declared)
         override = _declared_rule(
             method,
             _NO_RULE if current is None else _rule_of(current),
@@ -1233,6 +1239,7 @@ class ExperimentArchive:
             rule_available_at=override[2],
             backfilled=backfilled,
             methods=stored_methods,
+            unmeasured_only_while_open=open_only,
             **recorded,
         )
         if len(set(_arms(declared, entry))) == 1:
@@ -2629,7 +2636,13 @@ class ExperimentArchive:
             paired=False,
             method=method,
         )
-        return capture_record(member, handle.envelope(), scale=scale, stopped_early=stopped_early)
+        return capture_record(
+            member,
+            handle.envelope(),
+            scale=scale,
+            stopped_early=stopped_early,
+            unmeasured_only_while_open=member.metric in entry.unmeasured_only_while_open,
+        )
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
         """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""
@@ -3043,6 +3056,49 @@ def _experiment_methods(
             run_method=run_method,
         )
     return declared
+
+
+# Aggregations that give every unit whose window ended a value: a unit with no event sums
+# and counts to 0, and its min, max and distinct count are 0. ``avg_event`` drops it.
+_VALUED_AGGREGATIONS = frozenset(
+    {"sum", "count", "count_distinct", "min", "max", "avg_calendar_day"}
+)
+
+
+def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> tuple[str, ...]:
+    """The program metrics of ``experiment`` whose assigned units lack an outcome only while
+    their measurement window is open.
+
+    Such a metric has a window, a conversion or an aggregation in ``_VALUED_AGGREGATIONS``,
+    and a missing-value policy of ``"error"`` or ``"zero"``: from the frame's metric
+    declaration, or from its definitions fact. A policy the declaration does not record
+    counts as one that may skip.
+    """
+    context = experiment.analysis_context.get("source_declaration")
+    declaration = cast("Mapping[str, Any]", context) if isinstance(context, Mapping) else {}
+    definitions = declaration.get("definitions", {})
+    found = []
+    for name in program.metrics:
+        metric = cast("Mapping[str, object]", experiment.metrics.get(name, {}))
+        policies = {
+            spec.get("missing") for spec in declaration.get("specs", ()) if spec["name"] == name
+        } | {
+            fact.get("missing", "error")
+            for source in definitions.get("fact_sources", ())
+            for fact in source["facts"]
+            if fact["name"] == metric.get("fact")
+        }
+        if (
+            isinstance(metric.get("window_days"), int)
+            and (
+                metric.get("type") == "conversion"
+                or metric.get("aggregation") in _VALUED_AGGREGATIONS
+            )
+            and policies
+            and policies <= {"error", "zero"}
+        ):
+            found.append(name)
+    return tuple(found)
 
 
 def _declared_mismatches(

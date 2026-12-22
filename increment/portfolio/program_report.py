@@ -358,7 +358,7 @@ def _assignment_issue(
     ):
         if any(
             analyzed is not None
-            and outcomes_incomplete(assigned[arm], analyzed, monitored=monitored)
+            and outcomes_incomplete(assigned[arm], analyzed, unfinished=monitored)
             for arm, analyzed in zip((control, treatment), counts, strict=True)
         ):
             return (
