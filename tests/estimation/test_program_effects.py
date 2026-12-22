@@ -30,9 +30,9 @@ def test_next_effect_matches_brute_force(case):
     expected = _ORACLE[case]["next_effect"]
     got = _oracle_fit(case).next_effect()
     width = expected["upper"] - expected["lower"]
-    assert got.probability_increase == pytest.approx(expected["probability_increase"], abs=1e-3)
+    assert got.probability_increase == pytest.approx(expected["probability_increase"], abs=3e-4)
     assert (got.lower, got.upper) == pytest.approx(
-        (expected["lower"], expected["upper"]), abs=0.005 * width
+        (expected["lower"], expected["upper"]), abs=1e-3 * width
     )
 
 
@@ -41,10 +41,10 @@ def test_average_effect_matches_brute_force(case):
     expected = _ORACLE[case]["average_effect"]
     got = _oracle_fit(case).average_effect()
     width = expected["upper"] - expected["lower"]
-    assert got.df is None
     assert (got.estimate, got.lower, got.upper) == pytest.approx(
-        (expected["estimate"], expected["lower"], expected["upper"]), abs=0.005 * width
+        (expected["estimate"], expected["lower"], expected["upper"]), abs=1e-3 * width
     )
+    assert 0 < got.sd < width
 
 
 def _summary(fit):
@@ -84,6 +84,6 @@ def test_extreme_programs_stay_finite(y, se):
     fit = _fit(y, se)
     nxt, avg = fit.next_effect(), fit.average_effect()
     assert 0.0 <= nxt.probability_increase <= 1.0
-    assert all(map(isfinite, (nxt.lower, nxt.upper, avg.estimate, avg.se, avg.lower, avg.upper)))
+    assert all(map(isfinite, (nxt.lower, nxt.upper, avg.estimate, avg.sd, avg.lower, avg.upper)))
     assert nxt.lower < nxt.upper
     assert avg.lower < avg.estimate < avg.upper

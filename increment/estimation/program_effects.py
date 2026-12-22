@@ -34,8 +34,8 @@ from numpy.typing import NDArray
 from scipy.optimize import minimize
 from scipy.special import expit, log_expit, ndtr
 
+from increment.estimation._fit_input import validate_estimates
 from increment.estimation._tail_inversion import invert_tail
-from increment.estimation.replication import IncludedAverage, _validate
 
 _Array = NDArray[np.float64]
 _Index = NDArray[np.int64]
@@ -79,6 +79,17 @@ class NextEffect:
     upper: float
 
 
+@dataclass(frozen=True, slots=True)
+class PosteriorAverage:
+    """Posterior mean, standard deviation and central 95% range of a mean true effect
+    under the fitted model; not a sampling interval."""
+
+    estimate: float
+    sd: float
+    lower: float
+    upper: float
+
+
 def _group_logs(q: _Array) -> tuple[_Array, _Array]:
     """``log p`` and ``log(1 - p)`` for ``p = expit(q) / 2``."""
     return log_expit(q) + _LOG_HALF, np.log1p(expit(-q)) + _LOG_HALF
@@ -108,6 +119,26 @@ def _group_terms(
     iv1 = 1 / (se2 + b[:, None] ** 2)
     lp, lq = _group_logs(q)
     return iv0, iv1, lq[:, None] + 0.5 * np.log(iv0), lp[:, None] + 0.5 * np.log(iv1)
+
+
+@dataclass(frozen=True, slots=True)
+class _Columns:
+    """Per column, the narrow group's summed log weight; per column and row, its
+    precision, the wide group's log odds at ``r = 0`` and its precision less the
+    narrow group's."""
+
+    base: _Array
+    iv0: _Array
+    lift: _Array
+    diff: _Array
+
+    @classmethod
+    def at(cls, se2: _Array, s: _Array, b: _Array, q: _Array) -> _Columns:
+        iv0, iv1, l0, l1 = _group_terms(se2, s, b, q)
+        return cls(l0.sum(axis=1), iv0, l1 - l0, iv1 - iv0)
+
+    def __getitem__(self, index: _Index | slice) -> _Columns:
+        return _Columns(self.base[index], self.iv0[index], self.lift[index], self.diff[index])
 
 
 class _Posterior:
@@ -231,22 +262,23 @@ class _Lattice:
 
 
 def _center_mu(
-    post: _Posterior, s: _Array, b: _Array, q: _Array, guess: _Array, spread: float
+    post: _Posterior, cols: _Columns, guess: _Array, spread: float
 ) -> tuple[_Array, _Array]:
     """Conditional mode and spread of ``mu`` on each column, by damped Newton steps."""
-    iv0, iv1, l0, l1 = _group_terms(post.se2, s, b, q)
+    iv0, lift, diff = cols.iv0, cols.lift, cols.diff
     mu = guess.copy()
     tau = np.full(len(mu), spread)
     for _ in range(2):
         r = post.y - mu[:, None]
-        _, g1 = _mixture_rows(r, iv0, iv1, l0, l1)
-        r1 = np.exp(g1)
-        d0, d1 = r * iv0, r * iv1
-        mean = d0 + r1 * (d1 - d0)
-        first = mean.sum(axis=1) - mu / _A**2
-        second = (d0 * d0 - iv0 + r1 * (d1 * d1 - iv1 - d0 * d0 + iv0) - mean * mean).sum(
-            axis=1
-        ) - 1 / _A**2
+        r1 = _expit(lift - 0.5 * diff * r * r)
+        # Per row the score is r times the groups' mixed precision; its curvature
+        # subtracts that precision and adds the score's variance across groups.
+        precision = iv0 + r1 * diff
+        first = np.einsum("ck,ck->c", r, precision) - mu / _A**2
+        spread_across = r1 * (1 - r1) * r * r
+        second = (
+            np.einsum("ck,ck->c", spread_across, diff * diff) - precision.sum(axis=1) - 1 / _A**2
+        )
         concave = second < 0
         curvature = np.where(concave, -second, 1.0)
         tau = np.where(concave, 1 / np.sqrt(curvature), tau)
@@ -255,19 +287,43 @@ def _center_mu(
     return mu, tau
 
 
-def _line_density(post: _Posterior, s: _Array, b: _Array, q: _Array, mu: _Array) -> _Array:
+def _line_density(post: _Posterior, cols: _Columns, mu: _Array) -> _Array:
     """Log likelihood plus the ``mu`` prior at ``mu[c, j]`` on column ``c``."""
     out = np.empty(mu.shape)
     per = max(1, _ELEMENTS // (mu.shape[1] * len(post.y)))
-    for start in range(0, len(s), per):
+    for start in range(0, len(mu), per):
         sl = slice(start, start + per)
-        iv0, iv1, l0, l1 = _group_terms(post.se2, s[sl], b[sl], q[sl])
-        r = post.y - mu[sl, :, None]
-        total, _ = _mixture_rows(
-            r, iv0[:, None, :], iv1[:, None, :], l0[:, None, :], l1[:, None, :]
+        c = cols[sl]
+        r2 = np.square(post.y - mu[sl, :, None])
+        # A row's log density is its narrow group's plus softplus of the wide group's
+        # log odds.
+        odds = r2 * (-0.5 * c.diff)[:, None, :]
+        odds += c.lift[:, None, :]
+        out[sl] = (
+            c.base[:, None]
+            - 0.5 * np.einsum("cnk,ck->cn", r2, c.iv0)
+            + _softplus_sum(odds)
+            - 0.5 * mu[sl] ** 2 / _A**2
         )
-        out[sl] = total.sum(axis=2) - 0.5 * mu[sl] ** 2 / _A**2
     return out
+
+
+def _softplus_sum(x: _Array) -> _Array:
+    """``sum(log(1 + exp(x)))`` over the last axis, overwriting ``x``."""
+    positive = np.maximum(x, 0.0).sum(axis=-1)
+    np.abs(x, out=x)
+    np.negative(x, out=x)
+    np.exp(x, out=x)
+    return positive + np.log1p(x, out=x).sum(axis=-1)
+
+
+def _expit(x: _Array) -> _Array:
+    """``1 / (1 + exp(-x))`` in place, through ``tanh``, which is cheaper than ``exp``."""
+    x *= 0.5
+    np.tanh(x, out=x)
+    x *= 0.5
+    x += 0.5
+    return x
 
 
 def _lines(
@@ -283,14 +339,16 @@ def _lines(
     guess = lattice.mu_origin + (np.stack([u, w, q], axis=1) - lattice.origin) @ (
         lattice.mu_regression
     )
-    center, tau = _center_mu(post, s, b, q, guess, lattice.mu_spread)
+    cols = _Columns.at(post.se2, s, b, q)
+    center, tau = _center_mu(post, cols, guess, lattice.mu_spread)
     extra = np.arange(1, _LINE_REACH + 1) * _LINE_STEP
     mu = center[:, None] + tau[:, None] * np.concatenate([-extra[::-1], [0.0], extra])
     density = np.full(mu.shape, -np.inf)
-    density[:, _LINE_REACH] = _line_density(post, s, b, q, center[:, None])[:, 0] + prior[:, 0]
+    density[:, _LINE_REACH] = _line_density(post, cols, center[:, None])[:, 0] + prior[:, 0]
     # A line is spread out only where its conditional mode is not negligible.
     live = np.flatnonzero(density[:, _LINE_REACH] > peak - _DROP)
-    density[live] = _line_density(post, s[live], b[live], q[live], mu[live]) + prior[live]
+    sides = np.ix_(live, np.r_[:_LINE_REACH, _LINE_REACH + 1 : 2 * _LINE_REACH + 1])
+    density[sides] = _line_density(post, cols[live], mu[sides]) + prior[live]
     # Extend each line while its end is still above the cutoff.
     while True:
         low = np.flatnonzero(density[:, 0] > peak - _DROP)
@@ -301,10 +359,8 @@ def _lines(
         right = mu[:, -1:] + tau[:, None] * extra
         left_density = np.full(left.shape, -np.inf)
         right_density = np.full(right.shape, -np.inf)
-        left_density[low] = _line_density(post, s[low], b[low], q[low], left[low]) + prior[low]
-        right_density[high] = (
-            _line_density(post, s[high], b[high], q[high], right[high]) + prior[high]
-        )
+        left_density[low] = _line_density(post, cols[low], left[low]) + prior[low]
+        right_density[high] = _line_density(post, cols[high], right[high]) + prior[high]
         density = np.hstack([left_density, density, right_density])
         mu = np.hstack([left, mu, right])
 
@@ -314,6 +370,7 @@ class ProgramEffects:
     """Posterior of the two-group model over the fitted experiments."""
 
     _scale: float
+    _order: _Index
     _y: _Array
     _se2: _Array
     _s: _Array
@@ -328,21 +385,22 @@ class ProgramEffects:
         """Chance that the next similar experiment's true effect is an increase, and the
         central 95% range of that effect."""
         c = self._column
-        p = expit(self._q[c]) / 2
+        p = expit(self._q) / 2
         # Parts narrower than their line's spacing come from the spectrum.
-        width = self._tau[c] * _LINE_STEP * _SMOOTH
+        width = self._tau * _LINE_STEP * _SMOOTH
         parts: list[_Tail] = []
-        for sd, share in ((self._s[c], 1 - p), (self._b[c], p)):
-            narrow = sd < width
-            parts.append(_direct_normals(self._mu, sd, self._weight * share * ~narrow))
+        for sd, share in ((self._s, 1 - p), (self._b, p)):
+            narrow = (sd < width)[c]
+            weight = self._weight * share[c]
+            parts.append(_direct_normals(self._mu, sd[c], weight * ~narrow))
             parts.append(
                 self._spectral(
                     lambda u, nodes, sd=sd: np.exp(
-                        1j * u * self._mu[nodes, None] - 0.5 * (u * sd[nodes, None]) ** 2
+                        1j * u * self._mu[nodes, None] - 0.5 * (u * sd[c[nodes], None]) ** 2
                     ),
-                    weight=self._weight * share * narrow,
+                    weight=weight * narrow,
                     mean=self._mu,
-                    variance=sd * sd,
+                    variance=(sd * sd)[c],
                     floor=sd * sd,
                     slope=np.ones(len(self._s)),
                 )
@@ -358,75 +416,106 @@ class ProgramEffects:
             upper=self._quantile(tail, upper=True, width=reach),
         )
 
-    def average_effect(self) -> IncludedAverage:
+    def average_effect(self) -> PosteriorAverage:
         """Posterior mean and central 95% range of the mean true effect of the fitted
         experiments."""
         k = len(self._y)
-        total = np.empty(len(self._mu))
-        spread = np.empty(len(self._mu))
-        floor = np.empty(len(self._mu))
-        score = np.zeros(k)
-        per = max(1, _ELEMENTS // k)
-        for start in range(0, len(self._mu), per):
-            nodes = np.arange(start, min(start + per, len(self._mu)))
-            r1, m0, jump, v0, dv = self._rows(nodes, slice(None))
-            total[nodes] = (m0 + r1 * jump).sum(axis=1)
-            spread[nodes] = (v0 + r1 * dv + r1 * (1 - r1) * jump * jump).sum(axis=1)
-            floor[nodes] = v0.sum(axis=1)
-            score += self._weight[nodes] @ (r1 * (1 - r1) * (jump * jump + dv))
-        # Mix exactly the rows whose two parts shape the average most; the rest
-        # enter through their means and variances.
+        return self._weighted_average(np.full(k, 1 / k))
+
+    def _weighted_average(self, weights: _Array) -> PosteriorAverage:
+        """Posterior mean and central 95% range of ``sum_i weights[i] theta_i``, for
+        nonnegative ``weights`` in the order the experiments were given."""
+        w = weights[self._order]
+        rows = np.flatnonzero(w > 0)
+        w = w[rows]
+        se2 = self._se2[rows]
+        # The narrow group's posterior mean of theta_i is mu + c0 (y_i - mu) with
+        # c0 = s^2 / (se2 + s^2); summed, a node's is mu * slope + base before the
+        # wide group's shifts, and floor is the narrow group's variance.
+        s2 = self._s**2
+        iv0 = 1 / (se2 + s2[:, None])
+        slope = iv0 @ (w * se2)
+        base = s2 * (iv0 @ (w * self._y[rows]))
+        floor = s2 * (iv0 @ (w * w * se2))
+        del iv0
+        n = len(self._mu)
+        total, spread = np.empty(n), np.empty(n)
+        score = np.zeros(len(rows))
+        per = max(1, _ELEMENTS // len(rows))
+        for start in range(0, n, per):
+            nodes = slice(start, start + per)
+            r1, jump, dv, at = self._rows(nodes, rows, w)
+            dv = dv[at]
+            mix = r1 * (1 - r1)
+            jump2 = jump * jump
+            total[nodes] = np.einsum("nk,nk->n", r1, jump)
+            spread[nodes] = np.einsum("nk,nk->n", r1, dv) + np.einsum("nk,nk->n", mix, jump2)
+            jump2 += dv
+            jump2 *= mix
+            score += self._weight[nodes] @ jump2
+        total += self._mu * slope[self._column] + base[self._column]
+        spread += floor[self._column]
+        # Mix exactly the rows whose two parts shape the sum most; the rest enter
+        # through their means and variances.
         ranked = np.argsort(-score, kind="stable")[:_EXACT_ROWS]
         exact = np.sort(ranked[score[ranked] >= _EXACT_SHARE * score.sum()])
+        exact_rows, exact_w = rows[exact], w[exact]
 
         def spectrum(u: _Array, nodes: _Index) -> NDArray[np.complex128]:
-            t = u / k
             centre, width = total[nodes], spread[nodes]
             if not len(exact):
-                return np.exp(1j * t * centre[:, None] - 0.5 * t * t * width[:, None])
+                return np.exp(1j * u * centre[:, None] - 0.5 * u * u * width[:, None])
             # Exact rows enter as their narrow part times a factor for the wide one.
-            r1, _, jump, _, dv = self._rows(nodes, exact)
-            centre = centre - (r1 * jump).sum(axis=1)
-            width = width - (r1 * dv + r1 * (1 - r1) * jump * jump).sum(axis=1)
-            parts = np.prod(1 + r1[:, :, None] * (_normal_spectrum(t, jump, dv) - 1), axis=1)
-            return np.exp(1j * t * centre[:, None] - 0.5 * t * t * width[:, None]) * parts
-
-        mean, variance = total / k, spread / k**2
+            r1, jump, dv, at = self._rows(nodes, exact_rows, exact_w)
+            centre = centre - np.einsum("nk,nk->n", r1, jump)
+            width = (
+                width
+                - np.einsum("nk,nk->n", r1, dv[at])
+                - np.einsum("nk,nk->n", r1 * (1 - r1), jump * jump)
+            )
+            wide = _phases(u, jump)
+            wide *= np.exp(-0.5 * u * u * dv[..., None])[at]
+            wide -= 1
+            wide *= r1[..., None]
+            wide += 1
+            return np.exp(1j * u * centre[:, None] - 0.5 * u * u * width[:, None]) * np.prod(
+                wide, axis=1
+            )
 
         tail = self._spectral(
             spectrum,
             weight=self._weight,
-            mean=mean,
-            variance=variance,
-            floor=floor / k**2,
-            slope=(self._se2 / (self._se2 + self._s[:, None] ** 2)).mean(axis=1),
+            mean=total,
+            variance=spread,
+            floor=floor,
+            slope=slope,
         )
-        estimate = float(self._weight @ mean)
-        sd = sqrt(float(self._weight @ (variance + (mean - estimate) ** 2)))
+        estimate = float(self._weight @ total)
+        sd = sqrt(float(self._weight @ (spread + (total - estimate) ** 2)))
         reach = abs(estimate) + 8 * sd
-        return IncludedAverage(
+        return PosteriorAverage(
             estimate=estimate * self._scale,
-            se=sd * self._scale,
-            df=None,
+            sd=sd * self._scale,
             lower=self._quantile(tail, upper=False, width=reach),
             upper=self._quantile(tail, upper=True, width=reach),
         )
 
     def _rows(
-        self, nodes: _Index, rows: _Index | slice
-    ) -> tuple[_Array, _Array, _Array, _Array, _Array]:
-        """Per node and row: share of the wide group; the narrow group's posterior mean
-        and variance of the true effect; and how far the wide group's differ (the
-        variances are per column)."""
+        self, nodes: _Index | slice, rows: _Index, w: _Array
+    ) -> tuple[_Array, _Array, _Array, _Index]:
+        """For ``rows`` weighted by ``w``: per node and row, the share of the wide group
+        and how far its posterior mean of ``w_i theta_i`` lies from the narrow group's;
+        per column and row, how far its variance does; and each node's column there."""
         columns, at = np.unique(self._column[nodes], return_inverse=True)
         se2 = self._se2[rows]
-        iv0, iv1, l0, l1 = _group_terms(se2, self._s[columns], self._b[columns], self._q[columns])
-        c0 = self._s[columns, None] ** 2 * iv0
-        gap = self._b[columns, None] ** 2 * iv1 - c0
-        mu = self._mu[nodes, None]
-        r = self._y[rows] - mu
-        r1 = expit((l1 - l0)[at] - 0.5 * r * r * (iv1 - iv0)[at])
-        return r1, mu + c0[at] * r, gap[at] * r, (c0 * se2)[at], (gap * se2)[at]
+        s, b = self._s[columns, None], self._b[columns, None]
+        iv0, iv1, l0, l1 = _group_terms(se2, s[:, 0], b[:, 0], self._q[columns])
+        gap = w * (b * b * iv1 - s * s * iv0)
+        r = self._y[rows] - self._mu[nodes, None]
+        odds = (0.5 * (iv0 - iv1))[at]
+        odds *= r * r
+        odds += (l1 - l0)[at]
+        return _expit(odds), gap[at] * r, w * gap * se2, at
 
     def _spectral(
         self,
@@ -441,8 +530,8 @@ class ProgramEffects:
         """Tail probabilities of the weighted mixture whose node characteristic
         functions ``spectrum`` gives, each column cut at its line's sampling frequency.
 
-        ``mean`` and ``variance`` are each node's moments, ``floor`` the variance of its
-        narrowest part and ``slope`` how fast a column's values move with ``mu``.
+        ``mean`` and ``variance`` are each node's moments, ``floor`` the variance of a
+        column's narrowest part and ``slope`` how fast its values move with ``mu``.
 
         Parts far narrower than the whole mixture would need more frequencies than
         ``_FREQUENCIES``; the spectrum is then tapered, which widens every part by a
@@ -456,18 +545,28 @@ class ProgramEffects:
         w = weight[live] / mass
         centre = float(w @ mean[live])
         sd = sqrt(float(w @ (variance[live] + (mean[live] - centre) ** 2)))
-        cutoff = pi / (_LINE_STEP * (slope * self._tau)[self._column[live]])
+        column = self._column[live]
+        column_cutoff = pi / (_LINE_STEP * slope * self._tau)
+        cutoff = column_cutoff[column]
         du = 2 * pi / (_PERIOD * sd)
-        top = _top_frequency(w, floor[live], cutoff)
+        column_weight = np.bincount(column, w, minlength=len(self._tau))
+        present = np.flatnonzero(column_weight)
+        top = _top_frequency(column_weight[present], floor[present], column_cutoff[present])
         needed = max(ceil(top / du), 1)
         freq = (np.arange(min(needed, _FREQUENCIES), dtype=np.float64) + 0.5) * du
         taper = np.exp(-0.5 * (_TAPER * freq / freq[-1]) ** 2) if needed > len(freq) else 1.0
         phi = np.zeros(len(freq), dtype=np.complex128)
         per = max(1, _ELEMENTS // (len(freq) * (min(len(self._y), _EXACT_ROWS) + 1)))
+        # Highest cutoffs first, so each chunk stops at the last frequency it reaches.
+        by_cutoff = np.argsort(-cutoff, kind="stable")
+        live, cutoff = live[by_cutoff], cutoff[by_cutoff]
         for start in range(0, len(live), per):
-            nodes = live[start : start + per]
-            values = spectrum(freq, nodes) * (cutoff[start : start + per, None] > freq)
-            phi += weight[nodes] @ (values * np.exp(-1j * freq * centre))
+            used = int(np.searchsorted(freq, cutoff[start]))
+            if not used:
+                break
+            nodes, reached = live[start : start + per], freq[:used]
+            values = spectrum(reached, nodes) * (cutoff[start : start + per, None] > reached)
+            phi[:used] += weight[nodes] @ (values * np.exp(-1j * reached * centre))
         phi *= taper
 
         def tail(x: float, *, upper: bool) -> float:
@@ -492,7 +591,7 @@ class ProgramEffects:
 
 
 def _top_frequency(weight: _Array, floor: _Array, cutoff: _Array) -> float:
-    """Smallest frequency beyond which the nodes' characteristic functions, bounded
+    """Smallest frequency beyond which the columns' characteristic functions, bounded
     by their narrowest part and cut at their lines' sampling frequency, sum below the
     floor."""
     low, high = 0.0, float(cutoff.max())
@@ -506,15 +605,14 @@ def _top_frequency(weight: _Array, floor: _Array, cutoff: _Array) -> float:
     return high
 
 
-def _normal_spectrum(t: _Array, mean: _Array, variance: _Array) -> NDArray[np.complex128]:
-    """``exp(i t mean - t^2 variance / 2)`` on the evenly spaced ``t``, along a new last
-    axis; the phase advances by repeated multiplication."""
-    turn = np.exp(1j * (t[1] - t[0]) * mean if len(t) > 1 else 0j)[..., None]
-    steps = np.concatenate(
-        [np.exp(1j * t[0] * mean)[..., None], np.broadcast_to(turn, (*mean.shape, len(t) - 1))],
-        axis=-1,
-    )
-    return np.cumprod(steps, axis=-1) * np.exp(-0.5 * t * t * variance[..., None])
+def _phases(t: _Array, mean: _Array) -> NDArray[np.complex128]:
+    """``exp(i t mean)`` on the evenly spaced ``t``, along a new last axis, advanced by
+    repeated multiplication."""
+    out = np.empty((*mean.shape, len(t)), dtype=np.complex128)
+    out[..., 0] = np.exp(1j * t[0] * mean)
+    if len(t) > 1:
+        out[..., 1:] = np.exp(1j * (t[1] - t[0]) * mean)[..., None]
+    return np.cumprod(out, axis=-1, out=out)
 
 
 def _no_mass(_x: float, *, upper: bool) -> float:
@@ -535,7 +633,7 @@ def _direct_normals(mu: _Array, sd: _Array, weight: _Array) -> _Tail:
 
 def fit_program_effects(y: Sequence[float], se: Sequence[float]) -> ProgramEffects:
     """Fit the two-group model to experiments' estimates and standard errors."""
-    _validate(y, se)
+    validate_estimates(y, se)
     scale = float(np.median(se))
     order = np.lexsort((np.asarray(y, dtype=float), np.asarray(se, dtype=float)))
     post = _Posterior(
@@ -582,6 +680,7 @@ def fit_program_effects(y: Sequence[float], se: Sequence[float]) -> ProgramEffec
     weight = np.exp(log_weight[keep] - log_weight.max())
     return ProgramEffects(
         _scale=scale,
+        _order=order,
         _y=post.y,
         _se2=post.se2,
         _s=np.exp(u),

@@ -193,3 +193,17 @@ def test_average_uses_satterthwaite_degrees_of_freedom():
     assert average_of_included([0.0, 1.0], [1.0, 2.0], [None, 20.0]).df == pytest.approx(
         25 / (16 / 20)
     )
+
+
+@pytest.mark.parametrize(
+    "df",
+    [[0.0, 20.0], [-5.0, 20.0], [float("nan"), 20.0], [20.0]],
+    ids=["zero", "negative", "nan", "short"],
+)
+def test_average_refuses_invalid_degrees_of_freedom(df):
+    from increment.errors import InvalidRequestError
+    from increment.estimation.replication import average_of_included
+
+    with pytest.raises(InvalidRequestError) as error:
+        average_of_included([0.0, 1.0], [1.0, 2.0], df)
+    assert error.value.code == "synthesis.invalid_fit_input"
