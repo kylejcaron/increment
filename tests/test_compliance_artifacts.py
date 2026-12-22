@@ -62,7 +62,14 @@ def _both_populations(experiment, resolver, **options):
     return [*result.readout(_ASSIGNED), *result.readout(_TRIGGERED)]
 
 
-def native_fixture(
+def _event_user_id(unit, unit_numbers, numeric_ids):
+    """String unit keys by default; integer keys are assigned in first-seen order."""
+    if not numeric_ids:
+        return unit
+    return unit_numbers.setdefault(unit, len(unit_numbers) + 1)
+
+
+def native_fixture(  # noqa: PLR0913
     order=("full", "drop"),
     *,
     clustered=False,
@@ -76,6 +83,7 @@ def native_fixture(
     warehouse_connection=None,
     declared=False,
     source_snapshot_evidence=None,
+    numeric_ids=False,
 ):
     timing = timing or ClickTiming()
     uptake_window = timing.uptake_window
@@ -84,13 +92,15 @@ def native_fixture(
     outcome_day, full_aggregation, outcome_window = outcome
     events = []
     panel = []
+    unit_numbers = {}
     pairs = [(2, 0), (4, 1), (7, 5), (12, 11)] * 3 if clustered else [(20, 10)]
     for group in ("control", "treatment"):
         for g, (size, n_uptake) in enumerate(pairs):
             for i in range(size):
                 unit = f"{group}{g}_{i}"
+                user_id = _event_user_id(unit, unit_numbers, numeric_ids)
                 event = {
-                    "user_id": unit,
+                    "user_id": user_id,
                     "experiment_id": "uptake_test",
                     "group_id": group,
                     "cluster_id": f"{group}{g}",
@@ -135,7 +145,7 @@ def native_fixture(
                 for day in range(10):
                     panel.append(
                         {
-                            "unit": unit,
+                            "unit": user_id,
                             "arm": group,
                             "ds": start.date() + timedelta(days=day),
                             "exposed": start.date(),
@@ -273,6 +283,7 @@ def _shared_compliance_publications():
         open_ended=False,
         outcome_state="present",
         declared=False,
+        numeric_ids=False,
         source_snapshot_evidence=None,
     ):
         timing = timing or ClickTiming()
@@ -298,6 +309,7 @@ def _shared_compliance_publications():
             open_ended,
             outcome_state,
             declared,
+            numeric_ids,
             snapshot_key,
         )
         if key not in publications:
@@ -312,6 +324,7 @@ def _shared_compliance_publications():
                 open_ended=open_ended,
                 outcome_state=outcome_state,
                 declared=declared,
+                numeric_ids=numeric_ids,
                 source_snapshot_evidence=source_snapshot_evidence,
             )
             try:
@@ -378,10 +391,11 @@ def test_native_artifact_original_witness_and_matching_late(
         resolver.close()
 
 
+@pytest.mark.parametrize("numeric_ids", [False, True], ids=["string-ids", "integer-ids"])
 @pytest.mark.parametrize("declared", [False, True], ids=["supplied-design", "declared-design"])
 @pytest.mark.xdist_group("compliance_readonly")
 def test_native_and_artifact_agree_for_each_supported_design_form(
-    declared, readonly_compliance_publications
+    declared, numeric_ids, readonly_compliance_publications
 ):
     """Both input forms keep the full typed design, every compliance row and interval,
     and one shared sequential source recipe and definition identity."""
@@ -390,7 +404,7 @@ def test_native_and_artifact_agree_for_each_supported_design_form(
     from increment.sequential_source import sequential_definition_id
 
     con, (experiment, resolver), context, store, _panel, ref = readonly_compliance_publications(
-        declared=declared
+        declared=declared, numeric_ids=numeric_ids
     )
     try:
         native = bound_source(resolver)
@@ -412,6 +426,9 @@ def test_native_and_artifact_agree_for_each_supported_design_form(
                 keyed.append(rows)
             assert {key[2] for key in keyed[0]} >= {"compliance", "late"}
             assert keyed[0].keys() == keyed[1].keys()
+            for key, (value, _lb, _ub) in keyed[0].items():
+                if key[2] == "compliance":
+                    assert value == pytest.approx(0.5), key
             for key, native_values in keyed[0].items():
                 assert keyed[1][key] == pytest.approx(native_values, rel=1e-9, abs=1e-12), key
             mappings = [native._sequential_observation_mapping()]
@@ -2664,6 +2681,154 @@ def test_publication_keeps_canonical_clusters_when_live_exposures_are_corrected(
         con.disconnect()
 
 
+def test_cluster_counts_keep_post_cutoff_enrollee_like_live():
+    """Cluster counts describe every enrolled unit, not only the observation-cutoff cohort."""
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        clustered=True,
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, cluster_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', 'control12', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        assert _cluster_counts(bound_source(resolver)) == {"control": 13, "treatment": 12}
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            assert _cluster_counts(adopted) == {"control": 13, "treatment": 12}
+            assert adopted.cluster_counts() == {"control": 13, "treatment": 12}
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_exported_assignment_counts_keep_post_cutoff_enrollee_without_count_extension(
+    tmp_path, monkeypatch
+):
+    """An export from an artifact without an assignment-counts extension counts every enrolled
+    unit, matching the live export, not only the observation-cutoff cohort."""
+    import pyarrow.parquet as pq
+
+    from increment.sources import ASSIGNMENT_COUNTS_FIELD
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live_path = tmp_path / "live.parquet"
+        bound_source(resolver).export_moments(live_path)
+        live = pq.read_table(live_path).to_pylist()[0][ASSIGNMENT_COUNTS_FIELD]
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            manifest = adopted._manifest
+            monkeypatch.setattr(
+                adopted,
+                "_manifest",
+                manifest.model_copy(
+                    update={
+                        "extensions": tuple(
+                            ext for ext in manifest.extensions if ext.kind != "assignment_counts"
+                        )
+                    }
+                ),
+            )
+            adopted_path = tmp_path / "adopted.parquet"
+            adopted.export_moments(adopted_path)
+        adopted_counts = pq.read_table(adopted_path).to_pylist()[0][ASSIGNMENT_COUNTS_FIELD]
+        assert adopted_counts == live
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_post_cutoff_enrollee_export_replays_to_the_live_compliance_readout(tmp_path):
+    """A moments export that includes a post-cutoff enrollee replays through from_moments and
+    reproduces the live compliance readout, for live and adopted sources alike."""
+    import pyarrow.parquet as pq
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live = lift_rows(view_readout(experiment, resolver, estimands=["compliance"]))[0]
+        reference = publish_unit_day_artifact(experiment, resolver, store)
+        with open_artifact(store, reference, expected_context=context) as adopted:
+            sources = (bound_source(resolver), adopted)
+            for i, source in enumerate(sources):
+                path = tmp_path / f"cube{i}.parquet"
+                source.export_moments(path)
+                replay_experiment, replay_resolver = from_moments(
+                    pq.read_table(path).to_pylist(), metrics=[], design=design(7)
+                )
+                replayed = lift_rows(
+                    view_readout(replay_experiment, replay_resolver, estimands=["compliance"])
+                )[0]
+                assert replayed.require_lift().value == pytest.approx(live.require_lift().value)
+                assert replayed.require_lift().lb == pytest.approx(live.require_lift().lb)
+                assert replayed.require_lift().ub == pytest.approx(live.require_lift().ub)
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
+def test_replayed_cluster_counts_refuse_when_post_cutoff_enrollee_is_unrecoverable(tmp_path):
+    """A moments export cannot carry all-enrolled cluster counts, so replay refuses
+    cluster-grain assignment evidence rather than returning observation-cutoff clusters."""
+    import pyarrow.parquet as pq
+
+    from increment.sources import MomentsSource
+
+    cutoff = datetime(2025, 1, 9, tzinfo=UTC)
+    con, (experiment, resolver), context, store, _panel = native_fixture(
+        ("full",),
+        clustered=True,
+        open_ended=True,
+        source_snapshot_evidence=SourceSnapshotEvidence(cutoff),
+    )
+    try:
+        con.raw_sql(
+            "INSERT INTO events (user_id, experiment_id, group_id, cluster_id, revenue, event, ts) "
+            "VALUES ('late', 'uptake_test', 'control', 'control12', NULL, 'exposed', "
+            "TIMESTAMPTZ '2025-01-09 18:00:00+00')"
+        )
+        live_source = bound_source(resolver)
+        assert _cluster_counts(live_source) == {"control": 13, "treatment": 12}
+        path = tmp_path / "cube.parquet"
+        live_source.export_moments(path)
+        reloaded = MomentsSource(
+            pq.read_table(path).to_pylist(),
+            metrics=live_source.context.metrics,
+            study_id="uptake_test",
+            design=design(7),
+        )
+        with pytest.raises(CodedError) as raised:
+            _cluster_counts(reloaded)
+        assert raised.value.code == "evidence.cluster_unavailable"
+    finally:
+        resolver.close()
+        con.disconnect()
+
+
 def test_design_summary_requires_complete_state_even_with_plan_override(tmp_path):
     import pyarrow.parquet as pq
 
@@ -2773,3 +2938,214 @@ def test_design_summary_rejects_incompatible_shape_identity_catalog_and_plans(tm
     finally:
         resolver.close()
         con.disconnect()
+
+
+def _elapsed_uptake_publication(
+    *, start, treated_offsets, control_offsets, source_snapshot_evidence=None
+):
+    """Two-arm one-day uptake fixture; a `None` offset marks a unit that never clicks."""
+    events = []
+    for group, offsets in (("control", control_offsets), ("treatment", treated_offsets)):
+        for i, offset in enumerate(offsets):
+            unit = f"{group}_{i}"
+            base = {"user_id": unit, "experiment_id": "uptake_test", "group_id": group}
+            events.append(dict(base, event="exposed", ts=start, revenue=None))
+            events.append(dict(base, event="full_event", ts=start + timedelta(days=2), revenue=1.0))
+            if offset is not None:
+                events.append(dict(base, event="clicked", ts=start + offset, revenue=None))
+    con = ibis.duckdb.connect()
+    con.create_table("events", obj=pa.Table.from_pylist(events))
+    definitions = Definitions.model_validate(
+        {
+            "dialect": con.name,
+            "fact_sources": [
+                {
+                    "name": "events",
+                    "sql": "SELECT * FROM events",
+                    "timestamp_column": "ts",
+                    "entities": ["user_id"],
+                    "properties": [{"name": "revenue", "column": "revenue", "dtype": "float"}],
+                    "facts": [
+                        {"name": "exposed", "column": None},
+                        {"name": "clicked", "column": None},
+                        {"name": "full_event", "column": "revenue"},
+                    ],
+                }
+            ],
+            "exposures": [{"name": "enrolled", "fact": "exposed"}],
+            "metrics": [
+                {
+                    "name": "full",
+                    "type": "mean",
+                    "entity": "user_id",
+                    "fact": "full_event",
+                    "aggregation": "sum",
+                }
+            ],
+            "experiments": [
+                {
+                    "name": "uptake_test",
+                    "exposure": "enrolled",
+                    "unit": "user_id",
+                    "start": start,
+                    "end": start + timedelta(days=9),
+                    "control_group": "control",
+                    "plan": {"secondaries": ["full"]},
+                }
+            ],
+        }
+    )
+    supplied = design(window=1).model_copy(update={"one_sided": False})
+    analysis = make_binding(
+        con, definitions, design=supplied, source_snapshot_evidence=source_snapshot_evidence
+    )
+    context = artifact_context(
+        definitions, definitions.experiments[0], "error", encouragement_uptake=supplied
+    )
+    store = WarehouseArtifactStore(con, schema_name="artifacts")
+    return con, analysis, context, store, supplied
+
+
+def _uptake_effect(summary):
+    treatment = summary.arm("treatment")
+    control = summary.arm("control")
+    assert treatment is not None and control is not None
+    return treatment.uptake_total / treatment.n_units - control.uptake_total / control.n_units
+
+
+def _assert_elapsed_generation(publish_zones, read_zones, *, start, treated, control, expected):
+    """Publish under each session zone, then read that generation under each read zone.
+
+    The window is fixed elapsed UTC time, so neither the publish filter nor a reopened
+    read may change with the session zone.
+    """
+    for publish_zone in publish_zones:
+        con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
+            start=start, treated_offsets=treated, control_offsets=control
+        )
+        try:
+            con.raw_sql(f"SET TimeZone = '{publish_zone}'")
+            ref = publish_unit_day_artifact(experiment, resolver, store)
+            for read_zone in read_zones:
+                con.raw_sql(f"SET TimeZone = '{read_zone}'")
+                native = _compliance(bound_source(resolver), supplied)
+                with open_artifact(store, ref, expected_context=context) as artifact:
+                    published = _compliance(artifact, supplied)
+                for summary in (native, published):
+                    treatment = summary.arm("treatment")
+                    control_arm = summary.arm("control")
+                    assert treatment.uptake_total == pytest.approx(expected["treated"])
+                    assert control_arm.uptake_total == pytest.approx(expected["control"])
+                    assert _uptake_effect(summary) == pytest.approx(expected["effect"])
+                assert native.arms == published.arms
+        finally:
+            resolver.close()
+            con.disconnect()
+
+
+_SPRING_START = datetime(2025, 3, 8, 20, tzinfo=UTC)
+_FALL_START = datetime(2025, 11, 1, 16, tzinfo=UTC)
+_SESSION_ZONES = ["UTC", "America/Los_Angeles", "America/New_York"]
+
+
+def test_elapsed_timestamp_boundary_dst_witness_matches_across_session_zones():
+    """Spring: +23h30m uptake is inside the 24h elapsed window in every session zone."""
+    late = timedelta(hours=23, minutes=30)
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        _SESSION_ZONES,
+        start=_SPRING_START,
+        treated=[late] * 6 + [None] * 2,
+        control=[late] * 2 + [None] * 6,
+        expected={"treated": 6.0, "control": 2.0, "effect": 0.5},
+    )
+
+
+def test_elapsed_timestamp_boundary_excludes_exact_and_late_uptake_across_fall_back():
+    """Fall-back: +23h counts; exact +24h and +24.5h stay outside in every session zone."""
+    treated = [timedelta(hours=23)] * 4 + [timedelta(hours=24)] * 2
+    treated += [timedelta(hours=24, minutes=30)] * 2
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        _SESSION_ZONES,
+        start=_FALL_START,
+        treated=treated,
+        control=[None] * 8,
+        expected={"treated": 4.0, "control": 0.0, "effect": 0.5},
+    )
+
+
+def test_elapsed_timestamp_boundary_keeps_early_uptake_in_every_session_zone():
+    early = timedelta(hours=1)
+    _assert_elapsed_generation(
+        _SESSION_ZONES,
+        _SESSION_ZONES,
+        start=_SPRING_START,
+        treated=[early] * 2 + [None] * 2,
+        control=[early] + [None] * 3,
+        expected={"treated": 2.0, "control": 1.0, "effect": 0.25},
+    )
+
+
+def test_uptake_session_zone_reopen_reads_same_generation():
+    """A UTC generation reopened in New York reads like the UTC read: no invalid_state."""
+    late = timedelta(hours=23, minutes=30)
+    _assert_elapsed_generation(
+        ["UTC"],
+        ["UTC", "America/New_York"],
+        start=_SPRING_START,
+        treated=[timedelta(0), late],
+        control=[None, None],
+        expected={"treated": 2.0, "control": 0.0, "effect": 1.0},
+    )
+
+
+def test_completed_uptake_windows_match_across_dst_session_zones():
+    """Certified uptake completion follows elapsed time across the spring-forward edge."""
+    evidence = SourceSnapshotEvidence(
+        datetime(2025, 3, 12, tzinfo=UTC),
+        {"events": datetime(2025, 3, 10, tzinfo=UTC)},
+    )
+    for zone in ("UTC", "America/New_York"):
+        for start, expected_units in (
+            (datetime(2025, 3, 9, 0, 30, tzinfo=UTC), 0),
+            (datetime(2025, 3, 9, 0, tzinfo=UTC), 2),
+        ):
+            con, (experiment, resolver), context, store, supplied = _elapsed_uptake_publication(
+                start=start,
+                treated_offsets=[timedelta(0)] * 2,
+                control_offsets=[timedelta(0)] * 2,
+                source_snapshot_evidence=evidence,
+            )
+            try:
+                con.raw_sql(f"SET TimeZone = '{zone}'")
+                ref = publish_unit_day_artifact(experiment, resolver, store)
+                native = _compliance(
+                    bound_source(resolver),
+                    supplied,
+                    as_of=date(2025, 3, 10),
+                    completed_windows_only=True,
+                )
+                with open_artifact(store, ref, expected_context=context) as artifact:
+                    published = _compliance(
+                        artifact,
+                        supplied,
+                        as_of=date(2025, 3, 10),
+                        completed_windows_only=True,
+                    )
+                expected_arms = (
+                    {}
+                    if expected_units == 0
+                    else {
+                        "control": (expected_units, float(expected_units)),
+                        "treatment": (expected_units, float(expected_units)),
+                    }
+                )
+                for summary in (native, published):
+                    assert {
+                        arm.group_id: (arm.n_units, arm.uptake_total) for arm in summary.arms
+                    } == expected_arms
+                assert native.arms == published.arms
+            finally:
+                resolver.close()
+                con.disconnect()

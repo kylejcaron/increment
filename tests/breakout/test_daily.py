@@ -17,6 +17,7 @@ numerator-only mean `sum_y / n`."""
 from __future__ import annotations
 
 import math
+import pickle
 import warnings
 from datetime import date
 from fractions import Fraction
@@ -41,6 +42,7 @@ from increment.errors import IncrementWarning, InvalidRequestError, UnsupportedR
 from increment.estimation.armstats import ArmStats, centered_row_from_raw_sums
 from increment.estimation.encouragement import estimate_encouragement
 from increment.estimation.engine import Method, estimate_lift
+from increment.estimation.inference import _joint_additive_bounds
 from increment.estimation.results import Estimate
 from increment.estimation.sequential import AlwaysValid
 from increment.estimation.variance import RatioVarianceModel
@@ -465,6 +467,80 @@ class TestRunDailyUnavailableRows:
         by_arm = {r.group_id: r for r in result}
         assert by_arm["treatment"].value is None
 
+    def test_log_interval_past_float_range_keeps_point_and_nulls_interval(self):
+        """A near-zero mean with wide spread has a log-scale interval whose upper
+        endpoint overflows the float range: exp(log mean + z*se) overflows. The point
+        stays, the interval is null with its reason, and the healthy arm keeps its
+        finite interval."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        treatment = _make_daily_row(
+            n=6, mean=6.5, var=3.5, ds=date(2025, 1, 1), group_id="treatment"
+        )
+
+        result = run_daily([control, treatment], [_mean_metric()])
+
+        z = norm.isf(0.025)
+        log_mean = math.log(0.001)
+        se = math.sqrt(1.2024012 / (6 * 0.001**2))
+        assert log_mean + z * se > math.log(np.finfo(float).max)
+        assert log_mean - z * se < math.log(np.nextafter(0.0, 1.0))
+
+        by_arm = {r.group_id: r for r in result}
+        affected = by_arm["control"]
+        assert affected.value is not None
+        assert affected.value.value == pytest.approx(0.001)
+        assert affected.value.lb is None and affected.value.ub is None
+        assert affected.interval_unavailable_reason == "readout.cell.interval_not_representable"
+        assert affected.unavailable is None
+
+        healthy = by_arm["treatment"]
+        assert healthy.value is not None
+        se_treatment = math.sqrt(3.5 / (6 * 6.5**2))
+        assert healthy.value.lb == pytest.approx(
+            math.exp(math.log(6.5) - z * se_treatment), rel=1e-12
+        )
+        assert healthy.value.ub == pytest.approx(
+            math.exp(math.log(6.5) + z * se_treatment), rel=1e-12
+        )
+        assert healthy.interval_unavailable_reason is None
+
+        frame = pd.DataFrame(result.to_frame()).set_index("group_id")
+        assert frame.loc["control", "interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+        assert pd.isna(frame.loc["treatment", "interval_unavailable_reason"])
+
+    def test_estimable_arm_mean_dump_omits_the_reason_key(self):
+        """An arm mean with a log-scale interval serializes exactly as it did before the
+        reason was a field; the key appears only on a mean whose interval is unrepresentable."""
+        healthy_row = _make_daily_row(
+            n=100, mean=5.0, var=4.0, ds=date(2025, 1, 1), group_id="control"
+        )
+        healthy = next(r for r in run_daily([healthy_row], [_mean_metric()]))
+        assert "interval_unavailable_reason" not in healthy.model_dump(mode="json")
+
+        affected_row = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(r for r in run_daily([affected_row], [_mean_metric()]))
+        assert affected.model_dump(mode="json")["interval_unavailable_reason"] == (
+            "readout.cell.interval_not_representable"
+        )
+
+    def test_pickle_without_the_reason_field_rederives_it(self):
+        """A row pickled before the reason was stored still reports its interval reason."""
+        control = _make_daily_row(
+            n=6, mean=0.001, var=1.2024012, ds=date(2025, 1, 1), group_id="control"
+        )
+        affected = next(
+            r for r in run_daily([control], [_mean_metric()]) if r.group_id == "control"
+        )
+        del affected.__dict__["interval_unavailable_reason"]
+        restored = pickle.loads(pickle.dumps(affected))
+        assert restored.interval_unavailable_reason == "readout.cell.interval_not_representable"
+
     def test_estimable_rows_are_completely_unaffected(self):
         """Anti-drift: a fully estimable input returns exactly what it did
         before NaN rows existed - same count, same values, no NaN."""
@@ -639,6 +715,53 @@ class TestDailyMetricValue:
                 value=Estimate(value=10.0),
             )  # ty: ignore[missing-argument]  # proving `ds`/`n` are required
         assert raised.value.code == "model.field.missing"
+
+    def test_interval_reason_must_match_the_value_bounds(self):
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0),
+                n=100,
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=Estimate(value=10.0, lb=9.0, ub=11.0, level=0.95),
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
+
+    def test_one_sided_interval_is_not_an_unrepresentable_interval(self):
+        """A one-sided mean that keeps its upper bound has an interval, so no reason applies."""
+        one_sided = Estimate(
+            value=10.0, lb=None, ub=11.0, level=0.95, alpha=0.05, open_side="lower"
+        )
+        val = DailyMetricValue(
+            ds=date(2025, 1, 1),
+            metric="rev",
+            group_id="control",
+            value=one_sided,
+            n=100,
+        )
+        assert val.interval_unavailable_reason is None
+
+        with pytest.raises(InvalidRequestError) as raised:
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="rev",
+                group_id="control",
+                value=one_sided,
+                n=100,
+                interval_unavailable_reason="readout.cell.interval_not_representable",
+            )
+        assert raised.value.code == "breakout.daily_metric.interval_reason_mismatch"
 
     def test_dimension_fields_default_to_none(self):
         val = DailyMetricValue(
@@ -1543,6 +1666,46 @@ def test_segmented_sequential_daily_lift_preserves_source_through_restore():
     assert {row.source for row in restored} == {"events"}
 
 
+def _tiny_alpha_sequential_rows():
+    from increment.breakout.estimates import run_daily_lift
+    from increment.estimators import AlwaysValid
+    from tests.sequential_cases import capture, records
+    from tests.sequential_cases import registration as make_registration
+
+    registration = make_registration("bernoulli", alpha=Fraction(1, 10000))
+    snapshot = capture(registration, records([0, 1] * 200, [1, 1] * 200)).model_copy(
+        update={"reveal_cursor": date(2025, 1, 1)}
+    )
+    return run_daily_lift(
+        snapshot,
+        [_conversion_metric("outcome")],
+        control_group="control",
+        view="asof",
+        alpha=0.0001,
+        inference=AlwaysValid(registration=registration),
+    )
+
+
+def test_tiny_alpha_sequential_daily_row_confidence_does_not_round_to_one_hundred():
+    rendered = [
+        str(row) for row in _tiny_alpha_sequential_rows() if row.sequential_result is not None
+    ]
+    assert rendered
+    assert all("confidence=100" not in text for text in rendered)
+    assert any("confidence=99.99%" in text for text in rendered)
+
+
+def test_tiny_alpha_sequential_bounds_repr_does_not_round_to_one_hundred():
+    bounds = [
+        row.sequential_result.bounds
+        for row in _tiny_alpha_sequential_rows()
+        if row.sequential_result is not None
+    ]
+    assert bounds
+    assert all("confidence=100" not in repr(item) for item in bounds)
+    assert all("confidence=99.99%" in repr(item) for item in bounds)
+
+
 # DailyLiftEstimate model (mirrors TestBreakoutEstimate)
 
 
@@ -1611,6 +1774,40 @@ class TestDailyLiftEstimate:
         assert est.stat_sig() is None
         assert "status='unavailable'" in rendered
         assert "readout.legacy.sampling_unreconstructible" in rendered
+
+    def test_unavailable_sampling_leaves_the_daily_row_without_an_individual_decision(self):
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=Estimate(value=0.2, lb=0.1, ub=0.3, level=0.95),
+            sampling_available=False,
+            sampling_reason_code="readout.legacy.sampling_unreconstructible",
+        )
+
+        assert est.decision_available(verdict=est.stat_sig()) is False
+        assert est.stat_sig() is None
+
+    def test_unmarked_daily_row_refuses_decision_availability_and_cause(self):
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=Estimate(value=0.2, lb=0.1, ub=0.3, level=0.95),
+            sampling_available=None,
+        )
+
+        code = "readout.legacy.sampling_unreconstructible"
+        with pytest.raises(InvalidRequestError) as exc_info:
+            est.decision_available()
+        assert exc_info.value.code == code
+        with pytest.raises(InvalidRequestError) as exc_info:
+            est.construction_cause()
+        assert exc_info.value.code == code
 
     def test_row_pickled_before_family_size_loads_outside_a_family(self):
         import io
@@ -1781,7 +1978,6 @@ class TestDailyLiftEstimate:
     def test_print_and_rich_repr_are_compact_and_keep_point_unavailability_reason(self):
         from rich.pretty import pretty_repr
 
-        from increment.estimation.inference import _joint_additive_bounds
         from increment.estimation.results import JointContrastReference, RelativeConfidenceSet
 
         confidence_set = RelativeConfidenceSet(
@@ -1807,11 +2003,81 @@ class TestDailyLiftEstimate:
         assert confidence_set.geometry == "all_real"
         assert confidence_set.point_unavailable_reason == "zero_denominator"
         assert str(est) == repr(est)
-        assert "confidence=95.0%" in str(est)
+        assert "confidence=95%" in str(est)
         assert "zero_denominator" in str(est)
         rich_display = pretty_repr(est)
         assert "zero_denominator" in rich_display
         assert "sequential_result" not in rich_display
+
+    def test_tiny_alpha_confidence_in_print_does_not_round_to_one_hundred(self):
+        from increment.estimation.results import JointContrastReference, RelativeConfidenceSet
+
+        confidence_set = RelativeConfidenceSet(
+            reference=JointContrastReference(a=0.0, c=0.0, var_a=1.0, var_c=1.0, cov_ac=0.0),
+            alpha=0.0001,
+        )
+        abs_lb, abs_ub = _joint_additive_bounds(0.0, 1.0, 0.0001, "two-sided", None)
+        est = DailyLiftEstimate(
+            metric="rev",
+            group_id="treatment",
+            method="unadjusted",
+            method_role="decision",
+            ds=date(2025, 1, 1),
+            lift=None,
+            relative_confidence_set=confidence_set,
+            abs_diff=0.0,
+            abs_se=1.0,
+            abs_reference_kind="normal",
+            abs_lb=abs_lb,
+            abs_ub=abs_ub,
+        )
+
+        assert "confidence=99.99%" in str(est)
+        assert "confidence=100" not in str(est)
+
+    def test_tiny_alpha_binomial_confidence_in_print_does_not_round_to_one_hundred(self):
+        from tests.test_tables import _binomial_lift_estimate
+
+        whole = _binomial_lift_estimate(x_c=20, n_c=200, x_t=60, n_t=200, alpha=0.0001)
+        assert whole.binomial_set is not None
+        daily = DailyLiftEstimate(
+            metric=whole.metric,
+            group_id=whole.group_id,
+            method=whole.method,
+            method_role=whole.method_role,
+            ds=date(2024, 1, 1),
+            lift=whole.lift,
+            binomial_set=whole.binomial_set,
+            null_abs=whole.null_abs,
+            abs_lb=whole.abs_lb,
+            abs_ub=whole.abs_ub,
+            abs_diff=whole.abs_diff,
+            abs_se=whole.abs_se,
+            alternative=whole.alternative,
+            null_lift=whole.null_lift,
+            reference_kind=whole.reference_kind,
+            sampling_available=True,
+        )
+
+        assert "confidence=99.99%" in str(daily)
+        assert "confidence=100" not in str(daily)
+
+    def test_tiny_alpha_lift_confidence_in_print_does_not_round_to_one_hundred(self):
+        from tests.test_tables import _binomial_lift_estimate
+
+        whole = _binomial_lift_estimate(x_c=20, n_c=200, x_t=60, n_t=200, alpha=0.0001)
+        assert whole.lift is not None
+        est = DailyLiftEstimate(
+            metric=whole.metric,
+            group_id=whole.group_id,
+            method=whole.method,
+            method_role=whole.method_role,
+            ds=date(2024, 1, 1),
+            lift=whole.lift,
+        )
+
+        assert "confidence=99.99%" in str(est)
+        assert "confidence=100" not in str(est)
 
     @pytest.mark.parametrize("field", ["null_lift", "null_abs", "abs_diff", "abs_se"])
     def test_nonfinite_scalar_fields_are_rejected(self, field: str) -> None:

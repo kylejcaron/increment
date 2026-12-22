@@ -397,6 +397,8 @@ def test_primary_headline_colors_significant_results_by_declared_direction(
         higher=higher,
         stat_sig=True,
         preferred_direction=direction,
+        metric_rejection_side="greater" if lower > 0 else "less",
+        reversed_control=False,
     )
 
     html = render_header(snapshot).text
@@ -2471,7 +2473,8 @@ def test_temporal_lift_axes_and_latest_reading_keep_the_captured_scale(
         (points[0][1] + points[1][1]) / 2, abs=0.02
     )
     assert chart.find(".//{*}polygon") is not None
-    assert "one-sided test for a decrease" in rendered
+    boundary = "+15% relative" if scale == "relative" else "+15 absolute"
+    assert f"one-sided test for an effect below {boundary}" in rendered
     assert "two-sided test" not in rendered
 
 

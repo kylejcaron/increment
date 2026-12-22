@@ -35,6 +35,7 @@ from increment._evidence_types import (
     ComplianceArm,
     ComplianceSummary,
     EvidenceSource,
+    MissingValueAccount,
     SourceContext,
     invalid_compliance_state,
     validate_compliance_design_match,
@@ -594,6 +595,50 @@ def _cube_assignment_counts(
     return candidate
 
 
+def _checkpoint_assignment_counts(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    boolean_count_aliases: Mapping[str, str],
+    version: int,
+) -> dict[str, int] | None:
+    """Counts for a registered checkpoint: the sealed snapshot is the authority.
+
+    The outer stamp mirrors the snapshot. It may be absent, equal the snapshot
+    counts, or equal them without accounting labels (the arms-only projection
+    written before labels were stamped). Anything else is an inconsistent envelope.
+    A stamp over a snapshot without counts is accepted only from the previous sequential
+    format, whose snapshots predate sealed counts; the stamp is dropped. The current format
+    must carry counts alongside its stamp.
+    """
+    from increment.sequential_state import sequential_refuse, snapshot_from_json
+
+    snapshot = snapshot_from_json(cast("str", rows[0][SEQUENTIAL_SNAPSHOT_FIELD]))
+    snapshot_counts = (
+        None if snapshot.assignment_counts is None else dict(snapshot.assignment_counts)
+    )
+    if rows[0].get(ASSIGNMENT_COUNTS_FIELD) is None:
+        return snapshot_counts
+    stamped = _cube_assignment_counts(rows, boolean_count_aliases=boolean_count_aliases)
+    if stamped is None:
+        sequential_refuse("source.invalid", "checkpoint assignment-count stamp is malformed")
+    if snapshot_counts is None:
+        if version != SEQUENTIAL_MOMENTS_FORMAT:
+            return None
+        sequential_refuse(
+            "source.invalid", "checkpoint assignment-count stamp has no snapshot counts"
+        )
+    arms_only = {
+        group: count
+        for group, count in snapshot_counts.items()
+        if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+    }
+    if stamped not in (snapshot_counts, arms_only):
+        sequential_refuse(
+            "source.invalid", "checkpoint assignment-count stamp disagrees with the snapshot"
+        )
+    return snapshot_counts
+
+
 def _validated_cube_assignment_counts(
     rows: Sequence[Mapping[str, object]],
     *,
@@ -950,10 +995,16 @@ def _check_moments_format(
             _refuse(_MOMENTS_DUPLICATE_ROWS, key=key)
         seen_keys.add(key)
     evidence = _cube_evidence(evidence_payloads, version, cube_identity, out)
-    assignment_counts = _validated_cube_assignment_counts(
-        rows,
-        boolean_count_aliases=boolean_count_aliases,
-        design_summary=envelope_identity is not None,
+    assignment_counts = (
+        _checkpoint_assignment_counts(
+            rows, boolean_count_aliases=boolean_count_aliases, version=version
+        )
+        if sequential_checkpoint
+        else _validated_cube_assignment_counts(
+            rows,
+            boolean_count_aliases=boolean_count_aliases,
+            design_summary=envelope_identity is not None,
+        )
     )
     if trigger_rows not in {0, len(rows)}:
         _refuse(
@@ -1409,8 +1460,15 @@ def _validated_compliance_payload(
             for group, count in assignment_counts.items()
             if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
         }
-        compliance_counts = {arm.group_id: arm.n_units for arm in compliance.arms}
-        if real_counts != compliance_counts:
+        # A cut cohort is a subset of every enrolled unit; an uncut cohort is the full enrollment.
+        cohort_counts = {arm.group_id: arm.n_units for arm in compliance.arms}
+        if compliance.observation_cutoff is None:
+            agrees = real_counts == cohort_counts
+        else:
+            agrees = set(real_counts) == set(cohort_counts) and all(
+                cohort_counts[group] <= real_counts[group] for group in cohort_counts
+            )
+        if not agrees:
             invalid_compliance_state("assignment counts differ from compliance unit counts")
     clustered = compliance.cluster is not None
     for row in rows:
@@ -1565,7 +1623,7 @@ class MomentsSource(SequentialSourceMixin):
         count_grains: set[Literal["unit", "cluster", "assignment", "triggered"]] = set()
         if self._assignment_counts is not None:
             count_grains.add("unit")
-        if self._compliance is not None and self._compliance.cluster is not None:
+        if self._exact_cluster_arms() is not None:
             count_grains.add("cluster")
         return EvidenceCapabilities(
             kind="moments",
@@ -1687,6 +1745,7 @@ class MomentsSource(SequentialSourceMixin):
         )
         self._rows = stripped
         self._assignment_counts = assignment_counts
+        self._recorded_missingness: dict[str, str] = dict(recorded_missingness or {})
         self._compliance = _validated_compliance_payload(
             compliance_payload,
             study_id=study_id,
@@ -2102,13 +2161,61 @@ class MomentsSource(SequentialSourceMixin):
             _refuse(_MOMENTS_COUNTS)
         return dict(self._assignment_counts)
 
-    def cluster_counts(self) -> dict[str, int]:
+    def _exact_cluster_arms(self) -> tuple[ComplianceArm, ...] | None:
+        """Compliance arms whose cluster counts equal every enrolled unit's clusters.
+
+        An uncut compliance cohort is the full enrollment, so its arms are exact. A cut
+        cohort is the observation-cutoff subset: its arms answer cluster counts only when
+        each arm holds all of that arm's enrolled units, which requires assignment counts.
+        """
+        compliance = self._compliance
+        if compliance is None or compliance.cluster is None:
+            return None
+        if compliance.observation_cutoff is None:
+            return compliance.arms
+        if self._assignment_counts is None:
+            return None
+        enrolled = {
+            group: count
+            for group, count in self._assignment_counts.items()
+            if group not in {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
+        }
+        if any(arm.n_units != enrolled[arm.group_id] for arm in compliance.arms):
+            return None
+        return compliance.arms
+
+    def missing_value_account(self, metric: Metric) -> MissingValueAccount | None:
+        """Enrolled and observed units per arm for a ``missing="skip"`` metric the export recorded.
+
+        Observed counts come from the unit-grain rows of that metric alone, each unit counted
+        once. A skip policy the replay declares without a recorded export has no counts, so it
+        yields no account. A clustered export counts clusters rather than units, so it yields no
+        account either.
+        """
+        if self._recorded_missingness.get(metric.name) != "skip" or self._assignment_counts is None:
+            return None
         if self._compliance is not None and self._compliance.cluster is not None:
-            return {
-                arm.group_id: arm.n_clusters
-                for arm in self._compliance.arms
-                if arm.n_clusters is not None
-            }
+            return None
+        units = {
+            group: count
+            for group, count in self._assignment_counts.items()
+            if group not in (MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL)
+        }
+        observed = dict.fromkeys(units, 0)
+        for row in self._rows:
+            if row["metric"] != metric.name:
+                continue
+            if row.get("x_role") in (X_SLOT_ROLES["size"], X_SLOT_ROLES["uptake"]):
+                return None
+            group = str(row["group_id"])
+            if group in observed:
+                observed[group] += int(str(row["n"]))
+        return MissingValueAccount(metric.name, units, observed)
+
+    def cluster_counts(self) -> dict[str, int]:
+        arms = self._exact_cluster_arms()
+        if arms is not None:
+            return {arm.group_id: arm.n_clusters for arm in arms if arm.n_clusters is not None}
         from increment._evidence_refusals import refuse_cluster, require_evidence
 
         require_evidence(self, cluster=True)
@@ -2235,13 +2342,8 @@ def export_source_moments(
             SOURCE_IDENTITY_FIELD: identity_payload,
         }
         if snapshot.assignment_counts is not None:
-            accounting_labels = {MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL}
             row[ASSIGNMENT_COUNTS_FIELD] = json.dumps(
-                {
-                    group: count
-                    for group, count in snapshot.assignment_counts.items()
-                    if group not in accounting_labels
-                },
+                dict(snapshot.assignment_counts),
                 sort_keys=True,
                 separators=(",", ":"),
             )
@@ -2296,7 +2398,7 @@ def export_source_moments(
         else [
             dict(cast("Mapping[str, object]", raw))
             for metric in context.metrics
-            for raw in source.moments(metric)
+            for raw in source.moments(metric, include_covariate=True)
         ]
     )
     if not raw_rows and not context.metrics:
@@ -2316,7 +2418,13 @@ def export_source_moments(
             trigger_name=context.trigger_name,
             metric_missingness=context.metric_missingness,
         )
-    write_moments_table(path, rows, version)
+    write_moments_table(
+        path,
+        rows,
+        version,
+        constructor=type(source).__name__,
+        metric_declared=bool(context.metrics),
+    )
 
 
 def stamp_fixed_rows(
@@ -2420,9 +2528,34 @@ _MOMENTS_COLUMNS: tuple[tuple[str, str | None], ...] = (
 
 
 def write_moments_table(
-    path: str | Path, rows: Sequence[Mapping[str, object]], version: int
+    path: str | Path,
+    rows: Sequence[Mapping[str, object]],
+    version: int,
+    *,
+    constructor: str,
+    metric_declared: bool = False,
 ) -> None:
-    """Write rows over the union of their columns; envelope and outcome rows differ."""
+    """Write rows over the union of their columns; envelope and outcome rows differ.
+
+    A metric-declared export without outcome rows would reopen without its metrics, so it is
+    refused before the destination is opened, naming ``constructor`` as the source that
+    refused. CUPED evidence envelopes are not outcome rows.
+    """
+    has_outcome_rows = any(row.get("record_kind") != CUPED_EVIDENCE_RECORD for row in rows)
+    if metric_declared and not has_outcome_rows:
+        from increment._evidence_refusals import OPERATION_UNAVAILABLE
+        from increment.errors import refuse
+
+        refuse(
+            OPERATION_UNAVAILABLE,
+            constructor=constructor,
+            requested="export_moments",
+            offered=(),
+            route=(
+                "Its declared metrics have no observed rows; analyse this source directly, "
+                "or save its readout instead of exporting moments"
+            ),
+        )
     import pyarrow as pa
     import pyarrow.parquet as pq
 

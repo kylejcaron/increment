@@ -29,8 +29,11 @@ variance.
    The baseline assumes enrolled units exhaust the treated population.
    ``V0`` nets out only enrolled units, exact under unit randomization but
    biased under cluster randomization (a treated unit outside any exposure
-   row is still treated but invisible to ``n_i``): relative impact is then
-   a lower bound on the true value; absolute impact is unaffected.
+   row is still treated but invisible to ``n_i``). For additive (sum) impacts
+   the absolute impact is unaffected, and for a positive lift the relative
+   impact can be understated. For ratio impacts no directional bound on
+   either impact is implied: the omitted volume can move the numerator or
+   denominator baseline in either direction.
 
 Absolute impact is linear in delta, so its CI is the lift's Wald interval
 scaled by ``N_exp``. Relative impact is not - ``V0`` is itself a function of
@@ -228,17 +231,20 @@ _register_warning(
     lambda: _CLUSTER_BASELINE_CAVEAT,
 )
 
-# Emitted on the clustered sitewide path: a treated unit with no exposure
-# row is invisible to the enrolled count, so relative impact is a lower bound.
+# Emitted on the clustered sitewide path: a treated unit with no exposure row is invisible
+# to the enrolled count, so the baseline subtraction omits its treatment effect while its
+# treated volume stays in the counterfactual baseline.
 _CLUSTER_BASELINE_CAVEAT = (
     "sitewide under a declared cluster: the whole-site baseline assumes the "
     "enrolled units exhaust the treated population. Under cluster "
     "randomization a unit inside a treated cluster that produced no exposure "
     "row is still treated; its volume is in the observed site total but not "
-    "the enrolled count. For a positive lift the counterfactual baseline is "
-    "biased upward and relative impact downward; in general the reported "
-    "relative impact is a lower bound on the true value. The point estimate of "
-    "absolute impact is unaffected; treat relative impact as a lower bound."
+    "the enrolled count. Additive (sum) impacts: the absolute impact is "
+    "unaffected; for a positive lift the counterfactual baseline is biased "
+    "upward, so the relative impact can be understated. Ratio impacts: the "
+    "absolute and relative impacts depend on both the numerator and "
+    "denominator baselines, and the omitted volume can move either one in "
+    "either direction; no directional bound on either impact is implied."
 )
 
 
@@ -1043,8 +1049,9 @@ def sitewide_impact(
 
     When *contrast* was built from clusters, a ``UserWarning`` is
     emitted: the baseline assumes enrolled units exhaust the treated
-    population, which cluster randomization does not guarantee, so
-    relative impact is then a lower bound; absolute impact is unaffected.
+    population, which cluster randomization does not guarantee. The
+    absolute impact is unaffected; for a positive lift the relative
+    impact can be understated.
 
     Parameters
     ----------
@@ -1170,7 +1177,9 @@ def sitewide_impact_ratio(  # noqa: PLR0915
 
     As with :func:`sitewide_impact`, a cluster-built *contrast* emits a
     ``UserWarning`` that the baseline assumes enrolled units exhaust the
-    treated population.
+    treated population. Ratio impacts carry no directional bound from
+    this omission: the numerator and denominator baselines can each move
+    in either direction.
 
     Parameters
     ----------

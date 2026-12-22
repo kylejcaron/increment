@@ -8,6 +8,7 @@ Tests that exercise rendering are guarded with
 
 from __future__ import annotations
 
+import math
 import re
 import warnings
 from datetime import date
@@ -24,7 +25,12 @@ from increment.breakout.estimates import (
 )
 from increment.breakout.projection import to_frame
 from increment.estimation.inference import _joint_additive_bounds
-from increment.estimation.results import Estimate, LiftEstimate, RelativeConfidenceSet
+from increment.estimation.results import (
+    Estimate,
+    JointContrastReference,
+    LiftEstimate,
+    RelativeConfidenceSet,
+)
 from increment.estimators import AlwaysValid, estimate_sequential
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from increment.tables import (
@@ -1652,6 +1658,265 @@ def test_readout_table_keeps_empty_and_literal_quote_segments_distinct():
     assert labels[0.11] == "" and labels[0.22] == '""'
 
 
+def _sparkline_points(html):
+    """Each sparkline's polyline points as ``(x, y)`` pairs, in document order.
+
+    SVG y grows downward, so a series that falls in value has increasing y.
+    """
+    return [
+        [tuple(float(v) for v in point.split(",")) for point in points.split()]
+        for points in re.findall(r'<polyline points="([^"]*)"', html)
+    ]
+
+
+def test_readout_table_trend_from_another_segment_is_not_drawn():
+    """A headline filtered to segment A with only segment B's daily trend
+    renders no graph: B's series must not fall back onto A's row."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value="B",
+        )
+        for day, value in ((1, -0.5), (2, -0.25))
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    assert _sparkline_points(html) == []
+
+
+def test_readout_table_trend_for_the_headline_segment_keeps_its_direction():
+    """A falling series for the headline's own segment is drawn as falling."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value="A",
+        )
+        for day, value in ((1, 1.0), (2, 0.0))
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
+def test_readout_table_segment_layout_keeps_each_segment_trend_direction():
+    """Under nest_by='segment' each row draws its own segment's series, so a
+    falling A and a rising B keep their directions."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [
+            _breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8),
+            _breakout_estimate(
+                "revenue", "T", "unadjusted", "country", "B", -0.4, lb=-0.6, ub=-0.2
+            ),
+        ]
+    )
+    series = {"A": (1.0, 0.0), "B": (-0.5, -0.25)}
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value=segment,
+        )
+        for segment, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
+    ]
+
+    html = readout_table(rows, nest_by="segment", trend=trend).gt().as_raw_html()
+
+    falling, rising = _sparkline_points(html)
+    assert falling[0][1] < falling[-1][1]
+    assert rising[0][1] > rising[-1][1]
+
+
+def test_readout_table_undimensioned_trend_renders_for_unsegmented_headline():
+    """A whole-window trend with no segment columns still draws for an
+    unsegmented headline."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "group_id": ["T", "T"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [0.05, 0.08],
+            "lb": [-0.01, 0.01],
+            "ub": [0.11, 0.15],
+        }
+    )
+
+    html = readout_table(rows, trend=trend_frame).gt().as_raw_html()
+
+    assert len(_sparkline_points(html)) == 1
+
+
+def test_readout_table_trend_without_group_id_column_renders_for_single_arm():
+    """A single-arm headline nested by method draws a trend frame that omits the arm column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "method": ["unadjusted", "unadjusted"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [0.05, 0.08],
+            "lb": [-0.01, 0.01],
+            "ub": [0.11, 0.15],
+        }
+    )
+
+    html = readout_table(rows, nest_by="method", trend=trend_frame).gt().as_raw_html()
+
+    assert len(_sparkline_points(html)) == 1
+
+
+def test_readout_table_breakout_trend_without_dimension_column_draws_headline_segment():
+    """A breakout headline nested by segment draws a native trend that omits dimension and source."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue", "revenue"],
+            "segment": ["A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)],
+            "lift": [1.0, 0.0],
+            "lb": [0.9, -0.1],
+            "ub": [1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
+def test_readout_table_overall_and_segment_trends_without_dimension_column_both_draw():
+    """An overall row and a segment row both draw from a trend frame without a dimension column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [
+            _estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22),
+            _breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8),
+        ]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue"] * 4,
+            "group_id": ["T"] * 4,
+            "segment": [None, None, "A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)] * 2,
+            "lift": [0.05, 0.08, 1.0, 0.0],
+            "lb": [-0.01, 0.01, 0.9, -0.1],
+            "ub": [0.11, 0.15, 1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    # The first two series are the overall and segment trends; a later polyline is the
+    # date axis the nested layout draws under the table.
+    overall, segment, *_axis = _sparkline_points(html)
+    assert overall[-1][1] < overall[0][1]  # overall lift rises: SVG y shrinks
+    assert segment[-1][1] > segment[0][1]  # segment A lift falls: SVG y grows
+
+
+def test_readout_table_overall_and_sourced_segment_trends_without_source_column_both_draw():
+    """An overall row and a sourced segment row both draw from a trend frame without a source column."""
+    pytest.importorskip("coeftable")
+    pd = pytest.importorskip("pandas")
+    rows = estimates_to_readout(
+        [
+            _estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22),
+            _breakout_estimate(
+                "revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8, source="orders"
+            ),
+        ]
+    )
+    trend_frame = pd.DataFrame(
+        {
+            "metric": ["revenue"] * 4,
+            "group_id": ["T"] * 4,
+            "segment": [None, None, "A", "A"],
+            "ds": [date(2024, 1, 1), date(2024, 1, 2)] * 2,
+            "lift": [0.05, 0.08, 1.0, 0.0],
+            "lb": [-0.01, 0.01, 0.9, -0.1],
+            "ub": [0.11, 0.15, 1.1, 0.1],
+        }
+    )
+
+    html = readout_table(rows, nest_by="segment", trend=trend_frame).gt().as_raw_html()
+
+    overall, segment, *_axis = _sparkline_points(html)
+    assert overall[-1][1] < overall[0][1]  # overall lift rises: SVG y shrinks
+    assert segment[-1][1] > segment[0][1]  # segment A lift falls: SVG y grows
+
+
+def test_readout_table_trend_covering_more_segments_draws_only_the_headline_segment():
+    """A trend covering segments A and B draws only A's series on a headline filtered to A."""
+    pytest.importorskip("coeftable")
+    rows = estimates_to_readout(
+        [_breakout_estimate("revenue", "T", "unadjusted", "country", "A", 0.5, lb=0.2, ub=0.8)]
+    )
+    series = {"A": (1.0, 0.0), "B": (-0.5, -0.25)}
+    trend = [
+        _daily_estimate(
+            "revenue",
+            "T",
+            "unadjusted",
+            date(2024, 1, day),
+            value,
+            lb=value - 0.1,
+            ub=value + 0.1,
+            dimension="country",
+            dimension_value=segment,
+        )
+        for segment, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
+    ]
+
+    html = readout_table(rows, trend=trend).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
+
+
 def test_readout_table_trend_renders_sparkline_column():
     """A breakout frame plus a matching trend frame renders a sparkline
     column labelled `trend_label`, containing at least one inline SVG."""
@@ -1763,24 +2028,23 @@ def test_readout_table_trend_dimensioned_frame_raises_for_default_nest_by():
     assert "segment" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
 
 
-def test_readout_table_trend_collapsed_split_column_raises():
-    """`data`'s split column (`method`) has one distinct value so
-    `split_columns=None`, but the trend frame carries two - those merge
-    under the reduced key set. The message names `method`, the column
-    that actually varies, not a hardcoded label."""
+def test_readout_table_trend_method_missing_from_headline_is_not_drawn():
+    """A trend carrying a method the headline lacks draws only the headline's method."""
     pytest.importorskip("coeftable")
-    ests = [_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)]
-    rows = estimates_to_readout(ests)
+    rows = estimates_to_readout([_estimate("revenue", "T", "unadjusted", 0.12, lb=0.02, ub=0.22)])
+    series = {"unadjusted": (1.0, 0.0), "adjusted": (-0.5, -0.25)}
     trend_ests = [
-        _daily_estimate("revenue", "T", "unadjusted", date(2024, 1, 1), 0.05, lb=-0.01, ub=0.11),
-        _daily_estimate("revenue", "T", "adjusted", date(2024, 1, 1), 0.07, lb=0.01, ub=0.13),
+        _daily_estimate(
+            "revenue", "T", method, date(2024, 1, day), value, lb=value - 0.1, ub=value + 0.1
+        )
+        for method, values in series.items()
+        for day, value in zip((1, 2), values, strict=True)
     ]
-    from increment.errors import InvalidRequestError
 
-    with pytest.raises(InvalidRequestError) as exc_info:
-        readout_table(rows, trend=trend_ests)
-    assert exc_info.value.code == "tables.readout_table_trend_duplicate_rows"
-    assert "method" in exc_info.value.context["varying"]  # ty: ignore[unsupported-operator]
+    html = readout_table(rows, trend=trend_ests).gt().as_raw_html()
+
+    ((first, last),) = _sparkline_points(html)
+    assert first[1] < last[1]
 
 
 def test_readout_table_trend_duplicate_rows_same_key_raises():
@@ -1959,6 +2223,68 @@ def test_trend_table_renders_html():
     table = trend_table(frame)
     html = table.gt().as_raw_html()
     assert "purchase_rate" in html
+
+
+def test_trend_table_null_segment_headline_skips_empty_placeholder():
+    # The NULL segment has no observed row in the latest complete period, so its
+    # only row there is an n=0 placeholder. Its headline must be the latest real
+    # value (week of 2026-01-05), not the blank placeholder. US has data in both
+    # periods and is present only to show the segments stay separate.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 4,
+            "grain": ["week"] * 4,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)] * 2,
+            "period_complete": [True, True, True, True],
+            "country": [None, None, "US", "US"],
+            "n": [5, 0, 3, 3],
+            "value": [42.5, float("nan"), 7.25, 8.125],
+            "ci_lb": [40.0, float("nan"), 6.0, 7.0],
+            "ci_ub": [45.0, float("nan"), 8.0, 9.0],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" in cells
+    assert "[40.00, 45.00]" in cells
+
+
+def test_trend_table_overall_headline_keeps_empty_latest_period_blank():
+    # Undimensioned trends keep their headline on the latest complete period:
+    # an empty latest period renders blank rather than an earlier value.
+    pytest.importorskip("coeftable")
+    import datetime as dt
+    import re
+
+    import pandas as pd
+
+    from increment.tables import trend_table
+
+    frame = pd.DataFrame(
+        {
+            "metric": ["rev"] * 2,
+            "grain": ["week"] * 2,
+            "period": [dt.date(2026, 1, 5), dt.date(2026, 1, 12)],
+            "period_complete": [True, True],
+            "n": [5, 0],
+            "value": [42.5, float("nan")],
+            "ci_lb": [40.0, float("nan")],
+            "ci_ub": [45.0, float("nan")],
+        }
+    )
+    html = trend_table(frame).gt().as_raw_html()
+    body = html[html.find("<tbody") : html.find("</tbody>")]
+    cells = [c.strip() for c in re.findall(r">([^<>]*)<", body) if c.strip()]
+    assert "42.50" not in cells
 
 
 def test_trend_table_rejects_missing_columns():
@@ -2832,6 +3158,235 @@ def test_result_presentation(row, expected):
 
 
 @pytest.mark.parametrize(
+    ("role", "metric_side", "expected"),
+    [
+        (None, "less", ("unfavorable", "Decline detected")),
+        ("guardrail", "less", ("unfavorable", "Decline detected")),
+        (None, "split", ("detected", "Difference detected")),
+    ],
+)
+def test_metric_side_decides_result_for_ratio_rows(role, metric_side, expected):
+    row = {
+        "role": role,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "two-sided",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "metric_rejection_side": metric_side,
+    }
+    assert _result_presentation(row) == expected
+
+
+@pytest.mark.parametrize(
+    ("metric_side", "expected"),
+    [
+        ("greater", ("favorable", "Improvement detected")),
+        ("split", ("detected", "Difference detected")),
+    ],
+)
+def test_disconnected_sequential_row_reads_its_metric_side(metric_side, expected):
+    row = {
+        "role": None,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "sequential_status": "disconnected",
+        "metric_rejection_side": metric_side,
+    }
+    assert _result_presentation(row) == expected
+
+
+def test_negative_control_ratio_result_reports_the_metric_decline():
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    treatment = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    row = _evaluate_ratio(control, treatment)
+    row = row.model_copy(update={"preferred_direction": "increase"})
+    (readout,) = estimates_to_readout([row])
+    assert _rendered_column(readout_table([readout]), "Result") == ["Decline detected"]
+
+
+@pytest.mark.parametrize(
+    ("null_lift", "expected"),
+    [(Fraction(-1, 10), "Above threshold"), (Fraction(1, 10), "Guardrail passed")],
+)
+def test_negative_control_estimate_reads_the_metric_scale_margin(null_lift, expected):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    treatment = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    row = _evaluate_ratio(control, treatment, alternative="greater", null_lift=null_lift)
+    row = row.model_copy(update={"preferred_direction": "increase"})
+    (readout,) = estimates_to_readout([row])
+    assert _rendered_column(readout_table([readout]), "Result") == [expected]
+
+
+def test_nan_reversed_flag_from_a_mixed_row_list_is_not_a_reversal():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": 0.02,
+        "reversed_control": float("nan"),
+    }
+    assert _result_presentation(row) == ("favorable", "Guardrail passed")
+
+
+def test_two_sided_row_with_a_metric_side_is_not_a_guardrail_pass():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "two-sided",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.05,
+        "lift": 0.02,
+    }
+    assert _result_presentation(row) == ("favorable", "Above threshold")
+
+
+def test_declared_primary_adverse_margin_is_a_threshold_not_a_guardrail_pass():
+    primary = {
+        "role": "primary",
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": -0.01,
+    }
+    assert _result_presentation(primary) == ("favorable", "Above threshold")
+    assert _result_presentation({**primary, "role": "guardrail"}) == (
+        "favorable",
+        "Guardrail passed",
+    )
+
+
+@pytest.mark.parametrize("role", [None, "exploratory"])
+def test_undeclared_adverse_margin_is_still_inferred_as_a_guardrail_pass(role):
+    row = {
+        "role": role,
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": -0.01,
+    }
+    assert _result_presentation(row) == ("favorable", "Guardrail passed")
+
+
+def test_negative_control_guardrail_reads_the_metric_scale_margin():
+    row = {
+        "stat_sig": True,
+        "decision_available": True,
+        "alternative": "greater",
+        "metric_rejection_side": "greater",
+        "preferred_direction": "increase",
+        "null_lift": -0.10,
+        "lift": 0.02,
+    }
+    assert _result_presentation({**row, "reversed_control": False}) == (
+        "favorable",
+        "Guardrail passed",
+    )
+    # A reversed control rejects on the ratio side opposite the metric side.
+    reversed_row = {**row, "alternative": "less", "reversed_control": True}
+    assert _result_presentation(reversed_row) == ("favorable", "Above threshold")
+
+
+def _unsignificant_selected_ratio_row(control_sign, **overrides):
+    row = {
+        "discovery": True,
+        "stat_sig": False,
+        "decision_available": True,
+        "sampling_available": True,
+        "alternative": "greater",
+        "preferred_direction": "increase",
+        "null_lift": 0.0,
+        "lift": 0.2,
+        "lower": -0.1,
+        "higher": 0.5,
+        "control_sign": control_sign,
+    }
+    return {**row, **overrides}
+
+
+def test_negative_control_selected_row_without_a_rejection_side_reads_the_metric_direction():
+    # The ratio rose under a negative control, so the metric declined.
+    row = _unsignificant_selected_ratio_row(-1)
+    assert _result_presentation(row) == ("unfavorable", "Decline detected")
+
+
+def test_negative_control_two_sided_row_without_a_rejection_side_reads_the_metric_direction():
+    row = _unsignificant_selected_ratio_row(-1, alternative="two-sided")
+    assert _result_presentation(row) == ("unfavorable", "Decline detected")
+
+
+def test_negative_control_sequential_row_keeps_its_metric_ordered_alternative():
+    # A sequential alternative is already in the metric's order, so the ratio sign is not reversed.
+    row = _unsignificant_selected_ratio_row(-1, inference="always_valid")
+    assert _result_presentation(row) == ("favorable", "Improvement detected")
+
+
+def test_unresolved_control_selected_row_names_no_direction():
+    row = _unsignificant_selected_ratio_row(0)
+    assert _result_presentation(row) == ("detected", "Difference detected")
+
+
+def _negative_control_ratio_kwargs(alternative="greater"):
+    """A ratio row under a negative control whose lift is not significant."""
+    a, c, var = -0.5, -10.0, 9.0
+    relative = RelativeConfidenceSet(
+        reference=JointContrastReference(a=a, c=c, var_a=var, var_c=var, cov_ac=0.0),
+        alpha=0.05,
+        alternative=alternative,
+    )
+    lb, ub = _joint_additive_bounds(a, math.sqrt(var), 0.05, alternative, None)
+    return {
+        "method": "unadjusted",
+        "method_role": "decision",
+        "lift": relative.estimate(),
+        "relative_confidence_set": relative,
+        "abs_diff": a,
+        "abs_se": math.sqrt(var),
+        "abs_reference_kind": "normal",
+        "abs_lb": lb,
+        "abs_ub": ub,
+        "alternative": alternative,
+        "scale": "linear",
+    }
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda kw: LiftEstimate(metric="m", group_id="treatment", **kw),
+        lambda kw: BreakoutEstimate(
+            metric="m", group_id="treatment", dimension="seg", dimension_value="a", **kw
+        ),
+        lambda kw: DailyLiftEstimate(
+            metric="m", group_id="treatment", ds=date(2025, 1, 1), sampling_available=True, **kw
+        ),
+    ],
+    ids=["lift", "breakout", "daily"],
+)
+def test_negative_control_ratio_row_emits_its_control_sign_from_every_producer(build):
+    (row,) = estimates_to_readout([build(_negative_control_ratio_kwargs())])
+    assert row["stat_sig"] is False
+    assert row["control_sign"] == -1
+
+
+@pytest.mark.parametrize(
     ("extra", "expected"),
     [
         (
@@ -2974,7 +3529,7 @@ def test_readout_table_renders_result_without_confidence_set():
     assert _rendered_column(readout_table([row]), "Result") == ["Difference detected"]
 
 
-def test_readout_table_keeps_disconnected_sequential_set_neutral():
+def test_readout_table_reads_a_disconnected_sequential_set_by_its_metric_side():
     pytest.importorskip("coeftable")
     from increment.estimators import AsymptoticMean, SequentialCell
     from tests.asymptotic_cases import mean_capture, mean_model, mean_records, mean_registration
@@ -3014,7 +3569,8 @@ def test_readout_table_keeps_disconnected_sequential_set_neutral():
     assert row["preferred_direction"] == "increase"
     assert row["decision_scale"] == "relative"
     table = readout_table([row])
-    assert _rendered_column(table, "Result") == ["Difference detected"]
+    assert row["metric_rejection_side"] == "greater"
+    assert _rendered_column(table, "Result") == ["Improvement detected"]
     assert _Dom(table.gt().as_raw_html()).tags["rect"] == 0
 
 
@@ -4447,3 +5003,204 @@ class TestSwitchbackPercentLiftReadout:
         assert weak.estimate is not None
         row = contrast_results_to_readout([weak])[0]
         assert row["abs_open_side"] == weak.estimate.open_side
+
+
+def test_daily_metric_arm_means_are_not_reported_as_lift_or_decisions():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # Equal arms: each arm mean is 4 with an interval of [3, 5]. Nothing is a contrast.
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id=group_id,
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            )
+            for group_id in ("control", "treatment")
+        ]
+    )
+
+    rows = estimates_to_readout(values)
+
+    for row in rows:
+        assert row["lift"] is None
+        assert row["decision_available"] is False
+        assert row["decision_scale"] is None
+        assert row["lower"] == 3.0
+        assert row["higher"] == 5.0
+        assert row["arm_mean"] == 4.0
+        assert row["sampling_available"] is True
+    html = readout_table(values).gt().as_raw_html()
+    assert "Lift" not in html
+
+
+def test_arm_mean_rows_report_an_arm_mean_result_and_unavailable_arms_stay_unavailable():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="treatment",
+                value=None,
+                unavailable="few_units",
+                n=1,
+            ),
+        ]
+    )
+
+    results = _rendered_column(readout_table(values), "Result")
+
+    assert results[0] == "Arm mean"
+    assert results[1].startswith("Unavailable")
+
+
+def test_unavailable_daily_arm_does_not_bring_back_lift_columns():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # One arm has too few units to estimate a mean; the other is a plain arm mean.
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="treatment",
+                value=None,
+                unavailable="few_units",
+                n=1,
+            ),
+        ]
+    )
+
+    rows = estimates_to_readout(values)
+
+    unavailable = next(row for row in rows if row["group_id"] == "treatment")
+    assert unavailable["lift"] is None
+    assert unavailable["decision_available"] is False
+    assert unavailable["decision_scale"] is None
+    assert unavailable["arm_mean"] is None
+    html = readout_table(values).gt().as_raw_html()
+    assert "Lift" not in html
+
+
+def test_mixed_readout_keeps_lift_and_arm_mean_columns_when_a_row_omits_the_flag():
+    pytest.importorskip("coeftable")
+    from increment.breakout.estimates import DailyMetricValue, DailyMetricValues
+
+    # A lift row never carries the descriptive key, so mixing it with arm-mean rows
+    # leaves a NaN that pandas fills into the frame.
+    lift = _estimate("revenue", "treatment", "unadjusted", 2.0, lb=1.0, ub=3.0)
+    lift_row = estimates_to_readout([lift])[0]
+    values = DailyMetricValues(
+        [
+            DailyMetricValue(
+                ds=date(2025, 1, 1),
+                metric="revenue",
+                group_id="control",
+                value=Estimate(value=4.0, lb=3.0, ub=5.0, level=0.95),
+                n=3,
+            ),
+        ]
+    )
+    rows = [lift_row, *estimates_to_readout(values)]
+
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert "Lift %" in html
+    assert "Arm mean" in html
+
+
+def test_genuine_zero_contrast_keeps_its_lift_and_decision():
+    estimate = _estimate("revenue", "treatment", "unadjusted", 0.0, lb=-1.0, ub=1.0)
+
+    (row,) = estimates_to_readout([estimate])
+
+    assert row["lift"] == 0.0
+    assert row["decision_available"] is True
+    assert row["decision_scale"] == "relative"
+
+
+def test_sensitivity_targets_stay_separate_in_combined_readout():
+    pytest.importorskip("coeftable")
+    from increment import Method
+    from increment.estimators import confounding_sensitivity
+    from increment.result_envelope import result_rows
+    from tests.analysis_factory import view_readout
+    from tests.test_confounding_sensitivity_public import _analysis, _witness_frame
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        cells = [
+            confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in (1.0, 3.0)
+        ]
+    finally:
+        resolver.close()
+
+    rows = estimates_to_readout(result_rows(cells))
+    html = readout_table(rows).gt().as_raw_html()
+
+    assert len(rows) == 2
+    assert "(risk-ratio target 1.0)" in html
+    assert "(risk-ratio target 3.0)" in html
+
+
+def test_readout_table_trend_matches_parent_not_sensitivity_targets():
+    pytest.importorskip("coeftable")
+    from increment import Method
+    from increment.estimators import confounding_sensitivity
+    from increment.result_envelope import result_rows
+    from tests.analysis_factory import view_readout
+    from tests.test_confounding_sensitivity_public import _analysis, _witness_frame
+
+    experiment, resolver = _analysis(_witness_frame())
+    try:
+        (lift,) = view_readout(experiment, resolver, decision_method=Method(name="iptw"))
+        sensitivities = [
+            confounding_sensitivity(lift, threshold_risk_ratio=t).as_cell() for t in (1.0, 3.0)
+        ]
+    finally:
+        resolver.close()
+
+    rows = estimates_to_readout([lift, *result_rows(sensitivities)])
+    trend = [
+        _daily_estimate(
+            lift.metric,
+            lift.group_id,
+            lift.method,
+            date(2024, 1, day),
+            value,
+            estimand=lift.estimand,
+        )
+        for day, value in ((1, 0.1), (2, 0.2))
+    ]
+    table = readout_table(rows, trend=trend)
+    html = table.gt().as_raw_html()
+    trend_rows = [
+        row
+        for row in re.findall(r"<tr.*?</tr>", html, flags=re.S)
+        if re.search(r'<polyline points="', row)
+    ]
+    assert len(trend_rows) == 1
+    assert "risk-ratio target" not in _Dom(trend_rows[0]).text
+    assert len(_sparkline_points(html)) == 1

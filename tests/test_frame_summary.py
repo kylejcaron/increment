@@ -17,6 +17,7 @@ from datetime import date
 from typing import Any, cast
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 import pytest
 from hypothesis import example, given, settings
@@ -2044,3 +2045,154 @@ def test_registered_segment_without_summary_reducer_refuses_breakout(entrypoint:
             _breakout_moments(source, metric, Method.unadjusted(), by=("segment",))
 
     assert raised.value.code == "evidence.breakout_unavailable"
+
+
+def _alias_witness() -> tuple[np.ndarray, np.ndarray]:
+    """Y and arm labels for the y92w witness: 120 units, control on even indices."""
+    idx = np.arange(120)
+    y = (10 + idx % 13 + 2 * (idx % 2)).astype(np.float64)
+    arm = np.where(idx % 2 == 0, "control", "treatment")
+    return y, arm
+
+
+def _alias_metrics() -> list[dict[str, object]]:
+    return [
+        {"name": "mean_y", "value_column": "y", "type": "mean"},
+        {"name": "med_y", "value_column": "y", "type": "quantile", "quantile": 0.5},
+    ]
+
+
+def _alias_table(y: np.ndarray, arm: np.ndarray) -> pa.Table:
+    units = [f"u{i}" for i in range(len(y))]
+    return pa.table({"unit": units, "arm": arm.tolist(), "y": y})
+
+
+def _alias_lifts(table: pa.Table) -> list[float]:
+    source = from_unit_summary(
+        table, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    return [readout.require_lift().value for readout in readouts.run(source)]
+
+
+def test_arrow_summary_ignores_writable_numpy_mutation_before_rows() -> None:
+    """Caller mutation after construction cannot change row-based metrics."""
+    y, arm = _alias_witness()
+    pristine = _alias_lifts(_alias_table(y.copy(), arm))
+    table = _alias_table(y, arm)
+    assert table.column("y").chunk(0).buffers()[1].address == y.ctypes.data
+    source = from_unit_summary(
+        table, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    y[1::2] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine
+
+
+def test_arrow_summary_ignores_writable_numpy_mutation_after_a_read() -> None:
+    y, arm = _alias_witness()
+    pristine = _alias_lifts(_alias_table(y.copy(), arm))
+    source = from_unit_summary(
+        _alias_table(y, arm),
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=_alias_metrics(),
+    )
+    first = [readout.require_lift().value for readout in readouts.run(source)]
+    y[1::2] += 50.0
+    second = [readout.require_lift().value for readout in readouts.run(source)]
+    assert first == pristine
+    assert second == pristine
+
+
+def test_arrow_summary_ignores_mutation_of_sliced_writable_base() -> None:
+    y, arm = _alias_witness()
+    pristine = _alias_lifts(_alias_table(y.copy(), arm).slice(10, 100))
+    table = _alias_table(y, arm).slice(10, 100)
+    source = from_unit_summary(
+        table, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    y[1::2] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine
+
+
+def _chunked_alias_table(y: np.ndarray, arm: np.ndarray) -> pa.Table:
+    units = [f"u{i}" for i in range(len(y))]
+    return pa.table(
+        {
+            "unit": pa.chunked_array([pa.array(units[:60]), pa.array(units[60:])]),
+            "arm": pa.chunked_array([pa.array(arm[:60].tolist()), pa.array(arm[60:].tolist())]),
+            "y": pa.chunked_array([pa.array(y[:60]), pa.array(y[60:])]),
+        }
+    )
+
+
+def test_arrow_summary_ignores_mutation_of_chunked_writable_base() -> None:
+    y, arm = _alias_witness()
+    pristine = _alias_lifts(_chunked_alias_table(y.copy(), arm))
+    table = _chunked_alias_table(y, arm)
+    source = from_unit_summary(
+        table, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    y[1::2] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine
+
+
+def test_arrow_summary_ignores_mutation_of_dictionary_indices_over_writable_base() -> None:
+    y, _arm = _alias_witness()
+    labels = pa.array(["control", "treatment"])
+    units = [f"u{i}" for i in range(len(y))]
+    codes = np.array([0, 1] * 60, dtype=np.int8)
+    pristine = _alias_lifts(
+        pa.table(
+            {
+                "unit": units,
+                "arm": pa.DictionaryArray.from_arrays(codes.copy(), labels),
+                "y": y.copy(),
+            }
+        )
+    )
+    table = pa.table(
+        {
+            "unit": units,
+            "arm": pa.DictionaryArray.from_arrays(codes, labels),
+            "y": y,
+        }
+    )
+    source = from_unit_summary(
+        table, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    codes[:] = codes[::-1].copy()
+    y[1::2] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine
+
+
+def test_arrow_summary_ignores_writable_base_behind_read_only_view() -> None:
+    """A read-only flag on a view does not stop the writable base changing."""
+    y, arm = _alias_witness()
+    pristine = _alias_lifts(_alias_table(y.copy(), arm))
+    base = y.copy()
+    view = base.view()
+    view.flags.writeable = False
+    source = from_unit_summary(
+        _alias_table(view, arm),
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=_alias_metrics(),
+    )
+    base[1::2] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine
+
+
+def test_pandas_summary_snapshot_control_is_unchanged() -> None:
+    """Benign control: pandas input keeps its own ownership contract."""
+    import pandas as pd
+
+    y, arm = _alias_witness()
+    df = pd.DataFrame({"unit": [f"u{i}" for i in range(len(y))], "arm": arm, "y": y.copy()})
+    pristine = _alias_lifts(pa.Table.from_pandas(df.copy(), preserve_index=False))
+    source = from_unit_summary(
+        df, unit="unit", group="arm", control="control", metrics=_alias_metrics()
+    )
+    df.loc[df.index[1::2], "y"] += 50.0
+    assert [readout.require_lift().value for readout in readouts.run(source)] == pristine

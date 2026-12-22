@@ -433,9 +433,11 @@ PAIRS: dict[tuple[str, str], Cell] = {
         warns="enrolled units exhaust the treated population",
         note="additive mean/ratio components decompose over cluster-grain moments via from_clusters; conversion is refused as non-additive",
         advisory=(
-            "Clustered sitewide can miss treated units with no exposure row, "
-            "so the relative-impact estimate is a lower bound; the "
-            "absolute-impact point estimate is unaffected."
+            "Clustered sitewide can miss treated units with no exposure row. "
+            "For additive (sum) metrics the absolute-impact point estimate is "
+            "unaffected and, for a positive lift, the relative-impact estimate "
+            "can be understated; ratio metrics carry no directional bound on "
+            "either impact."
         ),
     ),
     ("cluster", "encouragement"): S(

@@ -127,17 +127,23 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import NoReturn
 
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation.armstats import (
     ArmStats,
     SummaryStats,
+    _float_or_inf,
     assert_cauchy_schwarz,
     clamp_negative_variance,
+    exact_quadratic,
 )
-from increment.estimation.variance import require_positive_denominator_mean
+from increment.estimation.variance import (
+    refuse_non_finite_moment,
+    require_positive_denominator_mean,
+)
 
 _REFUSALS = refusals(
     InvalidRequestError,
@@ -146,6 +152,7 @@ _REFUSALS = refusals(
         "estimation.cuped.arm_no_covariate": "Arm {arm_group}/{arm_metric} has no covariate data (ref_x/cx1/cx2/cxy is None). The covariate must be materialised before requesting cuped: from a definitions path, set n_pre_periods > 0 on the experiment; from from_unit_summary, declare the column with Method.cuped(covariates=...).",
         "estimation.cuped.covariate_zero_variance": "Covariate has zero variance (inverse-n weighted within-arm variance={weighted_var_x}). Cannot compute CUPED theta. Ensure the covariate is not constant; if it varies but sits at a large offset (|mean| >> spread), floating-point cancellation destroyed its variance before this seam; centre the covariate (subtract a constant) before aggregation.",
         "estimation.cuped.cuped_adjusted_variance": "CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is {naive_var:.6g}, negative beyond floating-point rounding; the slope implies an impossible {pair} correlation for this arm (Cauchy-Schwarz: {cross_label} cannot exceed sqrt(Var(Y)*Var(X))); the moments are corrupt or were not produced together",
+        "estimation.cuped.cuped_adjusted_variance_not_representable": "CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is not representable in float64 (naive_var={naive_var!r}): the exact {pair} residual variance exceeds the float64 range at this slope",
         "estimation.cuped.ratio_arm_no_denominator_cross": "Arm {arm_group}/{arm_metric} carries a covariate and a ratio denominator but no cross moment between them (cxden is None), so the denominator's CUPED slope is not identified. Ratio CUPED needs Cov(covariate, denominator); supply moments in the centered (format-2) shape, which carries cxden, rather than the raw-sum (format-1) shape, which has no column for it.",
         "estimation.cuped.ratio_arm_covariate_role": "Arm {arm_group}/{arm_metric} declares x_role={x_role!r}, so its x family is not a CUPED covariate and its cross moment with the denominator means something else. Ratio CUPED needs x_role='covariate'.",
     },
@@ -168,6 +175,7 @@ class _OutcomeFamily:
     """
 
     mean: Callable[[ArmStats], float]
+    exact_mean: Callable[[ArmStats], Fraction]
     var: Callable[[ArmStats], float]
     cross: Callable[[ArmStats], float]
     #: How this family's cross moment with the covariate reads in a refusal.
@@ -178,6 +186,7 @@ class _OutcomeFamily:
 
 NUMERATOR = _OutcomeFamily(
     mean=ArmStats.mean_y,
+    exact_mean=ArmStats.exact_mean_y,
     var=ArmStats.var_y,
     cross=ArmStats.cov_yx,
     cross_label="Cov(Y,X)",
@@ -185,11 +194,18 @@ NUMERATOR = _OutcomeFamily(
 )
 DENOMINATOR = _OutcomeFamily(
     mean=ArmStats.mean_den,
+    exact_mean=ArmStats.exact_mean_den,
     var=ArmStats.var_den,
     cross=ArmStats.cov_xden,
     cross_label="Cov(Den,X)",
     pair_label="Den/X",
 )
+
+
+def _exact_pooled_mean_x(arms: tuple[ArmStats, ...]) -> Fraction:
+    """Count-weighted covariate mean over *arms*, in rationals: the pooled CUPED anchor."""
+    total = sum(arm.n for arm in arms)
+    return sum((arm.n * arm.exact_mean_x() for arm in arms), Fraction(0)) / total
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,10 +225,41 @@ class CupedFit:
     mean_x_pooled: float
     arms: tuple[ArmStats, ...]
     family: _OutcomeFamily = NUMERATOR
+    # The count-weighted covariate mean in rationals, derived from ``arms`` once so every
+    # projection and the sequential centre read the same anchor without rounding it.
+    exact_mean_x_pooled: Fraction = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "exact_mean_x_pooled", _exact_pooled_mean_x(self.arms))
 
     def adjusted_mean(self, arm: ArmStats) -> float:
-        """``mean(Y) - theta * (mean(X) - mean_x_pooled)`` for *arm*."""
-        return self.family.mean(arm) - self.theta * (arm.mean_x() - self.mean_x_pooled)
+        """``mean(Y) - theta * (mean(X) - pooled mean(X))`` for *arm*, rounded once.
+
+        Every term enters in rationals, so a large shared covariate offset cancels
+        before the single rounding. A rounded arm level would carry that offset's float
+        error, which theta then multiplies. A non-finite theta has no rational form, so it
+        takes the float expression and its non-finite result reaches the caller as such.
+        """
+        if not math.isfinite(self.theta):
+            return self.family.mean(arm) - self.theta * (arm.mean_x() - self.mean_x_pooled)
+        return _float_or_inf(self._exact_adjusted_mean(arm))
+
+    def _exact_adjusted_mean(self, arm: ArmStats) -> Fraction:
+        return self.family.exact_mean(arm) - Fraction(self.theta) * (
+            arm.exact_mean_x() - self.exact_mean_x_pooled
+        )
+
+    def adjusted_contrast(self, treatment: ArmStats, control: ArmStats) -> float:
+        """``adjusted_mean(treatment) - adjusted_mean(control)``, rounded once.
+
+        The pooled anchor cancels in the difference, so the contrast is formed from the
+        two arms' exact means and covariate means before the one rounding.
+        """
+        if not math.isfinite(self.theta):
+            return self.adjusted_mean(treatment) - self.adjusted_mean(control)
+        exact_y = self.family.exact_mean(treatment) - self.family.exact_mean(control)
+        exact_x = treatment.exact_mean_x() - control.exact_mean_x()
+        return _float_or_inf(exact_y - Fraction(self.theta) * exact_x)
 
     def adjusted_mean_se(self, arm: ArmStats) -> float:
         """Standard error of :meth:`adjusted_mean` for *arm* as a statistic, theta held fixed.
@@ -242,19 +289,31 @@ class CupedFit:
         quadratic form ``Var(Y) - 2*slope*Cov(Y,X) + slope^2*Var(X)``, never
         the ``(1 - rho^2)`` shortcut (exact only at the arm's own slope).
 
-        A deficit inside the rounding tolerance of its constituent terms is
-        cancellation and clamps to zero; a material deficit means the moments
-        were not produced together and is refused by name.
+        The form is evaluated exactly over the stored moments, so a small
+        positive residual variance is returned as computed rather than lost to
+        float cancellation. A deficit inside the rounding tolerance of its
+        constituent terms is cancellation and clamps to zero; a material
+        deficit means the moments were not produced together and is refused by
+        name.
         """
         var_y = self.family.var(arm)
-        cross_product = slope * self.family.cross(arm)
-        cross = cross_product + cross_product
-        square_scale = slope * math.sqrt(arm.var_x())
-        square = square_scale * square_scale
-        naive_var = var_y - cross + square
-        magnitude = abs(var_y) + abs(cross) + abs(square)
-        adjusted_var = clamp_negative_variance(naive_var, magnitude=magnitude, n=arm.n)
-        if adjusted_var is None:
+        cross = self.family.cross(arm)
+        var_x = arm.var_x()
+        if not all(math.isfinite(x) for x in (slope, var_y, cross, var_x)):
+            refuse_non_finite_moment(
+                what=f"CUPED-adjusted variance ({self.family.pair_label}) for arm {arm.group_id!r}/{arm.metric!r}",
+                group_id=arm.group_id,
+                metric=arm.metric,
+                slope=slope,
+                var_y=var_y,
+                cross=cross,
+                var_x=var_x,
+            )
+        quadratic, value, magnitude = exact_quadratic(
+            Fraction(1), -Fraction(slope), var_y, cross, var_x
+        )
+        naive_var = _float_or_inf(quadratic)
+        if clamp_negative_variance(value, magnitude=magnitude, n=arm.n) is None:
             _raise(
                 "estimation.cuped.cuped_adjusted_variance",
                 arm_group=arm.group_id,
@@ -263,7 +322,15 @@ class CupedFit:
                 pair=self.family.pair_label,
                 cross_label=self.family.cross_label,
             )
-        return adjusted_var
+        if not math.isfinite(naive_var):
+            _raise(
+                "estimation.cuped.cuped_adjusted_variance_not_representable",
+                arm_group=arm.group_id,
+                arm_metric=arm.metric,
+                naive_var=naive_var,
+                pair=self.family.pair_label,
+            )
+        return max(naive_var, 0.0)
 
     def adjust(self) -> list[SummaryStats]:
         """Per-arm adjusted mean and ``Var(Y - theta*X)``, in ``arms`` order.
@@ -416,6 +483,9 @@ class AdjustedRatioMoments:
     var_den: float
     cov_num_den: float
     n: int
+    # Exact bound on the square of the terms ``cov_num_den`` is summed from. The covariance
+    # screens and the negative-residual clamp take their rounding tolerance from this bound.
+    cov_rounding_bound_sq: Fraction
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +540,34 @@ class RatioCupedFit:
         ``R``, so the two projections coincide where the arms' ratios do."""
         return self._projected(treatment, control, _absolute_ratio_jacobian)
 
+    def adjusted_absolute_contrast(self, treatment: ArmStats, control: ArmStats) -> float:
+        """``R_t - R_c`` for the adjusted ratio ``R = adjusted numerator / adjusted denominator``,
+        rounded once.
+
+        Each arm's ratio is formed from its exact adjusted components before the subtraction, so
+        a small contrast at a large metric offset is not lost to rounding each ratio. A non-finite
+        slope has no rational form and takes the float difference of the two ratios.
+        """
+        if not (math.isfinite(self.numerator.theta) and math.isfinite(self.denominator.theta)):
+            num_t, den_t = self.adjusted_components(treatment)
+            num_c, den_c = self.adjusted_components(control)
+            return num_t / den_t - num_c / den_c
+        return _float_or_inf(
+            self._exact_adjusted_ratio(treatment) - self._exact_adjusted_ratio(control)
+        )
+
+    def exact_adjusted_components(self, arm: ArmStats) -> tuple[Fraction, Fraction]:
+        """``(adjusted numerator mean, adjusted denominator mean)`` for *arm* in rationals.
+
+        The rational form of :meth:`adjusted_components`. Both slopes must be finite; ``Fraction``
+        rejects an infinite slope, so callers check ``theta`` first.
+        """
+        return self.numerator._exact_adjusted_mean(arm), self.denominator._exact_adjusted_mean(arm)
+
+    def _exact_adjusted_ratio(self, arm: ArmStats) -> Fraction:
+        num, den = self.exact_adjusted_components(arm)
+        return num / den
+
     def _projected(
         self,
         treatment: ArmStats,
@@ -485,16 +583,57 @@ class RatioCupedFit:
         metric, applied once per component with that component's own
         Jacobian, and it collapses to the fitted thetas when the two arms'
         adjusted ratios agree.
+
+        A denominator Jacobian entry of zero (an adjusted numerator of zero on the absolute
+        scale) leaves that arm's per-component slope undefined, so both arms take
+        :meth:`_anchored_projected` instead.
         """
         num_t, den_t = self.adjusted_components(treatment)
         num_c, den_c = self.adjusted_components(control)
         a_t, b_t = jacobian(num_t, den_t)
         a_c, b_c = jacobian(num_c, den_c)
+        if b_t == 0.0 or b_c == 0.0:
+            return self._anchored_projected(treatment, control, jacobian)
         slope_num_t, slope_num_c = self.numerator.contrast_slopes(treatment, control, a_t, -a_c)
         slope_den_t, slope_den_c = self.denominator.contrast_slopes(treatment, control, -b_t, b_c)
         return (
             self._arm_moments(treatment, num_t, den_t, slope_num_t, slope_den_t),
             self._arm_moments(control, num_c, den_c, slope_num_c, slope_den_c),
+        )
+
+    def _anchored_projected(
+        self,
+        treatment: ArmStats,
+        control: ArmStats,
+        jacobian: Callable[[float, float], tuple[float, float]],
+    ) -> tuple[AdjustedRatioMoments, AdjustedRatioMoments]:
+        """Adjusted moments with the whole residual slope on the numerator.
+
+        Each arm contributes ``j_N * Y_N + j_D * Y_D + kappa * X`` to the contrast, where
+        ``(j_N, j_D)`` is the signed Jacobian in the adjusted components and ``kappa`` carries the
+        shared pooled anchor: ``kappa_a = -j_a . theta + w_a * sum_b j_b . theta`` with
+        ``w_a = n_a / N``. The numerator takes the residual slope ``-kappa / j_N`` and the
+        denominator keeps its raw residual, so the arm's variance is that of the same linear form
+        as :meth:`_projected`. ``j_N`` is ``1/den`` here, nonzero wherever the projection is
+        defined. The denominator entry ``j_D`` can be zero at a zero ratio, so no slope divides
+        by it. The reported component covariance differs from :meth:`_projected`'s; only the
+        quadratic form the variance reductions read is the same.
+        """
+        num_t, den_t = self.adjusted_components(treatment)
+        num_c, den_c = self.adjusted_components(control)
+        a_t, b_t = jacobian(num_t, den_t)
+        a_c, b_c = jacobian(num_c, den_c)
+        theta_num, theta_den = self.numerator.theta, self.denominator.theta
+        # Signed Jacobians of the contrast: the control arm enters with a minus sign.
+        dot_t = a_t * theta_num - b_t * theta_den
+        dot_c = -a_c * theta_num + b_c * theta_den
+        n = treatment.n + control.n
+        total = dot_t + dot_c
+        kappa_t = -dot_t + (treatment.n / n) * total
+        kappa_c = -dot_c + (control.n / n) * total
+        return (
+            self._arm_moments(treatment, num_t, den_t, -kappa_t / a_t, 0.0),
+            self._arm_moments(control, num_c, den_c, kappa_c / a_c, 0.0),
         )
 
     def at_fitted_slopes(self, arm: ArmStats) -> AdjustedRatioMoments:
@@ -521,7 +660,31 @@ class RatioCupedFit:
             var_den=self.denominator.residual_var(arm, slope_den),
             cov_num_den=_adjusted_cross_cov(arm, slope_num, slope_den),
             n=arm.n,
+            cov_rounding_bound_sq=_adjusted_cross_cov_bound_sq(arm, slope_num, slope_den),
         )
+
+
+def _adjusted_cross_cov_bound_sq(arm: ArmStats, slope_num: float, slope_den: float) -> Fraction:
+    """Exact bound on the square of the terms :func:`_adjusted_cross_cov` sums.
+
+    ``Cov(Num - s_n*X, Den - s_d*X)`` is ``Cov(Num, Den) - s_d*Cov(Num, X) - s_n*Cov(X, Den)
+    + s_n*s_d*Var(X)``. Each term is bounded by Cauchy-Schwarz on the arm's moments, and the
+    square of a sum of four terms is at most four times the sum of their squares. The bound is
+    built in exact rationals, so no intermediate can overflow or underflow.
+    """
+    var_x = Fraction(arm.var_x())
+    var_y = Fraction(arm.var_y())
+    var_den = Fraction(arm.var_den())
+    raw_num = var_y + Fraction(arm.mean_y()) ** 2
+    raw_den = var_den + Fraction(arm.mean_den()) ** 2
+    s_n = Fraction(slope_num)
+    s_d = Fraction(slope_den)
+    return 4 * (
+        raw_num * raw_den
+        + s_d * s_d * var_y * var_x
+        + s_n * s_n * var_x * var_den
+        + (s_n * s_d) ** 2 * var_x * var_x
+    )
 
 
 def _log_ratio_jacobian(num_bar: float, den_bar: float) -> tuple[float, float]:

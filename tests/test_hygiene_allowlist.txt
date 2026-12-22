@@ -1,6 +1,7 @@
 # H1: pytest.raises(..., match=...) on coded or unresolved exceptions
 # ---
 # H2: private-attribute reach-ins outside the two sanctioned shims
+tests/test_i15_pinned_sources.py::_pinned_counts::_session
 tests/test_readout_execution_context.py::test_analysis_run_exposes_live_coherence_when_temp_tables_are_denied::_con
 tests/test_readout_execution_context.py::test_mutable_sql_panel_is_not_reported_as_captured::_con
 tests/test_readout_execution_context.py::test_whole_window_assigned_and_triggered_reads_share_capture.count_snapshot::_con
@@ -41,10 +42,14 @@ tests/power/test_procedure_api.py 2
 tests/power/test_sequential_evaluator.py 2
 tests/power/test_sequential_inverse.py 1
 tests/power/test_sequential_power.py 2
+# Lowers the interval-box ceiling through the public sample-size solver, as the
+# quadrature ceilings are lowered elsewhere, to reach its numerical refusal.
+tests/power/test_sequential_size.py 1
 tests/power/test_switchback_planning_calibration.py 1
 tests/power/test_unit_cycle_power.py 4
 tests/simulate/test_clustered_cate.py 1
-tests/simulate/test_dgp.py 2
+# Quadrature, root-search and post-root refusal paths are reached by stubbing the solver.
+tests/simulate/test_dgp.py 5
 tests/simulate/test_end_to_end.py 3
 tests/simulate/test_switchback.py 3
 tests/test_analysis_asof.py 2
@@ -78,6 +83,8 @@ tests/test_unit_day_artifact_adoption.py 1
 tests/test_unit_day_artifact_digest_v2.py 1
 tests/test_unit_day_artifact_facade.py 2
 tests/test_unit_day_artifact_parity.py 5
+# The direct-writer test on an unverified backend empties the verifier allowlist to reach the gate.
+tests/test_unit_day_artifact_production.py 1
 tests/test_warehouse_cuped_parity.py 2
 tests/test_evidence_identity_parity.py 1
 tests/test_metric_evidence.py 1
@@ -85,12 +92,22 @@ tests/test_warehouse_cuped_qr.py 5
 # Warehouse window tests observe that the health check and refusal paths never read outcome
 # tables by patching the source's read methods; the source has no recording seam for those reads.
 tests/test_switchback_warehouse_window.py 5
+# This file's private patches test that built-in view refusal precedes comparison
+# planning, synthesize an empty-control slice, count one loader pass per metric/view,
+# and assert supplied-context refusals precede both unit and day-row reads.
+tests/test_execute_comparisons.py 4
+# The five patches here force the dense/streaming reducer boundary and count a
+# refused day-row request before the source read.
+tests/test_frame_unit_slices.py 5
 # H4: imports of increment private modules or names
 # Narrow allowances for tests of the internal compound evidence-acquisition
 # request boundary. Primitive custom-provider requests and EvidenceProvider
 # remain covered by the public evidence API contract.
 # Test-only evidence-fixture inspection of retired internal acquisition envelopes.
 tests/evidence_fixtures/capture.py 2
+# Selection-level branches of the decision evaluator have no public surface that isolates
+# them; the registered whole-window boundary is pinned through the public run path.
+tests/test_decision_evaluator.py 1
 # Owner-approved (6h8j): exact conformance oracles with no public equivalent.
 # Warehouse binary64 decomposition matched against the pinned float64 fixture.
 tests/query/test_overlap.py 1
@@ -109,13 +126,15 @@ tests/test_evidence_level_parity.py 40
 tests/evidence_fixtures/scenarios.py 22
 # Closed request/answer codecs and genuine pinned warehouse input source identity.
 tests/evidence_fixtures/transcript.py 8
+# Conformance of the private assignment identity projection against the legacy row oracle.
+tests/query/test_assignment_identity_conformance.py 2
 # Retained CUPED envelopes and full method-fit identity for pure estimators.
 tests/evidence_fixtures/replay.py 5
 # Source-free observational and result-row assembly consumers.
 tests/evidence_fixtures/method_replay.py 6
-# Compound and unrouted request kinds the loader conformance table sends, and the
-# borrowed-scope switchback contrast acquisition.
-tests/test_loader_conformance.py 7
+# Compound and unrouted request kinds the loader conformance table sends,
+# borrowed-scope switchback contrast acquisition, and comparison unit slices.
+tests/test_loader_conformance.py 8
 # Borrowed internal day/contrast acquisition and source-free temporal scope consumers.
 tests/evidence_fixtures/temporal.py 44
 tests/test_analysis_breakout.py 3
@@ -130,11 +149,28 @@ tests/breakout/test_daily.py 3
 tests/breakout/test_estimates.py 1
 tests/breakout/test_heterogeneity.py 2
 tests/compatibility_catalog.py 9
+# Internal unavailable-row normalization and request construction have no public
+# object to assert; these two imports stay scoped to this contract test.
+tests/test_comparisons.py 2
+# These cases pin day-grain and windowed-row declaration refusals before reads, and
+# scope-ordering witnesses pin evidence-admission primitives no public route reproduces.
+tests/test_evidence_capabilities.py 15
+# The private run adapter and evidence loaders expose the comparison route needed
+# to assert unchanged built-ins, malformed slices, and pre-read refusals.
+tests/test_execute_comparisons.py 10
+# Unit-slice loader tests assert the slice contract and dense/streamed parity.
+tests/test_frame_unit_slices.py 3
+# RunResult restoration and integer and prefixed-string day-axis ordering use focused
+# contract-level probes; dataframe experiments refuse those day axes, so no public run reaches them.
+tests/test_run_comparisons.py 3
+# Warehouse slice projection is the behavior under test in these two cases.
+tests/test_warehouse_comparisons.py 2
 tests/dashboard_snapshots.py 5
 tests/estimation/_i13_adapters.py 1
 tests/estimation/_sequential_acceptance.py 4
 tests/estimation/_sequential_events.py 5
-tests/estimation/_sequential_simulation.py 10
+# Mirrors the deployed missing-arm abstention, which no public route exposes without the envelope.
+tests/estimation/_sequential_simulation.py 11
 tests/estimation/test_abs_scale.py 4
 tests/estimation/test_absorption.py 1
 tests/estimation/test_adjust.py 8
@@ -155,17 +191,21 @@ tests/estimation/test_cuped.py 1
 tests/estimation/test_cuped_compact.py 2
 tests/estimation/test_cuped_late.py 2
 tests/estimation/test_cuped_late_recovery.py 1
+tests/estimation/test_cuped_paired_bm.py 2
 tests/estimation/test_decision_bundle.py 7
 tests/estimation/test_dml.py 3
-tests/estimation/test_encouragement.py 10
-tests/estimation/test_engine.py 5
+# Late-relative, variance-clamp and first-stage primitives pinned directly; no public route exposes them.
+tests/estimation/test_encouragement.py 11
+# Ratio and binomial standard-error sidecar primitives plus the arm frame builder pinned directly.
+tests/estimation/test_engine.py 6
 tests/estimation/test_exploratory_family.py 1
-tests/estimation/test_family.py 3
+tests/estimation/test_family.py 2
 tests/estimation/test_fcr_calibration.py 1
 tests/estimation/test_i13_independent_witnesses.py 5
 tests/estimation/test_inference.py 2
 tests/estimation/test_inference_calibration.py 10
-tests/estimation/test_joint_relative_reference.py 2
+# Joint reference-control sign and exact reference primitives pinned directly; no public route exposes them.
+tests/estimation/test_joint_relative_reference.py 3
 tests/estimation/test_late_cluster.py 4
 tests/estimation/test_learner.py 3
 tests/estimation/test_meta.py 2
@@ -187,7 +227,7 @@ tests/estimation/test_sequential_proof_acceptance.py 4
 tests/estimation/test_sequential_screen_acceptance.py 3
 tests/estimation/test_sequential_simulation.py 3
 tests/estimation/test_sequential_validity.py 7
-tests/estimation/test_sitewide.py 2
+tests/estimation/test_sitewide.py 1
 tests/estimation/test_sitewide_cluster_coverage.py 1
 tests/estimation/test_tails.py 7
 tests/estimation/test_targeting.py 109
@@ -201,33 +241,44 @@ tests/logged_policy/test_estimator.py 2
 tests/oracles/generate/gen_dml_oracle.py 1
 tests/oracles/generate/gen_winsor_positive_roots.py 1
 tests/oracles/test_winsor_positive_roots_oracle.py 1
-tests/parity_harness/cases.py 2
-# A moments replay's skip population is checked against the one private label formatter.
-tests/parity_harness/runner.py 1
-tests/power/_sequential.py 11
+# The existing two imports support sentinel and label contracts. The third lets
+# this parity case derive frame inputs from exact prepared unit slices.
+tests/parity_harness/cases.py 3
+tests/power/_sequential.py 10
 tests/power/test_binomial_planning.py 27
 tests/power/test_calibration.py 1
 tests/power/test_cluster_design_effect.py 2
-tests/power/test_core.py 27
+tests/power/test_core.py 26
 tests/power/test_curve.py 2
 tests/power/test_evaluation_budget.py 6
 tests/power/test_hybrid_planning.py 6
 tests/power/test_procedure_api.py 4
 tests/power/test_search.py 4
-tests/power/test_sequential_evaluator.py 5
+# The interval power certificate is an internal inverse-search kernel; its tests
+# build boxes from the count resolver, rational intervals and the allocation helper.
+tests/power/test_sequential_certificate.py 13
+# Four more drive the resolved look-count kernel directly: the allocation helper,
+# the count resolver, the information clock and the resolved enclosure.
+tests/power/test_sequential_evaluator.py 9
 tests/power/test_sequential_inverse.py 2
+# The first-crossing oracle enumerates the resolved forward walk at every size:
+# the allocation helper, the count resolver and the resolved enclosure, plus the
+# certificate module whose box ceiling the refusal test lowers. Five more build
+# one size search over an injected point enclosure to classify a single size.
+tests/power/test_sequential_size.py 9
 tests/power/test_switchback.py 10
 tests/power/test_unit_cycle_power.py 9
 tests/property/test_sitewide_combination.py 2
 tests/property/test_tails.py 1
-tests/query/test_artifact_contract.py 9
-tests/query/test_artifact_reader.py 1
+tests/query/test_artifact_contract.py 11
+tests/query/test_artifact_reader.py 2
 tests/query/test_builders.py 7
 tests/query/test_fact_resolution.py 4
 tests/query/test_integrity.py 1
 tests/query/test_report_builders.py 1
 tests/semantics/test_models.py 1
-tests/semantics/test_unit_day_artifact.py 4
+# test_unit_day_artifact: canonical_json_loads pins the admitted-JSON loader, which has no public export.
+tests/semantics/test_unit_day_artifact.py 5
 tests/sequential_cases.py 2
 tests/simulate/test_clustered_cate.py 26
 tests/simulate/test_dgp.py 4
@@ -243,6 +294,8 @@ tests/test_analysis_frame_sources.py 1
 tests/test_analysis_moments.py 2
 tests/test_analysis_trigger.py 5
 tests/test_asymptotic_public_sources.py 1
+# Elapsed-uptake SQL expression pinned per dialect; no public query builder exposes it.
+tests/test_backend_portability.py 1
 tests/test_cate_calibration.py 7
 tests/test_compatibility_contract.py 1
 tests/test_compatibility_inspector.py 8
@@ -268,7 +321,8 @@ tests/test_dashboard_group_laws.py 1
 tests/test_dashboard_group_source.py 2
 tests/test_dashboard_overview.py 8
 tests/test_dashboard_population.py 6
-tests/test_dashboard_result_evidence.py 11
+# Formatter, overview, capture and bounds helpers pinned in isolation; no full dashboard render.
+tests/test_dashboard_result_evidence.py 15
 tests/test_errors.py 1
 # Identity parity compares the internal CONTROL_MOMENT_FIELDS constant; no public export.
 tests/test_evidence_identity_parity.py 5
@@ -293,8 +347,9 @@ tests/test_plan_resolver.py 3
 tests/test_policy_alpha.py 2
 tests/test_policy_parity.py 1
 tests/test_readout_execution_context.py 1
-# Interpretation renderers have no public export; the tests pin the rendered text directly.
-tests/test_readout_interpretation.py 15
+# Interval interpretation of synthetic split and negative-control rows, and percent-lift
+# rendered text, are pinned directly; no public route builds or exports them.
+tests/test_readout_interpretation.py 14
 tests/test_readout_metadata.py 4
 tests/test_readout_public_scope.py 8
 tests/test_readout_request.py 5
@@ -302,6 +357,8 @@ tests/test_readout_request.py 5
 # name exposes it.
 tests/test_readouts.py 10
 tests/test_readouts_encouragement.py 4
+# Single-role resolver _roles_from_methods pinned directly; no public API returns the split role tuple.
+tests/test_readouts_observational.py 1
 tests/test_readouts_plan.py 2
 tests/test_readouts_switchback.py 2
 tests/test_refusal_uniqueness.py 5

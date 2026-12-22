@@ -1537,7 +1537,9 @@ def test_covariate_imputation_computed_before_outcome_skip() -> None:
                 )
             ],
         )
-    moments = {row["group_id"]: row for row in _moments(src, _metric(src, "y"))}
+    moments = {
+        row["group_id"]: row for row in _moments(src, _metric(src, "y"), include_covariate=True)
+    }
     observed_x_mean = (0.0 + 100.0 + 10.0) / 3
     assert moments["control"]["n"] == 1  # the y=None unit is skipped
     assert moments["treatment"]["n"] == 2
@@ -1658,7 +1660,7 @@ def test_cuped_covariate_missing_zero_uses_dense_zero_convention() -> None:
             ],
         )
     assert "frame.validation.metric_covariate_missing_imputed" in warning_codes(rec)
-    moments = {r["group_id"]: r for r in _moments(src, _metric(src, "y"))}
+    moments = {r["group_id"]: r for r in _moments(src, _metric(src, "y"), include_covariate=True)}
     observed_sum = sum(v for v in table["x"].to_pylist()[:500] if v is not None)
     assert moments["control"]["n"] == 500
     assert _sum_x(moments["control"]) == pytest.approx(observed_sum)

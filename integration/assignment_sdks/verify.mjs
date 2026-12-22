@@ -60,6 +60,42 @@ function assertExample(actual, vectors) {
   assert.deepEqual(actual.ramp, { before: assigned, after: expect('ramp-preserves-cohort-and-arm') });
 }
 
+const notices = ['LICENSE', 'NOTICE'];
+
+async function assertShippedNotices(python, tarball) {
+  const script = `
+import base64, json, sys, tarfile
+with tarfile.open(sys.argv[1], 'r:gz') as archive:
+    members = {}
+    for name in sys.argv[2:]:
+        try:
+            member = archive.getmember(name)
+        except KeyError:
+            members[name] = None
+        else:
+            members[name] = base64.b64encode(archive.extractfile(member).read()).decode('ascii')
+print(json.dumps(members))
+`;
+  const names = ['package/package.json', ...notices.map((name) => `package/${name}`)];
+  const shipped = JSON.parse(run(python, ['-I', '-c', script, tarball, ...names], dirname(tarball), true));
+  for (const name of names) assert.notEqual(shipped[name], null, `${name} is missing from the packed tarball`);
+  const manifest = JSON.parse(Buffer.from(shipped['package/package.json'], 'base64').toString('utf8'));
+  assert.equal(manifest.license, 'Apache-2.0', 'Packed package.json must declare Apache-2.0');
+  for (const name of notices) {
+    assert.deepEqual(Buffer.from(shipped[`package/${name}`], 'base64'), await readFile(join(root, name)),
+      `Packed ${name} must match the repository copy`);
+  }
+}
+
+async function assertInstalledNotices(packageDir) {
+  assert.equal((await json(join(packageDir, 'package.json'))).license, 'Apache-2.0',
+    'Installed package.json must declare Apache-2.0');
+  for (const name of notices) {
+    assert.deepEqual(await readFile(join(packageDir, name)), await readFile(join(root, name)),
+      `Installed ${name} must match the repository copy`);
+  }
+}
+
 async function installArtifacts(scratch) {
   run('uv', ['build', '--wheel', '--out-dir', scratch, root], root);
   const wheels = (await readdir(scratch)).filter((file) => file.endsWith('.whl'));
@@ -72,11 +108,13 @@ async function installArtifacts(scratch) {
   run(npm, ['ci', '--no-audit', '--no-fund'], sdk);
   run(npm, ['run', 'build'], sdk);
   const [packed] = JSON.parse(run(npm, ['pack', '--json', '--ignore-scripts', '--pack-destination', scratch], sdk, true));
+  await assertShippedNotices(python, join(scratch, packed.filename));
   const consumer = join(scratch, 'consumer');
   await mkdir(consumer);
   run(npm, ['install', '--ignore-scripts', '--no-audit', '--no-fund', join(scratch, packed.filename)], consumer);
   const packageDir = join(consumer, 'node_modules/@increment/assignment');
   assert.equal(await realpath(packageDir), packageDir, 'Expected packed files, not a link to source');
+  await assertInstalledNotices(packageDir);
   return { python, consumer, packageDir, packed, wheel: wheels[0] };
 }
 

@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from fractions import Fraction
 from importlib.metadata import PackageNotFoundError, version
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args, overload
@@ -25,7 +26,11 @@ from increment._interpretation import (
 from increment._posterior_projection import _PosteriorQueryProjection
 from increment.errors import CodedError
 from increment.estimation._fcr_reinterval import Construction, classify
-from increment.estimation.readout_types import FamilyScope, ReadoutMetadata
+from increment.estimation.readout_types import (
+    FamilyScope,
+    ReadoutMetadata,
+    unrepresentable_interval_code,
+)
 from increment.estimation.readout_types import cell_order as _readout_cell_order
 from increment.estimation.results import LiftEstimate, _RowIdentity, reinterval_selected
 from increment.kernel.contracts import CellIdentity
@@ -160,6 +165,13 @@ def _report_summary(row: BaseModel, identity: CellIdentity) -> EffectEstimate:
             qualification = f"selected population: fraction={fraction:g}"
             if achieved is not None:
                 qualification += f", achieved_fraction={achieved:g}"
+    if hasattr(row, "observed_risk_ratio"):
+        sensitivity_row = cast(Any, row)
+        qualification = (
+            f"target risk ratio {sensitivity_row.threshold_risk_ratio!r}: "
+            f"observed {sensitivity_row.direction} target; "
+            f"smallest bias factor {sensitivity_row.bias_factor_point:.4g} to reach target"
+        )
     geometry = "interval" if lower is not None or upper is not None else None
     intervals = ((lower, upper),) if geometry is not None else ()
     return EffectEstimate(
@@ -215,6 +227,8 @@ class _ReportProjection:
     unavailable: str | None
     relative_unavailable_reason: str | None
     note: str | None
+    sensitivity_target: float | None = None
+    sensitivity_direction: Literal["above", "below", "at"] | None = None
 
 
 def _json(value: object) -> str:
@@ -666,6 +680,14 @@ class ResultCell:
                 reason=_failure_text(code, context, metric),
                 context=context,
             )
+        elif (interval := unrepresentable_interval_code(row)) is not None:
+            code = interval
+            sampling = ComponentStatus(
+                "unavailable",
+                code=code,
+                reason=_failure_text(code, {}, metric),
+                context={},
+            )
         elif retained:
             sampling = ComponentStatus("available")
         else:
@@ -891,6 +913,11 @@ class ResultCell:
                 else _ProjectionEstimate(summary.point, summary.lower, summary.upper, summary.alpha)
             )
             unavailable = None if summary is None else summary.reason
+            sensitivity_data: Mapping[str, Any] = (
+                cast(Mapping[str, Any], self.row_payload["data"])
+                if self.row_kind == "sensitivity"
+                else {}
+            )
             return _ReportProjection(
                 metric=key.metric,
                 method=key.method,
@@ -909,6 +936,8 @@ class ResultCell:
                 unavailable=unavailable if report_estimate is None else None,
                 relative_unavailable_reason=unavailable,
                 note=None if summary is None else summary.qualification,
+                sensitivity_target=sensitivity_data.get("threshold_risk_ratio"),
+                sensitivity_direction=sensitivity_data.get("direction"),
             )
         status = self.components["sampling"][0]
         key = self.identity.key
@@ -1774,7 +1803,7 @@ def combine_family_evidence(
     evidence: Sequence[StoredFamilyEvidence],
     *,
     procedure: Literal["none", "bh", "e_bh", "bonferroni"],
-    level: float,
+    level: float | Fraction,
 ) -> frozenset[str]:
     """Apply a fixed-roster family rule to typed evidence retained by ResultCells.
 
@@ -1782,8 +1811,6 @@ def combine_family_evidence(
     is never selected, as the live fixed-horizon family treats it; count-excluded cells are not
     members of that family. Any other missing evidence refuses the family.
     """
-    from fractions import Fraction
-
     from increment.estimation.decision_types import (
         AsymptoticSequentialEvidence,
         EValueEvidence,
@@ -1818,7 +1845,8 @@ def combine_family_evidence(
                 context={"operation": Operation.COMBINE_FAMILY.value, "procedure": procedure},
             )
         selected_indices, _threshold = bh_select_with_nonrejections(
-            [item.p_value if isinstance(item, PValueEvidence) else None for item in values], level
+            [item.p_value if isinstance(item, PValueEvidence) else None for item in values],
+            float(level),
         )
         selected = set(selected_indices)
     elif procedure == "e_bh":

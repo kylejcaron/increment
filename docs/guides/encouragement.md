@@ -80,6 +80,11 @@ any request including LATE without exclusion fails before outcomes are read
 with `identification.encouragement.exclusion_required`, even if a weak first
 stage would later prevent LATE.
 
+Breakout views refuse LATE the same way and do not accept `estimands`. For
+whole-window ITT and compliance on the same data, declare the run view with
+`views=(View(view='run', grain='total'),)` and request
+`estimands=("itt", "compliance")`.
+
 ## Declare on `from_definitions`
 
 Keep assignment's `control_group` and `allocation` on the experiment. Its
@@ -124,6 +129,13 @@ pass `metrics=[]` to dataframe/portable constructors when there are no outcomes.
 It needs no outcome catalog or sequential policy. Do not replace undefined
 outcomes with zeros to evade the panel's `missing="skip"` refusal;
 mixed ITT/LATE requests still need their outcome data.
+
+An explicit `metrics=` name that is not declared refuses
+`facade.analysis_config.unknown_metric_declared` even on this compliance-only
+route. On the whole-window `run` and as-of views, adding ITT or LATE to a request with
+compliance and no selected outcome metric refuses
+`readout.encouragement.outcome_required` before any work, so the request cannot
+return empty rows; compliance alone remains valid.
 
 ### Daily and sequential monitoring
 

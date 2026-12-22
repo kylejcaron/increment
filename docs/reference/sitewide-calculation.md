@@ -236,10 +236,13 @@ units inside each cluster adds little.
     a store or every session in a market, not just the units that logged an
     enrollment event. A returning customer who skipped the enrolling page but
     still bought at a treated store is real treated volume with no enrollment
-    row, so it lands in the counterfactual baseline as though untouched. The
-    bias has a fixed direction: the baseline is biased upward and the reported
-    ship-to-all impact is understated, never overstated. The library does not
-    implement a cluster-restricted site total or spillover correction.
+    row, so it lands in the counterfactual baseline as though untouched.
+    For additive (sum) impacts the absolute impact is unaffected, and for a
+    positive lift the baseline is biased upward, so the relative impact is
+    understated. Ratio impacts carry no directional bound: the omitted volume
+    can move the numerator or denominator baseline in either direction. The
+    library does not implement a cluster-restricted site total or spillover
+    correction.
 
 ### Cluster standard errors and degrees of freedom
 

@@ -22,6 +22,7 @@ from increment.estimation._adjust.encoding import (
     UnseenLevels,
     learner_name,
     modal_code,
+    predictions,
     restricted,
 )
 from increment.estimation._adjust.learners import Learner
@@ -900,6 +901,7 @@ def _allow_fit_predict(
     treatment_groups: tuple[str, ...],
     control_group: str,
     method: str,
+    origin: float | None,
 ) -> np.ndarray:
     """One allow-path learner fit/predict, converting any raise into a
     named refusal (e.g. a covariate ALL-NaN within one fold's train-arm
@@ -908,7 +910,7 @@ def _allow_fit_predict(
     """
     try:
         learner.fit(X_train, label)
-        pred = learner.predict(X_test)
+        pred = predictions(learner, X_test, origin)
     except Exception as err:
         raise IdentificationError(
             f"{method}: missing='allow' learner {learner_name(learner)} "

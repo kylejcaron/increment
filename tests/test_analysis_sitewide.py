@@ -20,6 +20,7 @@ from increment.semantics.loader import load
 from increment.semantics.models import MeanMetric, Measure, Metric, QuantileMetric, RatioMetric
 from tests._unit_boundary import backend_fixture
 from tests.analysis_factory import _make_event_log_table
+from tests.test_analysis_cluster import _RATIO_DEFS_TEMPLATE
 
 _REVENUE_PER_USER = MeanMetric(
     name="revenue_per_user",
@@ -473,3 +474,75 @@ def test_sitewide_refuses_clustered_retention_before_type_check(tmp_path, con):
     with pytest.raises(CapabilityError) as raised:
         sitewide(experiment, resolver, "d7_retention", alpha=0.05)
     assert raised.value.code == "facade.analysis.sitewide_cluster_metric_type"
+
+
+def _denominator_spillover_rows() -> list[dict[str, Any]]:
+    """Enrolled stores (2 per arm, 10 units per store) plus unenrolled
+    treated units with no exposure row, plus background units.
+
+    Revenue is 4 per unit everywhere. Sessions are 4 per untreated unit and
+    3 per treated unit, so the treatment effect is confined to the denominator.
+    """
+    base = {
+        "experiment_id": None,
+        "group_id": None,
+        "store_id": None,
+        "revenue": None,
+    }
+    exposure_at = datetime(2025, 8, 1, 9, 0, 0)
+    outcome_at = datetime(2025, 8, 2, 10, 0, 0)
+    rows: list[dict[str, Any]] = []
+
+    def add(unit: str, event: str, **fields: Any) -> None:
+        rows.append({"user_id": unit, "event": event, "event_at": outcome_at} | base | fields)
+
+    for arm, sessions in (("control", 4), ("treatment", 3)):
+        for store_index in range(2):
+            store = f"{arm[:1]}s{store_index}"
+            for unit_index in range(10):
+                unit = f"{arm[:1]}{store_index}_{unit_index}"
+                rows.append(
+                    {"user_id": unit, "event": "exposure", "event_at": exposure_at}
+                    | base
+                    | {"experiment_id": "store_test", "group_id": arm, "store_id": store}
+                )
+                add(unit, "purchase", revenue=4.0)
+                for _ in range(sessions):
+                    add(unit, "session_end")
+    for unit_index in range(100):
+        unit = f"unenrolled_{unit_index}"
+        add(unit, "purchase", revenue=4.0)
+        for _ in range(3):
+            add(unit, "session_end")
+    for unit_index in range(110):
+        unit = f"background_{unit_index}"
+        add(unit, "purchase", revenue=4.0)
+        for _ in range(4):
+            add(unit, "session_end")
+    return rows
+
+
+@pytest.mark.integration
+@pytest.mark.filterwarnings("ignore:sitewide under a declared cluster:UserWarning")
+@pytest.mark.filterwarnings("ignore:metric .* total clusters")
+def test_clustered_ratio_consumer_matches_the_hand_derived_spillover_arithmetic(tmp_path):
+    """Denominator-only spillover through the definitions-backed consumer.
+
+    Observed site totals (1000, 880) give baseline D0 = 900 and shipped D1 = 860.
+    The no-treatment truth is 1/24, and both reported ratio impacts exceed it.
+    """
+    con = ibis.duckdb.connect()
+    con.create_table("cl_events", obj=_denominator_spillover_rows())
+    defs = tmp_path / "spillover_defs.yaml"
+    defs.write_text(_RATIO_DEFS_TEMPLATE.format(cluster_line="    cluster: store_id"))
+    analysis = from_definitions(defs, con, experiment_name="store_test")
+
+    result = sitewide(*analysis, "rev_per_session")
+
+    assert isinstance(result, SitewideRatioImpact)
+    assert result.baseline_denominator == pytest.approx(900.0)
+    assert result.shipped_denominator == pytest.approx(860.0)
+    assert result.absolute_impact == pytest.approx(20 / 387)
+    assert result.relative_impact == pytest.approx(2 / 43)
+    assert result.absolute_impact > 1 / 24
+    assert result.relative_impact > 1 / 24

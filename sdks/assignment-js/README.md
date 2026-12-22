@@ -8,7 +8,9 @@ to run it.
 
 From this package directory, run `npm ci`, `npm run build`, and `npm pack`.
 Install the resulting `increment-assignment-0.0.0.tgz` in your application. The
-package is private; these steps do not publish it.
+package is private; these steps do not publish it. `npm run build` also copies the
+repository's `LICENSE` and `NOTICE` into this directory, so the packed artifact carries
+them; the build stages them before packing, so `npm pack --ignore-scripts` still ships them.
 
 - Import `compileAllocation` from `@increment/assignment`. Pass it a decoded
   configuration (not JSON text). It validates and copies the configuration;

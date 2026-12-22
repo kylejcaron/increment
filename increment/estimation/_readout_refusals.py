@@ -6,11 +6,12 @@ one spec object per code.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any, NoReturn
 
 from increment.errors import (
+    PERCENTILE_WINSOR_SPEC,
     CapabilityError,
     InvalidRequestError,
     RefusalSpec,
@@ -28,6 +29,46 @@ def _with_route(message: str, route: str | None) -> str:
     return message if route is None else f"{message}; {route}"
 
 
+# A segment contrast needs a Normal reference for each segment's variance, and a
+# finite-sample confidence set encodes none. Breakout's segment_contrast and the
+# planning solvers raise this one shared spec.
+SEGMENT_CONTRAST_REFERENCE_FIXED_HORIZON = RefusalSpec(
+    "breakout.segment_contrast_reference_fixed_horizon",
+    InvalidRequestError,
+    lambda *, dimension_value, dof, inference, reference_kind, reference_df, planning=False: (
+        "Planning a segment comparison: conversion_inference='finite_sample' gives a segment "
+        "contrast no Normal variance to compare at any size; plan with the default "
+        "conversion_inference='auto' and a design whose segment cells are dense"
+        if planning
+        else f"segment_contrast: dimension_value={dimension_value!r} has "
+        f"dof={dof!r}, inference={inference!r}, "
+        f"reference_kind={reference_kind!r}, reference_df={reference_df!r}; "
+        + (
+            "a finite-sample confidence set does not encode the Normal "
+            "variance this contrast requires. A segment whose success and "
+            "failure counts are all dense takes the delta-method route under the "
+            "default conversion_inference='auto' and can be contrasted; this one "
+            "took the finite-sample route (sparse counts, or "
+            "conversion_inference='finite_sample'). "
+            "Re-run run_breakout with a fixed-horizon Normal-reference method "
+            "(for example, CUPED with valid covariate moments) before calling "
+            "segment_contrast."
+            if reference_kind == "binomial"
+            else "a sequential width is a boundary crossing, not a critical value "
+            "times a standard error, so no variance can be recovered from it. "
+            "Re-run run_breakout without `inference` before calling "
+            "segment_contrast."
+            if inference != "fixed"
+            else "a t sampling reference (cluster-robust or Welch) cuts its "
+            "endpoints at t quantiles, so recovering the variance from lb/ub "
+            "would inflate it by the t/z ratio; this contrast reads "
+            "lift.log_mean/lift.log_se instead, and this row carries neither a "
+            "log_mean nor a positive log_se. Re-run run_breakout so they are "
+            "persisted, or exclude this segment."
+        )
+    ),
+)
+
 # The table is deliberately small: it owns stable identifiers and exception
 # modality, while axis validators decide when a condition applies.  Renderers
 # are functions rather than a global condition matrix.
@@ -35,15 +76,7 @@ _REFUSALS: dict[str, RefusalSpec] = refusals(
     InvalidRequestError,
     {
         "readout.design.required": "{view}() requires a source with a declared design; this source was constructed without one (design=None). Pass design= at construction (or control=/control_group= to derive Randomized).",
-        "readout.metric.percentile_winsorization": RefusalSpec(
-            "readout.metric.percentile_winsorization",
-            CapabilityError,
-            lambda *, view, names: (
-                f"{view}() does not support inference for percentile-winsorized metrics "
-                f"({', '.join(names)}) for this design; the supported fixed-horizon path "
-                "requires raw independent units and a supported two-sided winsor inference specification"
-            ),
-        ),
+        "readout.metric.percentile_winsorization": PERCENTILE_WINSOR_SPEC,
         # The code predates its shared home: day-axis callers catch it by name.
         "breakout.retention.unbounded": RefusalSpec(
             "breakout.retention.unbounded",
@@ -126,6 +159,12 @@ _REFUSALS: dict[str, RefusalSpec] = refusals(
             UnsupportedRequestError,
             template="metric(s) {names} declare a non-inferiority margin (Metric.margin/margin_abs, or a plan-bound ExperimentMetric.margin), which applies to the ITT row under an encouragement design; this request excludes 'itt', so nothing would apply it; add 'itt' to estimands",
         ),
+        "readout.encouragement.outcome_required": RefusalSpec(
+            "readout.encouragement.outcome_required",
+            InvalidRequestError,
+            template="estimands={estimands!r} with no outcome metric selected: an encouragement run that requests itt or late with compliance reads outcomes, so the result would be empty; select an outcome metric, or request estimands=('compliance',) alone for the uptake contrast",
+            keys=frozenset({"available_estimands"}),
+        ),
         "readout.run.segment_unsupported": RefusalSpec(
             "readout.run.segment_unsupported",
             UnsupportedRequestError,
@@ -205,3 +244,20 @@ def refuse_observational_quantile(
     if authenticate is not None:
         authenticate(metric)
     refuse(READOUT_REFUSALS["readout.observational.quantile"], metric=getattr(metric, "name", None))
+
+
+def refuse_percentile_winsorization(
+    view: str, names: Sequence[str] = (), route: str | None = None
+) -> NoReturn:
+    """Refuse percentile-winsorized inference outside the supported scope.
+
+    ``route`` replaces the default fixed-horizon guidance when the caller can
+    name a different route forward.
+    """
+    extra = {} if route is None else {"route": route}
+    refuse(
+        READOUT_REFUSALS["readout.metric.percentile_winsorization"],
+        view=view,
+        names=tuple(names),
+        **extra,
+    )

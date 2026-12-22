@@ -28,7 +28,7 @@ from typing import (
 )
 
 from increment._canonical import CanonicalJSONError, canonical_json_bytes
-from increment.errors import CodedError, RefusalSpec, WireFormatError, refuse
+from increment.errors import CapabilityError, CodedError, RefusalSpec, WireFormatError, refuse
 from increment.estimation.cuped.types import (
     CategoricalCells,
     FitState,
@@ -95,6 +95,17 @@ _UNSUPPORTED = RefusalSpec(
         "Upgrade increment, or re-export the cube from its original source."
     ),
     keys=frozenset({"field", "received", "supported"}),
+)
+
+_EMPTY_FAMILY = RefusalSpec(
+    "moments.cuped_evidence.empty_family",
+    CapabilityError,
+    template=(
+        "CUPED metric {metric!r} has no observed rows, so its evidence cannot be exported "
+        "beside metrics that have them. Remove that metric from the export, or analyse this "
+        "source directly."
+    ),
+    keys=frozenset({"metric"}),
 )
 
 
@@ -1124,7 +1135,21 @@ def portable_cuped_rows(
         identity = source_identity(source)
     population, trigger_name = _source_coordinates(source)
     rows: list[dict[str, object]] = []
+    ordinary = {
+        metric.name: [dict(row) for row in source.moments_for_method(metric, Method.unadjusted())]
+        for metric, _scalar, _categorical, _fitted in requests
+    }
+    rowless = [
+        metric.name
+        for metric, scalar, categorical, fitted in requests
+        if not ordinary[metric.name] and (scalar or categorical or fitted)
+    ]
+    if rowless and any(ordinary.values()):
+        refuse(_EMPTY_FAMILY, metric=rowless[0])
+    if not any(ordinary.values()):
+        return []
     for metric, scalar, categorical, fitted in requests:
+        ordinary_rows = ordinary[metric.name]
         cell_evidence: list[tuple[Any, CategoricalCells]] = []
         fitted_methods = list(fitted)
         for method in categorical:
@@ -1147,9 +1172,6 @@ def portable_cuped_rows(
                 fitted_methods.append(method)
             else:
                 cell_evidence.append((method, evidence))
-        ordinary_rows = [
-            dict(row) for row in source.moments_for_method(metric, Method.unadjusted())
-        ]
         rows.extend(ordinary_rows)
         for method in scalar:
             family = source.moments_for_method(metric, method)

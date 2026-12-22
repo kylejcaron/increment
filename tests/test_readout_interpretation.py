@@ -3,6 +3,7 @@
 import json
 import re
 import warnings
+from fractions import Fraction
 from typing import Any, cast
 
 import pandas as pd
@@ -137,11 +138,40 @@ def test_explicit_non_significance_suppresses_excluding_interval_claim():
     assert "increase" not in interpretation.lower()
 
 
-def _mean_frame(*, n_control=100, n_treatment=100, constant_guard=False):
+def test_one_sided_split_metric_side_reports_the_split_not_the_margin():
+    from types import SimpleNamespace
+
+    from increment._interpretation import render_effect_interpretation
+
+    # Disconnected rays: one lies below the tested null and the other above it.
+    components = (SimpleNamespace(lower=None, upper=0.8), SimpleNamespace(lower=1.2, upper=None))
+    row = SimpleNamespace(
+        value_scale="relative",
+        null_lift=-0.10,
+        null_abs=None,
+        alternative="greater",
+        stat_sig=True,
+        sequential_result=SimpleNamespace(
+            rejects=lambda: True,
+            bounds=SimpleNamespace(
+                status="available", components=components, level=0.95, alpha=0.05
+            ),
+        ),
+        metric_rejection_side=lambda: "split",
+    )
+
+    interpretation = render_effect_interpretation(row)
+
+    assert interpretation is not None
+    assert "spans both sides of the tested null" in interpretation
+    assert "margin met" not in interpretation
+
+
+def _mean_frame(*, n_control=100, n_treatment=100, treatment_shift=0.2, constant_guard=False):
     rows = []
     for group, count, shift in (
         ("control", n_control, 0.0),
-        ("treatment", n_treatment, 0.2),
+        ("treatment", n_treatment, treatment_shift),
     ):
         for i in range(count):
             rows.append(
@@ -166,6 +196,7 @@ def _run_mean(
     control="control",
     sensitivity_methods=None,
     prior=None,
+    alpha=0.05,
 ):
     if control != "control":
         frame = frame.copy()
@@ -178,6 +209,7 @@ def _run_mean(
     metrics = [MetricSpec(name="value", type="mean")]
     plan = AnalysisPlan(
         primary="value",
+        alpha=alpha,
         guardrails=[ExperimentMetric(metric="guard", margin=0.02)] if guardrail else [],
     )
     if guardrail:
@@ -618,7 +650,7 @@ def test_compliance_date_missing_control_does_not_blame_the_treatment_arm():
     import datetime as dt
 
     from increment._day_axis import _missing_compliance_rows
-    from increment._evidence_types import ComplianceArm, ComplianceSummary
+    from increment.evidence import ComplianceArm, ComplianceSummary
 
     summary = ComplianceSummary(
         "s", "clicked", 7, True, None, None, (ComplianceArm("treatment", 20, 10),)
@@ -1313,6 +1345,38 @@ def test_sequential_text_labels_ratio_geometry_for_finite_unbounded_and_disconne
     )
 
 
+@pytest.mark.parametrize("alternative", ["less", "two-sided"])
+def test_negative_control_ratio_interpretation_follows_the_metric_direction(alternative):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    treatment = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    row = _evaluate_ratio(control, treatment, alternative=alternative)
+    assert row.stat_sig() is True
+    assert row.metric_rejection_side() == "less"
+    text = render_readout_text(interpret_readout([row], None))
+    assert "effect direction supported (decrease)" in text
+    assert "increase" not in text
+
+
+@pytest.mark.parametrize(
+    ("treatment", "null_lift", "direction"),
+    [
+        ([(-8, 1), (-7, 1), (-9, 1)] * 40, Fraction(-1, 10), "increase"),
+        ([(-12, 1), (-11, 1), (-13, 1)] * 40, Fraction(1, 10), "decrease"),
+    ],
+    ids=["metric-increase-negative-margin", "metric-decrease-positive-margin"],
+)
+def test_negative_control_nonzero_null_reads_the_metric_direction(treatment, null_lift, direction):
+    from tests.estimation.test_asymptotic_joint import _evaluate_ratio
+
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    row = _evaluate_ratio(control, treatment, null_lift=null_lift)
+    assert row.stat_sig() is True
+    text = render_readout_text(interpret_readout([row], None))
+    assert f"effect direction supported ({direction})" in text
+
+
 @pytest.mark.parametrize(
     ("alternative", "open_end"),
     [("less", "(−∞, "), ("greater", ", ∞)")],
@@ -1338,6 +1402,91 @@ def test_relative_effects_and_their_sets_read_in_percent():
         assert shown == pytest.approx([value * 100 for value in expected], rel=1e-5, abs=1e-9)
         null = next(line for line in text.splitlines() if line.startswith(f"{row.metric} test"))
         assert null.endswith(f"{row.null_lift * 100:.6g}%.")
+
+
+def test_tiny_alpha_reports_its_confidence_without_rounding_to_one_hundred():
+    # alpha=0.0001 is 99.99% confidence; one-decimal rounding reads it as 100.0%.
+    from increment import render, run
+
+    results = _run_mean(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0), alpha=0.0001
+    )
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 99.99% confidence.")
+    assert "excludes zero at 99.99% confidence" in text
+    assert "100%" not in text and "100.0%" not in text
+
+    experiment, resolver = from_frame(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="value", type="mean")],
+        plan=AnalysisPlan(primary="value", alpha=0.0001),
+    )
+    brief = render(run(experiment, resolver), "brief")
+    (line,) = [line for line in brief.splitlines() if line.startswith("value /")]
+    assert line.count("99.99% confidence") == 2
+    assert "100% confidence" not in line and "100.0%" not in line
+
+
+def test_alpha_below_double_precision_keeps_a_visible_positive_budget():
+    results = _run_mean(
+        _mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0), alpha=1e-17
+    )
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 100% (α=1e-17) confidence.")
+
+
+def test_sub_double_precision_sequential_budget_labels_exactly_in_brief_and_full():
+    # 1e-400 underflows binary64; the sequential budget must reach the labels unrounded.
+    from fractions import Fraction
+
+    from increment import render, run
+    from increment.estimators import SequentialCell
+    from tests.test_asymptotic_public_sources import _analysis, _frame, _plan
+
+    metric = MetricSpec(name="outcome", type="mean")
+    cells = (SequentialCell(metric="outcome", group_id="treatment", alpha=Fraction(1, 10**400)),)
+    plan = _plan([metric], cells=cells)
+    # Bounded set (mean^2 > k * var at this budget), so the full effect line carries a label.
+    experiment, resolver = _analysis(_frame([100, 101] * 30, [108, 110] * 30), [metric], plan)
+    capture_sequential(experiment, resolver, finalized=True)
+    result = run(experiment, resolver)
+    brief = render(result, "brief")
+    (line,) = [line for line in brief.splitlines() if line.startswith("outcome /")]
+    assert "100% (α=1e-400) confidence" in line
+    assert "100% confidence" not in line
+    full = render(result, "full")
+    (effect,) = [line for line in full.splitlines() if line.startswith("outcome (primary")]
+    assert effect.endswith("at 100% (α=1e-400) confidence.")
+
+
+def test_finite_scientific_relative_effect_renders_without_overflowing_to_inf():
+    # Means 1.45e-154 and 2.9e153: the relative lift is about 2e307, i.e. 2e309 percent.
+    rows = []
+    for group, base in (("control", 1e-154), ("treatment", 2e153)):
+        for i in range(10):
+            rows.append({"unit": f"{group}-{i}", "arm": group, "value": base * (1 + i / 10)})
+    results = _run_mean(pd.DataFrame(rows))
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert "inf" not in primary
+    assert "2e+309%" in primary
+
+
+def test_ordinary_alpha_still_reads_as_ninety_five_percent_confidence():
+    results = _run_mean(_mean_frame(n_control=400, n_treatment=400, treatment_shift=2.0))
+    text = render_readout_text(_interpret(results))
+    primary = next(line for line in text.splitlines() if line.startswith("value (primary"))
+    assert primary.endswith("at 95% confidence.")
 
 
 def test_point_only_lift_does_not_render_an_interval():
@@ -1784,6 +1933,85 @@ def test_point_only_percent_brief_label_uses_the_additive_confidence():
 
     row = _percent_contrast_row(_PERCENT_POINT_ONLY_ROWS)
     assert row.lift.alpha is None
+    assert row.estimate.alpha == 0.05
     text = render_brief_qualification(row)
     assert text is not None
-    assert f"{1 - row.estimate.alpha:.1%} confidence" in text
+    assert "95% confidence" in text
+
+
+def _two_day_panel_views_run():
+    import datetime as dt
+
+    from increment import run
+
+    # Each unit appears on both days, so cumulative values sum the two days per unit.
+    day_one = dt.date(2026, 2, 1)
+    day_two = dt.date(2026, 2, 2)
+    arms = {
+        day_one: {"control": [3, 4, 5], "treatment": [6, 8, 10]},
+        day_two: {"control": [3, 4, 5], "treatment": [1.5, 2, 2.5]},
+    }
+    rows = [
+        {
+            "user_id": f"{arm[0]}{i}",
+            "variant": arm,
+            "day": day,
+            "exposed": day_one,
+            "revenue": float(value),
+        }
+        for day, by_arm in arms.items()
+        for arm, values in by_arm.items()
+        for i, value in enumerate(values)
+    ]
+    exp, reader = from_frame(
+        pd.DataFrame(rows),
+        shape="panel",
+        unit="user_id",
+        group="variant",
+        date="day",
+        exposure_date="exposed",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="revenue")],
+        plan=AnalysisPlan(primary="revenue"),
+    )
+    return exp, reader, run
+
+
+def test_daily_and_as_of_effects_on_one_date_name_their_views():
+    from increment import render
+    from increment.result_envelope import AnalysisEnvelope
+
+    exp, reader, run = _two_day_panel_views_run()
+    with reader:
+        result = run(
+            exp.with_views(View.daily(), View(view="asof", grain="asof")),
+            reader,
+        )
+    restored = AnalysisEnvelope.from_payload(json.loads(json.dumps(result.envelope.to_payload())))
+
+    for audience_text in (render(result, "brief"), render(restored, "brief")):
+        day_two = [
+            line
+            for line in audience_text.splitlines()
+            if "date=2026-02-02" in line and "effect=" in line
+        ]
+        # Daily: treatment mean 2 against control mean 4 is -50%.
+        (daily,) = [line for line in day_two if "effect=-50%" in line]
+        # As-of: per-unit sums over both days give 10 against 8, which is +25%.
+        (as_of,) = [line for line in day_two if "effect=25%" in line]
+        assert "view=daily" in daily
+        assert "view=as-of" in as_of
+
+
+def test_single_view_brief_omits_view_qualifiers():
+    from increment import render
+
+    exp, reader, run = _two_day_panel_views_run()
+    with reader:
+        result = run(exp.with_views(View.daily()), reader)
+
+    assert "view=" not in render(result, "brief")

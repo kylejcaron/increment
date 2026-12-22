@@ -1171,7 +1171,7 @@ def test_categorical_decode_preserves_trigger_identity():
             return self.context.trigger_name
 
         def moments_for_method(self, metric, method, *, by=()):
-            return []
+            return [{"group_id": "control"}, {"group_id": "treatment"}]
 
     method = Method.cuped_multicovariate(
         covariates=(CupedCovariate(name="segment", kind="categorical"),)
@@ -1193,7 +1193,7 @@ def test_categorical_decode_preserves_trigger_identity():
             categorical_cells=lambda _metric, _method: cells,
             identity={"source_id": "snapshot"},
         )
-        envelope = next(row for row in rows if row["record_kind"] == "cuped_evidence")
+        envelope = next(row for row in rows if row.get("record_kind") == "cuped_evidence")
         decoded.append(parse_cuped_evidence(envelope["cuped_evidence"]).cells)
     assert decoded[0] is not None and decoded[1] is not None
     with pytest.raises(InvalidRequestError):
@@ -1236,7 +1236,7 @@ def test_portable_cuped_envelope_preserves_triggered_adapter_identity():
             return self.context.trigger_name
 
         def moments_for_method(self, metric, method, *, by=()):
-            return []
+            return [{"group_id": "control"}, {"group_id": "treatment"}]
 
     source = TriggeredAdapter()
     method = Method.cuped_multicovariate(
@@ -1257,7 +1257,7 @@ def test_portable_cuped_envelope_preserves_triggered_adapter_identity():
         categorical_cells=lambda _metric, _method: cells,
         identity={"source_id": "snapshot"},
     )
-    envelope = next(row for row in rows if row["record_kind"] == "cuped_evidence")
+    envelope = next(row for row in rows if row.get("record_kind") == "cuped_evidence")
     decoded = parse_cuped_evidence(envelope["cuped_evidence"])
     assert (decoded.population, decoded.trigger_name) == ("triggered", "activation")
 

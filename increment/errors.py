@@ -377,6 +377,43 @@ _BUILTIN_PROVIDER_UNAVAILABLE = RefusalSpec(
 )
 
 
+def _names_suffix(names: Sequence[str]) -> str:
+    return f" ({', '.join(names)})" if names else ""
+
+
+_PERCENTILE_WINSOR_SUPPORTED_PATH = (
+    "the supported fixed-horizon path requires raw independent units and a supported "
+    "two-sided winsor inference specification"
+)
+
+
+def _percentile_winsor_message(
+    *,
+    view: str | None = None,
+    names: Sequence[str] = (),
+    route: str = _PERCENTILE_WINSOR_SUPPORTED_PATH,
+) -> str:
+    subject = "this analysis" if view is None else f"{view}()"
+    return (
+        f"{subject} does not support inference for percentile-winsorized metrics"
+        f"{_names_suffix(names)} for this design; {route}"
+    )
+
+
+# Raised by the readout engine and by the arm contract; one spec object keeps the two identical.
+PERCENTILE_WINSOR_SPEC = RefusalSpec(
+    "readout.metric.percentile_winsorization",
+    CapabilityError,
+    _percentile_winsor_message,
+)
+
+# Codes raised by more than one module. A module without its own registry entry
+# for one of these reads it from here, so each code keeps a single spec object.
+SHARED_REFUSALS: Mapping[str, RefusalSpec] = MappingProxyType(
+    {PERCENTILE_WINSOR_SPEC.code: PERCENTILE_WINSOR_SPEC}
+)
+
+
 def refuse(spec: RefusalSpec, /, **context: object) -> NoReturn:
     """Render one refusal and raise its declared coded error type."""
     message = spec.render(**context)
@@ -552,13 +589,14 @@ def warn(
         warnings.warn(instance, stacklevel=stacklevel + 1)
 
 
-def unwrap_coded(exc: ValidationError) -> None:
+def unwrap_coded(exc: ValidationError, *, code: str | None = None) -> None:
     """Re-raise the first coded refusal buried in a pydantic ``ValidationError``.
 
     Use this at schema boundaries such as ``TypeAdapter`` or an ordinary
     ``BaseModel`` containing a ``CodedModel``. Returns (does nothing) if no
     coded error is found, so the caller can re-raise the original
     ``ValidationError`` unchanged.
+    When ``code`` is given, only a refusal carrying that code is raised.
 
     The raised refusal is a copy of the one ``exc`` holds, carrying the
     validator's traceback and notes; every error ``exc`` holds is then left
@@ -568,7 +606,14 @@ def unwrap_coded(exc: ValidationError) -> None:
     process.
     """
     held = [err.get("ctx", {}).get("error") for err in exc.errors()]
-    inner = next((error for error in held if isinstance(error, CodedError)), None)
+    inner = next(
+        (
+            error
+            for error in held
+            if isinstance(error, CodedError) and (code is None or error.code == code)
+        ),
+        None,
+    )
     if inner is None:
         return
     surfaced = copy.copy(inner).with_traceback(inner.__traceback__)
@@ -1023,6 +1068,12 @@ RETIRED_CODES: Mapping[str, str | tuple[str, ...] | None] = MappingProxyType(
         "estimation.targeting.treatment_binary": "estimation.cate.treatment_binary",
         "estimation.variance.cluster_outcome_moments_needs_ref_den": "estimation.variance.ratio_moments_needs_ref_den",
         "estimation.variance.cluster_uptake_moments_nonpositive_size": "estimation.variance.cluster_outcome_moments_nonpositive_size",
+        "estimation.variance.ratio_residual_variance": (
+            "estimation.variance.non_finite_moment",
+            "estimation.variance.ratio_se_final_not_representable",
+        ),
+        "estimation.variance.ratio_se_sqrt_not_representable": "estimation.variance.ratio_se_final_not_representable",
+        "estimation.variance.ratio_variance_term": "estimation.variance.ratio_se_final_not_representable",
         "estimation.winsor.bootstrap_replicate_failure": None,
         "estimation.winsor.bootstrap_tail_unresolved": None,
         "estimation.winsor.empty_region": None,
@@ -1046,6 +1097,7 @@ RETIRED_CODES: Mapping[str, str | tuple[str, ...] | None] = MappingProxyType(
         "power.alpha": "estimation.diagnostics.alpha",
         "power.segment_pairwise_minimum_n_per_arm_too_small": "power.segment_pairwise_achieved_n_per_arm_too_small",
         "power.sequential_power_enclosure_se_full_finite": "power.se_full_finite",
+        "power.solved_too_small": None,
         "power.units_per_week": "power.units_per_week_finite_positive",
         "power.var_finite_strictly": "estimation.meta.var_finite_strictly",
         "query.builder.operation": (

@@ -282,6 +282,43 @@ class TestSandwichSEExactness:
         assert res.mean_shrinkage == pytest.approx(float(expected_lam.mean()), rel=1e-8)
 
 
+class TestMixedVarianceReference:
+    """pooling='none' on balanced levels: the effect and clustered SE are the
+    direct level-contrast values, while se_unadjusted is the independent-unit
+    Welch SE on the same cells, so their comparison is nonzero with no pooling."""
+
+    K = 48
+    N_PER_ARM = 20.0
+
+    def test_level_contrast_oracle_and_independent_unit_reference(self):
+        g = np.arange(self.K)
+        control_mean = 10.0 + 8.0 * (g % 4)
+        increment = 0.5 + 0.1 * (g % 3)
+        n = np.full(self.K, self.N_PER_ARM)
+        s_c = n * control_mean
+        s_t = n * (control_mean + increment)
+        q_c = 20.0 + s_c**2 / n
+        q_t = 20.0 + s_t**2 / n
+
+        gg, d, y = _dense(n, s_c, q_c, n, s_t, q_t)
+        contrasts = np.array(
+            [y[(gg == k) & (d == 1)].mean() - y[(gg == k) & (d == 0)].mean() for k in range(self.K)]
+        )
+        oracle_cluster_se = contrasts.std(ddof=1) / np.sqrt(self.K)
+        oracle_independent_se = np.sqrt(
+            y[d == 1].var(ddof=1) / (d == 1).sum() + y[d == 0].var(ddof=1) / (d == 0).sum()
+        )
+
+        res = absorb_one_way(n, s_c, q_c, n, s_t, q_t, pooling="none")
+        assert res.effect == pytest.approx(0.6, rel=1e-12)
+        assert res.effect == pytest.approx(contrasts.mean(), rel=1e-12)
+        assert res.se == pytest.approx(oracle_cluster_se, rel=1e-8)
+        assert res.se_unadjusted == pytest.approx(oracle_independent_se, rel=1e-8)
+        assert res.se_reduction == pytest.approx(
+            1.0 - oracle_cluster_se / oracle_independent_se, rel=1e-8
+        )
+
+
 def _cell(n: float, mean: float, var: float) -> tuple[float, float, float]:
     """Exact cell moments (n, sum, sumsq) for a given mean and ddof-1 variance."""
     return n, n * mean, n * mean**2 + (n - 1.0) * var

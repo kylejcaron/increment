@@ -41,6 +41,7 @@ from increment.semantics.models import (
     Definitions,
     FactSource,
     MeanMetric,
+    Metric,
     RatioMetric,
     TotalMetric,
 )
@@ -75,6 +76,27 @@ _REPORT_REFUSAL = RefusalSpec(
     CapabilityError,
     lambda *, errors: "report cannot serve:\n  - " + "\n  - ".join(errors),
 )
+
+
+def _entity_admission_errors(name: str, m: Metric, defs: Definitions) -> list[str]:
+    """Entity-scoped report metrics need their entity declared by each fact source they read."""
+    if isinstance(m, RatioMetric):
+        operands = (("numerator ", m.numerator.fact), ("denominator ", m.denominator.fact))
+    elif isinstance(m, (MeanMetric, ConversionMetric, ActiveMetric)):
+        operands = (("", m.fact),)
+    else:
+        return []
+    errors: list[str] = []
+    for role, fact in operands:
+        fs = _find_fact_source(defs, fact)[0]
+        if m.entity not in fs.entities:
+            errors.append(
+                f"'{name}': the {role}fact source '{fs.name}' does not declare entity "
+                f"'{m.entity}' (declares {sorted(fs.entities)}); the metric cannot be "
+                "reported at that grain"
+            )
+    return errors
+
 
 # Aggregations whose "no events" value is a true zero for a population unit.
 _ZERO_FILL_AGGS = frozenset({"conversion", "sum", "count", "count_distinct", "avg_calendar_day"})
@@ -114,6 +136,8 @@ class MetricTrend:
     total/active (no variance concept). `grain` keeps materialized rows
     self-describing across grains. `window` is the rolling trailing-day
     size (total/active only), NULL for every calendar-bucket trend.
+    A NULL dimension value with `n > 0` is the missing-value segment; with
+    `n = 0` it marks an empty period, which carries no value.
 
     `period_complete` is true once the metric's own fact has any event at
     or past the period's end (`period_end <= max(fact ts)`), so a period
@@ -350,6 +374,26 @@ class MetricTrends:
             if m.type in _REFUSED_TYPES:
                 errors.append(f"'{name}': {_REFUSED_TYPES[m.type]}")
                 continue
+            if isinstance(m, MeanMetric) and m.winsorization is not None:
+                errors.append(
+                    f"'{name}': winsorized means are not reported from raw values; the cap "
+                    "is a fixed-horizon experiment rule, so read it through captured "
+                    "experiment reads in from_definitions"
+                )
+            if isinstance(m, RatioMetric):
+                parts = [m.numerator, m.denominator]
+            elif isinstance(m, MeanMetric):
+                parts = [m]
+            else:
+                parts = []
+            if any(part.aggregation == "count_distinct" for part in parts):
+                errors.append(
+                    f"'{name}': count_distinct is not reported on calendar trends; "
+                    "calendar parts keep only daily sums, which cannot recover the distinct "
+                    "raw values per unit. Use total count_distinct for distinct raw values "
+                    "over the period"
+                )
+            errors.extend(_entity_admission_errors(name, m, self._defs))
             if by:
                 if m.type == "ratio":
                     errors.append(
@@ -466,6 +510,7 @@ class MetricTrends:
             unit_day_stats,
         )
         from increment.query.calendar import (
+            _rolling_spine,
             active_period_values,
             asof_property_table,
             calendar_periods,
@@ -629,7 +674,7 @@ class MetricTrends:
                 ci_lb=null_f64,
                 ci_ub=null_f64,
             )
-            # A rolling trend also reads the days its first window looks back over.
+            # A rolling trend reads only the days inside the windows it emits.
             return self._with_null_counts(
                 MetricTrend(
                     self._finalize(out, dim_names),
@@ -647,6 +692,7 @@ class MetricTrends:
                 first_day=start - dt.timedelta(days=(window or 1) - 1),
                 edge=edge,
                 offset=offset,
+                windows=_rolling_spine(periods, window) if window is not None else None,
             )
 
         denominator: Literal["active", "population"] = (
@@ -843,11 +889,13 @@ class MetricTrends:
         edge: dt.date,
         offset: dt.timedelta,
         population: ir.Table | None = None,
+        windows: ir.Table | None = None,
     ) -> MetricTrend:
         """*trend*, counting the NULL values of facts without a declared ``missing`` rule
         among the rows it reads: each ref's rows dated ``[first_day, edge]`` under the day
-        boundary, within the (unit, period) rows of the trend's *population*, which leaves
-        out a row without a unit. A total or active trend has no unit layer and passes none.
+        boundary, within *windows* when given (a rolling trend's emitted windows), and within
+        the (unit, period) rows of the trend's *population*, which leaves out a row without a
+        unit. A total or active trend has no unit layer and passes none.
 
         A range holding no day reads no row, so the trend carries no count. Its count row
         would also be lost: DuckDB before 1.4 returns no row for a statement whose shared
@@ -879,6 +927,14 @@ class MetricTrends:
                 (rows._trend_day >= ibis.literal(first_day))
                 & (rows._trend_day <= ibis.literal(edge))
             )
+            if windows is not None:
+                rows = rows.semi_join(
+                    windows,
+                    [
+                        rows._trend_day >= windows.window_start,
+                        rows._trend_day <= windows.period_end,
+                    ],
+                )
             if population is not None:
                 period = period_start_expr(
                     rows._trend_day,

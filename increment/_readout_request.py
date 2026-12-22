@@ -21,7 +21,7 @@ from increment.errors import (
     RefusalSpec,
     refuse,
 )
-from increment.estimation._readout_refusals import READOUT_REFUSALS
+from increment.estimation._readout_refusals import READOUT_REFUSALS, refuse_percentile_winsorization
 from increment.sources import EvidenceSource, Grain
 
 if TYPE_CHECKING:
@@ -221,6 +221,8 @@ def _validate_typed_arm_compatibility(request: ReadoutRequest) -> None:  # noqa:
             context["metric"] = metric.name
         if support.refusal_code == "arm.adjustment.sequential_prior":
             context["metrics"] = (metric.name,)
+        if support.refusal_code == "readout.metric.percentile_winsorization":
+            refuse_percentile_winsorization(request.view, (metric.name,))
         refuse_unsupported(support, **context)
 
 

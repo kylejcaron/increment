@@ -17,6 +17,7 @@ from increment._source_identity import source_identity
 from increment._source_types import declared_evidence
 from increment.breakout.estimates import LiftEstimates
 from increment.decision import evidence_request_procedure
+from increment.declarations import estimand_for_selector
 from increment.errors import CapabilityError, CodedError
 from increment.estimation.adjust import weight_diagnostics_projection
 from increment.estimation.assignment_integrity import assignment_integrity
@@ -321,27 +322,25 @@ def observational_expected(selected, configs, design, plan, *, value_scale, arms
             if group_id == control:
                 continue
             for method in methods:
+                estimand = (
+                    "itt" if _is_unadjusted_method(method) else estimand_for_selector(method.name)
+                )
                 cells.append(
                     ExpectedCell(
                         metric.name,
                         group_id,
                         method.name,
                         roles[method.name],
-                        "plr_slope"
-                        if method.name == "dml"
-                        else "itt"
-                        if _is_unadjusted_method(method)
-                        else "ate",
+                        estimand,
                         plan.procedures[metric.name].alternative,
                         (value_scale or {}).get(metric.name, "relative"),
                         tuple(
                             name
                             for name, present in (
-                                ("ate", method.name == "dml"),
+                                ("ate", estimand not in {"ate", "itt"}),
                                 (
                                     "overlap_subpopulation_ate",
-                                    trimmed_target_possible
-                                    and method.name not in {"dml", "unadjusted"},
+                                    trimmed_target_possible and estimand == "ate",
                                 ),
                             )
                             if present
@@ -507,7 +506,7 @@ def decision_request_snapshot(request, configs, design):
     }
 
 
-def _project_scoped_row(row, failure, scope):
+def _project_scoped_row(row, failure, scope, *, weighted: bool | None = None):
     if failure is None and row.failure_code is not None:
         failure = DecisionFailure(
             hypothesis=CellKey.from_row(row).hypothesis(),
@@ -522,7 +521,12 @@ def _project_scoped_row(row, failure, scope):
             "sampling_reason_context": None if failure is None else freeze(failure.context),
             "failure_code": None if failure is None else failure.code,
             "failure_context": None if failure is None else freeze(failure.context),
-            **weight_diagnostics_projection(row.method, row=row, failure=failure),
+            **weight_diagnostics_projection(
+                row.method,
+                row=row,
+                failure=failure,
+                weighted=weighted,
+            ),
         }
     )
 
@@ -745,6 +749,9 @@ def scope_design_results(  # noqa: PLR0913, PLR0915
             row,
             failure,
             {**projection, "metric_type": declared_metric_type(row, metric_types)},
+            weighted=False
+            if design.mechanism != "observational" or row.estimand == "itt"
+            else None,
         )
 
     output = [project(row, None) for row in rows]

@@ -8,7 +8,7 @@ Context keys include template fields, explicitly declared keys and named rendere
 
 ## Registered refusal codes
 
-[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`holdout.*`](#family-holdout) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`overlap.*`](#family-overlap) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
+[`absorption.*`](#family-absorption) · [`adjust.*`](#family-adjust) · [`allocation.*`](#family-allocation) · [`analysis.*`](#family-analysis) · [`arm.*`](#family-arm) · [`arm_planning.*`](#family-arm_planning) · [`artifact.*`](#family-artifact) · [`artifact_contract.*`](#family-artifact_contract) · [`breakout.*`](#family-breakout) · [`cate.*`](#family-cate) · [`comparison.*`](#family-comparison) · [`compatibility.*`](#family-compatibility) · [`contrast.*`](#family-contrast) · [`conversion_inference.*`](#family-conversion_inference) · [`dashboard.*`](#family-dashboard) · [`decision.*`](#family-decision) · [`definition.*`](#family-definition) · [`design.*`](#family-design) · [`estimation.*`](#family-estimation) · [`evidence.*`](#family-evidence) · [`facade.*`](#family-facade) · [`family.*`](#family-family) · [`frame.*`](#family-frame) · [`holdout.*`](#family-holdout) · [`identification.*`](#family-identification) · [`impute.*`](#family-impute) · [`install.*`](#family-install) · [`integrity.*`](#family-integrity) · [`kernel.*`](#family-kernel) · [`logged_policy.*`](#family-logged_policy) · [`model.*`](#family-model) · [`moments.*`](#family-moments) · [`overlap.*`](#family-overlap) · [`package.*`](#family-package) · [`plan.*`](#family-plan) · [`portfolio.*`](#family-portfolio) · [`power.*`](#family-power) · [`query.*`](#family-query) · [`readout.*`](#family-readout) · [`report.*`](#family-report) · [`reporting.*`](#family-reporting) · [`results.*`](#family-results) · [`sensitivity.*`](#family-sensitivity) · [`sequential.*`](#family-sequential) · [`simulate.*`](#family-simulate) · [`source.*`](#family-source) · [`store.*`](#family-store) · [`tables.*`](#family-tables) · [`unit_cycle.*`](#family-unit_cycle) · [`wire.*`](#family-wire)
 
 <span id="family-absorption"></span>
 
@@ -140,7 +140,7 @@ Context keys include template fields, explicitly declared keys and named rendere
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L257).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L258).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -201,6 +201,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 <span id="family-analysis"></span>
 
 ## `analysis.*`
+
+<span id="analysis.planning_baseline.ambiguous_compliance"></span>
+
+### `analysis.planning_baseline.ambiguous_compliance`
+
+**Cause and message:**
+
+<p>the pilot&#x27;s treatment arms give different sample uptake contrasts against control {control_group!r} ({candidates!r}), so a scalar compliance would depend on which arm is used; restrict the source to control and the one treatment arm the plan targets</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `candidates`, `control_group`
+
+**Registering modules:** `increment._planning_baseline`
 
 <span id="analysis.planning_baseline.cluster_icc_not_estimable"></span>
 
@@ -304,7 +320,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L99).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L106).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -372,7 +388,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -388,7 +404,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -404,7 +420,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -420,7 +436,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -436,7 +452,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -452,7 +468,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -468,7 +484,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -484,7 +500,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -500,7 +516,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -516,7 +532,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -532,7 +548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -548,7 +564,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -564,7 +580,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -580,7 +596,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -596,7 +612,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -812,7 +828,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -828,7 +844,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -860,7 +876,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1068,7 +1084,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1084,7 +1100,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1100,7 +1116,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1132,7 +1148,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1148,7 +1164,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1164,7 +1180,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1180,7 +1196,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1196,7 +1212,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1212,7 +1228,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1260,7 +1276,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1276,7 +1292,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1292,7 +1308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1324,7 +1340,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1356,7 +1372,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1392,7 +1408,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L331).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/query/artifact_contract.py#L347).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1412,7 +1428,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/breakout/estimates.py#L186).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/breakout/estimates.py#L190).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1534,6 +1550,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.breakout.estimates`
 
+<span id="breakout.daily_metric.interval_reason_mismatch"></span>
+
+### `breakout.daily_metric.interval_reason_mismatch`
+
+**Cause and message:**
+
+<p>interval_unavailable_reason must be the not-representable code exactly when a present value has no interval bounds, and None otherwise</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.breakout.estimates`
+
 <span id="breakout.metric_found_group"></span>
 
 ### `breakout.metric_found_group`
@@ -1556,7 +1588,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>cannot price a rollout for metrics whose preferred_direction is not &#x27;increase&#x27;: {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Drop it from metrics=, and from the estimates too if they carry it: pricing follows the estimates, while the declaration this refusal reads comes from metrics=, so removing it from only one of the two either leaves it priced at 0.0 or re-raises this same error</p>
+<p>cannot price a rollout for metrics whose preferred_direction is not &#x27;increase&#x27;, or whose retained rows and declarations disagree: {misdirected}; the selection rule keeps segments whose lift EXCEEDS the cost, which presumes larger is better, so pricing a decrease-preferred metric would recommend the segments that moved worst. Remove the metric from the estimates and from metrics=: retained row directions are always checked, and a declaration cannot override them</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -1950,21 +1982,37 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.breakout.heterogeneity`
 
+<span id="breakout.segment_contrast_raw_evidence_unavailable"></span>
+
+### `breakout.segment_contrast_raw_evidence_unavailable`
+
+**Cause and message:**
+
+<p>segment_contrast needs the sampling estimate and standard error saved with each LATE or absolute uptake segment, and this saved segment does not have them; re-run the breakout view (run(experiment, reader) with View.breakout(...)) to save them, or exclude this segment</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.breakout.heterogeneity`
+
 <span id="breakout.segment_contrast_reference_fixed_horizon"></span>
 
 ### `breakout.segment_contrast_reference_fixed_horizon`
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/breakout/heterogeneity.py#L115).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L38).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `dimension_value`, `dof`, `inference`, `reference_df`, `reference_kind`
+**Context keys:** `dimension_value`, `dof`, `inference`, `planning`, `reference_df`, `reference_kind`
 
-**Registering modules:** `increment.breakout.heterogeneity`
+**Registering modules:** `increment.breakout.heterogeneity`, `increment.estimation._readout_refusals`, `increment.power.pairwise`
 
 <span id="breakout.segment_heterogeneity_rebuild"></span>
 
@@ -2274,6 +2322,138 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.cate`
 
+<span id="cate.policy.direction"></span>
+
+### `cate.policy.direction`
+
+**Cause and message:**
+
+<p>{caller} fits a targeting policy that maximizes the lift of {metric!r}, but {metric!r} is declared preferred_direction={direction!r}. A policy is defined only for increase-oriented metrics. Use estimate_cate or validate_cate for the raw effect, which is not direction-specific.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `caller`, `direction`, `metric`
+
+**Registering modules:** `increment.cate`
+
+<span id="family-comparison"></span>
+
+## `comparison.*`
+
+<span id="comparison.design_unsupported"></span>
+
+### `comparison.design_unsupported`
+
+**Cause and message:**
+
+<p>Comparison is not supported for this design: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.evaluate_failed"></span>
+
+### `comparison.evaluate_failed`
+
+**Cause and message:**
+
+<p>Comparison evaluate raised an exception for {metric}/{comparison}: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `comparison`, `ds`, `metric`, `reason`, `treatment`, `view_hash`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.metric_unsupported"></span>
+
+### `comparison.metric_unsupported`
+
+**Cause and message:**
+
+<p>Comparison is not supported for this metric type: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `metric`, `reason`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.no_runnable_view"></span>
+
+### `comparison.no_runnable_view`
+
+**Cause and message:**
+
+<p>No selected view can run this comparison: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `comparison`, `metric`, `reason`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.request_invalid"></span>
+
+### `comparison.request_invalid`
+
+**Cause and message:**
+
+<p>Comparison request {item} is invalid: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `item`, `reason`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.result_invalid"></span>
+
+### `comparison.result_invalid`
+
+**Cause and message:**
+
+<p>Comparison result for {metric}/{comparison} is invalid: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `comparison`, `ds`, `metric`, `reason`, `treatment`, `view_hash`
+
+**Registering modules:** `increment.comparisons`
+
+<span id="comparison.sequential_unsupported"></span>
+
+### `comparison.sequential_unsupported`
+
+**Cause and message:**
+
+<p>Comparison is not supported for sequential runs: {reason}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `UnsupportedRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.comparisons`
+
 <span id="family-compatibility"></span>
 
 ## `compatibility.*`
@@ -2336,7 +2516,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -2352,7 +2532,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -2368,7 +2548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L240).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/compatibility.py#L241).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -4698,6 +4878,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
 
+<span id="definition.ratio.window_mismatch"></span>
+
+### `definition.ratio.window_mismatch`
+
+**Cause and message:**
+
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/models.py#L79).
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `DefinitionError`
+
+**Context keys:** `message`
+
+**Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
+
 <span id="definition.ratio_metric.numerator_denominator_differ"></span>
 
 ### `definition.ratio_metric.numerator_denominator_differ`
@@ -5498,6 +5694,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
 
+<span id="definition.unit_day.observation_cutoff_timezone"></span>
+
+### `definition.unit_day.observation_cutoff_timezone`
+
+**Cause and message:**
+
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/semantics/models.py#L79).
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `DefinitionError`
+
+**Context keys:** `message`
+
+**Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
+
 <span id="definition.unit_day.ratio_metric_references"></span>
 
 ### `definition.unit_day.ratio_metric_references`
@@ -6168,7 +6380,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_adjust/common.py#L163).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_adjust/common.py#L164).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -6376,7 +6588,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_adjust/overlap.py#L66).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_adjust/overlap.py#L67).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -7144,7 +7356,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1753).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1830).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -7160,7 +7372,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1830).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/armstats.py#L1907).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -9234,6 +9446,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.cuped.scalar`
 
+<span id="estimation.cuped.cuped_adjusted_variance_not_representable"></span>
+
+### `estimation.cuped.cuped_adjusted_variance_not_representable`
+
+**Cause and message:**
+
+<p>CUPED-adjusted variance for arm {arm_group!r}/{arm_metric!r} is not representable in float64 (naive_var={naive_var!r}): the exact {pair} residual variance exceeds the float64 range at this slope</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm_group`, `arm_metric`, `naive_var`, `pair`
+
+**Registering modules:** `increment.estimation.cuped.scalar`
+
 <span id="estimation.cuped.pooled_theta_least"></span>
 
 ### `estimation.cuped.pooled_theta_least`
@@ -10488,7 +10716,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Method(name={self!r}) without its matching variance_reduction would label an unadjusted estimate as CUPED-adjusted.</p>
+<p>Method(name={self!r}) requires variance_reduction={self!r}; a missing or different reduction would label an estimate with an adjustment it does not apply.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -10706,6 +10934,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.declarations`
 
+<span id="estimation.estimator.ref.estimand_unsupported"></span>
+
+### `estimation.estimator.ref.estimand_unsupported`
+
+**Cause and message:**
+
+<p>Observational estimator {estimator_id!r} declares estimand {estimand!r}; observational estimators report &#x27;ate&#x27;, &#x27;plr_slope&#x27; or &#x27;overlap_subpopulation_ate&#x27;.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `estimand`, `estimator_id`
+
+**Registering modules:** `increment.declarations`
+
 <span id="estimation.estimator.ref.invalid_id"></span>
 
 ### `estimation.estimator.ref.invalid_id`
@@ -10719,6 +10963,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `estimator_id`
+
+**Registering modules:** `increment.declarations`
+
+<span id="estimation.estimator.ref.mapping_conflict"></span>
+
+### `estimation.estimator.ref.mapping_conflict`
+
+**Cause and message:**
+
+<p>Estimator {attempted_id!r} for selector {attempted_selector!r} conflicts with registered estimator {incumbent_id!r} for selector {incumbent_selector!r}.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `attempted_id`, `attempted_selector`, `incumbent_id`, `incumbent_selector`
 
 **Registering modules:** `increment.declarations`
 
@@ -12536,7 +12796,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/results.py#L652).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/results.py#L659).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -12616,7 +12876,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/results.py#L625).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/results.py#L632).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -14818,6 +15078,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.variance`
 
+<span id="estimation.variance.non_finite_moment"></span>
+
+### `estimation.variance.non_finite_moment`
+
+**Cause and message:**
+
+<p>{what}: a variance input is not finite; a variance built from non-finite moments is undefined, so the input is corrupt</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `cov_num_den`, `cross`, `den_bar`, `group_id`, `metric`, `num_bar`, `slope`, `var_den`, `var_num`, `var_x`, `var_y`, `what`
+
+**Registering modules:** `increment.estimation.variance`
+
 <span id="estimation.variance.positive_se_log"></span>
 
 ### `estimation.variance.positive_se_log`
@@ -14882,29 +15158,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.variance`
 
-<span id="estimation.variance.ratio_residual_variance"></span>
-
-### `estimation.variance.ratio_residual_variance`
-
-**Cause and message:**
-
-<p>{what}: ratio residual variance is not representable in float64 (residual={residual!r}) for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; the quadratic form overflowed at this scale</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `residual`, `what`
-
-**Registering modules:** `increment.estimation.variance`
-
 <span id="estimation.variance.ratio_residual_variance_negative"></span>
 
 ### `estimation.variance.ratio_residual_variance_negative`
 
 **Cause and message:**
 
-<p>{what}: ratio residual variance is {residual:.6g}, negative beyond floating-point rounding -- these moments are corrupt or were not produced together</p>
+<p>{what}: ratio residual variance is {residual:.6g} of its terms&#x27; own scale, negative beyond floating-point rounding -- these moments are corrupt or were not produced together</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -14936,29 +15196,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; a positive residual variance ({clamped:.6g}) underflows to a zero standard error at this scale</p>
+<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; a positive residual variance (about 1e{residual_log10:.0f}) underflows to a zero standard error at this scale</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `clamped`, `den_bar`, `num_bar`, `what`
-
-**Registering modules:** `increment.estimation.variance`
-
-<span id="estimation.variance.ratio_se_sqrt_not_representable"></span>
-
-### `estimation.variance.ratio_se_sqrt_not_representable`
-
-**Cause and message:**
-
-<p>{what}: ratio SE is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}; sqrt(residual/n)={root:.6g} over a denominator this small overflows the exponent range</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `root`, `what`
+**Context keys:** `clamped`, `den_bar`, `num_bar`, `residual_log10`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -14968,13 +15212,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>var_log_r for metric={metric!r} group={group_id!r}: the implied numerator/denominator correlation has log magnitude {log_rho:.6g}, astronomically beyond the Cauchy-Schwarz bound of 1; these moments are corrupt or were not produced together</p>
+<p>{what}: the covariance {cov_num_den:.6g} exceeds the Cauchy-Schwarz bound sqrt(var_num * var_den) for var_num={var_num:.6g} and var_den={var_den:.6g} (log magnitude of the implied correlation {log_rho:.6g}); no sample produces it, so these moments are corrupt or were not produced together</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `group_id`, `log_rho`, `metric`
+**Context keys:** `cov_num_den`, `group_id`, `log_rho`, `metric`, `var_den`, `var_num`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -15023,22 +15267,6 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `group_id`, `log_scale`, `metric`, `value`, `variance_slack`
-
-**Registering modules:** `increment.estimation.variance`
-
-<span id="estimation.variance.ratio_variance_term"></span>
-
-### `estimation.variance.ratio_variance_term`
-
-**Cause and message:**
-
-<p>{what}: the ratio variance term is not representable in float64 for num_bar={num_bar:.6g}, den_bar={den_bar:.6g}, var_den={var_den:.6g}; r*sqrt(var_den)={rooted:.6g} squares past the exponent range</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `den_bar`, `num_bar`, `rooted`, `var_den`, `what`
 
 **Registering modules:** `increment.estimation.variance`
 
@@ -15532,7 +15760,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_refusals.py#L201).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_refusals.py#L202).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16064,7 +16292,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_refusals.py#L170).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_refusals.py#L171).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16584,7 +16812,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L237).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L242).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16616,7 +16844,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L229).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/frame.py#L234).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -16744,7 +16972,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>metric {name!r}: Method(name=&#x27;cuped&#x27;) without variance_reduction=&#x27;cuped&#x27; would label an unadjusted estimate as CUPED-adjusted; use Method.cuped(...) or choose a different result label.</p>
+<p>metric {name!r}: a Method named &#x27;cuped&#x27; or &#x27;cuped_multicovariate&#x27; requires variance_reduction equal to that name, otherwise the result would carry an adjustment label it does not apply; use Method.cuped(...) or Method.cuped_multicovariate(...), or choose a different result label.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -17488,7 +17716,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>LATE requires an ExclusionRestriction with a non-empty justification; request estimands=(&#x27;itt&#x27;, &#x27;compliance&#x27;) or declare exclusion_restriction on the encouragement design (requested estimands={estimands!r})</p>
+<p>LATE requires an ExclusionRestriction with a non-empty justification; for ITT and compliance without LATE, run the whole-window view with views=(View(view=&#x27;run&#x27;, grain=&#x27;total&#x27;),) and estimands=(&#x27;itt&#x27;, &#x27;compliance&#x27;), or declare exclusion_restriction on the encouragement design (requested estimands={estimands!r})</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -18822,6 +19050,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._cuped_evidence`
 
+<span id="moments.cuped_evidence.empty_family"></span>
+
+### `moments.cuped_evidence.empty_family`
+
+**Cause and message:**
+
+<p>CUPED metric {metric!r} has no observed rows, so its evidence cannot be exported beside metrics that have them. Remove that metric from the export, or analyse this source directly.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment._cuped_evidence`
+
 <span id="moments.cuped_evidence.invalid"></span>
 
 ### `moments.cuped_evidence.invalid`
@@ -18972,7 +19216,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L307).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L308).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19400,7 +19644,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L192).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L193).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19416,7 +19660,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L207).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L208).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19544,7 +19788,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L181).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L182).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19640,7 +19884,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `alpha`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.baseline.avg_cluster_size"></span>
 
@@ -19936,7 +20180,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3578).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3819).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20000,7 +20244,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2834).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3066).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20016,7 +20260,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3480).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3721).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20032,7 +20276,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3502).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3743).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20056,7 +20300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.bounded_metric.baseline"></span>
 
@@ -20408,7 +20652,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `direction`, `power_enclosure`, `stopping_reason`, `target_power`, `unresolved_interval`
 
-**Registering modules:** `increment.power._search`, `increment.power.core`, `increment.power.sequential`
+**Registering modules:** `increment.power._search`, `increment.power._sequential_inverse`, `increment.power.core`
 
 <span id="power.minimum_detectable_effect.unattainable"></span>
 
@@ -20416,7 +20660,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2018).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2095).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20472,7 +20716,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `nodes`, `panel_nodes`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.noncentral_t_unresolved"></span>
 
@@ -20736,7 +20980,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L287).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L295).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20768,7 +21012,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L297).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L305).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20880,7 +21124,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the float64 range: the log-scale distance is too small for the planning variance</p>
+<p>the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the sizes the planner can evaluate: the log-scale distance is too small for the planning variance, or the required per-arm count is beyond the closed-form search&#x27;s range</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20920,7 +21164,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `se_full`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.segment_clustered_baseline"></span>
 
@@ -20970,6 +21214,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.power.pairwise`
 
+<span id="power.segment_pairwise_contrast_range"></span>
+
+### `power.segment_pairwise_contrast_range`
+
+**Cause and message:**
+
+<p>segment comparison planning: the log contrast between r_a ({r_a}) and r_b ({r_b}) is {theta:.6g}, which is real but too small to size in float64 at this variance; no sample size is reported</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `r_a`, `r_b`, `theta`
+
+**Registering modules:** `increment.power.pairwise`
+
 <span id="power.segment_pairwise_minimum"></span>
 
 ### `power.segment_pairwise_minimum`
@@ -20983,6 +21243,38 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `null_lift`
+
+**Registering modules:** `increment.power.pairwise`
+
+<span id="power.segment_pairwise_reference_degenerate"></span>
+
+### `power.segment_pairwise_reference_degenerate`
+
+**Cause and message:**
+
+<p>segment comparison planning: segment {segment}&#x27;s treatment rate is {rate}, so every treated unit converts and there is no non-conversion to compare; use a lift that keeps the rate below one</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `rate`, `segment`
+
+**Registering modules:** `increment.power.pairwise`
+
+<span id="power.segment_pairwise_reference_floor"></span>
+
+### `power.segment_pairwise_reference_floor`
+
+**Cause and message:**
+
+<p>segment comparison planning: the {segment} segment&#x27;s {arm} group holds {cell} units, below the {floor} needed for each segment-by-arm group to show enough successes and non-successes at the planned error tail {tail}; increase n_per_arm or the smaller segment&#x27;s share</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `arm`, `cell`, `floor`, `segment`, `tail`
 
 **Registering modules:** `increment.power.pairwise`
 
@@ -21008,7 +21300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L79).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/pairwise.py#L96).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21018,19 +21310,35 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.power.pairwise`
 
+<span id="power.segment_pairwise_variance_underflow"></span>
+
+### `power.segment_pairwise_variance_underflow`
+
+**Cause and message:**
+
+<p>segment comparison planning: the variance of the log contrast between the segments underflows to zero in float64 at n_per_arm={n_per_arm} (q_a={q_a}, q_b={q_b}); the standard error is zero, so no sample size, power, or minimum detectable effect is reported</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `n_per_arm`, `q_a`, `q_b`
+
+**Registering modules:** `increment.power.pairwise`
+
 <span id="power.segment_share_n"></span>
 
 ### `power.segment_share_n`
 
 **Cause and message:**
 
-<p>segment share q={q} of n_total={n_total} implies only {n_total_seg:.3g} units, too few for a 2-arm design at allocation={allocation} (need &gt;= {min_n_total_seg:.3g} total at this allocation); increase n_total or the segment&#x27;s share</p>
+<p>segment {segment}&#x27;s {arm} group holds {cell} of the {margin} units in that arm, too few for a 2-arm split (need at least 2); increase n_per_arm or the segment&#x27;s share</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `allocation`, `min_n_total_seg`, `n_total`, `n_total_seg`, `q`
+**Context keys:** `arm`, `cell`, `margin`, `segment`
 
 **Registering modules:** `increment.power.pairwise`
 
@@ -21064,7 +21372,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `compliance`, `mde_relative`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.decrease_unrepresentable"></span>
 
@@ -21080,7 +21388,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `compliance`, `mde_relative`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.design_search_minimum"></span>
 
@@ -21096,7 +21404,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `estimate`, `target`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_mde.unrepresentable"></span>
 
@@ -21112,7 +21420,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `mde_theta`, `se`, `target_power`
 
-**Registering modules:** `increment.power.sequential`
+**Registering modules:** `increment.power._sequential_inverse`, `increment.power.sequential`
 
 <span id="power.sequential_sample_size"></span>
 
@@ -21161,22 +21469,6 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `null_lift`, `relative_lift`
 
 **Registering modules:** `increment.power.core`
-
-<span id="power.solved_too_small"></span>
-
-### `power.solved_too_small`
-
-**Cause and message:**
-
-<p>the solved-for N ({n_total}) is too small to split segments A (q={q_a}) and B (q={q_b}) into 2-arm designs ({exc}); this can happen when the contrast between r_a and r_b is large relative to the smaller segment&#x27;s share, needing more of the solved-for N per segment than a 2-arm split allows; narrow the contrast, raise the smaller segment&#x27;s share, or accept that an easy-to-detect contrast needs a manually-chosen larger N</p>
-
-**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
-
-**Error class:** `InvalidRequestError`
-
-**Context keys:** `exc`, `n_total`, `q_a`, `q_b`
-
-**Registering modules:** `increment.power.pairwise`
 
 <span id="power.supports_fixed_horizon"></span>
 
@@ -21533,6 +21825,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `type_name`
 
 **Registering modules:** `increment.query.artifact_reader`
+
+<span id="query.assignment_identity.dtype_uncovered"></span>
+
+### `query.assignment_identity.dtype_uncovered`
+
+**Cause and message:**
+
+<p>assignment identity columns outside the supported types: {reasons}; cast them to string or integer columns</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `CapabilityError`
+
+**Context keys:** `reasons`
+
+**Registering modules:** `increment.query._assignment_identity`
 
 <span id="query.backend.compiler_unavailable"></span>
 
@@ -22712,7 +23020,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L137).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L176).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22728,7 +23036,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L147).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L186).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22760,7 +23068,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L157).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L196).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22776,7 +23084,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L62).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L95).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -22785,6 +23093,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 **Context keys:** `estimands`, `mechanism`
 
 **Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
+
+<span id="readout.cell.interval_not_representable"></span>
+
+### `readout.cell.interval_not_representable`
+
+**Cause and message:**
+
+<p>The interval for this daily arm mean is unavailable: its log-scale bounds are outside the representable float range; the point estimate is kept</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.readout_types`
 
 <span id="readout.cell.key_invalid"></span>
 
@@ -23074,6 +23398,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
 
+<span id="readout.encouragement.outcome_required"></span>
+
+### `readout.encouragement.outcome_required`
+
+**Cause and message:**
+
+<p>estimands={estimands!r} with no outcome metric selected: an encouragement run that requests itt or late with compliance reads outcomes, so the result would be empty; select an outcome metric, or request estimands=(&#x27;compliance&#x27;,) alone for the uptake contrast</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `available_estimands`, `estimands`
+
+**Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
+
 <span id="readout.encouragement.retention"></span>
 
 ### `readout.encouragement.retention`
@@ -23112,7 +23452,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L73).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L106).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23240,15 +23580,15 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L41).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/errors.py#L390).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `names`, `view`
+**Context keys:** `names`, `route`, `view`
 
-**Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
+**Registering modules:** `increment._readout_request`, `increment.breakout.estimates`, `increment.errors`, `increment.estimation._readout_refusals`, `increment.estimation.adjust`, `increment.estimation.encouragement`, `increment.estimation.engine`, `increment.power.core`, `increment.power.pairwise`
 
 <span id="readout.metric.quantile_alternative"></span>
 
@@ -23256,7 +23596,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L109).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L142).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23272,7 +23612,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L100).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L133).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23288,7 +23628,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L378).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/sources.py#L379).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23704,7 +24044,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L91).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/_readout_refusals.py#L124).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -23788,7 +24128,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/reporting.py#L76).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/reporting.py#L77).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -24018,6 +24358,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.confounding`
 
+<span id="sensitivity.confounding.parent_identity_unavailable"></span>
+
+### `sensitivity.confounding.parent_identity_unavailable`
+
+**Cause and message:**
+
+<p>Confounding sensitivity needs the parent estimate&#x27;s cell identity for metric={metric!r}; build it with confounding_sensitivity() rather than constructing the model directly.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `metric`
+
+**Registering modules:** `increment.estimation.confounding`
+
 <span id="sensitivity.confounding.ratio_not_representable"></span>
 
 ### `sensitivity.confounding.ratio_not_representable`
@@ -24108,7 +24464,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/asymptotic_joint.py#L111).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/asymptotic_joint.py#L133).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -24236,7 +24592,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/sequential_result.py#L205).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/estimation/sequential_result.py#L206).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -24442,19 +24798,35 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.simulate.dgp`
 
+<span id="simulate.dgp.conversion_calibration_unresolved"></span>
+
+### `simulate.dgp.conversion_calibration_unresolved`
+
+**Cause and message:**
+
+<p>conversion calibration did not resolve ({reason}). Reduce covariate_interaction, covariate_sd or unit_heterogeneity, or move true_lift toward zero.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `reason`
+
+**Registering modules:** `increment.simulate.dgp`
+
 <span id="simulate.dgp.conversion_lift_unattainable"></span>
 
 ### `simulate.dgp.conversion_lift_unattainable`
 
 **Cause and message:**
 
-<p>conversion lift {lift} is unattainable: it requires a marginal rate of {target:.4f} &gt;= 1 (control rate {p_control:.4f})</p>
+<p>conversion lift {lift} is unattainable: the treated rate would need to be {target:.4f}, but logit clipping caps every rate at {ceiling:.4f} (control rate {p_control:.4f})</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `lift`, `p_control`, `target`
+**Context keys:** `ceiling`, `lift`, `p_control`, `target`
 
 **Registering modules:** `increment.simulate.dgp`
 
@@ -25954,6 +26326,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.kernel.program_refusals`
 
+<span id="store.history.contrast_invalid"></span>
+
+### `store.history.contrast_invalid`
+
+**Cause and message:**
+
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/kernel/program_refusals.py#L9).
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `message`
+
+**Registering modules:** `increment.kernel.program_refusals`
+
 <span id="store.run.corrupt"></span>
 
 ### `store.run.corrupt`
@@ -26056,7 +26444,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/kernel/program_refusals.py#L41).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/kernel/program_refusals.py#L42).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -26136,7 +26524,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/kernel/program_refusals.py#L53).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/kernel/program_refusals.py#L54).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -26300,7 +26688,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L104).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L106).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -26608,6 +26996,9 @@ The cause depends on the supplied context; read the raised message. [Message rul
 | `estimation.targeting.treatment_binary` | `estimation.cate.treatment_binary` |
 | `estimation.variance.cluster_outcome_moments_needs_ref_den` | `estimation.variance.ratio_moments_needs_ref_den` |
 | `estimation.variance.cluster_uptake_moments_nonpositive_size` | `estimation.variance.cluster_outcome_moments_nonpositive_size` |
+| `estimation.variance.ratio_residual_variance` | `estimation.variance.non_finite_moment`, `estimation.variance.ratio_se_final_not_representable` |
+| `estimation.variance.ratio_se_sqrt_not_representable` | `estimation.variance.ratio_se_final_not_representable` |
+| `estimation.variance.ratio_variance_term` | `estimation.variance.ratio_se_final_not_representable` |
 | `estimation.winsor.bootstrap_replicate_failure` | Removed without replacement |
 | `estimation.winsor.bootstrap_tail_unresolved` | Removed without replacement |
 | `estimation.winsor.empty_region` | Removed without replacement |
@@ -26633,6 +27024,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 | `power.alpha` | `estimation.diagnostics.alpha` |
 | `power.segment_pairwise_minimum_n_per_arm_too_small` | `power.segment_pairwise_achieved_n_per_arm_too_small` |
 | `power.sequential_power_enclosure_se_full_finite` | `power.se_full_finite` |
+| `power.solved_too_small` | Removed without replacement |
 | `power.units_per_week` | `power.units_per_week_finite_positive` |
 | `power.var_finite_strictly` | `estimation.meta.var_finite_strictly` |
 | `query.builder.operation` | `query.builders.cluster_column_missing`, `query.builders.cluster_size_imbalance`, `query.builders.cluster_total_grain`, `query.builders.cluster_undeclared`, `query.builders.site_volume_metric_type` |
