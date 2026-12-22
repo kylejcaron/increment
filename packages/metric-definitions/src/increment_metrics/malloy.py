@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from graphlib import TopologicalSorter
 from math import isfinite
-from types import MappingProxyType
 from typing import NamedTuple
 
+from ._export_error import ExportError
 from .formula import Binary, Formula, Literal, Negation, Reference, references
 from .models import (
     Catalog,
@@ -30,28 +30,11 @@ _INTERNAL = "_md_"
 _OPERATORS = {"eq": "=", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 
 
-class MalloyExportError(ValueError):
+class MalloyExportError(ExportError):
     """A selected definition cannot be compiled without changing its meaning."""
 
-    def __init__(self, code: str, metric: str | None, requirement: str) -> None:
-        super().__init__(code, metric, requirement)
-
-    @property
-    def code(self) -> str:
-        """Return the cause of the refusal."""
-        return self.args[0]
-
-    @property
-    def context(self) -> Mapping[str, str | None]:
-        """Return the metric, requirement, and target of the refusal."""
-        return MappingProxyType(
-            {"metric": self.args[1], "requirement": self.args[2], "target": "malloy"}
-        )
-
-    def __str__(self) -> str:
-        _, metric, requirement = self.args
-        subject = f"metric {metric!r}" if metric is not None else "the selection"
-        return f"Malloy cannot export {subject}: {requirement}"
+    product = "Malloy"
+    target = "malloy"
 
 
 def _name(value: str) -> str:

@@ -1,7 +1,7 @@
 """Parse and select portable metric definitions without connecting to data."""
 
 from .formula import Binary, Formula, Literal, Negation, Reference, references
-from .loader import CatalogError, load
+from .loader import CatalogError, imported_files, load
 from .models import (
     Catalog,
     Condition,
@@ -40,6 +40,7 @@ __all__ = [
     "Population",
     "Reference",
     "Source",
+    "imported_files",
     "load",
     "references",
 ]

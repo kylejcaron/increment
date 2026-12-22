@@ -1,0 +1,81 @@
+version: 0.3.0.dev0
+name: shop
+datasets:
+- name: orders
+  source: '"orders"'
+  primary_key:
+  - order_id
+  fields:
+  - name: order_id
+    expression:
+      sql: order_id
+  - name: customer
+    expression:
+      sql: customer_id
+  - name: placed_at
+    expression:
+      sql: placed_at
+    dimension:
+      is_time: true
+  - name: channel
+    expression:
+      sql: channel
+    dimension:
+      is_time: false
+  - name: gross_amount
+    expression:
+      sql: gross_amount
+  - name: refunded_amount
+    expression:
+      sql: refunded_amount
+  nonportable_extensions:
+  - vendor_name: DBT
+    data:
+      defaults:
+        agg_time_dimension: placed_at
+- name: customers
+  source: '"customers"'
+  primary_key:
+  - customer
+  fields:
+  - name: customer
+    expression:
+      sql: customer_id
+- name: buyers
+  source: '"buying_customers"'
+  primary_key:
+  - customer
+  fields:
+  - name: customer
+    expression:
+      sql: customer_id
+metrics:
+- name: revenue
+  expression:
+    sql: SUM(orders.gross_amount)
+- name: refunds
+  expression:
+    sql: SUM(orders.refunded_amount)
+- name: order_count
+  expression:
+    sql: SUM(1)
+- name: web_revenue
+  expression:
+    sql: SUM(CASE WHEN orders.channel = 'web' THEN orders.gross_amount END)
+- name: store_refunds
+  expression:
+    sql: SUM(CASE WHEN orders.channel IN ('store') THEN orders.refunded_amount END)
+- name: average_order_value
+  expression:
+    sql: (SUM(orders.gross_amount)) / NULLIF(SUM(1), 0)
+- name: net_revenue
+  expression:
+    sql: SUM(orders.gross_amount) - SUM(orders.refunded_amount)
+- name: web_revenue_per_order
+  expression:
+    sql: (SUM(CASE WHEN orders.channel = 'web' THEN orders.gross_amount END)) / NULLIF(SUM(1),
+      0)
+- name: revenue_less_store_refunds
+  expression:
+    sql: SUM(orders.gross_amount) - SUM(CASE WHEN orders.channel IN ('store') THEN
+      orders.refunded_amount END)
