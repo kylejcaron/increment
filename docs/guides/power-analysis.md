@@ -89,7 +89,11 @@ sets only target power (default 0.80) and treatment allocation (default 0.5).
 - `Baseline.from_proportion`: a conversion or retention rate.
 - `Baseline.from_summary`: pilot moments, raising variance to its 80%
   one-sided chi-square upper estimate.
-- `Baseline.from_ratio`: numerator/denominator moments and covariance.
+- `Baseline.from_ratio`: numerator/denominator moments and covariance. The ratio
+  variance is the exact quadratic $\mathrm{Var}(N - R D)/\bar D^2$ over the pilot
+  moments, so a near-proportional pilot is not rounded to a spurious residual.
+  It returns the point variance; `increment.workflows.planning_baseline` applies
+  the pilot-uncertainty chi-square upper bound to it.
 - `Baseline.from_absorption`: a measured one-way factor reduction.
 - `increment.workflows.planning_baseline(experiment, reader, metric)`: read a
   prior/pilot experiment or pre-treatment data with its declared design.
@@ -300,7 +304,7 @@ procedure = ArmPlanningProcedure.standard(
     "mean", inference=increment.InferenceSpec(kind="asymptotic_mean")
 )
 sized = required_sample_size(0.02, baseline, procedure, planned_looks=14)
-# Declare the same boundary at runtime registration:
+# Declare the same boundary family at runtime registration:
 runtime_inference = sized.inference_to_declare
 ```
 
@@ -335,7 +339,7 @@ versus 2% at 100. Those are scenario measurements, not a universal size rule.
 ### An MDE against a shifted null
 
 `mde_relative` is measured from the declared null, not control. At full
-compliance, compose it as `(1 + null_lift) * (1 + mde_relative) - 1` before
+compliance, compose it as `null_lift + (1 + null_lift) * mde_relative` before
 passing it back as `relative_lift`; see the [complete example](../reference/planning-methods.md#an-mde-against-a-shifted-null).
 
 ## Switchback contrasts

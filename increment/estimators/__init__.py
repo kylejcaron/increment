@@ -6,6 +6,11 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 _EXPORTS = {
+    "UnitComparison": ("increment.comparisons", "UnitComparison"),
+    "PairwiseComparison": ("increment.comparisons", "PairwiseComparison"),
+    "ComparisonResult": ("increment.comparisons", "ComparisonResult"),
+    "ComparisonUnavailable": ("increment.comparisons", "ComparisonUnavailable"),
+    "ComparisonResults": ("increment.comparisons", "ComparisonResults"),
     "impute": ("increment.impute", None),
     "moments_from_summaries": ("increment.summaries", "moments_from_summaries"),
     "MetricTrends": ("increment.reporting", "MetricTrends"),
@@ -163,6 +168,21 @@ if TYPE_CHECKING:
     )
     from increment.cate import (
         validate_cate as validate_cate,
+    )
+    from increment.comparisons import (
+        ComparisonResult as ComparisonResult,
+    )
+    from increment.comparisons import (
+        ComparisonResults as ComparisonResults,
+    )
+    from increment.comparisons import (
+        ComparisonUnavailable as ComparisonUnavailable,
+    )
+    from increment.comparisons import (
+        PairwiseComparison as PairwiseComparison,
+    )
+    from increment.comparisons import (
+        UnitComparison as UnitComparison,
     )
     from increment.errors import (
         CapabilityError as CapabilityError,
@@ -368,6 +388,11 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "UnitComparison",
+    "PairwiseComparison",
+    "ComparisonResult",
+    "ComparisonUnavailable",
+    "ComparisonResults",
     "impute",
     "moments_from_summaries",
     "MetricTrends",

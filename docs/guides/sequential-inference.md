@@ -97,6 +97,10 @@ confidence set; see [sequential result fields](../reference/result-fields.md#seq
 The finite-sample claim requires Bernoulli outcomes, independent
 fixed-probability assignment and the reveal rules above. An assignment check
 marked `not_rejected` does not prove those assumptions.
+A declared `blocked`, `adaptive`, `quota` or `fixed_counts` scheme is refused at
+registration with `sequential.route.unsupported`, before any outcome data is read,
+for both automatic and explicit registrations. Fixed-horizon analysis reports the
+same design as an unsupported assignment.
 `baseline_rate=0.03` uses a proper Beta prior centered on a pre-experiment 3%
 control rate. Omit it when that information is not justified. It changes
 power, not validity.
@@ -117,6 +121,8 @@ arm variances; a positive population control mean; consistency and no
 interference; and finalized, outcome-independent joint reveal.
 Treatment means may be negative. Adaptive allocation, calendar drift and
 outcome-dependent reveal do not meet this contract.
+A declared non-independent scheme is refused at registration with
+`sequential.route.unsupported`, as above.
 
 Reuse the assignment and unit IDs above, but declare a new continuous-outcome
 experiment before reading its outcomes:

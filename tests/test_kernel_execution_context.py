@@ -7,7 +7,12 @@ from typing import Any, cast
 import pytest
 
 from increment.errors import CodedError
-from increment.evidence import EvidenceScope, EvidenceScopeResult, MomentsRequest
+from increment.evidence import (
+    EvidenceCapabilities,
+    EvidenceScope,
+    EvidenceScopeResult,
+    MomentsRequest,
+)
 from increment.kernel.context import EvidenceExecutionContext
 
 
@@ -144,7 +149,22 @@ def test_live_context_does_not_capture_and_closed_context_refuses():
 
 def test_custom_provider_without_stream_inventory_has_provider_mode():
     class Provider(_Provider):
-        evidence = object()
+        evidence = EvidenceCapabilities(
+            kind="unit_summary",
+            grains=frozenset(),
+            breakouts=(),
+            shape=None,
+            operations=frozenset(),
+            unit_rows=False,
+            raw_outcomes=False,
+            method_fit="none",
+            compliance_axis="none",
+            count_grains=frozenset(),
+            populations=frozenset({"assigned"}),
+            sequential_capture="none",
+            scalar=None,
+            available_covariates=None,
+        )
         context = object()
 
         def moments(self, *_args: Any, **_kwargs: Any) -> None: ...

@@ -445,6 +445,16 @@ class TestExplicitFiniteSample:
             )
         assert raised.value.code == "conversion_inference.finite_sample.metric_type"
 
+    def test_an_explicit_unadjusted_named_like_a_plugin_runs_the_finite_sample_route(self):
+        computation = estimate_lift(
+            metrics=[CONVERSION_METRIC],
+            summary=count_summary(300, 10_000, 330, 10_000),
+            control_group="control",
+            methods=[Method.unadjusted(name="iptw", conversion_inference="finite_sample")],
+        )
+        (row,) = computation.results
+        assert row.reference_kind == "binomial"
+
     def test_auto_on_an_ineligible_contrast_behaves_as_before(self):
         rows = [{**row, "metric": "revenue"} for row in count_summary(300, 10_000, 330, 10_000)]
         computation = estimate_lift(

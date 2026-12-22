@@ -17,6 +17,7 @@ from increment._frame_panel import (
     _censor_units,
     _censoring_warning,
     _day_axis_label_order,
+    _day_labels,
     _observable_end_index,
     _partition_panel_days,
     _scratch_name,
@@ -824,6 +825,7 @@ def _partitioned_moment_rows(
     outcome_column: str | None,
     denominator_column: str | None,
     covariates: _CovariateReduction,
+    select_covariate: bool,
 ) -> list[dict[str, Any]]:
     assert len(by) == 1 and covariates.cell_failures is not None
     rows = []
@@ -848,6 +850,7 @@ def _partitioned_moment_rows(
                     outcome_column=outcome_column,
                     denominator_column=denominator_column,
                     covariates=replace(covariates, failures=failures, cell_failures=None),
+                    select_covariate=select_covariate,
                 )
             )
         except InvalidRequestError as exc:
@@ -874,6 +877,7 @@ def _moment_rows(
     outcome_column: str | None = None,
     denominator_column: str | None = None,
     covariates: _CovariateReduction | None = None,
+    select_covariate: bool = True,
 ) -> list[dict[str, Any]]:
     """Build centered moments after each metric's pooled unit transform."""
     if covariates is not None and covariates.cell_failures is not None and by:
@@ -888,6 +892,7 @@ def _moment_rows(
             outcome_column=outcome_column,
             denominator_column=denominator_column,
             covariates=covariates,
+            select_covariate=select_covariate,
         )
     covariate_columns = None if covariates is None else covariates.columns
     covariate_means = None if covariates is None else covariates.means
@@ -905,7 +910,7 @@ def _moment_rows(
             ),
             None,
         )
-        has_x = covariate is not None
+        has_x = select_covariate and covariate is not None
         has_den = spec.denominator is not None
         key_cols = ("group_id", *by)
 
@@ -1027,6 +1032,65 @@ def _moment_rows(
     return rows
 
 
+def _daily_unit_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    bounded_dense: bool,
+    identity: nw.DataFrame[Any],
+    identity_ordinal: str,
+    spec: MetricSpec,
+    metric: Metric,
+    exposure: nw.DataFrame[Any],
+    by: Sequence[str] = (),
+    labels: Sequence[Any] | None = None,
+    day_slices: Mapping[Any, nw.DataFrame[Any]] | None = None,
+) -> Iterator[tuple[object, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples with per-unit rows, `unit_id` included.
+
+    Bounded dense input yields one `(None, all-days frame)`; sparse input yields
+    one frame per day. Each frame contains ds, [by...], group_id, unit_id, y,
+    and y_den when the metric has a denominator.
+    """
+    from increment._frame_panel import _day_population
+
+    labels = _day_labels(panel) if labels is None else labels
+    if not bounded_dense and day_slices is None:
+        day_slices = _partition_panel_days(panel)
+    right_edge = _resolve_window_days(metric)
+
+    for ds in labels if not bounded_dense else [None]:
+        if bounded_dense:
+            population = panel
+        else:
+            assert day_slices is not None
+            values = [spec.y_column]
+            if spec.denominator is not None:
+                values.append(spec.denominator)
+            population = _day_population(
+                panel,
+                identity=identity,
+                ds=ds,
+                value_columns=values,
+                ordinal=identity_ordinal,
+                day_slices=day_slices,
+            )
+        indexed, day_index = _with_day_index(population, exposure)
+        population = indexed.filter(nw.col(day_index) >= 0)
+        if right_edge is not None:
+            population = population.filter(nw.col(day_index) < right_edge)
+
+        long = population.select(
+            nw.col("ds"),
+            *[nw.col(name) for name in by],
+            nw.col("group_id"),
+            nw.col("unit_id"),
+            nw.col(spec.y_column).alias("y"),
+            *([nw.col(spec.denominator).alias("y_den")] if spec.denominator is not None else []),
+        )
+        if not long.is_empty():
+            yield ds, long
+
+
 def _daily_moment_rows(
     panel: nw.DataFrame[Any],
     *,
@@ -1043,60 +1107,37 @@ def _daily_moment_rows(
 
     Each day's population is the units exposed by that day.
     """
-    from increment._frame_panel import _day_population
-
-    labels = panel.get_column("ds").unique().to_list()
-
-    axis_labels = (
-        [*labels, *exposure.get_column("__exposure__").unique().to_list()]
-        if isinstance(panel.schema["ds"], nw.String)
-        else None
-    )
+    labels = _day_labels(panel)
     day_slices = _partition_panel_days(panel) if not bounded_dense else None
+
+    axis_labels = [*labels, *exposure.get_column("__exposure__").unique().to_list()]
     rows: list[dict[str, Any]] = []
     failures: dict[str, _DeferredRefusal] = {}
     for spec, metric in zip(metrics, synthesised, strict=True):
         if spec.type in ("retention", "quantile"):
             continue
         has_den = spec.denominator is not None
-        right_edge = _resolve_window_days(metric)
         spec_rows: list[dict[str, Any]] = []
+        axis_order: Mapping[Any, tuple[Any, ...]] = {}
         try:
-            if axis_labels is not None:
-                _day_axis_label_order(axis_labels)
-            for ds in labels if not bounded_dense else [None]:
-                if bounded_dense:
-                    population = panel
-                else:
-                    assert day_slices is not None
-                    values = [spec.y_column]
-                    if spec.denominator is not None:
-                        values.append(spec.denominator)
-                    population = _day_population(
-                        panel,
-                        identity=identity,
-                        ds=ds,
-                        value_columns=values,
-                        ordinal=identity_ordinal,
-                        day_slices=day_slices,
-                    )
-                indexed, day_index = _with_day_index(population, exposure)
-                population = indexed.filter(nw.col(day_index) >= 0)
-                if right_edge is not None:
-                    population = population.filter(nw.col(day_index) < right_edge)
-                long = population.select(
-                    nw.col("ds"),
-                    *[nw.col(name) for name in by],
-                    nw.col("group_id"),
-                    nw.col(spec.y_column).alias("y"),
-                    *(
-                        [nw.col(spec.denominator).alias("y_den")]
-                        if spec.denominator is not None
-                        else []
-                    ),
-                )
+            axis_order = _day_axis_label_order(axis_labels)
+            for _ds, long in _daily_unit_frames(
+                panel,
+                bounded_dense=bounded_dense,
+                identity=identity,
+                identity_ordinal=identity_ordinal,
+                spec=spec,
+                metric=metric,
+                exposure=exposure,
+                by=by,
+                labels=labels,
+                day_slices=day_slices,
+            ):
+                # Drop unit_id from long before passing to _day_moment_records
+                # (moment records doesn't need it, only day/by/group_id matter for aggregation)
+                long_for_moments = long.drop("unit_id")
                 for record, winsor_metadata in _day_moment_records(
-                    long, spec, by=by, has_den=has_den, has_d=False
+                    long_for_moments, spec, by=by, has_den=has_den, has_d=False
                 ):
                     spec_rows.append(
                         {
@@ -1114,6 +1155,13 @@ def _daily_moment_rows(
                 raise
             failures[spec.name] = (_WINSOR_COLLAPSED_BOUND, exc.context)
             continue
+        spec_rows.sort(
+            key=lambda row: (
+                axis_order[row["ds"]],
+                *(str(row[name]) for name in by),
+                str(row["group_id"]),
+            )
+        )
         rows.extend(spec_rows)
     return rows, failures
 
@@ -1480,6 +1528,7 @@ def _asof_stream_day(
             "ds",
             *settings.by,
             "group_id",
+            "unit_id",
             "y",
             *(["y_den"] if spec.denominator is not None else []),
             *(["d"] if settings.uptake is not None else []),
@@ -1562,6 +1611,78 @@ def _asof_dense_rows(
     return _asof_metric_rows(records, spec, settings)
 
 
+def _asof_metric_identity(
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+    labels: Sequence[Any],
+) -> nw.DataFrame[Any]:
+    """Extract metric-specific identity filter per completion policy and maturity."""
+    metric_identity = settings.identity
+    maturity = _final_maturity_day(metric)
+    if settings.completed_windows_only and maturity is not None:
+        panel_order = _day_axis_label_order(labels)
+        panel_ds_max = max(labels, key=panel_order.__getitem__)
+        observable_end = _effective_observable_end(
+            spec,
+            panel_ds_max=panel_ds_max,
+            panel_order=panel_order,
+            observation_end=settings.observation_end,
+            fact_max_ds=settings.fact_max_ds,
+        )
+        if observable_end is not None:
+            observable = _observable_end_index(settings.exposure, observable_end)
+            eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
+                "unit_id"
+            )
+            metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+    return metric_identity
+
+
+def _asof_stream_frames(
+    panel: nw.DataFrame[Any],
+    *,
+    spec: MetricSpec,
+    metric: Metric,
+    settings: _AsOfSettings,
+) -> Iterator[tuple[Any, nw.DataFrame[Any]]]:
+    """Yield (ds, long_frame) tuples streaming asof state day-by-day with unit_id."""
+    from increment._frame_panel import _day_labels
+
+    labels = _day_labels(panel)
+    if not labels:
+        return
+    day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
+    metric_identity = _asof_metric_identity(spec, metric, settings, labels)
+    state = _AsOfState(
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+        np.zeros(metric_identity.shape[0], dtype=np.float64),
+    )
+    completion_days = _asof_completion_days(metric, settings)
+    for ds in labels:
+        records = _asof_stream_day(
+            panel,
+            metric_identity,
+            spec,
+            metric,
+            ds,
+            settings,
+            state,
+            completion_days,
+            day_slices or {},
+        )
+        if records.shape[0] > 0:
+            long = records.select(
+                nw.col("ds"),
+                nw.col("group_id"),
+                nw.col("unit_id"),
+                nw.col("y"),
+                *([nw.col("y_den")] if spec.denominator is not None else []),
+            )
+            yield ds, long
+
+
 def _asof_moment_rows(
     panel: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -1576,8 +1697,6 @@ def _asof_moment_rows(
     if not labels:
         return rows, failures
     day_slices = _partition_panel_days(panel) if not settings.bounded_dense else None
-    panel_order = _day_axis_label_order(labels)
-    panel_ds_max = max(labels, key=panel_order.__getitem__)
     for spec, metric in zip(specs, settings.synthesised, strict=True):
         if spec.type == "quantile" or (
             settings.completed_windows_only
@@ -1585,26 +1704,7 @@ def _asof_moment_rows(
             and metric.band[1] is None
         ):
             continue
-        metric_identity = settings.identity
-        maturity = _final_maturity_day(metric)
-        if (
-            settings.completed_windows_only
-            and spec.denominator is not None
-            and maturity is not None
-        ):
-            observable_end = _effective_observable_end(
-                spec,
-                panel_ds_max=panel_ds_max,
-                panel_order=panel_order,
-                observation_end=settings.observation_end,
-                fact_max_ds=settings.fact_max_ds,
-            )
-            if observable_end is not None:
-                observable = _observable_end_index(settings.exposure, observable_end)
-                eligible = observable.filter(nw.col("__observable_days__") >= maturity).select(
-                    "unit_id"
-                )
-                metric_identity = settings.identity.join(eligible, on="unit_id", how="semi")
+        metric_identity = _asof_metric_identity(spec, metric, settings, labels)
         try:
             if settings.bounded_dense:
                 metric_rows = _asof_dense_rows(panel, spec, metric, metric_identity, settings)
@@ -1628,6 +1728,14 @@ def _asof_moment_rows(
     return rows, failures
 
 
+@dataclass(frozen=True, slots=True)
+class _UnitTotals:
+    """Per-unit totals; *uptake* names the collapsed uptake MAX column (None without uptake)."""
+
+    frame: nw.DataFrame[Any]
+    uptake: str | None
+
+
 def _collapse_to_unit_totals(
     panel: nw.DataFrame[Any],
     specs: Sequence[MetricSpec],
@@ -1636,21 +1744,26 @@ def _collapse_to_unit_totals(
     window_days: int | None = None,
     exposure: nw.DataFrame[Any] | None = None,
     by: Sequence[str] = (),
-) -> nw.DataFrame[Any]:
+) -> _UnitTotals:
     """Sum sparse or dense daily values; collapse uptake with MAX.
 
     With a declared *exposure*, uptake counts on ``[exposure, exposure +
     window_days)``, with no end if unbounded. Without one, every observed uptake
     row counts; a bounded uptake window always comes with its exposure anchor.
+
+    The window masks only the uptake expression, into its own scratch column, so
+    an outcome stored in the same physical column keeps its unwindowed sum.
     """
     sums = {c: c for c in sorted({c for s in specs for c in (s.y_column, s.denominator) if c})}
     unit_keys = _moment_group_cols("unit_id", "group_id", by=by)
 
     if uptake is None:
-        return _exact_totals(panel, unit_keys, sums)
+        return _UnitTotals(_exact_totals(panel, unit_keys, sums), None)
 
     assert window_days is None or exposure is not None
+    role = _scratch_name(panel, "__uptake__")
     scoped = panel
+    source = uptake
     if exposure is not None:
         anchor = _scratch_name(panel, "__exposure__")
         scoped = panel.join(
@@ -1664,11 +1777,10 @@ def _collapse_to_unit_totals(
         in_band = elapsed >= 0
         if window_days is not None:
             in_band = in_band & (elapsed < window_days)
-        scoped = scoped.with_columns(
-            nw.when(in_band).then(nw.col(uptake)).otherwise(0.0).alias(uptake)
-        )
-
-    return _exact_totals(scoped, unit_keys, sums, maxima={uptake: uptake})
+        masked = nw.when(in_band).then(nw.col(uptake)).otherwise(0.0)
+        scoped = scoped.with_columns(masked.alias(role))
+        source = role
+    return _UnitTotals(_exact_totals(scoped, unit_keys, sums, maxima={role: source}), role)
 
 
 def _reduce_spec(
@@ -1843,6 +1955,7 @@ def _total_moment_rows(
     fact_max_ds: Mapping[str, Any],
     by: Sequence[str] = (),
     covariates: _CovariateReduction | None = None,
+    select_covariate: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, _DeferredRefusal]]:
     """``"total"`` grain moments, split into the unwindowed fast path (one
     shared collapse + group_by) and the per-spec windowed/retention path
@@ -1871,7 +1984,7 @@ def _total_moment_rows(
             ),
             observation_end=observation_end,
         )
-        collapsed = _collapse_to_unit_totals(
+        unit_totals = _collapse_to_unit_totals(
             admitted,
             plain,
             uptake=uptake,
@@ -1879,9 +1992,12 @@ def _total_moment_rows(
             exposure=exposure,
             by=by,
         )
+        collapsed = unit_totals.frame
         # Join caller-resolved per-unit covariates onto the collapsed totals that
         # `from_unit_summary` also uses, so one moment implementation serves both.
-        covariate_aliases: dict[str, str] = {}
+        # Specs keep their declared covariate names; the scratch alias is only the
+        # column the join writes, so refusals and imputation name the declared covariate.
+        covariate_columns: dict[str, str] = {}
         covariate_means: dict[str, float | None] = {}
         imputed_names = {
             covariate.name
@@ -1891,62 +2007,33 @@ def _total_moment_rows(
             for covariate in method.covariates or ()
             if covariate.missing == "impute"
         }
-        for name, per_unit in ((None if covariates is None else covariates.tables) or {}).items():
-            covariate_aliases[name] = _scratch_name(collapsed, f"__covariate__{name}")
+        tables = (None if covariates is None else covariates.tables) or {}
+        for name, per_unit in (tables if select_covariate else {}).items():
+            alias = _scratch_name(collapsed, f"__covariate__{name}")
+            covariate_columns[name] = alias
             if name in imputed_names:
-                covariate_means[covariate_aliases[name]] = _exact_mean(
-                    per_unit.get_column(name).fill_nan(None)
-                )
-            collapsed = collapsed.join(
-                per_unit.rename({name: covariate_aliases[name]}), on="unit_id", how="left"
-            )
-
-        def remap_method(method: Any) -> Any:
-            if not method.covariates:
-                return method
-            return method.model_copy(
-                update={
-                    "covariates": tuple(
-                        covariate.model_copy(update={"name": covariate_aliases[covariate.name]})
-                        if covariate.name in covariate_aliases
-                        else covariate
-                        for covariate in method.covariates
-                    )
-                }
-            )
-
-        moment_specs = [
-            spec.model_copy(
-                update={
-                    "decision_method": (
-                        None if spec.decision_method is None else remap_method(spec.decision_method)
-                    ),
-                    "sensitivity_methods": tuple(
-                        remap_method(method) for method in spec.sensitivity_methods
-                    ),
-                }
-            )
-            for spec in plain
-        ]
+                covariate_means[name] = _exact_mean(per_unit.get_column(name).fill_nan(None))
+            collapsed = collapsed.join(per_unit.rename({name: alias}), on="unit_id", how="left")
         # A conversion is any-occurrence (0/1). The unwindowed sum would
         # silently turn a multi-day converter into a day count - defer the
         # refusal until that metric is selected, while allowing valid siblings
         # to use this shared collapsed frame.
         failures.update(_conversion_total_failures(collapsed, plain))
-        if failures:
-            moment_specs = [spec for spec in moment_specs if spec.name not in failures]
+        moment_specs = [spec for spec in plain if spec.name not in failures]
         rows += _moment_rows(
             collapsed,
             group="group_id",
             metrics=moment_specs,
             experiment_id=experiment_id,
-            uptake=uptake,
+            uptake=unit_totals.uptake,
             by=by,
             covariates=_CovariateReduction(
+                columns=covariate_columns,
                 means=covariate_means,
                 failures=failures,
                 cell_failures=None if covariates is None else covariates.cell_failures,
             ),
+            select_covariate=select_covariate,
         )
     if windowed:
         assert exposure is not None  # enforced by _validate_exposure_date
@@ -2051,15 +2138,17 @@ def _compliance_arm_rows_panel(
         scoped = scoped.join(completed, on="unit_id", how="inner")
     if scoped.is_empty():
         return []
-    collapsed = _collapse_to_unit_totals(
+    unit_totals = _collapse_to_unit_totals(
         scoped,
         (),
         uptake=uptake,
         window_days=window_days,
         exposure=exposure,
     )
-    totals = collapsed.group_by("group_id").agg(
-        nw.len().alias("n_units"), nw.col(uptake).sum().alias("uptake_total")
+    role = unit_totals.uptake
+    assert role is not None
+    totals = unit_totals.frame.group_by("group_id").agg(
+        nw.len().alias("n_units"), nw.col(role).sum().alias("uptake_total")
     )
     return [
         {

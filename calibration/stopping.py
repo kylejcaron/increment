@@ -15,10 +15,11 @@ Two rules decide that from the *same* frozen design ``(q, delta, eta, n)``:
 ``SequentialStopping`` (rule id ``sprt-v1``)
     Wald's sequential probability ratio test on the per-draw miss
     indicator. Its two error probabilities are *not* chosen freely: they
-    are the fixed design's own exact error probabilities at its declared
-    operating point ``k*``, so the sequential rule inherits the fixed
-    rule's guarantee instead of inventing a new one. The reported object
-    becomes a sequential decision rather than a confidence bound.
+    are the fixed design's own error probabilities at its declared operating
+    point ``k*``. Wald's inequalities bound how far the sequential construction
+    can inflate them, so the sequential rule does not carry the fixed rule's
+    guarantee unchanged. The reported object becomes a sequential decision
+    rather than a confidence bound.
 
 The design's operating point
 ----------------------------
@@ -340,12 +341,13 @@ class SequentialStopping(StoppingRule):
         return "unresolved"
 
     def acceptance_probability(self, rate: float) -> float:
-        """Wald's ``L(p)``: probability the test stops on the accept boundary.
+        """Wald's no-overshoot approximation to ``L(p)``: probability the test stops on the accept boundary.
 
-        This is the rule's power curve, and it is where the inherited
-        guarantee becomes checkable: ``L(q)`` is ``1 - alpha`` and
-        ``L(q + delta)`` is ``beta``, the very numbers the fixed design
-        declared at its operating point.
+        This is the rule's power curve under the no-overshoot approximation, which
+        treats each boundary as hit exactly. At the two hypotheses it returns the
+        numbers the fixed design declared, ``1 - alpha`` at ``q`` and ``beta`` at
+        ``q + delta``; elsewhere it approximates the exact lattice operating
+        characteristic rather than equalling it.
         """
         if not 0.0 <= rate <= 1.0:
             raise StoppingError(f"rate must be in [0, 1], got {rate}")
@@ -356,8 +358,8 @@ class SequentialStopping(StoppingRule):
         a, b = self.accept_boundary, self.reject_boundary
         h = self._wald_exponent(rate)
         if h == 0.0:
-            # Zero drift: the walk hits either boundary in proportion to its
-            # distance from the other one.
+            # Zero drift: the no-overshoot approximation splits the outcome
+            # between the boundaries in proportion to their distances.
             return b / (b - a)
         # Both branches divide through by the larger exponential so neither
         # boundary term can overflow for a rate far outside the hypotheses.
@@ -398,21 +400,21 @@ class SequentialStopping(StoppingRule):
         return float(brentq(mgf, low, high, xtol=1e-14, rtol=1e-14))
 
     def expected_draws(self, rate: float) -> float:
-        """Wald's average sample number at true miss rate *rate*.
+        """Wald's no-overshoot approximation to the average sample number at *rate*.
 
-        Untruncated: this is the expectation of the unbounded SPRT and takes
-        no account of ``max_draws``, so it is an upper reference. At the
-        indifference rate it legitimately exceeds the cap, which is exactly
-        why the cap resolves to ``unresolved`` rather than to a decision.
+        Untruncated and approximate: it treats each boundary as hit exactly and
+        ignores ``max_draws``. It is neither the exact expectation of the lattice
+        walk nor an upper bound on the capped cost. At the indifference rate it
+        exceeds the cap, which is why the cap resolves to ``unresolved`` rather
+        than to a decision.
         """
         if not 0.0 <= rate <= 1.0:
             raise StoppingError(f"rate must be in [0, 1], got {rate}")
         a, b = self.accept_boundary, self.reject_boundary
         drift = self._drift(rate)
         if drift == 0.0 or rate == self.indifference_rate:
-            # Zero drift: the walk is driven by its variance alone, and the
-            # expected first passage of a driftless walk across (a, b) is
-            # -a*b / E[lambda^2].
+            # Zero drift: the no-overshoot approximation of the first passage of a
+            # driftless walk across (a, b) is -a*b / E[lambda^2].
             variance = rate * self.miss_increment**2 + (1.0 - rate) * self.hit_increment**2
             return -a * b / variance
         accept_probability = self.acceptance_probability(rate)
@@ -434,6 +436,11 @@ class SequentialStopping(StoppingRule):
             "indifference_rate": self.indifference_rate,
             "expected_draws_at_nominal": self.expected_draws(self.design.nominal_error),
             "expected_draws_at_tolerance": self.expected_draws(self.design.error_upper_limit),
+            "advisory_approximations": {
+                "expected_draws_at_nominal": "wald_no_overshoot",
+                "expected_draws_at_tolerance": "wald_no_overshoot",
+            },
+            "expected_draws_upper_bound": False,
             **self.design.parameters(),
         }
 

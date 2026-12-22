@@ -461,6 +461,9 @@ DEFINITION_REFUSALS: dict[str, RefusalSpec] = {
     "definition.ratio.metric_use_avg": RefusalSpec(
         "definition.ratio.metric_use_avg", DefinitionError, _render_definition_message
     ),
+    "definition.ratio.window_mismatch": RefusalSpec(
+        "definition.ratio.window_mismatch", DefinitionError, _render_definition_message
+    ),
     "definition.ratio_metric.numerator_denominator_differ": RefusalSpec(
         "definition.ratio_metric.numerator_denominator_differ",
         DefinitionError,
@@ -545,6 +548,11 @@ DEFINITION_REFUSALS: dict[str, RefusalSpec] = {
     ),
     "definition.unit_day.created_at_timezone": RefusalSpec(
         "definition.unit_day.created_at_timezone", DefinitionError, _render_definition_message
+    ),
+    "definition.unit_day.observation_cutoff_timezone": RefusalSpec(
+        "definition.unit_day.observation_cutoff_timezone",
+        DefinitionError,
+        _render_definition_message,
     ),
     "definition.unit_day.manifest_extension_absent": RefusalSpec(
         "definition.unit_day.manifest_extension_absent", DefinitionError, _render_definition_message
@@ -1641,6 +1649,19 @@ class RatioMetric(MetricBase):
             )
         return self
 
+    @model_validator(mode="after")
+    def _windows_match(self) -> "RatioMetric":
+        if self.numerator.window_days != self.denominator.window_days:
+            _definition_refusal(
+                "definition.ratio.window_mismatch",
+                f"ratio metric '{self.name}': numerator and denominator must declare the "
+                "same window_days; the numerator window is applied to both parts",
+                name=self.name,
+                numerator_window_days=self.numerator.window_days,
+                denominator_window_days=self.denominator.window_days,
+            )
+        return self
+
 
 class TotalMetric(MetricIdentity, Measure):
     """Per-period aggregate of a fact column, with no entity denominator.
@@ -2158,11 +2179,12 @@ class MethodSpec(_Base):
     @model_validator(mode="after")
     def _validate_declaration(self) -> "MethodSpec":
         _validate_method_covariates(self.name, self.variance_reduction, self.covariates)
-        if self.name == "cuped" and self.variance_reduction != "cuped":
+        if self.name in {"cuped", "cuped_multicovariate"} and self.variance_reduction != self.name:
             _definition_refusal(
                 "definition.method.methodspec_name_cuped",
-                "MethodSpec(name='cuped') without variance_reduction='cuped' "
-                "would label an unadjusted estimate as CUPED-adjusted",
+                f"MethodSpec(name={self.name!r}) requires variance_reduction={self.name!r}; "
+                "a missing or different reduction would label an estimate with an adjustment "
+                "it does not apply",
             )
         if self.conversion_inference == "finite_sample" and self.variance_reduction in (
             "cuped",

@@ -293,8 +293,10 @@ Construction refuses before any statistics are built:
   (`missing_position_support`). More rows from an existing block do not
   supply a missing draw.
 
-The paired mean moment-t solvers multiply by the probability of seeing
-both orders in a shared schedule, `1 - p**n_blocks - (1-p)**n_blocks`.
+The paired mean moment-t solvers multiply by the admission probability: the
+binomial mass of block counts from 1 to n-1 whose realized split passes a
+two-sided check at 1e-6. The mass is enclosed and rounded to binary64; when it
+cannot be resolved, the result reports `numerical_resolution`.
 This factor alone is not a replay of every split or outcome-based failure.
 The [profile grid planner](planning-methods.md#switchback-contrasts)
 counts admission and rejection jointly for its supported models.

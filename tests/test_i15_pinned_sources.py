@@ -1,5 +1,6 @@
 """Observable snapshot and persisted-row regressions, using in-memory DuckDB."""
 
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 import pytest
@@ -581,14 +582,222 @@ experiments:
         )
         purchase_fs = definitions.fact_sources[1]
         fact = purchase_fs.facts[0].name
-        unpinned_watermark = con.execute(
-            native._data_as_of(native._get_fact_table(purchase_fs), fact).as_table()
-        )
+        unpinned_watermark = con.execute(native._data_as_of(fact).as_table())
         with native._pinned_source_execution(metrics=[metric]) as pinned:
-            pinned_watermark = con.execute(
-                pinned._data_as_of(pinned._get_fact_table(purchase_fs), fact).as_table()
-            )
+            pinned_watermark = con.execute(pinned._data_as_of(fact).as_table())
         assert pinned_watermark.iloc[0, 0] == unpinned_watermark.iloc[0, 0] == datetime(2025, 3, 1)
+    finally:
+        con.disconnect()
+
+
+_PURCHASE_FRESHNESS_DEFINITIONS = """
+dialect: duckdb
+fact_sources:
+  - name: signup_events
+    sql: SELECT *, 'signup' AS event FROM signups
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: signup
+        column: null
+  - name: purchase_events
+    sql: SELECT *, 'purchase' AS event FROM purchases
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: purchase
+        column: revenue
+exposures:
+  - name: assignment
+    fact: signup
+metrics:
+  - name: rev
+    type: mean
+    entity: user_id
+    fact: purchase
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: assignment
+    unit: user_id
+    start: 2025-01-01T00:00:00
+    n_pre_periods: 0
+    control_group: control
+    plan:
+      primary: [rev]
+"""
+
+
+def _purchase_definitions(tmp_path, con, purchases):
+    import pyarrow as pa
+
+    from increment.semantics.loader import load
+
+    con.create_table(
+        "signups",
+        obj=pa.table({"user_id": ["u1"], "ts": [datetime(2025, 1, 1)], "group_id": ["treatment"]}),
+    )
+    con.create_table("purchases", obj=pa.table(purchases))
+    path = tmp_path / "purchase_freshness.yml"
+    path.write_text(_PURCHASE_FRESHNESS_DEFINITIONS)
+    return load(path)
+
+
+def _native_source(con, definitions, session=None):
+    from increment.plan import compile_decision_plan
+    from increment.query.native_source import DefinitionsMomentSource
+    from increment.query.session import WarehouseSession
+    from increment.semantics.design import Randomized
+
+    experiment = definitions.experiments[0]
+    design = Randomized(control_group="control")
+    return DefinitionsMomentSource(
+        WarehouseSession(con, definitions) if session is None else session,
+        experiment,
+        definitions.metrics,
+        store="none",
+        on_mixed_assignment="error",
+        design=design,
+        plan=compile_decision_plan(
+            experiment.plan, definitions.metrics, path="warehouse", design=design
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("bought", "expected"),
+    [
+        (datetime(2024, 12, 25, 10, 0), date(2024, 12, 25)),
+        (datetime(2024, 12, 31, 23, 59, 59, 999999), date(2024, 12, 31)),
+        (datetime(2025, 1, 1, 0, 0, 0), date(2025, 1, 1)),
+    ],
+    ids=["history_before_window", "one_microsecond_before_bound", "first_instant_of_window"],
+)
+def test_pinned_freshness_survives_outcome_row_pruning(tmp_path, bought, expected):
+    """Regression: a fact whose rows all predate the capture window keeps its freshness.
+
+    The time-bounded outcome copy drops those rows, so `_data_as_of` read the feed as
+    empty and the outcomes ran uncensored. A row one microsecond before the bound is
+    pruned from the copy too, so it still has to set the watermark, and the row at the
+    bound is kept by the copy, which leaves the watermark unchanged.
+    """
+    import ibis
+
+    con = ibis.duckdb.connect()
+    try:
+        definitions = _purchase_definitions(
+            tmp_path,
+            con,
+            {"user_id": ["zzz_never_enrolled"], "ts": [bought], "revenue": [3.0]},
+        )
+        native = _native_source(con, definitions)
+        fact = definitions.fact_sources[1].facts[0].name
+        with native._pinned_source_execution(metrics=[definitions.metrics[0]]) as pinned:
+            value = con.execute(pinned._data_as_of(fact).as_table()).iloc[0, 0]
+        assert (value.year, value.month, value.day) == (
+            expected.year,
+            expected.month,
+            expected.day,
+        )
+    finally:
+        con.disconnect()
+
+
+def test_pinned_freshness_is_per_fact_on_a_shared_source(tmp_path):
+    """Regression: a stale fact keeps its own freshness beside a fresh sibling.
+
+    Both facts read one source. The stale purchase rows predate the window and are
+    pruned from the outcome copy, while the refund sibling loads inside it. Each
+    fact's pinned watermark still comes from its own rows.
+    """
+    import ibis
+    import pyarrow as pa
+
+    from increment.semantics.loader import load
+
+    con = ibis.duckdb.connect()
+    try:
+        con.create_table(
+            "signups",
+            obj=pa.table(
+                {"user_id": ["u1"], "ts": [datetime(2025, 1, 1)], "group_id": ["treatment"]}
+            ),
+        )
+        con.create_table(
+            "billing",
+            obj=pa.table(
+                {
+                    "user_id": ["zzz_never_enrolled", "u1"],
+                    "ts": [datetime(2024, 12, 25), datetime(2025, 1, 4)],
+                    "kind": ["purchase", "refund"],
+                    "revenue": [3.0, 1.0],
+                }
+            ),
+        )
+        definitions_path = tmp_path / "freshness_shared_source.yml"
+        definitions_path.write_text(
+            """
+dialect: duckdb
+fact_sources:
+  - name: signup_events
+    sql: SELECT *, 'signup' AS event FROM signups
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: signup
+        column: null
+  - name: billing_events
+    sql: SELECT *, kind AS event FROM billing
+    timestamp_column: ts
+    entities: [user_id]
+    facts:
+      - name: purchase
+        column: revenue
+      - name: refund
+        column: revenue
+exposures:
+  - name: assignment
+    fact: signup
+metrics:
+  - name: rev
+    type: mean
+    entity: user_id
+    fact: purchase
+    window_days: 7
+  - name: refunds
+    type: mean
+    entity: user_id
+    fact: refund
+    window_days: 7
+experiments:
+  - name: exp
+    exposure: assignment
+    unit: user_id
+    start: 2025-01-01T00:00:00
+    n_pre_periods: 0
+    control_group: control
+    plan:
+      primary: [rev, refunds]
+"""
+        )
+        definitions = load(definitions_path)
+        native = _native_source(con, definitions)
+        billing = definitions.fact_sources[1]
+        with native._pinned_source_execution(metrics=list(definitions.metrics)) as pinned:
+            watermarks = {
+                fact.name: con.execute(pinned._data_as_of(fact.name).as_table()).iloc[0, 0]
+                for fact in billing.facts
+            }
+        pinned_keys = [
+            billing.sql,
+            definitions.fact_sources[0].sql,
+            *(f"fact-freshness:{fact.name}" for fact in billing.facts),
+        ]
+        captured = native._captured_streams(dict.fromkeys(pinned_keys))
+        assert not [identity for identity in captured if "fact-freshness" in identity]
+        assert {"billing_events", "signup_events"} <= set(captured)
+        days = {name: (day.year, day.month, day.day) for name, day in watermarks.items()}
+        assert days == {"purchase": (2024, 12, 25), "refund": (2025, 1, 4)}
     finally:
         con.disconnect()
 
@@ -1031,5 +1240,80 @@ def test_pinned_freshness_keeps_non_enrolled_joined_dimension_rows(filtered):
                 pinned.close()
         finally:
             native.close()
+    finally:
+        con.disconnect()
+
+
+def _pinned_counts(tmp_path, purchases):
+    import ibis
+
+    con = ibis.duckdb.connect()
+    try:
+        definitions = _purchase_definitions(tmp_path, con, purchases)
+        fact_source = definitions.fact_sources[1]
+        fact = fact_source.facts[0].name
+        native = _native_source(con, definitions)
+        with native._pinned_source_execution(metrics=[definitions.metrics[0]]) as pinned:
+            session = pinned._session
+            outcome_copy = session.source_sql(fact_source.sql).count().as_table()
+            return {
+                "outcome_copy": con.execute(outcome_copy).iloc[0, 0],
+                "freshness": con.execute(pinned._data_as_of(fact).as_table()).iloc[0, 0],
+            }
+    finally:
+        con.disconnect()
+
+
+def test_pre_window_history_does_not_grow_pinned_freshness_relations(tmp_path):
+    """Pre-window purchases are pruned from the outcome copy, so they never add a row to it.
+    Two hundred more old purchases must leave the copy size unchanged, and freshness stays
+    at the latest in-window purchase.
+    """
+    few_rows = {
+        "user_id": ["u1", "u1"],
+        "ts": [datetime(2024, 12, 25), datetime(2025, 1, 3)],
+        "revenue": [3.0, 1.0],
+    }
+    old = [datetime(2024, 1, 1) + timedelta(days=day) for day in range(200)]
+    many_rows = {
+        "user_id": ["u1"] * (len(old) + 2),
+        "ts": [*old, datetime(2024, 12, 25), datetime(2025, 1, 3)],
+        "revenue": [1.0] * (len(old) + 2),
+    }
+    few = _pinned_counts(tmp_path, few_rows)
+    many = _pinned_counts(tmp_path, many_rows)
+    assert few["outcome_copy"] == many["outcome_copy"] == 1
+    assert few["freshness"] == many["freshness"] == datetime(2025, 1, 3)
+
+
+def test_explicit_completeness_evidence_keeps_pre_window_freshness(tmp_path):
+    """Valid explicit completeness evidence does not change freshness.
+
+    The purchase feed is certified complete through the cutoff, yet `_data_as_of` still
+    reports the latest loaded purchase, not the certified watermark. Certification is
+    never inferred from rows, and it never replaces the loaded-through date.
+    """
+    import ibis
+
+    from increment.query.session import SourceSnapshotEvidence, WarehouseSession
+
+    cutoff = datetime(2025, 1, 10, tzinfo=UTC)
+    evidence = SourceSnapshotEvidence(
+        observation_cutoff_ts=cutoff,
+        complete_through_by_feed={"purchase_events": cutoff},
+    )
+    con = ibis.duckdb.connect()
+    try:
+        definitions = _purchase_definitions(
+            tmp_path,
+            con,
+            {"user_id": ["u1"], "ts": [datetime(2024, 12, 25)], "revenue": [3.0]},
+        )
+        session = WarehouseSession(con, definitions, source_snapshot_evidence=evidence)
+        native = _native_source(con, definitions, session=session)
+        fact = definitions.fact_sources[1].facts[0].name
+        with native._pinned_source_execution(metrics=[definitions.metrics[0]]) as pinned:
+            value = con.execute(pinned._data_as_of(fact).as_table()).iloc[0, 0]
+        assert value == datetime(2024, 12, 25)
     finally:
         con.disconnect()

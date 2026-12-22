@@ -193,9 +193,10 @@ sequential:
       rule: cheapest-within-budget
       budget_core_hours: 990000
 
-  # Every tier stops sequentially. The SPRT inherits its two error
-  # probabilities from the fixed design's own operating characteristic, so it
-  # weakens nothing, and without it no tier above `smoke` is runnable at all.
+  # Every tier stops sequentially. The SPRT takes its two error probabilities
+  # from the fixed design's own operating characteristic; Wald's inequalities
+  # bound how far the sequential look can inflate them. Without the SPRT no
+  # tier above `smoke` is runnable at all.
   # A cell whose truth sits near the rule's indifference rate exhausts the cap
   # and resolves `unresolved`; the campaign reports that cell as uncertified
   # rather than accepting it by default.

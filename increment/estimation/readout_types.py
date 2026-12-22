@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
 
 from pydantic import Field, PrivateAttr, field_serializer, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -93,6 +93,33 @@ class ReadoutAssembly:
         return iter(self.rows)
 
 
+def row_metric_side(row: object) -> str | None:
+    """The row's rejection side in its metric's preference order. ``None`` when the
+    row has no such method, or when its sampling reference is refused as legacy; such a
+    row keeps the reading its interval alone supports.
+    """
+    method = getattr(row, "metric_rejection_side", None)
+    if method is None:
+        return None
+    try:
+        return method()
+    except InvalidRequestError:
+        return None
+
+
+_UNREPRESENTABLE_INTERVAL = "readout.cell.interval_not_representable"
+
+
+def unrepresentable_interval_code(row: object) -> str | None:
+    """Return the code a daily mean carries when its log-scale interval is unrepresentable.
+
+    Other rows may set ``interval_unavailable_reason`` to codes of their own, so only this
+    code counts.
+    """
+    code = getattr(row, "interval_unavailable_reason", None)
+    return code if code == _UNREPRESENTABLE_INTERVAL else None
+
+
 _REFUSALS = refusals(
     InvalidRequestError,
     {
@@ -130,6 +157,10 @@ _CELL_FAILURE_REFUSALS = refusals(
             "values available in that arm, then correct the data or policy and rerun"
         ),
         "readout.cell.unsupported_request": "Requested cell is unsupported: {reason}",
+        "readout.cell.interval_not_representable": (
+            "The interval for this daily arm mean is unavailable: its log-scale bounds are "
+            "outside the representable float range; the point estimate is kept"
+        ),
     },
 )
 _WIRE_REFUSALS = refusals(
@@ -503,6 +534,17 @@ class SourceReadoutScope(_ReadoutModel):
     rosters: tuple[PopulationRoster, ...]
     decision_complete_by_population: Mapping[Population, bool]
     integrity: tuple[IntegrityResult, ...] = ()
+
+
+class CheckpointAccounting(NamedTuple):
+    """A registered checkpoint's assigned-population integrity and rosters.
+
+    An as-of projection carries these forward so the projected collection reports
+    the checkpoint's own assignment check and declared roster.
+    """
+
+    integrity: tuple[IntegrityResult, ...]
+    rosters: tuple[PopulationRoster, ...]
 
 
 class ReadoutScope(_ReadoutModel):

@@ -22,6 +22,7 @@ from increment._evidence_types import (
     EvidenceStream,
     evidence_scope_stream_inventory,
     evidence_streams_for_scope,
+    scope_populations,
 )
 from increment._source_types import (
     EvidenceProvider,
@@ -68,6 +69,8 @@ def prepare_provider_scope(
         snapshot=(original_scope.snapshot if provider_owned else requested_coherence == "captured"),
         execution=True,
     )
+    if is_custom_source(owner):
+        require_request_evidence(owner, original_scope)
     result = provider.scope(request)
     return _PreparedProviderScope(request, provider_owned, result)
 
@@ -121,12 +124,26 @@ def day_axis_capture_supported(source: EvidenceSource, request: Any) -> bool:
     return request.grain in day_axis_grains(source)
 
 
+def trigger_scope_populations(
+    source: EvidenceSource,
+) -> tuple[Literal["assigned", "triggered"], ...]:
+    """Populations a default scope requests on a triggered experiment.
+
+    A custom provider receives exactly the populations it declares. Built-in loaders keep
+    both populations and their own validation refuses what they cannot answer.
+    """
+    if not is_custom_source(source):
+        return ("assigned", "triggered")
+    declared = declared_evidence(source).populations
+    return tuple(population for population in ("assigned", "triggered") if population in declared)
+
+
 def sequential_populations(
     source: EvidenceSource, *, has_trigger: bool
 ) -> tuple[Literal["assigned", "triggered"], ...]:
     """Declare the populations needed by a registered scope."""
     if has_trigger:
-        return ("assigned", "triggered")
+        return trigger_scope_populations(source)
     declared = declared_evidence(source).populations
     return tuple(population for population in ("assigned", "triggered") if population in declared)
 
@@ -241,7 +258,7 @@ def capture_requirements(src: EvidenceSource, requests: Sequence[EvidenceScope])
         horizon_metrics=horizon_metrics,
         population=requests[0].population if requests else "assigned",
         populations=tuple(
-            sorted({population for request in requests for population in request.populations})
+            sorted({name for request in requests for name in scope_populations(request)})
         ),
         grain=next(
             (

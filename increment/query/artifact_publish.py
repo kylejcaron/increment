@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -12,9 +11,10 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import ibis
 import ibis.expr.datatypes as ibis_dt
 
+from increment._canonical import canonical_json_loads
 from increment.errors import CapabilityError
 from increment.errors import refuse as _refuse
-from increment.query._timestamps import _utc_timestamp_literal
+from increment.query._timestamps import _naive_utc, _utc_timestamp_literal
 from increment.query.artifact_contract import (
     REFUSALS as _ARTIFACT_REFUSALS,
 )
@@ -29,10 +29,12 @@ from increment.query.artifact_contract import (
 )
 from increment.query.artifact_digest import canonical_json, manifest_sha256
 from increment.query.builders import (
+    _elapsed_uptake_end,
     _local_date,
     canonical_dimension_value,
     compliance_event_horizon,
     metric_events,
+    observed_outcome_cohort,
     post_exposure_stats,
     pre_period_stats,
     resolved_measure_key,
@@ -215,6 +217,7 @@ def _assemble_publication_manifest(
     measure_ref: Any,
     context: Any,
     extension_refs: list[Any],
+    observation_cutoff_ts: dt.datetime | None,
 ) -> UnitDayArtifactManifest:
     measures = tuple(
         MeasureManifest(
@@ -256,6 +259,7 @@ def _assemble_publication_manifest(
         metric_measures=assembly.metric_measures,
         context=context,
         extensions=tuple(extension_refs),
+        **({"observation_cutoff_ts": observation_cutoff_ts} if observation_cutoff_ts else {}),
         manifest_sha256="",
     )
     manifest_body = prototype.model_dump(mode="python")
@@ -343,7 +347,7 @@ class ArtifactPublisher:
         get_trigger_population: Callable[[], ir.Table],
         validate_cluster_labels: Callable[[ir.Table, str], None],
         validate_mixed_assignments: Callable[[], None],
-        data_as_of: Callable[[ir.Table, str], Any],
+        data_as_of: Callable[[str], Any],
         source_snapshot_evidence: Any,
         null_value_counts: Callable[..., Mapping[str, NullValueCount]],
     ) -> None:
@@ -609,7 +613,7 @@ class ArtifactPublisher:
                 metric=ibis.null().cast("string"),
                 value=ibis.null().cast("float64"),
                 _metadata=ibis.literal(True),
-                _watermark=self._data_as_of(fact_table, ref.fact),
+                _watermark=self._data_as_of(ref.fact),
                 _horizon=union_event_horizon([events], self._experiment),
             )
         )
@@ -1263,25 +1267,33 @@ class ArtifactPublisher:
         self, entry: Any, request: Any, exposures: ir.Table
     ) -> _PublicationExtensionSpec:
         """Persist the first qualifying uptake timestamp for every enrolled unit."""
-        definition = json.loads(entry.canonical_definition_json)
+        definition = canonical_json_loads(entry.canonical_definition_json)
         events = self._uptake_cache[request.uptake_name]
         joined = exposures.inner_join(events, exposures.unit_id == events.unit_id)
         eligible = joined.filter(events.ts >= exposures.first_exposure_ts)
         window = definition["window_days"]
         if window is not None:
-            eligible = eligible.filter(
-                events.ts < exposures.first_exposure_ts + ibis.interval(days=window)
-            )
+            end = _elapsed_uptake_end(exposures.first_exposure_ts, window)
+            eligible = eligible.filter(_naive_utc(events.ts) < end)
         first = eligible.group_by(exposures.unit_id).aggregate(first_uptake_ts=events.ts.min())
         joined = exposures.left_join(first, "unit_id")
         first_uptake_ts = _wire_uptake_timestamp(first.first_uptake_ts, self._experiment)
         query = joined.select(
-            exposures.experiment_id,
-            exposures.unit_id,
+            experiment_id=exposures.experiment_id.cast("string"),
+            unit_id=exposures.unit_id.cast("string"),
             uptake=first.first_uptake_ts.notnull(),
             first_uptake_ts=_as_utc_timestamp(first_uptake_ts).cast("timestamp('UTC')"),
         )
-        edge = compliance_event_horizon(exposures, events, self._experiment)
+        cutoff = (
+            None
+            if self._source_snapshot_evidence is None
+            else self._source_snapshot_evidence.observation_cutoff_ts
+        )
+        edge = compliance_event_horizon(
+            observed_outcome_cohort(exposures, exposures.first_exposure_ts, cutoff),
+            events,
+            self._experiment,
+        )
         coverage = ibis.literal(1).name("_one").as_table().select(edge=edge)
         observation_edge = self._con.to_pyarrow(coverage).to_pylist()[0]["edge"]
         certified_edge = None
@@ -1432,7 +1444,7 @@ class ArtifactPublisher:
             if spec.kind == "encouragement_uptake":
                 from increment.semantics.artifact import EncouragementUptakeExtension
 
-                definition = json.loads(spec.entry.canonical_definition_json)
+                definition = canonical_json_loads(spec.entry.canonical_definition_json)
                 relation = publication.write_relation("encouragement_uptake", spec.rows)
                 extension_refs.append(
                     EncouragementUptakeExtension(
@@ -1467,8 +1479,8 @@ class ArtifactPublisher:
                 publication,
                 context=context,
                 rows=encoded_rows,
-                definition=json.loads(spec.entry.canonical_definition_json),
-                source_recipe=json.loads(spec.entry.canonical_source_recipe_json),
+                definition=canonical_json_loads(spec.entry.canonical_definition_json),
+                source_recipe=canonical_json_loads(spec.entry.canonical_source_recipe_json),
                 experiment_id=self._experiment.name,
                 execute=self._con.to_pyarrow,
             )
@@ -1523,5 +1535,10 @@ class ArtifactPublisher:
                 measure_ref=measure_ref,
                 context=context,
                 extension_refs=extension_refs,
+                observation_cutoff_ts=(
+                    None
+                    if self._source_snapshot_evidence is None
+                    else self._source_snapshot_evidence.observation_cutoff_ts
+                ),
             )
             return publication.publish_manifest(manifest)

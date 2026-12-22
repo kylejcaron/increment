@@ -212,12 +212,19 @@ def _artifact_source(store: Any, reference: Any, context: Any) -> Any:
 
 
 def _triggered_definitions(
-    tmp_path: Path, *, window_days: int | None, observation_end: str | None = None
+    tmp_path: Path,
+    *,
+    window_days: int | None,
+    observation_end: str | None = None,
+    trigger_fact: str = "page_view",
 ) -> Path:
     import yaml
 
     definitions = _definitions(tmp_path, trigger="session_start", observation_end=observation_end)
     payload = yaml.safe_load(definitions.read_text())
+    for exposure in payload["exposures"]:
+        if exposure["name"] == "session_start":
+            exposure["fact"] = trigger_fact
     metric = next(item for item in payload["metrics"] if item["name"] == "purchase_rate")
     metric["window_days"] = window_days
     definitions.write_text(yaml.safe_dump(payload, sort_keys=False))
@@ -2019,6 +2026,90 @@ def test_cutoff_only_publication_bounds_eventless_measure(tmp_path: Path) -> Non
 
 
 @pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")
+@pytest.mark.parametrize(
+    ("evidence", "retained_cutoff"),
+    [
+        (
+            SourceSnapshotEvidence(datetime(2025, 2, 15, 12, tzinfo=UTC)),
+            datetime(2025, 2, 15, 12, tzinfo=UTC),
+        ),
+        (None, None),
+    ],
+)
+def test_publication_retains_observation_cutoff_only_when_evidence_supplies_it(
+    tmp_path: Path, evidence: SourceSnapshotEvidence | None, retained_cutoff: datetime | None
+) -> None:
+    """A manifest carries the snapshot cutoff it was published under, and none without evidence."""
+    definitions = _triggered_definitions(tmp_path, window_days=5, observation_end="2031-01-01")
+    _connection, (experiment, resolver), context, store = _native(
+        definitions=definitions, source_snapshot_evidence=evidence
+    )
+    reference = publish_unit_day_artifact(experiment, resolver, store)
+    source = _artifact_source(store, reference, context)
+    try:
+        assert source.manifest.observation_cutoff_ts == retained_cutoff
+    finally:
+        source.close()
+        resolver.close()
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")
+def test_triggered_read_of_cutoff_artifact_matches_native(tmp_path: Path) -> None:
+    """A triggered read of an artifact published under a snapshot cutoff matches the native read."""
+    definitions = _triggered_definitions(
+        tmp_path, window_days=None, observation_end="2031-01-01", trigger_fact="session_start"
+    )
+    cutoff = datetime(2025, 1, 23, 9, tzinfo=UTC)
+    evidence = SourceSnapshotEvidence(cutoff)
+    connection, (native_experiment, native_resolver), context, store = _native(
+        definitions=definitions, source_snapshot_evidence=evidence
+    )
+    event_log = connection.table("event_log", database="analytics")
+    first_seen = (
+        event_log.filter(
+            (event_log.experiment_id == "new_onboarding_v2") & (event_log.event == "page_view")
+        )
+        .group_by("user_id")
+        .agg(first_ts=event_log.event_at.min())
+    )
+    # A unit enrolled before the cutoff is first triggered after it, so only the trigger anchor
+    # excludes its post-cutoff outcomes. Exposure anchoring alone would keep them.
+    triggers = (
+        event_log.filter(event_log.event == "session_start")
+        .group_by("user_id")
+        .agg(first_trigger=event_log.event_at.min())
+    )
+    joined = first_seen.join(triggers, "user_id")
+    straddling = joined.filter(
+        (joined.first_ts <= cutoff.replace(tzinfo=None))
+        & (joined.first_trigger > cutoff.replace(tzinfo=None))
+    )
+    assert connection.to_pyarrow(straddling).to_pylist()
+    requests = _extensions(
+        context, "assignment_counts", "trigger_population", "trigger_measure_stats"
+    )
+    reference = publish_unit_day_artifact(
+        native_experiment, native_resolver, store, extensions=requests
+    )
+    adopted_source = _artifact_source(store, reference, context)
+    try:
+        native_source = bound_source(native_resolver)
+        assert _assignment_counts(adopted_source, population="assigned") == _assignment_counts(
+            native_source, population="assigned"
+        )
+        native_rows = _moments(native_source.triggered_source(), _metric(native_source))
+        adopted_rows = _moments(adopted_source.triggered_source(), _metric(adopted_source))
+        _assert_rows_equal(
+            native_rows,
+            adopted_rows,
+            ignored_fields=frozenset({"ref_x", "cx1", "cx2", "cxy", "cxd", "x_role"}),
+        )
+    finally:
+        adopted_source.close()
+        native_resolver.close()
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table\\(\\) is deprecated:DeprecationWarning")
 @pytest.mark.slow
 def test_cutoff_only_avg_calendar_day_parity_keeps_zero_days_to_cutoff(
     tmp_path: Path,
@@ -3466,6 +3557,104 @@ def test_publish_preserves_nanosecond_exposure_window_boundaries(tmp_path: Path)
     finally:
         adopted_resolver.close()
         native_resolver.close()
+
+
+@pytest.mark.slow
+def test_local_start_day_spellings_agree_on_both_routes(tmp_path: Path) -> None:
+    """At UTC+12, date-only and late-clock starts on one local day publish identically.
+
+    Jan 16 23:30 at UTC+12 denotes local day Jan 16, so it must bind the same
+    calendar window as Jan 16 00:00. Native and adopted daily rows and lifts must agree
+    across both spellings.
+    """
+    evidence = {}
+    for label, start in {"date": "2025-01-16", "late_clock": "2025-01-16T23:30:00"}.items():
+        definitions = _windowed_definitions(
+            tmp_path,
+            start=start,
+            end="2025-02-10T00:00:00",
+            observation_end="2025-03-15T00:00:00",
+            day_boundary="UTC+12:00",
+            name=label,
+        )
+        _connection, native, context, store = _native(definitions=definitions)
+        native_experiment, native_resolver = native
+        reference = publish_unit_day_artifact(native_experiment, native_resolver, store)
+        adopted = from_unit_day_artifact(store, reference, expected_context=context)
+        try:
+            evidence[label] = _route_evidence(native, adopted, store, reference, context)
+        finally:
+            adopted[1].close()
+            native_resolver.close()
+    for label, routes in evidence.items():
+        _assert_rows_equal(routes["native_rows"], routes["adopted_rows"])
+        assert routes["adopted_lift"] == pytest.approx(routes["native_lift"], rel=1e-9), label
+    _assert_rows_equal(evidence["date"]["native_rows"], evidence["late_clock"]["native_rows"])
+    assert evidence["late_clock"]["native_lift"] == pytest.approx(
+        evidence["date"]["native_lift"], rel=1e-9
+    )
+
+
+@pytest.mark.slow
+def test_artifact_completed_scalar_censors_each_metric_on_its_own_feed(example_definitions):
+    import pyarrow as pa
+
+    from increment.artifacts import artifact_context
+    from increment.query.session import WarehouseArtifactStore
+    from tests.test_native_view_operations import (
+        _SCALAR_DAY0,
+        _assert_scalar_arms,
+        _completed_scalar_rows,
+        _scalar_arms,
+        _with_scalar_metrics,
+    )
+
+    _with_scalar_metrics(example_definitions)
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE SCHEMA IF NOT EXISTS analytics")
+    con.raw_sql("CREATE SCHEMA IF NOT EXISTS artifacts")
+    con.create_table(
+        "event_log", obj=pa.Table.from_pylist(_completed_scalar_rows()), database="analytics"
+    )
+    experiment, resolver = from_definitions(
+        example_definitions, con, experiment_name="pricing_tier_test"
+    )
+    context = artifact_context(experiment, resolver)
+    store = WarehouseArtifactStore(con, schema_name="artifacts")
+    reference = publish_unit_day_artifact(experiment, resolver, store)
+    cast(Any, resolver).close()
+    adopted_experiment, adopted_resolver = from_unit_day_artifact(
+        store, reference, expected_context=context
+    )
+    try:
+        by_name = {m.name: m for m in metrics(adopted_experiment, adopted_resolver)}
+        purchase, sibling = by_name["purchase_3d"], by_name["session_3d"]
+        day6 = (_SCALAR_DAY0 + timedelta(days=6)).date()
+        source = bound_source(adopted_resolver)
+
+        batch = source.day_source(metrics=(purchase, sibling))
+        batched_completed = _scalar_arms(
+            _moments(batch, purchase, grain="asof", completed_windows_only=True), day6
+        )
+        batched_partial = _scalar_arms(_moments(batch, purchase, grain="asof"), day6)
+        batched_sibling = _scalar_arms(
+            _moments(batch, sibling, grain="asof", completed_windows_only=True), day6
+        )
+        solo = source.day_source(metrics=(purchase,))
+        solo_partial = _scalar_arms(_moments(solo, purchase, grain="asof"), day6)
+        solo_completed = _scalar_arms(
+            _moments(solo, purchase, grain="asof", completed_windows_only=True), day6
+        )
+
+        completed = {"control": (6, 2 / 6), "treatment": (6, 4 / 6)}
+        partial = {"control": (12, 3 / 12), "treatment": (12, 9 / 12)}
+        _assert_scalar_arms(batched_completed, completed)
+        _assert_scalar_arms(solo_completed, completed)
+        _assert_scalar_arms(batched_partial, partial)
+        _assert_scalar_arms(solo_partial, partial)
+        _assert_scalar_arms(batched_sibling, {"control": (12, 1.0), "treatment": (12, 1.0)})
+    finally:
+        adopted_resolver.close()
 
 
 pytestmark = pytest.mark.integration

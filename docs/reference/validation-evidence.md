@@ -557,6 +557,7 @@ means the full stated campaign has not run; `none_found` records no matched refe
 | [Positivity and weight diagnostics](#positivity-and-weight-diagnostics) | `none_found` |
 | [Total, active and retention metrics](#total-active-and-retention-metrics) | `none_found` |
 | [CATE and targeting](#cate-and-targeting) | `calibration_only` |
+| [Simulator conversion calibration](#simulator-conversion-calibration) | `calibration_only` |
 
 Finite-sample binomial confidence sets distinguish their statistical construction from the
 arithmetic qualification: new rows record `scipy_special_function_error_model_conditional_v1`,
@@ -763,6 +764,8 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** One slow paired-schedule parameter-recovery cell exercises the shared-schedule block-t path (`tests/simulate/test_switchback.py::test_shared_schedule_block_t_refuses_degenerate_cycle_order_and_recovers_coverage`): 3 units, 6 blocks, `probability_ct=0.8`, 400 replications, null treatment effect. About a quarter of replications realize a single cycle order and are refused (`source.frame.switchback.schedule`); the asserted bound is coverage of at least 0.85 conditional on an interval being produced, a floor and not nominal coverage. The [fixed-count checks above](#switchback-unit-cycle-t) and [coverage record](switchback-inference.md#unadjusted-means-and-conversions) cover a different schedule. Neither inherits the independent unit-cycle calibration, which declares independent Bernoulli unit-cycle orders only.
 
+The end-to-end switchback evaluator (`run_switchback_end_to_end`) labels its result `reference_kind="block_t"` for a shared schedule and `reference_kind="unit_t_approximation"` for independent orders, matching the reference its planning and estimation routes use.
+
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (the matrix declares independent Bernoulli orders only)
 
 
@@ -843,6 +846,8 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Basis and evidence limits:** `joint_q_power_fixed` is compared with a 2000-replication simulation at one unequal-variance cell (absolute difference below 0.05, `tests/test_hte_calibration.py::TestPowerSolverCalibration`); `joint_q_power_random` with an 80,000-replication simulation at one cell with an 8-fold variance spread (relative difference below 5%, `tests/power/test_core.py::TestJointQPower::test_random_effects_fixed_effects_agree_on_calibration`); the pairwise sizing formula is recomputed in closed form and its achieved power is held within one percentage point of the target (`tests/test_hte_calibration.py::test_pairwise_power_non_partition_shares`). [Heterogeneity guide](../guides/heterogeneity-and-rollout.md)
 
+**Structural admission:** the pairwise count route is admitted only when every allocated segment-by-arm cell meets `2 * dense_min_count(tail)`, and a forced finite-sample plan or a treatment rate of exactly one is refused (`tests/power/test_core.py::TestSegmentStructuralReference`, `tests/power/test_core.py::TestBoundedDomain`). The closed-form power is conditional on that admission; budgets the floor excludes are refused rather than reported.
+
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (planning is not a readout)
 
 
@@ -897,6 +902,17 @@ computed enclosure resolves to absolute error at most `1e-6` conditional on that
 
 **Entry points and parity:** [matrix](capabilities-by-entry-point.md#what-runs-where): no matrix row (the matrix has no CATE axis)
 
+### Simulator conversion calibration
+
+**Method:** Conversion logit shift that makes the generated marginal conversion lift equal the declared `true_lift` (`increment/simulate/dgp.py::_conversion_logit_shift`, used by `simulate_raw_logs`)
+
+**Guarantee:** numerical, not statistical: the marginal rate of the clipped logistic-normal law is evaluated by adaptive quadrature at relative tolerance 1e-13, and a root is accepted only when the realized lift is within 1e-10 of the declared lift; otherwise generation refuses with `simulate.dgp.conversion_calibration_unresolved` and a `reason` of `integration` (quadrature did not meet tolerance), `bracket` (no sign change within the shift search range ±(35 + 12 × treated spread + |logit p0|), which happens when the target lies within the quadrature error of the clipping floor or ceiling), `convergence` (root search did not converge) or `representability` (the treated spread is not finite, or the realized lift misses the target). A lift whose treated rate `(1 + lift) × control rate` would reach the clipping ceiling `expit(35)` is refused as unattainable ([`simulate.dgp.conversion_lift_unattainable`](error-codes.md#simulate.dgp.conversion_lift_unattainable)).
+
+**Evidence status:** `calibration_only`
+
+**Basis and evidence limits:** `tests/simulate/test_dgp.py::test_conversion_logit_shift_realizes_the_declared_marginal_lift` compares the realized lift with an independent quadrature of the clipped normal law in z-space, for covariate interactions 0.8, 8, 12 and 20 crossed with lifts -0.2, 0 and 0.2. `test_conversion_logit_shift_realizes_lift_beyond_the_old_search_bracket` runs the same check at interaction 20 for lifts -0.8 and -0.99, and `test_conversion_logit_shift_realizes_the_declared_lift_at_small_rates` runs it at control rates 1e-5 and 1e-6. The bracket refusal (a target below the clipping floor) and the representability refusals are pinned in `tests/simulate/test_dgp.py`; the integration and convergence refusals are pinned there by stubbing the quadrature and root solver. The bounded public-generation and runner cases are in `tests/simulate/test_end_to_end.py`. These are checks of the simulator's own declared law, not certified bounds or campaign evidence.
+
+**Entry points and parity:** no matrix row (simulator truth, not an estimator)
 
 ## Ordinary-user journey contracts and current evidence
 

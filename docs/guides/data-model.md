@@ -117,6 +117,12 @@ shows how to join dimension tables.
     analysis arms; see [Multiplicity](multiplicity.md) for populations and
     statuses.
 
+    With `View.asof(completion_policy=True)`, an as-of result counts a unit only when
+    the metric's window has elapsed and that metric's own data runs through the
+    window end. Each metric is judged on its own data, so a sibling metric with
+    later data does not complete it. Custom providers receive the same rule as
+    `completed_windows_only` on `MomentsRequest`.
+
 ## Metrics
 
 Install `increment[metric-definitions]` alongside `increment[warehouse]` to
@@ -202,8 +208,10 @@ is censored, not scored from partial data.
 
 **Warehouse.** The panel is dense through the observation horizon: `observation_end`,
 else `end`, else the latest observed event date for a running experiment.
-Each fact also carries `data_as_of`, the latest date actually loaded. A
-window ending after that bound is censored; a warning reports material
+Each fact also carries `data_as_of`, the latest date actually loaded. It is read from
+a per-fact aggregate over every row of that fact in the source, so rows before the
+analysis window still count, even when the captured data excludes them. A window
+ending after that bound is censored; a warning reports material
 drops. A fact with no loaded rows has no such date, so it bounds nothing and
 every enrolled unit scores zero on it; the run warns with
 `source.native.fact_no_rows`, listing up to five event labels the fact source
@@ -239,6 +247,8 @@ densified temporarily; larger ones use a sparse day-at-a-time
 reduction. `densified_cells` counts the cells that needed zero fill inside each
 unit's eligible days, from its exposure date (or the first panel day) through the
 observation end (or the last panel day), not physical rows.
+
+A conversion is a per-unit flag, so a unit's total must be 0 or 1. Summing a flag over days gives a day count, and the total-grain moments and `unit_frame()` refuse it with `frame.moments.metric_type_conversion` instead of reporting counts as conversions. Declare a `mean` metric for per-unit counts. When an outcome column is also the encouragement uptake column, the outcome adds up every day from the unit's exposure (every observed day when no exposure date is declared), and only uptake is limited to the uptake window.
 
 For example, if assignments contain 100 units per arm but activity contains
 only 50 control and 60 treatment units, joining activity to assignments retains

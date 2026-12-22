@@ -71,3 +71,26 @@ def test_a_directly_constructed_source_releases_a_plain_snapshot_context_once():
     source.close()
     source.close()
     assert (source.closed, context.exits) == (True, 1)
+
+
+def test_reader_reads_back_a_float_domain_context_admitted_at_publication() -> None:
+    from contextlib import nullcontext
+
+    from increment._canonical import canonical_json_bytes
+    from increment.kernel.contracts import contract_hash
+    from increment.semantics.artifact import ArtifactContext
+    from tests.semantics.test_unit_day_artifact import _domain_digest
+    from tests.semantics.test_unit_day_artifact import _manifest as _artifact_manifest
+
+    raw = '{"context_format":2,"number":10000000000000000}'
+    context = ArtifactContext(canonical_json=raw, sha256=_domain_digest(b"context\x00", raw))
+    manifest = _artifact_manifest().model_copy(update={"context": context})
+    source = ArtifactMomentSource(
+        store=None,  # ty: ignore[invalid-argument-type]
+        snapshot_context=nullcontext(),
+        snapshot=None,  # ty: ignore[invalid-argument-type]
+        manifest=manifest,
+    )
+    identity = source.declaration_identity()
+    assert canonical_json_bytes(identity["context"]) == raw.encode("utf-8")
+    assert contract_hash("source_declaration_v1", identity)

@@ -8,11 +8,14 @@ import sys
 from pathlib import Path
 
 import ibis
+import ibis.expr.datatypes as dt
 import pytest
+from ibis.common.exceptions import OperationNotDefinedError
 
 from increment import from_definitions
 from increment.errors import CodedError
 from increment.query import panel_sql, summary_sql
+from increment.query.builders import _elapsed_uptake_end
 from increment.query.source import SqlPanelSource
 from increment.semantics.design import Randomized
 from tests._unit_boundary import backend_fixture
@@ -90,6 +93,61 @@ def test_time_zone_aware_timestamps_translate_only_where_increment_converts_them
     Increment registers for the verified dialects only, so the other dialects
     that translate the analysis SQL refuse it for such data."""
     _assert_previews(aware_con, example_definitions, dialect, translates=dialect in VERIFIED)
+
+
+@pytest.mark.parametrize("dialect", TRANSLATES)
+def test_elapsed_uptake_endpoint_translates_only_where_utc_conversion_does(dialect):
+    """The uptake window end adds fixed seconds to the stored UTC instant, so it
+    needs the same time-zone conversion as the event time it is compared with."""
+    events = ibis.table({"ts": dt.Timestamp(scale=9, timezone="UTC")}, name="events")
+    expr = _elapsed_uptake_end(events.ts, 7)
+    if dialect in VERIFIED:
+        assert ibis.to_sql(expr, dialect=dialect).strip()
+    else:
+        with pytest.raises(OperationNotDefinedError):
+            ibis.to_sql(expr, dialect=dialect)
+
+
+@pytest.mark.parametrize("dialect", TRANSLATES)
+def test_elapsed_uptake_endpoint_renders_fixed_seconds_on_every_dialect(dialect):
+    """Naive event times add fixed seconds in every dialect; Trino needs them quoted.
+
+    A nanosecond anchor must still compile on every translated dialect.
+    """
+    for scale in (None, 9):
+        events = ibis.table({"ts": dt.Timestamp(scale=scale)}, name="events")
+        sql = ibis.to_sql(_elapsed_uptake_end(events.ts, 7), dialect=dialect)
+        assert "604800" in sql
+        if dialect == "trino":
+            assert "INTERVAL '604800' SECOND" in sql
+
+
+_SESSION_SENSITIVE_WEEK = re.compile(r"\bWEEK\b|DAYOFWEEK|WEEKDAY", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("week_start", ["monday", "sunday"])
+@pytest.mark.parametrize("dialect", VERIFIED)
+def test_weekly_periods_compile_without_session_dependent_week_functions(dialect, week_start):
+    """A weekly spine is built from day arithmetic, never a week truncation.
+
+    Snowflake's ``DATE_TRUNC('WEEK')`` follows the session's ``WEEK_START``
+    setting, and BigQuery's ``WEEK`` is always Sunday-based, so neither
+    names the declared start. Weekday-number functions carry the same
+    session dependence, so the spine must avoid them too.
+    """
+    import datetime
+
+    from increment.query.calendar import calendar_periods
+
+    periods = calendar_periods(
+        datetime.date(2025, 1, 1),
+        end_edge=datetime.date(2025, 1, 31),
+        data_horizon=ibis.literal(datetime.date(2025, 1, 31)),
+        grain="week",
+        week_start=week_start,
+    )
+    sql = ibis.to_sql(periods, dialect=dialect)
+    assert _SESSION_SENSITIVE_WEEK.search(sql) is None, sql
 
 
 _SINGLESTOREDB_PREVIEWS = """
