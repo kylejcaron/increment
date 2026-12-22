@@ -2242,12 +2242,6 @@ def _excluded_after_its_run_was_removed(saved):
             id="shared_independence_group",
         ),
         pytest.param(
-            _program_declares(lambda program: program.update(one_fixed_look=False)),
-            "outcome_independent",
-            "synthesis.unsupported_evidence",
-            id="repeated_looks",
-        ),
-        pytest.param(
             _program_declares(lambda program: program.update(independent_units=False)),
             "outcome_independent",
             "synthesis.unsupported_evidence",
@@ -6036,10 +6030,9 @@ def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
     ("metric", "options"),
     [
         ("conversion_per_session", {}),
-        ("revenue", {"sequential": True}),
         ("revenue", {"winsorized": True}),
     ],
-    ids=["ratio", "sequential", "winsorized"],
+    ids=["ratio", "winsorized"],
 )
 def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
     store = ParquetResultsStore(tmp_path / "runs")
@@ -6049,6 +6042,20 @@ def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metri
     _register_experiment(archive, experiment)
     (member,) = _replication_set(archive, metric=metric).members
     assert member.method is None
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    assert _recorded_run(tmp_path, archive, "R") is not None
+
+
+@pytest.mark.integration
+def test_experiment_form_declares_cuped_on_a_mean_checked_as_it_ran(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    experiment, reader = _checkout_build("R", ("revenue",), sequential=True, revenue=(CUPED,))
+    _register_experiment(archive, experiment)
+    (member,) = _replication_set(archive, metric="revenue").members
+    assert member.method == DECLARED_CUPED
     with reader:
         archive.add_run(store, run(experiment, reader, results_store=store).run)
     assert _recorded_run(tmp_path, archive, "R") is not None

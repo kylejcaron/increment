@@ -305,6 +305,9 @@ depends_on = [
   "increment.declarations",
   "increment.errors",
   "increment.estimation.advisory",
+  "increment.estimation.armstats",
+  "increment.estimation.cuped.scalar",
+  "increment.estimation.diagnostics",
   "increment.kernel.contracts",
   "increment.semantics",
 ]

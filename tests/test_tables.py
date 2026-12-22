@@ -4266,6 +4266,7 @@ _DOTTED_CODE = re.compile(r"\b[a-z_]+\.[a-z_.]+\b")
 _SYNTHESIS_REASONS = (
     "synthesis.assignment_integrity_missing",
     "synthesis.assignment_not_checked",
+    "synthesis.monitored",
     "synthesis.incomplete_assigned_outcomes",
     "synthesis.incomplete_roster",
     "synthesis.too_few",

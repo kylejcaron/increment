@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC
-from math import isfinite
+from fractions import Fraction
+from math import isfinite, sqrt
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, cast
 
 from pydantic import (
@@ -33,6 +34,14 @@ from increment.errors import (
     refuse,
 )
 from increment.estimation.advisory import ReadoutAdvisory
+from increment.estimation.armstats import ArmStats, welch_satterthwaite_df
+from increment.estimation.cuped.scalar import fit_cuped
+from increment.estimation.diagnostics import (
+    COVARIATE_BALANCE_ALPHA,
+    COVARIATE_IMBALANCE,
+    covariate_balance,
+    null_nonfinite,
+)
 from increment.kernel.contracts import (
     CellIdentity,
     contract_hash,
@@ -40,11 +49,13 @@ from increment.kernel.contracts import (
     scalar_cuped_config_hash,
 )
 from increment.semantics.models import CupedCovariate, CupedCovariateBinding
+from increment.semantics.sequential import ScalarMeanModel
 
 if TYPE_CHECKING:
     from increment.estimation.readout_types import CellRecord, ReadoutMetadata, SourceReadoutScope
     from increment.estimation.results import LiftEstimate
     from increment.result_envelope import AnalysisEnvelope, ResultCell
+    from increment.sequential_state import SequentialArmState, SequentialCheckpoint
 
 Scale = Literal["difference", "log_ratio"]
 Reference = Literal["normal", "t"]
@@ -84,11 +95,17 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
     ),
     "no_supported_comparison": (
         "no estimate for this metric is a whole-window mean of the assigned population",
-        "A ratio metric, or a clustered, sequential or winsorized analysis, cannot be "
-        "combined. Where the metric is a mean, rerun it as an ordinary fixed-horizon mean, "
-        "unadjusted or with scalar CUPED on a named covariate, and declare that method; "
-        "otherwise leave the metric out of the synthesis. In an archive, register the "
-        "experiment again with methods={} before its first run.",
+        "A ratio metric, a clustered or winsorized analysis, a triggered population, or a "
+        "conversion analyzed at one fixed look cannot be combined. Where the metric is a "
+        "mean, rerun it as an ordinary mean, unadjusted or with scalar CUPED on a named "
+        "covariate, and declare that method; otherwise leave the metric out of the "
+        "synthesis. In an archive, register the experiment again with methods={} before "
+        "its first run.",
+    ),
+    "monitored_run": (
+        "the run was checked repeatedly as it ran, and a learned prior uses only runs "
+        "read once at their planned end",
+        "Leave the experiment out of the prior's history, or pin a run analyzed at one fixed look.",
     ),
     "no_cell_for_member": (
         "the run has no estimate for this metric and treatment",
@@ -430,7 +447,11 @@ def removed_run_of(reason: EvidenceReason | None) -> tuple[str, str | None] | No
 
 
 class Replication(_WireRecord):
-    """One slot's retained terminal sampling evidence or an explicit absence."""
+    """One slot's retained terminal sampling evidence or an explicit absence.
+
+    ``monitored`` marks a run checked repeatedly as it ran, or a summary row stopped
+    early; its estimate is the ordinary one at its last look.
+    """
 
     member: Member
     scale: Scale
@@ -445,6 +466,7 @@ class Replication(_WireRecord):
     n_treat: _Count | None = None
     integrity: IntegrityResult | None = None
     advisories: tuple[ReadoutAdvisory, ...] = ()
+    monitored: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @classmethod
     def missing(cls, member: Member, *, scale: Scale, reason: str) -> Replication:
@@ -500,6 +522,12 @@ class Replication(_WireRecord):
             )
         else:
             _check_identity(member, self.binding.identity, self.binding.decision_estimator_id)
+            if self.binding.identity.key.inference != "fixed" and not self.monitored:
+                refuse(
+                    _IDENTITY,
+                    experiment_id=member.experiment_id,
+                    reason="monitored run not marked monitored",
+                )
             _check_assigned_roster(member, self.binding.assigned_roster)
             if self.binding.identity.source_content_digest not in (
                 None,
@@ -521,11 +549,13 @@ def is_cuped_record(record: Replication) -> bool:
 
 
 def _check_protocol(member: Member) -> None:
-    if not (member.fixed_terminal and member.independent_units and member.untransformed):
+    """Refuse a declaration no record can be combined under; a run checked repeatedly
+    is judged by its own record."""
+    if not (member.independent_units and member.untransformed):
         refuse(
             _UNSUPPORTED,
             experiment_id=member.experiment_id,
-            reason="requires independent randomized units, one fixed look and no transforms",
+            reason="requires independent randomized units and no transforms",
         )
 
 
@@ -536,7 +566,7 @@ def _whole_window_arm_cell(identity: CellIdentity) -> bool:
         key.kind == "arm"
         and key.estimand == "itt"
         and key.analysis_population == "assigned"
-        and key.inference == "fixed"
+        and key.inference in _LOOKS
         and key.ds is None
         and identity.trigger_name is None
         and scope is not None
@@ -549,6 +579,9 @@ def _whole_window_arm_cell(identity: CellIdentity) -> bool:
 
 
 _SUPPORTED_ESTIMATORS = frozenset({"randomized.unadjusted", "randomized.cuped"})
+# One fixed look, or a run checked repeatedly as it ran.
+_LOOKS = frozenset({"fixed", "asymptotic_mean", "always_valid"})
+_MONITORED_METRIC_TYPES = frozenset({"mean", "conversion"})
 
 
 def supported_identity(identity: CellIdentity) -> bool:
@@ -666,7 +699,8 @@ def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
 
 
 def _ordinary_mean(cell: ResultCell) -> bool:
-    """Whether a retained row, if any, is a mean without clusters, transforms or looks."""
+    """Whether a retained row, if any, is an unclustered, untransformed mean at one fixed
+    look, or a mean or conversion whose monitored last look can be combined."""
     if cell.components["sampling"][1] is None:
         return True
     try:
@@ -675,7 +709,13 @@ def _ordinary_mean(cell: ResultCell) -> bool:
         # An unavailable cell may keep a row this build cannot restore; judge it
         # on its identity, as capture records it from its status.
         return True
-    return row.metric_type == "mean" and all(
+    if row.sequential_result is None:
+        admitted = row.metric_type == "mean"
+    else:
+        admitted = (
+            row.metric_type in _MONITORED_METRIC_TYPES and _combinable_checkpoint(row) is not None
+        )
+    return admitted and all(
         value is None
         for value in (
             row.n_clusters,
@@ -685,22 +725,43 @@ def _ordinary_mean(cell: ResultCell) -> bool:
             row.winsor_lower_bound,
             row.winsor_upper_bound,
             row.confidence_set,
-            row.sequential_result,
         )
     )
+
+
+def _combinable_checkpoint(row: LiftEstimate) -> SequentialCheckpoint | None:
+    """A monitored row's saved last look when its moments give the ordinary estimate.
+
+    The look is current or frozen, of the assigned population, and models the outcome's
+    mean, its CUPED-adjusted mean, or a 0/1 outcome.
+    """
+    result = row.sequential_result
+    if result is None:
+        return None
+    checkpoint = result.checkpoint
+    model = checkpoint.model
+    combinable = (
+        model.law in ("scalar_mean", "adjusted_mean")
+        if isinstance(model, ScalarMeanModel)
+        else model.observable == "outcome" and model.law in ("bernoulli", "gaussian")
+    )
+    if combinable and checkpoint.population == "assigned" and checkpoint.status != "missing":
+        return checkpoint
+    return None
 
 
 def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool, fixed: bool) -> bool:
     """Whether a declared metric and plan give the rows ``_ordinary_mean`` accepts.
 
     ``metric`` is the metric's recorded declaration; ``clustered`` and ``fixed`` say
-    whether the analysis clusters units and decides at one fixed look.
+    whether the analysis clusters units and decides at one fixed look. A conversion is
+    combined only when it was checked repeatedly.
     """
+    kind = metric.get("type")
     return (
-        metric.get("type") == "mean"
+        (kind == "mean" or (kind == "conversion" and not fixed))
         and metric.get("winsorization") is None
         and not clustered
-        and fixed
     )
 
 
@@ -820,8 +881,31 @@ def _has_incomplete_outcomes(
 
 
 def _sampling(
-    member: Member, row: LiftEstimate, scale: Scale, integrity: IntegrityResult | None
+    member: Member,
+    row: LiftEstimate,
+    scale: Scale,
+    integrity: IntegrityResult | None,
+    advisories: tuple[ReadoutAdvisory, ...],
 ) -> dict[str, object]:
+    checkpoint = _combinable_checkpoint(row)
+    counts = (
+        (row.n_control, row.n_treat)
+        if checkpoint is None
+        else (checkpoint.control.n, checkpoint.treatment.n)
+    )
+    count_fields = {"n_control": counts[0], "n_treat": counts[1]}
+    if _has_incomplete_outcomes(member, counts, integrity):
+        assert integrity is not None and integrity.observed is not None
+        return {
+            **count_fields,
+            "status": "unavailable",
+            "reason": EvidenceReason(
+                code=_INCOMPLETE_ASSIGNED_OUTCOMES,
+                context={"experiment_id": member.experiment_id, "assigned": integrity.observed},
+            ),
+        }
+    if checkpoint is not None:
+        return count_fields | _last_look(member, row.method, checkpoint, scale, advisories)
     if scale == "difference":
         y, se, reference, df = (
             row.abs_diff,
@@ -835,20 +919,9 @@ def _sampling(
         y, se = (lift.log_mean, lift.log_se) if lift is not None else (None, None)
         reference, df = row.reference_kind, row.reference_df
         why = row.relative_unavailable_reason or "log_sampling_not_retained"
-    counts = {"n_control": row.n_control, "n_treat": row.n_treat}
-    if _has_incomplete_outcomes(member, (row.n_control, row.n_treat), integrity):
-        assert integrity is not None and integrity.observed is not None
-        return {
-            **counts,
-            "status": "unavailable",
-            "reason": EvidenceReason(
-                code=_INCOMPLETE_ASSIGNED_OUTCOMES,
-                context={"experiment_id": member.experiment_id, "assigned": integrity.observed},
-            ),
-        }
     if y is None or se is None or reference not in {"normal", "t"}:
         return {
-            **counts,
+            **count_fields,
             "status": "unavailable",
             "reason": EvidenceReason(
                 code=row.failure_code or "results.component.unavailable",
@@ -856,13 +929,150 @@ def _sampling(
             ),
         }
     return {
-        **counts,
+        **count_fields,
         "status": "available",
         "y": y,
         "se": se,
         "reference": reference,
         "reference_df": df,
     }
+
+
+# The fixed-horizon estimators' code for an arm too small for a sample variance.
+_ARM_BELOW_TWO = "estimation.armstats.arm_stats.least_compute_metric"
+
+
+def _unavailable(code: str, context: Mapping[str, object]) -> dict[str, object]:
+    return {"status": "unavailable", "reason": EvidenceReason(code=code, context=context)}
+
+
+def _last_look(
+    member: Member,
+    method: str,
+    checkpoint: SequentialCheckpoint,
+    scale: Scale,
+    advisories: tuple[ReadoutAdvisory, ...],
+) -> dict[str, object]:
+    """The estimate a fixed-horizon analysis of a monitored run's last look gives.
+
+    A difference of means with its Welch standard error and Welch-Satterthwaite df, after
+    a CUPED fit of the saved outcome and covariate moments when the run fitted one. The
+    run's own look-by-look covariate check is replaced by the fixed-horizon one.
+    """
+    control, treatment = checkpoint.control, checkpoint.treatment
+    for arm in (control, treatment):
+        if arm.n < 2:
+            context = {"quantity": "ddof=1 variance", "group_id": arm.group_id}
+            return _unavailable(
+                _ARM_BELOW_TWO, context | {"metric": member.metric, "n": arm.n, "method": method}
+            )
+    if scale == "log_ratio":
+        return _unavailable(
+            "results.component.unavailable", {"reason": "monitored_log_ratio_not_computed"}
+        )
+    if checkpoint.model.law == "adjusted_mean":
+        arms = [_covariate_stats(member, control), _covariate_stats(member, treatment)]
+        try:
+            fit = fit_cuped(arms)
+            adjusted_control, adjusted_treatment = fit.adjust()
+        except CodedError as error:
+            return _unavailable(error.code, thaw(error.context))
+        y = adjusted_treatment.mean - adjusted_control.mean
+        parts = (
+            adjusted_treatment.var / treatment.n,
+            adjusted_control.var / control.n,
+        )
+        se2 = parts[0] + parts[1]
+        kept = tuple(item for item in advisories if item.code != COVARIATE_IMBALANCE.code)
+        imbalance = _covariate_imbalance(member, arms, fit.theta)
+        advisories = kept if imbalance is None else (*kept, imbalance)
+    else:
+        (mean_c, var_c), (mean_t, var_t) = map(_mean_and_variance, (control, treatment))
+        y, se2, parts = float(mean_t - mean_c), float(var_t + var_c), (float(var_t), float(var_c))
+    if se2 <= 0.0:
+        return _unavailable(
+            "results.component.unavailable", {"reason": "additive_sampling_not_retained"}
+        )
+    return {
+        "status": "available",
+        "y": y,
+        "se": sqrt(se2),
+        "reference": "t",
+        "reference_df": welch_satterthwaite_df(parts[0], treatment.n - 1, parts[1], control.n - 1),
+        "advisories": advisories,
+    }
+
+
+def _mean_and_variance(arm: SequentialArmState) -> tuple[Fraction, Fraction]:
+    """An arm's exact mean and the variance of that mean, with n - 1 in the variance."""
+    if arm.successes is not None:
+        mean = Fraction(arm.successes, arm.n)
+        scatter = Fraction(arm.successes * (arm.n - arm.successes), arm.n)
+    else:
+        mean, scatter = Fraction(arm.mean[0]), Fraction(arm.scatter[0][0])
+    return mean, scatter / (arm.n * (arm.n - 1))
+
+
+def _covariate_stats(member: Member, arm: SequentialArmState) -> ArmStats:
+    """An arm's saved outcome and covariate means and centered sums of squares."""
+    (mean_y, mean_x), scatter = arm.mean, arm.scatter
+    return ArmStats(
+        study_id=member.experiment_id,
+        group_id=arm.group_id,
+        metric=member.metric,
+        n=arm.n,
+        ref_y=float(mean_y),
+        cy1=0.0,
+        cy2=float(scatter[0][0]),
+        x_role="covariate",
+        ref_x=float(mean_x),
+        cx1=0.0,
+        cx2=float(scatter[1][1]),
+        cxy=float(scatter[0][1]),
+    )
+
+
+def _covariate_imbalance(
+    member: Member, arms: Sequence[ArmStats], theta: float
+) -> ReadoutAdvisory | None:
+    """The warning a fixed-horizon CUPED fit of these arms raises when the covariate means
+    differ beyond the balance check's level; ``None`` otherwise."""
+    control, treatment = arms
+    balance = covariate_balance(
+        n_control=control.n,
+        mean_control=control.mean_x(),
+        var_control=control.var_x(),
+        n_treatment=treatment.n,
+        mean_treatment=treatment.mean_x(),
+        var_treatment=treatment.var_x(),
+    )
+    if balance is None or not balance.flagged:
+        return None
+    context = null_nonfinite(
+        {
+            "metric_name": member.metric,
+            "control_group": control.group_id,
+            "treatment_group": treatment.group_id,
+            "covariate": None if member.method is None else member.method.covariate.name,
+            "mean_control": control.mean_x(),
+            "mean_treatment": treatment.mean_x(),
+            "difference": balance.difference,
+            "standard_error": balance.standard_error,
+            "statistic": balance.statistic,
+            "statistic_unavailable_reason": balance.statistic_unavailable_reason,
+            "dof": balance.dof,
+            "p_value": balance.p_value,
+            "alpha": COVARIATE_BALANCE_ALPHA,
+            "theta": theta,
+            "adjustment_shift": theta * balance.difference,
+            "constant_arms": tuple(arm.group_id for arm in arms if arm.var_x() <= 0.0),
+        }
+    )
+    return ReadoutAdvisory(
+        code=COVARIATE_IMBALANCE.code,
+        context=context,
+        message=COVARIATE_IMBALANCE.render(**context),
+    )
 
 
 def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Replication:
@@ -959,7 +1169,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
                 experiment_id=member.experiment_id,
                 reason="retained sampling cell mismatch",
             )
-        fields = _sampling(member, row, scale, integrity)
+        fields = _sampling(member, row, scale, integrity, record.advisories)
     return Replication.model_validate(
         {
             "member": member,
@@ -967,6 +1177,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
             "binding": binding,
             "integrity": integrity,
             "advisories": record.advisories,
+            "monitored": identity.key.inference != "fixed",
             **fields,
         }
     )

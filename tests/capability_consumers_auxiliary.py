@@ -1740,6 +1740,55 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
         ),
     ),
     ConsumerContract(
+        "monitored_replication_synthesis",
+        (
+            _expectation(
+                "from_unit_summary",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a mean or conversion checked as it ran, unadjusted or with scalar CUPED",
+                "supported",
+                "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
+                reason="The record holds the fixed-horizon estimate at the last look, from "
+                "the run's saved arm moments, and is named in the caution synthesis.monitored.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_ratio",
+                "capture()",
+                "from_unit_summary",
+                "a ratio metric checked as it ran",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="A ratio metric cannot be combined, monitored or not.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_uptake",
+                "capture()",
+                "from_unit_summary",
+                "the monitored uptake of an encouragement design",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="Uptake is not an outcome comparison of the assigned arms.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_definitions_triggered",
+                "capture()",
+                "from_definitions",
+                "a triggered population checked as it ran",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="Only the assigned population is combined.",
+                stage="capture",
+            ),
+        ),
+    ),
+    ConsumerContract(
         "cuped_replication_synthesis",
         tuple(
             _expectation(

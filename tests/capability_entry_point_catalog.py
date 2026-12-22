@@ -580,6 +580,9 @@ def _cuped_replication(ingress: str, *variants: str) -> tuple[CellClause, ...]:
     )
 
 
+_MONITORED_UNMEASURED = "no test combines a monitored run read from this entry point"
+
+
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
         "independent-replication-synthesis",
@@ -605,6 +608,25 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             D: _cuped_replication(D, "alias", "alias_bare", "alias_override", "unnamed_covariate"),
             A: _cuped_replication(A, "alias", "alias_bare", "alias_override"),
             M: _cuped_replication(M, "unnamed_covariate"),
+        },
+    ),
+    _row(
+        "monitored-replication-synthesis",
+        "Synthesis of experiments checked as they ran or stopped early",
+        {
+            S: (
+                _consumer("monitored_replication_synthesis", S),
+                _consumer("monitored_replication_synthesis", f"{S}_ratio"),
+                _consumer("monitored_replication_synthesis", f"{S}_uptake"),
+            ),
+            P: (_unmeasured(_MONITORED_UNMEASURED),),
+            SB: (_consumer("replication_synthesis", "switchback_refused"),),
+            D: (
+                _unmeasured(_MONITORED_UNMEASURED),
+                _consumer("monitored_replication_synthesis", f"{D}_triggered"),
+            ),
+            A: (_unmeasured(_MONITORED_UNMEASURED),),
+            M: (_unmeasured(_MONITORED_UNMEASURED),),
         },
     ),
     _row(

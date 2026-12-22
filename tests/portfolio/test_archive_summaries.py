@@ -627,3 +627,24 @@ def test_a_removed_run_without_a_row_keeps_its_removal(tmp_path, runs):
     for store in (None, runs):
         result = archive.combine("checkout-v1", store=store, summaries=table, **arguments)
         assert result.records[0] == from_runs
+
+
+def test_a_row_stopped_early_is_named_in_a_caution(tmp_path):
+    archive = _archive(tmp_path, experiments=("east", "north", "south"))
+    rows = [
+        _mean_row("east", stopped_early=True),
+        _mean_row("north", stopped_early=False),
+        _mean_row("south", stopped_early=None),
+    ]
+    result = archive.combine("checkout-v1", summaries=pl.DataFrame(rows), **JUDGMENTS)
+    assert [record.monitored for record in result.records] == [True, False, False]
+    named = [caution for caution in result.cautions if caution.code == "synthesis.monitored"]
+    assert [caution.context["experiment_ids"] for caution in named] == [("east",)]
+
+    numbered = [row | {"stopped_early": 1} for row in rows]
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine("checkout-v1", summaries=pl.DataFrame(numbered), **JUDGMENTS)
+    assert (excinfo.value.code, excinfo.value.context["field"]) == (
+        "model.field.type",
+        "stopped_early",
+    )

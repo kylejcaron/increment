@@ -20,7 +20,16 @@ _SIDES = ("control", "treatment")
 _MEANS = ("mean_control", "mean_treatment", "sd_control", "sd_treatment")
 _SUCCESSES = ("successes_control", "successes_treatment")
 _ASSIGNED = ("assigned_control", "assigned_treatment")
-COLUMNS = ("experiment_id", "metric", "n_control", "n_treatment", *_MEANS, *_SUCCESSES, *_ASSIGNED)
+COLUMNS = (
+    "experiment_id",
+    "metric",
+    "n_control",
+    "n_treatment",
+    *_MEANS,
+    *_SUCCESSES,
+    *_ASSIGNED,
+    "stopped_early",
+)
 _REQUIRED = ("experiment_id", "n_control", "n_treatment")
 # The column each ``moments_from_summaries`` field is read from, before its arm suffix.
 _STEMS = {
@@ -36,10 +45,12 @@ _BOTH_ASSIGNED = "assigned_control and assigned_treatment given together"
 
 @dataclass(frozen=True, slots=True)
 class SummaryRow:
-    """One experiment's checked row as moments rows, and whether it gave assigned counts."""
+    """One experiment's checked row as moments rows, whether it gave assigned counts, and
+    whether the experiment was stopped early."""
 
     moments: tuple[dict[str, object], ...]
     assigned: bool
+    stopped_early: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +126,15 @@ def _checked(model: str, cells: Mapping[str, object], member: Member) -> Summary
             value=cells.get(field),
             constraint=_ONE_FORM,
         )
+    stopped_early = cells.get("stopped_early", False)
+    if not isinstance(stopped_early, bool):
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field="stopped_early",
+            value=stopped_early,
+            constraint="True or False",
+        )
     assigned = [column for column in _ASSIGNED if column in cells]
     if len(assigned) == 1:
         (absent,) = set(_ASSIGNED) - set(assigned)
@@ -170,7 +190,7 @@ def _checked(model: str, cells: Mapping[str, object], member: Member) -> Summary
                     value=given,
                     constraint=f"at least n_{side}, {analyzed}",
                 )
-    return SummaryRow(tuple(moments), assigned=bool(assigned))
+    return SummaryRow(tuple(moments), assigned=bool(assigned), stopped_early=stopped_early)
 
 
 def _is_integer(value: object) -> bool:
@@ -259,4 +279,5 @@ def summary_record(
     )
     with reader:
         result = run(experiment, reader)
-    return capture(member, result.envelope, scale=scale)
+    record = capture(member, result.envelope, scale=scale)
+    return record.model_copy(update={"monitored": True}) if row.stopped_early else record

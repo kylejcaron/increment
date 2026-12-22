@@ -2428,6 +2428,10 @@ _REASON_TEXT: dict[str, str] = {
         "planned_split= to combine; for a saved run, declare the design's allocation and "
         "run it again."
     ),
+    "synthesis.monitored": (
+        "An experiment stopped after a good result reads higher than its true effect, so "
+        "the combined estimate may lean high."
+    ),
     "synthesis.incomplete_assigned_outcomes": (
         "An experiment is missing outcomes for some assigned units, "
         "so the experiments are not combined."
@@ -2552,7 +2556,11 @@ _FAILED_CHECK_ROUTE = (
     "experiments= and say why in inclusion_rule=, or, if it has no run on record, exclude "
     "it with ExperimentArchive.exclude."
 )
-_NOT_CHECKED = "synthesis.assignment_not_checked"
+# Cautions led by the experiments they name.
+_NAMED_EXPERIMENTS = {
+    "synthesis.assignment_not_checked": "Experiments whose assignment was not checked",
+    "synthesis.monitored": "Experiments checked as they ran or stopped early",
+}
 _ASSUMED = "synthesis.assumptions_defaulted"
 _BEYOND_MEASURED = "synthesis.study_count_beyond_measured"
 # Each assumption ``synthesis.assumptions_defaulted`` names, completing "Assumed: <texts>.".
@@ -2582,9 +2590,9 @@ def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
     """A caution's sentence, led by the experiments, assumptions or counts it names."""
     sentence = _reason_sentence(caution)
     context = caution.context
-    if caution.code == _NOT_CHECKED:
+    if (lead := _NAMED_EXPERIMENTS.get(caution.code)) is not None:
         names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
-        return f"Experiments whose assignment was not checked: {names}. {sentence}"
+        return f"{lead}: {names}. {sentence}"
     if caution.code == _ASSUMED:
         assumed = cast(Sequence[str], context["assumptions"])
         return f"Assumed: {'; '.join(_ASSUMPTION_TEXT[a] for a in assumed)}. {sentence}"

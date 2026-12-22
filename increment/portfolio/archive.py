@@ -983,8 +983,9 @@ class ExperimentArchive:
         declarations, a mapping replaces them and ``{}`` clears them; once the experiment
         has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
         program metric's method is read from its decision plan: scalar CUPED with a named
-        covariate on an unwinsorized mean, analyzed without clustering at one fixed look, is
-        declared, and any other method or analysis leaves the metric unadjusted. A
+        covariate on an unwinsorized mean, or a conversion checked as it ran, analyzed
+        without clustering, is declared, and any other method or analysis leaves the metric
+        unadjusted. A
         ``methods`` entry that differs refuses with the code ``records`` would give its run:
         ``synthesis.target_mismatch`` for another method than the experiment decides with,
         ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
@@ -1985,7 +1986,8 @@ class ExperimentArchive:
         either ``mean_*`` and ``sd_*`` (sample SD, n - 1) or, for a metric whose values
         are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
         given together and at least the analyzed counts, are the units assigned; without
-        them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
+        them every assigned unit is taken to be analyzed. ``stopped_early=True`` names the
+        experiment in the caution ``synthesis.monitored``. A ``metric`` column keeps only
         rows for the combined metric. Rows for experiments outside the set are ignored.
         Every kept row is checked before any run is read: the refusal is the first
         refusing row's, with every refusing row in its context's ``rows``. Every

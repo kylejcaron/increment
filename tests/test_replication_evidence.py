@@ -8,9 +8,10 @@ import pickle
 import shutil
 from dataclasses import replace
 from datetime import date, datetime
+from fractions import Fraction
 from math import log, sqrt
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -33,8 +34,11 @@ from increment.evidence import BreakoutIdentity
 from increment.frame import MetricSpec
 from increment.result_envelope import AnalysisEnvelope, ResultCell
 from increment.semantics.design import Randomized
+from increment.semantics.sequential import PredeclaredAdjustment
 from increment.store import ParquetResultsStore
 from increment.synthesis import Member, Replication, ReplicationSet, capture, synthesize
+from tests.capability_consumers_auxiliary import assert_refusal, assert_support
+from tests.warning_codes import allow_warning_codes
 
 _CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
 _DECLARATION_KEYS = {"experiment_id", "reason", "metric", "declared", "covariate", "run_method"}
@@ -240,10 +244,10 @@ def test_set_not_declared_independent_refuses_synthesis(dependence):
         ({"selection": "outcome_selected"}, None, "synthesis.outcome_selected"),
         ({"dependence": "dependent"}, None, "synthesis.dependent"),
         (None, "shared_group", "synthesis.dependent"),
-        (None, {"fixed_terminal": False}, "synthesis.unsupported_evidence"),
+        (None, {"independent_units": False}, "synthesis.unsupported_evidence"),
         (None, {"metric_unit": "EUR"}, "synthesis.target_mismatch"),
     ],
-    ids=["selected", "dependent", "shared-group", "repeated-looks", "mixed-units"],
+    ids=["selected", "dependent", "shared-group", "dependent-units", "mixed-units"],
 )
 def test_synthesize_refuses_each_set_hazard_before_reading_records(
     roster_update, member_update, code
@@ -282,11 +286,6 @@ def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():
     with pytest.raises(InvalidRequestError) as exc:
         capture(wrong_control, native, scale="difference")
     assert exc.value.code == "synthesis.target_mismatch"
-
-    repeated_looks = a.model_copy(update={"fixed_terminal": False})
-    with pytest.raises(CapabilityError) as exc:
-        capture(repeated_looks, native, scale="difference")
-    assert exc.value.code == "synthesis.unsupported_evidence"
 
 
 def test_replay_refuses_retained_row_from_another_snapshot():
@@ -699,7 +698,7 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             False,
             False,
         ),
-        (MetricSpec(name="revenue", type="mean"), False, True, False),
+        (MetricSpec(name="revenue", type="mean"), False, True, True),
         (MetricSpec(name="revenue", type="mean"), True, False, False),
         (
             MetricSpec(name="revenue", winsorization=Winsorization(upper_value=15.0)),
@@ -825,3 +824,214 @@ def test_declaration_refusals_survive_pickle_and_deepcopy():
                 dict(error.context),
                 str(error),
             )
+
+
+_IMBALANCE = "estimation.cuped.covariate_imbalance"
+
+
+def _units(
+    kind: Literal["mean", "conversion"],
+    *,
+    n: int = 400,
+    pre_shift: float = 0.0,
+    arms: list[str] | None = None,
+):
+    """Alternating arms; ``rev`` is a mean or a 0/1 outcome tracking ``pre_revenue``.
+
+    ``pre_shift`` moves the treatment arm's covariate.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    arm = np.array(arms or ["control", "treatment"] * (n // 2))
+    treated = arm == "treatment"
+    pre = rng.normal(5.0, 1.0, len(arm)) + pre_shift * treated
+    if kind == "conversion":
+        rev = (rng.random(len(arm)) < 0.04 * pre + 0.05 * treated).astype(int)
+    else:
+        rev = 3.0 + 0.8 * pre + rng.normal(0.0, 1.0, len(arm)) + 0.3 * treated
+    return pl.DataFrame(
+        {"unit": range(len(arm)), "arm": arm, "exposure": range(len(arm)), "rev": rev}
+        | {"pre_revenue": pre}
+    )
+
+
+def _analyzed(
+    frame: pl.DataFrame,
+    kind: Literal["mean", "conversion"],
+    method: Method | None = None,
+    inference: Literal["always_valid", "asymptotic_mean"] | None = None,
+    *,
+    experiment_id: str = "checkout-a",
+    adjustment: PredeclaredAdjustment | None = None,
+    metric: MetricSpec | None = None,
+) -> AnalysisEnvelope:
+    """One run of ``frame`` at a fixed look, or monitored under ``inference``."""
+    spec = metric or MetricSpec(name="rev", type=kind, decision_method=method)
+    adjustments = {} if adjustment is None else {"rev": adjustment}
+    monitored: dict[str, Any] = (
+        {}
+        if inference is None
+        else {
+            "plan": AnalysisPlan(
+                primary="rev", inference=InferenceSpec(kind=inference, adjustments=adjustments)
+            ),
+            "exposure_date": "exposure",
+        }
+    )
+    experiment, reader = from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=experiment_id,
+        metrics=[spec],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        **monitored,
+    )
+    return run(experiment, reader).envelope
+
+
+def _arm_values(frame: pl.DataFrame, values: pl.Expr) -> list[pl.Series]:
+    return [frame.filter(pl.col("arm") == arm).select(values).to_series() for arm in _ARMS]
+
+
+_ARMS = ("control", "treatment")
+
+
+def _welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, float]:
+    """Difference of means, Welch standard error and Welch-Satterthwaite df."""
+    arms = (control, treatment)
+    parts = [cast(float, series.var()) / series.len() for series in arms]
+    se2 = sum(parts)
+    df = se2**2 / sum(part**2 / (s.len() - 1) for part, s in zip(parts, arms, strict=True))
+    means = [cast(float, series.mean()) for series in arms]
+    return means[1] - means[0], sqrt(se2), df
+
+
+@pytest.mark.parametrize("kind", ["mean", "conversion"])
+@pytest.mark.parametrize("method", [None, _CUPED], ids=["unadjusted", "cuped"])
+def test_monitored_run_gives_the_fixed_run_estimate(kind, method):
+    frame = _units(kind)
+    member = _member("checkout-a", method=method)
+    # Conversions without CUPED are monitored by the exact Bernoulli route.
+    inference = "always_valid" if kind == "conversion" and method is None else "asymptotic_mean"
+    fixed_run = _analyzed(frame, kind, method)
+    (fixed,) = (cell.retained_row() for cell in fixed_run.cells)
+    record = capture(member, _analyzed(frame, kind, method, inference), scale="difference")
+    record = Replication.from_json(record.to_json())
+    df = fixed.abs_reference_df
+    if df is None:
+        # A fixed conversion's score interval keeps no df.
+        df = _welch(*_arm_values(frame, pl.col("rev")))[2]
+    assert record.monitored is True
+    assert record.reference == "t"
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        (fixed.abs_diff, fixed.abs_se, df), rel=1e-9
+    )
+    if kind == "mean":
+        assert capture(member, fixed_run, scale="difference").monitored is False
+    assert_support("monitored_replication_synthesis", "from_unit_summary", record, stage="capture")
+
+
+def test_monitored_cuped_with_a_coefficient_fixed_in_advance_uses_the_saved_adjusted_outcome():
+    frame = _units("mean")
+    adjustment = PredeclaredAdjustment(coefficient=Fraction(4, 5), center=Fraction(5))
+    envelope = _analyzed(frame, "mean", _CUPED, "asymptotic_mean", adjustment=adjustment)
+    record = capture(_member("checkout-a", method=_CUPED), envelope, scale="difference")
+    adjusted = pl.col("rev") - 0.8 * (pl.col("pre_revenue") - 5.0)
+    assert record.monitored is True
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        _welch(*_arm_values(frame, adjusted)), rel=1e-9
+    )
+
+
+# Half a covariate SD at 200 units per arm: a Welch t near 5, past the 0.001 check.
+@pytest.mark.parametrize("pre_shift", [0.0, 0.5], ids=["balanced", "imbalanced"])
+@allow_warning_codes(_IMBALANCE)
+def test_monitored_cuped_reports_covariate_imbalance_as_a_fixed_run_does(pre_shift):
+    frame = _units("mean", pre_shift=pre_shift)
+    member = _member("checkout-a", method=_CUPED)
+    monitored_run = _analyzed(frame, "mean", _CUPED, "asymptotic_mean")
+    # The monitored run's own look-by-look check does not flag this shift.
+    assert monitored_run.metadata is not None
+    assert not any(item.advisories for item in monitored_run.metadata.cells)
+    records = (
+        capture(member, _analyzed(frame, "mean", _CUPED), scale="difference"),
+        capture(member, monitored_run, scale="difference"),
+    )
+    flagged = [_IMBALANCE in {item.code for item in record.advisories} for record in records]
+    assert flagged == [pre_shift > 0, pre_shift > 0]
+
+
+def _other_monitored(change: str, tmp_path: Path) -> tuple[Member, AnalysisEnvelope]:
+    if change == "ratio":
+        frame = _units("mean")
+        ratio = MetricSpec(name="rev", type="ratio", numerator="rev", denominator="pre_revenue")
+        envelope = _analyzed(frame, "mean", inference="asymptotic_mean", metric=ratio)
+        return _member("checkout-a"), envelope
+    if change == "uptake":
+        from tests.test_sequential_public_sources import _registered_uptake_family
+
+        envelope = run(*_registered_uptake_family(), estimands=("itt", "compliance")).envelope
+        return _member(str(envelope.cells[0].identity.experiment_id), metric="uptake"), envelope
+    from increment.kernel.contracts import View
+    from increment.workflows import capture_sequential
+    from tests.test_dashboard_population import _triggered_dashboard
+
+    experiment, reader = _triggered_dashboard(tmp_path, sequential=True)
+    try:
+        capture_sequential(experiment, reader, finalized=True, as_of=date(2024, 1, 15))
+        triggered = View(view="run", grain="total", population="triggered")
+        envelope = run(replace(experiment, views=(triggered,)), reader).envelope
+    finally:
+        reader.close()
+    member = _member(str(envelope.cells[0].identity.experiment_id), metric="revenue")
+    return member.model_copy(update={"control": "C", "treatment": "T"}), envelope
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["ratio", pytest.param("triggered", marks=pytest.mark.integration), "uptake"],
+)
+def test_other_monitored_runs_still_refuse(change, tmp_path):
+    member, envelope = _other_monitored(change, tmp_path)
+    with pytest.raises(CapabilityError) as exc:
+        capture(member, envelope, scale="difference")
+    ingress = "from_definitions" if change == "triggered" else "from_unit_summary"
+    outcome = f"{ingress}_{change}"
+    assert_refusal("monitored_replication_synthesis", outcome, exc.value, stage="capture")
+
+
+def test_one_unit_arm_at_the_last_look_is_unavailable_with_a_reason():
+    frame = _units("mean", arms=["control"] + ["treatment"] * 39)
+    member = _member("checkout-a")
+    with pytest.warns(IncrementWarning):
+        fixed = capture(member, _analyzed(frame, "mean"), scale="difference")
+    monitored = _analyzed(frame, "mean", inference="asymptotic_mean")
+    record = capture(member, monitored, scale="difference")
+    assert (record.status, record.monitored, record.y) == ("unavailable", True, None)
+    assert record.reason is not None and fixed.reason is not None
+    assert record.reason.code == fixed.reason.code
+    assert record.reason.context["n"] == 1
+
+
+def test_program_declared_not_one_fixed_look_accepts_monitored_and_fixed_runs():
+    members = tuple(
+        _member(eid).model_copy(update={"fixed_terminal": False})
+        for eid in ("checkout-a", "checkout-b")
+    )
+    monitored = _analyzed(
+        _units("mean"), "mean", inference="asymptotic_mean", experiment_id="checkout-b"
+    )
+    records = (
+        capture(members[0], _terminal("checkout-a"), scale="difference"),
+        capture(members[1], monitored, scale="difference"),
+    )
+    result = synthesize(_roster(*members), records)
+    assert result.k_estimable == 2
+    assert [record.monitored for record in result.records] == [False, True]

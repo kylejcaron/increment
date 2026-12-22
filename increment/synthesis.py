@@ -76,6 +76,7 @@ _COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 _ReasonLabel = Literal[
     "assignment_integrity_missing",
     "assignment_not_checked",
+    "monitored",
     "incomplete_roster",
     "too_few",
     "interval_not_qualified",
@@ -266,10 +267,11 @@ class SynthesisResult(_WireRecord):
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Name differing metric definitions, unchecked assignments, filled covariates,
-        assumed setting declarations and a study count past the measured range.
+        """Name differing metric definitions, unchecked assignments, experiments checked
+        repeatedly or stopped early, filled covariates, assumed setting declarations and a
+        study count past the measured range.
 
-        All but the first two are named only when the result has an interval.
+        All but the first three are named only when the result has an interval.
         """
         cautions = []
         groups: dict[str, list[str]] = {}
@@ -286,6 +288,9 @@ class SynthesisResult(_WireRecord):
             )
         if unchecked := _assignment_verdicts(self.records)[1]:
             cautions.append(_reason("assignment_not_checked", experiment_ids=unchecked))
+        # One stopped after a good result overstates its effect, so the average leans high.
+        if monitored := tuple(r.member.experiment_id for r in self.records if r.monitored):
+            cautions.append(_reason("monitored", experiment_ids=monitored))
         # A record keeps no count of filled units; the campaign measured one share.
         filled = tuple(
             record.member.experiment_id
