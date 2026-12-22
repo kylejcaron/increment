@@ -1133,8 +1133,8 @@ stays and `mean.interval_reason` or `prediction.interval_reason` is
       declare `finite_variance=True`, or `positive_ratio_scale=True` for
       `log_ratio`, on the program's `ArchivedMetric` with
       `add_program(..., replace=True)`, when it holds for the metric.
-    - `covariate_imbalance`, `allocation_not_qualified` or
-      `covariate_missing_not_qualified`: a CUPED experiment falls short, as
+    - `covariate_imbalance` or `allocation_not_qualified`: a CUPED experiment
+      falls short, as
       [above](#read-the-reasons-before-drawing-a-conclusion). For
       `allocation_not_qualified`, register equal planned counts; for many
       experiments at once, import a table of `experiment_id`,
