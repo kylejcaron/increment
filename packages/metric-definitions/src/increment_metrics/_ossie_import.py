@@ -248,6 +248,7 @@ class _Reading:
     place: _Place  # The expression's.
     table: _DatasetEntry | None = None  # What a count that names no table counts.
     user: _MetricEntry | None = None  # The metric that refers to this one.
+    in_formula: bool = False  # Whether the used metric has arithmetic.
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,7 +496,8 @@ class _Importer:
             name = rename
         expression, at = self._parse(metric)
         table = _row_count_table(expression, metric, self._row_counts.get(key), at)
-        tree = self._operands(expression, _Reading(metric, at, table))
+        in_formula = not isinstance(expression, Aggregate | MetricRef)
+        tree = self._operands(expression, _Reading(metric, at, table, in_formula=in_formula))
         metrics = self._declared.metrics
         if isinstance(tree, _Operand):
             self._declare_measure(name, tree, place)
@@ -588,7 +590,9 @@ class _Importer:
                 key = (written_key(dataset), written_key(name))
                 target = _find(self._metrics, key, written, "metric", reading.place)
                 expression, place = self._parse(target)
-                return self._operands(expression, _Reading(target, place, user=reading.metric))
+                in_formula = reading.in_formula or not isinstance(expression, Aggregate | MetricRef)
+                inner = _Reading(target, place, user=reading.metric, in_formula=in_formula)
+                return self._operands(expression, inner)
             case Aggregate():
                 return self._operand(node, reading)
 
@@ -606,9 +610,10 @@ class _Importer:
         assert dataset is not None  # Without a table to count, the metric was refused.
         self._import_source(dataset)
         if reading.user is None:
-            _check_time(metric, dataset)
+            _check_time(metric, dataset, in_formula=reading.in_formula)
         else:
-            _check_time(metric, dataset, subject=repr(metric.label))
+            subject = repr(metric.label)
+            _check_time(metric, dataset, in_formula=reading.in_formula, subject=subject)
             _check_time(reading.user, dataset, default=False)
         if aggregate.kind == "count_field" and column != dataset.row_key:
             raise _unsupported_metric(
@@ -923,11 +928,14 @@ def _check_time(
     dataset: _DatasetEntry,
     *,
     default: bool = True,
+    in_formula: bool = False,
     subject: str = "this metric",
 ) -> None:
     """Refuse a metric that dbt dates by another field than the dataset's time.
 
     Without a date of its own, a metric uses the dataset's; `default` says whether to check it.
+    A formula can also lack one because its parts have different dates, which only Ossie's dbt
+    converter reports.
     """
     time = dataset.settings.time
     if time is None:
@@ -949,6 +957,11 @@ def _check_time(
             route = "Remove them"
             if isinstance(date, str):
                 route = f"Set time to {shown}, or remove them"
+                if in_formula:
+                    route = (
+                        f"Set time to {shown} only if Ossie's dbt converter printed no"
+                        " AGG_TIME_DIMENSION_LOSS warning for them. Otherwise remove them"
+                    )
         raise place.error(
             "ossie_time_conflict",
             f"dbt dates {subject} by {shown}, but the time of {dataset.label!r} is {time!r}."

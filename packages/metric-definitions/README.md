@@ -125,8 +125,9 @@ that it prints while it converts, so check its output. Leave these out of `use`:
 - **`AGG_TIME_DIMENSION_LOSS`** names a ratio, a difference or any other formula
   that combines sums or counts dated by different columns, such as revenue by
   `ordered_on` less refunds by `shipped_on`. The import dates every part by the
-  one `time` of its table. You can keep a formula across several tables if each
-  part is dated by the `time` you give its own table.
+  one `time` of its table. Keep a formula across several tables only if each part
+  uses its table's default date in dbt and `time` is that date. Otherwise leave
+  it out, even if an error suggests another `time`.
 
 Any other metric that dbt dates by a column other than the table's `time` is
 refused, because a time window would select the wrong rows. If that column is
@@ -160,8 +161,8 @@ or joined dimensions.
 Entity names and populations are not written, so importing the file again needs
 a `datasets` block. Some engines reject column names that are SQL keywords, such
 as `desc` or `on`; expose such a column under another name in a view. The export
-is checked with Ossie's own validator and test
-engine, not with its converters; its dbt converter drops these metrics.
+is checked with Ossie's own validator and test engine, not with its converters;
+its dbt converter drops these metrics.
 
 ## Use the same metric in another tool
 

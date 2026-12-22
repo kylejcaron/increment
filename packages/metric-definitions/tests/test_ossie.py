@@ -950,6 +950,18 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
             "defaults: {agg_time_dimension: placed_at",
             ["'orders.gross'", "'orders.order_rows'"],
         ),
+        # Ossie's dbt converter does not record the dates of a formula that combines several.
+        (
+            {
+                "model": (UNUSED, f"- name: refunds\n  expression: {{sql: {SUM} - {SUM}}}"),
+                "block": {"use": ["refunds"]},
+                "time": "region",
+            },
+            "ossie_time_conflict",
+            OSSIE,
+            "defaults: {agg_time_dimension: placed_at",
+            ["'refunds'", "AGG_TIME_DIMENSION_LOSS"],
+        ),
     ],
 )
 def test_import_errors_name_everything_to_correct(tmp_path, change, code, file, fragment, named):
