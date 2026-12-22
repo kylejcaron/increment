@@ -274,7 +274,7 @@ def test_conditions_infer_only_true_false_and_text(tmp_path): ...
     # bare field and "= true" -> boolean; "= 'web'" -> string; "IN ('web','app')" -> string
 
 def test_number_and_date_conditions_use_the_declared_type(tmp_path): ...
-    # ">= 20" typed by datatype Decimal -> number, and by dimensions integer -> integer;
+    # ">= 20" typed by datatype Decimal or Float -> number, and by dimensions integer -> integer;
     # ">= DATE '2026-01-01'" on a Date field -> {"op": "ge", "value": "2026-01-01"}
 
 def test_ansi_expressions_need_the_opt_in(tmp_path): ...
@@ -282,7 +282,7 @@ def test_ansi_expressions_need_the_opt_in(tmp_path): ...
     # portable sql wins when both exist
 ```
 
-Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filtered `count_rows`. Add refusal rows: `use: [margin, margin_1]` and `use: [share, share_numerator]`, where the second is also a generated operand → `ossie_name_conflict`; `OR`, `COUNT(CASE WHEN orders.channel = 'web' THEN 1 ELSE 0 END)`, a condition on another dataset, `ROUND(...)`, `SUM(orders.amount) - NULLIF(SUM(orders.tax), 0)`, and a timestamp filter → `ossie_unsupported_metric`; `>= 20` with no type, and a type that contradicts `datatype` → `ossie_type_required`; `SUM(1)` with no `row_counts`, `(SUM(1)) / NULLIF(SUM(1), 0)`, `COUNT(*) FILTER (WHERE orders.channel = 'web')` with no `row_counts`, one metric under two datasets, and a listed metric with no table-less count → `ossie_row_count_table`; a metric whose `DBT` extension has `agg_time_dimension` different from `time` → `ossie_time_conflict`.
+Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filtered `count_rows`. Add refusal rows: `use: [margin, margin_1]` and `use: [share, share_numerator]`, where the second is also a generated operand → `ossie_name_conflict`; `OR`, `COUNT(CASE WHEN orders.channel = 'web' THEN 1 ELSE 0 END)`, a condition on another dataset, `ROUND(...)`, `SUM(orders.amount) - NULLIF(SUM(orders.tax), 0)`, and a filter on a `DateTime` or `Time` field → `ossie_unsupported_metric`; `>= 20` with no type, and a type that contradicts `datatype` → `ossie_type_required`; `SUM(1)` with no `row_counts`, `(SUM(1)) / NULLIF(SUM(1), 0)`, `COUNT(*) FILTER (WHERE orders.channel = 'web')` with no `row_counts`, one metric under two datasets, and a listed metric with no table-less count → `ossie_row_count_table`; a metric whose `DBT` extension has `agg_time_dimension` different from `time` → `ossie_time_conflict`.
 
 - [ ] **Step 2: run and see them fail** with `ossie_unsupported_metric`, using Task 1's command.
 - [ ] **Step 3: implement.** Turn an expression into aggregates first, then name them, then build the formula text with explicit parentheses for the existing formula parser. `x / NULLIF(y, 0)` becomes `x / y`.
