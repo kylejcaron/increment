@@ -16,6 +16,7 @@ import:
       time: placed_at
       entities: {customer: customer}
       row_counts: [order_count, average_order_value, web_revenue_per_order]
+      dimensions: {channel: string}
     customers:
       entities: {customer: customer}
     buyers:
@@ -30,6 +31,7 @@ populations:
   eligible_customers: {source: customers, entity: customer}
   paying_customers: {source: buyers, entity: customer}
 metrics:
+  total_refunds: {formula: refunds}
   scaled_net_revenue: {formula: 2 * net_revenue}
   revenue_per_customer: {per_unit_mean: {measure: revenue, population: eligible_customers}}
   revenue_per_buyer: {per_unit_mean: {measure: revenue, population: paying_customers}}

@@ -23,23 +23,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Build and compare the three consumers
+      - name: Build the wheel and check every consumer and Ossie
         shell: bash
         run: |
           core="$GITHUB_WORKSPACE/packages/metric-definitions"
           receipt="$core/conformance/versions.json"
+          checkout_pinned() {
+            local name="$1" url="$2" directory="$3" sha
+            sha=$(jq -er ".$name.commit" "$receipt")
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+            git init "$directory"
+            git -C "$directory" fetch --depth=1 "$url" "$sha"
+            git -C "$directory" checkout --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$sha"
+          }
           terrine="$RUNNER_TEMP/metric-definitions-terrine"
-          terrine_sha=$(jq -er '.terrine.commit' "$receipt")
-          [[ "$terrine_sha" =~ ^[a-f0-9]{40}$ ]]
-          git init "$terrine"
-          git -C "$terrine" fetch --depth=1 https://github.com/kylejcaron/terrine.git "$terrine_sha"
-          git -C "$terrine" checkout --detach FETCH_HEAD
-          test "$(git -C "$terrine" rev-parse HEAD)" = "$terrine_sha"
+          checkout_pinned terrine https://github.com/kylejcaron/terrine.git "$terrine"
+          export OSSIE_CHECKOUT="$RUNNER_TEMP/metric-definitions-ossie"
+          checkout_pinned ossie https://github.com/apache/ossie.git "$OSSIE_CHECKOUT"
 
           python_version=$(jq -er '.python' "$receipt")
           uv python install "$python_version"
           uv sync --locked --python "$python_version" --extra demo
           uv sync --project "$terrine" --locked --python "$python_version" --extra duckdb --extra metric-definitions
+          uv sync --project "$OSSIE_CHECKOUT/ost" --locked --python "$python_version"
           SOURCE_DATE_EPOCH=$(jq -er '.core.source_date_epoch' "$receipt") \
             uv build --directory "$core" --wheel --out-dir "$RUNNER_TEMP/core-wheel"
           wheel=$(find "$RUNNER_TEMP/core-wheel" -name '*.whl')
@@ -59,4 +66,4 @@ jobs:
           MALLOY_NODE=$(npm exec --yes --package="node@$node_version" -- which node)
           export MALLOY_NODE
           test "$("$MALLOY_NODE" --version)" = "v$node_version"
-          uv run --project "$core" --locked --python "$python_version" pytest -q "$core/tests" "$core/conformance/test_three_consumers.py"
+          uv run --project "$core" --locked --python "$python_version" --extra ossie pytest -q "$core/tests" "$core/conformance/test_three_consumers.py"

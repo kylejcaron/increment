@@ -1,8 +1,8 @@
 {
   "python": "3.12.11",
   "core": {
-    "version": "0.1.0a1",
-    "wheel_sha256": "1af232a9faab75b362d68a3bbd1b4ad1dc9a6ca6f20d31db9914b973d40c2062",
+    "version": "0.1.0a2",
+    "wheel_sha256": "e6702c6af596c64fa4d8369fb9402792bfc5c30921622d300b856477ff5e58e9",
     "source_date_epoch": 315532800
   },
   "increment": {
@@ -15,6 +15,9 @@
     "ibis": "12.0.0",
     "duckdb": "1.5.6",
     "legacy_increment_bridge": "0.1.0a2"
+  },
+  "ossie": {
+    "commit": "58478883eb6e9e2bd99dacda30a116de0c269cbb"
   },
   "malloy": {
     "node": "22.23.5",

@@ -1,14 +1,17 @@
-"""Exercise all three consumers against the same shop inputs."""
+"""Check each consumer, and Ossie's own engine, against the same shop answers."""
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from increment_metrics import load
+from increment_metrics import Catalog, FormulaMetric, load
 from increment_metrics.malloy import export_malloy
+from increment_metrics.ossie import export_ossie
 
 CONFORMANCE = Path(__file__).resolve().parent
 CORE = CONFORMANCE.parent
@@ -23,33 +26,67 @@ def _run(command, *, input=None):
     return json.loads(result.stdout)
 
 
-def _native(consumer, database, scenario):
+def _native(consumer, database, scenario, shop=SHOP):
     python = os.environ[f"{consumer.upper()}_PYTHON"]
     return _run(
         [
             python,
             "-I",
             str(CONFORMANCE / f"_{consumer}_shop.py"),
-            str(SHOP),
+            str(shop),
             str(database),
             scenario,
         ]
     )
 
 
-def _malloy(tmp_path, db):
-    catalog = load(SHOP / "metrics.yaml")
+def _malloy(tmp_path, db, shop=SHOP):
+    catalog = load(shop / "metrics.yaml")
     names = list(catalog.metrics)
     (tmp_path / "generated.malloy").write_text(export_malloy(catalog, metrics=names))
     report = tmp_path / "report.malloy"
-    report.write_bytes((SHOP / "report.malloy").read_bytes())
+    report.write_bytes((shop / "report.malloy").read_bytes())
     request = {
         "database": str(db),
         "model": str(report),
-        "queries": ["fact_totals", "eligible_totals", "buyer_totals", "by_customer", "only_c"],
+        "queries": [
+            "fact_totals",
+            "eligible_totals",
+            "buyer_totals",
+            "by_channel",
+            "by_customer",
+            "only_c",
+        ],
         "keys": sorted({(source.table, source.row_key) for source in catalog.sources.values()}),
     }
     return _run([os.environ["MALLOY_NODE"], str(MALLOY / "run.mjs")], input=json.dumps(request))
+
+
+def _imported_shop(directory):
+    """Write the shop with imported metrics, which have no joined dimension to group the report by."""
+    directory.mkdir()
+    for name in ("data.sql", "expected.json", "shop.ossie.yaml"):
+        shutil.copyfile(SHOP / name, directory / name)
+    shutil.copyfile(SHOP / "imported.metrics.yaml", directory / "metrics.yaml")
+    report = (SHOP / "report.malloy").read_text()
+    joined = "marketing_group is channel_details.marketing_group\n  aggregate: average_order_value"
+    assert joined in report
+    (directory / "report.malloy").write_text(
+        report.replace(joined, "channel\n  aggregate: revenue")
+    )
+    return directory
+
+
+def _ossie_command(*args):
+    """Return a command that runs in the locked environment of Ossie's engine."""
+    project = Path(os.environ["OSSIE_CHECKOUT"]) / "ost"
+    return ["uv", "run", "--project", str(project), "--locked", *args]
+
+
+def _ossie(model, metrics, extra_sql=""):
+    script = CONFORMANCE / "_ossie_shop.py"
+    arguments = [str(model), str(SHOP / "data.sql"), extra_sql, *metrics]
+    return _run(_ossie_command("python", "-I", str(script), *arguments))
 
 
 def _ratio(parts):
@@ -61,20 +98,9 @@ def expected():
     return json.loads((SHOP / "expected.json").read_text())
 
 
-def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expected):
-    database = tmp_path / "matched.duckdb"
-    incremental = _native("increment", database, "matched")
-    temporal = _native("terrine", database, "matched")
-    descriptive = _malloy(tmp_path, database)
-    per_customer = expected["per_customer"]
-    totals = expected["totals"]
+def _check_terrine(temporal, expected):
+    per_customer, totals = expected["per_customer"], expected["totals"]
     eligible = expected["scope"]["eligible_customers"]
-    parts = {unit: [row["revenue"], row["order_count"]] for unit, row in per_customer.items()}
-
-    assert incremental["average_order_value"] == parts
-    assert _ratio(incremental["web_revenue_per_order"].values()) == pytest.approx(
-        totals["web_revenue_per_order"]
-    )
     assert set(temporal) == set(eligible)
     assert {unit: row["net_revenue"] for unit, row in temporal.items()} == {
         unit: row["net_revenue"] for unit, row in per_customer.items()
@@ -95,24 +121,39 @@ def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expect
     assert sum(row["purchase_conversion"] for row in temporal.values()) / len(
         eligible
     ) == pytest.approx(totals["purchase_conversion"])
+
+
+def _check_malloy(descriptive, expected):
+    per_customer, totals = expected["per_customer"], expected["totals"]
     assert {
         row["customer"]: {key: value for key, value in row.items() if key != "customer"}
         for row in descriptive["by_customer"]
     } == per_customer
-    [fact_totals] = descriptive["fact_totals"]
-    [eligible_totals] = descriptive["eligible_totals"]
-    [buyer_totals] = descriptive["buyer_totals"]
-    assert fact_totals["average_order_value"] == pytest.approx(totals["average_order_value"])
-    assert fact_totals["net_revenue"] == pytest.approx(totals["net_revenue"])
-    assert fact_totals["web_revenue_per_order"] == pytest.approx(totals["web_revenue_per_order"])
-    assert eligible_totals["revenue_per_customer"] == pytest.approx(totals["revenue_per_customer"])
-    assert eligible_totals["purchase_conversion"] == pytest.approx(totals["purchase_conversion"])
-    assert buyer_totals["revenue_per_buyer"] == pytest.approx(totals["revenue_per_buyer"])
-    assert buyer_totals["buyer_conversion"] == pytest.approx(totals["buyer_conversion"])
+    for query in ("fact_totals", "eligible_totals", "buyer_totals"):
+        [row] = descriptive[query]
+        assert row == pytest.approx({name: totals[name] for name in row})
     assert descriptive["only_c"] == [
         {"customer": "C", "order_count": 0, "average_order_value": None}
     ]
 
+
+def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expected):
+    database = tmp_path / "matched.duckdb"
+    incremental = _native("increment", database, "matched")
+    temporal = _native("terrine", database, "matched")
+    descriptive = _malloy(tmp_path, database)
+    per_customer = expected["per_customer"]
+    totals = expected["totals"]
+    parts = {unit: [row["revenue"], row["order_count"]] for unit, row in per_customer.items()}
+
+    assert incremental["average_order_value"] == parts
+    assert _ratio(incremental["web_revenue_per_order"].values()) == pytest.approx(
+        totals["web_revenue_per_order"]
+    )
+    _check_terrine(temporal, expected)
+    _check_malloy(descriptive, expected)
+
+    [fact_totals] = descriptive["fact_totals"]
     terrine_parts = {
         unit: [row["revenue_per_customer"], row["captured_order_count"]]
         for unit, row in temporal.items()
@@ -152,3 +193,43 @@ def test_increment_refuses_selected_general_formula_without_partial_results(tmp_
     assert rejected["code"] == "definition.shared.metric_unsupported"
     assert rejected["context"]["metric"] == "net_revenue"
     assert rejected["context"]["target"] == "Increment experiments"
+
+
+def test_imported_shop_gives_the_known_answers(tmp_path, expected):
+    shop = _imported_shop(tmp_path / "shop")
+    database = tmp_path / "imported.duckdb"
+    _native("increment", database, "seed", shop)
+    _check_terrine(_native("terrine", database, "matched", shop), expected)
+    descriptive = _malloy(tmp_path, database, shop)
+    _check_malloy(descriptive, expected)
+    assert {row["channel"]: row["revenue"] for row in descriptive["by_channel"]} == {
+        "web": 80,
+        "store": 40,
+    }
+
+
+def test_exported_shop_gives_the_known_answers_in_ossie(tmp_path, expected):
+    catalog = load(SHOP / "metrics.yaml")
+    formulas = [name for name, m in catalog.metrics.items() if isinstance(m, FormulaMetric)]
+    model = tmp_path / "shop.ossie.yaml"
+    model.write_text(export_ossie(catalog, name="shop", metrics=formulas))
+    totals = _ossie(model, formulas)
+    assert totals == pytest.approx({name: expected["totals"][name] for name in formulas})
+    no_orders = _ossie(model, ["average_order_value", "net_revenue"], "DELETE FROM orders")
+    assert no_orders == {"average_order_value": None, "net_revenue": 0}
+
+    declared = yaml.safe_load((SHOP / "metrics.yaml").read_text())
+    declared["filters"]["store_only"]["conditions"][0]["value"] = ["phone"]
+    phone = tmp_path / "phone.ossie.yaml"
+    metric = "revenue_less_store_refunds"
+    phone.write_text(export_ossie(Catalog.model_validate(declared), name="shop", metrics=[metric]))
+    assert _ossie(phone, [metric]) == {metric: expected["totals"]["revenue"]}
+
+    validator = Path(os.environ["OSSIE_CHECKOUT"]) / "validation" / "validate.py"
+    checked = subprocess.run(
+        _ossie_command("--with", "jsonschema==4.26.0", "python", str(validator), str(model)),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
