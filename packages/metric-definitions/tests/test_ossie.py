@@ -973,6 +973,36 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
         ),
         (
             {
+                "model": ("- name: region", """- name: '"re.gion"'"""),
+                "dimensions": {"re.gion": "string"},
+            },
+            "ossie_unknown_name",
+            METRICS,
+            "re.gion:",
+            ["""'"re.gion"'"""],
+        ),
+        (
+            {
+                "model": ("- name: customers", """- name: '"customers"'"""),
+                "block": {"datasets": {"customers": {}}},
+            },
+            "ossie_unknown_name",
+            METRICS,
+            "customers:",
+            ["""'"customers"'"""],
+        ),
+        (
+            {
+                "metric_sql": f"{SUM} FILTER (WHERE orders.channel = 'web')",
+                "dimensions": {"channel": "integer"},
+            },
+            "ossie_type_required",
+            OSSIE,
+            METRIC,
+            ["'channel'", METRICS],
+        ),
+        (
+            {
                 "native": {
                     "populations": {"eligible": {"source": "customers", "entity": "customer"}}
                 }

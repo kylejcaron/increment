@@ -175,6 +175,13 @@ def _index[T: _Entry](entries: Iterable[tuple[tuple[str, ...], T]]) -> _Names[T]
     return names
 
 
+def _declared(entry: _Entry) -> str:
+    """Return a name as the Ossie file declares it, with any quotes."""
+    if isinstance(entry, _MetricEntry) and entry.dataset is not None:
+        return f"{entry.dataset.value.name}.{entry.value.name}"
+    return entry.value.name
+
+
 def _find[T: _Entry](
     names: _Names[T], key: tuple[str, ...], written: str, kind: str, place: Place
 ) -> T:
@@ -190,15 +197,21 @@ def _find[T: _Entry](
             " Rename one in the Ossie file.",
         )
     entries = [entry for entries in names.values() for entry in entries]
-    if any(entry.label == written and "." in unquote(entry.value.name)[0] for entry in entries):
-        raise place.error(
-            "ossie_unknown_name",
-            f"The name of the {kind} {written!r} contains a dot, which separates a dataset from"
-            " its metric. Rename it in the Ossie model.",
+    labels = {entry.label.upper(): entry for entry in entries}
+    close = [labels[name] for name in get_close_matches(written.upper(), labels)]
+    route = "Use a name from the Ossie file."
+    if (same := labels.get(written.upper())) is not None and '"' in (declared := _declared(same)):
+        route = (
+            f"The Ossie file declares it with quotes. Write {declared} in SQL, or '{declared}' in"
+            " YAML."
         )
-    labels = {entry.label.upper(): entry.label for entry in entries}
-    close = [repr(labels[name]) for name in get_close_matches(written.upper(), labels)]
-    route = f"Did you mean {' or '.join(close)}?" if close else "Use a name from the Ossie file."
+    elif isinstance(same, _MetricEntry):
+        route = (
+            "The Ossie file has this name, but its dot separates a dataset from its metric. Rename"
+            " the metric in the Ossie file."
+        )
+    elif close:
+        route = f"Did you mean {' or '.join(repr(entry.label) for entry in close)}?"
     raise place.error("ossie_unknown_name", f"No {kind} is named {written!r}. {route}")
 
 
@@ -789,10 +802,11 @@ def _condition_type(
         if all(isinstance(v, str) and is_date(v) for v in values):
             return declared
         route = "or write each value as a date, such as DATE '2026-01-01'"
+    owner = "" if datatype is not None else f" under dimensions in {settings_file}"
     raise place.error(
         "ossie_type_required",
         f"{entry.label!r} has type {datatype or declared}, but is compared with the {literal}"
-        f" {', '.join(map(repr, values))}. Correct its type, {route}.",
+        f" {', '.join(map(repr, values))}. Correct its type{owner}, {route}.",
     )
 
 
