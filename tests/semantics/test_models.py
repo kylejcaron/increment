@@ -2680,12 +2680,27 @@ def test_cuped_binding_requires_pre_periods():
     assert exc_info.value.code == "definition.experiment.metric_declares_cuped"
 
 
-def test_cuped_method_name_without_reduction_rejected_in_binding():
-    """Mirrors estimate_lift's mislabel refusal at declaration time: a method named 'cuped'
-    that doesn't request cuped variance_reduction would label an unadjusted estimate as
-    adjusted."""
+@pytest.mark.parametrize(
+    ("name", "variance_reduction", "covariates"),
+    [
+        ("cuped", "none", None),
+        ("cuped_multicovariate", "none", None),
+        ("cuped_multicovariate", "cuped", [{"name": "pre", "kind": "continuous"}]),
+        ("cuped", "cuped_multicovariate", [{"name": "pre", "kind": "continuous"}]),
+    ],
+)
+def test_cuped_method_name_without_reduction_rejected_in_binding(
+    name, variance_reduction, covariates
+):
+    """Mirrors estimate_lift's mislabel refusal at declaration time: a CUPED label whose
+    matching variance_reduction is absent or different would label an estimate with an
+    adjustment it does not apply. Covariates are present for crossed reductions so
+    covariate validation cannot mask the label defect."""
+    payload = {"name": name, "variance_reduction": variance_reduction}
+    if covariates is not None:
+        payload["covariates"] = covariates
     with pytest.raises(DefinitionError) as exc_info:
-        MethodSpec(name="cuped", variance_reduction="none")
+        MethodSpec.model_validate(payload)
     assert exc_info.value.code == "definition.method.methodspec_name_cuped"
 
 
@@ -3538,6 +3553,40 @@ class TestReviewHardening:
                 denominator=Measure(fact="orders", aggregation="sum", filters=(f2, f1)),
             )
         assert exc_info.value.code == "definition.ratio.metric_numerator_denominator"
+
+    @pytest.mark.parametrize(
+        ("numerator_window", "denominator_window"),
+        [(3, 1), (1, 3), (3, None), (None, 3)],
+    )
+    def test_ratio_refuses_unequal_declared_windows(self, numerator_window, denominator_window):
+        from increment.semantics.models import Measure, RatioMetric
+
+        with pytest.raises(DefinitionError) as exc_info:
+            RatioMetric(
+                name="m",
+                entity="user",
+                numerator=Measure(fact="purchase", aggregation="sum", window_days=numerator_window),
+                denominator=Measure(
+                    fact="purchase", aggregation="count", window_days=denominator_window
+                ),
+            )
+        assert exc_info.value.code == "definition.ratio.window_mismatch"
+        assert dict(exc_info.value.context) == {
+            "name": "m",
+            "numerator_window_days": numerator_window,
+            "denominator_window_days": denominator_window,
+        }
+
+    @pytest.mark.parametrize("window_days", [7, None])
+    def test_ratio_accepts_one_shared_declared_window(self, window_days):
+        from increment.semantics.models import Measure, RatioMetric
+
+        RatioMetric(
+            name="m",
+            entity="user",
+            numerator=Measure(fact="purchase", aggregation="sum", window_days=window_days),
+            denominator=Measure(fact="purchase", aggregation="count", window_days=window_days),
+        )
 
     def test_between_accepts_equal_endpoints(self):
         from increment.semantics.models import Filter

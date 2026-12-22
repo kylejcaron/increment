@@ -15,6 +15,7 @@ events, and keeps near-nominal size at sparse counts where the Wald interval doe
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from typing import Literal
 
 from scipy.optimize import brentq
@@ -117,6 +118,12 @@ def score_restricted_mle(
     return p_c, min(max(p_c + delta, 0.0), 1.0)
 
 
+def _observed_difference(x_c: int, n_c: int, x_t: int, n_t: int) -> float:
+    """``x_t/n_t - x_c/n_c`` rounded once from the exact rationals, so a difference that is
+    exactly a null compares equal to that null's float."""
+    return float(Fraction(x_t, n_t) - Fraction(x_c, n_c))
+
+
 def _score_statistic(x_c: int, n_c: int, x_t: int, n_t: int, delta: float) -> float:
     """``z(delta)``; a null outside ``[-1, 1]`` lies beyond every feasible difference, so ``z``
     is ``+inf`` below it and ``-inf`` above. A zero restricted variance occurs only where the
@@ -124,7 +131,7 @@ def _score_statistic(x_c: int, n_c: int, x_t: int, n_t: int, delta: float) -> fl
     (then infinite)."""
     if not -1.0 <= delta <= 1.0:
         return math.copysign(math.inf, -delta)
-    gap = math.fsum((x_t / n_t, -(x_c / n_c), -delta))
+    gap = _observed_difference(x_c, n_c, x_t, n_t) - delta
     if gap == 0.0:
         return 0.0
     p_c, p_t = score_restricted_mle(x_c, n_c, x_t, n_t, delta)
@@ -172,7 +179,7 @@ def _endpoint(
 def score_bounds(x_c: int, n_c: int, x_t: int, n_t: int, crit: float) -> tuple[float, float]:
     """The two-sided score interval for ``p_t - p_c`` at the Normal critical value ``crit``:
     the nulls whose score statistic lies strictly within ``(-crit, crit)``."""
-    observed = math.fsum((x_t / n_t, -(x_c / n_c)))
+    observed = _observed_difference(x_c, n_c, x_t, n_t)
     return (
         _endpoint(x_c, n_c, x_t, n_t, crit, observed, -1.0),
         _endpoint(x_c, n_c, x_t, n_t, crit, observed, 1.0),

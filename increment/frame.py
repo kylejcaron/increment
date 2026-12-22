@@ -18,6 +18,7 @@ censoring.
 from __future__ import annotations
 
 import datetime as dt
+import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from copy import copy
@@ -27,6 +28,7 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import narwhals as nw
+import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
 from increment._evidence_types import (
@@ -42,6 +44,8 @@ from increment._frame_moments import (
     _apply_spec_missing,
     _apply_winsorization,
     _asof_moment_rows,
+    _asof_stream_frames,
+    _asof_unit_rows,
     _AsOfSettings,
     _collapse_to_unit_totals,
     _compliance_arm_rows_panel,
@@ -49,6 +53,7 @@ from increment._frame_moments import (
     _conversion_total_failures,
     _CovariateReduction,
     _daily_moment_rows,
+    _daily_unit_frames,
     _DeferredRefusal,
     _exact_mean,
     _moment_rows,
@@ -429,6 +434,7 @@ class FrameTotalsSource(SequentialSourceMixin):
             MappingProxyType(dict(row)) for row in moments
         )
         self._moment_failures = MappingProxyType(dict(moment_failures or {}))
+        self._outcome_moments: dict[str, tuple[Mapping[str, Any], ...]] = {}
         self._specs: tuple[MetricSpec, ...] = tuple(metrics)
         self._specs_by_name: Mapping[str, MetricSpec] = MappingProxyType(
             {s.name: s for s in self._specs}
@@ -569,11 +575,38 @@ class FrameTotalsSource(SequentialSourceMixin):
                 (),
                 route="use a source with a breakout reducer to retrieve segmented rows",
             )
+        if not include_covariate and self._moments and self._declares_scalar_covariate(metric):
+            return [dict(r) for r in self._outcome_only_moments(metric)]
         failure = self._moment_failures.get(metric.name)
         if failure is not None:
             failure_spec, context = failure
             refuse(failure_spec, **context)
         return [dict(r) for r in self._moments if r["metric"] == metric.name]
+
+    def _declares_scalar_covariate(self, metric: Metric) -> bool:
+        spec = self._specs_by_name.get(metric.name)
+        return spec is not None and any(
+            method.variance_reduction == "cuped" for method in spec._methods
+        )
+
+    def _outcome_only_moments(self, metric: Metric) -> tuple[Mapping[str, Any], ...]:
+        """Outcome moments for one metric, without its declared covariate, built on first use."""
+        rows = self._outcome_moments.get(metric.name)
+        if rows is None:
+            rows = tuple(
+                MappingProxyType(dict(row))
+                for row in _moment_rows(
+                    self._frame,
+                    group=self._group,
+                    metrics=(self._specs_by_name[metric.name],),
+                    experiment_id=self._experiment_id,
+                    uptake=self._uptake,
+                    cluster=self._cluster,
+                    select_covariate=False,
+                )
+            )
+            self._outcome_moments[metric.name] = rows
+        return rows
 
     @property
     def available_covariates(self) -> frozenset[str]:
@@ -607,7 +640,7 @@ class FrameTotalsSource(SequentialSourceMixin):
     ) -> list[dict[str, Any]]:
         """Reduce the effective scalar input or reuse compatible outcome moments."""
         if method.variance_reduction == "cuped" and method.covariates is None:
-            return self.moments(metric, by=by)
+            return self.moments(metric, by=by, include_covariate=True)
         spec = self._spec_for(metric)
         if method.variance_reduction != "cuped" and not any(
             declared.variance_reduction == "cuped" for declared in spec._methods
@@ -636,7 +669,7 @@ class FrameTotalsSource(SequentialSourceMixin):
                 None,
             )
             if declared_scalar is not None and method.covariates == declared_scalar.covariates:
-                return self.moments(metric, by=by)
+                return self.moments(metric, by=by, include_covariate=True)
         if self._cluster is not None:
             _reject_cluster_request(
                 (method_spec,), cluster=self._cluster, design=self.design, uptake=self._uptake
@@ -1460,13 +1493,13 @@ def _owned_frame(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
     """Return ``frame`` detached from later in-place changes to the caller's dataframe.
 
     Narwhals wraps the native frame without copying it. A Polars clone shares
-    the immutable column buffers, an Arrow table cannot change in place, and
-    under pandas 3 copy-on-write a shallow copy is independent; other
-    pandas-like frames are copied deeply.
+    the immutable column buffers, Arrow columns are captured into immutable
+    bytes unless they already are, and under pandas 3 copy-on-write a shallow
+    copy is independent; other pandas-like frames are copied deeply.
     """
     implementation = frame.implementation
     if implementation.is_pyarrow():
-        return frame
+        return _owned_arrow(frame)
     native = frame.to_native()
     if implementation.is_polars():
         return nw.from_native(native.clone(), eager_only=True)
@@ -1474,6 +1507,61 @@ def _owned_frame(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
         int(implementation.to_native_namespace().__version__.split(".", 1)[0]) >= 3
     )
     return nw.from_native(native.copy(deep=not copy_on_write), eager_only=True)
+
+
+# Address ranges of Arrow captures this module made from immutable bytes. An
+# entry is removed when its bytes are collected, so it is live exactly while
+# the memory it describes is.
+_LIVE_ARROW_CAPTURES: dict[int, int] = {}
+
+
+def _arrow_buffer_is_owned(buffer: pa.Buffer) -> bool:
+    """Whether ``buffer`` lies inside memory this module captured itself."""
+    if buffer.size == 0:
+        return True
+    start = buffer.address
+    end = start + buffer.size
+    captures = _LIVE_ARROW_CAPTURES.copy()
+    return any(low <= start and end <= high for low, high in captures.items())
+
+
+def _arrow_array_is_owned(array: pa.Array) -> bool:
+    """Whether every buffer backing ``array`` is memory this module captured."""
+    if any(buffer is not None and not _arrow_buffer_is_owned(buffer) for buffer in array.buffers()):
+        return False
+    if pa.types.is_dictionary(array.type):
+        return _arrow_array_is_owned(array.dictionary)
+    # Dictionaries nested under another type are not walked, so they are copied.
+    return "dictionary<" not in str(array.type)
+
+
+def _capture_arrow(table: pa.Table) -> pa.Table:
+    """Copy ``table`` into immutable bytes whose lifetime this module tracks."""
+    sink = pa.BufferOutputStream()
+    options = pa.ipc.IpcWriteOptions(compression=None)
+    with pa.ipc.new_stream(sink, table.schema, options=options) as writer:
+        writer.write_table(table)
+    raw = memoryview(sink.getvalue().to_pybytes())
+    buffer = pa.py_buffer(raw)
+    start = buffer.address
+    _LIVE_ARROW_CAPTURES[start] = start + buffer.size
+    weakref.finalize(raw, _LIVE_ARROW_CAPTURES.pop, start, None)
+    return pa.ipc.open_stream(buffer).read_all()
+
+
+def _owned_arrow(frame: nw.DataFrame[Any]) -> nw.DataFrame[Any]:
+    """Return an Arrow ``frame`` whose columns are memory this module captured.
+
+    Arrow buffers can alias writable NumPy memory the caller keeps mutating, so
+    the whole table is copied into immutable bytes unless every column is already
+    proven captured. A frame that is already captured is returned unchanged.
+    """
+    if not frame.implementation.is_pyarrow():
+        return frame
+    native = frame.to_native()
+    if all(_arrow_array_is_owned(chunk) for column in native.columns for chunk in column.chunks):
+        return frame
+    return nw.from_native(_capture_arrow(native), eager_only=True)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -1685,7 +1773,7 @@ class FramePanelSource(SequentialSourceMixin):
         self._unassigned = unassigned
         self._summary_reducer = False
         self._moment_rows_cache: dict[
-            tuple[Grain, str | None, bool, str | None], _MomentCacheEntry
+            tuple[Grain, str | None, bool, str | None, bool], _MomentCacheEntry
         ] = {}
         self._scalar_cell_failures: dict[tuple[str, str, str], _DeferredRefusal] | None = None
         metric_catalog = tuple(
@@ -1726,6 +1814,25 @@ class FramePanelSource(SequentialSourceMixin):
         """The exposure anchor the declaration requires for every day grain."""
         assert self._exposure is not None
         return self._exposure
+
+    def _asof_settings(
+        self, *, bounded_dense: bool, by: Sequence[str], completed_windows_only: bool
+    ) -> _AsOfSettings:
+        """Build the shared as-of reducer settings for this panel."""
+        return _AsOfSettings(
+            identity=self._day_identity(),
+            identity_ordinal=self._identity_ordinal,
+            bounded_dense=bounded_dense,
+            synthesised=cast("Sequence[Metric]", self._context.metrics),
+            experiment_id=self._experiment_id,
+            uptake=self._uptake,
+            uptake_window_days=self._window_days,
+            exposure=self._declared_exposure(),
+            completed_windows_only=completed_windows_only,
+            observation_end=self._observation_end,
+            fact_max_ds=self._fact_max_ds,
+            by=by,
+        )
 
     def _observed_days_panel(self) -> nw.DataFrame[Any]:
         """The sparse rows dated on or before the declared observation end."""
@@ -1869,6 +1976,7 @@ class FramePanelSource(SequentialSourceMixin):
             breakout,
             completed_windows_only if grain == "asof" else False,
             metric.name if self._summary_reducer else None,
+            include_covariate if grain == "total" else False,
         )
         entry = self._moment_rows_cache.get(cache_key)
         if entry is None:
@@ -1894,19 +2002,10 @@ class FramePanelSource(SequentialSourceMixin):
                     rows, failures = _asof_moment_rows(
                         day_panel,
                         self._specs,
-                        _AsOfSettings(
-                            identity=self._day_identity(),
-                            identity_ordinal=self._identity_ordinal,
+                        self._asof_settings(
                             bounded_dense=bounded_dense,
-                            synthesised=synthesised,
-                            experiment_id=self._experiment_id,
-                            uptake=self._uptake,
-                            uptake_window_days=self._window_days,
-                            exposure=self._declared_exposure(),
-                            completed_windows_only=completed_windows_only,
-                            observation_end=self._observation_end,
-                            fact_max_ds=self._fact_max_ds,
                             by=reducer_by,
+                            completed_windows_only=completed_windows_only,
                         ),
                     )
                 else:
@@ -1918,7 +2017,9 @@ class FramePanelSource(SequentialSourceMixin):
                         if self._summary_reducer and reducer_by and specs[0].missing == "skip"
                         else []
                     )
-                    covariates, covariate_failures = self._total_covariates(specs)
+                    covariates, covariate_failures = self._total_covariates(
+                        specs, include=include_covariate
+                    )
                     if self._summary_reducer and specs[0].missing == "skip":
                         missing = nw.col(specs[0].y_column).is_null()
                         if total_panel.schema[specs[0].y_column] in (nw.Float32, nw.Float64):
@@ -1959,6 +2060,7 @@ class FramePanelSource(SequentialSourceMixin):
                         covariates=_CovariateReduction(
                             tables=covariates, cell_failures=self._scalar_cell_failures
                         ),
+                        select_covariate=include_covariate,
                     )
                     if summary_roster and breakout is not None:
                         _preserve_empty_summary_segments(
@@ -1983,8 +2085,10 @@ class FramePanelSource(SequentialSourceMixin):
         return entry.rows_for(metric.name)
 
     def _total_covariates(
-        self, specs: Sequence[MetricSpec]
+        self, specs: Sequence[MetricSpec], *, include: bool
     ) -> tuple[dict[str, nw.DataFrame[Any]], dict[str, _DeferredRefusal]]:
+        if not include:
+            return {}, {}
         covariate_names = {
             covariate.name
             for spec in specs
@@ -2088,7 +2192,9 @@ class FramePanelSource(SequentialSourceMixin):
                         SCALAR_COVARIATE_REFUSALS[exc.code],
                         exc.context,
                     )
-        rows = tuple(prepared.moments(metric, by=by))
+        rows = tuple(
+            prepared.moments(metric, by=by, include_covariate=method.variance_reduction == "cuped")
+        )
         return ScalarBreakoutRows(
             rows,
             tuple(
@@ -2132,7 +2238,7 @@ class FramePanelSource(SequentialSourceMixin):
                 refuse(failure_spec, **context)
             return rows
         if method.covariates is None:
-            return self.moments(metric, by=by)
+            return self.moments(metric, by=by, include_covariate=True)
         if by:
             from increment._evidence_refusals import refuse_breakout
 
@@ -2160,13 +2266,14 @@ class FramePanelSource(SequentialSourceMixin):
             value_columns=[name for name in (spec.y_column, spec.denominator) if name],
             observation_end=self._observation_end,
         )
-        collapsed = _collapse_to_unit_totals(
+        unit_totals = _collapse_to_unit_totals(
             admitted,
             [spec],
             uptake=self._uptake,
             window_days=self._window_days,
             exposure=self._exposure,
         )
+        collapsed = unit_totals.frame
         failures = _conversion_total_failures(collapsed, (spec,))
         if metric.name in failures:
             failure_spec, context = failures[metric.name]
@@ -2178,8 +2285,8 @@ class FramePanelSource(SequentialSourceMixin):
         ]
         if spec.denominator is not None:
             expressions.append(nw.col(spec.denominator).cast(nw.Float64).alias("y_den"))
-        if self._uptake is not None:
-            expressions.append(nw.col(self._uptake))
+        if unit_totals.uptake is not None:
+            expressions.append(nw.col(unit_totals.uptake))
         unit_data = collapsed.select(*expressions)
         for name, column in acquired_columns.items():
             unit_data = unit_data.join(
@@ -2200,7 +2307,7 @@ class FramePanelSource(SequentialSourceMixin):
             metrics=(method_spec,),
             group="group_id",
             experiment_id=self._experiment_id,
-            uptake=self._uptake,
+            uptake=unit_totals.uptake,
             covariates=_CovariateReduction(columns=acquired_columns),
             outcome_column="y",
             denominator_column="y_den",
@@ -2243,7 +2350,11 @@ class FramePanelSource(SequentialSourceMixin):
             value_columns=[c for c in (spec.y_column, spec.denominator) if c],
             observation_end=self._observation_end,
         )
-        collapsed = _collapse_to_unit_totals(admitted, [spec])
+        collapsed = _collapse_to_unit_totals(admitted, [spec]).frame
+        failures = _conversion_total_failures(collapsed, (spec,))
+        if metric.name in failures:
+            failure_spec, context = failures[metric.name]
+            refuse(failure_spec, **context)
         has_den = spec.denominator is not None
         exprs = [
             nw.col("unit_id"),
@@ -2308,6 +2419,93 @@ class FramePanelSource(SequentialSourceMixin):
                 units=sorted(varying.get_column("unit_id").to_list(), key=repr)[:5],
             )
         return per_unit.select(nw.col("unit_id"), nw.col(value_name).alias(column or name))
+
+    def unit_day_rows(self, request: Any) -> Iterator[tuple[object, IntoDataFrame]]:
+        """Per-unit per-day rows for custom unit comparisons.
+
+        Yields (ds, frame) tuples with per-unit rows and columns ds, unit_id,
+        group_id, y, and y_den when the metric has a denominator.
+        """
+        metric = request.metric
+        grain = request.grain
+
+        if grain == "daily":
+            spec = self._spec_for(metric)
+            day_panel, bounded_dense = self._bounded_day_panel()
+
+            daily_frames = _daily_unit_frames(
+                day_panel,
+                bounded_dense=bounded_dense,
+                identity=self._day_identity(),
+                identity_ordinal=self._identity_ordinal,
+                spec=spec,
+                metric=metric,
+                exposure=self._declared_exposure(),
+                by=(),
+            )
+            for ds, frame in daily_frames:
+                if ds is None and bounded_dense:
+                    grouped = {key[0]: part for key, part in frame.group_by("ds")}
+                    from increment._frame_panel import _day_labels
+
+                    for day in _day_labels(day_panel):
+                        if day in grouped:
+                            yield day, grouped[day]
+                else:
+                    yield ds, frame
+        elif grain == "asof":
+            spec = self._spec_for(metric)
+            day_panel, bounded_dense = self._bounded_day_panel()
+            # Completion policy applies to windowed metrics, which comparisons refuse.
+            settings = self._asof_settings(
+                bounded_dense=bounded_dense, by=(), completed_windows_only=False
+            )
+
+            if bounded_dense:
+                from increment._frame_moments import _asof_metric_identity
+                from increment._frame_panel import _day_labels
+
+                labels = _day_labels(day_panel)
+                metric_identity = _asof_metric_identity(spec, metric, settings, labels)
+                metric_panel = day_panel.join(
+                    metric_identity.select("unit_id"), on="unit_id", how="semi"
+                )
+                rows = _asof_unit_rows(
+                    metric_panel,
+                    spec=spec,
+                    metric=metric,
+                    by=(),
+                    exposure=settings.exposure,
+                    uptake=settings.uptake,
+                    uptake_window_days=settings.uptake_window_days,
+                    completed_windows_only=settings.completed_windows_only,
+                    identity_ordinal=settings.identity_ordinal,
+                )
+                for ds in labels:
+                    day_rows = rows.filter(nw.col("ds") == ds)
+                    if day_rows.is_empty():
+                        continue
+                    yield (
+                        ds,
+                        day_rows.select(
+                            "ds",
+                            "unit_id",
+                            "group_id",
+                            "y",
+                            *(["y_den"] if spec.denominator is not None else []),
+                        ),
+                    )
+            else:
+                # Streaming path: maintain state day-by-day
+                settings = self._asof_settings(
+                    bounded_dense=False, by=(), completed_windows_only=False
+                )
+                yield from _asof_stream_frames(
+                    day_panel,
+                    spec=spec,
+                    metric=metric,
+                    settings=settings,
+                )
 
     def unit_counts(self) -> dict[str, int]:
         """Enrolled per-group unit counts.

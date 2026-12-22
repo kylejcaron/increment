@@ -571,7 +571,11 @@ def _analysis_with_ratio_metric_material_censoring(con):
                     "name": "revenue_per_session",
                     "entity": "user_id",
                     "numerator": {"fact": "purchase", "aggregation": "sum", "window_days": 7},
-                    "denominator": {"fact": "session_end", "aggregation": "count"},
+                    "denominator": {
+                        "fact": "session_end",
+                        "aggregation": "count",
+                        "window_days": 7,
+                    },
                 }
             ],
             "experiments": [

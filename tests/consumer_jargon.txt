@@ -8,3 +8,4 @@ carrier
 sidecar
 substrate
 resolver	docs/development/adding-an-estimator.md
+nominal	docs/guides/custom-comparisons.md

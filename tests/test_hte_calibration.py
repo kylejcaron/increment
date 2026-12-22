@@ -24,6 +24,7 @@ that needs no simulation at all.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -329,15 +330,17 @@ def test_hksj_coverage_smoke():
 # 5. Both power solvers: predicted vs. empirical
 
 
-def _ceil_arm_sizes(q: float, n_total: float, allocation: float) -> tuple[int, int]:
-    """Mirrors ``increment.power.pairwise._segment_arm_sizes``'s per-segment
-    integer ceiling exactly, so the closed-form power computed against it
-    matches the solver's achieved power to floating-point precision rather
-    than an approximate, MC-noisy estimate."""
-    n_total_seg = q * n_total
-    n_t = max(2, math.ceil(n_total_seg * allocation))
-    n_c = max(2, math.ceil(n_total_seg * (1.0 - allocation)))
-    return n_t, n_c
+def _joint_arm_cells(q_a: float, q_b: float, n_arm: int) -> tuple[int, int]:
+    """Mirrors the pairwise solver's joint split of one arm's margin into
+    segment A, segment B and the unselected rest: Jefferson highest averages
+    over exact rationals, so the closed form uses the cells the solver fills."""
+    weights = (Fraction(q_a), Fraction(q_b), Fraction(1) - Fraction(q_a) - Fraction(q_b))
+    total = sum(weights)
+    counts = [math.floor(n_arm * w / total) for w in weights]
+    for _ in range(n_arm - sum(counts)):
+        best = max(range(3), key=lambda i: (weights[i] / (counts[i] + 1), -i))
+        counts[best] += 1
+    return counts[0], counts[1]
 
 
 def test_pairwise_power_non_partition_shares():
@@ -345,8 +348,8 @@ def test_pairwise_power_non_partition_shares():
     not 1) - the case that discriminates the correct 1/q_a+1/q_b formula
     from the old, wrong 1/(q(1-q)) one.
 
-    The closed-form recomputation below (using the solver's own
-    per-segment arm-size ceiling) is exact to floating point, but only a
+    The closed-form recomputation below (using the joint Jefferson split
+    of each arm's margin) is exact to floating point, but only a
     CONSISTENCY check: it re-derives from whatever n_total the solver
     returned, so it would pass even with a wrong sizing formula. The
     actual discriminator is the second assertion, which pins achieved
@@ -362,9 +365,11 @@ def test_pairwise_power_non_partition_shares():
     )
 
     theta = math.log1p(r_a) - math.log1p(r_b)
-    n_a_t, n_a_c = _ceil_arm_sizes(q_a, n_res.n_total, d.allocation)
-    n_b_t, n_b_c = _ceil_arm_sizes(q_b, n_res.n_total, d.allocation)
-    se2 = b.effective_var / b.mean**2 * (1.0 / n_a_t + 1.0 / n_a_c + 1.0 / n_b_t + 1.0 / n_b_c)
+    n_t = n_res.n_per_arm
+    n_c = n_res.n_total - n_t
+    a_t, b_t = _joint_arm_cells(q_a, q_b, n_t)
+    a_c, b_c = _joint_arm_cells(q_a, q_b, n_c)
+    se2 = b.effective_var / b.mean**2 * (1.0 / a_t + 1.0 / a_c + 1.0 / b_t + 1.0 / b_c)
     se_diff = math.sqrt(se2)
     z = norm.ppf(1.0 - procedure.compiled_tail_alpha)
     closed_form_power = norm.sf(z - theta / se_diff) + norm.cdf(-z - theta / se_diff)

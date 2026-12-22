@@ -110,8 +110,11 @@ within a cluster is not a substitute for more independent clusters.
 
 !!! warning "Enrollment must include everyone exposed to treatment"
     A store-wide treatment can affect customers who never logged enrollment.
-    Their affected volume then enters the baseline as if untouched; the
-    documented cluster-population bias understates the rollout impact.
+    Their affected volume then enters the baseline as if untouched. For an
+    additive (sum) metric the absolute impact is unaffected and, for a
+    positive lift, the relative impact is understated. For a ratio metric
+    the rollout impact has no directional bound and can be overstated or
+    understated.
     Increment does not correct spillovers or restrict the site total to
     enrolled clusters. Check this assumption before interpreting the result.
 

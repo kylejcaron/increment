@@ -14,7 +14,10 @@ from typing import Any, Literal, Never, assert_never, cast
 import ibis
 import ibis.expr.datatypes as ibis_dt
 import ibis.expr.operations as ops
+import ibis.expr.rules as rlz
 import ibis.expr.types as ir
+import sqlglot.expressions as sge
+from ibis.common.annotations import attribute
 
 from increment._frame_validation import CENSORING_DROPPED_UNITS
 from increment._moment_plan import (
@@ -58,6 +61,7 @@ from increment.semantics.models import (
     QuantileMetric,
     RatioMetric,
     RetentionMetric,
+    TotalMetric,
 )
 from increment.sources import CENSOR_WARN_FRACTION
 
@@ -180,6 +184,33 @@ def _days_literal(n: int | ir.IntegerScalar) -> ir.IntegerScalar:
     return cast("ir.IntegerScalar", ibis.literal(n))
 
 
+def observed_outcome_cohort(
+    exposures: ir.Table, anchor_ts: ir.TimestampColumn, cutoff: dt.datetime | None
+) -> ir.Table:
+    """Keep the units whose anchor instant the observation cutoff observed.
+
+    Outcome statistics read this cohort, so a unit anchored after the cutoff adds neither
+    an outcome nor a zero. Assignment accounting keeps every exposure. A missing cutoff
+    leaves the cohort unchanged.
+    """
+    if cutoff is None:
+        return exposures
+    return exposures.filter(anchor_ts <= _utc_timestamp_literal(anchor_ts, cutoff))
+
+
+def units_after_cutoff(
+    exposures: ir.Table, anchor_ts: ir.TimestampColumn, cutoff: dt.datetime | None
+) -> ir.Table | None:
+    """Exposures the observation cutoff removes from the outcome cohort.
+
+    Returns ``None`` without a cutoff. A caller probes the result for a row to learn
+    whether the cutoff excluded any enrolled unit.
+    """
+    if cutoff is None:
+        return None
+    return exposures.filter(anchor_ts > _utc_timestamp_literal(anchor_ts, cutoff))
+
+
 class _DailyRatioMomentSum(ops.Sum):
     """Use compensated accumulation for DuckDB's floating ratio moments."""
 
@@ -209,6 +240,65 @@ def _register_daily_ratio_moment_sum() -> None:
 
 
 _register_daily_ratio_moment_sum()
+
+
+class _FixedDurationEnd(ops.Value):
+    """A timestamp moved by a fixed number of seconds: no calendar day, no session zone."""
+
+    arg: ops.Value[ibis_dt.Timestamp]
+    seconds: int
+
+    shape = rlz.shape_like("arg")
+
+    @attribute
+    def dtype(self) -> ibis_dt.Timestamp:
+        return self.arg.dtype
+
+
+def _register_fixed_duration_end() -> None:
+    """Compile :class:`_FixedDurationEnd` as a plain SQL interval add, except on DuckDB.
+
+    On DuckDB a nanosecond anchor is floored to the microsecond, the grain its interval add
+    always kept, then rebuilt with ``make_timestamp_ns`` so the column stays nanosecond
+    typed. The subclass walk follows :func:`_register_naive_utc`.
+    """
+    from ibis.backends.sql.compilers.base import SQLGlotCompiler
+    from ibis.backends.sql.compilers.duckdb import DuckDBCompiler
+    from ibis.common.temporal import IntervalUnit
+
+    def portable(compiler: Any, _op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:
+        interval = compiler._make_interval(sge.convert(seconds), IntervalUnit.SECOND)
+        return sge.Add(this=arg, expression=interval)
+
+    def duckdb(compiler: Any, op: _FixedDurationEnd, *, arg: Any, seconds: int, **_: Any) -> Any:
+        if cast("ibis_dt.Timestamp", op.dtype).scale != 9:
+            return portable(compiler, op, arg=arg, seconds=seconds)
+        epoch_us = sge.IntDiv(this=compiler.f.epoch_ns(arg), expression=sge.convert(1000)) * 1000
+        return compiler.f.make_timestamp_ns(epoch_us + seconds * 10**9)
+
+    SQLGlotCompiler.visit__FixedDurationEnd = portable  # ty: ignore[unresolved-attribute]
+    pending = list(SQLGlotCompiler.__subclasses__())
+    while pending:
+        compiler = pending.pop()
+        pending.extend(compiler.__subclasses__())
+        visit = duckdb if issubclass(compiler, DuckDBCompiler) else portable
+        compiler.visit__FixedDurationEnd = visit  # ty: ignore[unresolved-attribute]
+
+
+_register_fixed_duration_end()
+
+
+def _elapsed_uptake_end(anchor: ir.TimestampValue, days: int) -> ir.TimestampValue:
+    """End of the raw uptake window ``[anchor, anchor + 24h*days)`` as naive UTC.
+
+    Fixed seconds, never a session-zone day: a calendar day shifts across DST. On
+    DuckDB a nanosecond anchor is floored to the microsecond first, the grain its
+    interval add always kept; event timestamps are still compared at their own
+    precision.
+    """
+    return _FixedDurationEnd(
+        cast("ops.Value[ibis_dt.Timestamp]", _naive_utc(anchor).op()), seconds=days * 86_400
+    ).to_expr()
 
 
 def _local_date_at_offset(ts: ir.TimestampColumn, offset: dt.timedelta) -> ir.DateColumn:
@@ -756,9 +846,15 @@ def metric_events(
     value = filtered[value_column or "value"]
     if value.type().is_boolean():
         value = value.ifelse(1, 0)
-    value = value.cast("float64")
-    if null_policy == "zero":
-        value = ibis.coalesce(value, 0.0)
+    if isinstance(metric, TotalMetric) and metric.aggregation == "count_distinct":
+        # Distinct counts compare raw values; a float64 cast merges distinct
+        # integers above 2**53, so the zero policy coalesces in the value's type.
+        if null_policy == "zero":
+            value = ibis.coalesce(value, ibis.literal(0, type=value.type()))
+    else:
+        value = value.cast("float64")
+        if null_policy == "zero":
+            value = ibis.coalesce(value, 0.0)
     return filtered.mutate(metric=ibis.literal(metric.name), value=value).select(
         "unit_id", "ts", "metric", "value", *keep
     )
@@ -1981,10 +2077,11 @@ def _uptake_events_in_elapsed_window(
     )
     joined = joined.filter(joined.ts >= joined.first_exposure_ts)
     if uptake_window_days is not None:
-        end = joined.first_exposure_ts + _days_literal(uptake_window_days).as_interval("D")
-        within_window = joined.ts < end
+        end = _elapsed_uptake_end(joined.first_exposure_ts, uptake_window_days)
+        ts = _naive_utc(joined.ts)
+        within_window = ts < end
         if "_certified_uptake_member" in joined.columns:
-            within_window = within_window | ((joined.ts == end) & joined._certified_uptake_member)
+            within_window = within_window | ((ts == end) & joined._certified_uptake_member)
         joined = joined.filter(within_window)
     return joined
 

@@ -833,6 +833,62 @@ def test_interval_excludes_null_exactly_when_p_value_at_most_alpha():
             assert excludes == (p <= alpha)
 
 
+def _narrow_doubling_arms(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Distinct positive outcomes in a narrow band; treatment is exactly twice control."""
+    control = 10.0 + np.arange(n) / (100.0 * n)
+    return control, 2.0 * control
+
+
+def test_p_value_resolves_the_discrete_median_threshold_at_float_precision():
+    """Oracle: the full-sample median bracket first exists at alpha = 2 * 0.5**n,
+    since the lower tail P(X = 0) = 0.5**n must fit in alpha / 2. For n=600 that
+    is about 4.8e-181, well below the 1e-150 that bisection stalled near. The
+    comparison uses no absolute tolerance, so a tiny p cannot pass by rounding."""
+    n = 600
+    p_star = 2.0 ** (1 - n)
+    control, treatment = _narrow_doubling_arms(n)
+    p = _quantile_p_value(control, treatment, q=0.5, null=0.0)
+    assert p >= p_star
+    assert math.isclose(p, p_star, rel_tol=1e-12, abs_tol=0.0)
+
+
+def test_median_bracket_becomes_feasible_exactly_at_the_discrete_threshold():
+    n = 600
+    p_star = 2.0 ** (1 - n)
+    assert _bracket_ranks(n, 0.5, p_star) == (1, n)
+    assert _bracket_ranks(n, 0.5, math.nextafter(p_star, 0.0)) is None
+
+
+def test_interval_and_p_value_agree_on_both_sides_of_the_discrete_threshold():
+    n = 600
+    p_star = 2.0 ** (1 - n)
+    control, treatment = _narrow_doubling_arms(n)
+    p = _quantile_p_value(control, treatment, q=0.5, null=0.0)
+    with pytest.raises(InvalidRequestError):
+        log_quantile_se(control, q=0.5, alpha=math.nextafter(p_star, 0.0))
+    for alpha in (p_star * (1.0 + 1e-9), 1e-170):
+        point_c, se_c = log_quantile_se(control, q=0.5, alpha=alpha)
+        point_t, se_t = log_quantile_se(treatment, q=0.5, alpha=alpha)
+        log_rr = math.log(point_t) - math.log(point_c)
+        z = norm.isf(alpha / 2)
+        assert abs(log_rr) > z * math.hypot(se_c, se_t)
+        assert p <= alpha
+
+
+def test_p_value_keeps_the_floor_when_the_threshold_lies_below_it():
+    """With n=1100 the threshold 2**(1-n) lies far below the 1e-300 floor, so the
+    floor is the answer."""
+    control, treatment = _narrow_doubling_arms(1100)
+    assert _quantile_p_value(control, treatment, q=0.5, null=0.0) == 1e-300
+
+
+def test_p_value_control_at_n101_matches_the_discrete_threshold():
+    n = 101
+    control, treatment = _narrow_doubling_arms(n)
+    p = _quantile_p_value(control, treatment, q=0.5, null=0.0)
+    assert math.isclose(p, 2.0 ** (1 - n), rel_tol=1e-12, abs_tol=0.0)
+
+
 def test_intervals_nest_as_alpha_widens():
     """The reported interval at a looser alpha must contain the interval
     at a tighter alpha -- the p-value's own decoupling from alpha must

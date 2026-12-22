@@ -44,8 +44,8 @@ The report's first line, wrapped for readability:
 value / arm=treatment,
 comparison=treatment vs control:
 effect=40% [-36.8823%, 210.531%]
-(relative, 95.0% confidence);
-status=available; 95.0% confidence;
+(relative, 95% confidence);
+status=available; 95% confidence;
 1-member family
 ```
 

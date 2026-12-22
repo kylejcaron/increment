@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import warnings
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -336,6 +337,195 @@ def test_day_source_adhoc_ratio_denominator_extends_daily_and_asof_horizon(examp
     assert max(row.ds for row in asof) > declared_horizon
     assert any(row.ds == late_day.date() for row in daily)
     assert any(row.ds == late_day.date() for row in asof)
+
+
+_SCALAR_DAY0 = datetime(2025, 3, 5)
+
+
+def _scalar_at(day: int, hour: int, minute: int) -> datetime:
+    return _SCALAR_DAY0 + timedelta(days=day, hours=hour, minutes=minute)
+
+
+def _completed_scalar_rows() -> list[dict]:
+    """Hand-computable warehouse for the completed-scalar censoring witness.
+
+    Early units are exposed on day 0 and late units on day 2. Purchases are
+    observed through day 3 only, while sessions run through day 6. A 3-day
+    window for an early unit closes by day 2, inside the purchase feed; a late
+    unit's window closes on day 4, past it. The completed view therefore keeps
+    the six early units per arm, while the partial view keeps all twelve:
+
+    * ``purchase_3d`` completed: control 2/6, treatment 4/6
+    * ``purchase_3d`` partial: control 3/12, treatment 9/12
+    * ``session_3d`` completed (the sibling feed runs to day 6): twelve per arm
+    """
+    cohorts = (
+        # group_id, tag, exposure day, purchasers, purchase day
+        ("control", "ec", 0, 2, 1),
+        ("treatment", "et", 0, 4, 1),
+        ("control", "lc", 2, 1, 3),
+        ("treatment", "lt", 2, 5, 3),
+    )
+    rows: list[dict] = []
+    for group_id, tag, exposure, purchasers, purchase_day in cohorts:
+        for i in range(6):
+            uid = f"{tag}{i}"
+            base = {
+                "user_id": uid,
+                "session_id": f"s_{uid}",
+                "experiment_id": None,
+                "group_id": None,
+                "revenue": None,
+                "duration_s": None,
+                "country_code": "US",
+                "device_type": "web",
+                "plan": "free",
+            }
+            rows.append(
+                base
+                | {
+                    "event_at": _scalar_at(exposure, 9, i),
+                    "event": "page_view",
+                    "experiment_id": "pricing_tier_test",
+                    "group_id": group_id,
+                }
+            )
+            rows.append(base | {"event_at": _scalar_at(exposure, 11, i), "event": "session_start"})
+            if i < purchasers:
+                rows.append(
+                    base
+                    | {
+                        "event_at": _scalar_at(purchase_day, 14, i),
+                        "event": "purchase",
+                        "revenue": 10.0,
+                    }
+                )
+    # One session_end row gives duration_s a non-null type; no metric here reads it.
+    rows.append(
+        {
+            "user_id": "ec0",
+            "session_id": "s_ec0",
+            "event_at": _scalar_at(0, 12, 0),
+            "event": "session_end",
+            "experiment_id": None,
+            "group_id": None,
+            "revenue": None,
+            "duration_s": 60.0,
+            "country_code": "US",
+            "device_type": "web",
+            "plan": "free",
+        }
+    )
+    # Extends the session feed to day 6 for the sibling metric only.
+    rows.append(
+        {
+            "user_id": "ec0",
+            "session_id": "s_ec0_day6",
+            "event_at": _scalar_at(6, 11, 0),
+            "event": "session_start",
+            "experiment_id": None,
+            "group_id": None,
+            "revenue": None,
+            "duration_s": None,
+            "country_code": "US",
+            "device_type": "web",
+            "plan": "free",
+        }
+    )
+    return rows
+
+
+def _with_scalar_metrics(definitions: Path) -> None:
+    import yaml
+
+    path = definitions / "metrics.yaml"
+    payload = yaml.safe_load(path.read_text())
+    for name, fact in (("purchase_3d", "purchase"), ("session_3d", "session_start")):
+        payload["metrics"].append(
+            {
+                "type": "conversion",
+                "name": name,
+                "description": f"Bounded 3-day conversion on {fact}",
+                "entity": "user_id",
+                "preferred_direction": "increase",
+                "fact": fact,
+                "window_days": 3,
+            }
+        )
+    path.write_text(yaml.safe_dump(payload, sort_keys=False))
+    experiments_path = definitions / "experiments.yaml"
+    experiments = yaml.safe_load(experiments_path.read_text())
+    pricing = next(e for e in experiments["experiments"] if e["name"] == "pricing_tier_test")
+    pricing["plan"]["secondaries"] += ["purchase_3d", "session_3d"]
+    experiments_path.write_text(yaml.safe_dump(experiments, sort_keys=False))
+
+
+def _scalar_arms(rows: Any, day: date) -> dict[str, tuple[int, float]]:
+    """(n, mean) per arm as of ``day``: each arm's latest row on or before it."""
+    latest: dict[str, tuple[date, Any]] = {}
+    for row in rows:
+        ds = row["ds"].date() if isinstance(row["ds"], datetime) else row["ds"]
+        group = row["group_id"]
+        if ds <= day and (group not in latest or ds > latest[group][0]):
+            latest[group] = (ds, row)
+    return {
+        group: (row["n"], (row["n"] * row["ref_y"] + row["cy1"]) / row["n"])
+        for group, (_ds, row) in latest.items()
+    }
+
+
+def _assert_scalar_arms(actual: dict, expected: dict) -> None:
+    assert actual.keys() == expected.keys()
+    for group, (n, mean) in expected.items():
+        assert actual[group][0] == n, group
+        assert actual[group][1] == pytest.approx(mean), group
+
+
+@pytest.mark.slow
+def test_day_source_completed_scalar_censors_each_metric_on_its_own_feed(example_definitions):
+    import ibis
+    import pyarrow as pa
+
+    _with_scalar_metrics(example_definitions)
+    con = ibis.duckdb.connect()
+    con.raw_sql("CREATE SCHEMA IF NOT EXISTS analytics")
+    con.create_table(
+        "event_log", obj=pa.Table.from_pylist(_completed_scalar_rows()), database="analytics"
+    )
+    experiment, resolver = from_definitions(
+        example_definitions, con, experiment_name="pricing_tier_test"
+    )
+    by_name = {m.name: m for m in metrics(experiment, resolver)}
+    purchase, sibling = by_name["purchase_3d"], by_name["session_3d"]
+    day6 = date(2025, 3, 11)
+    source = bound_source(resolver)
+
+    # Batched same-source request: completed, then partial, for the slow metric.
+    batch = source.day_source(metrics=(purchase, sibling))
+    batched_completed = _scalar_arms(
+        _moments(batch, purchase, grain="asof", completed_windows_only=True), day6
+    )
+    batched_partial = _scalar_arms(_moments(batch, purchase, grain="asof"), day6)
+    batched_sibling = _scalar_arms(
+        _moments(batch, sibling, grain="asof", completed_windows_only=True), day6
+    )
+
+    # Individual request: partial first, then completed.
+    solo = source.day_source(metrics=(purchase,))
+    solo_partial = _scalar_arms(_moments(solo, purchase, grain="asof"), day6)
+    solo_completed = _scalar_arms(
+        _moments(solo, purchase, grain="asof", completed_windows_only=True), day6
+    )
+
+    completed = {"control": (6, 2 / 6), "treatment": (6, 4 / 6)}
+    partial = {"control": (12, 3 / 12), "treatment": (12, 9 / 12)}
+    _assert_scalar_arms(batched_completed, completed)
+    _assert_scalar_arms(solo_completed, completed)
+    _assert_scalar_arms(batched_partial, partial)
+    _assert_scalar_arms(solo_partial, partial)
+    _assert_scalar_arms(batched_sibling, {"control": (12, 1.0), "treatment": (12, 1.0)})
+    lift = batched_completed["treatment"][1] - batched_completed["control"][1]
+    assert lift == pytest.approx(1 / 3)
 
 
 def test_day_source_validates_missing_breakout_before_reduction_or_properties(

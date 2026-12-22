@@ -869,3 +869,30 @@ def test_shared_schedule_block_t_refuses_degenerate_cycle_order_smoke():
     assert refused.point_estimable == 0
     assert refused.failed == refused.attempted == 2
     assert refused.reference_kind == "block_t"
+
+
+@pytest.mark.parametrize(
+    ("shared", "reference_kind"),
+    [(True, "block_t"), (False, "unit_t_approximation")],
+)
+def test_switchback_evaluator_labels_the_reference_its_replications_used(shared, reference_kind):
+    scenario = SwitchbackScenario(
+        n_units=2,
+        n_cycles=3,
+        probability_ct=0.5,
+        washout_steps=0,
+        observation_steps=2,
+        declared_carryover_order=1,
+        treatment_effect=2.0,
+        noise_sd=0.2,
+        temporal_effect=0.125,
+        shared_schedule=shared,
+        seed=17,
+    )
+    result = run_switchback_end_to_end(scenario, replications=1)
+
+    assert result.failed == 0
+    assert result.point_estimable == 1
+    assert result.reference_kind == reference_kind
+    restored = SwitchbackEvalResult.model_validate_json(result.model_dump_json())
+    assert restored.reference_kind == reference_kind

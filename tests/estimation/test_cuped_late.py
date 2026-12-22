@@ -17,7 +17,7 @@ import pytest
 from increment import CupedCovariate
 from increment.errors import IncrementRuntimeWarning, InvalidRequestError, UnsupportedRequestError
 from increment.estimation.armstats import ArmStats, centered_row_from_raw_sums
-from increment.estimation.cuped import cuped_adjust, pooled_theta
+from increment.estimation.cuped import cuped_adjust, fit_cuped, pooled_theta
 from increment.estimation.decision_types import ArmHypothesisKey, MethodHypothesisKey
 from increment.estimation.encouragement import (
     _first_stage,
@@ -145,22 +145,21 @@ def _TOTALS_SCHEMA():
 
 
 def test_cuped_late_numerator_is_exactly_the_cuped_itt_abs_diff():
-    """cuped-LATE == cuped-ITT ``abs_diff`` / compliance, EXACTLY.
+    """cuped-LATE == cuped-ITT ``abs_diff`` / compliance, exactly.
 
-    Both sides build the numerator from the same per-pair pooled theta and
-    the same per-arm-adjusted-THEN-differenced op order, so the two rows in
-    one report never display mutually inconsistent ratios. Float equality
-    (not approx) is the point: it is what pins the shared theta.
+    Both sides take the numerator from one fitted CUPED state
+    (``CupedFit.adjusted_contrast``), so the two rows in one report never
+    display mutually inconsistent ratios. Float equality (not approx) is the
+    point: it is what pins the shared theta and the shared contrast.
     """
     rows = _rows(theta_d=0.05)
     c, t = _arms(rows)
 
     (itt,) = estimate_lift([METRIC], rows, control_group="control", methods=CUPED).results
-    c_adj, t_adj = cuped_adjust([c, t])
-    numerator = t_adj.mean - c_adj.mean
+    numerator = fit_cuped([c, t]).adjusted_contrast(t, c)
 
     assert itt.abs_diff is not None
-    assert itt.abs_diff == numerator, "ITT abs_diff must BE the adjusted-mean difference"
+    assert itt.abs_diff == numerator, "ITT abs_diff is the adjusted contrast"
 
     b, _ = _first_stage(t, c)
     tau, _, _ = _late_additive_cuped(t, c)
@@ -169,9 +168,8 @@ def test_cuped_late_numerator_is_exactly_the_cuped_itt_abs_diff():
 
 
 def test_cuped_late_end_to_end_matches_the_itt_over_compliance_ratio():
-    """The same identity through the public surface (the conjugate posterior
-    with the default near-flat prior shifts the point by ~1e-15 relative, so
-    this leg is approx where the internal one is exact)."""
+    """The LATE row carries the raw Wald interval, so its point equals the raw
+    ratio up to floating-point rounding."""
     rows = _rows(theta_d=0.05)
     res = estimate_encouragement(
         [METRIC], rows, _design(), estimands=("itt", "late", "compliance"), methods=CUPED
@@ -283,12 +281,16 @@ def _late_influence_oracle(t: ArmStats, c: ArmStats) -> tuple[float, float]:
     return tau, math.sqrt(float(grad @ sigma @ grad))
 
 
-def test_unequal_allocation_late_se_is_the_full_influence_function():
+@pytest.mark.parametrize("outcome_scale", [1.0, 1e9])
+def test_unequal_allocation_late_se_is_the_full_influence_function(outcome_scale: float):
     """3:1 allocation with cov(X, D) != 0 in both arms: the public LATE row's
     SE equals an explicit outcome/uptake/covariate delta method, and drops to
-    a different number if the covariate-uptake cross covariance is discarded."""
+    a different number if the covariate-uptake cross covariance is discarded.
+    Rescaling the outcome by k rescales the LATE and its SE by k."""
     xc, yc, dc = _units(300, seed=101, tau=2.0, theta_d=0.12, z=0)
     xt, yt, dt = _units(900, seed=202, tau=2.0, theta_d=0.12, z=1)
+    yc = [outcome_scale * y for y in yc]
+    yt = [outcome_scale * y for y in yt]
     # Give control some real uptake so cov(X, D) is nonzero there too.
     dc = [
         1.0 if (i % 7 == 0 and x > 0.2) else d for i, (x, d) in enumerate(zip(xc, dc, strict=True))

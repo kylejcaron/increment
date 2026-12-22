@@ -7,28 +7,31 @@ Welch-Satterthwaite ``t`` reference, rejecting when the interval of the row's al
 beyond the null (``LiftEstimate.stat_sig``). The runtime forms such a row's arms from the
 counts (``armstats.canonical_bernoulli_arm``), so the row is a function of the counts alone.
 `delta_interval` and `production_decision` are the runtime's own calculation for one count pair,
-call for call (the arms' moments and log standard errors, ``stable_log_ratio``, ``infer_lift``);
-planning decides every routed pair with them.
+call for call (the arms' moments and log standard errors, the exact arm difference through
+``stable_log_ratio_from_difference``, ``infer_lift``); planning decides every routed pair with them.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
 from functools import lru_cache
 
 from increment._literals import Alternative
 
 
 @lru_cache(maxsize=1 << 18)
-def _arm(x: int, n: int) -> tuple[float, float]:
-    """``(mean, log standard error)`` of an arm of ``x`` successes in ``n`` units as the runtime
-    forms them: the moments of ``canonical_bernoulli_arm``, ``to_summary``, and
-    ``se_log_mean`` -- the shared primitives, not a restatement of them."""
+def _arm(x: int, n: int) -> tuple[Fraction, float, float]:
+    """``(exact mean, mean, log standard error)`` of an arm of ``x`` successes in ``n`` units.
+
+    The moments are the runtime's: ``canonical_bernoulli_arm``, ``to_summary``, and
+    ``se_log_mean``. Only these small values are cached, never the arm itself."""
     from increment.estimation.armstats import ArmStats, canonical_bernoulli_arm
     from increment.estimation.variance import se_log_mean
 
     counted = ArmStats(study_id="e", metric="conv", group_id="g", n=n, ref_y=0.0, cy1=0.0, cy2=0.0)
-    summary = canonical_bernoulli_arm(counted, x).to_summary()
-    return summary.mean, se_log_mean(summary.var, summary.mean, summary.n)
+    arm = canonical_bernoulli_arm(counted, x)
+    summary = arm.to_summary()
+    return arm.exact_mean_y(), summary.mean, se_log_mean(summary.var, summary.mean, summary.n)
 
 
 def delta_interval(
@@ -38,20 +41,21 @@ def delta_interval(
     ``None`` when the runtime guards refuse it (a decision failure, never a rejection).
 
     This is the runtime's own calculation, call for call: the arms' moments and log standard
-    errors (`_arm`, as ``_compute_lift_arm_moments`` forms them for a mean metric),
-    ``stable_log_ratio``, and ``infer_lift`` with the Welch reference ``arm_ns=(n_t, n_c)`` at
-    the row's alpha. Nothing is restated, so the interval is the runtime's to the last bit."""
+    errors (`_arm`, as ``_compute_lift_arm_moments`` forms them for a mean metric), the exact
+    difference of the two exact arm means into ``stable_log_ratio_from_difference``, and
+    ``infer_lift`` with the Welch reference ``arm_ns=(n_t, n_c)`` at the row's alpha. Nothing
+    is restated, so the interval is the runtime's to the last bit."""
     from increment.estimation.inference import LiftGuardError, infer_lift
-    from increment.estimation.variance import stable_log_ratio
+    from increment.estimation.variance import stable_log_ratio_from_difference
 
-    mean_c, se_c = _arm(x_c, n_c)
-    mean_t, se_t = _arm(x_t, n_t)
+    exact_c, mean_c, se_c = _arm(x_c, n_c)
+    exact_t, mean_t, se_t = _arm(x_t, n_t)
     try:
         estimate = infer_lift(
             metric="conv",
             group_id="treatment",
             method="unadjusted",
-            log_rr=stable_log_ratio(mean_c, mean_t),
+            log_rr=stable_log_ratio_from_difference(float(exact_t - exact_c), mean_c, mean_t),
             se_t=se_t,
             se_c=se_c,
             alpha=2.0 * tail if alternative == "two-sided" else tail,

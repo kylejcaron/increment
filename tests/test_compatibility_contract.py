@@ -165,6 +165,13 @@ def test_unsupported_uses_common_coded_error_contract() -> None:
     assert raised.value.context["metric"] == "m"
 
 
+def test_percentile_winsorization_refusal_renders_through_the_generic_refuser() -> None:
+    code = "readout.metric.percentile_winsorization"
+    with pytest.raises(CapabilityError) as raised:
+        refuse_unsupported(Unsupported(refusal_code=code))
+    assert raised.value.code == code
+
+
 def test_arm_compatibility_refusals_stays_narrowed_to_the_compatibility_catalog() -> None:
     """ARM_COMPATIBILITY_REFUSALS shares one _REFUSALS dict with every other
     compatibility.py code now; it must still expose exactly the arm/contrast

@@ -304,6 +304,41 @@ def test_run_warns_for_added_metric_with_unused_preperiod_covariate():
         con.disconnect()
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize(
+    ("winsorization", "advised"),
+    [(None, ("revenue",)), ({"upper_percentile": 0.9}, None)],
+)
+def test_cuped_advisory_follows_percentile_winsorization(winsorization, advised):
+    # The unwinsorized control proves the same setup advises CUPED, so the winsorized
+    # case's absence of an advisory is not vacuous.
+    definitions = ds.definitions_dict(plan=AnalysisPlan(primary="revenue"))
+    if winsorization is not None:
+        definitions["metrics"][0]["winsorization"] = winsorization
+    con = ds.duckdb_connection(ds.event_rows())
+    analysis_experiment, analysis_resolver = make_binding(
+        con, Definitions.model_validate(definitions), experiment="exp"
+    )
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            rows = view_readout(analysis_experiment, analysis_resolver, metrics=["revenue"])
+        assert {row.metric for row in rows} == {"revenue"}
+        advisories = [
+            warning.message
+            for warning in caught
+            if isinstance(warning.message, IncrementWarning)
+            and warning.message.code == "analysis.cuped.covariate_unused"
+        ]
+        if advised is None:
+            assert advisories == []
+        else:
+            assert [a.context["metric_names"] for a in advisories] == [advised]
+    finally:
+        analysis_resolver.close()
+        con.disconnect()
+
+
 @pytest.mark.slow
 def test_declared_whole_window_rows_are_preserved_with_added_metrics(warehouse):
     from tests.parity_harness.comparison import nested_close

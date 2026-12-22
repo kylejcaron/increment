@@ -16,7 +16,7 @@ _INVALID = RefusalSpec(
     "sequential.registration.invalid", InvalidRequestError, lambda *, reason, **context: reason
 )
 _LEGACY_CONTINUATION = RefusalSpec(
-    "sequential.continuation.legacy", CapabilityError, lambda *, reason: reason
+    "sequential.continuation.legacy", CapabilityError, lambda *, reason, **context: reason
 )
 MIXED_REQUIRES_ASYMPTOTIC_MEAN = RefusalSpec(
     "sequential.registration.mixed_requires_asymptotic_mean",

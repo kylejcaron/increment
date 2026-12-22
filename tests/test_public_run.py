@@ -1,3 +1,4 @@
+from fractions import Fraction
 from typing import Any, cast
 
 import pandas as pd
@@ -9,6 +10,7 @@ from increment import (
     View,
     from_definitions,
     from_frame,
+    from_moments,
     run,
 )
 from increment.decision_wire import compiled_plan_from_dict
@@ -271,6 +273,44 @@ def test_unavailable_primary_or_guardrail_is_not_evaluated():
         program = _evaluate_guardrail_program(result, registration, compiled, unavailable=metric)
         assert program.status == "not_evaluated"
         assert reason in program.reason_codes
+
+
+def test_primary_not_evaluated_program_omits_guardrail_only_causes():
+    from dataclasses import replace
+
+    from increment.decide import decide
+    from increment.result_envelope import ComponentStatus
+    from increment.store.types import pinned_run
+
+    result, registration, compiled = _guardrail_case_result()
+    cells = _unavailable_sampling(result.run.cells, "value")
+    cells = tuple(
+        replace(
+            cell,
+            components={
+                **cell.components,
+                "sampling": (
+                    ComponentStatus(
+                        "unavailable",
+                        "decision.guardrail_only.unavailable",
+                        "guardrail evidence intentionally unavailable",
+                    ),
+                    None,
+                ),
+            },
+        )
+        if cell.identity.key.metric == "guard"
+        else cell
+        for cell in cells
+    )
+    metadata = result.run.metadata
+    assert metadata is not None
+    altered = replace(result.run, cells=cells, metadata=metadata)
+    program = decide(pinned_run(altered), registration, compiled).program
+
+    assert program.status == "not_evaluated"
+    assert "decision.primary.not_evaluated" in program.reason_codes
+    assert "decision.guardrail_only.unavailable" not in program.reason_codes
 
 
 def test_primary_nonrejection_or_uncertified_guardrail_blocks_program():
@@ -997,6 +1037,239 @@ def test_sequential_ebh_public_run_matches_legacy_row_verdicts():
         assert verdict.discovery is row.discovery
 
 
+def _exact_boundary_e_value(control: tuple[int, int], treatment: tuple[int, int]) -> Fraction:
+    """Exact e-value of two arms' (successes, trials) against the composite equal-rate null.
+
+    Each arm's Beta(2, 2) beta-binomial marginal is C(n, k) B(2 + k, 2 + n - k) / B(2, 2). The
+    composite null gives both arms one common rate, whose likelihood is maximised at the pooled
+    rate K / N, so each arm's null term is C(n, k) p**K (1 - p)**(N - K) with the same coefficients.
+    """
+    from math import comb, factorial
+
+    def beta(a: int, b: int) -> Fraction:
+        return Fraction(factorial(a - 1) * factorial(b - 1), factorial(a + b - 1))
+
+    def marginal(successes: int, trials: int) -> Fraction:
+        return comb(trials, successes) * beta(2 + successes, 2 + trials - successes) / beta(2, 2)
+
+    (c_successes, c_trials), (t_successes, t_trials) = control, treatment
+    successes, draws = c_successes + t_successes, c_trials + t_trials
+    rate = Fraction(successes, draws)
+    null = (
+        comb(c_trials, c_successes)
+        * comb(t_trials, t_successes)
+        * rate**successes
+        * (1 - rate) ** (draws - successes)
+    )
+    return marginal(c_successes, c_trials) * marginal(t_successes, t_trials) / null
+
+
+@pytest.mark.parametrize("side", [-1, 1], ids=["just-below-boundary", "just-above-boundary"])
+def test_registered_boundary_q_decides_family_membership_on_every_surface(tmp_path, side):
+    import pyarrow.parquet as pq
+
+    from increment.estimators import PredictivePrior, SequentialCell, SequentialRegistration
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import InferenceSpec
+    from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+    from increment.workflows import export_moments
+    from tests.sequential_cases import registration as bernoulli_registration
+
+    # 49/576 is the exact e-BH boundary: E >= 1/q exactly when q >= 49/576, so q just below
+    # retains and q just above rejects. A float cannot hold the 10**-30 offset, so the exact
+    # rational must reach the decision.
+    boundary = 1 / _exact_boundary_e_value((0, 5), (5, 5))
+    assert boundary == Fraction(49, 576)
+    q = boundary + side * Fraction(1, 10**30)
+    selected = side > 0
+
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    prior = PredictivePrior(kind="beta", a=2, b=2)
+    base = bernoulli_registration("bernoulli")
+    model = base.models[0].model_copy(
+        update={"metric": "outcome", "control_prior": prior, "treatment_prior": prior}
+    )
+    design = Randomized(control_group="control")
+    reg = SequentialRegistration.model_validate(
+        {
+            **base.model_dump(),
+            "source_id": "experiment",
+            "models": (model,),
+            "q": q,
+            "definitions_id": sequential_definition_id(
+                [synthesise_metric(spec) for spec in specs],
+                design,
+                transformations=specs,
+                source_mapping=frame_observation_mapping(
+                    unit="unit", group="arm", date=None, exposure_date="exposure"
+                ),
+            ),
+            "roster": (
+                SequentialCell(
+                    metric="outcome", group_id="treatment", family=True, alpha=Fraction(1, 20)
+                ),
+            ),
+        }
+    )
+    plan = AnalysisPlan(
+        alpha=0.05,
+        q=float(q),
+        secondaries=["outcome"],
+        inference=InferenceSpec(kind="always_valid", registration=reg),
+    )
+    rows = []
+    for index in range(5):
+        rows.append(
+            {"unit": f"{index:08d}-control", "arm": "control", "outcome": 0.0, "exposure": index}
+        )
+        rows.append(
+            {
+                "unit": f"{index:08d}-treatment",
+                "arm": "treatment",
+                "outcome": 1.0,
+                "exposure": index,
+            }
+        )
+    experiment, resolver = from_frame(
+        pd.DataFrame(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=specs,
+        experiment_id="experiment",
+        plan=plan,
+        exposure_date="exposure",
+    )
+    path = tmp_path / "boundary.parquet"
+    try:
+        readout = view_readout(experiment, resolver)[0]
+        result = run(experiment, resolver, run_id="boundary-run")
+        export_moments(experiment, resolver, path)
+    finally:
+        resolver.close()
+
+    family = result.decisions.families[0]
+    assert family.status == ("reject" if selected else "retain")
+    assert [member.discovery for member in family.members] == [selected]
+    assert result.decisions.cells[0].discovery is selected
+    assert readout.discovery is selected
+
+    replay_experiment, replay_resolver = from_moments(
+        pq.read_table(path).to_pylist(), metrics=specs, control="control"
+    )
+    try:
+        replayed = run(replay_experiment, replay_resolver, run_id="boundary-replay")
+    finally:
+        replay_resolver.close()
+    assert replayed.decisions.families[0].status == family.status
+    assert [member.discovery for member in replayed.decisions.families[0].members] == [selected]
+
+
+@pytest.mark.parametrize("side", [-1, 1], ids=["just-below-boundary", "just-above-boundary"])
+def test_registered_breakout_family_decides_at_its_exact_boundary_q(side):
+    import datetime as dt
+    from dataclasses import replace
+
+    from increment.estimators import PredictivePrior, SequentialCell, SequentialRegistration
+    from increment.evidence import BreakoutIdentity, SequentialCaptureRequest
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import InferenceSpec
+    from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+    from tests.sequential_cases import registration as bernoulli_registration
+
+    # The declared level is float(q), which rounds above the exact boundary. The registration's
+    # exact q must decide: just below the boundary retains, just above rejects.
+    boundary = 1 / _exact_boundary_e_value((0, 2), (3, 4))
+    assert boundary == Fraction(175, 192)
+    q = boundary + side * Fraction(1, 10**30)
+    selected = side > 0
+
+    specs = [MetricSpec(name="outcome", type="conversion", window_days=2)]
+    prior = PredictivePrior(kind="beta", a=2, b=2)
+    base = bernoulli_registration("bernoulli")
+    model = base.models[0].model_copy(
+        update={"metric": "outcome", "control_prior": prior, "treatment_prior": prior}
+    )
+    design = Randomized(control_group="control")
+    reg = SequentialRegistration.model_validate(
+        {
+            **base.model_dump(),
+            "reveal": base.reveal.model_copy(update={"longest_window_days": 2}),
+            "source_id": "experiment",
+            "models": (model,),
+            "q": q,
+            "definitions_id": sequential_definition_id(
+                [synthesise_metric(spec) for spec in specs],
+                design,
+                transformations=specs,
+                source_mapping=frame_observation_mapping(
+                    unit="unit", group="arm", date="day", exposure_date="exposed_on"
+                ),
+            ),
+            "roster": (
+                SequentialCell(
+                    metric="outcome",
+                    group_id="treatment",
+                    family=True,
+                    alpha=Fraction(1, 20),
+                    segment=(("segment", "US"),),
+                ),
+            ),
+        }
+    )
+    plan = AnalysisPlan(
+        alpha=0.05,
+        q=float(q),
+        secondaries=["outcome"],
+        inference=InferenceSpec(kind="always_valid", registration=reg),
+    )
+    exposed, closed = dt.date(2025, 1, 1), dt.date(2025, 1, 10)
+    arms = (("control", (0.0, 0.0)), ("treatment", (1.0, 1.0, 1.0, 0.0)))
+    rows = [
+        {
+            "unit": f"{arm}-{index:02d}",
+            "arm": arm,
+            "day": dt.date(2025, 1, 2),
+            "exposed_on": exposed,
+            "outcome": outcome,
+            "segment": "US",
+        }
+        for arm, outcomes in arms
+        for index, outcome in enumerate(outcomes)
+    ]
+    experiment, resolver = from_frame(
+        pd.DataFrame(rows),
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="day",
+        exposure_date="exposed_on",
+        observation_end=closed,
+        metrics=specs,
+        experiment_id="experiment",
+        plan=plan,
+        control="control",
+        breakouts=("segment",),
+    )
+    breakout = replace(
+        experiment,
+        views=(View(view="breakout", grain="total", segment=(BreakoutIdentity("segment", None),)),),
+    )
+    try:
+        result = run(
+            breakout,
+            resolver,
+            run_id="breakout-boundary-run",
+            capture=SequentialCaptureRequest(finalized=True, as_of=closed),
+        )
+    finally:
+        resolver.close()
+
+    family = result.decisions.families[0]
+    assert [member.discovery for member in family.members] == [selected]
+
+
 @pytest.mark.integration
 def test_trigger_declared_public_run_matches_legacy_population_results(tmp_path):
     import datetime as dt
@@ -1176,6 +1449,9 @@ def test_breakout_declared_analysis_run_matches_legacy_whole_window_results():
     assert result.cells[0].identity.key.dimension is None
     assert result.cells[0].identity.key.dimension_value is None
     assert result.cells[0].retained_row().stat_sig() is legacy_row.stat_sig()
+    breakout = breakout_rows[0]
+    assert breakout.construction_cause() is None
+    assert breakout.decision_available(verdict=breakout.stat_sig()) is True
 
 
 @pytest.mark.integration
@@ -2147,7 +2423,7 @@ def test_selective_breakout_refuses_invalid_persistence_before_reads(tmp_path, s
     assert_refusal("selective_breakout_persistence", outcome, error.value, stage="read")
 
 
-def _selective_breakout_analysis():
+def _selective_breakout_analysis(alpha: float = 0.05):
     from increment import ExperimentMetric, MultiplicitySpec, Randomized
     from increment.evidence import BreakoutIdentity
 
@@ -2184,6 +2460,7 @@ def _selective_breakout_analysis():
             primary="value",
             guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)],
             view_multiplicity=MultiplicitySpec(correction="bonferroni"),
+            alpha=alpha,
         ),
         experiment_id="exp",
     )
@@ -2193,6 +2470,65 @@ def _selective_breakout_analysis():
     breakout = View.breakout((BreakoutIdentity("segment", None),), metrics=(selected_metric,))
     experiment = experiment.with_views(breakout)
     return experiment, resolver, breakout
+
+
+@pytest.mark.parametrize("alpha", [0.02, 0.05, 0.20])
+def test_breakout_bonferroni_event_records_planned_alpha(tmp_path, alpha):
+    """A breakout Bonferroni family spends the plan's alpha, not a fixed 0.05."""
+    import warnings
+
+    from increment.errors import IncrementWarning
+    from increment.store import DecisionLog, ParquetResultsStore
+
+    experiment, resolver, _ = _selective_breakout_analysis(alpha)
+    log_path = tmp_path / "decisions.jsonl"
+    with resolver:
+        store = ParquetResultsStore(tmp_path / "runs")
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always", IncrementWarning)
+            run(experiment, resolver, results_store=store, decision_log=DecisionLog(path=log_path))
+
+    (event,) = DecisionLog(path=log_path).events
+    assert event.rule == "bonferroni"
+    assert event.threshold == pytest.approx(alpha)
+    assert event.alpha_spent == pytest.approx(alpha)
+
+
+def test_replay_refuses_recorded_budget_that_differs_from_the_bound_plan(tmp_path):
+    """A recorded spend that disagrees with the bound plan is refused, and never rewritten."""
+    import json
+    import warnings
+
+    from increment.errors import CodedError, IncrementWarning
+    from increment.store import DecisionLog, ParquetResultsStore
+
+    experiment, resolver, _ = _selective_breakout_analysis(0.20)
+    log_path = tmp_path / "decisions.jsonl"
+    with resolver:
+        store = ParquetResultsStore(tmp_path / "runs")
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always", IncrementWarning)
+            result = run(
+                experiment, resolver, results_store=store, decision_log=DecisionLog(path=log_path)
+            )
+
+        def open_run(experiment_id, run_id):
+            return store.open_run(experiment_id, result.run.analysis_spec_hash, run_id)
+
+        DecisionLog(path=log_path).replay(open_run, experiment.registration)
+
+        record = json.loads(log_path.read_text())
+        record["threshold"] = 0.05
+        record["alpha_spent"] = 0.05
+        stale_path = tmp_path / "stale.jsonl"
+        stale_bytes = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        stale_path.write_bytes(stale_bytes)
+
+        with pytest.raises(CodedError) as error:
+            DecisionLog(path=stale_path).replay(open_run, experiment.registration)
+
+    assert error.value.code == "store.decision.reference_invalid"
+    assert stale_path.read_bytes() == stale_bytes
 
 
 @pytest.mark.parametrize(
@@ -2351,6 +2687,84 @@ def test_public_run_binds_design_level_encouragement_compliance_identity():
     assert compliance.identity.estimator_id == "randomized.unadjusted"
     assert compliance.identity.method_config_hash
     assert compliance.identity.method_instance_id == "uptake:decision:unadjusted"
+
+
+def _late_witness(treatment_values=(5.9375, 3.0625)):
+    """Four units, two per arm, one-sided full uptake; a decrease is the favorable direction."""
+    from increment import Encouragement, ExclusionRestriction, UptakeSpec
+    from increment.frame import MetricSpec
+
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": ["c1", "c2", "t1", "t2"],
+                "arm": ["control", "control", "treatment", "treatment"],
+                "uptake": [0, 0, 1, 1],
+                "value": [8.125, 7.875, *treatment_values],
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=[MetricSpec(name="value", type="mean", preferred_direction="decrease")],
+        design=Encouragement(
+            control_group="control",
+            uptake=UptakeSpec(fact="uptake", window_days=1),
+            exclusion_restriction=ExclusionRestriction(
+                justification="Assignment affects the outcome only through uptake"
+            ),
+            one_sided=True,
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        uptake="uptake",
+        plan=AnalysisPlan(primary="value"),
+        experiment_id="encouragement-late",
+    )
+    try:
+        result = run(experiment, resolver, run_id="run-late", estimands=("late",))
+    finally:
+        resolver.close()
+    return experiment, result
+
+
+def test_encouragement_program_gates_on_canonical_additive_late():
+    """The program verdict gates on additive LATE; the relative presentation is auxiliary."""
+    experiment, result = _late_witness()
+
+    effects = {effect.value_scale: effect for effect in result.effects}
+    # Control mean is 8, so the relative LATE is the additive LATE divided by 8.
+    assert effects["absolute"].point == pytest.approx(-3.5)
+    assert effects["relative"].point == pytest.approx(-3.5 / 8)
+
+    assert result.decisions.program.status == "pass"
+    restored = _decide_restored(experiment, result)
+    assert restored.program.status == "pass"
+    assert restored.program == result.decisions.program
+
+
+def test_encouragement_program_still_blocks_a_non_rejected_additive_late():
+    # Treatment mean 6 against control mean 8; treatment SE 1.4375 gives additive p about 0.166.
+    experiment, result = _late_witness(treatment_values=(7.4375, 4.5625))
+
+    assert result.decisions.program.status == "block"
+    assert "decision.primary.not_rejected" in result.decisions.program.reason_codes
+    restored = _decide_restored(experiment, result)
+    assert restored.program == result.decisions.program
+
+
+def test_encouragement_program_keeps_failed_integrity_blocking():
+    from dataclasses import replace
+
+    from increment.decide import decide
+    from increment.store.types import pinned_run
+
+    experiment, result = _late_witness()
+    metadata = _integrity_metadata(result.run.metadata, "failed")
+    decided = decide(pinned_run(replace(result.run, metadata=metadata)), experiment.registration)
+
+    assert decided.program.status == "block"
+    assert any(code.startswith("integrity.") for code in decided.program.reason_codes)
 
 
 def test_unicode_daily_metadata_order_roundtrips_after_run():
@@ -2532,3 +2946,228 @@ def test_restored_family_with_genuinely_missing_evidence_is_not_evaluated():
         assert all(member.discovery is None for member in family.members)
         assert {"results.operation.unsupported", code} <= set(family.reason_codes)
     assert _bh_family(restored) == _bh_family(live)
+
+
+def _primary_cell(result):
+    return next(cell for cell in result.decisions.cells if cell.role == "primary")
+
+
+def _disconnected_rays_result():
+    import numpy as np
+
+    from increment import InferenceSpec, Randomized
+
+    # Control alternates -9 and 11 (sign unresolved) and treatment 29 and 31, 32 units per arm:
+    # the rejection set is two disconnected rays, one on each side of ratio 1.
+    units = 32
+    arm = np.array(["control", "treatment"] * units)
+    pair = np.arange(2 * units) // 2
+    low = np.where(pair % 2 == 0, -9.0, 11.0)
+    high = np.where(pair % 2 == 0, 29.0, 31.0)
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"u{i}" for i in range(2 * units)],
+                "arm": arm,
+                "exposed": np.arange(2 * units),
+                "value": np.where(arm == "treatment", high, low),
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[MetricSpec(name="value", type="mean", preferred_direction="increase")],
+        plan=AnalysisPlan(
+            primary="value",
+            alternative="greater",
+            inference=InferenceSpec(kind="asymptotic_mean"),
+        ),
+        experiment_id="seq",
+        exposure_date="exposed",
+    )
+    try:
+        return run(experiment, resolver, run_id="run-disconnected")
+    finally:
+        resolver.close()
+
+
+def test_disconnected_rays_counterexample_is_favorable_through_the_public_run():
+    result = _disconnected_rays_result()
+
+    primary = _primary_cell(result)
+    assert primary.status == "reject"
+    assert primary.direction == "favorable"
+    assert result.decisions.program.status == "pass"
+
+
+def _disconnected_rays_guardrail_result():
+    import numpy as np
+
+    from increment import ExperimentMetric, InferenceSpec, Randomized
+
+    # The primary moves cleanly; the guardrail's rejection set is the disconnected-rays pair of
+    # the counterexample above, so its direction is not established.
+    units = 32
+    arm = np.array(["control", "treatment"] * units)
+    pair = np.arange(2 * units) // 2
+    rays = np.where(
+        arm == "treatment",
+        np.where(pair % 2 == 0, 29.0, 31.0),
+        np.where(pair % 2 == 0, -9.0, 11.0),
+    )
+    primary = np.where(arm == "treatment", 2.0, 1.0) + np.random.default_rng(0).normal(
+        0.0, 0.1, 2 * units
+    )
+    experiment, resolver = from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"u{i}" for i in range(2 * units)],
+                "arm": arm,
+                "exposed": np.arange(2 * units),
+                "value": primary,
+                "guard": rays,
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[
+            MetricSpec(name="value", type="mean", preferred_direction="increase"),
+            MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+        ],
+        plan=AnalysisPlan(
+            primary="value",
+            guardrails=[ExperimentMetric(metric="guard", margin=0.10)],
+            alternative="greater",
+            inference=InferenceSpec(kind="asymptotic_mean"),
+        ),
+        experiment_id="seq-guard",
+        exposure_date="exposed",
+    )
+    try:
+        return run(experiment, resolver, run_id="run-disconnected-guardrail")
+    finally:
+        resolver.close()
+
+
+def test_disconnected_rays_guardrail_certifies_a_margin_shown_through_the_public_run():
+    result = _disconnected_rays_guardrail_result()
+
+    guardrail = next(cell for cell in result.decisions.cells if cell.role == "guardrail")
+    assert guardrail.status == "reject"
+    assert guardrail.direction == "favorable"
+    assert result.decisions.program.status == "pass"
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_adverse_negative_control_guardrail_does_not_certify_the_program():
+    from increment import ExperimentMetric, Randomized
+
+    # Control near -10 and treatment near -12: the ratio rises 20%, but the metric falls, so
+    # the clustered guardrail rejects its margin on the adverse side.
+    rows = [
+        {
+            "unit": f"{arm}-{i}",
+            "arm": arm,
+            "store": f"{arm}-s{i}",
+            "value": (2.0 if arm == "treatment" else 1.0) + (i % 5) * 0.01,
+            "guard": guard[i % 2],
+        }
+        for arm, guard in (("control", (-10.1, -9.9)), ("treatment", (-12.1, -11.9)))
+        for i in range(40)
+    ]
+    experiment, reader = from_frame(
+        pd.DataFrame(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        cluster="store",
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 0.5, "treatment": 0.5},
+            allocation_scheme="independent",
+        ),
+        metrics=[
+            MetricSpec(name="value", type="mean", preferred_direction="increase"),
+            MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+        ],
+        plan=AnalysisPlan(
+            primary="value",
+            guardrails=[ExperimentMetric(metric="guard", margin=0.05)],
+            alternative="greater",
+        ),
+    )
+    with reader:
+        result = run(experiment, reader)
+
+    guardrail = next(cell for cell in result.decisions.cells if cell.role == "guardrail")
+    assert guardrail.status == "reject"
+    assert guardrail.direction == "adverse"
+    assert result.decisions.program.status == "block"
+    assert "decision.guardrail.not_certified" in result.decisions.program.reason_codes
+
+
+def _relative_guardrail_decisions(
+    guard_control, guard_treatment, *, value_control=_LOWER, value_treatment=_HIGHER
+):
+    from increment import ExperimentMetric, Randomized
+
+    plan = AnalysisPlan(
+        primary="value",
+        guardrails=[ExperimentMetric(metric="guard", margin=0.125)],
+    )
+    specs = [
+        MetricSpec(name="value", type="mean", preferred_direction="increase"),
+        MetricSpec(name="guard", type="mean", preferred_direction="increase"),
+    ]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(8)],
+            "arm": ["control"] * 4 + ["treatment"] * 4,
+            "value": value_control + value_treatment,
+            "guard": guard_control + guard_treatment,
+        }
+    )
+    return run(
+        *from_frame(
+            frame,
+            shape="summary",
+            unit="unit",
+            group="arm",
+            design=Randomized(
+                control_group="control",
+                allocation={"control": 0.5, "treatment": 0.5},
+                allocation_scheme="independent",
+            ),
+            metrics=specs,
+            plan=plan,
+            experiment_id="exp",
+        )
+    ).decisions
+
+
+def test_relative_guardrail_with_a_nonpositive_control_mean_is_not_evaluated():
+    decisions = _relative_guardrail_decisions([-1.0, 1.0, -1.0, 1.0], [-1.0, 1.0, -1.0, 1.0])
+    guard = next(cell for cell in decisions.cells if cell.role == "guardrail")
+    assert guard.status == "not_evaluated"
+    assert "nonpositive_arm_mean" in guard.reason_codes
+    assert decisions.program.status == "not_evaluated"
+    assert "decision.guardrail.not_evaluated" in decisions.program.reason_codes
+
+
+def test_relative_guardrail_with_a_positive_control_mean_keeps_its_decision():
+    decisions = _relative_guardrail_decisions([7.0, 9.0, 7.0, 9.0], [6.0, 8.0, 6.0, 8.0])
+    guard = next(cell for cell in decisions.cells if cell.role == "guardrail")
+    assert guard.status == "retain"
+    assert "decision.evidence.unavailable" not in guard.reason_codes
+    assert decisions.program.status == "block"

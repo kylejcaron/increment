@@ -3568,7 +3568,7 @@ def test_panel_covariate_varying_within_unit_refuses(panel_frame: pa.Table) -> N
         ],
     )
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(src, _metric(src, "revenue"), grain="total")
+        _moments(src, _metric(src, "revenue"), grain="total", include_covariate=True)
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
 
 
@@ -3601,7 +3601,7 @@ def test_panel_covariate_varies_with_mixed_public_unit_ids() -> None:
     )
 
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(source, _metric(source, "revenue"), grain="total")
+        _moments(source, _metric(source, "revenue"), grain="total", include_covariate=True)
 
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
     assert exc.value.context["units"] == ("two", 1)
@@ -3663,11 +3663,16 @@ def test_panel_cuped_moments_and_interval_match_unit_summary() -> None:
         design=_DESIGN,
     )
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     assert set(panel_moments) == set(summary_moments) == {"control", "treatment"}
     for group_id, got in panel_moments.items():
@@ -3726,7 +3731,7 @@ def test_panel_covariate_varying_within_unit_does_not_block_sibling_metrics(
     rows = _moments(src, _metric(src, "clicks"), grain="total")
     assert {r["group_id"] for r in rows} == {"control", "treatment"}
     with pytest.raises(InvalidRequestError) as exc:
-        _moments(src, _metric(src, "revenue"), grain="total")
+        _moments(src, _metric(src, "revenue"), grain="total", include_covariate=True)
     assert exc.value.code == "frame.frame_panel.unit_covariate_varies"
 
 
@@ -3788,11 +3793,16 @@ def test_panel_cuped_covariate_name_colliding_with_a_metric_column() -> None:
         design=_DESIGN,
     )
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     for group_id, got in panel_moments.items():
         _assert_moments_agree(
@@ -3993,11 +4003,16 @@ def test_panel_covariate_all_nan_for_a_unit_matches_summary_mean_imputation() ->
         )
     assert "frame.validation.metric_covariate_missing_imputed" in warning_codes(rec_summary)
     panel_moments = {
-        r["group_id"]: r for r in _moments(panel_src, _metric(panel_src, "revenue"), grain="total")
+        r["group_id"]: r
+        for r in _moments(
+            panel_src, _metric(panel_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     summary_moments = {
         r["group_id"]: r
-        for r in _moments(summary_src, _metric(summary_src, "revenue"), grain="total")
+        for r in _moments(
+            summary_src, _metric(summary_src, "revenue"), grain="total", include_covariate=True
+        )
     }
     for group_id, got in panel_moments.items():
         _assert_moments_agree(
@@ -4994,6 +5009,80 @@ def test_asof_completed_windows_only_gates_a_windowed_mean() -> None:
     assert {row["ds"] for row in provisional} == set(days)
     assert {row["ds"] for row in decision} == {date(2026, 1, 4)}
     assert sorted(row["n"] for row in decision) == [1, 1]
+
+
+def test_asof_completed_scalar_censors_to_its_own_observed_feed() -> None:
+    """Completion needs both the elapsed window and the metric's own observed feed.
+
+    Early units are exposed on day 0 and the slow feed is observed through day 2,
+    so their 3-day window is complete. Late units are exposed on day 2: their
+    elapsed window closes on day 5, but the slow feed stops at day 2, so they are
+    immature. A sibling feed runs to day 6 and keeps all twelve units per arm.
+    """
+    base = date(2026, 1, 1)
+    early_control = [27, 30, 33, 36, 39, 33]  # mean 33
+    early_treatment = [33, 35, 36, 37, 39, 36]  # mean 36
+    late_control = [9, 10, 11, 12, 13, 11]  # mean 11
+    late_treatment = [48, 50, 51, 52, 54, 51]  # mean 51
+    cohorts = (
+        ("control", "e", 0, early_control),
+        ("treatment", "e", 0, early_treatment),
+        ("control", "l", 2, late_control),
+        ("treatment", "l", 2, late_treatment),
+    )
+    rows = []
+    for group, tag, exposure, values in cohorts:
+        for i, value in enumerate(values):
+            unit = f"{tag}{group}{i}"
+            for d in range(exposure, 7):
+                slow = None
+                if d == exposure:
+                    slow = float(value)
+                elif d < 3:
+                    slow = 0.0
+                rows.append(
+                    {
+                        "user_id": unit,
+                        "variant": group,
+                        "day": base + timedelta(days=d),
+                        "exposed_on": base + timedelta(days=exposure),
+                        "slow": slow,
+                        "fast": 1.0,
+                    }
+                )
+    source = from_unit_panel(
+        pa.Table.from_pylist(rows),
+        unit="user_id",
+        group="variant",
+        date="day",
+        control="control",
+        exposure_date="exposed_on",
+        metrics=[
+            MetricSpec(name="slow", window_days=3, missing="zero"),
+            MetricSpec(name="fast", window_days=3),
+        ],
+    )
+    day6 = base + timedelta(days=6)
+
+    def final(rows_: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return {r["group_id"]: r for r in rows_ if r["ds"] == day6}
+
+    completed = final(
+        _moments(source, _metric(source, "slow"), grain="asof", completed_windows_only=True)
+    )
+    assert {g: r["n"] for g, r in completed.items()} == {"control": 6, "treatment": 6}
+    assert _sum_y(completed["control"]) / 6 == pytest.approx(33.0)
+    assert _sum_y(completed["treatment"]) / 6 == pytest.approx(36.0)
+
+    partial = final(_moments(source, _metric(source, "slow"), grain="asof"))
+    assert {g: r["n"] for g, r in partial.items()} == {"control": 12, "treatment": 12}
+    assert _sum_y(partial["control"]) / 12 == pytest.approx(22.0)
+    assert _sum_y(partial["treatment"]) / 12 == pytest.approx(43.5)
+
+    sibling = final(
+        _moments(source, _metric(source, "fast"), grain="asof", completed_windows_only=True)
+    )
+    assert {g: r["n"] for g, r in sibling.items()} == {"control": 12, "treatment": 12}
 
 
 def test_frame_panel_source_snapshots_metrics_list_at_construction(panel_frame: pa.Table) -> None:

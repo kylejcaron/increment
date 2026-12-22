@@ -1,4 +1,4 @@
-# Traced on commit: ebc8c70a892f37402ce5e36ec375512e55ed66c8
+# Traced on commit: c1072607395c8e2ecd98c7c0a3c2c7f5018c93ca
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -66,6 +66,7 @@ increment.artifacts._query
 increment.breakout
 increment.breakout.estimates
 increment.builders
+increment.comparisons
 increment.compatibility
 increment.decide
 increment.decide.evaluator
@@ -156,6 +157,8 @@ increment.power
 increment.power._binomial
 increment.power._noncentral_t
 increment.power._search
+increment.power._sequential_certificate
+increment.power._sequential_inverse
 increment.power._shared
 increment.power._switchback_guards
 increment.power._validation

@@ -80,7 +80,7 @@ The event time used for every window. A timestamp without a time zone is read as
 
 ### `entities`
 
-Unit identifier columns; the experiment's `unit` must be one of them.
+Unit identifier columns; the experiment's `unit` must be one of them. A report metric (`MetricTrends`) reads at its declared `entity`, so every fact source it reads must list that entity here; otherwise the report refuses with `report.metric.unsupported`. Total metrics take no entity and are unaffected.
 
 ### `facts`
 
@@ -338,6 +338,32 @@ assert definition.start_day == date(2025, 1, 14)
 
 Published artifacts and sequential registrations bind these derived days, so
 state created before this rule existed must be republished or re-registered.
+
+Source capture reads from the boundary-local midnight that opens the calendar
+preperiod: the local day of `start` less the experiment's preperiod days, taken
+at the declared `day_boundary`. At `day_boundary: UTC+12:00` with no preperiod,
+a start of `2025-01-02T23:30:00` opens local day 2025-01-02, so capture begins
+at 2025-01-01T12:00:00Z and keeps that day's 15:00Z and 00:00Z rows. Rows
+before the bound are not read where the source's timestamp column is known. Other
+streams are captured unbounded. Whether an individual row counts after exposure is
+still decided by the metric definitions, not by capture.
+
+### Calendar weeks
+
+The top-level `week_start` key sets the default first day of weekly periods in
+reports and trends: `monday` (the default) or `sunday`. A report or trend call
+can override it with its own `week_start` argument.
+
+A weekly period's first day depends only on the declared start and the
+calendar date. The warehouse session setting that Snowflake calls `WEEK_START`
+does not change which days share a week, and neither does BigQuery's
+Sunday-based `WEEK` convention. ISO week numbering is not used. Weeks at the
+edges of the reporting window that do not fully fall inside it are marked
+incomplete.
+
+For example, Monday 2025-01-06 and Sunday 2025-01-12 share the Monday-start
+week that begins 2025-01-06. Under a Sunday start, 2025-01-06 falls in the
+week that begins Sunday 2025-01-05, and 2025-01-12 begins its own week.
 
 ### Per-metric method and prior bindings
 
@@ -717,6 +743,8 @@ common when there is no dbt snapshot: a plain
 changed_at}` instead of `valid_from`/`valid_to`, and the engine windows it into
 ranges itself: `valid_from` is each row's `changed_at`, `valid_to` is the next
 change for that key, and the last row is closed with the far-future sentinel.
+
+Validity timestamps are compared as naive UTC instants. A time-zone-aware bound and a naive fact timestamp therefore select the same version whatever the session time zone.
 
 ```yaml
 dim_sources:

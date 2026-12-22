@@ -91,6 +91,10 @@ alpha budgets. See [the alpha-dependent interval limitation](../limitations.md#a
 The row’s p-value inverts this same interval: `p_value() <= alpha` exactly
 when the interval at that alpha excludes zero.
 
+The p-value is conservative: a value below 1 is an alpha at which the interval was
+tested and excludes zero. A p-value of 1 means the interval never excluded zero.
+Very small p-values are reported down to a floor of `1e-300`.
+
 ## Sequential inference is refused
 
 Fixed-horizon quantile brackets do not supply a time-uniform process.

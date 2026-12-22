@@ -161,7 +161,7 @@ def test_to_frame_summary_refuses_daily_metric_value():
                 metric="rev",
                 group_id="treatment",
                 ds="2025-01-01",
-                value=Estimate(value=1.0),
+                value=Estimate(value=1.0, lb=0.9, ub=1.1, level=0.95),
                 n=10,
             )
         ]

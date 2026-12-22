@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol, cast
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, cast
 
+from increment._multiplicity import registered_cell, registered_member_cell
 from increment.errors import CodedError
 from increment.kernel.contracts import CompiledPlanBinding, Registration, contract_hash
 from increment.kernel.ports import RunHandlePort, RunRecord
 from increment.kernel.program_refusals import refuse_store
-from increment.result_envelope import combine_family_evidence, family_evidence
+from increment.result_envelope import ComponentStatus, combine_family_evidence, family_evidence
+
+if TYPE_CHECKING:
+    from increment.estimation.results import LiftEstimate
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +86,8 @@ def _integrity_by_scope(metadata: object, source_id: str | None) -> tuple[str, .
 
 
 class _DecisionPlan(Protocol):
+    alpha: float
+    inference: Any
     procedures: Mapping[str, Any]
 
 
@@ -140,6 +147,81 @@ def _scope_blocked(result: Any) -> bool:
     if any(metric == result.metric for metric, _ in arm_missing):
         return (result.metric, result.treatment_group) in arm_missing
     return result.metric in context.get("unavailable_metrics", ())
+
+
+def _selection_level(plan: _DecisionPlan, family: Any) -> float | Fraction | None:
+    """The level a family's selection runs at, or None when none is declared.
+
+    A registered whole-window or breakout e-BH family runs at the exact rational ``q`` of its
+    population registration. The display float on the family is that ``q`` rounded, and the
+    rounding can cross a selection boundary. As-of families, other procedures, and populations
+    without a registration keep their declared float level.
+    """
+    multiplicity = family.family
+    if multiplicity is None or multiplicity.q is None:
+        return None
+    if multiplicity.correction != "e_bh" or family.view not in {"run", "breakout"}:
+        return multiplicity.q
+    if not family.members:
+        return multiplicity.q
+    registration = _family_registration(plan, family)
+    return multiplicity.q if registration is None else registration.q
+
+
+def family_alpha_budget(plan: _DecisionPlan, family: Any, procedure: str) -> float:
+    """The alpha a family spends, derived from its bound compiled plan alone.
+
+    Benjamini-Hochberg and e-BH families spend the level their selection runs at, the
+    family's ``q``. A Bonferroni family spends, in order: its registration's own
+    allocation (``q`` when asymptotic, otherwise the sum of the registered cell
+    allocations its members occupy); the plan's alpha for a breakout, which the
+    eligible-cell split divides per cell; the procedure's alpha for a primary or
+    exploratory metric, and the plan's alpha for a secondary one. No family falls
+    back to a fixed level.
+    """
+    multiplicity = family.family
+    if procedure in {"bh", "e_bh"}:
+        if multiplicity is None or multiplicity.q is None:
+            _refuse_undeclared_budget(family)
+        return float(multiplicity.q)
+    if procedure != "bonferroni" or multiplicity is None or not family.members:
+        _refuse_undeclared_budget(family)
+    registration = _family_registration(plan, family)
+    if registration is not None:
+        if multiplicity.validity_regime == "asymptotic_sequential":
+            return float(multiplicity.q)
+        members = {registered_member_cell(member) for member in family.members}
+        allocations = [
+            cell.alpha for cell in registration.roster if registered_cell(cell) in members
+        ]
+        if not allocations:
+            _refuse_undeclared_budget(family)
+        return float(sum(allocations))
+    if family.view == "breakout":
+        return float(plan.alpha)
+    cell_procedure = plan.procedures[family.members[0].metric]
+    if cell_procedure.role == "secondary":
+        return float(plan.alpha)
+    return float(cell_procedure.alpha)
+
+
+def _family_registration(plan: _DecisionPlan, family: Any) -> Any:
+    """The registration a family's population carries, read from the plan's inference.
+
+    Every procedure shares the plan's inference, and a registered uptake cell has no procedure
+    of its own, so the registration is not looked up by metric.
+    """
+    if str(family.analysis_population) == "triggered":
+        return getattr(plan.inference, "triggered_registration", None)
+    return getattr(plan.inference, "registration", None)
+
+
+def _refuse_undeclared_budget(family: Any) -> NoReturn:
+    refuse_store(
+        "store.decision.reference_invalid",
+        "Decision family alpha budget is not declared by its bound compiled plan",
+        family_id=family.family_id,
+    )
 
 
 def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
@@ -208,52 +290,7 @@ def _contrast_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
     )
 
 
-def _report_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict:
-    row = cell._projection_row()
-
-    procedure = procedures.get(cell.identity.key.metric)
-    if (
-        row is None
-        or procedure is None
-        or row.metric != procedure.metric
-        or row.method != cell.identity.key.method
-        or row.alternative != procedure.alternative
-        or getattr(row, "null_lift", 0.0) != procedure.null_lift
-        or getattr(row, "null_abs", None) != getattr(procedure, "null_abs", None)
-    ):
-        refuse_store(
-            "store.decision.reference_invalid",
-            "Report estimate differs from its registered decision procedure",
-            run_id=cell.provenance.run_id,
-        )
-    stat_sig = row.stat_sig()
-    available = stat_sig is not None
-    in_scope = getattr(row, "decision_scope_complete", None) is not False
-    status: Literal["reject", "retain", "not_evaluated"] = (
-        "not_evaluated" if not available or not in_scope else "reject" if stat_sig else "retain"
-    )
-    reason_codes = (
-        (getattr(row, "decision_scope_reason_code", None) or "decision.scope.incomplete",)
-        if not in_scope
-        else (getattr(row, "sampling_reason_code", None) or "evidence.p_value.unavailable",)
-        if not available
-        else ()
-    )
-    return Verdict(
-        cell.identity.hash(),
-        str(getattr(procedure.role, "value", procedure.role)),
-        status,
-        getattr(row, "discovery", None),
-        reason_codes,
-        cell.family.family_id if cell.family is not None else None,
-        "member" if cell.family is not None else "nonmember",
-        _direction(row.rejection_side() if status == "reject" else None, procedure.favorable_side),
-    )
-
-
 def _special_verdict(cell: Any, procedures: Mapping[str, Any]) -> Verdict | None:
-    if cell.row_kind in {"breakout", "daily_lift", "asof_lift"}:
-        return _report_verdict(cell, procedures)
     if cell.identity.key.kind == "contrast":
         return _contrast_verdict(cell, procedures)
     return None
@@ -319,6 +356,17 @@ def _validated_envelope(run: RunRecord, handle: RunHandlePort) -> Any:
     return envelope
 
 
+def _canonical_program_key(key: Any) -> Any:
+    """The key whose verdict the program gates on.
+
+    A relative LATE row restates the additive LATE null on a different scale, so the
+    program gates on the additive hypothesis alone; the relative row stays auxiliary.
+    """
+    if key.estimand == "late" and key.value_scale == "relative":
+        return key.model_copy(update={"value_scale": "absolute"})
+    return key
+
+
 def _missing_decision_roles(
     metadata: Any, cells: tuple[Any, ...], procedures: Mapping[str, Any]
 ) -> set[str]:
@@ -341,7 +389,11 @@ def _missing_decision_roles(
     cells_by_source_population: dict[tuple[str | None, str], set[str]] = {}
     for cell in cells:
         key = cell.identity.key
-        if key.method_role != "decision" or key.estimand == "compliance":
+        if (
+            key.method_role != "decision"
+            or key.estimand == "compliance"
+            or _canonical_program_key(key) != key
+        ):
             continue
         cells_by_source_population.setdefault(
             (cell.identity.source_snapshot_id, key.analysis_population), set()
@@ -425,6 +477,34 @@ def _decision_integrity_reasons(
     )
 
 
+def _unavailable_reasons(row: Any) -> list[str]:
+    """Why a retained row decides nothing: its sampling reason alone, else its construction
+    cause with the generic evidence code, else the generic code alone."""
+    sampling = getattr(row, "sampling_reason_code", None)
+    if sampling:
+        return [sampling]
+    cause = row.construction_cause()
+    if cause is None:
+        return ["decision.evidence.unavailable"]
+    return [cause, "decision.evidence.unavailable"]
+
+
+def _cell_evidence(
+    status: ComponentStatus, row: LiftEstimate | None
+) -> tuple[bool | None, list[str]]:
+    """The verdict on a cell's retained row, ``None`` when the row decides nothing, and the
+    reasons it decides nothing. A ``False`` verdict without a decision construction is the
+    absence of a test, not a genuine non-rejection."""
+    if status.state == "unavailable":
+        return None, [status.code or "results.component.unavailable"]
+    if row is None:
+        return None, ["decision.evidence.unavailable"]
+    stat = row.stat_sig()
+    if row.decision_available(verdict=stat):
+        return stat, []
+    return None, _unavailable_reasons(row)
+
+
 def decide(  # noqa: PLR0915
     handle: RunHandlePort, registration: Registration, plan: object | None = None
 ) -> Decisions:
@@ -460,16 +540,8 @@ def decide(  # noqa: PLR0915
             if row is None or row.role is None
             else getattr(row.role, "value", row.role)
         )
-        stat = None if row is None or status.state == "unavailable" else row.stat_sig()
-        reasons: list[str] = []
-        if status.state == "unavailable":
-            reasons.append(status.code or "results.component.unavailable")
-        if stat is None:
-            result = "not_evaluated"
-            if not reasons:
-                reasons.append("decision.evidence.unavailable")
-        else:
-            result = "reject" if stat else "retain"
+        stat, reasons = _cell_evidence(status, row)
+        result = "not_evaluated" if stat is None else "reject" if stat else "retain"
         family_id = None if cell.family is None else cell.family.family_id
         verdicts[(cell.identity.source_snapshot_id, cell.identity.hash())] = Verdict(
             cell.identity.hash(),
@@ -480,7 +552,7 @@ def decide(  # noqa: PLR0915
             family_id,
             "nonmember" if family_id is None else "member",
             _direction(
-                row.rejection_side() if row is not None and result == "reject" else None,
+                row.metric_rejection_side() if row is not None and result == "reject" else None,
                 procedure.favorable_side,
             ),
         )
@@ -528,7 +600,8 @@ def decide(  # noqa: PLR0915
             selection_failed = False
             if procedure in {"bh", "e_bh"}:
                 selection_evidence = ()
-                if family.family is None or family.family.q is None:
+                selection_level = _selection_level(plan, family)
+                if selection_level is None:
                     selection_error = "decision.family.level_missing"
                     selected_hashes = None
                 else:
@@ -555,7 +628,7 @@ def decide(  # noqa: PLR0915
                             selected_hashes = combine_family_evidence(
                                 selection_evidence,
                                 procedure=procedure,
-                                level=family.family.q,
+                                level=selection_level,
                             )
                             selection_error = None
                         except CodedError as exc:
@@ -658,10 +731,19 @@ def decide(  # noqa: PLR0915
         and cell.identity.key.estimand != "compliance"
         and (cell.identity.scope is None or cell.identity.scope.view in {"run", "switchback"})
     }
+    # The program gates on canonical hypotheses only: a relative LATE row restates the
+    # additive null, so it keeps its own verdict as an auxiliary result.
+    canonical_hashes = {
+        cell.identity.hash()
+        for cell in envelope.cells
+        if _canonical_program_key(cell.identity.key) == cell.identity.key
+    }
     primary = [
         verdict
         for verdict in verdicts.values()
-        if verdict.role == "primary" and verdict.identity_hash in decision_hashes
+        if verdict.role == "primary"
+        and verdict.identity_hash in decision_hashes
+        and verdict.identity_hash in canonical_hashes
     ]
     # A LATE row carries no margin verdict (the margin applies to the ITT row), so it does not
     # certify a guardrail and is not evaluated for the guardrail decision.
@@ -678,6 +760,12 @@ def decide(  # noqa: PLR0915
     missing_roles = _missing_decision_roles(metadata, envelope.cells, plan.procedures)
     integrity_reasons = _decision_integrity_reasons(metadata, envelope.cells, verdicts)
     reasons = list(integrity_reasons)
+    primary_causes = {
+        code for v in primary if v.status == "not_evaluated" for code in v.reason_codes
+    }
+    guardrail_causes = {
+        code for v in guardrails if v.status == "not_evaluated" for code in v.reason_codes
+    }
     if (
         "primary" not in roles
         or not primary
@@ -685,7 +773,8 @@ def decide(  # noqa: PLR0915
         or any(v.status == "not_evaluated" for v in primary)
     ):
         program = ProgramVerdict(
-            "not_evaluated", tuple(sorted(set(reasons + ["decision.primary.not_evaluated"])))
+            "not_evaluated",
+            tuple(sorted(set(reasons) | primary_causes | {"decision.primary.not_evaluated"})),
         )
     elif primary_codes := (
         {"decision.primary.adverse" for v in primary if v.direction == "adverse"}
@@ -708,9 +797,12 @@ def decide(  # noqa: PLR0915
         or any(v.status == "not_evaluated" for v in guardrails)
     ):
         program = ProgramVerdict(
-            "not_evaluated", tuple(sorted(set(reasons + ["decision.guardrail.not_evaluated"])))
+            "not_evaluated",
+            tuple(sorted(set(reasons) | guardrail_causes | {"decision.guardrail.not_evaluated"})),
         )
-    elif any(v.status != "reject" for v in guardrails):
+    elif any(
+        v.status != "reject" or v.direction in ("adverse", "not_established") for v in guardrails
+    ):
         program = ProgramVerdict(
             "block", tuple(sorted(set(reasons + ["decision.guardrail.not_certified"])))
         )
