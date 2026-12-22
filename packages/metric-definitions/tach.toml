@@ -50,3 +50,8 @@ depends_on = ["increment_metrics.formula", "increment_metrics.models"]
 path = "increment_metrics.models"
 layer = "core"
 depends_on = ["increment_metrics.formula"]
+
+[[modules]]
+path = "increment_metrics.ossie"
+layer = "core"
+depends_on = ["increment_metrics._ossie_spec", "increment_metrics.formula", "increment_metrics.models"]

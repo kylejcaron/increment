@@ -1,4 +1,4 @@
-"""Ossie rules: the format version, names and value types."""
+"""Ossie rules: the format version, names, reserved words and value types."""
 
 from __future__ import annotations
 
@@ -22,6 +22,25 @@ CATALOG_TYPES: Mapping[str, ValueType] = MappingProxyType(
         "DateTime": "timestamp",
         "DateTimeTz": "timestamp",
     }
+)
+
+# A timestamp has no entry, because the catalog does not record whether it has a time zone.
+OSSIE_TYPES: Mapping[ValueType, str] = MappingProxyType(
+    {
+        "string": "String",
+        "integer": "Integer",
+        "number": "Decimal",
+        "boolean": "Boolean",
+        "date": "Date",
+    }
+)
+
+# The keywords in Ossie's OssieExpression.g4 that its nonReservedWord rule does not list.
+RESERVED = frozenset(
+    """
+    AND AS BETWEEN BY CASE CAST CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP DISTINCT ELSE END
+    EXTRACT FALSE FROM ILIKE IN IS LIKE NOT NULL OR ORDER THEN TRUE TRY_CAST WHEN WHERE
+    """.split()
 )
 
 _PART = r'"(?:[^"]|"")+"|[^\s".()]+'

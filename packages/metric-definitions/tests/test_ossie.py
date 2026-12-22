@@ -1,6 +1,8 @@
 import json
+import pickle
 import sys
 import traceback
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from increment_metrics import (
     imported_files,
     load,
 )
+from increment_metrics.ossie import OssieExportError, export_ossie
 
 SHOP = Path(__file__).resolve().parents[1] / "examples" / "shop"
 pytestmark = pytest.mark.integration
@@ -923,3 +926,231 @@ def test_misspelled_dataset_hides_errors_that_its_settings_would_prevent(tmp_pat
         write(tmp_path, sql, model=model, block={"datasets": {"order": {}}})
     assert exc.value.code == "ossie_unknown_name"
     assert len(exc.value.detail.splitlines()) == 1
+
+
+def shop(changes: dict[str, object]) -> Catalog:
+    """Load the handwritten shop after setting the declarations at dotted paths."""
+    declared = yaml.safe_load((SHOP / "metrics.yaml").read_text())
+    for path, value in changes.items():
+        *parents, name = path.split(".")
+        section = declared
+        for parent in parents:
+            section = section[parent]
+        section[name] = value
+    return Catalog.model_validate(declared)
+
+
+def with_formula(formula: str, **changes: object) -> dict[str, object]:
+    return {"metrics.tested": {"formula": formula}, **changes}
+
+
+def filtered(
+    field: str, dtype: str, op: str, value: object, column: str = "c"
+) -> dict[str, object]:
+    """Declare `tested`, whose measure has a condition on a dimension of the given type."""
+    condition = {"dimension": field, "op": op, "value": value}
+    return {
+        f"sources.orders.dimensions.{field}": {"column": column, "type": dtype},
+        "filters.tested_filter": {"source": "orders", "conditions": [condition]},
+        "measures.kept": {"source": "orders", "sum": "gross_amount", "filter": "tested_filter"},
+        "metrics.tested": {"formula": "kept / order_count"},
+    }
+
+
+FORMULAS = [
+    "average_order_value",
+    "net_revenue",
+    "scaled_net_revenue",
+    "web_revenue_per_order",
+    "revenue_less_store_refunds",
+]
+
+
+@pytest.mark.parametrize(
+    ("changes", "metrics", "dimensions"),
+    [
+        ({}, FORMULAS, {"channel": "string"}),
+        (filtered("weight", "number", "in", [-1.5, 1e-7, 1e23]), ["tested"], {}),
+        (filtered("day", "date", "ge", "2026-01-01"), ["tested"], {}),
+        (
+            filtered("clerk", "string", "eq", "O'Brien")
+            | {
+                "filters.tested_filter.conditions": [
+                    {"dimension": "clerk", "op": "eq", "value": "O'Brien"},
+                    {"dimension": "channel", "op": "ne", "value": "web"},
+                ]
+            },
+            ["tested"],
+            {},
+        ),
+        (filtered("is_food", "boolean", "ne", True), ["tested"], {}),
+        # The filtered dimension is also the row key.
+        (filtered("order_id", "integer", "gt", 3, column="order_id"), ["tested"], {}),
+        # The summed column shares its name with a dimension on another column.
+        (filtered("gross_amount", "string", "eq", "on"), ["tested"], {}),
+        (with_formula("revenue - (net_revenue - -(-refunds))"), ["tested"], {}),
+        (with_formula("-net_revenue * (1 - net_revenue) / (0.1 / net_revenue)"), ["tested"], {}),
+        (with_formula("1e-7 * revenue + 1e23"), ["tested"], {}),
+    ],
+)
+def test_export_round_trips_the_shop_arithmetic(tmp_path, changes, metrics, dimensions):
+    catalog = shop(changes)
+    (tmp_path / OSSIE).write_text(export_ossie(catalog, name="shop", metrics=metrics))
+    orders = {
+        "time": "placed_at",
+        "entities": {"customer": "customer_id"},
+        "dimensions": dimensions,
+    }
+    imported = {"ossie": OSSIE, "use": metrics, "datasets": {"orders": orders}}
+    (tmp_path / METRICS).write_text(yaml.safe_dump({"version": 1, "import": imported}))
+    again = load(tmp_path / METRICS)
+    assert {name: arithmetic(again, name) for name in metrics} == {
+        name: arithmetic(catalog, name) for name in metrics
+    }
+    source, original = again.sources["orders"], catalog.sources["orders"]
+    assert (source.entities, source.time) == (original.entities, original.time)
+
+
+def test_exported_document_keeps_its_shape():
+    catalog = shop(
+        {
+            "sources.orders.table": "shop_db.main.orders",
+            "sources.orders.dimensions.placed_at": {"column": "placed_at", "type": "timestamp"},
+            "sources.orders.dimensions.weight": {"column": "kg", "type": "number"},
+            **filtered("day", "date", "ge", "2026-01-01"),
+            "metrics.tested": {"formula": "-(net_revenue - 1e-7) / kept"},
+        }
+    )
+    text = export_ossie(catalog, name="shop", metrics=["tested", "web_revenue_per_order"])
+    assert yaml.safe_load(text) == yaml.safe_load("""\
+version: 0.3.0.dev0
+name: shop
+datasets:
+- name: orders
+  source: shop_db.main.orders
+  primary_key: [order_id]
+  fields:
+  - {name: order_id, expression: {sql: order_id}}
+  - {name: customer_id, expression: {sql: customer_id}}
+  - {name: placed_at, expression: {sql: placed_at}, dimension: {is_time: true}}
+  - {name: channel, expression: {sql: channel}, datatype: String, dimension: {}}
+  - {name: weight, expression: {sql: kg}, datatype: Decimal, dimension: {}}
+  - {name: day, expression: {sql: c}, datatype: Date, dimension: {is_time: true}}
+  metrics:
+  - {name: revenue, expression: {sql: "COALESCE(SUM(source.gross_amount), 0)"}}
+  - {name: refunds, expression: {sql: "COALESCE(SUM(source.refunded_amount), 0)"}}
+  - {name: order_count, expression: {sql: COUNT(order_id)}}
+  - name: web_revenue
+    expression:
+      sql: COALESCE(SUM(source.gross_amount) FILTER (WHERE channel = 'web'), 0)
+  - name: kept
+    expression:
+      sql: COALESCE(SUM(source.gross_amount) FILTER (WHERE day >= DATE '2026-01-01'), 0)
+metrics:
+- name: tested
+  expression:
+    sql: (-((AGG(orders.revenue) - AGG(orders.refunds)) - 0.0000001)) / NULLIF(AGG(orders.kept), 0)
+- name: web_revenue_per_order
+  expression: {sql: "AGG(orders.web_revenue) / NULLIF(AGG(orders.order_count), 0)"}
+""")
+
+
+def test_exported_strings_stay_strings_in_other_yaml_versions():
+    catalog = shop(
+        {
+            "sources.orders.table": "null",
+            "sources.orders.dimensions.on": {"column": "y", "type": "string"},
+        }
+    )
+    text = export_ossie(catalog, name="1e3", metrics=["average_order_value"])
+    assert {"name: '1e3'", "source: 'null'", "- name: 'on'", "sql: 'y'"} <= {
+        line.strip() for line in text.splitlines()
+    }
+
+
+MEAN = {"measure": "revenue", "population": "eligible_customers"}
+CONVERSION = {"event_count": "order_count", "population": "eligible_customers"}
+DIMENSION = {"column": "c", "type": "string"}
+UNSUPPORTED, COLLISION = "ossie.unsupported_metric", "ossie.name_collision"
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"metrics.tested": {"per_unit_mean": MEAN}}, UNSUPPORTED),
+        ({"metrics.tested": {"conversion": CONVERSION}}, UNSUPPORTED),
+        (with_formula("2 * revenue_per_customer"), UNSUPPORTED),
+        (with_formula("2 / 3"), UNSUPPORTED),
+        (with_formula("two + 1", **{"metrics.two": {"formula": "2"}}), UNSUPPORTED),
+        (filtered("stamp", "timestamp", "ge", "2026-01-01T00:00:00"), UNSUPPORTED),
+        (
+            with_formula(
+                "web_revenue",
+                **{
+                    "filters.web_only.conditions": [
+                        {
+                            "dimension": "channel_details.marketing_group",
+                            "op": "eq",
+                            "value": "digital",
+                        }
+                    ]
+                },
+            ),
+            UNSUPPORTED,
+        ),
+        (with_formula("revenue", **{"sources.orders.dimensions.source": DIMENSION}), COLLISION),
+        (with_formula("revenue", **{"sources.orders.dimensions.Revenue": DIMENSION}), COLLISION),
+        (with_formula("revenue", **{"sources.orders.dimensions.case": DIMENSION}), COLLISION),
+        (
+            with_formula("revenue", **{"sources.orders.dimensions.customer_id": DIMENSION}),
+            COLLISION,
+        ),
+        (with_formula("revenue", **{"measures.refunds.sum": "order"}), COLLISION),
+        (with_formula("revenue", **{"measures.refunds.sum": "GROSS_AMOUNT"}), COLLISION),
+        (
+            with_formula(
+                "revenue + Revenue",
+                **{"measures.Revenue": {"source": "orders", "count_rows": True}},
+            ),
+            COLLISION,
+        ),
+        (
+            with_formula(
+                "revenue / visits",
+                **{
+                    "sources.Orders": {"table": "visits", "row_key": "id"},
+                    "measures.visits": {"source": "Orders", "count_rows": True},
+                },
+            ),
+            COLLISION,
+        ),
+        (with_formula("revenue", **{"metrics.Tested": {"formula": "refunds"}}), COLLISION),
+    ],
+)
+def test_export_refuses_what_ossie_cannot_carry(change, code):
+    metrics = ["net_revenue", "tested", *(["Tested"] if "metrics.Tested" in change else [])]
+    with pytest.raises(OssieExportError) as exc:
+        export_ossie(shop(change), name="shop", metrics=metrics)
+    error = exc.value
+    assert (error.code, error.context["target"]) == (code, "ossie")
+    if code == UNSUPPORTED:
+        assert error.context["metric"] == "tested"
+    assert repr(error.context["metric"]) in str(error)
+    for copied in (pickle.loads(pickle.dumps(error)), deepcopy(error)):
+        assert type(copied) is OssieExportError
+        assert (copied.code, copied.context, str(copied)) == (code, error.context, str(error))
+
+
+@pytest.mark.parametrize(
+    ("name", "metrics", "code"),
+    [
+        ("shop", [], "ossie.invalid_selection"),
+        ("shop", "net_revenue", "ossie.invalid_selection"),
+        ("", ["net_revenue"], "ossie.invalid_selection"),
+        ("shop", ["net_revenue", "revenue"], "ossie.unknown_metric"),
+    ],
+)
+def test_export_refuses_an_unusable_selection(name, metrics, code):
+    with pytest.raises(OssieExportError) as exc:
+        export_ossie(shop({}), name=name, metrics=metrics)
+    assert exc.value.code == code
