@@ -122,7 +122,7 @@ Tasks run in order. Nothing runs in parallel, so no file or concept has two owne
 
 **Interfaces**
 
-```python
+```text
 # _document.py
 class CatalogError(ValueError): ...  # moved unchanged; re-exported by loader and the package
 
@@ -223,7 +223,7 @@ metrics:
 - [ ] **Step 1: write the example files.** `shop.ossie.yaml` follows the converter's real output: `version: 0.3.0.dev0`, quoted sources such as `'"orders"'`, a `customer` field over `customer_id`, `is_time: true` on `placed_at`, no `datatype`, and model-level metrics. Entities are `{customer: customer}`, as in the spec. It defines datasets `orders`, `customers` and `buyers`. Metrics: `revenue`, `refunds`, `order_count` as `SUM(1)`, `web_revenue`, `store_refunds`, `average_order_value`, `net_revenue`, `web_revenue_per_order`, `revenue_less_store_refunds`. `imported.metrics.yaml` imports them and declares the shop's two populations, four population metrics and `scaled_net_revenue`, plus a native `channels` source.
 - [ ] **Step 2: write the failing tests.** A `write(tmp_path, metric_sql, **settings)` helper builds a two-dataset model whose `amount` field reads the `net_amount` column, then calls `load()`.
 
-```python
+```text
 @pytest.mark.parametrize(
     ("sql", "measure"),
     [
@@ -288,7 +288,7 @@ Add three single tests: a file with a YAML anchor loads; `imported_files` return
 
 - [ ] **Step 1: write the failing tests.** Compare imported filters, measures and formulas as plain data.
 
-```python
+```text
 WEB = {"source": "orders", "conditions": [{"dimension": "channel", "op": "eq", "value": "web"}]}
 
 
@@ -354,7 +354,7 @@ Add an accepted row: `SUM(CASE WHEN orders.is_food THEN 1 ELSE 0 END)` is a filt
 
 **Produces**
 
-```python
+```text
 class OssieExportError(
     ExportError
 ):  # the base in _export_error.py, shared with MalloyExportError; target is "ossie"
@@ -368,7 +368,7 @@ Codes: `ossie.invalid_selection`, `ossie.unknown_metric`, `ossie.unsupported_met
 
 - [ ] **Step 1: write the failing tests.**
 
-```python
+```text
 def test_export_round_trips_the_shop_arithmetic(tmp_path):
     ...
     # export the five formula metrics, import with entities, time and channel: string,
@@ -399,7 +399,7 @@ Refusal rows: a mean and a conversion, a filter on `channel_details.marketing_gr
 
 - [ ] **Step 1: write the failing tests.** Give `_native` and `_malloy` a fixture-directory argument. The imported variant is a temporary directory with the shop's SQL, expected values and report, the Ossie file, and `imported.metrics.yaml` saved as `metrics.yaml`.
 
-```python
+```text
 def test_imported_shop_gives_the_known_answers(tmp_path, expected):
     ...
     # Malloy: fact, eligible and buyer totals, by_customer, only_c equal expected.json
@@ -430,7 +430,7 @@ The report groups by `marketing_group`, a joined dimension the import does not c
 
 **Produces**, in `shared.py`:
 
-```python
+```text
 class SharedFiles(NamedTuple):
     document: Path  # what bind_shared passes to md.load
     imported: tuple[Path, ...]
@@ -443,7 +443,7 @@ Every path is confined to `root`. It replaces `shared_path` in both `_directory_
 
 - [ ] **Step 1: write the failing tests** in `test_shared.py`. An `imported_files_fixture` puts `shop.ossie.yaml` beside a metrics file that imports `aov`, with native bindings for `aov_numerator` and `aov_denominator`.
 
-```python
+```text
 def test_imported_ratio_binds_like_the_handwritten_ratio(...): ...
     # load(directory).metric("aov") equals the native metric from the hand-written file
 
