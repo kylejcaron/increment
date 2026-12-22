@@ -85,6 +85,13 @@ event-value sum by the qualifying event count; `avg_calendar_day` divides the
 sum by the inclusive admitted calendar-day count, treating eventless days as
 zero. Bare `avg` is rejected.
 
+Calendar reports refuse `count_distinct` on a mean, or on a ratio's numerator or
+denominator, with `report.metric.unsupported`, before any data is read. Their
+per-unit values keep only daily sums, which cannot recover the distinct raw values
+per unit. For distinct raw values over a period, use a total `count_distinct`: it
+compares exact raw values, so integers above 2^53 and decimals stay distinct. Its
+NULL handling follows `missing`.
+
 ```yaml
 - type: mean
   name: avg_session_duration
@@ -161,6 +168,9 @@ inferential results.
 ??? info "Statistical details and limits"
     Winsorization is not supported for conversion, retention, ratio, quantile,
     active, or sitewide metrics. Daily, as-of, and cohort readouts are refused.
+    `MetricTrends` refuses any winsorized mean with `report.metric.unsupported`; it
+    never reports raw values under the capped name. Capped estimates come from
+    fixed-horizon experiment reads.
     For a single upper percentile, randomized fixed-horizon two-sided unit
     inference defaults to `pooled-size-route-v1`, a provisional size route between
     two constructions of the same estimand. Pools of at least 20,000 units whose
@@ -531,8 +541,11 @@ per-unit ratios.
     window_days: 7
 ```
 
-Each part is a full measure: its own `fact`, `aggregation`, `window_days`, and
-optional `filters`.
+Each part is a full measure: its own `fact`, `aggregation`, and optional
+`filters`. Both parts share one `window_days`, which the numerator's window
+sets for both. Declaring unequal numerator and denominator windows is refused
+with `definition.ratio.window_mismatch`; declare the same `window_days` on
+both parts, or `null` on both for an unbounded ratio.
 
 A fact's `missing` policy applies to every metric using its value column,
 including counts. Thus purchase `sum` divided by purchase `count` equals mean
@@ -586,7 +599,11 @@ To study conditional ratio effects, model the numerator and denominator as
 separate mean metrics. The arm-level ratio lift remains supported:
 `readouts.run()` computes the ratio of summed numerators to summed
 denominators for each arm and reports their difference on the ratio's own
-scale.
+scale. For a ratio, whether unadjusted, CUPED-adjusted, or clustered, the absolute difference
+between the two arm ratios is formed from their exact rational values and rounded once, so a
+small contrast at a large metric offset is not lost to the rounding of each arm. For an unclustered ratio,
+unadjusted or CUPED-adjusted, the relative lift is formed the same way from the exact arm ratios, so a
+small relative contrast at a large offset keeps its significance.
 
 #### Cluster identities and intervention grain
 

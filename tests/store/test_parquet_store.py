@@ -13,7 +13,7 @@ import pytest
 
 from increment import from_frame
 from increment import run as run_views
-from increment.errors import CodedError
+from increment.errors import CodedError, IncrementDeprecationWarning
 from increment.estimation.readout_types import ReadoutResults
 from increment.kernel.contracts import View
 from increment.result_envelope import ResultCell
@@ -372,7 +372,7 @@ def test_public_analysis_cells_round_trip_through_parquet_store(tmp_path):
                 method_config_hash="config",
                 method_instance_id="instance",
                 scope_hash=scope.hash(),
-                contrast="control:treatment",
+                contrast=("control", "treatment"),
                 role="decision",
             ),
         )
@@ -1049,12 +1049,87 @@ def test_contrast_selector_matches_control_labels_containing_colons(tmp_path):
                 method_config_hash="config",
                 method_instance_id="instance",
                 scope_hash=scope.hash(),
-                contrast="control:v1:treatment",
+                contrast=("control:v1", "treatment"),
             ),
         )
         assert history.num_rows == 1
+        with pytest.warns(IncrementDeprecationWarning):
+            legacy = store.history(
+                "exp",
+                HistorySelector(
+                    metric_hash="metric",
+                    estimator_id="t",
+                    method_config_hash="config",
+                    method_instance_id="instance",
+                    scope_hash=scope.hash(),
+                    contrast="control:v1:treatment",
+                ),
+            )
+        assert legacy.num_rows == 1
     finally:
         resolver.close()
+
+
+def _pair_experiment(control, treatment, shift):
+    values = [1.0, 2.0, 3.0, 4.0]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"c{i}" for i in range(4)] + [f"t{i}" for i in range(4)],
+            "arm": [control] * 4 + [treatment] * 4,
+            "value": values + [value + shift for value in values],
+        }
+    )
+    return from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control=control,
+        metrics={"value": "mean"},
+        experiment_id="exp",
+    )
+
+
+def _put_pair_run(store, control, treatment, shift, *, run_id):
+    experiment, resolver = _pair_experiment(control, treatment, shift)
+    try:
+        rows = view_readout(experiment, resolver)
+        cells, scope = _cells(rows, run_id=run_id, analysis_spec_hash=run_id)
+        store.put(_run(rows, cells, scope, run_id=run_id, analysis_spec_hash=run_id))
+    finally:
+        resolver.close()
+
+
+def _pair_selector(contrast):
+    return HistorySelector(
+        metric_hash="metric",
+        estimator_id="t",
+        method_config_hash="config",
+        method_instance_id="instance",
+        scope_hash=View(view="run", grain="total").hash(),
+        contrast=contrast,
+    )
+
+
+def test_contrast_pairs_select_their_own_registration_across_runs(tmp_path):
+    store = ParquetResultsStore(tmp_path)
+    _put_pair_run(store, "A:B", "C", 2.0, run_id="ab-c")
+    _put_pair_run(store, "A", "B:C", 5.0, run_id="a-bc")
+
+    first = store.history("exp", _pair_selector(("A:B", "C")))
+    assert first.num_rows == 1
+    assert first["point"].to_pylist() == [pytest.approx(0.8)]
+
+    second = store.history("exp", _pair_selector(("A", "B:C")))
+    assert second.num_rows == 1
+    assert second["point"].to_pylist() == [pytest.approx(2.0)]
+
+    assert store.history("exp", _pair_selector(("C", "A:B"))).num_rows == 0
+    assert store.history("exp", _pair_selector(("A:B", "X"))).num_rows == 0
+
+    with pytest.warns(IncrementDeprecationWarning), pytest.raises(CodedError) as error:
+        store.history("exp", _pair_selector("A:B:C"))
+    assert error.value.code == "store.history.ambiguous"
 
 
 def test_compiled_plan_binding_round_trips_with_run_manifest(tmp_path):
@@ -1088,3 +1163,16 @@ def test_compiled_plan_binding_round_trips_with_run_manifest(tmp_path):
         assert restored.manifest_hash == run.manifest_hash
     finally:
         resolver.close()
+
+
+def test_history_selector_refuses_a_malformed_contrast_with_a_code():
+    with pytest.raises(CodedError) as caught:
+        HistorySelector(
+            metric_hash="metric",
+            estimator_id="estimator",
+            method_config_hash="config",
+            method_instance_id="instance",
+            scope_hash="scope",
+            contrast=("control",),  # ty: ignore[invalid-argument-type]
+        )
+    assert caught.value.code == "store.history.contrast_invalid"

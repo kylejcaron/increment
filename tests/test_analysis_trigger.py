@@ -2265,7 +2265,8 @@ def test_triggered_artifact_cate_checks_the_metric_before_any_query(tmp_path):
     import duckdb
     from packaging.version import Version
 
-    from increment.estimators import estimate_cate
+    from increment.errors import UnsupportedRequestError
+    from increment.estimators import estimate_cate, targeting_rule
     from tests.parity_harness.query_log import disable_query_log, enable_query_log, query_log
 
     con = ibis.duckdb.connect()
@@ -2277,6 +2278,19 @@ def test_triggered_artifact_cate_checks_the_metric_before_any_query(tmp_path):
             con, native, kinds=("trigger_population", "trigger_measure_stats")
         )
         experiments.append(adopted)
+        # A declared decrease objective on the same triggered artifact shape.
+        decreasing = tmp_path / "decreasing.yml"
+        decreasing.write_text(
+            _defs_yaml().replace(
+                "    type: mean\n", "    type: mean\n    preferred_direction: decrease\n"
+            )
+        )
+        native_decreasing = _pinned_experiment(decreasing, con)
+        experiments.append(native_decreasing)
+        adopted_decreasing = _adopted_cate_experiment(
+            con, native_decreasing, kinds=("trigger_population", "trigger_measure_stats")
+        )
+        experiments.append(adopted_decreasing)
         # The query log sees every statement, including the trigger-population check.
         logs_queries = enable_query_log(con)
         # DuckDB's QueryLog first ships in 1.3.0.
@@ -2290,11 +2304,28 @@ def test_triggered_artifact_cate_checks_the_metric_before_any_query(tmp_path):
                 if logs_queries
                 else []
             )
+            assert raised.value.code == "cate.metric_declared_source"
+            assert statements == []
+
+            logged = len(query_log(con)) if logs_queries else 0
+            with pytest.raises(UnsupportedRequestError) as policy:
+                targeting_rule(
+                    *adopted_decreasing,
+                    "revenue",
+                    control="C",
+                    interact=[],
+                    fraction=0.5,
+                )
+            policy_statements = (
+                [s for s in query_log(con)[logged:] if "duckdb_logs" not in s]
+                if logs_queries
+                else []
+            )
         finally:
             if logs_queries:
                 disable_query_log(con)
-        assert raised.value.code == "cate.metric_declared_source"
-        assert statements == []
+        assert policy.value.code == "cate.policy.direction"
+        assert policy_statements == []
     finally:
         _close_experiments(con, *experiments)
 

@@ -44,6 +44,7 @@ from pydantic import (
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._display import (
+    format_coverage,
     format_effect,
     format_effect_interval,
     format_interval,
@@ -110,6 +111,7 @@ from increment.estimation.sequential_result import (
     SequentialInferenceResult,
     SequentialResult,
     _point,
+    stopped_control_sign,
 )
 from increment.estimation.winsor import winsor_lift_parts
 from increment.semantics.models import favorable_alternative
@@ -142,7 +144,12 @@ def _sequential_display_parts(result: SequentialResult, *, point_available: bool
         parts = [f"ratio_interval={interval}"]
     if not point_available and result.point_reason is not None:
         parts.append(f"point_reason={result.point_reason!r}")
-    parts.extend((f"confidence={float(1 - bounds.alpha):.1%}", f"status={bounds.status!r}"))
+    parts.extend(
+        (
+            f"confidence={format_coverage(1 - bounds.alpha, bounds.alpha)}",
+            f"status={bounds.status!r}",
+        )
+    )
     return parts
 
 
@@ -2481,7 +2488,8 @@ class LiftEstimate(_RowIdentity):
     def stat_sig(self) -> bool | None:
         """Whether this row's own interval excludes its own null, honoring
         ``alternative``; ``None`` when the row carries no usable sampling
-        evidence (a failed cell, or sampling marked unavailable). The same
+        evidence (a failed cell, sampling marked unavailable, or an asymptotic
+        sequential row whose confidence bounds are unavailable). The same
         verdict ``BreakoutEstimate``/``DailyLiftEstimate`` and the readout
         frame report: see :func:`row_stat_sig`. Independent of, and never
         gated by, this row's family ``discovery`` verdict (see
@@ -2492,10 +2500,29 @@ class LiftEstimate(_RowIdentity):
         """
         return row_stat_sig(self)
 
+    def decision_available(self, *, verdict: bool | None = None) -> bool:
+        """Whether this row carries a usable decision construction; see
+        :func:`row_decision_available`."""
+        return row_decision_available(self, verdict=verdict)
+
+    def construction_cause(self) -> str | None:
+        """The recorded reason this row has no decision construction, if any; see
+        :func:`row_construction_cause`."""
+        return row_construction_cause(self)
+
     def rejection_side(self) -> RejectionSide | None:
         """The side of its null this row's significant result lies on; ``None``
         exactly when ``stat_sig()`` is not True. See :func:`row_rejection_side`."""
         return row_rejection_side(self)
+
+    def metric_rejection_side(self) -> RejectionSide | None:
+        """The side of this row's rejection in the metric's preference order, for
+        direction; see :func:`metric_rejection_side`."""
+        return metric_rejection_side(self)
+
+    def control_sign(self) -> Literal[-1, 0, 1] | None:
+        """The ratio control sign that orients this row; see :func:`row_control_sign`."""
+        return row_control_sign(self)
 
     def p_value(self) -> float | None:
         """Return a presentation-only sampling p-value for this displayed result.
@@ -2605,7 +2632,8 @@ def _interval_side(
 
 
 def _set_side(
-    intervals: tuple[tuple[float | None, float | None], ...], null: float
+    intervals: tuple[tuple[float | Fraction | None, float | Fraction | None], ...],
+    null: float | Fraction,
 ) -> RejectionSide:
     if intervals and all(lo is not None and lo > null for lo, _ in intervals):
         return "greater"
@@ -2614,14 +2642,16 @@ def _set_side(
     return "split"
 
 
-def _sequential_decision(result: SequentialResult) -> RejectionSide | Literal[False]:
+def _sequential_decision(result: SequentialResult) -> RejectionSide | Literal[False] | None:
+    if isinstance(result, AsymptoticSequentialResult) and not result.bounds.available:
+        return None
     if not result.rejects():
         return False
     if isinstance(result, AsymptoticSequentialResult):
-        # The crossed tail is the sign of the contrast at the registered null.
-        contrast = result.bounds.estimator_contrast
-        assert contrast is not None
-        return "greater" if contrast > 0 else "less"
+        # Every ratio-coordinate component must lie on one side of the null ratio;
+        # the contrast sign is a metric orientation, not a coordinate side.
+        components = tuple((part.lower, part.upper) for part in result.bounds.components)
+        return _set_side(components, 1 + result.checkpoint.cell.null_lift)
     bounds = result.bounds
     if bounds.empty:
         return "split"
@@ -2635,10 +2665,11 @@ def _additive_decision(row: DecisionRow, null: float) -> RejectionSide | Literal
 
 
 def _row_decision(row: DecisionRow) -> RejectionSide | Literal[False] | None:
-    """The row's own verdict: the side of a rejection, ``False`` for a genuine
-    non-rejection, ``None`` for no usable sampling verdict. Both
-    :func:`row_stat_sig` and :func:`row_rejection_side` project it, so a
-    rejection always names its side."""
+    """The row's own verdict: the side of a rejection, ``False`` for a non-rejection,
+    ``None`` for no usable sampling verdict. ``False`` is a genuine non-rejection only
+    when :func:`row_decision_available` holds; otherwise the row has no individual
+    decision. Both :func:`row_stat_sig` and :func:`row_rejection_side` project it, so
+    a rejection always names its side."""
     if row.failure_code is not None or _sampling_availability(row) is False:
         return None
     if row.sequential_result is not None:
@@ -2685,8 +2716,12 @@ def row_stat_sig(row: DecisionRow) -> bool | None:
     report.
 
     ``None`` means no usable sampling verdict: an explicit producer failure,
-    sampling marked unavailable, or a breakout cell excluded before estimation.
-    ``False`` is a genuine non-rejection. A ``low_reliability`` cell decides the
+    sampling marked unavailable, an asymptotic sequential row whose confidence
+    bounds are unavailable, or a breakout cell excluded before estimation.
+    ``False`` is a non-rejection; it is a genuine one only when
+    :func:`row_decision_available` holds (a relative-margin row with no additive
+    counterpart, or an abstained or unresolved sequential row, reports ``False``
+    without an individual decision). A ``low_reliability`` cell decides the
     same way: the flag is a caveat, not a verdict.
 
     A ``null_abs`` row decides against the additive interval
@@ -2713,11 +2748,80 @@ def row_rejection_side(row: DecisionRow) -> RejectionSide | None:
 
     A two-sided binomial rejection lies on the tail with the smaller one-sided
     p-value; a sequential exact set on the side of the registered null ratio its
-    bounds exclude; an asymptotic set on the sign of its contrast at that null.
+    bounds exclude; an asymptotic set on the ratio components at that null.
     ``"split"`` names a rejecting set that lies on both sides of the null.
     """
     decision = _row_decision(row)
     return decision if isinstance(decision, str) else None
+
+
+def _asymptotic_contrast_side(row: DecisionRow) -> RejectionSide:
+    """The metric side of an asymptotic rejection whose control sign is unresolved.
+
+    The contrast ``t - (1+δ)c`` is already in the metric's order, so its sign names the
+    side whatever the control's sign when the null is zero or the side agrees with the
+    null's direction: a non-inferiority margin shown on the greater side, or a superiority
+    null on the less side. Otherwise the side depends on the unresolved sign, so it is
+    ``"split"``. Non-asymptotic rows have no contrast to read and are ``"split"``.
+    """
+    result = getattr(row, "sequential_result", None)
+    if not isinstance(result, AsymptoticSequentialResult):
+        return "split"
+    d = result.bounds.estimator_contrast
+    if d is None or d == 0:
+        return "split"
+    null = result.checkpoint.cell.null_lift
+    side: RejectionSide = "greater" if d > 0 else "less"
+    if null == 0 or (null < 0 and side == "greater") or (null > 0 and side == "less"):
+        return side
+    return "split"
+
+
+def metric_rejection_side(row: DecisionRow) -> RejectionSide | None:
+    """The rejection's side in the metric's own preference order, for direction.
+
+    :func:`row_rejection_side` names the side of the null ratio. For an asymptotic
+    sequential ratio, and for a fixed-reference relative set, the ratio side reverses
+    when the control functional is negative. An unresolved sign leaves the ratio side
+    unoriented: an asymptotic set then takes its side from the contrast where that side
+    is valid for the null (see :func:`_asymptotic_contrast_side`), and any other row names
+    no side. Every other row's side is already its metric side.
+    """
+    side = row_rejection_side(row)
+    if side is None:
+        return None
+    sign = row_control_sign(row)
+    if sign == 0:
+        return _asymptotic_contrast_side(row)
+    if side == "split" or sign is None:
+        return side
+    if sign < 0:
+        return "less" if side == "greater" else "greater"
+    return side
+
+
+def row_control_sign(row: DecisionRow) -> Literal[-1, 0, 1] | None:
+    """The sign of the control functional that orients a relative ratio row, read from
+    the ratio result and independent of the row's verdict.
+
+    ``None`` when the row has no ratio control to orient it: a non-ratio row, or a row
+    whose relative scale is defined by a confidence set, an additive null, or a refusal.
+    ``0`` names an unresolved sign: the metric side then comes from the contrast where it
+    is valid for the null, and otherwise names no side.
+    """
+    result = getattr(row, "sequential_result", None)
+    if result is not None:
+        if not isinstance(result, AsymptoticSequentialResult):
+            return None
+        return stopped_control_sign(result)
+    if (
+        getattr(row, "confidence_set", None) is None
+        and row.null_abs is None
+        and row.relative_unavailable_reason is None
+        and row.relative_confidence_set is not None
+    ):
+        return _reference_control_sign(row.relative_confidence_set)
+    return None
 
 
 def row_verdict(row: Any) -> bool | None:
@@ -2963,12 +3067,12 @@ def _additive_zero_reference(row: DecisionRow) -> tuple[float, float, float | No
     arm mean is not positive, one arm is constant, or an arm mean is close to
     zero relative to its standard error), the row's declared null is the
     unshifted zero on both scales (no absolute margin, no relative margin -- a
-    declared relative margin has no additive counterpart, so such a row stays a
-    conservative non-rejection), and the additive sidecar carries an interval
+    declared relative margin has no additive counterpart, so such a row has no
+    individual decision), and the additive sidecar carries an interval
     with its own reference. The reference is the one the interval was cut from
     -- Welch or cluster ``t`` at ``abs_reference_df``, Normal otherwise -- so
     ``p_value()`` and ``stat_sig()`` read the same construction. ``None`` leaves
-    the row a conservative non-rejection."""
+    the row without an individual decision."""
     if (
         row.relative_unavailable_reason not in _ADDITIVE_DECISION_REASONS
         or row.null_abs is not None
@@ -3009,6 +3113,28 @@ def row_decision_scale(row: DecisionRow) -> Literal["relative", "absolute"]:
     if row.value_scale == "absolute" or _additive_sidecar_decides(row):
         return "absolute"
     return "relative"
+
+
+def row_construction_cause(row: DecisionRow) -> str | None:
+    """A stable code for why a retained row has no decision construction, if any.
+
+    ``None`` when the row carries a usable decision (:func:`row_decision_available`)
+    or records no cause.
+    """
+    if row_decision_available(row):
+        return None
+    if row.relative_unavailable_reason is not None:
+        return row.relative_unavailable_reason
+    sequential = row.sequential_result
+    if isinstance(sequential, AsymptoticSequentialResult):
+        return None if sequential.bounds.available else sequential.bounds.reason
+    if sequential is None:
+        return None
+    endpoints = (sequential.bounds.lower_certificate, sequential.bounds.upper_certificate)
+    for status in ("unresolved", "abstained"):
+        if any(end.status == status for end in endpoints):
+            return f"sequential.endpoint.{status}"
+    return None
 
 
 def row_decision_available(row: DecisionRow, *, verdict: bool | None = None) -> bool:
@@ -3888,6 +4014,22 @@ def relative_confidence_set(
     )
 
 
+def _reference_critical(reference: JointContrastReference, alpha: float, alternative: str) -> float:
+    """The critical value at the reference tail: a directional ``alternative`` spends
+    the full ``alpha`` on one tail, a two-sided read spends ``alpha / 2`` on each."""
+    from scipy.stats import norm as _norm
+
+    tail = alpha / 2.0 if alternative == "two-sided" else alpha
+    if 2.0 * tail > alpha and alternative == "two-sided":
+        tail = math.nextafter(tail, 0.0)
+    return tail_isf(
+        student_t_isf if reference.kind == "t" else _norm.isf,
+        tail,
+        *((reference.df,) if reference.df is not None else ()),
+        what="joint relative reference",
+    )
+
+
 def _central_inversion(reference: JointContrastReference, alpha: float, alternative: str):
     """Invert the joint quadratic at the reference tail, before any directional closure.
 
@@ -3897,20 +4039,10 @@ def _central_inversion(reference: JointContrastReference, alpha: float, alternat
     set's pre-closure geometry and the central interval the row displays
     under the library's one-sided display convention.
     """
-    from scipy.stats import norm as _norm
-
     if alternative != "two-sided" and alpha >= 0.5:
         _raise("estimation.results.joint.invalid_set", reason="directional alpha must be below 0.5")
-    tail = alpha / 2.0 if alternative == "two-sided" else alpha
-    if 2.0 * tail > alpha and alternative == "two-sided":
-        tail = math.nextafter(tail, 0.0)
     try:
-        q = tail_isf(
-            student_t_isf if reference.kind == "t" else _norm.isf,
-            tail,
-            *((reference.df,) if reference.df is not None else ()),
-            what="joint relative reference",
-        )
+        q = _reference_critical(reference, alpha, alternative)
         a, c = Fraction(reference.a), Fraction(reference.c)
         q2 = Fraction(q) ** 2
         intervals = _quadratic_intervals(
@@ -3940,6 +4072,24 @@ def _relative_inversion(reference: JointContrastReference, alpha: float, alterna
     else:
         return central, central, geometry, reason
     return central, intervals, _relative_geometry(intervals), None
+
+
+def _reference_control_sign(relative: RelativeConfidenceSet) -> Literal[-1, 0, 1]:
+    """The sign of the reference control value, when the reference resolves it.
+
+    The sign is established when ``c**2`` exceeds the critical value squared times
+    ``var_c``, which excludes a zero control at the reference tail. An unresolved or
+    unavailable sign returns 0, which names no metric side.
+    """
+    reference = relative.reference
+    try:
+        q = _reference_critical(reference, relative.alpha, relative.alternative)
+    except (ArithmeticError, InvalidRequestError):
+        return 0
+    c = Fraction(reference.c)
+    if c * c <= Fraction(q) ** 2 * Fraction(reference.var_c):
+        return 0
+    return 1 if c > 0 else -1
 
 
 LiftEstimate.model_rebuild()

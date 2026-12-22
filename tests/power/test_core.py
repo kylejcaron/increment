@@ -15,17 +15,20 @@ import math
 import sys
 import warnings
 from dataclasses import replace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import brentq
 from scipy.stats import chi2 as scipy_chi2
+from scipy.stats import ncx2 as scipy_ncx2
 from scipy.stats import norm
 
 from increment import from_frame
 from increment.errors import (
     CapabilityError,
+    CodedError,
     IncrementWarning,
     InvalidRequestError,
     UnsupportedRequestError,
@@ -63,9 +66,9 @@ from increment.power.core import (
     minimum_detectable_effect,
     required_sample_size,
 )
-from increment.power.pairwise import _segment_arm_sizes
 from increment.semantics.design import Randomized
 from increment.semantics.models import InferenceSpec, MethodSpec, QuantileMetric
+from increment.workflows import planning_baseline
 from tests.warning_codes import allow_warning_codes, warning_codes, warning_context
 
 from ._procedures import make_procedure
@@ -591,6 +594,7 @@ class TestNonInferiority:
         )
         assert p_shifted.power == pytest.approx(r_shifted.power)
 
+    @pytest.mark.slow
     def test_sequential_non_inferiority_guardrail_is_sizable(self):
         """The non-inferiority planning question - zero true lift against
         a -1% guardrail, monitored sequentially - returns a finite n at
@@ -611,6 +615,7 @@ class TestNonInferiority:
         assert result.n_per_arm > 2
         assert result.power == pytest.approx(0.80, abs=0.01)
 
+    @pytest.mark.slow
     def test_sequential_achieved_power_round_trips_shifted_null(self):
         """achieved_power at the sized n reproduces the target power under
         a shifted null with sequential inference."""
@@ -633,6 +638,7 @@ class TestNonInferiority:
         assert p_res.power == pytest.approx(d.power, abs=0.01)
         assert p_res.numerical_qualification == "sequential_crossing_quadrature_v1"
 
+    @pytest.mark.slow
     def test_sequential_mde_accepts_shifted_null_and_evaluates_its_own_variance(self):
         """minimum_detectable_effect under sequential inference accepts a
         shifted null. The distance beyond the null is no longer null-shift
@@ -1367,7 +1373,7 @@ class TestMDEDomainEdges:
                 lambda design: segment_pairwise_minimum_detectable_effect(
                     10_000, 0.2, 0.2, _LOW_TARGET, make_procedure(), design=design
                 ),
-                10,
+                9,
                 "power.minimum_detectable_effect.design_search_minimum",
                 id="segment_pairwise",
             ),
@@ -1390,9 +1396,11 @@ class TestMDEDomainEdges:
         minimum detectable effect refuses, and a size is the smallest the
         solver admits. That is 8 per arm on the closed form, where the
         runtime's log-scale guard needs ``(1 + 1 / 1.05^2) / n < 0.25``; the
-        two-unit floor sequentially; 10 per arm for the segment contrast,
-        the first size giving each 20% segment the four units a two-arm split
-        needs; and 45 per arm for the heavy-tailed quantile pilot, where the
+        two-unit floor sequentially; 9 per arm for the segment contrast, the
+        first size where the joint apportionment gives each 20% segment two
+        units per arm, the four a two-arm split needs (8 per arm leaves one
+        unit per arm in segment B); and 45 per arm for the heavy-tailed
+        quantile pilot, where the
         readout's guard needs ``2 c^2 1000 / n < 0.25``. The sequential
         boundary's own null crossing is about 0.0099, below the fixed-horizon
         0.05. The exact binomial decision rejects the null less often at small
@@ -1646,21 +1654,26 @@ class TestMDETwoSidedRootFind:
         assert shifted == zero
 
     def test_fixed_horizon_result_power_matches_target_under_a_shifted_null(self):
-        """The fixed-horizon MDE result reports power at the solved effect via
-        the noncentrality, not a null-reconstructed absolute effect, so the
-        reported power equals the target even when the null is shifted."""
+        """The fixed-horizon MDE result reports the power of the alternative
+        its ``mde_relative`` replays to, which reaches the target even when
+        the null is shifted."""
         from increment.power.core import minimum_detectable_effect
 
-        # Near-maximum null with a tiny standard error: reconstructing
-        # theta0 + mde_theta rounds the increment away and would report the
-        # null's own power (~alpha) rather than the target.
+        # Near-maximum null with a tiny standard error: the replayed lift
+        # moves in steps of about 2e-16 relative against a distance of
+        # 1.25e-14, so the power at the replayed alternative is not the target.
+        procedure = make_procedure(alpha=0.05, alternative="two-sided", null_lift=1e307)
+        baseline = Baseline(mean=1.0, var=1e-26)
         result = minimum_detectable_effect(
-            procedure=make_procedure(alpha=0.05, alternative="two-sided", null_lift=1e307),
+            procedure=procedure,
             n_per_arm=500,
-            baseline=Baseline(mean=1.0, var=1e-26),
+            baseline=baseline,
             design=PowerDesign(power=0.8),
         )
-        assert result.power == pytest.approx(0.8, rel=1e-9)
+        lift = _replayed_lift(available_mde(result), null_lift=1e307, compliance=1.0)
+        replayed = achieved_power(500, lift, baseline, procedure, PowerDesign(power=0.8)).power
+        assert result.power == replayed
+        assert replayed >= 0.8
 
 
 # Compliance (encouragement designs)
@@ -1735,18 +1748,36 @@ class TestCompliance:
 # Step 4: Pairwise segment-difference power
 
 
+def _independent_pairwise_power(
+    theta: float, cells: tuple[int, int, int, int], mean: float, var: float, alpha: float = 0.05
+) -> float:
+    """Two-tail Normal power of a segment contrast at explicit integer cells.
+
+    ``cells`` is ``(a_t, a_c, b_t, b_c)``. Both segments share ``mean`` and ``var``,
+    so the contrast variance is ``var / mean^2`` times the sum of inverse cell sizes.
+    """
+    a_t, a_c, b_t, b_c = cells
+    se2 = var / mean**2 * (1 / a_t + 1 / a_c + 1 / b_t + 1 / b_c)
+    nc = theta / math.sqrt(se2)
+    z = float(norm.isf(alpha / 2))
+    return float(norm.cdf(nc - z) + norm.cdf(-nc - z))
+
+
 def _baseline_only_ate_total(
     theta: float, baseline: Baseline, procedure: Any, design: PowerDesign
 ) -> float:
     """Independent closed form of the segment-pairwise model's building
     block: total N detecting log-contrast ``theta`` when EVERY arm is
-    evaluated at its segment's baseline, ``k * v / m^2 * z_sum^2 / theta^2``
-    with ``k = 1/a + 1/(1-a)``. The arm trio is not the oracle here: its
-    treatment arm moves with the alternative, this model's does not."""
+    evaluated at its segment's baseline, ``k * v / m^2 * nc^2 / theta^2``
+    with ``k = 1/a + 1/(1-a)``. ``nc`` solves the two-tail Normal law
+    ``Phi(nc - z) + Phi(-nc - z) = power`` at the survival-tail critical
+    value ``z``. The arm trio is not the oracle here: its treatment arm
+    moves with the alternative, this model's does not."""
     a = design.allocation
     k = 1.0 / a + 1.0 / (1.0 - a)
-    z_sum = float(norm.isf(procedure.compiled_tail_alpha)) + float(norm.ppf(design.power))
-    return k * baseline.effective_var / baseline.mean**2 * z_sum**2 / theta**2
+    z = float(norm.isf(procedure.compiled_tail_alpha))
+    nc = brentq(lambda x: norm.cdf(x - z) + norm.cdf(-x - z) - design.power, 0.0, 50.0)
+    return k * baseline.effective_var / baseline.mean**2 * nc**2 / theta**2
 
 
 class TestSegmentPairwise:
@@ -1798,6 +1829,149 @@ class TestSegmentPairwise:
             0.2, 0.05, 0.3, 0.3, b, procedure=procedure, baseline_b=b, design=d
         )
         assert with_default == with_explicit
+
+    def test_pairwise_required_size_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_required_sample_size(0.2, 0.05, 0.5, 0.5, b, procedure=p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_variance_underflow"
+
+    def test_pairwise_achieved_power_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_achieved_power(100, 0.2, 0.05, 0.5, 0.5, b, p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_variance_underflow"
+
+    def test_pairwise_mde_refuses_a_variance_that_underflows_to_zero(self):
+        b = Baseline(mean=1e10, var=1e-310)
+        p = make_procedure(alpha=0.05)
+        d = PowerDesign(power=0.8, allocation=0.5)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            segment_pairwise_minimum_detectable_effect(100, 0.5, 0.5, b, p, design=d)
+        assert exc_info.value.code == "power.segment_pairwise_variance_underflow"
+
+    def test_pairwise_required_size_survives_a_gallop_probe_whose_variance_underflows(self):
+        """A gallop probe past the answer can underflow to zero variance. The search
+        must still return the smallest split-feasible size, whose variance is
+        representable and reaches target, rather than refusing on the overshoot."""
+        baseline_a = Baseline(mean=1e154, var=5e-16)
+        baseline_b = Baseline(mean=1e154, var=1e-17)
+        procedure = make_procedure(alpha=0.05)
+        design = PowerDesign(power=0.8, allocation=0.25)
+        result = segment_pairwise_required_sample_size(
+            0.2,
+            0.05,
+            0.5,
+            0.5,
+            baseline_a,
+            procedure=procedure,
+            baseline_b=baseline_b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1,
+                0.2,
+                0.05,
+                0.5,
+                0.5,
+                baseline_a,
+                procedure,
+                baseline_b=baseline_b,
+                design=design,
+            )
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
+
+    def test_reported_budget_uses_the_best_feasible_split(self):
+        # eppw: a 5/5 margin cannot hold four cells of three; every feasible
+        # split puts the two segments on 3+2 units in each arm.
+        baseline = Baseline(mean=10.0, var=1.0)
+        forward = segment_pairwise_achieved_power(
+            5,
+            0.43,
+            0.0,
+            0.5,
+            0.5,
+            baseline,
+            make_procedure(),
+            design=PowerDesign(allocation=0.5),
+        )
+        theta = math.log1p(0.43)
+        feasible = [(a_t, a_c, 5 - a_t, 5 - a_c) for a_t in (2, 3) for a_c in (2, 3)]
+        best = max(_independent_pairwise_power(theta, c, 10.0, 1.0) for c in feasible)
+        assert forward.power == pytest.approx(best, rel=1e-9)
+
+    def test_required_size_is_the_smallest_feasible_size_reaching_target(self):
+        # eppw: at lift .43, five per arm reaches only .7912 under the best split,
+        # and six per arm (cells of three) is the smallest size reaching .8.
+        baseline = Baseline(mean=10.0, var=1.0)
+        theta = math.log1p(0.43)
+        best_at_5 = max(
+            _independent_pairwise_power(theta, (a_t, a_c, 5 - a_t, 5 - a_c), 10.0, 1.0)
+            for a_t in (2, 3)
+            for a_c in (2, 3)
+        )
+        assert best_at_5 < 0.8
+        assert _independent_pairwise_power(theta, (3, 3, 3, 3), 10.0, 1.0) >= 0.8
+        required = segment_pairwise_required_sample_size(
+            0.43,
+            0.0,
+            0.5,
+            0.5,
+            baseline,
+            procedure=make_procedure(),
+            design=PowerDesign(power=0.8, allocation=0.5),
+        )
+        assert required.n_per_arm == 6
+
+    def test_two_tail_required_size_is_the_smallest_reaching_target(self):
+        # a3e3: four cells of 350 reach the two-tail target .05001 at 700 per arm,
+        # so the required size is no larger, and its predecessor misses the target.
+        baseline = Baseline(mean=10.0, var=1.0)
+        procedure = make_procedure(alpha=0.05)
+        design = PowerDesign(power=0.05001, allocation=0.5)
+        theta = math.log1p(0.0001)
+        oracle = _independent_pairwise_power(theta, (350, 350, 350, 350), 10.0, 1.0)
+        assert oracle == pytest.approx(0.0500100222, abs=1e-9)
+        required = segment_pairwise_required_sample_size(
+            0.0001, 0.0, 0.5, 0.5, baseline, procedure=procedure, design=design
+        )
+        assert required.n_per_arm <= 700
+        assert required.power >= 0.05001
+        predecessor = segment_pairwise_achieved_power(
+            required.n_per_arm - 1, 0.0001, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert predecessor.power < 0.05001
+
+    def test_representable_signal_below_old_cutoff_is_sized(self):
+        # ypny: a 5e-16 log contrast at variance 1e-30 is a real signal, not an
+        # equality; four cells of 200 reach .94243754 at 400 per arm under two tails.
+        baseline = Baseline(mean=1.0, var=1e-30)
+        procedure = make_procedure()
+        design = PowerDesign(power=0.8, allocation=0.5)
+        theta = math.log1p(5e-16)
+        oracle = _independent_pairwise_power(theta, (200, 200, 200, 200), 1.0, 1e-30)
+        assert oracle == pytest.approx(0.94243754, abs=1e-8)
+        forward = segment_pairwise_achieved_power(
+            400, 5e-16, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert forward.power == pytest.approx(0.94243754, abs=1e-8)
+        required = segment_pairwise_required_sample_size(
+            5e-16, 0.0, 0.5, 0.5, baseline, procedure=procedure, design=design
+        )
+        assert required.power >= 0.8
+        predecessor = segment_pairwise_achieved_power(
+            required.n_per_arm - 1, 5e-16, 0.0, 0.5, 0.5, baseline, procedure, design=design
+        )
+        assert predecessor.power < 0.8
 
     @pytest.mark.parametrize("solver", ["required", "achieved", "mde"])
     @pytest.mark.parametrize("baseline_side", ["a", "b"])
@@ -2116,7 +2290,7 @@ class TestSegmentPairwise:
 
     def test_imbalanced_allocation_round_trip(self):
         """design.allocation != 0.5 is the only way the asymmetric per-segment
-        split in _segment_arm_sizes differs from _compute_arms's symmetric case.
+        split in _segment_cells differs from _compute_arms's symmetric case.
         """
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure(alpha=0.05)
@@ -2174,12 +2348,10 @@ class TestSegmentPairwise:
         assert exc_info.value.context["q_a"] == 0.05
 
     def test_imbalanced_allocation_tiny_share_still_raises(self):
-        """The tiny-share guard must be allocation-aware, not a flat
-        n_total_seg >= 4 threshold. At allocation=0.8, n_per_arm=16 gives
-        n_total=20 (n_t=16, n_c=4); q=0.3 implies a 6-unit segment share,
-        clearing the OLD flat ">= 4" threshold - but the smaller (control)
-        arm's true floor is 2 / min(0.8, 0.2) = 10 units, so this must
-        still raise rather than silently fabricating control units."""
+        """The control arm holds 4 units. With weights 0.3 and 0.3 for segments A and B
+        and 0.4 for the remainder, Jefferson apportionment gives segment A one unit there,
+        so a segment-by-arm cell falls below two units. This must raise rather than
+        silently fabricating control units."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.8)
@@ -2191,27 +2363,35 @@ class TestSegmentPairwise:
         assert exc_info.value.context["n_per_arm"] == 16
         assert exc_info.value.context["q_a"] == 0.3
 
-    def test_required_sample_size_tiny_share_error_is_solver_specific(self):
-        """segment_pairwise_required_sample_size derives n_total internally
-        and never takes it as a parameter, so the underlying 2-arm-split
-        guard surfaces under this solver's own code rather than the
-        achieved-power one."""
+    def test_required_sample_size_tiny_share_searches_up_to_a_feasible_split(self):
+        """Required sizing searches upward until both segments hold a two-arm
+        split: the returned margin reaches the target, and the margin one below
+        either fails to split or falls short of the target."""
         b = Baseline(mean=1.0, var=1.0)
-        with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(
-                procedure=make_procedure(),
-                r_a=20,
-                r_b=0,
-                q_a=0.9,
-                q_b=0.05,
-                baseline_a=b,
-                design=PowerDesign(allocation=0.5),
+        procedure = make_procedure()
+        design = PowerDesign(allocation=0.5)
+        result = segment_pairwise_required_sample_size(
+            procedure=procedure,
+            r_a=20,
+            r_b=0,
+            q_a=0.9,
+            q_b=0.05,
+            baseline_a=b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1, 20, 0, 0.9, 0.05, b, procedure=procedure, design=design
             )
-        assert exc_info.value.code == "power.solved_too_small"
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
 
     def test_achieved_power_tiny_share_error_names_n_per_arm_not_n_total(self):
         """segment_pairwise_achieved_power takes n_per_arm, not n_total, so the
-        underlying _segment_arm_sizes guard surfaces under this solver's own
+        underlying _segment_cells cell guard surfaces under this solver's own
         code. Also a genuine no-imbalance trigger: q_a == q_b == 0.5, so
         there is no imbalance to shrink."""
         b = Baseline(mean=1.0, var=1.0)
@@ -2231,8 +2411,8 @@ class TestSegmentPairwise:
         """The allocation-aware guard is documented on
         segment_pairwise_minimum_detectable_effect's Raises section too -
         this pins that it's reachable through that solver too, not just
-        achieved_power. n_per_arm=3 at allocation=0.5, q_a=q_b=0.5:
-        n_total=6, n_total_seg=3 < the 4-unit floor."""
+        achieved_power. n_per_arm=3 at allocation=0.5, q_a=q_b=0.5 splits the arm's three
+        units 2 and 1, so one segment holds a single unit in each arm."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.5)
@@ -2262,10 +2442,10 @@ class TestSegmentPairwise:
         )
 
     def test_tiny_share_guard_boundary_passes_at_exact_threshold(self):
-        """n_per_arm=4 at allocation=0.5, q_a=q_b=0.5: n_total=8,
-        n_total_seg=4 - exactly at the 2/min_alloc=4 floor. The guard is
-        strict `<`, so this must return normally, not raise; pins that
-        the fix is not an off-by-one that over-rejects the boundary."""
+        """n_per_arm=4 at allocation=0.5, q_a=q_b=0.5 splits the four units 2 and 2,
+        so each segment holds two units per arm, exactly the floor. This boundary must
+        return normally, not raise; pins that the guard is not an off-by-one that
+        over-rejects it."""
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         d = PowerDesign(allocation=0.5)
@@ -2316,23 +2496,33 @@ class TestSegmentPairwise:
             )
         assert exc_info.value.code == "power.segment_pairwise_minimum"
 
-    def test_refuses_clustered_baseline_below_the_cluster_floor(self):
+    def test_required_sample_size_clears_the_cluster_floor(self):
         """A clustered baseline's design-effect inflation flows through
-        effective_var, but nothing floored the solved-for arm split at a
-        sane cluster count -- an extreme lift could solve to well under
-        one cluster per arm and still report a plausible-looking power,
-        while the primary solver refuses the same baseline below its
-        10-cluster floor."""
+        effective_var, and the solved-for arm split must clear the primary
+        solver's cluster floor: the margin one below the required size is
+        refused on that floor."""
         b = Baseline(mean=1.0, var=1.0, cluster_icc=0.2, avg_cluster_size=50.0)
+        procedure = make_procedure(dependence="cluster")
+        design = PowerDesign(power=0.8)
+        result = segment_pairwise_required_sample_size(
+            r_a=1_000_000.0,
+            r_b=0.0,
+            q_a=0.5,
+            q_b=0.5,
+            baseline_a=b,
+            procedure=procedure,
+            design=design,
+        )
         with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(
-                r_a=1_000_000.0,
-                r_b=0.0,
-                q_a=0.5,
-                q_b=0.5,
-                baseline_a=b,
-                procedure=make_procedure(dependence="cluster"),
-                design=PowerDesign(power=0.8),
+            segment_pairwise_achieved_power(
+                result.n_per_arm - 1,
+                1_000_000.0,
+                0.0,
+                0.5,
+                0.5,
+                b,
+                procedure=procedure,
+                design=design,
             )
         assert exc_info.value.code == "power.segment_clustered_baseline"
 
@@ -2374,16 +2564,65 @@ class TestJointQPower:
         assert random == pytest.approx(0.10779771684696493, abs=1e-12)
 
     def test_fixed_effects_centre_must_be_precision_weighted(self):
-        """An unweighted centre strictly overstates lambda (and therefore
-        power) relative to the precision-weighted centre, at unequal var."""
+        """The solver centres on the precision-weighted mean. Hand-derived:
+        centre 0.20 with weights 1, 1/4, 1/4 gives lambda = 0.035; the
+        unweighted centre (about 0.077) would overstate it."""
         theta = [0.30, 0.10, -0.10]
         var = [1.0, 4.0, 4.0]
+        crit = scipy_chi2.isf(0.05, 2)
+        power = joint_q_power_fixed(theta, var, alpha=0.05)
+        assert power == pytest.approx(float(scipy_ncx2.sf(crit, 2, 0.035)), rel=1e-12)
         w = [1 / v for v in var]
-        theta_bar_w = sum(wi * ti for wi, ti in zip(w, theta, strict=True)) / sum(w)
         theta_bar_unweighted = sum(theta) / len(theta)
-        lam_w = sum(wi * (ti - theta_bar_w) ** 2 for wi, ti in zip(w, theta, strict=True))
         lam_u = sum(wi * (ti - theta_bar_unweighted) ** 2 for wi, ti in zip(w, theta, strict=True))
-        assert lam_u > lam_w, "unweighted centre must overstate lambda"
+        assert lam_u > 0.035
+        assert power < float(scipy_ncx2.sf(crit, 2, lam_u))
+
+    @pytest.mark.parametrize(
+        ("theta", "var"),
+        [
+            ([0.0, 2.0], [1.0, 1.0]),
+            ([1e16, 1e16 + 2.0], [1.0, 1.0]),
+            ([1e16 + 2.0, 1e16], [1.0, 1.0]),
+            ([-1e16, -1e16 + 2.0], [1.0, 1.0]),
+            ([0.0, 2e-160], [1e-320, 1e-320]),
+        ],
+        ids=["origin", "far_origin", "far_origin_reordered", "far_negative", "tiny_variance"],
+    )
+    def test_two_segment_power_matches_normal_contrast_oracle(self, theta, var):
+        """Two independent Normal segments: lambda = (a-b)^2/(v_a+v_b), so
+        power = P(|Z + m| > z) with m = |a-b|/sqrt(v_a+v_b) and z = norm.isf(alpha/2)."""
+        alpha = 0.05
+        z = norm.isf(alpha / 2)
+        m = abs(theta[0] - theta[1]) / math.sqrt(var[0] + var[1])
+        expected = norm.sf(z - m) + norm.sf(z + m)
+        assert joint_q_power_fixed(theta, var, alpha=alpha) == pytest.approx(expected, rel=1e-9)
+
+    def test_equal_effects_give_alpha_at_any_origin(self):
+        """Equal segment effects give lambda = 0, so power is the Type I rate wherever they sit."""
+        for origin in (0.0, 1e16):
+            power = joint_q_power_fixed([origin] * 3, [1.0, 2.0, 3.0], alpha=0.05)
+            assert power == pytest.approx(0.05, abs=1e-12)
+
+    def test_power_is_invariant_to_representable_translation_and_order(self):
+        """theta = (6, 2, -2) with variances (1, 4, 4) has centre 4 and lambda = 14.
+        Translating by 1e16 (exact in float64) and permuting segments keeps power."""
+        crit = scipy_chi2.isf(0.05, 2)
+        expected = float(scipy_ncx2.sf(crit, 2, 14.0))
+        cases = (
+            ([6.0, 2.0, -2.0], [1.0, 4.0, 4.0]),
+            ([1e16 + 6.0, 1e16 + 2.0, 1e16 - 2.0], [1.0, 4.0, 4.0]),
+            ([1e16 - 2.0, 1e16 + 6.0, 1e16 + 2.0], [4.0, 1.0, 4.0]),
+        )
+        for theta, var in cases:
+            assert joint_q_power_fixed(theta, var) == pytest.approx(expected, rel=1e-9)
+
+    def test_saturates_when_contrast_leaves_float_range(self):
+        """Differences or standardized residuals that overflow float64 imply a
+        noncentrality far beyond any representable power gap: power is one."""
+        assert joint_q_power_fixed([-1e308, 1e308], [1.0, 1.0]) == 1.0
+        assert joint_q_power_fixed([0.0, 1e200], [1e-300, 1e-300]) == 1.0
+        assert joint_q_power_fixed([0.0, 3e154], [1.0, 1.0]) == 1.0
 
     def test_random_effects_equal_variance_is_exact(self):
         """Equal-variance case: Q ~ (1 + tau_b^2/v) * chi2(K-1) exactly.
@@ -2630,8 +2869,9 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
     refused as unresolved rather than answered."""
 
     # Zero-drift crossing probability of GaussianScoreMixture's own
-    # se-independent boundary at fourteen equal looks, alpha=0.05.
-    NULL_POWER = "0.00994547"
+    # se-independent boundary at fourteen looks resolved onto 5000 per arm,
+    # alpha=0.05.
+    NULL_POWER = "0.00994599"
 
     @staticmethod
     def _procedure():
@@ -2661,7 +2901,16 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
             null = search.point(0.0, search.doubled(null))
         return null
 
-    @pytest.mark.parametrize("power", [0.05, 0.03, 0.02, 0.0125, 0.0116])
+    @pytest.mark.parametrize(
+        "power",
+        [
+            0.05,
+            0.03,
+            pytest.param(0.02, marks=pytest.mark.slow),
+            pytest.param(0.0125, marks=pytest.mark.slow),
+            pytest.param(0.0116, marks=pytest.mark.slow),
+        ],
+    )
     def test_a_target_between_the_boundary_null_power_and_alpha_solves(self, power):
         # This boundary's zero-drift crossing probability is ~0.00995, well
         # below alpha=0.05; every target above it must yield a positive effect.
@@ -2682,6 +2931,7 @@ class TestSequentialMdeUsesTheBoundarysOwnNullPower:
         mdes = [self._mde(p).mde_relative for p in (0.02, 0.05, 0.10, 0.80)]
         assert mdes == sorted(mdes)
 
+    @pytest.mark.slow
     def test_a_target_just_above_the_null_power_solves(self):
         """As the target approaches the boundary's own null-crossing probability
         the effect approaches zero; the search starts at exactly zero, whose
@@ -2759,12 +3009,14 @@ class TestSequentialMdeLargeStandardError:
         from increment.power import sequential as sequential_module
 
         # The crossing is representable, but a lowered node ceiling exhausts
-        # it before the declared probability tolerance.
+        # it before the declared probability tolerance. Two per arm admit
+        # only one eligible look, whose tail is closed-form, so the schedule
+        # needs more units to carry several looks.
         monkeypatch.setattr(sequential_module, "NODES_MAX", 32)
         with pytest.raises(InvalidRequestError) as raised:
             minimum_detectable_effect(
                 procedure=self._procedure(),
-                n_per_arm=2,
+                n_per_arm=10,
                 baseline=Baseline(mean=1.0, var=36.0),
                 design=PowerDesign(power=0.4),
             )
@@ -3133,6 +3385,154 @@ class TestShiftedNullAdmissibleInterval:
         at_size = minimum_detectable_effect(sized.n_per_arm, baseline, procedure, design)
         assert sized.mde_relative == at_size.mde_relative
         assert sized.mde_unavailable_reason is None
+
+
+def _replayed_lift(mde_relative: float, *, null_lift: float, compliance: float) -> float:
+    """The documented absolute alternative of a shifted-null MDE:
+    ``(null + (1 + null) * (mde * compliance)) / compliance``."""
+    return (null_lift + (1.0 + null_lift) * (mde_relative * compliance)) / compliance
+
+
+class TestShiftedNullMdeReplay:
+    """``mde_relative`` composes against the null as ``(null + (1 + null) *
+    (mde * c)) / c``; passing that lift to ``achieved_power`` must reach the
+    target. A variance of ``1e-34`` puts the continuous minimum distance
+    (about ``3e-18``) far below the float64 spacing of the null, so these
+    cases are decided by how the replayed lift rounds."""
+
+    _N = 100
+    # 15/16 and 31/32 are exact binary64; null / compliance = 31/30 is not,
+    # and its product with the compliance rounds one float above the null.
+    _COMPLIANCE = 0.9375
+    _NULL_LIFT = 0.96875
+
+    def _rounded_null_baseline(self) -> Baseline:
+        return Baseline(mean=1.0, var=1e-34, compliance=self._COMPLIANCE)
+
+    def _replay_power(
+        self, result: PowerResult, baseline: Baseline, procedure: Any, **kw: Any
+    ) -> tuple[float, float]:
+        mde = available_mde(result)
+        lift = _replayed_lift(
+            mde, null_lift=procedure.decision.null_lift, compliance=baseline.compliance
+        )
+        return lift, achieved_power(self._N, lift, baseline, procedure, **kw).power
+
+    def test_mde_replays_above_the_power_of_the_null(self):
+        """Null 0.5 at compliance one: the replayed lift of a distance below
+        the null's float spacing is the null itself, whose power is alpha."""
+        baseline = Baseline(mean=0.5, var=1e-34)
+        procedure = _randomized(null_lift=0.5, alternative="greater")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        _, replayed = self._replay_power(result, baseline, procedure)
+        at_null = achieved_power(self._N, 0.5, baseline, procedure).power
+        assert replayed > at_null
+        assert replayed >= 0.8
+
+    def test_bounded_null_at_the_rate_ceiling_stays_unattainable_under_partial_compliance(
+        self,
+    ):
+        """A null of 1.0 on a 0.5 rate is a rate of exactly one: every
+        increase lies above the ceiling, whatever ``null / compliance``
+        rounds to."""
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(metric_type="conversion", null_lift=1.0, alternative="greater")
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure)
+        assert refusal.value.code == "power.minimum_detectable_effect.unattainable"
+        assert refusal.value.context["limiting_condition"] == "bounded_rate_ceiling"
+
+    def test_decrease_from_a_bounded_null_at_the_rate_ceiling_replays_at_target_power(self):
+        """From a null at a rate of exactly one, a decrease whose replayed
+        rate rounds above one is the null itself, not a gap in the domain:
+        the MDE is the first decrease whose replayed lift reaches the target."""
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(metric_type="conversion", null_lift=1.0, alternative="less")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert lift * 0.6 < 1.0
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    def test_sequential_decrease_from_a_bounded_null_at_the_rate_ceiling_replays_at_target_power(
+        self,
+    ):
+        baseline = Baseline(mean=0.5, var=0.25, compliance=0.6)
+        procedure = make_procedure(
+            metric_type="conversion",
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=1.0,
+            alternative="less",
+        )
+        result = minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        lift, replayed = self._replay_power(result, baseline, procedure, planned_looks=4)
+        assert lift * 0.6 < 1.0
+        assert replayed >= 0.8
+
+    def test_increase_from_a_null_whose_log_round_trip_overflows_replays_at_target_power(self):
+        """``expm1(log1p(null)) / compliance`` overflows here while ``null /
+        compliance`` and the lifts just above it are finite: increases are
+        representable, so the MDE exists and replays at the target."""
+        null_lift = 1.3482698511466968e308
+        baseline = Baseline(mean=1.0, var=1e-26, compliance=0.75)
+        procedure = make_procedure(null_lift=null_lift, alternative="greater")
+        assert math.isinf(math.expm1(math.log1p(null_lift)) / 0.75)
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert math.isfinite(lift)
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    def test_increase_resolved_only_by_the_rounded_null_is_refused(self):
+        """Every positive MDE small enough to matter replays to ``null /
+        compliance`` itself, one float above the null, whose power already
+        reaches the target while the null's own power is alpha: no smallest
+        detectable increase is resolved."""
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(null_lift=self._NULL_LIFT, alternative="greater")
+        offset = achieved_power(
+            self._N, self._NULL_LIFT / self._COMPLIANCE, baseline, procedure
+        ).power
+        assert offset >= 0.8
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure)
+        assert refusal.value.code == "power.minimum_detectable_effect.numerical_resolution"
+
+    def test_decrease_replays_below_the_null_when_the_null_rounds_above_it(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(null_lift=self._NULL_LIFT, alternative="less")
+        result = minimum_detectable_effect(self._N, baseline, procedure)
+        lift, replayed = self._replay_power(result, baseline, procedure)
+        assert lift * self._COMPLIANCE < self._NULL_LIFT
+        assert replayed >= 0.8
+        assert replayed == result.power
+
+    @pytest.mark.slow
+    def test_sequential_decrease_replays_below_the_null_when_the_null_rounds_above_it(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=self._NULL_LIFT,
+            alternative="less",
+        )
+        result = minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        lift, replayed = self._replay_power(result, baseline, procedure, planned_looks=4)
+        assert lift * self._COMPLIANCE < self._NULL_LIFT
+        assert replayed >= 0.8
+
+    def test_sequential_increase_resolved_only_by_the_rounded_null_is_refused(self):
+        baseline = self._rounded_null_baseline()
+        procedure = make_procedure(
+            inference=GaussianScoreMixture(),
+            population="assigned",
+            null_lift=self._NULL_LIFT,
+            alternative="greater",
+        )
+        with pytest.raises(InvalidRequestError) as refusal:
+            minimum_detectable_effect(self._N, baseline, procedure, planned_looks=4)
+        assert refusal.value.code == "power.minimum_detectable_effect.numerical_resolution"
 
 
 def _randomized(**overrides: Any) -> Any:
@@ -3556,6 +3956,239 @@ class TestBoundedDomain:
             )
         assert baseline_refusal.value.code == "power.bounded_metric.baseline"
 
+    @staticmethod
+    def _four_of_eight_pilot() -> Baseline:
+        """The control arm of an eight-unit pilot with four conversions: mean one
+        half, with the pilot-uncertainty variance planning_baseline derives."""
+        frame = pd.DataFrame(
+            {
+                "unit_id": list(range(1, 17)),
+                "group_id": ["control"] * 8 + ["treatment"] * 8,
+                "conv": [1, 1, 1, 1, 0, 0, 0, 0] * 2,
+            }
+        )
+        pilot = from_frame(
+            frame,
+            shape="summary",
+            unit="unit_id",
+            group="group_id",
+            control="control",
+            metrics=[{"name": "conv", "type": "conversion"}],
+        )
+        baseline = planning_baseline(*pilot, "conv")
+        assert isinstance(baseline, Baseline)
+        return baseline
+
+    @staticmethod
+    def _segment_plan(
+        solver: str,
+        r_a: float,
+        r_b: float,
+        baseline_a: Baseline,
+        baseline_b: Baseline | None,
+        procedure: ArmPlanningProcedure,
+        n_per_arm: int = 20_000,
+    ) -> Any:
+        design = PowerDesign(power=0.8, allocation=0.5)
+        if solver == "required":
+            return segment_pairwise_required_sample_size(
+                r_a,
+                r_b,
+                0.5,
+                0.5,
+                baseline_a,
+                procedure=procedure,
+                baseline_b=baseline_b,
+                design=design,
+            )
+        return segment_pairwise_achieved_power(
+            n_per_arm,
+            r_a,
+            r_b,
+            0.5,
+            0.5,
+            baseline_a,
+            procedure=procedure,
+            baseline_b=baseline_b,
+            design=design,
+        )
+
+    @staticmethod
+    def _refusal_code(plan: Any) -> str | None:
+        """The stable code a planning call refuses with, or None if it returns."""
+        try:
+            plan()
+        except CodedError as refusal:
+            return refusal.code
+        return None
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_segment_alternative_implying_rate_above_one_is_refused(self, solver):
+        """At p=0.9 a relative lift of 0.5 in segment A implies a rate of 1.35.
+        Both segment solvers refuse it before sizing arithmetic, where the
+        supplied baseline returned N=43 at power 0.81400144."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(solver, 0.5, 0.0, Baseline.from_proportion(0.9), None, procedure)
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["role"] == "alternative"
+        assert refusal.value.context["implied_rate"] == pytest.approx(1.35)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    @pytest.mark.parametrize(
+        ("r_a", "r_b", "implied"),
+        [(1.01, 0.0, 1.005), (0.0, 1.5, 1.25)],
+        ids=["segment-A", "segment-B"],
+    )
+    def test_real_pilot_alternative_above_one_is_refused_in_either_segment(
+        self, solver, r_a, r_b, implied
+    ):
+        """The p=0.5 pilot implies 1.005 for segment A at lift 1.01 and 1.25
+        for segment B at lift 1.5; each invalid segment is refused alone."""
+        pilot = self._four_of_eight_pilot()
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(
+                solver, r_a, r_b, pilot, None, ArmPlanningProcedure.standard("conversion")
+            )
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["implied_rate"] == pytest.approx(implied)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_each_segment_is_checked_against_its_own_baseline(self, solver):
+        """Segment B's own baseline of 0.9 gives an implied rate of 1.08 at
+        lift 0.2. Segment A's baseline of 0.5 would only imply 0.6, so the
+        refusal shows B was checked against B's baseline."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        with pytest.raises(InvalidRequestError) as refusal:
+            self._segment_plan(
+                solver,
+                0.2,
+                0.2,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        assert refusal.value.code == "power.bounded_metric.rate_above_one"
+        assert refusal.value.context["implied_rate"] == pytest.approx(1.08)
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    @pytest.mark.parametrize(
+        ("procedure", "baseline_a", "baseline_b", "r_a", "r_b"),
+        [
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion"),
+                Baseline.from_proportion(0.5),
+                None,
+                0.5,
+                0.0,
+                id="feasible-rate-0.75",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion"),
+                Baseline.from_proportion(0.9),
+                Baseline.from_proportion(0.3),
+                0.05,
+                0.5,
+                id="unequal-baselines",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("conversion", alternative="less"),
+                Baseline.from_proportion(0.9),
+                None,
+                -0.5,
+                0.0,
+                id="decreasing-alternative",
+            ),
+            pytest.param(
+                ArmPlanningProcedure.standard("mean"),
+                Baseline(mean=1.5, var=4.0),
+                None,
+                1.0,
+                0.0,
+                id="unbounded-mean",
+            ),
+        ],
+    )
+    def test_feasible_and_unbounded_segment_alternatives_are_not_refused(
+        self, solver, procedure, baseline_a, baseline_b, r_a, r_b
+    ):
+        code = self._refusal_code(
+            lambda: self._segment_plan(solver, r_a, r_b, baseline_a, baseline_b, procedure)
+        )
+        assert code is None
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_a_treatment_rate_of_exactly_one_passes_the_domain_check(self, solver):
+        """Rate one is a legal probability. Whether the segment contrast is
+        runnable is a separate availability question, so the assertion is only
+        that the domain refusal does not fire."""
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                solver,
+                1.0,
+                0.0,
+                Baseline.from_proportion(0.5),
+                None,
+                ArmPlanningProcedure.standard("conversion"),
+            )
+        )
+        assert code != "power.bounded_metric.rate_above_one"
+
+    @pytest.mark.parametrize("invalid_segment", ["A", "B"])
+    def test_minimum_detectable_effect_refuses_an_invalid_baseline_in_either_segment(
+        self, invalid_segment
+    ):
+        """A bounded baseline outside (0, 1) is refused in either segment, as the lift
+        solvers refuse it, before any minimum detectable effect is computed."""
+        invalid = Baseline(mean=1.5, var=0.1)
+        valid = Baseline.from_proportion(0.5)
+        baseline_a, baseline_b = (invalid, valid) if invalid_segment == "A" else (valid, invalid)
+        with pytest.raises(CodedError) as refusal:
+            segment_pairwise_minimum_detectable_effect(
+                20_000,
+                0.5,
+                0.5,
+                baseline_a,
+                ArmPlanningProcedure.standard("conversion"),
+                baseline_b=baseline_b,
+            )
+        assert refusal.value.code == "power.bounded_metric.baseline"
+
+    def test_wrong_tail_does_not_mask_a_rate_above_one(self):
+        """Segment B at p=0.9 with lift 0.5 implies a rate of 1.35. Refusing the wrong
+        tail first would send the caller to flip the alternative while the rate stays
+        above one."""
+        procedure = ArmPlanningProcedure.standard("conversion", alternative="greater")
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                "required",
+                0.1,
+                0.5,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        )
+        assert code == "power.bounded_metric.rate_above_one"
+
+    @pytest.mark.parametrize("solver", ["required", "forward"])
+    def test_degenerate_segment_does_not_mask_a_rate_above_one_in_the_other(self, solver):
+        """Segment A at lift 1.0 on p=0.5 is a rate of exactly one, which the count route
+        refuses as degenerate. Segment B at p=0.9 with lift 0.2 implies 1.08, a refusal
+        in its own right that must not be reported as A's degeneracy."""
+        procedure = ArmPlanningProcedure.standard("conversion")
+        code = self._refusal_code(
+            lambda: self._segment_plan(
+                solver,
+                1.0,
+                0.2,
+                Baseline.from_proportion(0.5),
+                Baseline.from_proportion(0.9),
+                procedure,
+            )
+        )
+        assert code == "power.bounded_metric.rate_above_one"
+
 
 class TestFirstCrossingAndUnattainability:
     """In the decreasing direction the noncentrality peaks; the answer is
@@ -3810,7 +4443,14 @@ class TestNumericalBoundaries:
         baseline = Baseline(mean=1.0, var=1e-26)
         result = minimum_detectable_effect(500, baseline, procedure)
         self._valid(result)
-        assert result.power == pytest.approx(0.8, rel=1e-9)
+        replayed = achieved_power(
+            500,
+            _replayed_lift(available_mde(result), null_lift=1e307, compliance=1.0),
+            baseline,
+            procedure,
+        ).power
+        assert result.power == replayed
+        assert replayed >= 0.8
         self._valid(achieved_power(500, 1.0000000001e307, baseline, procedure))
         self._valid(required_sample_size(1.5e307, Baseline(mean=1.0, var=1.0), procedure))
 
@@ -4450,13 +5090,13 @@ class TestCodedRefusals:
     def test_sequential_design_gives_up_past_1024x_the_fixed_horizon_size(self, monkeypatch):
         # GaussianScoreMixture is tuned at its own se-independent optimum, so
         # it no longer diverges from the fixed-horizon size under ordinary
-        # parameters; force the never-detected branch to exercise the
-        # bracket-growth cap itself.
+        # parameters; lower the search's cap below the sequential answer to
+        # exercise the cap itself.
         from increment.power import core as core_module
 
         baseline = Baseline(mean=1.0, var=2.0)
         procedure = make_procedure(inference=GaussianScoreMixture(), population="assigned")
-        monkeypatch.setattr(core_module, "_sequential_sample_size_detected", lambda *a: False)
+        monkeypatch.setattr(core_module, "SEQUENTIAL_SIZE_MULTIPLE", 1)
         with pytest.raises(InvalidRequestError) as exc_info:
             required_sample_size(0.05, baseline, procedure, planned_looks=5)
         assert exc_info.value.code == "power.sequential_design_more"
@@ -4464,12 +5104,7 @@ class TestCodedRefusals:
     def test_segment_share_too_small_for_a_2_arm_split(self):
         b = Baseline(mean=1.0, var=1.0)
         # The public solvers re-raise this refusal under their own
-        # ``*_n_per_arm_too_small`` code, so the allocation-aware
-        # ``2 / min(allocation, 1 - allocation)`` floor is asserted directly.
-        with pytest.raises(InvalidRequestError) as exc_info:
-            _segment_arm_sizes(0.01, 100, PowerDesign())
-        assert exc_info.value.code == "power.segment_share_n"
-        assert exc_info.value.context["q"] == 0.01
+        # ``*_n_per_arm_too_small`` code, which the assertions below pin.
         with pytest.raises(InvalidRequestError) as exc_info:
             segment_pairwise_achieved_power(
                 100, 0.3, 0.05, 0.01, 0.99, b, procedure=make_procedure(), design=PowerDesign()
@@ -4567,12 +5202,38 @@ class TestCodedRefusals:
             segment_pairwise_required_sample_size(0.1, 0.1, 0.4, 0.4, b, make_procedure())
         assert exc_info.value.code == "power.r_a_r"
 
-    def test_pairwise_required_size_refuses_a_solved_n_too_small_to_split(self):
+    def test_pairwise_tiny_representable_contrast_refuses_as_range_not_equal(self):
         b = Baseline(mean=1.0, var=1.0)
         with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_required_sample_size(5.0, -0.9, 0.02, 0.02, b, make_procedure())
-        assert exc_info.value.code == "power.solved_too_small"
-        assert exc_info.value.context["q_a"] == 0.02
+            segment_pairwise_required_sample_size(1e-300, 0.0, 0.5, 0.5, b, make_procedure())
+        assert exc_info.value.code == "power.segment_pairwise_contrast_range"
+        assert exc_info.value.context["theta"] != 0.0
+
+    def test_pairwise_required_size_searches_past_an_unsplittable_seed(self):
+        """Required sizing searches upward past a seed that cannot split both
+        segments: the returned margin reaches the target, and the margin one below
+        either fails to split or falls short."""
+        b = Baseline(mean=1.0, var=1.0)
+        procedure = make_procedure()
+        design = PowerDesign(allocation=0.5)
+        result = segment_pairwise_required_sample_size(
+            procedure=procedure,
+            r_a=5.0,
+            r_b=-0.9,
+            q_a=0.02,
+            q_b=0.02,
+            baseline_a=b,
+            design=design,
+        )
+        assert result.power >= design.power
+        try:
+            below = segment_pairwise_achieved_power(
+                result.n_per_arm - 1, 5.0, -0.9, 0.02, 0.02, b, procedure=procedure, design=design
+            )
+        except InvalidRequestError as exc:
+            assert exc.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
+        else:
+            assert below.power < design.power
 
     def test_pairwise_achieved_power_refuses_a_shifted_null(self):
         b = Baseline(mean=1.0, var=1.0)
@@ -4591,13 +5252,82 @@ class TestCodedRefusals:
         assert exc_info.value.code == "power.segment_pairwise_minimum"
 
     def test_pairwise_mde_refuses_an_n_per_arm_too_small_to_split(self):
-        # 78 units in total leave segment A (5%) 3.9 units, short of two per arm.
+        # 30 units per arm leave segment A (5%) one unit per arm, short of two per arm.
         b = Baseline(mean=1.0, var=1.0)
         procedure = make_procedure()
         with pytest.raises(InvalidRequestError) as exc_info:
-            segment_pairwise_minimum_detectable_effect(39, 0.05, 0.5, b, procedure)
+            segment_pairwise_minimum_detectable_effect(30, 0.05, 0.5, b, procedure)
         assert exc_info.value.code == "power.segment_pairwise_achieved_n_per_arm_too_small"
-        assert exc_info.value.context["n_per_arm"] == 39
+        assert exc_info.value.context["n_per_arm"] == 30
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_less_alternative(self):
+        # theta is about -50, so expm1 rounds the relative lift to -1: no representable lift.
+        b = Baseline(mean=1.0, var=200.0)
+        procedure = make_procedure(alpha=0.05, alternative="less")
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_greater_alternative(self):
+        # theta is far above log(float max): no representable positive lift reaches target.
+        b = Baseline(mean=0.01, var=40.0)
+        procedure = make_procedure(alpha=0.05, alternative="greater")
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_for_a_two_sided_alternative(self):
+        b = Baseline(mean=0.01, var=40.0)
+        procedure = make_procedure(alpha=0.05)
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_mde_reports_an_unrepresentable_lift_when_the_variance_overflows(self):
+        b = Baseline(mean=1.0, var=1e308)
+        procedure = make_procedure(alpha=0.05)
+        result = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    def test_pairwise_achieved_power_reports_an_unrepresentable_companion_for_a_less_alternative(
+        self,
+    ):
+        # The companion lift has no float64 representation under a less alternative.
+        b = Baseline(mean=1.0, var=200.0)
+        procedure = make_procedure(alpha=0.05, alternative="less")
+        result = segment_pairwise_achieved_power(4, 0.0, 0.0, 0.5, 0.5, b, procedure)
+        assert 0.0 < result.power < 1.0
+        assert result.mde_relative is None
+        assert result.mde_unavailable_reason == "unrepresentable"
+
+    @pytest.mark.parametrize(
+        ("mean", "var", "alternative"),
+        [(0.01, 4.0, "greater"), (1.0, 100.0, "less"), (1.0, 25.0, "greater")],
+    )
+    def test_pairwise_mde_is_the_first_float_reaching_the_target(self, mean, var, alternative):
+        """The returned lift reaches the target at its own replay, and the float one
+        step toward zero does not: the solved magnitude is the smallest representable one."""
+        b = Baseline(mean=mean, var=var)
+        procedure = make_procedure(alpha=0.05, alternative=alternative)
+        mde = segment_pairwise_minimum_detectable_effect(4, 0.5, 0.5, b, procedure)
+        assert mde.mde_relative is not None
+        at = segment_pairwise_achieved_power(4, mde.mde_relative, 0.0, 0.5, 0.5, b, procedure)
+        below = segment_pairwise_achieved_power(
+            4, math.nextafter(mde.mde_relative, 0.0), 0.0, 0.5, 0.5, b, procedure
+        )
+        assert at.power >= 0.8
+        assert below.power < 0.8
+
+    def test_pairwise_forward_solvers_refuse_a_non_integer_n_per_arm(self):
+        b = Baseline(mean=0.01, var=4.0)
+        procedure = make_procedure(alpha=0.05)
+        with pytest.raises(InvalidRequestError) as achieved_info:
+            segment_pairwise_achieved_power(40.0, 0.01, 0.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
+        assert achieved_info.value.code == "power.core.n_per_arm_int"
+        with pytest.raises(InvalidRequestError) as mde_info:
+            segment_pairwise_minimum_detectable_effect(40.0, 0.5, 0.5, b, procedure)  # ty: ignore[invalid-argument-type]
+        assert mde_info.value.code == "power.core.n_per_arm_int"
 
     def test_joint_q_inputs_must_be_one_dimensional(self):
         with pytest.raises(InvalidRequestError) as exc_info:
@@ -4710,6 +5440,57 @@ class TestQuantileBaseline:
             required_sample_size(0.1, baseline, ArmPlanningProcedure.standard("ratio"))
         assert exc_info.value.code == "power.quantile_baseline.metric_not_quantile"
         assert exc_info.value.context["metric_type"] == "ratio"
+
+    @pytest.mark.parametrize(
+        "solve",
+        [
+            pytest.param(lambda b, p: required_sample_size(0.05, b, p), id="required_sample_size"),
+            pytest.param(lambda b, p: achieved_power(1000, 0.05, b, p), id="achieved_power"),
+            pytest.param(
+                lambda b, p: minimum_detectable_effect(1000, b, p),
+                id="minimum_detectable_effect",
+            ),
+        ],
+    )
+    def test_moments_without_pilot_values_cannot_plan_an_explicit_quantile(self, solve):
+        """A mean-only baseline has no pilot values to project a quantile
+        from, so each scalar solver refuses it by name rather than sizing a
+        quantile test from its moments."""
+        with pytest.raises(InvalidRequestError) as exc_info:
+            solve(Baseline(mean=10.0, var=1.0), ArmPlanningProcedure.standard("quantile"))
+        assert exc_info.value.code == "power.quantile_baseline.pilot_values_missing"
+        assert exc_info.value.context["n_values"] == 0
+
+    def test_stripped_pilot_moments_cannot_bypass_the_recording_grid(self):
+        """The 60-ones-and-20-threes median pilot reaches the quantile grid's
+        ceiling with its values kept. Stripped to its moments it used to plan
+        a size of 10057 and so skipped that refusal."""
+        pilot = np.array([1.0] * 60 + [3.0] * 20)
+        physical = _quantile_baseline("latency", 0.5, pilot)
+        stripped = Baseline(mean=physical.mean, var=physical.var)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(
+                0.2, stripped, ArmPlanningProcedure.standard("quantile"), PowerDesign(power=0.8)
+            )
+        assert exc_info.value.code == "power.quantile_baseline.pilot_values_missing"
+
+    def test_omitted_procedure_on_a_pilot_still_plans_the_median(self):
+        """Control: the same pilot with its values kept still infers the
+        quantile procedure and reaches the grid's own ceiling."""
+        pilot = np.array([1.0] * 60 + [3.0] * 20)
+        physical = _quantile_baseline("latency", 0.5, pilot)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(0.2, physical, design=PowerDesign(power=0.8))
+        assert exc_info.value.code == "power.quantile_size_search_unreachable"
+        assert exc_info.value.context["limiting_condition"] == "recording_grid"
+
+    def test_an_explicit_mean_procedure_refuses_a_quantile_baseline(self):
+        pilot = np.round(np.random.default_rng(2).lognormal(5.0, 0.6, 5000))
+        baseline = _quantile_baseline("checkout_latency_ms", 0.5, pilot)
+        with pytest.raises(InvalidRequestError) as exc_info:
+            required_sample_size(0.1, baseline, ArmPlanningProcedure.standard("mean"))
+        assert exc_info.value.code == "power.quantile_baseline.metric_not_quantile"
+        assert exc_info.value.context["metric_type"] == "mean"
 
     def test_required_sample_size_echoes_the_planned_metric_and_quantile(self):
         pilot = np.round(np.random.default_rng(2).lognormal(5.0, 0.6, 5000))
@@ -5003,7 +5784,7 @@ def _planned_power(baseline: QuantileBaseline, procedure: Any, relative_lift: fl
     companion effect search, so a scan over thousands of sizes is
     affordable; ``None`` where the projected bracket reaches a non-positive
     value and the projection refuses, as the readout would."""
-    prepared, plan_baseline = _prepare_solver(procedure, baseline)
+    prepared, plan_baseline = _prepare_solver(procedure, baseline, solver="achieved_power")
     theta, distance = _supplied_effect(prepared, plan_baseline, relative_lift, bounded=False)
 
     def power(n: int) -> float | None:
@@ -5222,7 +6003,9 @@ def _plan_at_pilot_size(pilot: np.ndarray) -> tuple[Any, float]:
     """The median plan with both arms at the pilot's own size, where the
     projection is the readout's SE on the pilot, and its treatment quantile."""
     procedure, baseline = _prepare_solver(
-        ArmPlanningProcedure.standard("quantile"), _quantile_baseline("latency", 0.5, pilot)
+        ArmPlanningProcedure.standard("quantile"),
+        _quantile_baseline("latency", 0.5, pilot),
+        solver="planned_enclosure",
     )
     return _ArmPlan(procedure, baseline, pilot.size, pilot.size, None, False), baseline.mean
 
@@ -5283,6 +6066,23 @@ class TestQuantilePlanningMatchesReadoutRefusals:
         assert exc_info.value.context["metric"] == "p50_latency_ms"
         assert exc_info.value.context["solver"] == request.node.callspec.id
 
+    def test_a_saved_quantile_baseline_is_refused_as_a_segment_contrast_breakout(self):
+        saved: Baseline = _quantile_baseline("p50_latency_ms", 0.5, _LATENCY_PILOT).model_dump()  # ty: ignore[invalid-assignment]  # proving a saved dump is validated before the refusal
+        with pytest.raises(CapabilityError) as exc_info:
+            segment_pairwise_achieved_power(
+                400, 0.05, 0.0, 0.5, 0.5, saved, ArmPlanningProcedure.standard()
+            )
+        assert exc_info.value.code == "readout.metric.quantile_breakout"
+        assert exc_info.value.context["metric"] == "p50_latency_ms"
+
+    def test_a_saved_quantile_procedure_is_refused_as_a_segment_contrast_breakout(self):
+        saved: ArmPlanningProcedure = ArmPlanningProcedure.standard("quantile").model_dump()  # ty: ignore[invalid-assignment]  # proving a saved procedure dump is validated before the refusal
+        with pytest.raises(CapabilityError) as exc_info:
+            segment_pairwise_achieved_power(
+                400, 0.05, 0.0, 0.5, 0.5, Baseline(mean=10.0, var=1.0), saved
+            )
+        assert exc_info.value.code == "readout.metric.quantile_breakout"
+
     @pytest.mark.parametrize(
         ("procedure", "relative_lift"),
         [
@@ -5302,9 +6102,11 @@ class TestQuantilePlanningMatchesReadoutRefusals:
                 ArmPlanningProcedure.standard("quantile", null_lift=0.02), 0.05, id="shifted-null"
             ),
             pytest.param(
-                ArmPlanningProcedure.standard(role="guardrail", preferred_direction="decrease"),
+                ArmPlanningProcedure.standard(
+                    "quantile", alternative="less", role="guardrail", preferred_direction="decrease"
+                ),
                 -0.05,
-                id="metric-type-from-baseline",
+                id="one-sided-less",
             ),
         ],
     )
@@ -5487,3 +6289,155 @@ def test_omitted_procedure_matches_metric_standard(baseline, clustered):
     explicit = required_sample_size(5.0, baseline, expected_procedure)
     assert omitted.n_per_arm == explicit.n_per_arm
     assert omitted.power == explicit.power
+
+
+class TestSegmentStructuralReference:
+    """A binary segment contrast needs every allocated cell to hold the success
+    and failure minima of the asymptotic reference: two dense_min_count values at
+    the allocated tail. Forced finite-sample input has no such reference at any
+    size; auto refuses budgets whose cells cannot hold it, and a degenerate
+    treatment rate has no realization with both outcomes at any size."""
+
+    FIXED = "breakout.segment_contrast_reference_fixed_horizon"
+    FLOOR = "power.segment_pairwise_reference_floor"
+    DEGENERATE = "power.segment_pairwise_reference_degenerate"
+    LIFT_A = 0.5
+    LIFT_B = 0.0
+
+    @staticmethod
+    def _dense_min_count(tail: float) -> int:
+        # The card's floor restated from its constants: the 412 term, or the
+        # z**4 term at the allocated tail, whichever is larger.
+        return max(9, 412, math.ceil(145 * norm.isf(tail) ** 4))
+
+    @staticmethod
+    def _procedure(inference: Literal["auto", "finite_sample"]):
+        return ArmPlanningProcedure.standard("conversion", conversion_inference=inference)
+
+    @staticmethod
+    def _bernoulli() -> Baseline:
+        return Baseline.from_proportion(0.5)
+
+    @staticmethod
+    def _pilot() -> Baseline:
+        return TestBoundedDomain._four_of_eight_pilot()
+
+    @classmethod
+    def _call(cls, solver: str, n_per_arm: int, baseline: Baseline, procedure, *, r_a=None):
+        design = PowerDesign(power=0.8, allocation=0.5)
+        lift_a = cls.LIFT_A if r_a is None else r_a
+        if solver == "required":
+            return segment_pairwise_required_sample_size(
+                lift_a,
+                cls.LIFT_B,
+                0.5,
+                0.5,
+                baseline,
+                procedure=procedure,
+                baseline_b=baseline,
+                design=design,
+            )
+        if solver == "forward":
+            return segment_pairwise_achieved_power(
+                n_per_arm,
+                lift_a,
+                cls.LIFT_B,
+                0.5,
+                0.5,
+                baseline,
+                procedure=procedure,
+                baseline_b=baseline,
+                design=design,
+            )
+        return segment_pairwise_minimum_detectable_effect(
+            n_per_arm,
+            0.5,
+            0.5,
+            baseline,
+            procedure=procedure,
+            baseline_b=baseline,
+            design=design,
+        )
+
+    @staticmethod
+    def _code(call) -> str:
+        with pytest.raises(CodedError) as info:
+            call()
+        return info.value.code
+
+    @pytest.mark.parametrize("n_per_arm", [382, 20_000, 2_000_000])
+    @pytest.mark.parametrize("solver", ["forward", "mde"])
+    def test_forced_finite_sample_refuses_at_every_size(self, solver, n_per_arm):
+        procedure = self._procedure("finite_sample")
+        code = self._code(lambda: self._call(solver, n_per_arm, self._bernoulli(), procedure))
+        assert code == self.FIXED
+
+    def test_forced_finite_sample_required_refuses(self):
+        procedure = self._procedure("finite_sample")
+        code = self._code(lambda: self._call("required", 0, self._bernoulli(), procedure))
+        assert code == self.FIXED
+
+    def test_forced_finite_sample_names_an_adjusted_segment_as_unavailable(self):
+        """A factor-absorbed segment B makes the plan adjusted, so the forced finite-sample
+        plan is refused as an unavailable method, not as a route choice."""
+        procedure = self._procedure("finite_sample")
+        code = self._code(
+            lambda: segment_pairwise_required_sample_size(
+                0.2,
+                0.2,
+                0.5,
+                0.5,
+                self._bernoulli(),
+                procedure=procedure,
+                baseline_b=Baseline(mean=0.5, var=0.25, icc=0.2),
+            )
+        )
+        assert code == "estimation.binomial.finite_sample_unavailable"
+
+    @pytest.mark.parametrize(
+        ("baseline_factory", "n_per_arm"),
+        [("_bernoulli", 382), ("_pilot", 800)],
+    )
+    @pytest.mark.parametrize("solver", ["forward", "mde"])
+    def test_witness_budgets_refuse_without_a_numeric_plan(
+        self, solver, baseline_factory, n_per_arm
+    ):
+        baseline = getattr(self, baseline_factory)()
+        procedure = self._procedure("auto")
+        code = self._code(lambda: self._call(solver, n_per_arm, baseline, procedure))
+        assert code == self.FLOOR
+
+    @pytest.mark.parametrize("baseline_factory", ["_bernoulli", "_pilot"])
+    def test_required_size_respects_the_structural_floor(self, baseline_factory):
+        baseline = getattr(self, baseline_factory)()
+        procedure = self._procedure("auto")
+        tail = procedure.compiled_tail_alpha
+        assert tail == pytest.approx(0.025)
+        dense_min = self._dense_min_count(tail)
+        plan = self._call("required", 0, baseline, procedure)
+        # Each segment arm holds at least ceil(n/2) units when the segment
+        # holds n, so the cell floor 2 * dense_min forces n >= 4 * dense_min - 1.
+        assert plan.n_per_arm >= 4 * dense_min - 1
+        # The plan clears the floor: forward evaluates it without refusal, and one
+        # unit fewer is refused by the structural floor.
+        self._call("forward", plan.n_per_arm, baseline, procedure)
+        code = self._code(lambda: self._call("forward", plan.n_per_arm - 1, baseline, procedure))
+        assert code == self.FLOOR
+
+    @pytest.mark.parametrize("n_per_arm", [20_000, 2_000_000])
+    def test_rate_of_exactly_one_refuses_separately_at_every_size(self, n_per_arm):
+        procedure = self._procedure("auto")
+        baseline = self._bernoulli()
+        with pytest.raises(CodedError) as refusal:
+            self._call("forward", n_per_arm, baseline, procedure, r_a=1.0)
+        assert refusal.value.code == self.DEGENERATE
+        assert type(refusal.value.context["rate"]) is float
+        assert refusal.value.context["rate"] == 1.0
+        code = self._code(lambda: self._call("required", 0, baseline, procedure, r_a=1.0))
+        assert code == self.DEGENERATE
+
+    def test_dense_auto_segments_remain_contrastable(self):
+        # Negative control: at a dense budget every cell clears the floor, so the
+        # contrast is planned and its power is near one.
+        result = self._call("forward", 20_000, self._bernoulli(), self._procedure("auto"))
+        assert result.power > 0.99

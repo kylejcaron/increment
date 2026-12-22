@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from increment.decision import FixedInference
@@ -14,7 +16,9 @@ from increment.estimation.arm_contract import (
     MetricCapabilities,
     PlanningFamilyExpansion,
     RelativeDecisionPolicy,
+    percentile_winsor_outside_scope,
 )
+from increment.estimation.sequential import GaussianScoreMixture
 from increment.semantics.assignment import ParallelAssignment
 from increment.semantics.models import MethodSpec
 
@@ -119,3 +123,51 @@ def test_arm_contract_refusal_carries_code(code, build):
     with pytest.raises(InvalidRequestError) as exc_info:
         build()
     assert exc_info.value.code == code
+
+
+def _percentile_in_scope(**overrides: object) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "winsorization": "percentile",
+        "view": "total",
+        "segmented": False,
+        "identification": "randomized",
+        "dependence": "iid",
+        "inference": FixedInference(),
+        "alternative": "two-sided",
+        "adjusted": False,
+        "prior_present": False,
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_percentile_scope_admits_two_sided_fixed_iid_total():
+    assert percentile_winsor_outside_scope(**_percentile_in_scope()) is False
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"alternative": "greater"},
+        {"alternative": "less"},
+        {"view": "daily"},
+        {"segmented": True},
+        {"identification": "encouragement"},
+        {"dependence": "cluster"},
+        {"adjusted": True},
+        {"inference": GaussianScoreMixture()},
+        {"prior_present": True},
+    ],
+    ids=lambda overrides: next(iter(overrides)),
+)
+def test_percentile_scope_refuses_each_out_of_scope_axis(overrides):
+    assert percentile_winsor_outside_scope(**_percentile_in_scope(**overrides)) is True
+
+
+def test_percentile_scope_ignores_directional_alternative_without_percentile_winsor():
+    assert (
+        percentile_winsor_outside_scope(
+            **_percentile_in_scope(winsorization="fixed", alternative="greater")
+        )
+        is False
+    )

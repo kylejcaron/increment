@@ -21,6 +21,10 @@ class CanonicalJSONError(ValueError):
         self.code = code
 
 
+class CanonicalNumberError(CanonicalJSONError):
+    """A number lies outside the finite values and exact integer range canonical JSON admits."""
+
+
 def _json_value(value: object) -> object:
     mapping = _mapping(value)
     if mapping is not None:
@@ -36,11 +40,11 @@ def _json_value(value: object) -> object:
         return value
     if isinstance(value, int):
         if not -(2**53) < value < 2**53:
-            raise CanonicalJSONError("JSON integer exceeds exact range")
+            raise CanonicalNumberError("JSON integer exceeds exact range")
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise CanonicalJSONError(
+            raise CanonicalNumberError(
                 "canonical JSON numbers must be finite", code="artifact.digest.nonfinite"
             )
         return 0 if value == 0.0 else value
@@ -90,7 +94,7 @@ def canonical_model_value(value: object) -> object:
 
 def _jcs_float(value: float) -> bytes:
     if not math.isfinite(value):
-        raise CanonicalJSONError(
+        raise CanonicalNumberError(
             "canonical JSON numbers must be finite", code="artifact.digest.nonfinite"
         )
     if value == 0.0:
@@ -187,16 +191,28 @@ def canonical_digest_bytes(value: object) -> bytes:
     return canonical_json_bytes(_digest_value(value))
 
 
-def canonical_json_loads(payload: str) -> object:
+def canonical_json_loads(payload: str | bytes) -> Any:
     """Parse canonical JSON while preserving the writer's numeric domain."""
 
     def parse_int(token: str) -> int | float:
+        # A finite float below 1e21 prints in at most 22 characters; longer tokens are out
+        # of range, and int() of a very long token raises a plain ValueError.
+        if len(token) > 22:
+            raise CanonicalNumberError("JSON integer exceeds exact range")
         value = int(token)
         if -(2**53) < value < 2**53:
             return value
         parsed = float(token)
         if not math.isfinite(parsed) or _jcs_float(parsed).decode() != token:
-            raise CanonicalJSONError("JSON integer exceeds exact range")
+            raise CanonicalNumberError("JSON integer exceeds exact range")
+        return parsed
+
+    def parse_float(token: str) -> float:
+        parsed = float(token)
+        if not math.isfinite(parsed):
+            raise CanonicalNumberError(
+                "canonical JSON numbers must be finite", code="artifact.digest.nonfinite"
+            )
         return parsed
 
     def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
@@ -209,7 +225,18 @@ def canonical_json_loads(payload: str) -> object:
             result[key] = item
         return result
 
-    return json.loads(payload, parse_int=parse_int, object_pairs_hook=pairs)
+    def parse_constant(token: str) -> float:
+        raise CanonicalNumberError(
+            "canonical JSON numbers must be finite", code="artifact.digest.nonfinite"
+        )
+
+    return json.loads(
+        payload,
+        parse_int=parse_int,
+        parse_float=parse_float,
+        parse_constant=parse_constant,
+        object_pairs_hook=pairs,
+    )
 
 
 __all__ = [

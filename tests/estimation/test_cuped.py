@@ -19,6 +19,7 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import t as student_t
 
 from increment.errors import IncrementRuntimeWarning, InvalidRequestError
 from increment.estimation.advisory import ReadoutAdvisory
@@ -785,6 +786,16 @@ class TestCupedFit:
             expected = arm.mean_y() - fit.theta * (arm.mean_x() - fit.mean_x_pooled)
             assert fit.adjusted_mean(arm) == pytest.approx(expected, rel=1e-14)
 
+    def test_exact_anchor_is_the_rational_pooled_covariate_mean(self):
+        control, treatment = self._pair()
+        fit = fit_cuped([control, treatment])
+        total = control.n + treatment.n
+        exact = (
+            control.n * control.exact_mean_x() + treatment.n * treatment.exact_mean_x()
+        ) / total
+        assert fit.exact_mean_x_pooled == exact
+        assert fit.mean_x_pooled == pytest.approx(float(exact), rel=1e-14)
+
     def test_residual_var_is_the_centered_quadratic_form(self):
         control, treatment = self._pair()
         fit = fit_cuped([control, treatment])
@@ -925,7 +936,10 @@ class TestPooledAnchorProjections:
         assert result.abs_se is not None
         assert result.abs_se == pytest.approx(math.sqrt(v_abs), rel=1e-12)
         assert result.abs_se == pytest.approx(math.sqrt(t_adj.var / t_adj.n + c_adj.var / c_adj.n))
-        assert result.abs_diff == t_adj.mean - c_adj.mean
+        # The contrast is the fit's exact difference of the adjusted arm means, rounded once.
+        assert result.abs_diff == fit_cuped([control, treatment]).adjusted_contrast(
+            treatment, control
+        )
 
     def test_point_estimates_stay_on_their_own_scales(self):
         treatment, control, result = self._result()
@@ -2081,3 +2095,632 @@ def test_cuped_refusal_carries_code(code, build):
     with pytest.raises(InvalidRequestError) as exc_info:
         build()
     assert exc_info.value.code == code
+
+
+class TestCovariateTranslationLeavesNullUnchanged:
+    """A translation of the covariate is a change of units, not of the data, so
+    a true-null adjusted contrast must stay null. The witness has a within-arm
+    slope of 2**52: each arm's covariate mean must enter the adjustment exactly,
+    or its rounding error is multiplied by that slope."""
+
+    H = 2.0**-52
+    NOISE = (-1.0, -1.0, 1.0, 1.0)
+    CONTROL_TICKS = (0, 1, 0, 1)
+    TREATMENT_TICKS = (1, 2, 1, 2)
+
+    @classmethod
+    def _rows(cls, ticks: tuple[int, ...], copies: int) -> list[tuple[float, float]]:
+        """(tick, y) pairs; y = 8 + tick + noise/8 is exact in binary."""
+        return [
+            (float(tick), 8.0 + tick + eps / 8.0)
+            for _ in range(copies)
+            for tick, eps in zip(ticks, cls.NOISE, strict=True)
+        ]
+
+    @classmethod
+    def _arm(
+        cls,
+        ticks: tuple[int, ...],
+        *,
+        shift: float,
+        copies: int,
+        group_id: str,
+        effect: float = 0.0,
+    ) -> ArmStats:
+        rows = cls._rows(ticks, copies)
+        ys = [Fraction(y) + Fraction(effect) for _, y in rows]
+        xs = [Fraction(shift) + Fraction(t) * Fraction(cls.H) for t, _ in rows]
+        n = len(rows)
+        ref_y = float(sum(ys) / n)
+        ref_x = shift
+        return ArmStats(
+            study_id="s",
+            metric="rev",
+            group_id=group_id,
+            n=n,
+            ref_y=ref_y,
+            cy1=float(sum(y - Fraction(ref_y) for y in ys)),
+            cy2=float(sum((y - Fraction(ref_y)) ** 2 for y in ys)),
+            ref_x=ref_x,
+            cx1=float(sum(x - Fraction(ref_x) for x in xs)),
+            cx2=float(sum((x - Fraction(ref_x)) ** 2 for x in xs)),
+            cxy=float(
+                sum(
+                    (y - Fraction(ref_y)) * (x - Fraction(ref_x))
+                    for y, x in zip(ys, xs, strict=True)
+                )
+            ),
+            x_role="covariate",
+        )
+
+    @classmethod
+    def _exact_contrast(cls, *, shift: float, copies_treatment: int) -> Fraction:
+        """Oracle: exact adjusted contrast from exact rationals, no ArmStats."""
+        stats = []
+        for ticks, copies in ((cls.CONTROL_TICKS, 1), (cls.TREATMENT_TICKS, copies_treatment)):
+            rows = cls._rows(ticks, copies)
+            ys = [Fraction(y) for _, y in rows]
+            xs = [Fraction(shift) + Fraction(t) * Fraction(cls.H) for t, _ in rows]
+            n = len(rows)
+            my = sum(ys, Fraction(0)) / n
+            mx = sum(xs, Fraction(0)) / n
+            syx = sum(((y - my) * (x - mx) for y, x in zip(ys, xs, strict=True)), Fraction(0))
+            sxx = sum(((x - mx) ** 2 for x in xs), Fraction(0))
+            stats.append((n, my, mx, syx, sxx))
+        (n_c, my_c, mx_c, syx_c, sxx_c), (n_t, my_t, mx_t, syx_t, sxx_t) = stats
+        theta = ((syx_c / (n_c - 1)) / n_c + (syx_t / (n_t - 1)) / n_t) / (
+            (sxx_c / (n_c - 1)) / n_c + (sxx_t / (n_t - 1)) / n_t
+        )
+        return (my_t - my_c) - theta * (mx_t - mx_c)
+
+    @pytest.mark.parametrize("copies_treatment", [1, 3])
+    @pytest.mark.parametrize("shift", [0.0, 1.0])
+    def test_adjusted_contrast_survives_translation_for_a_true_null(
+        self, shift: float, copies_treatment: int
+    ):
+        control = self._arm(self.CONTROL_TICKS, shift=shift, copies=1, group_id="control")
+        treatment = self._arm(
+            self.TREATMENT_TICKS, shift=shift, copies=copies_treatment, group_id="treatment"
+        )
+        expected = self._exact_contrast(shift=shift, copies_treatment=copies_treatment)
+        assert expected == 0  # the oracle itself: a true null
+        control_adj, treatment_adj = cuped_adjust([control, treatment])
+        assert treatment_adj.mean - control_adj.mean == pytest.approx(0.0, abs=1e-12)
+
+    @pytest.mark.parametrize("shift", [0.0, 1.0])
+    def test_adjusted_contrast_keeps_a_true_effect_under_translation(self, shift: float):
+        """Control: translation must not erase a real effect. The treatment is the null
+        arm lifted by exactly 1, so the adjusted contrast stays 1 at every origin."""
+        control = self._arm(self.CONTROL_TICKS, shift=shift, copies=1, group_id="control")
+        treatment = self._arm(
+            self.TREATMENT_TICKS, shift=shift, copies=1, group_id="treatment", effect=1.0
+        )
+        control_adj, treatment_adj = cuped_adjust([control, treatment])
+        assert treatment_adj.mean - control_adj.mean == pytest.approx(1.0, abs=1e-12)
+
+
+class TestContrastSaturatesPastFloatRange:
+    """An exact contrast beyond float64 is an infinity of its sign, and a
+    non-finite slope reaches the caller as a non-finite value, never as a bare
+    ``OverflowError`` or ``ValueError`` from ``Fraction``."""
+
+    @staticmethod
+    def _arm(group_id: str, ref_y: float) -> ArmStats:
+        return ArmStats(
+            study_id="s",
+            metric="rev",
+            group_id=group_id,
+            n=2,
+            ref_y=ref_y,
+            cy1=0.0,
+            cy2=0.0,
+            ref_x=0.0,
+            cx1=0.0,
+            cx2=0.0,
+            cxy=0.0,
+            x_role="covariate",
+        )
+
+    def test_adjusted_contrast_is_an_infinity_not_an_overflow(self):
+        treatment = self._arm("treatment", 1e308)
+        control = self._arm("control", -1e308)
+        fit = CupedFit(theta=1.0, mean_x_pooled=0.0, arms=(control, treatment))
+        assert fit.adjusted_contrast(treatment, control) == math.inf
+
+    def test_non_finite_slope_yields_non_finite_levels(self):
+        treatment = self._arm("treatment", 1.0)
+        control = self._arm("control", 0.0)
+        fit = CupedFit(theta=math.inf, mean_x_pooled=0.0, arms=(control, treatment))
+        assert not math.isfinite(fit.adjusted_mean(treatment))
+        assert not math.isfinite(fit.adjusted_contrast(treatment, control))
+
+
+class TestRatioCupedSignedAdjustedNumerators:
+    """Adjusted ratio arms with signed numerators keep the additive Welch row.
+
+    The additive difference, its standard error, and its reference live on the
+    projected scale and must not depend on whether an adjusted numerator is
+    positive. Only the log-scale relative lift is ineligible.
+    """
+
+    @pytest.mark.parametrize(
+        ("control_level", "treatment_level"),
+        [(0.0, 2.0), (-3.0, -1.0), (2.0, 0.0)],
+        ids=["control-zero", "both-negative", "treatment-zero"],
+    )
+    def test_nonpositive_adjusted_numerator_keeps_the_additive_welch_row(
+        self, control_level, treatment_level
+    ):
+        """80 units per arm, balanced covariate x, residual e orthogonal to x.
+
+        Adjusted numerators equal the arm levels and the denominator is 2, so the
+        ratio difference is (L_t - L_c) / 2. The residual variance is Var(e) = 80/79,
+        the per-arm ratio variance is (80/79) / (4 * 80), so the SE is
+        sqrt(2 / (4 * 79)) and the equal-variance Welch df is 158.
+        """
+        n = 80
+        x = np.repeat([-2.0, -1.0, 1.0, 2.0], 20)
+        e = np.tile([1.0, -1.0], 40)
+        den = np.full(n, 2.0)
+        arms = [
+            _ratio_arm("control", control_level + x + e, den, x),
+            _ratio_arm("treatment", treatment_level + x + e, den, x),
+        ]
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        diff = (treatment_level - control_level) / 2.0
+        se = math.sqrt(2.0 / (4.0 * 79.0))
+        half_width = student_t.isf(0.025, 158.0) * se
+        assert row.lift is None
+        assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert row.abs_diff == pytest.approx(diff)
+        assert row.abs_se == pytest.approx(se)
+        assert row.abs_reference_df == pytest.approx(158.0)
+        assert row.abs_lb == pytest.approx(diff - half_width)
+        assert row.abs_ub == pytest.approx(diff + half_width)
+
+    @staticmethod
+    def _projected_arms(shift: float = 0.0):
+        """Four units per arm over (x, e) in {-1, 1}^2 with denominator 8 + x.
+
+        The control numerator is 2 + 2x + e and the treatment numerator is 2x + e,
+        each optionally shifted by shift * denominator.
+        """
+        x = np.array([-1.0, -1.0, 1.0, 1.0])
+        e = np.array([-1.0, 1.0, -1.0, 1.0])
+        den = 8.0 + x
+        return [
+            _ratio_arm("control", 2.0 + 2.0 * x + e + shift * den, den, x),
+            _ratio_arm("treatment", 2.0 * x + e + shift * den, den, x),
+        ]
+
+    def test_zero_treatment_numerator_keeps_the_additive_row(self):
+        """Adjusted ratios are 1/4 (control) and 0 (treatment), so the additive
+        difference is -1/4 with variance 65/6144 and Welch df 6."""
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(self._projected_arms()),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.lift is None
+        assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert row.abs_diff == pytest.approx(-0.25)
+        assert row.abs_se == pytest.approx(math.sqrt(65.0 / 6144.0))
+        assert row.abs_reference_df == pytest.approx(6.0)
+
+    @pytest.mark.parametrize(
+        ("shift", "relative_eligible"),
+        [(1.0, True), (-1.0, False)],
+        ids=["plus-denominator", "minus-denominator"],
+    )
+    def test_shifting_numerators_by_the_denominator_moves_only_relative_eligibility(
+        self, shift, relative_eligible
+    ):
+        """N -> N + s * D shifts every ratio by s, so the additive difference and its
+        SE are unchanged. Only the log-scale relative lift eligibility moves."""
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(self._projected_arms(shift)),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.abs_diff == pytest.approx(-0.25)
+        assert row.abs_se == pytest.approx(math.sqrt(65.0 / 6144.0))
+        assert row.abs_reference_df == pytest.approx(6.0)
+        if relative_eligible:
+            assert row.lift is not None
+            assert row.relative_unavailable_reason is None
+        else:
+            assert row.lift is None
+            assert row.relative_unavailable_reason == "nonpositive_arm_mean"
+
+    @staticmethod
+    def _unequal_arms(shift: float = 0.0):
+        """Control has four units and treatment eight, both balanced on x with denominator
+        8 + x. The treatment numerator is 2x + e over the duplicated pattern, so its adjusted
+        mean is exactly zero; the control numerator is 2 + 2x + e. Each is optionally shifted
+        by shift * denominator."""
+        x = np.array([-1.0, -1.0, 1.0, 1.0])
+        e = np.array([-1.0, 1.0, -1.0, 1.0])
+        x_t, e_t = np.tile(x, 2), np.tile(e, 2)
+        den_c, den_t = 8.0 + x, 8.0 + x_t
+        return [
+            _ratio_arm("control", 2.0 + 2.0 * x + e + shift * den_c, den_c, x),
+            _ratio_arm("treatment", 2.0 * x_t + e_t + shift * den_t, den_t, x_t),
+        ]
+
+    def test_unequal_arm_sizes_keep_the_anchored_se_equal_to_the_projected_path(self):
+        """The +denominator shift keeps positive numerators and so goes through
+        _projected; the zero-numerator row must report the same additive SE. Equal arm
+        sizes cannot tell the anchor weights apart, so the arms here differ in size."""
+
+        def additive_row(shift):
+            computation = estimate_lift(
+                metrics=[_ratio_metric()],
+                summary=_summary_df(self._unequal_arms(shift)),
+                control_group="control",
+                methods=[Method(name="cuped", variance_reduction="cuped")],
+            )
+            assert computation.failures == {}
+            (row,) = computation.results
+            return row
+
+        anchored = additive_row(0.0)
+        projected = additive_row(1.0)
+        assert anchored.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert anchored.abs_diff == pytest.approx(-0.25)
+        assert projected.relative_unavailable_reason is None
+        assert anchored.abs_se == pytest.approx(projected.abs_se, rel=1e-12)
+        assert anchored.abs_reference_df == pytest.approx(projected.abs_reference_df)
+
+    @staticmethod
+    def _expansion_arms():
+        """Two units per arm, unit denominator. Control (X, N) = (4, 1), (6, 3);
+        treatment (X, N) = (0, 1), (2, 5). A healthy sibling metric rides along."""
+        ones = np.ones(2)
+        return [
+            _ratio_arm("control", np.array([1.0, 3.0]), ones, np.array([4.0, 6.0])),
+            _ratio_arm("treatment", np.array([1.0, 5.0]), ones, np.array([0.0, 2.0])),
+            _ratio_arm(
+                "control", np.array([4.0, 6.0]), ones, np.array([0.0, 1.0]), metric="healthy"
+            ),
+            _ratio_arm(
+                "treatment", np.array([5.0, 7.0]), ones, np.array([0.0, 1.0]), metric="healthy"
+            ),
+        ]
+
+    def test_scalar_sensitivity_does_not_abort_the_unadjusted_decision(self):
+        """Pooled theta is 1.5, so adjusted numerators are -1 (control) and 6
+        (treatment): sensitivity difference 7, SE sqrt(0.5). The unadjusted decision is
+        difference 1, SE sqrt(5), and must survive the sensitivity row."""
+        healthy = RatioMetric(
+            name="healthy",
+            entity="user",
+            numerator=Measure(fact="num"),
+            denominator=Measure(fact="den"),
+        )
+        computation = estimate_lift(
+            metrics=[_ratio_metric(), healthy],
+            summary=_summary_df(self._expansion_arms()),
+            control_group="control",
+            methods=[
+                Method.unadjusted(name="unadjusted"),
+                Method(name="cuped", variance_reduction="cuped"),
+            ],
+            method_roles={"unadjusted": "decision", "cuped": "sensitivity"},
+        )
+        assert computation.failures == {}
+        rows = {(r.metric, r.method): r for r in computation.results}
+        decision = rows[("ratio_rev", "unadjusted")]
+        assert decision.abs_diff == pytest.approx(1.0)
+        assert decision.abs_se == pytest.approx(math.sqrt(5.0))
+        sensitivity = rows[("ratio_rev", "cuped")]
+        assert sensitivity.lift is None
+        assert sensitivity.relative_unavailable_reason == "nonpositive_arm_mean"
+        assert sensitivity.abs_diff == pytest.approx(7.0)
+        assert sensitivity.abs_se == pytest.approx(math.sqrt(0.5))
+        assert rows[("healthy", "cuped")].abs_diff is not None
+
+    def test_removing_the_sensitivity_leaves_the_decision_unchanged(self):
+        """Without the scalar sensitivity, the unadjusted decision is unchanged."""
+        arms = self._expansion_arms()[:2]
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method.unadjusted(name="unadjusted")],
+            method_roles={"unadjusted": "decision"},
+        )
+        assert computation.failures == {}
+        (row,) = computation.results
+        assert row.abs_diff == pytest.approx(1.0)
+        assert row.abs_se == pytest.approx(math.sqrt(5.0))
+
+
+def _centered_covariate_arm(group_id: str, rows: list[tuple[float, float]]) -> ArmStats:
+    """Centered moments of (covariate, outcome) rows, as an arm summary stores them."""
+    n = len(rows)
+    ref_x = float(sum(Fraction(x) for x, _ in rows) / n)
+    ref_y = float(sum(Fraction(y) for _, y in rows) / n)
+    dx = [x - ref_x for x, _ in rows]
+    dy = [y - ref_y for _, y in rows]
+    return ArmStats(
+        study_id="exp_cuped",
+        metric="rev",
+        group_id=group_id,
+        n=n,
+        ref_y=ref_y,
+        cy1=sum(dy),
+        cy2=sum(v * v for v in dy),
+        ref_x=ref_x,
+        cx1=sum(dx),
+        cx2=sum(v * v for v in dx),
+        cxy=sum(a * b for a, b in zip(dx, dy, strict=True)),
+        x_role="covariate",
+    )
+
+
+def _adjusted_se_bounds(rows_c: list[tuple[float, float]], rows_t: list[tuple[float, float]]):
+    """Welch SE bounds of the CUPED-adjusted means, from exact rationals over the raw rows.
+
+    The slope is the pooled within-arm ratio, which equals the engine's inverse-n weighted
+    form for equal arm sizes. Each adjusted sum of squares is widened by twice the rounding
+    budget of subnormal stored moments: n * 2**-1074 per arm, doubled for the derived variance.
+    """
+    from decimal import Decimal, localcontext
+
+    def exact_centered(rows: list[tuple[float, float]]) -> tuple[list[Fraction], list[Fraction]]:
+        m = len(rows)
+        xs = [Fraction(x) for x, _ in rows]
+        ys = [Fraction(y) for _, y in rows]
+        mx, my = sum(xs, Fraction(0)) / m, sum(ys, Fraction(0)) / m
+        return [x - mx for x in xs], [y - my for y in ys]
+
+    arms = [exact_centered(rows_c), exact_centered(rows_t)]
+    sxy = sum((dx * dy for dxs, dys in arms for dx, dy in zip(dxs, dys, strict=True)), Fraction(0))
+    sxx = sum((dx * dx for dxs, _ in arms for dx in dxs), Fraction(0))
+    theta = sxy / sxx
+    ss_c, ss_t = (
+        sum(((dy - theta * dx) ** 2 for dx, dy in zip(dxs, dys, strict=True)), Fraction(0))
+        for dxs, dys in arms
+    )
+    n = len(rows_c)
+    budget = 2 * n * Fraction(2.0**-1074)
+
+    def se(ss_arm_c: Fraction, ss_arm_t: Fraction) -> float:
+        var_term = (ss_arm_c + ss_arm_t) / (n - 1) / n
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return float((Decimal(var_term.numerator) / Decimal(var_term.denominator)).sqrt())
+
+    return se(ss_c - budget, ss_t - budget), se(ss_c + budget, ss_t + budget)
+
+
+@pytest.mark.parametrize("scale", [1.0, 4e-161])
+def test_scalar_cuped_additive_se_survives_a_subnormal_adjusted_variance(scale: float):
+    """Y = scale * (10 + T + X + E), with X and E in {-1, 1} balanced over 250 units per cell.
+
+    Each arm has n=1000, the pooled slope is ``scale``, and the adjusted residual is
+    ``scale * E``. The exact Welch SE is ``scale * sqrt(2 / 999)``. At 4e-161 the adjusted
+    sum of squares is subnormal, and the sqrt(var / n) form withheld abs_se.
+    """
+    cells = [(x, e) for x in (-1.0, 1.0) for e in (-1.0, 1.0)] * 250
+    rows_c = [(x, scale * (10.0 + x + e)) for x, e in cells]
+    rows_t = [(x, scale * (11.0 + x + e)) for x, e in cells]
+    control = _centered_covariate_arm("control", rows_c)
+    treatment = _centered_covariate_arm("treatment", rows_t)
+    (result,) = _cuped_computation(_mean_metric(), [control, treatment]).results
+    lower, upper = _adjusted_se_bounds(rows_c, rows_t)
+    assert result.abs_se is not None
+    assert lower * (1 - 1e-12) <= result.abs_se <= upper * (1 + 1e-12)
+    assert result.abs_diff == pytest.approx(scale, rel=1e-12)
+    assert result.abs_lb < result.abs_diff < result.abs_ub
+
+
+def _exact_centered(
+    cross: float | None, a_sum: float | None, b_sum: float | None, n: int
+) -> Fraction:
+    """Exact centered sum of cross products, from retained raw sums and first moments."""
+    assert cross is not None and a_sum is not None and b_sum is not None
+    return Fraction(cross) - Fraction(a_sum) * Fraction(b_sum) / n
+
+
+class TestRatioCupedPropagatesNearProportionalResidual:
+    """A numerator that is twice the denominator plus a 1e-6 noise term leaves a
+    ratio residual about 1e-12 of the component scale.
+
+    The fitted-slope moments are stored as floats. Each is checked against its
+    exact value over the retained raw sums to a few ulps, and the ratio residual
+    is then evaluated exactly over those stored moments. A residual this small is
+    about 1e-12 of the moments' scale, so the rounding of the stored moments sets
+    the floor of the propagated SE and is not asserted away.
+    """
+
+    def test_propagated_ratio_se_matches_the_rational_residual_quadratic(self):
+        rng = np.random.default_rng(2024)
+        arms = []
+        for group, shift in (("control", 0.0), ("treatment", 0.2)):
+            n = 4000
+            x = rng.normal(10.0, 2.0, n)
+            den = 5.0 + 0.5 * x + rng.normal(0.0, 1.0, n) + shift
+            num = 2.0 * den + 1e-6 * rng.normal(0.0, 1.0, n)
+            arms.append(_ratio_arm(group, num, den, x))
+        control, treatment = arms
+        fit = fit_ratio_cuped([control, treatment])
+        slope_num, slope_den = fit.numerator.theta, fit.denominator.theta
+
+        for arm in (control, treatment):
+            dof = arm.n - 1
+            s_yy = _exact_centered(arm.cy2, arm.cy1, arm.cy1, arm.n)
+            s_xx = _exact_centered(arm.cx2, arm.cx1, arm.cx1, arm.n)
+            s_yx = _exact_centered(arm.cxy, arm.cy1, arm.cx1, arm.n)
+            s_dd = _exact_centered(arm.cden2, arm.cden1, arm.cden1, arm.n)
+            s_dx = _exact_centered(arm.cxden, arm.cden1, arm.cx1, arm.n)
+            s_yd = _exact_centered(arm.cyden, arm.cy1, arm.cden1, arm.n)
+            a, b = Fraction(slope_num), Fraction(slope_den)
+            var_num = (s_yy - 2 * a * s_yx + a * a * s_xx) / dof
+            var_den = (s_dd - 2 * b * s_dx + b * b * s_xx) / dof
+            cov = (s_yd - b * s_yx - a * s_dx + a * b * s_xx) / dof
+
+            moments = fit.at_fitted_slopes(arm)
+            for stored, exact in (
+                (moments.var_num, var_num),
+                (moments.cov_num_den, cov),
+                (moments.var_den, var_den),
+            ):
+                assert abs(Fraction(stored) - exact) <= 4 * math.ulp(stored)
+
+            r = Fraction(moments.num_bar) / Fraction(moments.den_bar)
+            q = (
+                Fraction(moments.var_num)
+                - 2 * r * Fraction(moments.cov_num_den)
+                + r * r * Fraction(moments.var_den)
+            )
+            expected = math.sqrt(q / (arm.n * Fraction(moments.den_bar) ** 2))
+
+            _, se = ratio_abs_diff_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+            )
+            assert se > 0.0
+            assert se == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+class TestRatioCupedZeroVarianceCancellation:
+    """Adjusted moments that clamp to zero while built from much larger pre-adjustment moments keep
+    the cancellation rounding of their covariance, which the zero-variance screen must accept."""
+
+    def test_identical_arms_with_large_covariate_are_not_refused(self):
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([-9999.0, 10001.0, -9999.0, 10001.0])
+        den = np.array([1.0, 20001.0, 1.0, 20001.0])
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+        fit = fit_ratio_cuped(arms)
+        for moments in fit.relative_moments(arms[1], arms[0]):
+            _, se = ratio_log_mean_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                group_id="treatment",
+                metric="ratio_rev",
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+        for moments in fit.absolute_moments(arms[1], arms[0]):
+            _, se = ratio_abs_diff_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+
+    def test_identical_arms_with_large_covariate_reach_the_zero_variance_guard(self):
+        """Through the engine, each arm's cancellation bound reaches both standard errors, so
+        the identical arms pass the covariance screen and stop at the zero-variance guard."""
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([-9999.0, 10001.0, -9999.0, 10001.0])
+        den = np.array([1.0, 20001.0, 1.0, 20001.0])
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+
+        (failure,) = computation.failures.values()
+        assert failure.code == "estimation.engine.lift_guard"
+        assert failure.context["reason"] == "zero_variance"
+
+    def test_large_arm_means_do_not_overflow_the_cancellation_bound(self):
+        """Arm means near 1e200 square past float range. The bound is exact, so the adjusted
+        moments still build and their standard errors stay finite."""
+        arms = [
+            ArmStats(
+                study_id="exp",
+                metric="ratio_rev",
+                group_id=group_id,
+                n=10,
+                ref_y=1e200,
+                cy1=0.0,
+                cy2=18.0,
+                ref_x=0.0,
+                cx1=0.0,
+                cx2=18.0,
+                cxy=0.0,
+                x_role="covariate",
+                ref_den=1e200,
+                cden1=0.0,
+                cden2=18.0,
+                cyden=9.0,
+                cxden=0.0,
+            )
+            for group_id in ("control", "treatment")
+        ]
+        fit = fit_ratio_cuped(arms)
+        for moments in fit.relative_moments(arms[1], arms[0]):
+            _, se = ratio_log_mean_se(
+                moments.num_bar,
+                moments.den_bar,
+                moments.var_num,
+                moments.var_den,
+                moments.cov_num_den,
+                moments.n,
+                group_id="treatment",
+                metric="ratio_rev",
+                cov_rounding_bound_sq=moments.cov_rounding_bound_sq,
+            )
+            assert math.isfinite(se)
+
+    @pytest.mark.parametrize(
+        "mirror_denominator", [False, True], ids=["cov_negative", "cov_positive"]
+    )
+    def test_small_positive_adjusted_variances_are_not_refused(self, mirror_denominator):
+        """Adjusted variances near 7e-9 are positive, so the zero-variance guard does not apply,
+        yet their covariance keeps the cancellation rounding of much larger moments. Mirroring the
+        denominator flips the sign of that covariance. Both signs are within that rounding and
+        must reach the interval through estimate_lift."""
+        e = 2.0**-13
+        x = np.array([-70000.0, 70000.0, -70000.0, 70000.0])
+        y = np.array([1 - 10000 - e, 1 + 10000 - e, 1 - 10000 + e, 1 + 10000 + e])
+        den = np.array([10001 - 10000 - e, 10001 + 10000 + e, 10001 - 10000 + e, 10001 + 10000 - e])
+        if mirror_denominator:
+            den = 2 * den.mean() - den
+        arms = [_ratio_arm(group, y, den, x) for group in ("control", "treatment")]
+
+        computation = estimate_lift(
+            metrics=[_ratio_metric()],
+            summary=_summary_df(arms),
+            control_group="control",
+            methods=[Method(name="cuped", variance_reduction="cuped")],
+        )
+
+        assert not computation.failures
+        (result,) = computation.results
+        lift = result.require_lift()
+        assert lift.lb is not None and lift.ub is not None
+        assert math.isfinite(lift.lb) and math.isfinite(lift.ub)
+        assert lift.lb < lift.ub

@@ -5,10 +5,11 @@ from fractions import Fraction
 from typing import Any
 
 import pytest
+from ibis.backends.duckdb import Backend as DuckDBBackend
 
 from increment import View, from_frame, from_moments, from_unit_day_artifact, workflows
 from increment.artifacts import publish_unit_day_artifact
-from increment.errors import CapabilityError, InvalidRequestError
+from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.results import LiftEstimate
 from increment.estimators import (
     SequentialCell,
@@ -114,6 +115,86 @@ def test_initial_native_mapping_mismatch_refuses_before_querying_new_recipe(reci
         assert exc.value.code == "sequential.source.invalid"
     finally:
         connection.disconnect()
+
+
+def _explicit_mean_plan(specs, design):
+    """A caller-written asymptotic registration bound to *design*."""
+    from increment.frame import synthesise_metric
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+    from increment.sequential_source import frame_observation_mapping, sequential_definition_id
+    from tests.asymptotic_cases import mean_model, mean_registration
+
+    registration = mean_registration(
+        definitions_id=sequential_definition_id(
+            [synthesise_metric(s) for s in specs],
+            design,
+            transformations=specs,
+            source_mapping=frame_observation_mapping(
+                unit="unit", group="arm", date=None, exposure_date="exposure"
+            ),
+        ),
+        models=(mean_model("outcome"),),
+    )
+    return AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(kind="asymptotic_mean", registration=registration),
+    )
+
+
+@pytest.mark.grid("each declared non-independent scheme on both laws and both registration routes")
+@pytest.mark.parametrize("law", ["bernoulli", "scalar_mean"])
+@pytest.mark.parametrize("scheme", ["blocked", "adaptive", "quota", "fixed_counts"])
+@pytest.mark.parametrize("registered", ["automatic", "explicit"])
+def test_non_independent_assignment_refuses_before_frame_access(law, scheme, registered):
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme=scheme,
+    )
+    if law == "bernoulli":
+        specs = [MetricSpec(name="outcome", type="conversion")]
+        kind = "always_valid"
+        explicit = _plan(specs, "bernoulli", design=design)
+    else:
+        specs = [MetricSpec(name="outcome", type="mean")]
+        kind = "asymptotic_mean"
+        explicit = _explicit_mean_plan(specs, design)
+    automatic = AnalysisPlan(primary="outcome", inference=InferenceSpec(kind=kind))
+    plan = explicit if registered == "explicit" else automatic
+    with pytest.raises(CapabilityError) as exc:
+        from_frame(
+            UnreadFrame(),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            exposure_date="exposure",
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            design=design,
+        )
+    assert exc.value.code == "sequential.route.unsupported"
+    assert exc.value.context["allocation_scheme"] == scheme
+
+
+@pytest.mark.parametrize("scheme", [None, "independent"])
+def test_independent_or_omitted_assignment_still_registers_automatically(scheme):
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(
+        control_group="control",
+        allocation={"control": 0.5, "treatment": 0.5},
+        allocation_scheme=scheme,
+    )
+    specs = [MetricSpec(name="outcome", type="conversion")]
+    plan = AnalysisPlan(primary="outcome", inference=InferenceSpec(kind="always_valid"))
+    experiment, resolver = _summary(_arm_rows(("control", "treatment")), specs, plan, design)
+    assert sequential_snapshot(experiment, resolver) is not None
+    assert design.allocation_scheme == scheme
 
 
 def test_negative_bernoulli_null_ratio_refuses_at_registration():
@@ -693,10 +774,20 @@ def test_native_registration_freeze_survives_artifact_publish_and_reopen(tmp_pat
     connection, definitions, experiment, resolver = _native_pair(tmp_path, "scalar_mean")
     try:
         final_day = _final_window_day(experiment, resolver)
+        early = capture_sequential(
+            experiment, resolver, finalized=True, as_of=final_day - timedelta(days=1)
+        )
+        assert len(early.records) == 0 and not early.frozen
         completed = capture_sequential(
             experiment, resolver, finalized=True, as_of=final_day, freeze=["outcome"]
         )
         assert completed.frozen[0].cell.metric == "outcome"
+        with pytest.raises(CapabilityError) as raised:
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=final_day, previous=early
+            )
+        assert raised.value.code == "sequential.continuation.rewrite"
+        assert sequential_snapshot(experiment, resolver).frozen == completed.frozen
         context = artifact_context(definitions, definitions.experiments[0], "error")
         store = WarehouseArtifactStore(connection, schema_name="freeze_artifacts")
         reference = publish_unit_day_artifact(experiment, resolver, store)
@@ -709,6 +800,12 @@ def test_native_registration_freeze_survives_artifact_publish_and_reopen(tmp_pat
             )
             assert restored.frozen == completed.frozen
             assert restored.prefix_id == completed.prefix_id
+            with pytest.raises(CapabilityError) as raised:
+                capture_sequential(
+                    adopted_experiment, adopted, finalized=True, as_of=final_day, previous=early
+                )
+            assert raised.value.code == "sequential.continuation.rewrite"
+            assert sequential_snapshot(adopted_experiment, adopted).frozen == completed.frozen
     finally:
         resolver.close()
         connection.disconnect()
@@ -1498,6 +1595,176 @@ def test_automatic_segments_on_a_unit_panel_match_the_manual_registration():
     assert {row.dimension_value for row in auto_rows} == set(levels)
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("key", ["safe", "v0"])
+def test_panel_segment_named_like_a_scratch_column_keeps_occupied_and_absent_cells(key):
+    """A declared segment key may match a model scratch column name.
+
+    Eight units, four per arm, all observed at level x; z is declared and unobserved.
+    Expected counts come from the event table below, not from the implementation.
+    """
+    import pyarrow as pa
+
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    specs = [MetricSpec(name="outcome", type="conversion", window_days=2)]
+    levels = ("x", "z")
+    automatic = AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(kind="always_valid", segments={key: levels}),
+    )
+    roster = tuple(
+        SequentialCell(
+            metric="outcome",
+            group_id="treatment",
+            segment=((key, level),),
+            family=True,
+            alpha=Fraction(0.05),
+        )
+        for level in levels
+    )
+    manual = AnalysisPlan(
+        primary="outcome",
+        inference=InferenceSpec(
+            kind="always_valid",
+            registration=_explicit_bernoulli(specs, roster, design=design, date="day"),
+        ),
+    )
+    converted = {0, 1, 4, 5, 6}
+    rows = []
+    for i in range(8):
+        arm = "control" if i < 4 else "treatment"
+        for day in range(3):
+            rows.append(
+                {
+                    "unit": f"{i:04d}-{arm}",
+                    "arm": arm,
+                    "day": day,
+                    "exposed": 0,
+                    key: "x",
+                    "outcome": int(day == 1 and i in converted),
+                }
+            )
+    table = pa.Table.from_pylist(rows)
+
+    def panel(plan):
+        return from_frame(
+            table,
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="exposed",
+            design=design,
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            observation_end=10,
+        )
+
+    def chained(plan):
+        experiment, resolver = panel(plan)
+        early = capture_sequential(experiment, resolver, finalized=True, as_of=1)
+        continued = capture_sequential(
+            experiment, resolver, finalized=True, as_of=2, previous=early
+        )
+        return experiment, resolver, early, continued
+
+    experiment, resolver, early, snapshot = chained(automatic)
+    assert (early.reveal_cursor, snapshot.reveal_cursor) == (1, 2)
+    assert snapshot == chained(manual)[3]
+    assert {(state.segment, state.n > 0) for state in snapshot.states} == {
+        (((key, "x"),), True),
+        (((key, "z"),), False),
+    }
+    for group, successes in (("control", 2), ("treatment", 3)):
+        state = snapshot.arm("outcome", group, ((key, "x"),))
+        assert (state.n, state.successes) == (4, successes)
+        assert snapshot.arm("outcome", group, ((key, "z"),)).n == 0
+
+    rows = view_readout(experiment, resolver, View(view="breakout", grain="total"))
+    by_level = {row.dimension_value: row for row in rows}
+    assert set(by_level) == set(levels)
+    assert by_level["z"].discovery is False
+    assert by_level["z"].sequential_result.checkpoint.status == "missing"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("key", ["safe", "d0"])
+def test_panel_ratio_segment_named_like_a_denominator_column_keeps_every_cell(key):
+    """A ratio model's denominator scratch column must not collide with a declared key.
+
+    Eight units, four per arm, observed at level x only; z is declared and unobserved.
+    The ratio metric and a conversion metric share the panel, so both model roles run.
+    """
+    import pyarrow as pa
+
+    from increment.semantics.design import Randomized
+    from increment.semantics.models import AnalysisPlan, InferenceSpec
+
+    design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    specs = [
+        MetricSpec(name="amount", type="ratio", numerator="num", denominator="den", window_days=2),
+        MetricSpec(name="conv", type="conversion", window_days=2),
+    ]
+    levels = ("x", "z")
+    plan = AnalysisPlan(
+        primary="amount",
+        inference=InferenceSpec(kind="asymptotic_mean", segments={key: levels}),
+    )
+    converted = {0, 1, 4, 5, 6}
+    rows = []
+    for i in range(8):
+        arm = "control" if i < 4 else "treatment"
+        for day in range(3):
+            rows.append(
+                {
+                    "unit": f"{i:04d}-{arm}",
+                    "arm": arm,
+                    "day": day,
+                    "exposed": 0,
+                    key: "x",
+                    "num": 1 + i % 3 if day == 1 else 0,
+                    "den": 2 if day == 1 else 0,
+                    "conv": int(day == 1 and i in converted),
+                }
+            )
+    table = pa.Table.from_pylist(rows)
+    experiment, resolver = from_frame(
+        table,
+        shape="panel",
+        unit="unit",
+        group="arm",
+        date="day",
+        exposure_date="exposed",
+        design=design,
+        metrics=specs,
+        experiment_id="experiment",
+        plan=plan,
+        observation_end=10,
+    )
+    snapshot = capture_sequential(experiment, resolver, finalized=True, as_of=2)
+    occupied = {
+        (metric, group, ((key, "x"),), True)
+        for metric in ("amount", "conv")
+        for group in ("control", "treatment")
+    }
+    absent = {
+        (metric, group, ((key, "z"),), False)
+        for metric in ("amount", "conv")
+        for group in ("control", "treatment")
+    }
+    assert {
+        (state.metric, state.group_id, state.segment, state.n > 0) for state in snapshot.states
+    } == occupied | absent
+    for group, successes in (("control", 2), ("treatment", 3)):
+        state = snapshot.arm("conv", group, ((key, "x"),))
+        assert (state.n, state.mean) == (4, (Fraction(successes, 4),))
+        assert snapshot.arm("amount", group, ((key, "x"),)).n == 4
+
+
 @pytest.mark.integration
 def test_automatic_segments_under_an_explicit_bh_view_read_out_at_the_view_level():
     """A declared BH breakout view selects at its own q, and the readout requires
@@ -2050,10 +2317,63 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         assert_support(
             "experiment_window_compatibility", "window_artifact_supported", artifact_snapshot
         )
-        # prefix_id/records order depends on accumulation order; identity and state do not.
+        # Native (naive UTC) and artifact (aware UTC) producers must emit identical record
+        # proofs for the same source, and each must continue the other's checkpoint.
         assert native_snapshot.registration == artifact_snapshot.registration
         assert native_snapshot.states == artifact_snapshot.states
         assert len(native_snapshot.records) == len(artifact_snapshot.records)
+        assert [p.digest for p in native_snapshot.records] == [
+            p.digest for p in artifact_snapshot.records
+        ]
+        later = as_of + timedelta(days=1)
+        continued = capture_sequential(
+            adopted_experiment,
+            adopted_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        native_next = capture_sequential(
+            native_experiment,
+            native_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert [p.digest for p in continued.records] == [p.digest for p in native_next.records]
+        assert continued.states == native_next.states
+        native_from_artifact = capture_sequential(
+            native_experiment,
+            native_resolver,
+            finalized=True,
+            as_of=later,
+            previous=artifact_snapshot,
+        )
+        assert [p.digest for p in native_from_artifact.records] == [
+            p.digest for p in continued.records
+        ]
+        assert native_from_artifact.states == continued.states
+        recaptured = capture_sequential(
+            adopted_experiment,
+            adopted_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert recaptured == continued
+
+        reopened = WarehouseArtifactStore(connection, schema_name="artifacts")  # ty: ignore[invalid-argument-type]
+        reopened_experiment, reopened_resolver = from_unit_day_artifact(
+            reopened, ref, expected_context=context
+        )
+        reopened_next = capture_sequential(
+            reopened_experiment,
+            reopened_resolver,
+            finalized=True,
+            as_of=later,
+            previous=native_snapshot,
+        )
+        assert reopened_next == continued
 
         raw = {"definitions": defs.model_dump(include={"dialect"}), "on_mixed_assignment": "error"}
         legacy = bind_automatic_sequential_plan(
@@ -2064,6 +2384,109 @@ def test_registered_native_and_artifact_capture_share_source_identity():
         assert refused.value.code == "sequential.source.invalid"
     finally:
         connection.disconnect()
+
+
+def _exact_second_definitions():
+    from increment.semantics.models import AnalysisPlan, Definitions, InferenceSpec
+    from tests.parity_harness import dataset as ds
+
+    plan = AnalysisPlan(primary="purchase_rate", inference=InferenceSpec(kind="always_valid"))
+    definition = ds.multiplicity_definitions_dict(plan=plan)
+    definition["metrics"] = [m for m in definition["metrics"] if m["name"] == "purchase_rate"]
+    allocation = {"control": 0.5, "treatment_a": 0.5}
+    definition["experiments"][0].update(start="2025-01-01", end="2025-01-10", allocation=allocation)
+    return Definitions.model_validate(definition), allocation
+
+
+def _exact_second_rows(mutate=None):
+    """Two arms of exact-second exposures; the first enrollment is 2025-01-01 00:00:00 naive."""
+    import datetime as dt
+
+    from tests.parity_harness import dataset as ds
+
+    start = dt.datetime(2025, 1, 1, 0, 0, 0)
+    rows = []
+    for i in range(32):
+        when = start + dt.timedelta(hours=i)
+        arm = ("control", "treatment_a")[i % 2]
+        rows.append(ds._row(f"u{i:03d}", when, "exposure", group_id=arm, experiment_id="exp"))
+        if i % 8 in (1, 2, 6, 7):
+            rows.append(ds._row(f"u{i:03d}", when + dt.timedelta(hours=1), "purchase", revenue=1.0))
+    pad = dt.datetime(2025, 1, 3, 12)
+    rows.append(ds._row("bg", pad, "purchase", revenue=0.0))
+    rows.append(ds._row("bg", pad, "session_end", sess=0))
+    if mutate is not None:
+        mutate(rows)
+    return rows
+
+
+def _bind_exact_second(connection, defs, allocation):
+    from increment.plan import bind_automatic_sequential_plan
+    from increment.semantics.design import Randomized
+    from increment.sequential_source import native_observation_mapping
+    from tests.analysis_factory import make_binding
+
+    experiment = defs.experiment("exp")
+    metrics = [m for m in defs.metrics if m.name in experiment.metric_names]
+    design = Randomized(control_group="control", allocation=allocation)
+    mapping = native_observation_mapping(defs, experiment, on_mixed_assignment="error")
+    bound = bind_automatic_sequential_plan(
+        experiment.plan, metrics, design=design, source_id="exp", source_mapping=mapping
+    )
+    return make_binding(connection, defs, experiment="exp", plan=bound)
+
+
+def _change_actual_instant(rows):
+    import datetime as dt
+
+    rows[0]["event_at"] = rows[0]["event_at"] + dt.timedelta(hours=5)
+
+
+def _flip_assignment(rows):
+    rows[0]["group_id"] = "treatment_a"
+
+
+def _drop_an_outcome(rows):
+    rows[:] = [r for r in rows if not (r["user_id"] == "u001" and r["event"] == "purchase")]
+
+
+def _swap_reveal_order(rows):
+    rows[0]["event_at"], rows[1]["event_at"] = rows[1]["event_at"], rows[0]["event_at"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("mutate", "expected_change"),
+    [
+        (_change_actual_instant, "order"),
+        (_flip_assignment, "assignment"),
+        (_drop_an_outcome, "values_or_definitions"),
+        (_swap_reveal_order, "order"),
+    ],
+    ids=["instant", "assignment", "outcome", "unit-order"],
+)
+def test_exact_second_native_checkpoint_refuses_a_genuinely_changed_source(mutate, expected_change):
+    from increment.errors import CodedError
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        prefix = capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 2))
+    finally:
+        connection.disconnect()
+    changed = ds.duckdb_connection(_exact_second_rows(mutate=mutate))
+    try:
+        experiment, resolver = _bind_exact_second(changed, defs, allocation)
+        with pytest.raises(CodedError) as refused:
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=prefix
+            )
+        assert refused.value.code == "sequential.continuation.rewrite"
+        assert refused.value.context["changed"] == expected_change
+    finally:
+        changed.disconnect()
 
 
 @pytest.mark.integration
@@ -2102,3 +2525,194 @@ def test_a_registration_from_before_window_days_were_bound_refuses_new_native_ca
         )
     finally:
         connection.disconnect()
+
+
+def _capture_with_exposure_at(instant: str):
+    """Capture the exact-second cohort with one exposure rewritten as a TIMESTAMP_NS instant."""
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    assert isinstance(connection, DuckDBBackend)
+    try:
+        connection.raw_sql("ALTER TABLE events ALTER event_at TYPE TIMESTAMP_NS")
+        connection.raw_sql(
+            f"UPDATE events SET event_at = TIMESTAMP_NS '{instant}' "
+            "WHERE user_id = 'u000' AND event = 'exposure'"
+        )
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        return capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 2))
+    finally:
+        connection.disconnect()
+
+
+@pytest.mark.slow
+def test_whole_microsecond_timestamp_ns_exposure_captures():
+    """Control: a TIMESTAMP_NS exposure exact to the microsecond captures normally."""
+    captured = _capture_with_exposure_at("2025-01-01 00:00:00.000001")
+    assert captured.records
+
+
+@pytest.mark.slow
+def test_sub_microsecond_exposure_refuses_capture_before_truncation():
+    """A nanosecond exposure cannot be proved without rounding, so capture refuses it."""
+    with pytest.raises(CodedError) as refused:
+        _capture_with_exposure_at("2025-01-01 00:00:00.000000001")
+    assert refused.value.code == "sequential.source.invalid"
+    assert refused.value.context["hazard"] == "sub_microsecond_instant"
+
+
+@pytest.mark.slow
+def test_frozen_writer_text_prefix_refuses_new_release_continuation():
+    """A version 2 checkpoint from the pinned writer refuses warehouse continuation before comparison."""
+    import hashlib
+    from pathlib import Path
+
+    from increment.sequential_state import SequentialSnapshot
+    from tests.parity_harness import dataset as ds
+
+    fixture = Path(__file__).parent / "fixtures" / "sequential_legacy_text_prefix.json"
+    text = fixture.read_text()
+    # The frozen writer bytes have no trailing newline; the repository's end-of-file hook adds one.
+    frozen = text.removesuffix("\n")
+    assert hashlib.sha256(frozen.encode()).hexdigest() == (
+        "698c26d525abd89950f8d9f66768676e38a8920c9ebff718c7c98ae721b5a5c8"
+    )
+    legacy = SequentialSnapshot.model_validate_json(text)
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        with pytest.raises(CodedError) as refused:
+            capture_sequential(
+                experiment, resolver, finalized=True, as_of=date(2025, 1, 3), previous=legacy
+            )
+        assert refused.value.code == "sequential.continuation.legacy"
+        assert refused.value.context["stored_version"] == 2
+        assert refused.value.context["continuing_version"] == 3
+    finally:
+        connection.disconnect()
+
+
+def _make_aware(rows):
+    import datetime as dt
+
+    for row in rows:
+        row["event_at"] = row["event_at"].replace(tzinfo=dt.UTC)
+
+
+def _record_digest(payload):
+    import hashlib
+    import json
+
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _exact_second_warehouse_snapshot():
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    connection = ds.duckdb_connection(_exact_second_rows())
+    try:
+        experiment, resolver = _bind_exact_second(connection, defs, allocation)
+        return capture_sequential(experiment, resolver, finalized=True, as_of=date(2025, 1, 3))
+    finally:
+        connection.disconnect()
+
+
+@pytest.mark.slow
+def test_exact_second_naive_and_aware_sources_match_hashlib_oracle():
+    """Naive and UTC-aware exact-second exposures produce the digest an independent oracle computes."""
+    from increment.query.artifact_publish import artifact_context
+    from tests.parity_harness import dataset as ds
+
+    defs, allocation = _exact_second_definitions()
+    experiment = defs.experiment("exp")
+    metrics = [m for m in defs.metrics if m.name in experiment.metric_names]
+    assert experiment is not None
+    digests = []
+    for mutate in (None, _make_aware):
+        connection = ds.duckdb_connection(_exact_second_rows(mutate))
+        try:
+            bound, resolver = _bind_exact_second(connection, defs, allocation)
+            snapshot = capture_sequential(bound, resolver, finalized=True, as_of=date(2025, 1, 3))
+            recipe = artifact_context(defs, experiment, "error", metrics=metrics).sha256
+        finally:
+            connection.disconnect()
+        first = snapshot.records[0]
+        assert first.unit_id == "u000"
+        expected = _record_digest(
+            {
+                "unit": "u000",
+                "assignment": "control",
+                "segments": [],
+                "values": [["purchase_rate", ["0"]]],
+                "definitions": snapshot.registration.definitions_id,
+                "source_identity": {
+                    "first_exposure": "2025-01-01T00:00:00.000000Z",
+                    "source_recipe": recipe,
+                },
+            }
+        )
+        assert first.digest == expected
+        digests.append(first.digest)
+    assert digests[0] == digests[1]
+
+
+@pytest.mark.slow
+def test_warehouse_capture_writes_version_three_and_frame_capture_keeps_version_two():
+    from increment.sequential_state import capture_sequential_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    assert warehouse.version == 3
+    frame = capture_sequential_snapshot(
+        warehouse.registration,
+        [],
+        source_id=warehouse.registration.source_id,
+        definitions_id=warehouse.registration.definitions_id,
+        finalized=True,
+    )
+    assert frame.version == 2
+
+
+@pytest.mark.slow
+def test_warehouse_checkpoint_refuses_frame_continuation():
+    from increment.sequential_state import capture_sequential_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    with pytest.raises(CodedError) as refused:
+        capture_sequential_snapshot(
+            warehouse.registration,
+            [],
+            source_id=warehouse.registration.source_id,
+            definitions_id=warehouse.registration.definitions_id,
+            finalized=True,
+            previous=warehouse,
+        )
+    assert refused.value.code == "sequential.continuation.rewrite"
+    assert refused.value.context["stored_version"] == 3
+    assert refused.value.context["continuing_version"] == 2
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("stored", "continuing", "code"),
+    [(2, 3, "sequential.continuation.legacy"), (3, 2, "sequential.continuation.rewrite")],
+)
+def test_link_refuses_a_version_mismatch_before_comparing_records(stored, continuing, code):
+    """Linking a snapshot to a parent of another proof version refuses on version alone.
+
+    Both snapshots are otherwise identical, so the refusal can only come from the version
+    guard that runs before any record is compared.
+    """
+    from increment.sequential_source import link_snapshot
+
+    warehouse = _exact_second_warehouse_snapshot()
+    parent = warehouse.model_copy(update={"version": stored})
+    child = warehouse.model_copy(update={"version": continuing})
+    with pytest.raises(CodedError) as refused:
+        link_snapshot(child, parent)
+    assert refused.value.code == code
+    assert refused.value.context["stored_version"] == stored
+    assert refused.value.context["continuing_version"] == continuing

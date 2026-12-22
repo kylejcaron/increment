@@ -199,6 +199,52 @@ def test_clustered_lift_preserves_a_small_effect_at_a_large_offset():
     assert result.relative_confidence_set.contains(lift.value)
 
 
+def test_clustered_ratio_preserves_a_small_contrast_at_a_large_offset():
+    """A clustered ratio's absolute difference is formed from exact arm ratios.
+
+    Each arm ratio is 1.7e15 + 0.1 over a unit denominator; rounding each arm
+    ratio to a double first would erase the 0.1 contrast at this origin.
+    """
+    n = 20
+    ratio = RatioMetric(
+        name="m",
+        entity="u",
+        numerator={"fact": "f", "aggregation": "sum"},
+        denominator={"fact": "g", "aggregation": "sum"},
+    )
+
+    def row(group_id: str, numerator: float, cy1: float) -> dict:
+        return {
+            "experiment_id": "e",
+            "metric": "m",
+            "group_id": group_id,
+            "n": n,
+            "ref_y": numerator,
+            "cy1": cy1,
+            "cy2": 4.0 * (n - 1),
+            "ref_x": None,
+            "cx1": None,
+            "cx2": None,
+            "cxy": None,
+            "ref_den": 1.0,
+            "cden1": 0.0,
+            "cden2": 0.0,
+            "cyden": 0.0,
+            "x_role": None,
+        }
+
+    origin = 1.7e15
+    (result,) = estimate_lift(
+        [ratio],
+        [row("C", origin, 0.0), row("T", origin, 2.0)],
+        control_group="C",
+        cluster="store",
+    ).results
+
+    assert result.abs_diff == pytest.approx(0.1, rel=1e-12, abs=0.0)
+    assert result.require_lift().value == pytest.approx(0.1 / origin, rel=1e-12, abs=0.0)
+
+
 def test_clustered_interval_uses_separate_relative_and_additive_references():
     unit_rows, cluster_rows = _identity_pair()
     (flat,) = estimate_lift([METRIC], unit_rows, control_group="C").results

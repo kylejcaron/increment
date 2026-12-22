@@ -2570,3 +2570,28 @@ def test_omitted_step_refuses_when_burnout_is_one():
         )
     assert raised.value.code == "source.frame.switchback.columns"
     assert raised.value.context["reason"] == "step_required"
+
+
+def test_shared_schedule_refuses_explicit_unit_reference_at_the_builder():
+    from increment.semantics.unit_cycle import UnitCycleTApproximation
+
+    rows = _shared_rows(
+        ["u1", "u2"],
+        {0: ("control", "treatment"), 1: ("treatment", "control")},
+        lambda unit, cycle, period, group: 1.0 if group == "treatment" else 0.0,
+    )
+    with pytest.raises(InvalidRequestError) as caught:
+        from_switchback_panel(
+            pl.DataFrame(rows),
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="group",
+            metrics={"mean": "mean"},
+            identification=_identification(),
+            assignment=_shared_assignment(),
+            contrast_references={"mean": UnitCycleTApproximation()},
+        )
+    assert caught.value.code == "unit_cycle.reference_mismatch"
+    assert caught.value.context["reason"] == "unit_reference_on_shared_schedule"

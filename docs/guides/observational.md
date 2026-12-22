@@ -166,6 +166,9 @@ is allowed but labelled as confounded.
 [Method equations and learner configuration](../reference/causal-methods.md#methods-and-learners)
 cover defaults, factories, folds, and relative DML's denominator.
 
+With the default learners, the additive effect and its standard error do not
+change when a constant is added to every outcome, up to floating-point precision.
+
 ## Multiple treatment arms
 
 IPTW/AIPW compare each treatment with one shared control mean over the same

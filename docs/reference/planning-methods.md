@@ -50,7 +50,10 @@ From that population's control arm: per-unit mean/var (or a ratio's
 linearized moments); `cuped_rho` when this metric declares CUPED, as the
 control arm's variance reduction under the runtime's own CUPED fit;
 `compliance` from the source's design-level uptake when the design is
-`Encouragement`; and `cluster_icc`/`cluster_size_cv` from contributing
+`Encouragement`, which needs one scalar first stage: every treatment arm's
+uptake contrast against control must agree exactly, or the pilot refuses with
+`analysis.planning_baseline.ambiguous_compliance`; and `cluster_icc`/
+`cluster_size_cv` from contributing
 clusters when a `cluster` is declared, with ICC on the analyzed score
 (for a ratio, `y - R*y_den`). Recruitment metadata stays on the assigned
 population: `avg_cluster_size` is assigned control units per randomized
@@ -100,6 +103,14 @@ to `power_upper`, rather than just a single number:
   and `power_upper` set to `None`. Dense eligible binary plans can also
   use a closed-form model when their count lattice is too large to enumerate.
 
+Percentile-winsorized metrics are plannable only as two-sided,
+fixed-horizon, randomized, unsegmented total-view plans on raw independent
+units with no variance adjustment or prior. A directional alternative
+(`greater` or `less`) refuses with `readout.metric.percentile_winsorization`
+before any sample-size, power, minimum-detectable-effect, or power-curve
+calculation, matching the runtime refusal. Segment comparisons refuse for
+every alternative.
+
 !!! warning "Power is conditional on the decision rule and planning model"
     Every result depends on the selected decision rule and planning
     assumptions. A model-based result estimates power; it does not bound the
@@ -114,8 +125,15 @@ the runtime's count-based decision. With the default
 `conversion_inference="auto"`, the runtime uses a delta-method test for dense
 arm success/failure counts and the exact Berger–Boos risk-ratio test
 otherwise. The planner sums the combined decision's rejection probability
-over the count law. This route uses the baseline rate, not `Baseline.var`;
-other supported binary plans retain the model-based calculation.
+over the count law. Where the planner enumerates that law (`power_basis` `"exact"`
+or `"lower_bound"`), it uses the baseline rate, not `Baseline.var`, for achieved
+power and required sample size: any valid (positive, finite) `Baseline.var`
+neither changes the enumerated size nor triggers a sizing refusal there. Where
+the count law is too large to enumerate (`power_basis` `"asymptotic"`), the
+model-based calculation still reads `Baseline.var`, and a variance that pushes
+the size past the model's evaluable range is refused with
+`power.sample_size_detecting`.
+Other supported binary plans retain the model-based calculation.
 
 - **`power_basis="exact"`:** `power` is the enumerated rejection mass, with the
   computed point within `1e-6` of each endpoint. The range is reported in
@@ -326,7 +344,7 @@ Reduces planning variance by `(1 - cuped_rho**2)` only when the effective decisi
 
 ### `compliance`
 
-Rescales a diluted encouragement effect.
+Rescales a diluted encouragement effect. A pilot with several treatment arms gives one scalar compliance only when every treatment arm shows the same uptake contrast against control. If they differ, the pilot refuses with `analysis.planning_baseline.ambiguous_compliance`, reports the candidate contrasts, and does not choose one arm. To plan, restrict the source to control and the one treatment arm the plan targets.
 
 ### `trigger_rate`
 
@@ -376,6 +394,46 @@ not share the arm solver's t reference or its numerical power model. Do
 not use the three arm solvers as numerical oracles for that model. Mixed
 power/MDE curves apply the CUPED rule independently to each procedure.
 
+Segment-pairwise integer allocation is one convention. Within each arm's total,
+cell counts come from a single Jefferson highest-averages apportionment over
+the weights A, B and the unselected remainder `max(0, 1 - q_A - q_B)`, normalized
+within the share tolerance; ties break A, then B, then remainder. The counts conserve
+each reported arm total and are monotone in each margin. Every variance, forward,
+required-size and MDE calculation uses those same counts. Each cell must hold two units
+and any cluster floor on its actual count, without topping up. Required sizing searches
+upward for the smallest per-arm size whose forward power under that allocation reaches
+the target.
+
+The two-sided noncentrality solves `Phi(nc - z) + Phi(-nc - z) = target`, with `z` the
+survival-tail critical value and `nc` the noncentrality `mde_theta` solves at unit
+variance. The search seed is evaluated in log scale. A nonzero contrast whose required
+size leaves float64 refuses with `power.segment_pairwise_contrast_range`; it is never
+reported as equality. A variance that underflows to zero in float64 refuses with
+`power.segment_pairwise_variance_underflow` from required sizing, achieved power, and the
+minimum detectable effect alike. `power.r_a_r` is reserved for equal rates. Minimum detectable
+effects are returned as `expm1` of the solved log contrast, moved over representable floats to
+the first magnitude whose `log1p` replay at the same variance reaches the target. The search
+moves outward (galloping, then bisection) when the `expm1` start falls short and inward (bisection)
+when it already reaches. The effect is absent with reason `unrepresentable` when the solved log
+contrast is below about -37 (`expm1` rounds to -1, where no representable lift is left) or above
+about 709.78 (`expm1` overflows the float range).
+
+For a fixed-horizon conversion or retention plan that the runtime decides by
+binomial counts, the pairwise solvers also require every allocated
+segment-by-arm cell to hold the dense-reference floor of
+`2 * dense_min_count(tail)`, which is 4280 per cell at the two-sided .05 tail.
+A cell below the floor refuses with `power.segment_pairwise_reference_floor`;
+required sizing raises the arm size to the smallest admissible value, and
+forward and MDE refuse a budget below it. A forced finite-sample plan refuses
+with `breakout.segment_contrast_reference_fixed_horizon` at every size, because
+the segment contrast cannot be formed from binomial rows. A treatment rate of
+exactly one refuses with `power.segment_pairwise_reference_degenerate`.
+The floor is a structural check: it says a count realization can supply the reference, not
+that the runtime will route each segment to the delta-method route at its planned rates.
+Clearing the checks admits the plan as structurally possible; the power it reports is
+conditional Normal-model power, the approximation's power given that the reference applies,
+not an unconditional guarantee.
+
 ### Secondary metrics and guardrails
 
 A secondary metric plans at `role='secondary', secondaries=<count>,
@@ -414,6 +472,26 @@ about every future data-generating process. Bounded baselines, nulls,
 and alternatives must imply rates in `(0, 1]`; a requested rate above 1
 is refused. Every such result reports `power_basis="asymptotic"`.
 
+## Segment heterogeneity (fixed effects)
+
+`joint_q_power_fixed(theta, var, alpha)` gives the exact power of Cochran's Q
+for K named segments with independent Normal estimates `theta_k` and known
+variances `var_k`. Its noncentrality is the precision-weighted spread
+`lambda = sum_k w_k (theta_k - theta_bar_w)^2`, with `w_k = 1/var_k` and
+`theta_bar_w = sum_k w_k theta_k / sum_k w_k`. Power is `P(Q > chi2_crit(K-1, alpha))`
+under the noncentral chi-square with `K-1` degrees of freedom and noncentrality
+`lambda`. For two segments this reduces to `lambda = (theta_1 - theta_2)^2 / (var_1 + var_2)`.
+
+Power depends only on contrasts between segments. A common shift of every
+`theta_k`, or a reordering of the segments, leaves it unchanged when the
+shifted values are exact in float64. The solver centres on the minimum-variance
+segment and never forms the absolute weighted mean, so large absolute effects
+such as `1e16` keep their contrasts. When the noncentrality leaves float64
+range, the result is `1.0`, its value to float precision.
+
+These are numerical guarantees for the stated model. They do not establish that
+the segment estimates are Normal, independent, or have the stated variances.
+
 ## Quantile planning
 
 `QuantileBaseline` carries the pilot's real per-unit control values, not a
@@ -426,7 +504,10 @@ Results echo `PowerResult.planned_metric_name`/`planned_quantile`, so reusing
 one metric's baseline for another is visible in the answer. There is no CUPED
 route for quantiles. Its `var` carries no pilot-variance bound, since the
 solvers plan from the values themselves, and the values are part of the
-baseline's saved form.
+baseline's saved form. A quantile procedure needs those values: a plain
+`Baseline` with only moments is refused with `power.quantile_baseline.pilot_values_missing`,
+and a `QuantileBaseline` planned under a non-quantile procedure is refused with
+`power.quantile_baseline.metric_not_quantile`.
 
 !!! warning "Quantile power has a ceiling and is not monotone"
     On rounded data the readout's interval never narrows below the gap from
@@ -525,33 +606,86 @@ not add an exact `AlwaysValid` planning route or multicovariate CUPED planning.
 
 ### Sequential crossing calculation
 
-The prospective Gaussian calculation evaluates the declared boundary at
-planned information fractions. Its numerical bounds apply to that model,
-not to arbitrary future outcomes.
-Sequential inversion recomputes the alternative-arm standard error and
-boundary at every candidate. The crossing evaluator uses composite
-Gauss–Legendre integration with propagated derivative-remainder,
-floating arithmetic, and normal-tail bounds; expected information is
-bounded independently. Internal arm-planning paths carry the log
-variance into both the boundary and standardized drift, avoiding a
-zero/infinite intermediate at extreme scales. An MDE is returned only
-when those bounds certify the first crossing at the solver's declared
-distance resolution. If quadrature, subdivision, float resolution, or
-the work or evaluation ceiling cannot distinguish the target, direct MDE
-calculation refuses with
-`power.minimum_detectable_effect.numerical_resolution`; an otherwise
-valid sample-size or achieved-power result remains available and records
-the missing companion MDE through `mde_unavailable_reason`.
+The prospective Gaussian calculation evaluates the declared boundary on the
+information clock of the counts each look analyzes. Its numerical bounds
+apply to that model, not to arbitrary future outcomes.
+
+Planned looks are resolved to integer arm counts before any numerical work.
+For a final treatment size `M` and `K` planned looks, look `k` analyzes
+`max(2, ceil(k * M / K))` treatment units, with control units from the same
+allocation rule as the final arms. A look whose counts repeat the previous
+look's is the same look, so a small design can have fewer looks than
+planned: two units per arm have one eligible look, `(2, 2)`. At the
+hypothesized effect, look `j` sits at information time `V_K / V_j`, where
+`V_j` is the planned contrast variance at its counts, and the boundary is
+evaluated at that time. On unequal arm counts this time differs from the
+look's share of enrollment, and from the count clock the runtime boundary
+uses, so planned and runtime boundaries need not match at an intermediate
+look. Looks with identical information carry one statistic and can exit
+only once.
+
+Sequential inversion recomputes the alternative-arm standard errors, the
+information clock and the boundary at every candidate. The crossing
+evaluator uses composite Gauss–Legendre integration with propagated
+derivative-remainder, floating arithmetic, and normal-tail bounds;
+expected enrollment is bounded independently. Internal arm-planning paths
+carry the log variance into both the boundary and standardized drift,
+avoiding a zero/infinite intermediate at extreme scales.
+
+### Sequential required size and MDE
+
+Neither sequential solver assumes that power grows with the size or the
+effect. On rounded, unequal arm counts each candidate has its own
+information clock, and power can fall from one size to the next. Both
+solvers search candidates in order. They return the first candidate whose
+own power range reaches the target, and only after every earlier candidate
+is shown to fall below it.
+
+One bound shows a whole group of candidates below the target. It starts
+from the crossing evaluator at one reference schedule and adds certified
+limits on how far a different information clock and a different drift can
+move any boundary-crossing probability.
+
+- `required_sample_size` starts at two units per arm. Sizes far below the
+  target are excluded in groups, and sizes near it one at a time. The
+  returned size reaches the target and every smaller size falls below it.
+  A size that is neither excluded nor shown to reach the target ends the
+  search with `power.sequential_sample_size_target_inside_enclosure` when
+  the target lies inside its power range, and with
+  `power.sequential_sample_size` otherwise. The search stops at 1,024 times
+  the fixed-horizon size with `power.sequential_design_more`.
+- `minimum_detectable_effect` and the companion `mde_relative` search the
+  representable effects outward from the null. Where power is within four
+  times the evaluator's own precision of the target, a group can be
+  neither excluded nor detected, and it is recorded as a resolution gap.
+  Every returned MDE is certified: its own power range reaches the target,
+  and every effect nearer the null falls below the target or lies in a gap. If
+  power later falls below a gap's range, the solver refuses rather than
+  return a larger effect. Under partial compliance, a decrease that no
+  public effect detects is searched past the −100% floor, to tell
+  `power.sequential_mde.decrease_unrepresentable` from an unattainable
+  target.
+
+If quadrature, subdivision, float resolution, or a work ceiling cannot
+distinguish the target, direct MDE calculation refuses with
+`power.minimum_detectable_effect.numerical_resolution`; an otherwise valid
+sample-size or achieved-power result remains available and records the
+missing companion MDE through `mde_unavailable_reason`.
 
 The Gaussian recursion is bounded to 256 planned looks, 300,000,000
-estimated kernel-work units, and 4,096 nodes. A design beyond these
+estimated kernel-work units, and 4,096 nodes, and each inverse search to
+4,096 crossing evaluations and 65,536 group bounds. A design beyond these
 limits is refused with `power.boundary_crossing_quadrature`,
 `power.sequential_sample_size`, or
 `power.minimum_detectable_effect.numerical_resolution`, as appropriate;
 it is not assigned a midpoint estimate or called statistically
-unattainable. Use fewer planned looks or group looks only if that changed
-schedule matches the design. The Gaussian log-SE planning approximations
-do not estimate power for the continuous `AsymptoticMean` construction.
+unattainable. Looks whose information gap is below the walk's resolution,
+such as looks that all hold the control arm at its minimum while the
+treatment arm's variance coefficient is negligible, refuse there with
+`power.boundary_crossing_quadrature`. Use fewer planned looks or group looks
+only if that changed schedule matches the design. The Gaussian log-SE
+planning approximations do not estimate power for the continuous
+`AsymptoticMean` construction.
 
 ## Reading `PowerResult`
 
@@ -581,7 +715,7 @@ The computed range holding an enumerated binomial power; `None` for a closed-for
 
 ### `mde_relative`
 
-Detectable relative effect at the target power, rescaled for `compliance`, relative to the declared `null_lift`, not to control; the matching `relative_lift` is `(1 + null_lift) * (1 + mde_relative) - 1` at `compliance=1`; `None` when no admissible numeric answer is certified
+Detectable relative effect at the target power, rescaled for `compliance`, relative to the declared `null_lift`, not to control; the matching `relative_lift` is `null_lift + (1 + null_lift) * mde_relative` at `compliance=1`; `None` when no admissible numeric answer is certified
 
 ### `mde_unavailable_reason`
 
@@ -601,11 +735,11 @@ Analyzed units when `trigger_rate < 1`, otherwise `None`
 
 ### `expected_n_total`
 
-Expected sequential stopping size, or `None` for fixed horizon
+Expected assigned units enrolled when a sequential design stops, rounded once, or `None` for fixed horizon. A first boundary exit on either side stops enrollment and is charged the units enrolled at its look; a design that never crosses enrolls `n_total`. Directional power counts only upper exits, but a lower exit still stops enrollment.
 
 ### `inference_to_declare`
 
-The `InferenceSpec` to declare at runtime registration for the same boundary, or `None` for fixed horizon
+The `InferenceSpec` to declare at runtime registration for the same boundary family and target sample size, or `None` for fixed horizon; on unequal arm counts the runtime's boundary at an intermediate look can differ from the planned one
 
 
 Read the result at its actual integer size and check `power_basis` and
@@ -753,7 +887,7 @@ baseline = Baseline(mean=20.0, var=400.0)
 null_lift = 0.03
 shifted = ArmPlanningProcedure.standard("mean", null_lift=null_lift)
 shifted_mde = minimum_detectable_effect(5_000, baseline, shifted)
-relative_lift = (1 + null_lift) * (1 + shifted_mde.mde_relative) - 1
+relative_lift = null_lift + (1 + null_lift) * shifted_mde.mde_relative
 assert math.isclose(
     achieved_power(5_000, relative_lift, baseline, shifted).power, 0.80, abs_tol=1e-9
 )
@@ -762,6 +896,16 @@ assert math.isclose(
 With this positive `null_lift`, passing `mde_relative` back alone plans a
 smaller lift than the one the design detects, at far lower power; under a
 negative `null_lift` it plans a larger one.
+
+Under partial compliance the composed lift is `(null_lift + (1 + null_lift) *
+(mde_relative * compliance)) / compliance`. The search scores each candidate at
+the lift it composes to, so `achieved_power` at that `relative_lift` reports the
+result's own `power`, at or above the target. Where the null's float64 spacing
+is coarser than the detectable distance, that power can exceed the target. A
+composed lift that rounds onto the wrong side of the null counts as the null.
+When `null_lift / compliance` rounds to a lift whose own power already reaches
+the target, no smallest effect is resolved and the solver refuses with
+`power.minimum_detectable_effect.numerical_resolution`.
 
 ## Switchback contrasts
 
@@ -861,9 +1005,17 @@ independent **blocks** for shared schedules, with `df = n - 1` and
 already averages within the independent replicate, and one cycle per unit is
 valid. `delta` and the MDE are **absolute** effects; there is no relative or
 standardized MDE. For a shared schedule the moment approximation multiplies
-power by the probability of realizing both orders (`admission_probability`).
-The independent-order model sets this factor to `1.0`. Unlike a profile
-simulation, this calculation does not replay every order split or failed fit.
+power by the probability of realizing both orders (`admission_probability`),
+and that realized split must also pass a two-sided binomial plausibility check
+at `1e-6`. The value is enclosed and rounded to binary64; when it cannot be
+resolved, power and sizing report `numerical_resolution`, so every solver
+reports or targets *available* power. The independent-order model sets this
+factor to `1.0`. Unlike a profile simulation, this calculation does not replay
+every order split or failed fit.
+
+All three planners refuse any declared contrast reference (a `UnitCycleTApproximation` or a variance envelope) on a shared schedule with `unit_cycle.reference_mismatch` (`reason="unit_reference_on_shared_schedule"`) before any numerical work. A shared schedule is always planned at block grain with `df = n - 1`; omit the reference to use it.
+
+A shared-block required-size search checks at most 4096 candidates past a joint lower bound, the first size where conditional power times the probability of realizing both orders reaches the target; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
 
 !!! warning "A pilot fit is an approximation, not a certificate"
     The noncentral-t reference is a planning approximation, not an exact
@@ -947,7 +1099,7 @@ numerical reference could not resolve the answer (for a runtime-binomial
 plan, also that the effect search would have stored more cells than the
 replay bound allows). `degenerate_zero_variance` identifies deterministic
 effects, and `non_favorable_effect` refuses required-N queries at or
-inside the null.
+inside the null. `search_budget_exhausted` means the shared-block required-size scan checked its 4096 candidates without reaching the target; a larger size may still reach it.
 
 For calibrated unit-cycle inference, a prospective `UnitCycleVarianceEnvelope`
 supplies a certified power lower bound, and `UnitCycleJointLaw` adds a

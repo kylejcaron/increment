@@ -262,6 +262,20 @@ _RATIO_CONTROL = [(1, 2), (2, 3), (3, 2)] * 40
 _RATIO_TREATMENT = [(8, 2), (10, 3), (12, 2)] * 40
 
 
+def test_negative_control_ratio_contrast_reverses_the_metric_side():
+    """Control ratio -10 and treatment ratio -12 (denominators 1): the relative lift is
+    +0.2, so the ratio side is greater. The metric fell and the decreasing alternative
+    rejects on the metric's less side. The joint control functional carries the sign."""
+    control = [(-10, 1), (-9, 1), (-11, 1)] * 40
+    treatment = [(-12, 1), (-11, 1), (-13, 1)] * 40
+    row = _evaluate_ratio(control, treatment, alternative="less")
+    result = row.require_asymptotic_sequential_result()
+    assert result.checkpoint.model.law == "ratio_mean"
+    assert row.stat_sig() is True
+    assert row.rejection_side() == "greater"
+    assert row.metric_rejection_side() == "less"
+
+
 def test_joint_result_replay_rejects_a_contradictory_construction():
     from increment.errors import CodedError
     from increment.estimation.sequential_result import AsymptoticSequentialResult

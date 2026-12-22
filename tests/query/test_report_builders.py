@@ -1,10 +1,12 @@
 """Calendar-period builders for reports. DuckDB in-memory only."""
 
 import datetime as dt
+from decimal import Decimal
 from typing import Literal, cast
 
 import ibis
 import ibis.expr.types as ir
+import pyarrow as pa
 import pytest
 
 from increment.errors import InvalidRequestError
@@ -82,6 +84,66 @@ def test_week_grain_sunday_start(con):
     full = [r for r in rows if r["period"] == dt.date(2026, 1, 4)][0]
     assert full["period_complete"]
     assert full["period_end"] == dt.date(2026, 1, 10)
+
+
+# (day, Monday-start period, Sunday-start period); each period is hand-counted
+# from the Gregorian calendar, including dates before the 1970 epoch.
+_WEEK_PERIOD_CASES = (
+    (dt.date(1969, 12, 31), dt.date(1969, 12, 29), dt.date(1969, 12, 28)),
+    (dt.date(1970, 1, 1), dt.date(1969, 12, 29), dt.date(1969, 12, 28)),
+    (dt.date(1970, 1, 4), dt.date(1969, 12, 29), dt.date(1970, 1, 4)),
+    (dt.date(1970, 1, 5), dt.date(1970, 1, 5), dt.date(1970, 1, 4)),
+    (dt.date(2025, 1, 5), dt.date(2024, 12, 30), dt.date(2025, 1, 5)),
+    (dt.date(2025, 1, 6), dt.date(2025, 1, 6), dt.date(2025, 1, 5)),
+    (dt.date(2025, 1, 12), dt.date(2025, 1, 6), dt.date(2025, 1, 12)),
+)
+
+
+@pytest.mark.parametrize(("day", "monday_period", "sunday_period"), _WEEK_PERIOD_CASES)
+def test_week_period_start_is_the_declared_start_for_each_day(
+    con, day, monday_period, sunday_period
+):
+    days = ibis.memtable({"ds": [day]}, schema={"ds": "date"})
+    row = con.to_pyarrow(
+        days.select(
+            monday=period_start_expr(days.ds, "week", "monday"),
+            sunday=period_start_expr(days.ds, "week", "sunday"),
+        )
+    ).to_pylist()[0]
+    assert row == {"monday": monday_period, "sunday": sunday_period}
+
+
+def test_week_totals_split_the_witness_only_under_a_sunday_start(con):
+    # Jan 6 2025 is a Monday (value 2); Jan 12 2025 is a Sunday (value 3).
+    # Under a Monday start both fall in the week of Jan 6; under a Sunday start
+    # Jan 6 falls in the week of Sun Jan 5 and Jan 12 begins its own week.
+    events = ibis.memtable(
+        {"ts": [dt.datetime(2025, 1, 6, 12), dt.datetime(2025, 1, 12, 12)], "value": [2.0, 3.0]},
+        schema={"ts": "timestamp", "value": "float64"},
+    )
+    totals = {}
+    for week_start, start in (("monday", dt.date(2025, 1, 6)), ("sunday", dt.date(2025, 1, 6))):
+        periods = calendar_periods(
+            start,
+            end_edge=dt.date(2025, 1, 12),
+            data_horizon=ibis.literal(dt.date(2025, 1, 12)),
+            grain="week",
+            week_start=week_start,
+        )
+        out = con.to_pyarrow(
+            total_period_values(
+                events,
+                periods,
+                aggregation="sum",
+                grain="week",
+                week_start=week_start,
+                start=start,
+                end_edge=dt.date(2025, 1, 12),
+            ).order_by("period")
+        ).to_pylist()
+        totals[week_start] = [(row["period"], row["value"]) for row in out]
+    assert totals["monday"] == [(dt.date(2025, 1, 6), 5.0)]
+    assert totals["sunday"] == [(dt.date(2025, 1, 5), 2.0), (dt.date(2025, 1, 12), 3.0)]
 
 
 def test_end_edge_as_ibis_scalar_horizon_bound(con):
@@ -567,6 +629,28 @@ def test_period_unit_values_min_max_count_distinct(con, fact_table):
         (distinct_vals.unit_id == "u2") & (distinct_vals.period.dt.date == dt.date(2026, 1, 5))
     ].iloc[0]
     assert u2_wk1.y == pytest.approx(1.0)  # distinct daily sums {5}
+    # Equal daily sums: raw values [1, 2] on Jan 5 and [3] on Jan 6 give daily sums {3, 3}.
+    # The per-unit statistic counts distinct daily sums (1), not the three raw values.
+    # Public calendar means refuse count_distinct (tests/test_reporting.py); this pins only
+    # the internal daily-sum contract that period_unit_values retains.
+    equal_rows = [
+        ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 1.0),
+        ("u1", dt.datetime(2026, 1, 5, 11), "purchase", 2.0),
+        ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 3.0),
+    ]
+    equal_fact = _typed_fact_table(con, equal_rows, "float64", name="equal_events")
+    distinct_metric = MeanMetric(
+        name="m", entity="unit_id", fact="purchase", aggregation="count_distinct"
+    )
+    distinct_stats = unit_day_stats(
+        metric_events(equal_fact, distinct_metric, value_column="revenue"),
+        source_key="events",
+    )
+    equal_vals = con.execute(period_unit_values(distinct_stats, aggregation="count_distinct", **kw))
+    eq_u1 = equal_vals[
+        (equal_vals.unit_id == "u1") & (equal_vals.period.dt.date == dt.date(2026, 1, 5))
+    ].iloc[0]
+    assert eq_u1.y == pytest.approx(1.0)  # distinct daily sums {3}, not raw distinct 3
 
 
 def test_period_population_time_varying(con, fact_table):
@@ -950,6 +1034,122 @@ def test_total_count_count_distinct_min_max(con, dimmed_fact_table):
     assert wk1_max.value == pytest.approx(20.0)
 
 
+# 2**53 and 2**53 + 1 are distinct int64 values that float64 rounds to one value.
+EXACT_INT_EVENTS = [
+    ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 9007199254740992),
+    ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 9007199254740993),
+    ("u2", dt.datetime(2026, 1, 7, 10), "purchase", 9007199254740992),
+    ("u2", dt.datetime(2026, 1, 13, 10), "purchase", 9007199254740993),
+]
+DECIMAL_EVENTS = [
+    ("u1", dt.datetime(2026, 1, 5, 10), "purchase", Decimal("1.000000000000000000")),
+    ("u1", dt.datetime(2026, 1, 6, 10), "purchase", Decimal("1.000000000000000001")),
+]
+
+
+def _typed_fact_table(con, events, revenue_type, name="events"):
+    # Arrow keeps the declared type: a None in a plain list goes through float64
+    # and rounds integers above 2**53 before the table exists.
+    schema = ibis.schema(
+        {"unit_id": "string", "ts": "timestamp", "event": "string", "revenue": revenue_type}
+    )
+    records = [{"unit_id": u, "ts": ts, "event": e, "revenue": v} for (u, ts, e, v) in events]
+    table = pa.Table.from_pylist(records, schema=schema.to_pyarrow())
+    return con.create_table(name, ibis.memtable(table))
+
+
+def _distinct_events(fact, null_policy="error"):
+    metric = TotalMetric(name="distinct_rev", fact="purchase", aggregation="count_distinct")
+    return metric_events(fact, metric, value_column="revenue", null_policy=null_policy)
+
+
+def _total_distinct(con, events):
+    return con.execute(
+        total_period_values(
+            events,
+            _periods_3wk(con),
+            aggregation="count_distinct",
+            grain="week",
+            week_start="monday",
+            start=dt.date(2026, 1, 5),
+            end_edge=dt.date(2026, 1, 25),
+        ).order_by("period")
+    )
+
+
+def test_total_count_distinct_counts_exact_int64_values(con):
+    # Oracle: week 1 holds {2**53, 2**53 + 1}; week 2 holds {2**53 + 1}; week 3 is empty.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 1.0, 0.0]
+
+
+def test_rolling_total_count_distinct_counts_exact_int64_values(con):
+    # Each trailing 7-day window ending Jan 11-13 holds both 2**53 and 2**53 + 1.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    periods = _daily_periods(con, dt.date(2026, 1, 11), dt.date(2026, 1, 13))
+    out = con.execute(
+        rolling_total_values(
+            _distinct_events(fact),
+            periods,
+            window=7,
+            aggregation="count_distinct",
+            start=dt.date(2026, 1, 11),
+            end_edge=dt.date(2026, 1, 13),
+        ).order_by("period")
+    )
+    assert list(out.value) == [2.0, 2.0, 2.0]
+
+
+def test_total_count_distinct_counts_exact_decimal_values(con):
+    # Decimal(...000) and Decimal(...001) are distinct at scale 18.
+    fact = _typed_fact_table(con, DECIMAL_EVENTS, "decimal(38,18)")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 0.0, 0.0]
+
+
+def test_total_count_distinct_repeated_values_count_once(con):
+    # Control: [1, 2, 2] has two distinct values. A value repeated across days counts once.
+    rows = [
+        ("u1", dt.datetime(2026, 1, 5, 10), "purchase", 1),
+        ("u1", dt.datetime(2026, 1, 6, 10), "purchase", 2),
+        ("u2", dt.datetime(2026, 1, 7, 10), "purchase", 2),
+        ("u2", dt.datetime(2026, 1, 8, 10), "purchase", 1),
+    ]
+    fact = _typed_fact_table(con, rows, "int64")
+    out = _total_distinct(con, _distinct_events(fact))
+    assert list(out.value) == [2.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize(("null_policy", "week1"), [("skip", 2.0), ("zero", 3.0)])
+def test_total_count_distinct_null_policy_selects_raw_events(con, null_policy, week1):
+    # The NULL row sits in week 1. skip drops it (2 distinct values); zero reads it
+    # as 0, which is absent from the other values and so makes 3.
+    rows = [
+        *EXACT_INT_EVENTS[:2],
+        ("u3", dt.datetime(2026, 1, 8, 10), "purchase", None),
+    ]
+    fact = _typed_fact_table(con, rows, "int64")
+    out = _total_distinct(con, _distinct_events(fact, null_policy=null_policy))
+    assert list(out.value) == [week1, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "postgres", "snowflake", "bigquery"])
+def test_total_count_distinct_compiles_on_portable_dialects(con, dialect):
+    # Compilation only: this does not execute on those backends.
+    fact = _typed_fact_table(con, EXACT_INT_EVENTS, "int64")
+    expr = total_period_values(
+        _distinct_events(fact),
+        _periods_3wk(con),
+        aggregation="count_distinct",
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+    )
+    assert "DISTINCT" in ibis.to_sql(expr, dialect=dialect).upper()
+
+
 def test_asof_dimension_no_lookahead(con):
     # u1 US until Jan10, then DE. u2 no observation until week 2. u3 migrates DURING week 2 - the defining as-of case: one unit resolving to two different non-null values across consecutive periods.
     props = ibis.memtable(
@@ -987,6 +1187,129 @@ def test_asof_dimension_no_lookahead(con):
         dt.date(2026, 1, 5): "US",
         dt.date(2026, 1, 12): "DE",
     }
+
+
+def _segment_moments(con, literal_outcome, *, reverse):
+    # u1-u4 buy in the week of Jan 5; u1 and u2 buy again in the week of Jan 12.
+    # Country: u1 "<missing>" then DE, u2 NULL then DE, u3 "known", u4 "\<missing>".
+    events = [
+        {
+            "unit_id": "u1",
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": literal_outcome,
+        },
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 10.0},
+        {"unit_id": "u3", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 5.0},
+        {"unit_id": "u4", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "revenue": 7.0},
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 12, 10), "event": "purchase", "revenue": 1.0},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 12, 10), "event": "purchase", "revenue": 4.0},
+    ]
+    props = [
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 3, 9), "country": "<missing>"},
+        {"unit_id": "u1", "ts": dt.datetime(2026, 1, 13, 9), "country": "DE"},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 3, 9), "country": None},
+        {"unit_id": "u2", "ts": dt.datetime(2026, 1, 13, 9), "country": "DE"},
+        {"unit_id": "u3", "ts": dt.datetime(2026, 1, 3, 9), "country": "known"},
+        {"unit_id": "u4", "ts": dt.datetime(2026, 1, 3, 9), "country": "\\<missing>"},
+    ]
+    if reverse:
+        events, props = events[::-1], props[::-1]
+    return _dimension_moments(
+        con, f"segment_events_{reverse}", events, ibis.memtable(props), "country"
+    )
+
+
+def _dimension_moments(con, name, events, props, dim):
+    fact = con.create_table(name, ibis.memtable(events))
+    metric = MeanMetric(name="rev", entity="user_id", fact="purchase", aggregation="sum")
+    stats = unit_day_stats(metric_events(fact, metric, value_column="revenue"), source_key="events")
+    values = period_unit_values(
+        stats,
+        aggregation="sum",
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+    )
+    periods = calendar_periods(
+        dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+        data_horizon=ibis.literal(dt.date(2026, 1, 25)),
+        grain="week",
+        week_start="monday",
+    )
+    pop = period_population(
+        fact,
+        grain="week",
+        week_start="monday",
+        start=dt.date(2026, 1, 5),
+        end_edge=dt.date(2026, 1, 25),
+        periods=periods,
+    )
+    by = asof_property_table(props, periods, dim=dim)
+    return con.execute(
+        period_moments(values, pop, periods, zero_fill=True, by=by).order_by("period")
+    )
+
+
+def _cells(frame):
+    return {
+        (c if isinstance(c, str) else None): (int(n), ref_y)
+        for c, n, ref_y in zip(frame.country, frame.n, frame.ref_y, strict=True)
+    }
+
+
+@pytest.mark.parametrize("literal_outcome", [90.0, 2.0])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_period_moments_keeps_literal_and_null_dimension_segments_apart(
+    con, literal_outcome, reverse
+):
+    # Pooling the literal "<missing>" units with the NULL unit would give n=2
+    # with one interval; each unit must instead be its own n=1 segment.
+    out = _segment_moments(con, literal_outcome, reverse=reverse)
+    week1 = out[out.period.dt.date == dt.date(2026, 1, 5)]
+    assert len(week1) == 4
+    assert _cells(week1) == {
+        "<missing>": (1, literal_outcome),
+        None: (1, 10.0),
+        "known": (1, 5.0),
+        "\\<missing>": (1, 7.0),
+    }
+    week2 = out[out.period.dt.date == dt.date(2026, 1, 12)]
+    assert _cells(week2) == {"DE": (2, 2.5)}
+    # Dense empty week: one row with no segment, n=0 and NULL moments.
+    empty = out[out.period.dt.date == dt.date(2026, 1, 19)]
+    assert len(empty) == 1
+    assert empty.n.tolist() == [0]
+    assert empty.country.isna().tolist() == [True]
+    assert empty.ref_y.isna().tolist() == [True]
+
+
+def test_period_moments_dimension_is_text_and_null_stays_null(con):
+    # A non-text dimension comes back as text, the same as a text dimension;
+    # a NULL value stays NULL rather than turning into text.
+    events = [
+        {
+            "unit_id": unit,
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": revenue,
+        }
+        for unit, revenue in [("u1", 10.0), ("u2", 20.0), ("u3", 30.0)]
+    ]
+    props = ibis.memtable(
+        [
+            {"unit_id": "u1", "ts": dt.datetime(2026, 1, 3, 9), "tier": 1},
+            {"unit_id": "u2", "ts": dt.datetime(2026, 1, 3, 9), "tier": None},
+            {"unit_id": "u3", "ts": dt.datetime(2026, 1, 3, 9), "tier": 2},
+        ],
+        schema={"unit_id": "string", "ts": "timestamp", "tier": "int64"},
+    )
+    out = _dimension_moments(con, "tier_events", events, props, "tier")
+    week1 = out[out.period.dt.date == dt.date(2026, 1, 5)]
+    assert sorted(t for t in week1.tier if isinstance(t, str)) == ["1", "2"]
+    assert week1.tier.isna().sum() == 1
 
 
 def test_asof_dimension_takes_latest_within_bound(con):

@@ -146,8 +146,8 @@ def _run_late(con, table_name: str, rows: list[dict]) -> tuple[float, float, flo
     additive LATE row's (point, se, lb, ub).
 
     The delta-method SE is recovered from the closed-form Normal interval
-    (``lb/ub = value -/+ z * se``) - exact, since ``_nn_estimate`` under
-    the default near-flat prior emits precisely that interval.
+    (``lb/ub = value -/+ z * se``), which ``_nn_estimate`` emits exactly for the
+    raw Wald interval.
     """
     con.create_table(table_name, obj=rows)
     experiment, resolver = _native_encouragement_analysis(con, table_name)

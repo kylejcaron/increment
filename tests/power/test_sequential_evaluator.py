@@ -18,7 +18,8 @@ from scipy.stats import norm
 
 from increment.errors import InvalidRequestError
 from increment.estimation.sequential import GaussianScoreMixture
-from increment.power import sequential
+from increment.power import PowerDesign, sequential
+from increment.power._shared import compute_arms
 from increment.power.sequential import (
     NODES_MAX,
     NODES_MIN,
@@ -27,15 +28,18 @@ from increment.power.sequential import (
     _certified_crossing,
     _cheap_bounds,
     _crossing_enclosure,
+    _information_times,
     _legendre,
     _nodes_floor,
+    _resolve_counts,
+    _resolved_enclosure,
     planning_bounds,
     sequential_expected_information_fraction,
     sequential_power,
     sequential_power_enclosure,
 )
 
-from ._references import exact_one_look, quad_two_look, simpson_walk
+from ._references import exact_one_look, mixture_boundary, quad_two_look, simpson_walk
 
 SECOND_DERIVATIVE_CAP = 2.0 * float(norm.pdf(1.0))
 SUBNORMAL = 2.0**-1022
@@ -431,3 +435,123 @@ class TestPublicEvaluators:
         assert both.expected_converged
         assert both.expected_fraction == fractions[0]
         assert both.expected_half is not None and both.expected_half >= 0.0
+
+
+def _arms(allocation: float):
+    design = PowerDesign(allocation=allocation)
+    return lambda m: compute_arms(m, design)
+
+
+def _equal_coefficients(schedule) -> list[float]:
+    """Log contrast variances with equal unit per-arm coefficients."""
+    return [math.log(1.0 / n_t + 1.0 / n_c) for n_t, n_c in schedule.pairs]
+
+
+def _first_look_exit(c: float, t: float, drift: float) -> float:
+    """Closed-form either-side exit probability at the first look."""
+    b, sd = c * math.sqrt(t), math.sqrt(t)
+    return float(norm.sf((b - drift * t) / sd)) + float(norm.sf((b + drift * t) / sd))
+
+
+# Independent two-look oracle for counts (2,3) -> (3,5), equal coefficients,
+# final drift 3, either-side alpha .05: adaptive Simpson integration whose
+# tightening moved the probabilities by at most 1.2e-13.
+_ORACLE_POWER = 0.5073697362117675
+_ORACLE_EXPECTED_TOTAL = 7.228256908294318
+_ORACLE_ERROR = 2e-13
+# The same law with the boundary on the enrollment clock 5/8 instead.
+_TWO_CLOCK_POWER = 0.507238004896
+_TWO_CLOCK_EXPECTED_TOTAL = 7.230153026901
+
+
+class TestResolvedCountSchedule:
+    """Looks resolve to nested integer arm counts; the Gaussian walk runs on
+    their variance ratio ``t_j = V_K / V_j`` and enrollment is charged at the
+    counts actually accrued."""
+
+    @pytest.mark.parametrize(
+        ("final", "allocation", "looks", "pairs"),
+        [
+            (2, 0.5, 10, ((2, 2),)),
+            (3, 0.4, 2, ((2, 3), (3, 5))),
+            (5, 0.4, 4, ((2, 3), (3, 5), (4, 6), (5, 8))),
+            (8, 0.75, 4, ((2, 2), (4, 2), (6, 2), (8, 3))),
+        ],
+    )
+    def test_counts_round_forward_through_the_allocation_helper(
+        self, final, allocation, looks, pairs
+    ):
+        schedule = _resolve_counts(looks, final, _arms(allocation))
+        assert schedule.pairs == pairs
+        assert schedule.costs == tuple(n_t + n_c for n_t, n_c in pairs)
+
+    def test_information_clock_is_the_variance_ratio_not_the_enrollment_fraction(self):
+        schedule = _resolve_counts(2, 3, _arms(0.4))
+        times = _information_times(_equal_coefficients(schedule))
+        assert times[0] == pytest.approx(16.0 / 25.0, rel=1e-15, abs=0.0)
+        assert times[1] == 1.0
+
+    def test_two_look_power_and_enrollment_match_the_independent_oracle(self):
+        schedule = _resolve_counts(2, 3, _arms(0.4))
+        log_vars = _equal_coefficients(schedule)
+        delta = 3.0 * math.sqrt(8.0 / 15.0)
+        enclosure = _resolved_enclosure(GaussianScoreMixture(), schedule, log_vars, delta, 0.05)
+        assert enclosure.converged and enclosure.expected_converged
+        assert enclosure.expected_fraction is not None and enclosure.expected_half is not None
+        # The certified walk enclosure plus the oracle's own integration error.
+        power_tolerance = enclosure.half_width + _ORACLE_ERROR
+        assert abs(enclosure.estimate - _ORACLE_POWER) <= power_tolerance
+        total = schedule.costs[-1] * enclosure.expected_fraction
+        total_tolerance = schedule.costs[-1] * (enclosure.expected_half + _ORACLE_ERROR)
+        assert abs(total - _ORACLE_EXPECTED_TOTAL) <= total_tolerance
+        # Negative control: an enrollment-clock boundary is a different model.
+        assert abs(enclosure.estimate - _TWO_CLOCK_POWER) > 100.0 * power_tolerance
+        assert abs(total - _TWO_CLOCK_EXPECTED_TOTAL) > 100.0 * total_tolerance
+
+    def test_single_look_is_the_fixed_horizon_tail_at_full_enrollment(self):
+        schedule = _resolve_counts(1, 5, _arms(0.5))
+        assert schedule.pairs == ((5, 5),)
+        log_vars = _equal_coefficients(schedule)
+        delta = 2.1 * math.sqrt(0.4)
+        enclosure = _resolved_enclosure(GaussianScoreMixture(), schedule, log_vars, delta, 0.05)
+        _, reference = exact_one_look(mixture_boundary(1.0, 0.05), 2.1)
+        assert abs(enclosure.estimate - reference) <= enclosure.half_width + _ORACLE_ERROR
+        assert enclosure.expected_fraction == 1.0
+
+    def test_identical_information_looks_exit_once_at_the_earliest_cost(self):
+        # Treatment variance coefficient zero: the first three looks share
+        # one control count and so one statistic and one boundary.
+        schedule = _resolve_counts(4, 8, _arms(0.75))
+        log_vars = [-math.log(n_c) for _, n_c in schedule.pairs]
+        drift = 2.5
+        delta = drift * math.sqrt(1.0 / 3.0)
+        enclosure = _resolved_enclosure(GaussianScoreMixture(), schedule, log_vars, delta, 0.05)
+        times = (2.0 / 3.0, 1.0)
+        bounds = [mixture_boundary(t, 0.05) for t in times]
+        _, reference, _, error = quad_two_look(bounds, times, drift)
+        assert enclosure.converged and enclosure.expected_converged
+        assert abs(enclosure.estimate - reference) <= enclosure.half_width + error
+        first = _first_look_exit(bounds[0], times[0], drift)
+        assert enclosure.expected_fraction is not None and enclosure.expected_half is not None
+        total = schedule.costs[-1] * enclosure.expected_fraction
+        expected_total = 11.0 - (11.0 - 4.0) * first
+        assert abs(total - expected_total) <= 11.0 * enclosure.expected_half + 1e-12
+
+    def test_an_opposite_direction_exit_stops_enrollment_without_counting_as_power(self):
+        schedule = _resolve_counts(2, 3, _arms(0.4))
+        log_vars = _equal_coefficients(schedule)
+        delta = -3.0 * math.sqrt(8.0 / 15.0)
+        enclosure = _resolved_enclosure(
+            GaussianScoreMixture(), schedule, log_vars, delta, 0.05, "upper"
+        )
+        times = (16.0 / 25.0, 1.0)
+        bounds = [mixture_boundary(t, 0.05, upper_only=True) for t in times]
+        upper, _, error, _ = quad_two_look(bounds, times, -3.0)
+        assert abs(enclosure.estimate - upper) <= enclosure.half_width + error + _ORACLE_ERROR
+        assert enclosure.estimate < 1e-3
+        first = _first_look_exit(bounds[0], times[0], -3.0)
+        assert enclosure.expected_fraction is not None and enclosure.expected_half is not None
+        total = schedule.costs[-1] * enclosure.expected_fraction
+        expected_total = 8.0 - (8.0 - 5.0) * first
+        assert abs(total - expected_total) <= 8.0 * (enclosure.expected_half + _ORACLE_ERROR)
+        assert total < 7.5

@@ -271,11 +271,12 @@ interval against zero. A guardrail hypothesis does not turn its segments
 into registered ship decisions: every segment is exploratory.
 
 The nominal level is `AnalysisPlan.alpha`, without the whole-window primary/arm
-split. No correction uses that level per cell. Bonferroni divides it once by
-each metric's eligible arm/segment count `k` (five eligible cells use
-`alpha/5`, even with several primary metrics). BH selects one flat
-metric × arm × segment family and reports selected intervals at
-`min(q*R/m, alpha)`.
+split. A Bonferroni breakout family spends that level as a whole: the logged
+`threshold` and `alpha_spent` equal `AnalysisPlan.alpha`. Each eligible
+arm/segment cell then tests at `alpha/k`, where `k` is the metric's eligible
+count (five eligible cells use `alpha/5`, even with several primary metrics).
+BH selects one flat metric × arm × segment family and reports selected intervals
+at `min(q*R/m, alpha)`.
 
 - A segment missing an arm, or with fewer than two units under a method that
   estimates variance, retains an unavailable row (`few_units`, `no_control_arm`
@@ -337,6 +338,14 @@ The exact Bernoulli route provides finite-sample evidence under its assumptions.
 sampling construction; estimated variance does not make them exact e-values
 or let an oracle martingale theorem supply a finite-sample bound.
 
+A whole-window or breakout registered sequential e-BH family is selected at the exact rational
+`q` of its population's registration: `registration` for assigned cells and
+`triggered_registration` for triggered cells. Its decision level is that
+rational unchanged. The `family_q` column in readouts is a float rendering of that
+rational for presentation only and never sets a decision. As-of families, fixed-horizon BH,
+and a population without a registration keep their declared level. A family with no declared
+level reports `decision.family.level_missing`.
+
 A family row reports `family_guarantee="finite_sample"` only when all members
 are exact; any asymptotic member makes it `"asymptotic_sequential"`. Every row
 shares `family_nominal_alpha`, the guarantee and `family_size=m`. Whole-window
@@ -345,8 +354,7 @@ An encouragement family may include exact uptake alongside asymptotic ITT,
 but the family's guarantee remains asymptotic.
 
 Selection uses the complete registered member list and a verified joint
-snapshot. Current members must share one reveal prefix; frozen members must
-prove an ancestor. Models, cells, registration and reveal identity must match.
+snapshot. Current members must share one reveal prefix; frozen members must carry an authenticated freeze declaration for their cell that the chain retains, not ancestor evidence alone. Models, cells, registration and reveal identity must match.
 Ratio evidence is capped by denominator stability and masked if unresolved at
 the nominal reporting ceiling; it can select only when its selected reporting
 level also resolves the denominator. See [ratio availability](sequential-contracts.md#denominator-availability-and-selection).
@@ -364,6 +372,8 @@ stops each observed registered cell for that metric, across treatment arms and
 segments, at the capture's evidence. A cell with no observations in either arm
 has nothing to freeze and remains monitored; name it again at a later capture.
 Raw-record producers use `declare_sequential_freeze(snapshot, ["metric_name"])`.
+
+A frozen checkpoint is accepted only where its own freeze declaration is retained on the chain being selected or decoded. A sibling branch that shares an ancestor but did not freeze the cell cannot reuse another branch's frozen checkpoint; the verifier refuses it as `sequential.continuation.rewrite`.
 
 Freezing is part of the hashed prefix, propagates through appends and parent
 proofs, and cannot retroactively choose an earlier look. `run()` has no runtime
@@ -430,3 +440,14 @@ Replay resolves the pinned run and the versioned compiled-plan payload stored
 with run and event. The source family stays fixed; these are not online FDR
 procedures across runs or experiments. See [saved formats](saved-formats.md)
 for portable versions and [artifact/replay contracts](artifacts-and-replay.md).
+
+A decision event's `threshold` and `alpha_spent` are checked against the budget
+its bound compiled plan declares: the family `q` for BH and e-BH, the plan
+alpha for a Bonferroni breakout, the procedure alpha for an as-of primary or
+exploratory metric (plan alpha for a secondary one), and the registered
+allocations for a registered Bonferroni family. A recorded budget that differs
+from that value is refused as `store.decision.reference_invalid`. Logs are never
+rewritten. A log written before this check that recorded the former 0.05
+default for a Bonferroni family whose plan budget is different refuses on
+replay for the same reason: its bytes stay as written, and the refusal names the
+expected and recorded values.
