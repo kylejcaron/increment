@@ -8,10 +8,11 @@ from numbers import Integral, Real
 from typing import TYPE_CHECKING, Literal, cast
 
 from increment import Randomized, from_moments, run
+from increment._replication_evidence import capture_record
 from increment.errors import MODEL_FIELD_REFUSALS, CodedError, RefusalSpec, refuse
 from increment.estimators import moments_from_summaries
 from increment.portfolio._archive_frames import FrameRow, check_rows, frame_rows
-from increment.synthesis import Member, Replication, capture
+from increment.synthesis import Member, Replication
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -279,5 +280,4 @@ def summary_record(
     )
     with reader:
         result = run(experiment, reader)
-    record = capture(member, result.envelope, scale=scale)
-    return record.model_copy(update={"monitored": True}) if row.stopped_early else record
+    return capture_record(member, result.envelope, scale=scale, stopped_early=row.stopped_early)

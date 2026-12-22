@@ -16,6 +16,7 @@ from increment._pin_refusals import (
     on_or_after,
     utc_iso,
 )
+from increment._replication_evidence import outcomes_incomplete
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.portfolio.corpus import _is_paired_cell, _matches_comparison
 from increment.portfolio.ledger import summarize_decisions
@@ -343,6 +344,8 @@ def _assignment_issue(
     treatment: str,
     counts: tuple[int | None, int | None],
     population_label: str | None,
+    *,
+    monitored: bool,
 ) -> tuple[str, str] | None:
     if check is not None and check.status == "failed":
         return "assignment_integrity_failed", "The saved assignment balance check failed."
@@ -353,7 +356,11 @@ def _assignment_issue(
         and treatment in assigned
         and None not in counts
     ):
-        if (assigned[control], assigned[treatment]) != counts:
+        if any(
+            analyzed is not None
+            and outcomes_incomplete(assigned[arm], analyzed, monitored=monitored)
+            for arm, analyzed in zip((control, treatment), counts, strict=True)
+        ):
             return (
                 "incomplete_assigned_outcomes",
                 "The saved interval does not include every assigned unit in these arms.",
@@ -419,6 +426,7 @@ def _read_sampling(
         trial.registration.treatment,
         (row.n_control, row.n_treat),
         row.population,
+        monitored=cell.identity.key.inference != "fixed",
     )
     return replace(
         base,

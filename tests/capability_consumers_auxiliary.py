@@ -1736,7 +1736,7 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "supported",
                 "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
                 reason="An unadjusted conversion contributes its difference with the Welch "
-                "standard error and degrees of freedom.",
+                "standard error and degrees of freedom, and its log ratio from its counts.",
                 stage="capture",
             ),
             _expectation(
@@ -1760,8 +1760,9 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "a mean or conversion checked as it ran, unadjusted or with scalar CUPED",
                 "supported",
                 "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
-                reason="The record holds the fixed-horizon estimate at the last look, from "
-                "the run's saved arm moments, and is named in the caution synthesis.monitored.",
+                reason="The record holds the fixed-horizon estimate at the last look on either "
+                "scale, from the run's saved arm moments, and is named in the caution "
+                "synthesis.monitored.",
                 stage="capture",
             ),
             _expectation(

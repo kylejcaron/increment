@@ -137,7 +137,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** An unadjusted conversion contributes its difference with the Welch standard error and degrees of freedom.
+**Reason:** An unadjusted conversion contributes its difference with the Welch standard error and degrees of freedom, and its log ratio from its counts.
 
 **Operation:** `capture() → synthesize()`
 
@@ -487,7 +487,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** The record holds the fixed-horizon estimate at the last look, from the run's saved arm moments, and is named in the caution synthesis.monitored.
+**Reason:** The record holds the fixed-horizon estimate at the last look on either scale, from the run's saved arm moments, and is named in the caution synthesis.monitored.
 
 **Operation:** `capture() → synthesize()`
 

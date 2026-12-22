@@ -42,6 +42,7 @@ from increment.estimation.diagnostics import (
     covariate_balance,
     null_nonfinite,
 )
+from increment.estimation.engine import fixed_log_lift
 from increment.kernel.contracts import (
     CellIdentity,
     contract_hash,
@@ -449,8 +450,8 @@ def removed_run_of(reason: EvidenceReason | None) -> tuple[str, str | None] | No
 class Replication(_WireRecord):
     """One slot's retained terminal sampling evidence or an explicit absence.
 
-    ``monitored`` marks a run checked repeatedly as it ran, or a summary row stopped
-    early; its estimate is the ordinary one at its last look.
+    ``monitored`` marks a run checked repeatedly as it ran, or a run or summary row
+    stopped early; its estimate is the ordinary one at its last look.
     """
 
     member: Member
@@ -866,6 +867,16 @@ def _source_records(
 _INCOMPLETE_ASSIGNED_OUTCOMES = "synthesis.incomplete_assigned_outcomes"
 
 
+def outcomes_incomplete(assigned: int, analyzed: int, *, monitored: bool) -> bool:
+    """Whether an arm that analyzed ``analyzed`` of its ``assigned`` units lacks outcomes.
+
+    A monitored run may stop before late-assigned units' measurement windows end, which
+    its saved record cannot tell from missing outcomes; its arm lacks outcomes only when
+    it analyzed more units than were assigned.
+    """
+    return analyzed > assigned if monitored else analyzed != assigned
+
+
 def _has_incomplete_outcomes(
     member: Member,
     counts: tuple[int | None, int | None],
@@ -873,16 +884,11 @@ def _has_incomplete_outcomes(
     *,
     monitored: bool,
 ) -> bool:
-    """Whether an arm's analyzed count differs from its assigned count.
-
-    A monitored run may stop before late-assigned units' measurement windows end, which
-    its saved record cannot tell from missing outcomes; it is incomplete only when an arm
-    analyzed more units than were assigned.
-    """
+    """Whether an arm's analyzed count leaves assigned outcomes missing (``outcomes_incomplete``)."""
     if integrity is None or integrity.observed is None:
         return False
     return any(
-        analyzed is not None and (analyzed > enrolled if monitored else analyzed != enrolled)
+        analyzed is not None and outcomes_incomplete(enrolled, analyzed, monitored=monitored)
         for arm, analyzed in zip((member.control, member.treatment), counts, strict=True)
         if (enrolled := integrity.observed.get(arm)) is not None
     )
@@ -894,6 +900,8 @@ def _sampling(
     scale: Scale,
     integrity: IntegrityResult | None,
     advisories: tuple[ReadoutAdvisory, ...],
+    *,
+    monitored: bool,
 ) -> dict[str, object]:
     checkpoint = _combinable_checkpoint(row)
     counts = (
@@ -902,7 +910,7 @@ def _sampling(
         else (checkpoint.control.n, checkpoint.treatment.n)
     )
     count_fields = {"n_control": counts[0], "n_treat": counts[1]}
-    if _has_incomplete_outcomes(member, counts, integrity, monitored=checkpoint is not None):
+    if _has_incomplete_outcomes(member, counts, integrity, monitored=monitored):
         assert integrity is not None and integrity.observed is not None
         return {
             **count_fields,
@@ -913,7 +921,7 @@ def _sampling(
             ),
         }
     if checkpoint is not None:
-        return count_fields | _last_look(member, row.method, checkpoint, scale, advisories)
+        return count_fields | _last_look(member, row, checkpoint, scale, advisories)
     if scale == "difference":
         y, se, reference, df = (
             row.abs_diff,
@@ -930,6 +938,18 @@ def _sampling(
                 "t",
                 _bernoulli_welch_df((binomial.x_t, binomial.n_t), (binomial.x_c, binomial.n_c)),
             )
+    elif (binomial := row.binomial_set) is not None:
+        # An exact conversion interval keeps no log standard error; the counts give it.
+        return count_fields | _log_lift(
+            _outcome_stats(
+                member, row.group_id, binomial.n_t, _bernoulli(binomial.x_t, binomial.n_t)
+            ),
+            _outcome_stats(
+                member, member.control, binomial.n_c, _bernoulli(binomial.x_c, binomial.n_c)
+            ),
+            metric_type=row.metric_type,
+            cuped=False,
+        )
     else:
         lift = row.lift if row.relative_confidence_set is None and row.scale == "log" else None
         y, se = (lift.log_mean, lift.log_se) if lift is not None else (None, None)
@@ -964,28 +984,26 @@ def _unavailable(code: str, context: Mapping[str, object]) -> dict[str, object]:
 
 def _last_look(
     member: Member,
-    method: str,
+    row: LiftEstimate,
     checkpoint: SequentialCheckpoint,
     scale: Scale,
     advisories: tuple[ReadoutAdvisory, ...],
 ) -> dict[str, object]:
     """The estimate a fixed-horizon analysis of a monitored run's last look gives.
 
-    A difference of means with its Welch standard error and Welch-Satterthwaite df, after
-    a CUPED fit of the saved outcome and covariate moments when the run fitted one. The
-    run's own look-by-look covariate check is replaced by the fixed-horizon one.
+    A difference of means with its Welch standard error and Welch-Satterthwaite df, or the
+    log lift a fixed-horizon row keeps, after a CUPED fit of the saved outcome and
+    covariate moments when the run fitted one. The run's own look-by-look covariate check
+    is replaced by the fixed-horizon one.
     """
     control, treatment = checkpoint.control, checkpoint.treatment
     for arm in (control, treatment):
         if arm.n < 2:
             context = {"quantity": "ddof=1 variance", "group_id": arm.group_id}
             return _unavailable(
-                _ARM_BELOW_TWO, context | {"metric": member.metric, "n": arm.n, "method": method}
+                _ARM_BELOW_TWO,
+                context | {"metric": member.metric, "n": arm.n, "method": row.method},
             )
-    if scale == "log_ratio":
-        return _unavailable(
-            "results.component.unavailable", {"reason": "monitored_log_ratio_not_computed"}
-        )
     if checkpoint.model.law == "adjusted_mean":
         arms = [_covariate_stats(member, control), _covariate_stats(member, treatment)]
         try:
@@ -993,15 +1011,29 @@ def _last_look(
             adjusted_control, adjusted_treatment = fit.adjust()
         except CodedError as error:
             return _unavailable(error.code, thaw(error.context))
+        kept = tuple(item for item in advisories if item.code != COVARIATE_IMBALANCE.code)
+        imbalance = _covariate_imbalance(member, arms, fit.theta)
+        advisories = kept if imbalance is None else (*kept, imbalance)
+        if scale == "log_ratio":
+            return _log_lift(
+                arms[1], arms[0], metric_type=row.metric_type, cuped=True, advisories=advisories
+            )
         y = adjusted_treatment.mean - adjusted_control.mean
         parts = (
             adjusted_treatment.var / treatment.n,
             adjusted_control.var / control.n,
         )
         se2 = parts[0] + parts[1]
-        kept = tuple(item for item in advisories if item.code != COVARIATE_IMBALANCE.code)
-        imbalance = _covariate_imbalance(member, arms, fit.theta)
-        advisories = kept if imbalance is None else (*kept, imbalance)
+    elif scale == "log_ratio":
+        return _log_lift(
+            *(
+                _outcome_stats(member, arm.group_id, arm.n, _outcome_moments(arm))
+                for arm in (treatment, control)
+            ),
+            metric_type=row.metric_type,
+            cuped=False,
+            advisories=advisories,
+        )
     else:
         (mean_c, var_c), (mean_t, var_t) = map(_mean_and_variance, (control, treatment))
         y, se2, parts = float(mean_t - mean_c), float(var_t + var_c), (float(var_t), float(var_c))
@@ -1021,21 +1053,65 @@ def _last_look(
 
 def _mean_and_variance(arm: SequentialArmState) -> tuple[Fraction, Fraction]:
     """An arm's exact mean and the variance of that mean, with n - 1 in the variance."""
+    mean, scatter = _outcome_moments(arm)
+    return mean, scatter / (arm.n * (arm.n - 1))
+
+
+def _outcome_moments(arm: SequentialArmState) -> tuple[Fraction, Fraction]:
+    """An arm's exact outcome mean and centered sum of squares."""
     if arm.successes is not None:
         return _bernoulli(arm.successes, arm.n)
-    return Fraction(arm.mean[0]), Fraction(arm.scatter[0][0]) / (arm.n * (arm.n - 1))
+    return Fraction(arm.mean[0]), Fraction(arm.scatter[0][0])
 
 
 def _bernoulli(successes: int, n: int) -> tuple[Fraction, Fraction]:
-    """A 0/1 arm's exact mean and the variance of that mean, with n - 1 in the variance."""
-    return Fraction(successes, n), Fraction(successes * (n - successes), n * n * (n - 1))
+    """A 0/1 arm's exact mean and centered sum of squares."""
+    return Fraction(successes, n), Fraction(successes * (n - successes), n)
 
 
 def _bernoulli_welch_df(treatment: tuple[int, int], control: tuple[int, int]) -> float:
     """Welch-Satterthwaite df of a difference of two 0/1 arms' ``(successes, n)``."""
-    (x_t, n_t), (x_c, n_c) = treatment, control
-    var_t, var_c = _bernoulli(x_t, n_t)[1], _bernoulli(x_c, n_c)[1]
-    return welch_satterthwaite_df(float(var_t), n_t - 1, float(var_c), n_c - 1)
+    var_t, var_c = (_bernoulli(x, n)[1] / (n * (n - 1)) for x, n in (treatment, control))
+    return welch_satterthwaite_df(float(var_t), treatment[1] - 1, float(var_c), control[1] - 1)
+
+
+def _outcome_stats(
+    member: Member, group_id: str, n: int, moments: tuple[Fraction, Fraction]
+) -> ArmStats:
+    """An arm's exact outcome mean and centered sum of squares as the estimators read them."""
+    mean, scatter = moments
+    ref = float(mean)
+    return ArmStats(
+        study_id=member.experiment_id,
+        group_id=group_id,
+        metric=member.metric,
+        n=n,
+        ref_y=ref,
+        cy1=float(n * (mean - Fraction(ref))),
+        cy2=float(scatter),
+    )
+
+
+def _log_lift(
+    treatment: ArmStats,
+    control: ArmStats,
+    *,
+    metric_type: str | None,
+    cuped: bool,
+    advisories: tuple[ReadoutAdvisory, ...] | None = None,
+) -> dict[str, object]:
+    """The log lift and standard error a fixed-horizon row of these arms keeps, or why it
+    keeps none; ``advisories``, when given, replace the record's."""
+    assert metric_type is not None  # select_declared takes only means and conversions
+    try:
+        lifted = fixed_log_lift(treatment, control, metric_type=metric_type, cuped=cuped)
+    except CodedError as error:
+        return _unavailable(error.code, thaw(error.context))
+    if isinstance(lifted, str):
+        return _unavailable("results.component.unavailable", {"reason": lifted})
+    y, se, df = lifted
+    fields = {"status": "available", "y": y, "se": se, "reference": "t", "reference_df": df}
+    return fields if advisories is None else fields | {"advisories": advisories}
 
 
 def _covariate_stats(member: Member, arm: SequentialArmState) -> ArmStats:
@@ -1102,6 +1178,14 @@ def _covariate_imbalance(
 
 def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Replication:
     """Freeze a registered comparison from a retained terminal run envelope."""
+    return capture_record(member, envelope, scale=scale, stopped_early=False)
+
+
+def capture_record(
+    member: Member, envelope: AnalysisEnvelope, *, scale: Scale, stopped_early: bool
+) -> Replication:
+    """``capture``, with a run ``stopped_early`` marked monitored like one checked as it ran:
+    its assigned units without an outcome follow the monitored rule."""
     _check_protocol(member)
     cell, decision_estimator_id = select_declared(member, envelope)
     identity, provenance = cell.identity, cell.provenance
@@ -1133,6 +1217,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
                 code="results.component.unavailable",
                 context={"reason": "terminal_provenance_not_retained"},
             ),
+            monitored=stopped_early,
         )
     assert snapshot is not None and provenance.run_id and provenance.execution_identity_hash
     _check_identity(member, identity, decision_estimator_id)
@@ -1169,6 +1254,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
         # admits takes a sensitivity cell only beside a CUPED decision.
         decision_estimator_id=cast(Literal["randomized.cuped"] | None, decision_estimator_id),
     )
+    monitored = identity.key.inference != "fixed" or stopped_early
     status, state = cell.components["sampling"]
     if record.failure is not None:
         fields: dict[str, object] = {
@@ -1194,7 +1280,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
                 experiment_id=member.experiment_id,
                 reason="retained sampling cell mismatch",
             )
-        fields = _sampling(member, row, scale, integrity, record.advisories)
+        fields = _sampling(member, row, scale, integrity, record.advisories, monitored=monitored)
     return Replication.model_validate(
         {
             "member": member,
@@ -1202,7 +1288,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
             "binding": binding,
             "integrity": integrity,
             "advisories": record.advisories,
-            "monitored": identity.key.inference != "fixed",
+            "monitored": monitored,
             **fields,
         }
     )

@@ -48,6 +48,7 @@ from increment._replication_evidence import (
     EvidenceReason,
     _method_label,
     admit_roster,
+    capture_record,
     classify_declaration,
     declare_method,
     declared_ordinary_mean,
@@ -136,7 +137,6 @@ from increment.synthesis import (
     SummaryRows,
     SynthesisResult,
     _note_summary_rows,
-    capture,
     synthesize,
 )
 
@@ -1986,7 +1986,9 @@ class ExperimentArchive:
         are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
         given together and at least the analyzed counts, are the units assigned; without
         them every assigned unit is taken to be analyzed. ``stopped_early=True`` names the
-        experiment in the caution ``synthesis.monitored``. A ``metric`` column keeps only
+        experiment in the caution ``synthesis.monitored``, also when its run is used in
+        place of the row, and treats its assigned units without an outcome as those of an
+        experiment checked as it ran. A ``metric`` column keeps only
         rows for the combined metric. Rows for experiments outside the set are ignored.
         Every kept row is checked before any run is read: the refusal is the first
         refusing row's, with every refusing row in its context's ``rows``. Every
@@ -2091,7 +2093,16 @@ class ExperimentArchive:
         for member, source in zip(roster.members, chosen, strict=True):
             if source is None:
                 assert store is not None  # a run is chosen only with a store
-                records.append(self._record(store, member, roster.scale, method=method))
+                row = table.rows.get(member.experiment_id)
+                records.append(
+                    self._record(
+                        store,
+                        member,
+                        roster.scale,
+                        method=method,
+                        stopped_early=row is not None and row.stopped_early,
+                    )
+                )
             elif isinstance(source, SummaryRow):
                 split = splits.get(member.experiment_id)
                 records.append(summary_record(member, source, roster.scale, split))
@@ -2599,6 +2610,7 @@ class ExperimentArchive:
         scale: Literal["difference", "log_ratio"],
         *,
         method: str,
+        stopped_early: bool = False,
     ) -> Replication:
         entry = self._entries[member.experiment_id]
         resolved = _on_record(entry, None, inclusive=False)
@@ -2617,7 +2629,7 @@ class ExperimentArchive:
             paired=False,
             method=method,
         )
-        return capture(member, handle.envelope(), scale=scale)
+        return capture_record(member, handle.envelope(), scale=scale, stopped_early=stopped_early)
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
         """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""

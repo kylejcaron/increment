@@ -281,7 +281,8 @@ were checked with 30% of units filled (its `measured_share`), and a saved
 result does not record how many units each experiment filled.
 
 - `difference` combines additive effects in the metric's units. `log_ratio`
-  combines log ratios of two positive arm means on an ordinary mean metric.
+  combines log ratios of two positive arm means on an ordinary mean or
+  conversion metric.
   Its `display_point` is the resulting ratio minus one, not an arithmetic
   average of experiment-level percentage lifts. A ratio *metric* such as
   revenue per order is a different analysis.
@@ -312,7 +313,8 @@ result does not record how many units each experiment filled.
   population. One stopped after a good result reads higher than its true effect,
   so the result names these experiments in the caution `synthesis.monitored`
   (`experiment_ids`). A summary-table row with `stopped_early=True` is named the
-  same way.
+  same way, and so is a recorded run used in its place; both are treated as
+  checked as they ran in the next point.
 - When such an experiment stops, units assigned near the end may not have
   finished their measurement window, and the saved run cannot tell them from
   units whose outcome is missing. It contributes the units it analyzed, and the
@@ -321,10 +323,11 @@ result does not record how many units each experiment filled.
   whether one arm lost a larger share. It is withheld only when an arm analyzed
   more units than were assigned.
 - A conversion contributes its difference in conversion rates with the Welch
-  standard error, as a mean does. On the log-ratio scale, an unadjusted
-  conversion read at one fixed look keeps only an exact interval for the ratio
-  and no standard error of its log, so it is recorded as unavailable with reason
-  `log_sampling_not_retained`; with scalar CUPED it contributes its log ratio.
+  standard error, as a mean does. On the log-ratio scale, it contributes the log
+  ratio of its conversion rates and that ratio's standard error, computed from
+  its counts as for a mean, whether it was read at one fixed look or checked as
+  it ran. A group with no conversions has no log ratio, so the experiment is
+  recorded as unavailable with reason `nonpositive_arm_mean`.
 - Approximate intervals require at least 2 independent experiments, at least
   200 observed independent units in each arm, no assignment check that found
   an imbalance, and the stated outcome assumptions. For an exchangeable mean
@@ -999,7 +1002,7 @@ the same per-arm numbers would. Give `store=`, `summaries=` or both.
 | `mean_control`, `mean_treatment`, `sd_control`, `sd_treatment` | one form | Each arm's mean and sample standard deviation (divided by n − 1) |
 | `successes_control`, `successes_treatment` | or the other | For a metric whose values are 0 or 1, such as converted or not: units with a 1 in each arm |
 | `assigned_control`, `assigned_treatment` | no | Units assigned to each arm, both or neither, at least the analyzed counts |
-| `stopped_early` | no | `True` for an experiment stopped before its planned end; it is named in the caution `synthesis.monitored` |
+| `stopped_early` | no | `True` for an experiment stopped before its planned end; it is named in the caution `synthesis.monitored`, also when its recorded run is used, and its assigned units not measured are named in `synthesis.unfinished_units` |
 | `metric` | no | The metric each row measured; rows for other metrics are ignored |
 
 Rows for experiments outside the program's set are ignored too, so one catalog

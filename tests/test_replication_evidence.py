@@ -914,14 +914,15 @@ def _welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, floa
 
 
 @pytest.mark.parametrize(
-    ("kind", "method", "converted"),
+    ("kind", "method", "converted", "offset"),
     [
-        ("mean", None, None),
-        ("mean", _CUPED, None),
-        ("conversion", None, None),
-        ("conversion", _CUPED, None),
-        ("conversion", None, ("treatment",)),
-        ("conversion", None, ()),
+        ("mean", None, None, 0.0),
+        ("mean", _CUPED, None, 0.0),
+        ("conversion", None, None, 0.0),
+        ("conversion", _CUPED, None, 0.0),
+        ("conversion", None, ("treatment",), 0.0),
+        ("conversion", None, (), 0.0),
+        ("mean", None, None, -10.0),
     ],
     ids=[
         "mean-unadjusted",
@@ -930,10 +931,11 @@ def _welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, floa
         "conversion-cuped",
         "no-control-conversions",
         "no-conversions",
+        "negative-means",
     ],
 )
-def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted):
-    frame = _units(kind)
+def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted, offset):
+    frame = _units(kind).with_columns(rev=pl.col("rev") + offset)
     if converted is not None:
         # Only the arms in ``converted`` keep their conversions.
         frame = frame.with_columns(rev=pl.col("rev") * pl.col("arm").is_in(converted))
@@ -941,32 +943,55 @@ def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted):
     # Conversions without CUPED are monitored by the exact Bernoulli route.
     inference = "always_valid" if kind == "conversion" and method is None else "asymptotic_mean"
     fixed_run = _analyzed(frame, kind, method)
-    (fixed_row,) = (cell.retained_row() for cell in fixed_run.cells)
-    records = [
-        Replication.from_json(capture(member, envelope, scale="difference").to_json())
-        for envelope in (fixed_run, _analyzed(frame, kind, method, inference))
-    ]
-    assert [record.monitored for record in records] == [False, True]
+    runs = (fixed_run, _analyzed(frame, kind, method, inference))
+    records = {
+        scale: [
+            Replication.from_json(capture(member, envelope, scale=scale).to_json())
+            for envelope in runs
+        ]
+        for scale in ("difference", "log_ratio")
+    }
+    for pair in records.values():
+        assert [record.monitored for record in pair] == [False, True]
     if converted == ():
-        assert [record.status for record in records] == ["unavailable", "unavailable"]
-        assert records[0].reason is not None and records[1].reason is not None
-        assert records[0].reason.code == records[1].reason.code
+        for pair in records.values():
+            assert [record.status for record in pair] == ["unavailable", "unavailable"]
+            assert pair[0].reason is not None and pair[1].reason is not None
+            assert pair[0].reason.code == pair[1].reason.code
         return
-    # Unadjusted: Welch on the outcome. CUPED: the fixed run's fitted estimate.
-    expected = (
-        _welch(*_arm_values(frame, pl.col("rev")))
-        if method is None
-        else (fixed_row.abs_diff, fixed_row.abs_se, fixed_row.abs_reference_df)
+    (fixed_row,) = (cell.retained_row() for cell in fixed_run.cells)
+    # A 0/1 outcome analyzed as a mean keeps its log ratio and its standard error.
+    (log_row,) = (
+        cell.retained_row()
+        for cell in (fixed_run if kind == "mean" else _analyzed(frame, "mean", method)).cells
     )
-    for record in records:
-        assert record.reference == "t"
-        assert (record.y, record.se, record.reference_df) == pytest.approx(expected, rel=1e-9)
+    expected = {
+        # Unadjusted: Welch on the outcome. CUPED: the fixed run's fitted estimate.
+        "difference": _welch(*_arm_values(frame, pl.col("rev")))
+        if method is None
+        else (fixed_row.abs_diff, fixed_row.abs_se, fixed_row.abs_reference_df),
+        "log_ratio": None
+        if log_row.lift is None
+        else (log_row.lift.log_mean, log_row.lift.log_se, log_row.reference_df),
+    }
+    for scale, pair in records.items():
+        if expected[scale] is None:
+            # A non-positive arm mean has no log ratio, at one look or many.
+            assert [record.status for record in pair] == ["unavailable", "unavailable"]
+            assert pair[0].reason is not None and pair[0].reason == pair[1].reason
+            continue
+        for record in pair:
+            assert record.reference == "t"
+            assert (record.y, record.se, record.reference_df) == pytest.approx(
+                expected[scale], rel=1e-9
+            )
+    fixed, monitored = records["difference"]
     assert_support(
-        "monitored_replication_synthesis", "from_unit_summary", records[1], stage="capture"
+        "monitored_replication_synthesis", "from_unit_summary", monitored, stage="capture"
     )
     if kind == "conversion":
         assert_support(
-            "replication_synthesis", "from_unit_summary_conversion", records[0], stage="capture"
+            "replication_synthesis", "from_unit_summary_conversion", fixed, stage="capture"
         )
 
 
@@ -974,11 +999,21 @@ def test_monitored_cuped_with_a_coefficient_fixed_in_advance_uses_the_saved_adju
     frame = _units("mean")
     adjustment = PredeclaredAdjustment(coefficient=Fraction(4, 5), center=Fraction(5))
     envelope = _analyzed(frame, "mean", _CUPED, "asymptotic_mean", adjustment=adjustment)
-    record = capture(_member("checkout-a", method=_CUPED), envelope, scale="difference")
+    member = _member("checkout-a", method=_CUPED)
+    record = capture(member, envelope, scale="difference")
     adjusted = pl.col("rev") - 0.8 * (pl.col("pre_revenue") - 5.0)
     assert record.monitored is True
     assert (record.y, record.se, record.reference_df) == pytest.approx(
         _welch(*_arm_values(frame, adjusted)), rel=1e-9
+    )
+    # On the log scale it equals a fixed run of the adjusted outcome.
+    (fixed,) = (
+        cell.retained_row() for cell in _analyzed(frame.with_columns(rev=adjusted), "mean").cells
+    )
+    assert fixed.lift is not None
+    record = capture(member, envelope, scale="log_ratio")
+    assert (record.y, record.se, record.reference_df) == pytest.approx(
+        (fixed.lift.log_mean, fixed.lift.log_se, fixed.reference_df), rel=1e-9
     )
 
 
