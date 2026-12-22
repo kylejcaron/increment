@@ -153,7 +153,7 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Consumer changes
 
-**Increment's** `metric-definitions` extra moves to `increment-metrics[ossie]`, with a minimum version that accepts `import`. If sqlglot is still missing, `load()` raises a `CatalogError` with an install route, which Increment already turns into its own coded refusal.
+**Increment's** `metric-definitions` extra moves to `increment-metrics[ossie]`, with a minimum version that accepts `import`. If sqlglot is still missing, `load()` raises a `CatalogError` with code `ossie_extra_missing`. Increment must map that code to an install route; its current handler would tell the user to repair a valid file.
 
 Increment also reads every YAML file in a definitions directory, so it must skip the imported Ossie file, and must keep it inside that directory as it does the metrics file. The core exposes the paths a metrics file reads. The offline digest already hashes the resolved selection, so a relevant Ossie edit makes a saved catalog stale and an unrelated one does not.
 
