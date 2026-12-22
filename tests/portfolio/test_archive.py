@@ -6193,18 +6193,22 @@ def test_a_fixed_run_with_open_windows_combines_the_units_it_measured(tmp_path):
 @pytest.mark.integration
 @allow_warning_codes("frame.censoring.dropped_units")
 @pytest.mark.parametrize(
-    ("registered", "ran", "status"),
+    ("registered", "ran", "options", "status"),
     [
-        (("sum", "error"), ("sum", "error"), "available"),
-        (("sum", "skip"), ("sum", "skip"), "unavailable"),
-        (("avg_event", "error"), ("avg_event", "error"), "unavailable"),
+        ({}, {}, {}, "available"),
+        # Skipping a missing value leaves the unit in a sum.
+        ({"missing": "skip"}, {"missing": "skip"}, {}, "available"),
+        ({}, {"missing": "skip"}, {}, "available"),
+        ({"aggregation": "avg_event"}, {"aggregation": "avg_event"}, {}, "unavailable"),
         # The run, not the registration, decides whether only open windows leave a gap.
-        (("sum", "error"), ("sum", "skip"), "unavailable"),
-        (("sum", "error"), ("avg_event", "error"), "unavailable"),
+        ({}, {"aggregation": "avg_event"}, {}, "unavailable"),
+        ({}, {"window_days": 4}, {}, "unavailable"),
+        # A readout option set at the call leaves the metric as registered.
+        ({}, {}, {"metrics": ["purchase_rate", "revenue"]}, "available"),
     ],
 )
 def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
-    tmp_path, registered, ran, status
+    tmp_path, registered, ran, options, status
 ):
     import yaml
 
@@ -6219,14 +6223,15 @@ def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
             row["event_at"] = late
     con = ds.duckdb_connection(rows)
 
-    def build(name, aggregation, missing):
+    def build(name, changes):
         definitions = ds.definitions_dict(
-            plan=AnalysisPlan(primary="revenue"), allocation={"control": 0.5, "treatment": 0.5}
+            plan=AnalysisPlan(primary="revenue", secondaries=["purchase_rate"]),
+            allocation={"control": 0.5, "treatment": 0.5},
         )
-        definitions["metrics"] = [
-            definitions["metrics"][0] | {"aggregation": aggregation, "window_days": 3}
-        ]
-        definitions["fact_sources"][0]["facts"][1]["missing"] = missing
+        metric = {"aggregation": "sum", "window_days": 3} | changes
+        definitions["fact_sources"][0]["facts"][1]["missing"] = metric.pop("missing", "error")
+        revenue, purchase_rate = definitions["metrics"][:2]
+        definitions["metrics"] = [revenue | metric, purchase_rate | {"window_days": 3}]
         del definitions["experiments"][0]["n_pre_periods"]
         declared = Definitions.model_validate(definitions)
         path = tmp_path / name / "definitions.yaml"
@@ -6236,12 +6241,12 @@ def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
 
     store = ParquetResultsStore(tmp_path / "runs")
     archive = _definitions_archive(tmp_path)
-    experiment, reader = build("registered", *registered)
+    experiment, reader = build("registered", registered)
     reader.close()
     _register_experiment(archive, experiment, planned_control=None, planned_treatment=None)
-    experiment, reader = build("ran", *ran)
+    experiment, reader = build("ran", ran)
     with reader:
-        archive.add_run(store, run(experiment, reader, results_store=store).run)
+        archive.add_run(store, run(experiment, reader, results_store=store, **options).run)
 
     (record,) = _records(archive, store, "revenue").values()
     assert record.integrity is not None and record.integrity.observed is not None

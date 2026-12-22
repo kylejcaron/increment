@@ -26,7 +26,7 @@ from increment import (
     from_frame,
     run,
 )
-from increment._replication_evidence import declared_ordinary_mean
+from increment._replication_evidence import capture_record, declared_ordinary_mean
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.evidence import BreakoutIdentity
@@ -385,6 +385,10 @@ def test_synthesis_retains_the_slot_but_never_pools_observed_only_outcomes():
     assert (masked.n_control, masked.n_treat) == (400, 200)
     assert Replication.from_json(masked.to_json()) == masked
     assert synthesize(roster, (complete, masked)).mean.point is None
+    # Stopping early leaves windows open, but these outcomes are missing.
+    stopped = capture_record(b, envelope, scale="difference", stopped_early=True)
+    assert stopped.monitored and stopped.y is None and stopped.reason is not None
+    assert stopped.reason.code == "synthesis.incomplete_assigned_outcomes"
 
 
 def test_member_rejects_evidence_from_before_enrollment_across_repeated_hour():
@@ -1031,8 +1035,17 @@ def test_monitored_cuped_reports_covariate_imbalance_as_a_fixed_run_does(pre_shi
         capture(member, _analyzed(frame, "mean", _CUPED), scale="difference"),
         capture(member, monitored_run, scale="difference"),
     )
-    flagged = [_IMBALANCE in {item.code for item in record.advisories} for record in records]
-    assert flagged == [pre_shift > 0, pre_shift > 0]
+    fixed, monitored = (
+        [dict(item.context) for item in record.advisories if item.code == _IMBALANCE]
+        for record in records
+    )
+    assert len(fixed) == len(monitored) == (pre_shift > 0)
+    for expected, context in zip(fixed, monitored, strict=True):
+        assert context.keys() == expected.keys()
+        for key, value in expected.items():
+            assert context[key] == (
+                pytest.approx(value, rel=1e-9) if isinstance(value, float) else value
+            )
 
 
 def _other_monitored(change: str, tmp_path: Path) -> tuple[Member, AnalysisEnvelope]:

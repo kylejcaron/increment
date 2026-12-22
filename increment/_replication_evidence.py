@@ -1191,12 +1191,13 @@ def capture_record(
     *,
     scale: Scale,
     stopped_early: bool,
-    unmeasured_only_while_open: bool = False,
+    open_window_metric_hash: str | None = None,
 ) -> Replication:
     """``capture``, with a run ``stopped_early`` marked monitored like one checked as it ran:
-    its assigned units without an outcome follow the monitored rule. So do those of a run
-    marked ``unmeasured_only_while_open``, whose declaration shows that an assigned unit
-    lacks an outcome only while its measurement window is open."""
+    its assigned units without an outcome follow the monitored rule. So do those of a cell
+    whose metric digest is ``open_window_metric_hash``, that of a registered definition
+    whose assigned units lack an outcome only while their measurement window is open. A
+    row observed for only some units has lost outcomes and never follows that rule."""
     _check_protocol(member)
     cell, decision_estimator_id = select_declared(member, envelope)
     identity, provenance = cell.identity, cell.provenance
@@ -1266,6 +1267,9 @@ def capture_record(
         decision_estimator_id=cast(Literal["randomized.cuped"] | None, decision_estimator_id),
     )
     monitored = identity.key.inference != "fixed" or stopped_early
+    open_windows = open_window_metric_hash is not None and (
+        open_window_metric_hash == identity.metric_hash
+    )
     status, state = cell.components["sampling"]
     if record.failure is not None:
         fields: dict[str, object] = {
@@ -1297,7 +1301,7 @@ def capture_record(
             scale,
             integrity,
             record.advisories,
-            unfinished=monitored or unmeasured_only_while_open,
+            unfinished=(monitored or open_windows) and row.population is None,
         )
     return Replication.model_validate(
         {
@@ -1307,7 +1311,7 @@ def capture_record(
             "integrity": integrity,
             "advisories": record.advisories,
             "monitored": monitored,
-            "unmeasured_only_while_open": unmeasured_only_while_open,
+            "unmeasured_only_while_open": open_windows,
             **fields,
         }
     )

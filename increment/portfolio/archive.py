@@ -27,7 +27,6 @@ from pydantic_core import PydanticCustomError
 
 from increment._analysis_config import identity_method
 from increment._canonical import canonical_json_bytes, canonical_json_loads
-from increment._execute import default_run_analysis_hash
 from increment._pin_refusals import (
     DUPLICATE_ARCHIVE,
     INVALID_CHRONOLOGY,
@@ -86,7 +85,7 @@ from increment.historical_prior_evidence import (
     check_receipt_time,
     phase_roster,
 )
-from increment.kernel.contracts import method_estimator_id
+from increment.kernel.contracts import contract_hash, method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -129,7 +128,7 @@ from increment.portfolio.ledger import (
     _check_timeline,
     _registered_by,
 )
-from increment.portfolio.program_report import summarize_program
+from increment.portfolio.program_report import _summarize_program
 from increment.store import SavedRun
 from increment.synthesis import (
     Member,
@@ -490,7 +489,7 @@ class _Entry(_Record):
     # Scalar CUPED declarations by metric; a metric left out is unadjusted.
     methods: dict[_Name, DeclaredMethod] = {}
     # Metrics whose assigned units lack an outcome only while their window is open, each
-    # with the analysis hash of a run declared as registered.
+    # with the definition digest a run's cell of that metric keeps.
     unmeasured_only_while_open: dict[_Name, _Name] = {}
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
@@ -1908,13 +1907,18 @@ class ExperimentArchive:
                 trials.append(trial)
             if availability is not None:
                 archives.append(availability)
-        return summarize_program(
+        return _summarize_program(
             roster,
             EvidenceCorpus(trials=tuple(trials), selection=selection),
             cutoff=cutoff,
             archives=archives,
             metric=metric,
             replications=replications,
+            open_windows={
+                eid: digest
+                for eid in visible
+                if (digest := self._entries[eid].unmeasured_only_while_open.get(metric))
+            },
         )
 
     def _visible_at(self, experiment_ids: Sequence[str], cutoff: datetime) -> tuple[str, ...]:
@@ -2628,7 +2632,7 @@ class ExperimentArchive:
                 else _run_not_added(resolved.removal)
             )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, trial = self._open_checked(
+        handle, _ = self._open_checked(
             store,
             member.experiment_id,
             row=resolved.rows[0],
@@ -2641,7 +2645,7 @@ class ExperimentArchive:
             handle.envelope(),
             scale=scale,
             stopped_early=stopped_early,
-            unmeasured_only_while_open=member.metric in trial._unmeasured_only_while_open,
+            open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
         )
 
     def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
@@ -2829,14 +2833,7 @@ class ExperimentArchive:
             except (OSError, ValueError):
                 refuse(_REPLAY, reason=f"the paired summary {path} cannot be read as JSON")
             joint = JointCapture.replay(cast("Mapping[str, object]", payload), run=handle)
-        trial = TrialEvidence.capture(registration, handle.run, joint=joint)
-        # The registered declaration applies only to a run declared the same way.
-        trial._unmeasured_only_while_open = frozenset(  # ty: ignore[invalid-assignment]
-            metric
-            for metric, analysis in self._entries[experiment_id].unmeasured_only_while_open.items()
-            if analysis == row.analysis_spec_hash
-        )
-        return handle, trial
+        return handle, TrialEvidence.capture(registration, handle.run, joint=joint)
 
     def _paired_path(self, manifest_hash: str) -> Path:
         return self._paired_dir / f"{manifest_hash.removeprefix('sha256:')}.json"
@@ -3074,39 +3071,21 @@ _VALUED_AGGREGATIONS = frozenset(
 
 def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> dict[str, str]:
     """The program metrics of ``experiment`` whose assigned units lack an outcome only while
-    their measurement window is open, each with the analysis hash of a run of ``experiment``.
+    their measurement window is open, each with its definition digest.
 
-    Such a metric has a window, a conversion or an aggregation in ``_VALUED_AGGREGATIONS``,
-    and a missing-value policy of ``"error"`` or ``"zero"``: from the frame's metric
-    declaration, or from its definitions fact. A policy the declaration does not record
-    counts as one that may skip. The analysis hash, that of a run with no readout option
-    set at the call, covers the window, aggregation and missing-value policy.
+    Such a metric has a window and is a conversion or uses an aggregation in
+    ``_VALUED_AGGREGATIONS``; skipping a missing value then leaves the unit in place. The
+    digest, the one a run's cell keeps as ``metric_hash``, changes with the window and the
+    aggregation.
     """
-    context = experiment.analysis_context.get("source_declaration")
-    declaration = cast("Mapping[str, Any]", context) if isinstance(context, Mapping) else {}
-    definitions = declaration.get("definitions", {})
-    found = []
+    found = {}
     for name in program.metrics:
         metric = cast("Mapping[str, object]", experiment.metrics.get(name, {}))
-        policies = {
-            spec.get("missing") for spec in declaration.get("specs", ()) if spec["name"] == name
-        } | {
-            fact.get("missing", "error")
-            for source in definitions.get("fact_sources", ())
-            for fact in source["facts"]
-            if fact["name"] == metric.get("fact")
-        }
-        if (
-            isinstance(metric.get("window_days"), int)
-            and (
-                metric.get("type") == "conversion"
-                or metric.get("aggregation") in _VALUED_AGGREGATIONS
-            )
-            and policies
-            and policies <= {"error", "zero"}
+        if isinstance(metric.get("window_days"), int) and (
+            metric.get("type") == "conversion" or metric.get("aggregation") in _VALUED_AGGREGATIONS
         ):
-            found.append(name)
-    return dict.fromkeys(found, default_run_analysis_hash(experiment)) if found else {}
+            found[name] = contract_hash("metric", metric)
+    return found
 
 
 def _declared_mismatches(

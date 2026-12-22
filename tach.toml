@@ -84,8 +84,7 @@ depends_on = [
 path = "increment.portfolio.archive"
 layer = "program"
 depends_on = [
-  "increment._analysis_config", "increment._canonical", "increment._execute",
-  "increment._pin_refusals",
+  "increment._analysis_config", "increment._canonical", "increment._pin_refusals",
   "increment._replication_evidence", "increment._source_types", "increment._study",
   "increment.decide", "increment.decision", "increment.declarations", "increment.errors",
   "increment.historical_prior",

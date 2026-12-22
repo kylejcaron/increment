@@ -6,15 +6,7 @@ from math import isclose, sqrt
 from typing import Annotated, Literal, Self
 
 import numpy as np
-from pydantic import (
-    AwareDatetime,
-    BaseModel,
-    ConfigDict,
-    Field,
-    PrivateAttr,
-    StringConstraints,
-    model_validator,
-)
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._pin_refusals import RUN_MISMATCH
@@ -109,9 +101,6 @@ class TrialEvidence(_Record):
     paired_arms: tuple[_Name, ...] = ()
     paired_counts: tuple[tuple[_Name, _Count], ...] = ()
     covariance: _Matrix | None = None
-    # Runtime-only: metrics whose assigned units lack an outcome only while their window is
-    # open, as the archive's registration shows for this run.
-    _unmeasured_only_while_open: frozenset[str] = PrivateAttr(default=frozenset())
 
     @model_validator(mode="after")
     def _coherent(self) -> Self:

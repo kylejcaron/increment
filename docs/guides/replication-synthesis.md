@@ -321,17 +321,17 @@ result does not record how many units each experiment filled.
   units whose outcome is missing. It contributes the units it analyzed, and the
   caution `synthesis.unfinished_units` gives each arm's assigned and analyzed
   counts (`experiments`: `experiment_id`, `assigned`, `analyzed`), so you can see
-  whether one arm lost a larger share. It is withheld only when an arm analyzed
-  more units than were assigned.
-- An experiment read at one fixed look is treated the same way when its run was
-  declared as the experiment registered with `register(experiment)` and its
-  metric shows that an open window is the only reason a unit has no outcome: the
-  metric has a measurement window, does not skip missing values
-  (`missing="error"` or `"zero"`), and
-  gives every unit a value once its window ends, as a conversion and every
-  aggregation except `avg_event` do. Otherwise, the units without an outcome
-  could be missing for another reason, so the combined estimate is withheld with
-  `synthesis.incomplete_assigned_outcomes`.
+  whether one arm lost a larger share. It is withheld when an arm analyzed more
+  units than were assigned, or when the estimate covers only units with an
+  observed outcome, as one with `missing="skip"` on a summary table does.
+- An experiment read at one fixed look is treated the same way when it was
+  registered with `register(experiment)`, its run reads the metric with the
+  registered measurement window and aggregation, and that aggregation gives
+  every unit a value once its window ends, as a conversion and every aggregation
+  except `avg_event` do; a value skipped with `missing="skip"` leaves the unit
+  in. Options passed to `run`, such as `metrics=[...]`, do not matter. Otherwise,
+  the units without an outcome could be missing for another reason, so the
+  combined estimate is withheld with `synthesis.incomplete_assigned_outcomes`.
 - A conversion contributes its difference in conversion rates with the Welch
   standard error, as a mean does. On the log-ratio scale, it contributes the log
   ratio of its conversion rates and that ratio's standard error, computed from
