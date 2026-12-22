@@ -34,7 +34,7 @@ We describe this as "imports sums, counts and ratios from Ossie 0.3", not as ful
 | Read dbt manifests | GrowthBook, Eppo | Deferred to a separate reader |
 | Import everything, skip what fails | GrowthBook; `--strict` makes it an error | Not offered. A named metric that cannot import is an error |
 
-GrowthBook's tool, run on the Rill sample project used below, translated all 6 metrics. This design imports the same 6 once the user names the table for row counts.
+GrowthBook's tool, run on the Rill sample project used below, translated all 6 metrics. This design imports the same 6 once the user names the table for row counts and opts in to `ANSI_SQL`.
 
 ## Attaching populations
 
@@ -61,7 +61,7 @@ metrics:
     conversion: {event_count: order_count, population: eligible_customers}
 ```
 
-1. Under `datasets`, name the customer field in the fact and in the roster. `entities` means what it already means on a catalog source. Increment needs the entity and the event `time` of each fact even for an ordinary ratio.
+1. Under `datasets`, name the customer field in the fact and in the roster. `entities` means what it already means on a catalog source. Use the Ossie field name, which may differ from the column. Increment needs the entity and the event `time` of each fact even for an ordinary ratio.
 2. Declare the population and the metrics that use it, exactly as for hand-written measures.
 
 An eligible group in a separate table is an ordinary source beside the import:
@@ -95,15 +95,17 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 |---|---|
 | `entities` | Entity name to field |
 | `time` | Event-time field |
-| `row_counts` | Used metrics whose table-less counts, such as `SUM(1)`, count this dataset |
+| `row_counts` | Used metrics whose one table-less count, such as `SUM(1)`, counts this dataset |
 | `row_key` | The unique, non-null field for one row, when Ossie declares no primary key |
 | `dimensions` | Extra fields to import, with their catalog types: `{region: string}` |
 
-**What is read.** Only metrics in `use`. Others may be unsupported without blocking anything. Imported sources carry only the fields those metrics and `datasets` need, so an unrelated Ossie edit does not change a saved Increment catalog.
+**What is read.** Only metrics in `use`. Others may be unsupported without blocking anything, and editing them does not change a saved Increment catalog. Imported sources carry only the fields that used metrics and `datasets` need. Adding a metric that filters on a new field changes its source, so saved catalogs that read that source need a rebuild.
 
-**What a metric becomes.** One sum or count becomes a measure. Anything else becomes a formula. To report a sum on its own, add a metric such as `total_revenue: {formula: revenue}`.
+**Row counts.** A model-level metric with two table-less counts is refused, because both would count the same table and their ratio would be 1. Import each count separately, then write `orders_per_session: {formula: order_count / session_count}`. Listing a metric under two datasets, or one that has no table-less count, is an error.
 
-**Operand names.** A ratio of two aggregates creates `<metric>_numerator` and `<metric>_denominator`. Any other formula numbers its distinct aggregates `<metric>_1`, `<metric>_2`, from left to right. Names depend only on that metric, so changing `use` never renames another metric's operands. Increment users bind these names to native events. A measure's filter is named `<measure>_filter`.
+**What a metric becomes.** One sum or count becomes a measure. Anything else becomes a formula. To report a sum on its own, add a metric such as `total_revenue: {formula: revenue}`. With `import`, the `sources`, `measures` and `metrics` sections may be omitted.
+
+**Operand names.** `<metric>` is the catalog name. A ratio of two aggregates creates `<metric>_numerator` and `<metric>_denominator`. Any other formula numbers its distinct aggregates `<metric>_1`, `<metric>_2`, from left to right. Adding to `use` never renames another metric's operands. Increment users bind these names to native events. A measure's filter is named `<measure>_filter`.
 
 **Types.** A filtered field uses its Ossie `datatype`, then `dimensions`. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. dbt output declares none.
 
@@ -117,28 +119,29 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 |---|---|
 | Table source, dotted, quoted or structured | `table` |
 | Field that names one column | Column or dimension |
-| `SUM(field)`, with or without `COALESCE(…, 0)` | `sum` |
+| `SUM(field)` or `SUM(source.column)`, with or without `COALESCE(…, 0)` | `sum` |
 | `COUNT(key)`, `COUNT(DISTINCT key)`, `COUNT(*)`, `SUM(1)` | `count_rows` |
 | `SUM(CASE WHEN key IS NOT NULL THEN 1 ELSE 0 END)` | `count_rows` |
 | `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `ELSE 0` is allowed in sums | Filter on that measure |
-| `+ - * /`, parentheses, `NULLIF(x, 0)` as a divisor, `AGG(dataset.metric)` | Formula |
+| `+ - * /`, unary minus, numbers, parentheses, `NULLIF(x, 0)` as a divisor, `AGG(dataset.metric)` | Formula |
 
-`key` is the row key. A condition `p` is one or more comparisons, `IN` lists or true/false fields joined by `AND`, all on the measure's own dataset. `COUNT(*)` and `SUM(1)` need `row_counts` unless the metric belongs to a dataset or its condition names one.
+`key` is the row key. A condition `p` is one or more comparisons, `IN` lists or true/false fields joined by `AND`, all on the measure's own dataset. `COUNT(*)` and `SUM(1)` need `row_counts` unless the metric belongs to a dataset or a `CASE` condition inside the sum names one. A `FILTER` does not name the table, by Ossie's own rule.
 
 Everything else is refused, including averages, medians, windows, other distinct counts, `OR`, computed fields and arguments, query sources, multi-column keys, timestamp filters and vendor SQL.
 
-Three points affect the numbers:
+Four points affect the numbers:
 
 1. **Empty sums.** Ossie's `SUM` over no rows is null; the catalog's is zero when the data is complete. Import adopts zero. Revenue less phone refunds is then defined when there were no phone refunds.
 2. **`ANSI_SQL`.** Ossie leaves these entries' meaning undefined. Opting in confirms that names are Ossie fields and `/` keeps fractions. Otherwise a count ratio from a database with integer division could change from 0 to a fraction unnoticed.
 3. **dbt cumulative metrics.** Ossie's dbt converter writes a cumulative metric as an ordinary sum. It warns when converting, but the file does not say so. We cannot detect this, so the guide tells dbt users to check cumulative metrics before listing them.
+4. **dbt dates.** A dbt metric can use a different date from the rest of its table. Ossie's converter records that date in the metric's `DBT` extension. If it differs from the dataset's `time`, the metric is refused; the route is a hand-written source and measure with the other date. Ratios that mix dates carry no record, so the guide covers them with cumulative metrics.
 
 ## Export
 
 `increment_metrics.ossie.export_ossie(catalog, *, name, metrics) -> str` mirrors `export_malloy`: it writes the selected metrics and their dependencies, or refuses the whole selection.
 
 ```yaml
-version: 0.3.0
+version: 0.3.0.dev0
 name: shop
 datasets:
 - name: orders
@@ -146,6 +149,8 @@ datasets:
   primary_key: [order_id]
   fields:
   - {name: order_id, expression: {sql: order_id}}
+  - {name: customer_id, expression: {sql: customer_id}}
+  - {name: placed_at, expression: {sql: placed_at}, dimension: {is_time: true}}
   - {name: channel, expression: {sql: channel}, datatype: String, dimension: {}}
   metrics:
   - {name: revenue, expression: {sql: "COALESCE(SUM(source.gross_amount), 0)"}}
@@ -156,12 +161,12 @@ metrics:
 ```
 
 - References to other formulas are expanded, because Ossie does not allow them.
-- Tables are dotted strings; Ossie's Snowflake converter rejects the structured form and needs `database.schema.table`.
-- Time fields are written with `is_time: true`. A `timestamp` has no `datatype`, because the catalog does not record whether it has a time zone.
-- Entity names and joined tables are not written.
+- Tables are dotted strings, because Ossie's Snowflake converter rejects the structured form.
+- The row key, entity columns, time column and dimensions become fields. Time fields have `is_time: true`. A `timestamp` has no `datatype`, because the catalog does not record whether it has a time zone.
+- Entity names and joined tables are not written, so importing the file again needs its `datasets` block. A formula that names one measure comes back as a measure.
 - Refused: per-user means, conversions, constant-only formulas, filters on joined dimensions or timestamps, and names that Ossie reserves or that collide under its case rules. A catalog field named `source` is also refused, because it changes what `source.column` means.
 
-Export needs no extra. We claim Ossie's validator, its `ost` engine and its Snowflake converter. We do not claim dbt: its converter drops these metrics.
+Export needs no extra. We claim Ossie's validator and its `ost` engine. A trial export with a three-part table name also passed Ossie's Snowflake converter, which we do not test continuously. We do not claim dbt: its converter drops these metrics.
 
 ## Errors
 
@@ -172,14 +177,15 @@ shop.ossie.yaml:41:12: 'order_count' counts rows but names no table.
 Add it to row_counts under the dataset it counts: datasets: {orders: {row_counts: [order_count]}}
 ```
 
-Codes: `ossie_extra_missing`, `ossie_unsupported_version`, `ossie_invalid_document`, `ossie_unknown_name`, `ossie_unsupported_metric`, `ossie_unsupported_source`, `ossie_row_key_required`, `ossie_row_count_table_required`, `ossie_type_required`, `ossie_dialect_required`, `ossie_name_conflict`.
+Codes: `ossie_extra_missing`, `ossie_unsupported_version`, `ossie_invalid_document`, `ossie_unknown_name`, `ossie_unsupported_metric`, `ossie_unsupported_source`, `ossie_row_key_required`, `ossie_row_count_table`, `ossie_type_required`, `ossie_dialect_required`, `ossie_time_conflict`, `ossie_name_conflict`.
 
 Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Packaging and versions
 
 - Import uses sqlglot behind an `increment-metrics[ossie]` extra. Its range is `>=29,<31`, because Terrine needs 29 and Increment needs 30.14 to 30.17. The core keeps its two dependencies.
-- Build against Ossie commit `58478883eb`, which declares `0.3.0.dev0`. Publishing waits for the official 0.3.0 release, a passing rerun against it, and separate owner approval. The published version accepts 0.3.x only.
+- Build against Ossie commit `58478883eb`; development builds read and write its version, `0.3.0.dev0`. Publishing waits for the official 0.3.0 release, a passing rerun against it, and separate owner approval. The published version writes `0.3.0` and reads 0.3.x only.
+- `Catalog.model_json_schema()` describes a file without `import`, and the README says so.
 - Version 0.1.0a1 rejects a file with `import` rather than ignoring it.
 
 ## Consumer changes
@@ -194,18 +200,18 @@ On 2026-12-22 two public dbt projects were converted with Ossie's dbt converter,
 
 | Check | What happened | Response |
 |---|---|---|
-| First run | 22 of 28 metrics fit. Four misses are row counts with no table | `row_counts` brings it to 26. The rest are an average and a median |
+| First run | 19 of 28 metrics fit with no settings | `row_counts` for four, `ANSI_SQL` for one and declared types for two bring it to 26. The rest are an average and a median |
 | Table names | dbt quotes them; without quoted names, 0 of 28 fit | Accept quoted names |
 | Types | Neither project declares any field type | Infer true/false and text; ask for numbers and dates |
 | Ten metrics | About 17 lines, then Increment's own binding | Accept a list in `use`. The binding cost remains |
-| Recovery | A regenerated model renames a metric | The error names it; one `use` entry changes |
+| Recovery | A regenerated model renames a metric | The error names it. Map the old name to the new one in `use`, and update `row_counts` if listed |
 | Concurrent work | Several teams share one model | Each keeps its own metrics file |
-| Wider Ossie files | In 64 of Ossie's test models, 7 of 203 metrics fit from portable SQL and 14 with `ANSI_SQL` | Opt-in `ANSI_SQL`; vendor SQL stays refused |
+| Wider Ossie files | In 64 of Ossie's test models, 7 of 203 metrics fit from portable SQL. 88 more have only `ANSI_SQL`, and 92 only vendor SQL | Opt-in `ANSI_SQL`; vendor SQL stays refused |
 
 ## Proof
 
 1. **Import table:** one row per accepted shape and one per refusal code, through `load()`.
 2. **Attachment:** the imported shop file and the hand-written one give the same mean and conversion in Malloy, against `expected.json`.
-3. **Round trip:** exporting the shop's formula metrics and importing them gives the same sums, counts, filters and arithmetic.
-4. **Values:** in the conformance job, Ossie's `ost` engine runs the exported shop model and Malloy and Terrine run the imported one, each against `expected.json`. Include a filter that matches no rows and a zero denominator. Ossie's validator and Snowflake converter accept the export. A hand-written trial of this export already gave the expected values.
+3. **Round trip:** exporting the shop's formula metrics and importing them gives the same arithmetic once each operand is replaced by its source, column and conditions.
+4. **Values:** in the conformance job, Ossie's `ost` engine runs the exported shop model and Malloy and Terrine run the imported one, each against `expected.json`. Include a filter that matches no rows and a zero denominator. Ossie's validator accepts the export. A hand-written trial of this export already gave the expected values.
 5. **Increment:** a definitions directory holding the Ossie file resolves to the same native metrics as the hand-written file, refuses an Ossie path outside the directory, and refuses a stale offline catalog after a used metric changes but not after an unused one does.
