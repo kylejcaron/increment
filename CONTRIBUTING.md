@@ -372,7 +372,9 @@ parity, fixtures, public-smoke, documentation, scientific or full-suite gates.
 CI is the authoritative full-suite gate. The pre-push hook runs lint,
 type-checking, the warning-only weakening report and changed unit tests through
 `prepush-tests`; it skips a successful receipt for an identical tree and merge
-base. Pushes MAY use `git push --no-verify`, with CI as the required gate.
+base. A push whose only new commits are merges runs the user-facing text checks
+instead of the unit tests. Pushes MAY use `git push --no-verify`, with CI as the
+required gate.
 CI accepts test-reduction approval only through the `test-reduction-approved`
 PR label; local checks continue to accept the `Test-Reduction-Approved:`
 trailer on a reducing commit. `make check` is an optional broader local check.
