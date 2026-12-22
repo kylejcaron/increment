@@ -8,7 +8,7 @@ The owner approved this scope on 2026-12-22.
 
 | What would an analyst try? | What works today? | What will this do? | Why, or how will we check? |
 |---|---|---|---|
-| Use an Ossie sum, count or ratio in an experiment | [Hand-written shared metrics](../guides/data-model.md#metrics) only | Add | Proof 1, 5 |
+| Use an Ossie ratio in an experiment. Differences and scaled formulas stay refused, as today | [Hand-written shared metrics](../guides/data-model.md#metrics) only | Add | Proof 1, 5 |
 | Measure an imported metric per eligible user, or as a conversion | Hand-written only | Add, through the user's metrics file | Proof 2 |
 | Report an imported metric in Malloy or Terrine, grouped by a column | Hand-written only | Add; the user lists extra grouping columns | Proof 4 |
 | Import a row count that names no table | Not possible | Add; the user names the table | dbt writes counts this way; Proof 1 |
@@ -48,10 +48,10 @@ import:
   datasets:
     orders:
       time: placed_at
-      entities: {customer: customer_id}
+      entities: {customer: customer}
       row_counts: [order_count, average_order_value]
     customers:
-      entities: {customer: customer_id}
+      entities: {customer: customer}
 populations:
   eligible_customers: {source: customers, entity: customer}
 metrics:
@@ -61,7 +61,7 @@ metrics:
     conversion: {event_count: order_count, population: eligible_customers}
 ```
 
-1. Under `datasets`, name the customer field in the fact and in the roster. `entities` means what it already means on a catalog source. Use the Ossie field name, which may differ from the column. Increment needs the entity and the event `time` of each fact even for an ordinary ratio.
+1. Under `datasets`, name the customer field in the fact and in the roster. `entities` means what it already means on a catalog source. The value is an Ossie field name, not a column; dbt's converter names that field after the entity. Increment needs the entity and the event `time` of each fact even for an ordinary ratio.
 2. Declare the population and the metrics that use it, exactly as for hand-written measures.
 
 An eligible group in a separate table is an ordinary source beside the import:
@@ -109,7 +109,7 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 
 **Types.** A filtered field uses its Ossie `datatype`, then `dimensions`. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. dbt output declares none.
 
-**Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling. A name declared both natively and by import is an error. Native measures may use an imported source.
+**Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling, so a name must also be a valid catalog name. Any two imported, generated or native names that match are an error, never an overwrite; renaming one in `use` fixes it. Native measures may use an imported source.
 
 `load()` resolves the import and returns an ordinary `Catalog`. `imported_files(path)` returns the files a metrics file reads, for consumers that manage directories.
 
@@ -122,7 +122,7 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 | `SUM(field)` or `SUM(source.column)`, with or without `COALESCE(…, 0)` | `sum` |
 | `COUNT(key)`, `COUNT(DISTINCT key)`, `COUNT(*)`, `SUM(1)` | `count_rows` |
 | `SUM(CASE WHEN key IS NOT NULL THEN 1 ELSE 0 END)` | `count_rows` |
-| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `ELSE 0` is allowed in sums | Filter on that measure |
+| `FILTER (WHERE p)`, `SUM(CASE WHEN p THEN x END)`, `SUM(CASE WHEN p THEN 1 END)`; `ELSE 0` is allowed in a `SUM`, not a `COUNT` | Filter on that measure |
 | `+ - * /`, unary minus, numbers, parentheses, `NULLIF(x, 0)` as a divisor, `AGG(dataset.metric)` | Formula |
 
 `key` is the row key. A condition `p` is one or more comparisons, `IN` lists or true/false fields joined by `AND`, all on the measure's own dataset. `COUNT(*)` and `SUM(1)` need `row_counts` unless the metric belongs to a dataset or a `CASE` condition inside the sum names one. A `FILTER` does not name the table, by Ossie's own rule.
@@ -170,7 +170,7 @@ Export needs no extra. We claim Ossie's validator and its `ost` engine. A trial 
 
 ## Errors
 
-Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add, for example:
+Import problems raise `CatalogError` with the file, line and a stable code. Each message names the metric and the line to add. If several `use` entries fail, one error lists them all, so a user fixes them in one pass. For example:
 
 ```text
 shop.ossie.yaml:41:12: 'order_count' counts rows but names no table.
@@ -190,7 +190,7 @@ Export raises `OssieExportError`, shaped like `MalloyExportError`.
 
 ## Consumer changes
 
-**Increment** reads every YAML file in a definitions directory, so it must skip the imported Ossie file and keep it inside that directory, as it does the metrics file. Its `metric-definitions` extra moves to `increment-metrics[ossie]` with a minimum version that accepts `import`. A missing parser refuses with an install route. Users still map each measure to a native event and set the unit and window; import does not remove that step.
+**Increment** reads every YAML file in a definitions directory, so it must skip the imported Ossie file. The file must be inside that directory, as the metrics file must, whether a directory or a single file is loaded. A team that generates the Ossie file elsewhere copies it in as part of that job; the refusal and the guide say so. Its `metric-definitions` extra moves to `increment-metrics[ossie]` with a minimum version that accepts `import`. A missing parser refuses with an install route. Users still map each measure to a native event and set the unit and window; import does not remove that step.
 
 **Terrine** loads the same file, once it installs the extra. **Malloy** export works on the resolved catalog.
 
@@ -205,6 +205,7 @@ On 2026-12-22 two public dbt projects were converted with Ossie's dbt converter,
 | Types | Neither project declares any field type | Infer true/false and text; ask for numbers and dates |
 | Ten metrics | About 17 lines, then Increment's own binding | Accept a list in `use`. The binding cost remains |
 | Recovery | A regenerated model renames a metric | The error names it. Map the old name to the new one in `use`, and update `row_counts` if listed |
+| Generated elsewhere | dbt writes to its own `target` directory, which Increment refuses | Copy the file in the job that generates it. A forgotten copy leaves old definitions, so the guide puts both steps together |
 | Concurrent work | Several teams share one model | Each keeps its own metrics file |
 | Wider Ossie files | In 64 of Ossie's test models, 7 of 203 metrics fit from portable SQL. 88 more have only `ANSI_SQL`, and 92 only vendor SQL | Opt-in `ANSI_SQL`; vendor SQL stays refused |
 
