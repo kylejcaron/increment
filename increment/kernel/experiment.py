@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import json
 import reprlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -12,7 +11,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
-from increment._canonical import canonical_json_bytes
+from increment._canonical import (
+    CanonicalJSONError,
+    CanonicalNumberError,
+    canonical_json_bytes,
+    canonical_json_loads,
+)
 from increment._evidence_types import EvidenceScope
 from increment._source_types import (
     EvidenceCapabilities,
@@ -247,9 +251,32 @@ def _hashable(value: object) -> object:
     return value
 
 
+def _canonical_refusal_field(exc: CanonicalJSONError, *, writer: bool = False) -> str:
+    """The rule a canonical JSON value broke, worded for the refusal line."""
+    if exc.code == "artifact.digest.nonfinite":
+        return "numbers must be finite"
+    if isinstance(exc, CanonicalNumberError):
+        if writer:
+            return "integers must have magnitude below 2^53; pass a float for larger values"
+        return (
+            "integers of magnitude 2^53 or more must be written the way their float prints "
+            "(e.g. 10000000000000000)"
+        )
+    if exc.code == "artifact.digest.recanonicalize":
+        return "JSON keys must be unique"
+    return "JSON must be canonical"
+
+
+_UNPORTABLE_IDENTITY_CODES = frozenset(
+    {"kernel.method.implementation_ref_missing", "kernel.request.invalid"}
+)
+
+
 def _encoded(payload: Callable[[], dict[str, object]], *, portable: bool = True) -> str:
     try:
         return canonical_json_bytes(payload()).decode("utf-8")
+    except CanonicalNumberError as exc:
+        _refuse("kernel.request.invalid", field=_canonical_refusal_field(exc, writer=True))
     except (TypeError, ValueError) as exc:
         if portable:
             raise CodedError(
@@ -424,7 +451,10 @@ class Experiment:
 
     @classmethod
     def from_json(cls, value: str | bytes) -> Experiment:
-        payload = json.loads(value)
+        try:
+            payload = canonical_json_loads(value)
+        except CanonicalJSONError as exc:
+            _refuse("kernel.request.invalid", field=_canonical_refusal_field(exc))
         if not isinstance(payload, dict) or payload.get("schema_version") != 1:
             _refuse("kernel.request.invalid", field="unsupported experiment format")
         design = payload.get("design")
@@ -474,7 +504,7 @@ class Experiment:
         try:
             identity = self.hash()[:12]
         except CodedError as refusal:
-            if refusal.code != "kernel.method.implementation_ref_missing":
+            if refusal.code not in _UNPORTABLE_IDENTITY_CODES:
                 raise
             identity = "not portable"
         design = self.design.get("mechanism", self.design.get("kind"))

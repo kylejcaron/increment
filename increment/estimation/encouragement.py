@@ -66,6 +66,7 @@ from increment.estimation.engine import (
     _df_to_arms,
     _estimate_lift,
     _is_unadjusted_method,
+    _ratio_absolute_difference,
     _validate_methods,
     _warn_if_open_ended_sequential,
     _winsorization_result_fields,
@@ -82,7 +83,6 @@ from increment.estimation.inference import (
     Normal,
     PosteriorFields,
     Prior,
-    normal_posterior,
     posterior_fields,
 )
 from increment.estimation.priors import RelativeLiftPrior
@@ -114,9 +114,10 @@ _REFUSALS = refusals(
             IdentificationError,
             template=(
                 "LATE requires an ExclusionRestriction with a non-empty "
-                "justification; request "
-                "estimands=('itt', 'compliance') or declare exclusion_restriction "
-                "on the encouragement design (requested estimands={estimands!r})"
+                "justification; for ITT and compliance without LATE, run the whole-window "
+                "view with views=(View(view='run', grain='total'),) and "
+                "estimands=('itt', 'compliance'), or declare exclusion_restriction on the "
+                "encouragement design (requested estimands={estimands!r})"
             ),
             keys=frozenset({"available_estimands", "required_assumption"}),
         ),
@@ -171,7 +172,11 @@ _REFUSALS[RETENTION_UNDER_ENCOURAGEMENT.code] = RETENTION_UNDER_ENCOURAGEMENT
 _REFUSALS.update(
     {
         code: _READOUT_REFUSALS[code]
-        for code in ("readout.estimands.unknown", "readout.encouragement.margin")
+        for code in (
+            "readout.estimands.unknown",
+            "readout.encouragement.margin",
+            "readout.encouragement.outcome_required",
+        )
     }
 )
 _refuse = raiser(_REFUSALS)
@@ -188,11 +193,41 @@ def _require_exclusion_for_late(design: Encouragement, estimands: Sequence[str])
         )
 
 
+def _require_outcome_for_mixed_run(
+    view: str, estimands: Sequence[str] | None, metrics: Sequence[object]
+) -> None:
+    """Refuse a whole-window or as-of run that pairs compliance with an outcome
+    estimand when no outcome metric is selected; the outcome rows would silently vanish."""
+    if (
+        view in ("run", "asof")
+        and estimands is not None
+        and not metrics
+        and "compliance" in estimands
+        and {"itt", "late"} & set(estimands)
+    ):
+        _refuse(
+            "readout.encouragement.outcome_required",
+            estimands=tuple(estimands),
+            available_estimands=("compliance",),
+        )
+
+
+def validate_day_axis_lift_identification(
+    design: object, estimands: Sequence[str] | None, metrics: Sequence[object]
+) -> None:
+    """Validate an as-of lift's encouragement identification before any source read
+    or borrowed execution context, so every day-axis route refuses the same hazard."""
+    if isinstance(design, Encouragement):
+        _require_exclusion_for_late(design, ESTIMANDS if estimands is None else estimands)
+        _require_outcome_for_mixed_run("asof", estimands, metrics)
+
+
 def validate_readout_encouragement_identification(request: ReadoutRequest) -> None:
     """Validate encouragement assumptions before compatibility or source checks."""
     if request.view != "daily" and isinstance(request.design, Encouragement):
         estimands = ESTIMANDS if request.estimands is None else request.estimands
         _require_exclusion_for_late(request.design, estimands)
+        _require_outcome_for_mixed_run(request.view, request.estimands, request.metrics)
 
 
 def _clamp_variance(value: float, *, magnitude: float, n: int, what: str) -> float:
@@ -378,7 +413,7 @@ def estimate_compliance(
 
 def _late_additive(t: ArmStats, c: ArmStats) -> tuple[float, float]:
     """(tau_hat, se): Wald ratio with full delta-method variance."""
-    a = t.mean_y() - c.mean_y()
+    a = t.mean_y_difference(c)
     b, var_b = _first_stage(t, c)
     tau = a / b
     var_a = t.var_y() / t.n + c.var_y() / c.n
@@ -426,7 +461,7 @@ def _late_additive_cluster(t: ArmStats, c: ArmStats) -> tuple[float, float, floa
     b_t, se_b_t = ratio_abs_diff_se(uptake_t, size_t, var_uptake_t, var_size_t, cov_us_t, t.n)
     b_c, se_b_c = ratio_abs_diff_se(uptake_c, size_c, var_uptake_c, var_size_c, cov_us_c, c.n)
 
-    a = a_t - a_c
+    a = _ratio_absolute_difference(t, c)
     b = b_t - b_c
     var_a = se_a_t**2 + se_a_c**2
     var_b = se_b_t**2 + se_b_c**2
@@ -459,10 +494,10 @@ def _late_additive_cuped(t: ArmStats, c: ArmStats) -> tuple[float, float, float]
     Numerator-only: the first stage stays raw, so ``min_first_stage_z``
     reads exactly the z it would without a covariate, and the compliance
     row is byte-identical to the unadjusted one. The adjusted per-arm
-    means come from one :func:`fit_cuped` state (adjusted-per-arm, then
-    differenced), so this numerator is bit-for-bit the cuped ITT row's
-    ``abs_diff`` and the reported LATE equals its cuped ITT over its
-    compliance exactly.
+    means come from one :func:`fit_cuped` state. The numerator is
+    :meth:`CupedFit.adjusted_contrast`, the exact difference of those means
+    rounded once, so it is the value the cuped ITT row reports as ``abs_diff``
+    and the reported LATE equals its cuped ITT over its compliance exactly.
 
     The delta method carries the full outcome/uptake/covariate Jacobian:
     ``Var(A)`` is the adjusted contrast's variance (the pooled anchor cancels
@@ -491,7 +526,7 @@ def _late_additive_cuped(t: ArmStats, c: ArmStats) -> tuple[float, float, float]
                 arm_metric=arm.metric,
             )
     c_adj, t_adj = fit.adjust()
-    a = t_adj.mean - c_adj.mean
+    a = fit.adjusted_contrast(t, c)
     b, var_b = _first_stage(t, c)
     tau = a / b
     var_a = t_adj.var / t.n + c_adj.var / c.n
@@ -637,13 +672,12 @@ def _nn_estimate(
         )
     from scipy.stats import norm as _norm
 
-    posterior = normal_posterior(point, se, prior=None)
     z = _norm.isf(alpha_eff / 2.0)
-    mu, sig = posterior.mu, posterior.sigma
+    half = z * se
     return Estimate(
-        value=mu,
-        lb=mu - z * sig,
-        ub=mu + z * sig,
+        value=point,
+        lb=point - half,
+        ub=point + half,
         level=math.fsum((1.0, -alpha_eff)),
         alpha=alpha_eff,
         log_mean=point,
@@ -665,8 +699,8 @@ def _nn_estimate_or_point(
     """``_nn_estimate``, degenerating to a point-only ``Estimate`` at se == 0.
 
     A legitimate zero-SE point (e.g. an exactly-zero additive LATE with
-    an exactly-estimable first stage) has no displayable interval --
-    ``normal_posterior``'s ``Normal`` requires strictly positive sigma.
+    an exactly-estimable first stage) has no displayable sampling interval:
+    its Wald interval would have zero width.
     Mirrors the existing zero-SE compliance rows
     (``_zero_control_compliance_row``, ``_relative_compliance_row``).
     """

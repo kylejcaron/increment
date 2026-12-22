@@ -122,6 +122,48 @@ def _exact_centered(sum_ab: float, sum_a: float, sum_b: float, n: int) -> tuple[
     return value, magnitude
 
 
+def exact_quadratic(
+    a: Fraction, b: Fraction, var_u: float, cov: float, var_v: float
+) -> tuple[Fraction, float, float]:
+    """Exact ``a**2*var_u + 2*a*b*cov + b**2*var_v`` over the stored floats.
+
+    Returns ``(q, value, magnitude)``. ``q`` is exact. ``value`` is ``q`` and
+    ``magnitude`` is the sum of the three terms' absolute values, both divided
+    by one power of two, so they stay finite however large the terms are. A
+    rounding tolerance is linear in ``magnitude``, so comparing the scaled pair
+    decides the same as comparing the unscaled one.
+    """
+    terms = (a * a * Fraction(var_u), 2 * a * b * Fraction(cov), b * b * Fraction(var_v))
+    quadratic = sum(terms, Fraction(0))
+    total = sum((abs(term) for term in terms), Fraction(0))
+    if total == 0:
+        return quadratic, 0.0, 0.0
+    scale = Fraction(2) ** (total.numerator.bit_length() - total.denominator.bit_length())
+    return quadratic, float(quadratic / scale), float(total / scale)
+
+
+def scaled_sqrt(q: Fraction) -> tuple[float, int]:
+    """``(m, k)`` with ``sqrt(q) == m * 2**k`` and ``1 <= m < 2`` for ``q > 0``.
+
+    The exponent is kept apart from the mantissa, so a root whose float value
+    would under- or overflow is still exact in its parts; the caller decides
+    how to refuse it.
+    """
+    k = (q.numerator.bit_length() - q.denominator.bit_length()) // 2
+    t = q / Fraction(4) ** k
+    while t >= 4:
+        t /= 4
+        k += 1
+    while t < 1:
+        t *= 4
+        k -= 1
+    m = math.sqrt(float(t))
+    # t can sit within half an ulp of 4, where the float root rounds up to 2.
+    if m >= 2.0:
+        return 1.0, k + 1
+    return m, k
+
+
 def variance_slack(magnitude: float, n: int) -> float:
     """Floating-point rounding tolerance for a centered sum of squares:
     correctly rounded sums carry up to 1/2 ulp each, and sequential
@@ -473,6 +515,19 @@ class CenteredMoments:
 
     def mean(self, variable: Var) -> float:
         return self.ref[variable] + self.c1[(variable, None)] / self.n
+
+    def exact_mean(self, variable: Var) -> Fraction:
+        """``ref + c1/n`` in rationals: the arm mean with no rounding at all."""
+        return Fraction(self.ref[variable]) + Fraction(self.c1[(variable, None)]) / self.n
+
+    def mean_difference(self, other: CenteredMoments, variable: Var) -> float:
+        """Exact ``self.mean(v) - other.mean(v)``, rounded once.
+
+        The two references and the two residual means are combined in rationals, so a
+        large shared reference cancels before any rounding. Subtracting two rounded arm
+        means loses a difference smaller than the float spacing of the level itself.
+        """
+        return _float_or_inf(self.exact_mean(variable) - other.exact_mean(variable))
 
     def mask_mean(self, mask: str) -> float:
         return self.count[mask] / self.n
@@ -1361,6 +1416,28 @@ class ArmStats(CodedModel, BaseModel):
     def mean_y(self) -> float:
         """Mean of *y*: ``ref_y + cy1 / n``, exact to the stored reference."""
         return self.moments.mean("y")
+
+    def mean_y_difference(self, other: ArmStats) -> float:
+        """Exact additive contrast ``mean_y(self) - mean_y(other)``, rounded once."""
+        return self.moments.mean_difference(other.moments, "y")
+
+    def exact_mean_y(self) -> Fraction:
+        """Mean of *y* in rationals, for an adjustment that must not round an arm level."""
+        return self.moments.exact_mean("y")
+
+    def exact_mean_x(self) -> Fraction:
+        """Mean of the x slot in rationals (see :meth:`mean_x`)."""
+        if self.ref_x is None or self.cx1 is None:
+            _raise("estimation.armstats.arm_stats.needs_covariate_ref")
+        x_var = self.x_variable
+        assert x_var is not None
+        return self.moments.exact_mean(x_var)
+
+    def exact_mean_den(self) -> Fraction:
+        """Mean of the ratio denominator in rationals (see :meth:`mean_den`)."""
+        if self.ref_den is None or self.cden1 is None:
+            _raise("estimation.armstats.arm_stats.mean_den_needs_ref_den")
+        return self.moments.exact_mean("den")
 
     def mean_x(self) -> float:
         """Mean of whatever the x slot carries (covariate, cluster size, uptake total)."""

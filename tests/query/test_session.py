@@ -9,7 +9,7 @@ import textwrap
 import time
 import warnings
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import uuid4
@@ -731,11 +731,9 @@ def test_pin_sources_interprets_naive_boundary_cutoff_without_host_timezone(monk
         con.create_table("events", ibis.memtable({"ts": [event_ts]}))
         enrolled = con.sql("select 1 as unit_id")
         session = WarehouseSession(con, defs=SimpleNamespace(dialect="duckdb"))  # type: ignore[ty:invalid-argument-type]
-        start = datetime(2025, 1, 15)
-        n_pre_periods = 1
-        # The snapshot margin starts two days before the experiment; 2025-01-13
-        # at the UTC+14 boundary is 2025-01-12 10:00 UTC.
-        window_start = start - timedelta(days=n_pre_periods + 1) - timedelta(hours=14)
+        # A naive cutoff is read as UTC whatever the host time zone. 2025-01-12 10:00 is
+        # before the 11:00 UTC event, so the event stays in scope.
+        window_start = datetime(2025, 1, 12, 10)
         with monkeypatch.context() as tz:
             tz.setenv("TZ", "Etc/GMT+12")
             time.tzset()

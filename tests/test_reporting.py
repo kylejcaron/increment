@@ -2,10 +2,12 @@
 
 import datetime as dt
 import math
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any, cast
 
 import ibis
+import pyarrow as pa
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -140,6 +142,23 @@ def report():
     con.create_table("raw_events", ibis.memtable(ROWS))
     con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
     return MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
+
+
+def _gap_trends(rows: list[dict[str, Any]]) -> MetricTrends:
+    con = ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(rows))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    return MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
+
+
+def _purchase(ts: dt.datetime, revenue: float | None, *, user: str = "u1") -> dict[str, Any]:
+    return {
+        "user_id": user,
+        "ts": ts,
+        "event": "purchase",
+        "revenue": revenue,
+        "country_code": "US",
+    }
 
 
 @pytest.mark.integration
@@ -1051,6 +1070,59 @@ def test_dimensioned_trend_carries_dim_column(report):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("literal_outcome", "null_outcome"), [(90.0, 10.0), (2.0, 10.0)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dimensioned_mean_keeps_literal_and_null_segments_apart(
+    literal_outcome, null_outcome, reverse
+):
+    # Four units with one purchase each in the week of Jan 5: a literal
+    # "<missing>" label, a true NULL, an ordinary label and an escaped literal.
+    # Pooling the literal and NULL units would report n=2 with one interval.
+    units = [
+        ("u1", "<missing>", literal_outcome),
+        ("u2", None, null_outcome),
+        ("u3", "known", 5.0),
+        ("u4", "\\<missing>", 7.0),
+    ]
+    rows = [
+        {
+            "user_id": user,
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": revenue,
+            "country_code": country,
+        }
+        for user, country, revenue in units
+    ]
+    con = ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(rows[::-1] if reverse else rows))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    report = MetricTrends.from_definitions(Definitions.model_validate(DEFS), con)
+    table = (
+        report.metric(
+            "revenue",
+            by=["country"],
+            grain="week",
+            start=dt.date(2026, 1, 5),
+            end=dt.date(2026, 1, 25),
+        )
+        .to_frame(backend="pyarrow")
+        .to_pylist()
+    )
+    week1 = [r for r in table if r["period"] == dt.date(2026, 1, 5)]
+    assert {r["country"]: (r["n"], r["value"], r["ci_lb"], r["ci_ub"]) for r in week1} == {
+        "<missing>": (1, literal_outcome, None, None),
+        None: (1, null_outcome, None, None),
+        "known": (1, 5.0, None, None),
+        "\\<missing>": (1, 7.0, None, None),
+    }
+    assert len(week1) == 4
+    # The dense empty week keeps one row with no segment: n=0, NULL moments.
+    empty_week = [r for r in table if r["period"] == dt.date(2026, 1, 19)]
+    assert [(r["country"], r["n"], r["value"]) for r in empty_week] == [(None, 0, None)]
+
+
+@pytest.mark.integration
 def test_sql_returns_string(report):
     sql = report.metric("purchase_rate", **KW).sql()
     assert isinstance(sql, str) and "SELECT" in sql.upper()
@@ -1214,6 +1286,9 @@ def test_week_start_defaults_from_definitions():
     defs = Definitions.model_validate({**DEFS, "week_start": "sunday"})
     t = MetricTrends.from_definitions(defs, con).metric("purchase_rate", **KW)
     assert t.week_start == "sunday"  # governed default, no per-call arg
+    # Sunday weeks covering Mon Jan 5 - Sun Jan 18 2026: Sun Jan 4, Sun Jan 11, Sun Jan 18.
+    periods = sorted(t.to_frame(backend="pandas").period)
+    assert periods == [dt.date(2026, 1, 4), dt.date(2026, 1, 11), dt.date(2026, 1, 18)]
 
 
 @pytest.mark.integration
@@ -1241,6 +1316,150 @@ def test_rolling_total_revenue(report):
     # only Jan5 on Jan10-11, neither on Jan12, only Jan13 on Jan13-16.
     assert list(frame.sort_values("period").value) == [10.0, 10.0, 0.0, 4.0, 4.0, 4.0, 4.0]
     assert (frame.window == 7).all()
+
+
+@pytest.mark.integration
+def test_weekly_rolling_total_reads_only_its_emitted_window():
+    # Jan 6-12 2025 is one Monday-start week. A one-day trailing window emits only the
+    # Sunday, so the Wednesday NULL is never read, and the value matches a direct Sunday read.
+    trends = _gap_trends(
+        [_purchase(dt.datetime(2025, 1, 8, 10), None), _purchase(dt.datetime(2025, 1, 12, 10), 1.0)]
+    )
+    weekly = trends.metric(
+        "total_revenue",
+        grain="week",
+        window=1,
+        start=dt.date(2025, 1, 6),
+        end=dt.date(2025, 1, 12),
+    )
+    assert list(weekly.to_frame(backend="pandas").value) == [1.0]
+    assert list(weekly.to_table().execute().value) == [1.0]
+    direct = trends.metric(
+        "total_revenue",
+        grain="day",
+        window=1,
+        start=dt.date(2025, 1, 12),
+        end=dt.date(2025, 1, 12),
+    )
+    assert list(direct.to_frame(backend="pandas").value) == [1.0]
+
+
+@pytest.mark.integration
+def test_monthly_rolling_total_reads_only_month_end_windows():
+    # A two-day trailing window emits Jan 30-31 and Feb 27-28 only, so the mid-month NULLs
+    # are never read.
+    trends = _gap_trends(
+        [
+            _purchase(dt.datetime(2025, 1, 15, 10), None),
+            _purchase(dt.datetime(2025, 1, 31, 10), 1.0),
+            _purchase(dt.datetime(2025, 2, 14, 10), None),
+            _purchase(dt.datetime(2025, 2, 28, 10), 2.0),
+        ]
+    )
+    monthly = trends.metric(
+        "total_revenue",
+        grain="month",
+        window=2,
+        start=dt.date(2025, 1, 1),
+        end=dt.date(2025, 2, 28),
+    )
+    assert list(monthly.to_frame(backend="pandas").sort_values("period").value) == [1.0, 2.0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rows", "kwargs", "null_rows"),
+    [
+        # Control: a NULL inside the Sunday window still refuses, with its exact count.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), 1.0),
+                _purchase(dt.datetime(2025, 1, 12, 10), None),
+            ],
+            {
+                "grain": "week",
+                "window": 1,
+                "start": dt.date(2025, 1, 6),
+                "end": dt.date(2025, 1, 12),
+            },
+            1,
+        ),
+        # Control: a pre-start lookback NULL is inside the first daily window and refuses.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 6, 10), None),
+                _purchase(dt.datetime(2025, 1, 12, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 7,
+                "start": dt.date(2025, 1, 12),
+                "end": dt.date(2025, 1, 12),
+            },
+            1,
+        ),
+        # Control: a NULL in the first month-end window refuses in the gapped monthly read.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 30, 10), None),
+                _purchase(dt.datetime(2025, 1, 31, 10), 1.0),
+                _purchase(dt.datetime(2025, 2, 28, 10), 2.0),
+            ],
+            {
+                "grain": "month",
+                "window": 2,
+                "start": dt.date(2025, 1, 1),
+                "end": dt.date(2025, 2, 28),
+            },
+            1,
+        ),
+        # Control: one NULL shared by three overlapping daily windows counts once.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), None),
+                _purchase(dt.datetime(2025, 1, 9, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 3,
+                "start": dt.date(2025, 1, 8),
+                "end": dt.date(2025, 1, 10),
+            },
+            1,
+        ),
+        # Control: two physical NULL rows on one day count twice, as duplicates are kept.
+        (
+            [
+                _purchase(dt.datetime(2025, 1, 8, 10), None, user="u1"),
+                _purchase(dt.datetime(2025, 1, 8, 11), None, user="u2"),
+                _purchase(dt.datetime(2025, 1, 9, 10), 1.0),
+            ],
+            {
+                "grain": "day",
+                "window": 3,
+                "start": dt.date(2025, 1, 8),
+                "end": dt.date(2025, 1, 10),
+            },
+            2,
+        ),
+    ],
+)
+def test_rolling_null_refusal_counts_rows_in_emitted_windows(rows, kwargs, null_rows):
+    trend = _gap_trends(rows).metric("total_revenue", **kwargs)
+    reads = {
+        "frame": lambda: trend.to_frame(backend="pandas"),
+        "table": trend.to_table,
+        "sql": trend.sql,
+    }
+    for read in reads.values():
+        with pytest.raises(InvalidRequestError) as refused:
+            read()
+        assert refused.value.code == "source.native.fact_null_values"
+        assert dict(refused.value.context) == {
+            "fact": "purchase",
+            "column": "revenue",
+            "null_rows": null_rows,
+        }
 
 
 @pytest.mark.integration
@@ -1350,3 +1569,658 @@ print(f"{type(result).__module__}.{type(result).__name__}")
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "polars.dataframe.frame.DataFrame"
+
+
+CAP_ROWS = [
+    # Unit u1 totals 2; unit u2 totals 100, formed by two same-day events (40 + 60).
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 2.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 9),
+        "event": "purchase",
+        "revenue": 40.0,
+        "country_code": "DE",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 15),
+        "event": "purchase",
+        "revenue": 60.0,
+        "country_code": "DE",
+    },
+]
+
+
+def _mean_metric(name: str, winsorization: dict[str, float] | None = None) -> dict[str, Any]:
+    metric: dict[str, Any] = {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": "sum",
+    }
+    if winsorization is not None:
+        metric["winsorization"] = winsorization
+    return metric
+
+
+def _record_executions(monkeypatch: pytest.MonkeyPatch, con) -> list[str]:
+    executed: list[str] = []
+    original_execute = con.execute
+
+    def record_execute(expression, *args, **kwargs):
+        executed.append(ibis.to_sql(expression))
+        return original_execute(expression, *args, **kwargs)
+
+    monkeypatch.setattr(con, "execute", record_execute)
+    return executed
+
+
+def _capped_report(metrics: list[dict[str, Any]], con=None) -> MetricTrends:
+    con = con or ibis.duckdb.connect()
+    con.create_table("raw_events", ibis.memtable(CAP_ROWS))
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    return MetricTrends.from_definitions(
+        Definitions.model_validate({**DEFS, "metrics": metrics}), con
+    )
+
+
+@pytest.mark.integration
+def test_uncapped_mean_over_multi_event_unit_keeps_raw_totals():
+    report = _capped_report([_mean_metric("revenue")])
+    frame = report.metric("revenue", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    # Unit totals 2 and 100: mean 51, sample variance 4802, se = sqrt(4802 / 2) = 49.
+    assert wk.n == 2
+    assert wk.value == pytest.approx(51.0)
+    z = 1.9599639845400545  # norm.ppf(0.975), alpha=0.05 default
+    assert wk.ci_lb == pytest.approx(51.0 - z * 49.0)
+    assert wk.ci_ub == pytest.approx(51.0 + z * 49.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "winsorization",
+    [
+        {"upper_value": 10.0},
+        {"lower_value": 1.0},
+        {"lower_value": 1.0, "upper_value": 10.0},
+        {"upper_percentile": 0.9},
+        {"lower_percentile": 0.1, "upper_percentile": 0.9},
+    ],
+)
+def test_capped_mean_metric_is_refused_before_any_read(
+    winsorization: dict[str, float], monkeypatch: pytest.MonkeyPatch
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _capped_report([_mean_metric("revenue_capped", winsorization)], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("revenue_capped", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "revenue_capped" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_capped_metric_in_batch_refuses_before_horizon_execution(monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _capped_report(
+        [_mean_metric("revenue"), _mean_metric("revenue_capped", {"upper_value": 10.0})], con=con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(
+            ["nope", "revenue", "revenue_capped"], grain="day", start=dt.date(2026, 1, 5)
+        )
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 2
+    assert sum("nope" in message for message in errors) == 1
+    assert sum("revenue_capped" in message for message in errors) == 1
+    assert executed == []
+
+
+# Raw values per unit and day: u1 [1, 2] on Jan 5 and [3] on Jan 6; u2 [4, 5] and [9].
+DISTINCT_ROWS = [
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 1.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "revenue": 2.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 3.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 4.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "revenue": 5.0,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 9.0,
+        "country_code": "US",
+    },
+]
+# 2**53 and 2**53 + 1 are distinct int64 values that float64 rounds to one value.
+INT_ROWS = [
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "revenue": 9007199254740992,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 6, 10),
+        "event": "purchase",
+        "revenue": 9007199254740993,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 7, 10),
+        "event": "purchase",
+        "revenue": 9007199254740992,
+        "country_code": "US",
+    },
+    {
+        "user_id": "u2",
+        "ts": dt.datetime(2026, 1, 13, 10),
+        "event": "purchase",
+        "revenue": 9007199254740993,
+        "country_code": "US",
+    },
+]
+INT_SCHEMA = {
+    "user_id": "string",
+    "ts": "timestamp",
+    "event": "string",
+    "revenue": "int64",
+    "country_code": "string",
+}
+
+
+def _total_distinct(name: str) -> dict[str, Any]:
+    return {"type": "total", "name": name, "fact": "purchase", "aggregation": "count_distinct"}
+
+
+def _mean_distinct(name: str) -> dict[str, Any]:
+    return {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": "count_distinct",
+    }
+
+
+def _ratio_distinct(name: str) -> dict[str, Any]:
+    return {
+        "type": "ratio",
+        "name": name,
+        "entity": "user_id",
+        "numerator": {"fact": "purchase", "aggregation": "count_distinct"},
+        "denominator": {"fact": "purchase", "aggregation": "count"},
+    }
+
+
+def _mean_agg(name: str, aggregation: str) -> dict[str, Any]:
+    return {
+        "type": "mean",
+        "name": name,
+        "entity": "user_id",
+        "fact": "purchase",
+        "aggregation": aggregation,
+    }
+
+
+def _distinct_report(
+    metrics: list[dict[str, Any]],
+    *,
+    con,
+    rows: list[dict[str, Any]] = DISTINCT_ROWS,
+    schema: dict[str, str] | None = None,
+    missing: str | None = None,
+) -> MetricTrends:
+    if schema is None:
+        raw = ibis.memtable(rows)
+    else:
+        # Arrow keeps the declared types: a None in a plain list goes through float64.
+        raw = ibis.memtable(pa.Table.from_pylist(rows, schema=ibis.schema(schema).to_pyarrow()))
+    con.create_table("raw_events", raw)
+    con.create_table("raw_orders", ibis.memtable(ORDER_ROWS))
+    purchase: dict[str, Any] = {"name": "purchase", "column": "revenue"}
+    if missing is not None:
+        purchase["missing"] = missing
+    events = {
+        **DEFS["fact_sources"][0],
+        "facts": [
+            {"name": "page_view", "column": None},
+            purchase,
+            {"name": "refund", "column": "revenue"},
+        ],
+    }
+    defs = {**DEFS, "fact_sources": [events, DEFS["fact_sources"][1]], "metrics": metrics}
+    return MetricTrends.from_definitions(Definitions.model_validate(defs), con)
+
+
+@pytest.mark.integration
+def test_mean_count_distinct_is_refused_before_any_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report([_mean_distinct("unit_distinct")], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("unit_distinct", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "unit_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_mean_count_distinct_in_batch_refuses_before_horizon_execution(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report(
+        [_total_distinct("total_distinct"), _mean_distinct("unit_distinct")], con=con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(["total_distinct", "unit_distinct"], grain="week", start=dt.date(2026, 1, 5))
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "unit_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_ratio_count_distinct_part_is_refused_before_any_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _distinct_report([_ratio_distinct("ratio_distinct")], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("ratio_distinct", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert "ratio_distinct" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_total_count_distinct_counts_raw_values_across_days():
+    # Control for the refusal: the same data counts 6 distinct raw values in week 1.
+    report = _distinct_report([_total_distinct("total_distinct")], con=ibis.duckdb.connect())
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(6.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("aggregation", "expected"),
+    [
+        ("sum", 12.0),
+        ("count", 3.0),
+        ("avg_event", 4.0),
+        ("avg_calendar_day", 12.0 / 7.0),  # inclusive 7-day week: (6/7 + 18/7) / 2
+        ("min", 2.5),
+        ("max", 6.0),
+    ],
+)
+def test_mean_controls_on_distinct_fixture_are_unchanged(aggregation: str, expected: float):
+    report = _distinct_report([_mean_agg("unit_mean", aggregation)], con=ibis.duckdb.connect())
+    frame = report.metric("unit_mean", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(expected)
+
+
+@pytest.mark.integration
+def test_total_count_distinct_exact_int64_ordinary_and_rolling():
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=INT_ROWS,
+        schema=INT_SCHEMA,
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(2.0)
+
+    rolling = report.metric(
+        "total_distinct",
+        grain="day",
+        window=7,
+        start=dt.date(2026, 1, 11),
+        end=dt.date(2026, 1, 13),
+    ).to_frame(backend="pandas")
+    assert list(rolling.sort_values("period").value) == [2.0, 2.0, 2.0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("missing", "expected"), [("skip", 2.0), ("zero", 3.0)])
+def test_total_count_distinct_null_policy_controls(missing: str, expected: float):
+    # The NULL row sits in week 1. skip drops it; zero reads it as 0, which makes 3.
+    rows = [
+        *INT_ROWS[:2],
+        {
+            "user_id": "u2",
+            "ts": dt.datetime(2026, 1, 6, 11),
+            "event": "purchase",
+            "revenue": None,
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema=INT_SCHEMA,
+        missing=missing,
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(expected)
+
+
+@pytest.mark.integration
+def test_total_count_distinct_error_policy_refuses_null_value():
+    rows = [
+        *INT_ROWS[:2],
+        {
+            "user_id": "u2",
+            "ts": dt.datetime(2026, 1, 6, 11),
+            "event": "purchase",
+            "revenue": None,
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema=INT_SCHEMA,
+        missing="error",
+    )
+    with pytest.raises(InvalidRequestError) as raised:
+        report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    assert raised.value.code == "source.native.fact_null_values"
+    assert raised.value.context["null_rows"] == 1
+
+
+@pytest.mark.integration
+def test_total_count_distinct_exact_decimal_ordinary():
+    rows = [
+        {
+            "user_id": "u1",
+            "ts": dt.datetime(2026, 1, 5, 10),
+            "event": "purchase",
+            "revenue": Decimal("1.000000000000000000"),
+            "country_code": "US",
+        },
+        {
+            "user_id": "u1",
+            "ts": dt.datetime(2026, 1, 6, 10),
+            "event": "purchase",
+            "revenue": Decimal("1.000000000000000001"),
+            "country_code": "US",
+        },
+    ]
+    report = _distinct_report(
+        [_total_distinct("total_distinct")],
+        con=ibis.duckdb.connect(),
+        rows=rows,
+        schema={**INT_SCHEMA, "revenue": "decimal(38,18)"},
+    )
+    frame = report.metric("total_distinct", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.value == pytest.approx(2.0)
+
+
+SESSION_ROWS = [
+    {
+        "session_id": "s1",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 10),
+        "event": "purchase",
+        "amount": 10.0,
+    },
+    {
+        "session_id": "s2",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "purchase",
+        "amount": 20.0,
+    },
+]
+
+
+def _session_defs(entities: list[str]) -> dict[str, Any]:
+    return {
+        "fact_sources": [
+            {
+                "name": "sessions",
+                "sql": "SELECT * FROM raw_sessions",
+                "timestamp_column": "ts",
+                "entities": entities,
+                "facts": [
+                    {"name": "purchase", "column": "amount"},
+                    {"name": "page_view", "column": None},
+                ],
+            }
+        ],
+        "metrics": [
+            {
+                "type": "mean",
+                "name": "spend_per_user",
+                "entity": "user_id",
+                "fact": "purchase",
+                "aggregation": "sum",
+            },
+            {"type": "active", "name": "buyers", "entity": "user_id", "fact": "purchase"},
+            {"type": "conversion", "name": "buy_rate", "entity": "user_id", "fact": "purchase"},
+            {"type": "total", "name": "spend_total", "fact": "purchase", "aggregation": "sum"},
+        ],
+    }
+
+
+def _session_report(entities: list[str], con=None) -> MetricTrends:
+    con = con or ibis.duckdb.connect()
+    con.create_table("raw_sessions", ibis.memtable(SESSION_ROWS))
+    return MetricTrends.from_definitions(Definitions.model_validate(_session_defs(entities)), con)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metric", ["spend_per_user", "buyers", "buy_rate"])
+def test_entity_not_declared_by_source_is_refused(metric: str, monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    executed = _record_executions(monkeypatch, con)
+    report = _session_report(["session_id"], con=con)
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric(metric, **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert metric in errors[0] and "sessions" in errors[0] and "user_id" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("entities", [["session_id", "user_id"], ["user_id", "session_id"]])
+def test_declared_user_entity_reports_user_grain(entities: list[str]):
+    report = _session_report(entities)
+    frame = report.metric("spend_per_user", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.n == 1
+    assert wk.value == pytest.approx(30.0)
+
+    buyers = report.metric("buyers", **KW).to_frame(backend="pandas")
+    assert buyers[buyers.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(1.0)
+
+    rate = report.metric("buy_rate", **KW).to_frame(backend="pandas")
+    assert rate[rate.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(1.0)
+
+
+@pytest.mark.integration
+def test_entity_less_total_still_uses_first_source_entity():
+    report = _session_report(["session_id"])
+    frame = report.metric("spend_total", **KW).to_frame(backend="pandas")
+    assert frame[frame.period == dt.date(2026, 1, 5)].iloc[0].value == pytest.approx(30.0)
+
+
+@pytest.mark.integration
+def test_batch_collects_every_undeclared_entity_before_execution(monkeypatch: pytest.MonkeyPatch):
+    con = ibis.duckdb.connect()
+    con.create_table("raw_sessions", ibis.memtable(SESSION_ROWS))
+    executed = _record_executions(monkeypatch, con)
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(_session_defs(["session_id"])), con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metrics(
+            ["spend_total", "spend_per_user", "buyers"], grain="day", start=dt.date(2026, 1, 5)
+        )
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 2
+    assert executed == []
+
+
+RATIO_PURCHASE_ROWS = [
+    {"user_id": "u1", "ts": dt.datetime(2026, 1, 5, 10), "event": "purchase", "amount": 10.0},
+    {"user_id": "u1", "ts": dt.datetime(2026, 1, 5, 12), "event": "purchase", "amount": 20.0},
+]
+RATIO_SESSION_ROWS = [
+    {
+        "session_id": "s1",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 9),
+        "event": "session_start",
+    },
+    {
+        "session_id": "s2",
+        "user_id": "u1",
+        "ts": dt.datetime(2026, 1, 5, 11),
+        "event": "session_start",
+    },
+]
+
+
+def _ratio_defs(session_entities: list[str], numerator: str, denominator: str) -> dict[str, Any]:
+    return {
+        "fact_sources": [
+            {
+                "name": "purchases",
+                "sql": "SELECT * FROM raw_purchases",
+                "timestamp_column": "ts",
+                "entities": ["user_id"],
+                "facts": [{"name": "purchase", "column": "amount"}],
+            },
+            {
+                "name": "sessions",
+                "sql": "SELECT * FROM raw_sessions",
+                "timestamp_column": "ts",
+                "entities": session_entities,
+                "facts": [{"name": "session_start", "column": None}],
+            },
+        ],
+        "metrics": [
+            {
+                "type": "ratio",
+                "name": "purchases_per_session",
+                "entity": "user_id",
+                "numerator": {"fact": numerator, "aggregation": "count"},
+                "denominator": {"fact": denominator, "aggregation": "count"},
+            }
+        ],
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("numerator", "denominator", "operand"),
+    [("purchase", "session_start", "denominator"), ("session_start", "purchase", "numerator")],
+)
+def test_ratio_operand_missing_entity_is_refused(
+    numerator: str, denominator: str, operand: str, monkeypatch: pytest.MonkeyPatch
+):
+    con = ibis.duckdb.connect()
+    con.create_table("raw_purchases", ibis.memtable(RATIO_PURCHASE_ROWS))
+    con.create_table("raw_sessions", ibis.memtable(RATIO_SESSION_ROWS))
+    executed = _record_executions(monkeypatch, con)
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(_ratio_defs(["session_id"], numerator, denominator)), con
+    )
+
+    with pytest.raises(CapabilityError) as raised:
+        report.metric("purchases_per_session", **KW)
+    assert raised.value.code == "report.metric.unsupported"
+    errors = cast("tuple[str, ...]", raised.value.context["errors"])
+    assert len(errors) == 1
+    assert operand in errors[0] and "sessions" in errors[0]
+    assert executed == []
+
+
+@pytest.mark.integration
+def test_ratio_with_both_operands_declaring_entity_reports():
+    con = ibis.duckdb.connect()
+    con.create_table("raw_purchases", ibis.memtable(RATIO_PURCHASE_ROWS))
+    con.create_table("raw_sessions", ibis.memtable(RATIO_SESSION_ROWS))
+    report = MetricTrends.from_definitions(
+        Definitions.model_validate(
+            _ratio_defs(["session_id", "user_id"], "purchase", "session_start")
+        ),
+        con,
+    )
+    frame = report.metric("purchases_per_session", **KW).to_frame(backend="pandas")
+    wk = frame[frame.period == dt.date(2026, 1, 5)].iloc[0]
+    assert wk.n == 1
+    assert wk.value == pytest.approx(1.0)  # 2 purchases / 2 session starts

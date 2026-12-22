@@ -772,7 +772,11 @@ def infer_ate(  # noqa: PLR0913
 
     ``value_scale`` picks the sampling point's units: relative lift by
     default (with an additive pair riding alongside as ``abs_diff``/
-    ``abs_se``), or the additive ATE itself in the metric's own units.
+    ``abs_se``), or the additive contrast in the metric's own units. That
+    contrast is the quantity ``estimand`` names: the ATE (``"ate"``, or
+    ``"overlap_subpopulation_ate"`` after an overlap trim) for iptw and aipw,
+    and the partially-linear slope (``"plr_slope"``) for dml. An
+    independent-mean row is absolute-native and keeps the default ``"ate"``.
     The sampling point and interval are always the prior-free construction;
     a supported Normal posterior is stored separately on the row.
 

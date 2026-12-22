@@ -1,3 +1,4 @@
+import warnings
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,7 +10,12 @@ import pyarrow as pa
 import pytest
 
 from increment import from_frame, run
-from increment.errors import CapabilityError, CodedError, InvalidRequestError
+from increment.errors import (
+    CapabilityError,
+    CodedError,
+    IncrementDeprecationWarning,
+    InvalidRequestError,
+)
 from increment.kernel.contracts import View
 from increment.query.session import WarehouseArtifactStore
 from increment.store import HistorySelector, Run, WarehouseResultsStore
@@ -585,7 +591,7 @@ def test_warehouse_store_publishes_and_pins_complete_run():
                 method_config_hash="config",
                 method_instance_id="instance",
                 scope_hash=View(view="run", grain="total").hash(),
-                contrast="control:treatment",
+                contrast=("control", "treatment"),
             ),
         )
         assert history.num_rows == 1
@@ -889,10 +895,100 @@ def test_warehouse_contrast_matches_control_labels_containing_colons():
                 method_config_hash="config",
                 method_instance_id="instance",
                 scope_hash=View(view="run", grain="total").hash(),
-                contrast="control:v1:treatment",
+                contrast=("control:v1", "treatment"),
             ),
         )
         assert history.num_rows == 1
+        legacy = _history_with_deprecation(
+            store,
+            HistorySelector(
+                metric_hash="metric",
+                estimator_id="t",
+                method_config_hash="config",
+                method_instance_id="instance",
+                scope_hash=View(view="run", grain="total").hash(),
+                contrast="control:v1:treatment",
+            ),
+        )
+        assert legacy.num_rows == 1
     finally:
         resolver.close()
         backend.disconnect()
+
+
+def _pair_analysis(control, treatment, shift):
+    values = [1.0, 2.0, 3.0, 4.0]
+    frame = pd.DataFrame(
+        {
+            "unit": [f"c{i}" for i in range(4)] + [f"t{i}" for i in range(4)],
+            "arm": [control] * 4 + [treatment] * 4,
+            "value": values + [value + shift for value in values],
+        }
+    )
+    return from_frame(
+        frame,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control=control,
+        metrics={"value": "mean"},
+        experiment_id="exp",
+    )
+
+
+def _put_pair_run(store, control, treatment, shift, *, run_id):
+    experiment, resolver = _pair_analysis(control, treatment, shift)
+    try:
+        rows = view_readout(experiment, resolver)
+        store.put(_warehouse_run(rows, run_id=run_id, analysis_spec_hash=run_id))
+    finally:
+        resolver.close()
+
+
+def _pair_selector(contrast) -> HistorySelector:
+    return HistorySelector(
+        metric_hash="metric",
+        estimator_id="t",
+        method_config_hash="config",
+        method_instance_id="instance",
+        scope_hash=View(view="run", grain="total").hash(),
+        contrast=contrast,
+    )
+
+
+@pytest.mark.integration
+def test_warehouse_contrast_pairs_select_their_own_registration_across_runs():
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    try:
+        store = WarehouseResultsStore(backend, schema="analytics")
+        _put_pair_run(store, "A:B", "C", 2.0, run_id="ab-c")
+        _put_pair_run(store, "A", "B:C", 5.0, run_id="a-bc")
+
+        first = store.history("exp", _pair_selector(("A:B", "C")))
+        assert first.num_rows == 1
+        assert first["point"].to_pylist() == [pytest.approx(0.8)]
+
+        second = store.history("exp", _pair_selector(("A", "B:C")))
+        assert second.num_rows == 1
+        assert second["point"].to_pylist() == [pytest.approx(2.0)]
+
+        assert store.history("exp", _pair_selector(("C", "A:B"))).num_rows == 0
+        assert store.history("exp", _pair_selector(("A:B", "X"))).num_rows == 0
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            with pytest.raises(CodedError) as error:
+                store.history("exp", _pair_selector("A:B:C"))
+        assert any(issubclass(w.category, IncrementDeprecationWarning) for w in caught)
+        assert error.value.code == "store.history.ambiguous"
+    finally:
+        backend.disconnect()
+
+
+def _history_with_deprecation(store, selector):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        history = store.history("exp", selector)
+    assert any(issubclass(w.category, IncrementDeprecationWarning) for w in caught)
+    return history

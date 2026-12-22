@@ -6,13 +6,16 @@ from fractions import Fraction as F
 
 import pytest
 
+from increment.breakout.estimates import LiftEstimates
 from increment.errors import CapabilityError
 from increment.estimation.decision_types import (
     AsymptoticSequentialEvidence,
+    DecisionComputation,
     EValueEvidence,
     sequential_hypothesis_key,
 )
 from increment.estimation.family import select_sequential_family
+from increment.estimation.readout_types import ReadoutResults
 from increment.estimation.sequential_runtime import (
     _evaluate_sequential_diagnostic,
     reinvert_selected,
@@ -287,6 +290,55 @@ def test_missing_cells_stay_in_family_and_selected_interval_is_reinverted():
     assert outer.upper is None or (inner.upper is not None and outer.upper >= inner.upper)
 
 
+def test_missing_arm_bounds_abstain_instead_of_inverting_the_other_arm():
+    reg = registration(
+        cells=(
+            SequentialCell(metric="outcome", group_id="treatment", family=True),
+            SequentialCell(metric="outcome", group_id="never-enrolled", family=True),
+        )
+    )
+    spec = AlwaysValid(registration=reg)
+    bundle = estimate_sequential(capture(reg, records([0, 0, 0, 1] * 32, [0, 1, 1, 1] * 32)), spec)
+    missing = next(r for r in bundle.results if r.group_id == "never-enrolled")
+    bounds = missing.require_sequential_result().bounds
+    assert bounds.status == "abstained"
+    assert bounds.lower == 0 and bounds.upper is None
+    assert bounds.lower_certificate.reason == "missing_arm"
+    assert bounds.upper_certificate.reason == "missing_arm"
+
+
+def test_arm_with_no_observations_on_either_side_abstains():
+    reg = registration(
+        cells=(SequentialCell(metric="outcome", group_id="never-enrolled", family=True),)
+    )
+    spec = AlwaysValid(registration=reg)
+    bundle = estimate_sequential(capture(reg, records([], [])), spec)
+    empty = next(r for r in bundle.results if r.group_id == "never-enrolled")
+    bounds = empty.require_sequential_result().bounds
+    assert bounds.status == "abstained"
+    assert bounds.lower == 0 and bounds.upper is None
+    assert empty.decision_available() is False
+
+
+@pytest.mark.parametrize("law", ["gaussian", "gaussian_ratio"])
+@pytest.mark.parametrize("arms", ["none", "control-only"])
+def test_gaussian_missing_arm_abstains_on_the_full_domain(law, arms):
+    observed = [1, 2] if law == "gaussian" else [(1, 1), (2, 1)]
+    rows = (
+        records([], [])
+        if arms == "none"
+        else [r for r in records(observed, observed) if r["group_id"] == "control"]
+    )
+    reg = registration(law)
+    row = _evaluate_sequential_diagnostic(capture(reg, rows), AlwaysValid(registration=reg))[0]
+    assert row.bounds.status == "abstained"
+    assert row.bounds.lower_certificate.reason == "missing_arm"
+    assert row.bounds.upper_certificate.reason == "missing_arm"
+    assert row.bounds.domain == "real"
+    assert row.bounds.lower is None and row.bounds.upper is None
+    assert not row.rejects()
+
+
 @pytest.mark.slow
 def test_shared_controls_overlapping_metrics_and_cell_freeze_keep_exact_stopped_state():
     base = registration()
@@ -323,6 +375,28 @@ def test_shared_controls_overlapping_metrics_and_cell_freeze_keep_exact_stopped_
     )
     assert active.checkpoint.control.n == 128
     assert active.log_e < stopped.log_e
+    sibling = capture(
+        reg,
+        rows + records([1, 1, 1, 0] * 8, [1, 0, 0, 0] * 8, offset=96, extra=("correlated",)),
+        first,
+    )
+    stopped_row = next(
+        r for r in bundle.results if r.metric == frozen_before.checkpoint.cell.metric
+    )
+    frozen_key = sequential_hypothesis_key(stopped.checkpoint.cell)
+    with pytest.raises(CapabilityError) as composed:
+        DecisionComputation(
+            results=(stopped_row,),
+            evidence={frozen_key: bundle.evidence[frozen_key]},
+            failures=bundle.failures,
+            sequential_snapshot=sibling,
+        )
+    assert composed.value.code == "sequential.continuation.rewrite"
+    with pytest.raises(CapabilityError) as decoded:
+        ReadoutResults.model_validate_json(
+            LiftEstimates([stopped_row], sequential_snapshot=sibling).model_dump_json()
+        )
+    assert decoded.value.code == "sequential.continuation.rewrite"
 
 
 @pytest.mark.slow

@@ -32,6 +32,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 
 def procedure(**changes):
@@ -412,7 +413,18 @@ def test_conversion_bounds_do_not_authorize_additive_shift_variance():
 
 
 def _admission_probability(n, p_ct):
-    return 1.0 - p_ct**n - (1.0 - p_ct) ** n
+    """Exact acceptance mass: Binomial(n, p_ct) weight of the count outcomes
+    that both cycle orders occur for and that the float binomial test admits
+    (two-sided p-value >= 1e-6)."""
+    from scipy.stats import binomtest
+
+    p = Fraction(p_ct)
+    mass = sum(
+        math.comb(n, k) * p**k * (1 - p) ** (n - k)
+        for k in range(1, n)
+        if binomtest(k, n, p_ct).pvalue >= 1e-6
+    )
+    return float(mass)
 
 
 def test_independent_order_baseline_admission_probability_is_always_one():
@@ -490,6 +502,111 @@ def test_shared_schedule_mde_is_unattained_when_admission_probability_at_or_belo
     assert row.mde_unavailable_reason == "unattained"
 
 
+def test_shared_admission_matches_exact_enumeration_at_fair_split():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    p = procedure()
+    assert achieved(25, 20.0, b, p).admission_probability == pytest.approx(
+        16777215 / 16777216, rel=1e-15
+    )
+    assert achieved(26, 20.0, b, p).admission_probability == pytest.approx(
+        33554405 / 33554432, rel=1e-15
+    )
+
+
+def test_shared_admission_is_zero_when_no_count_passes_the_binomial_test():
+    b = _shared_baseline(5e-17, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2, 20.0, b, procedure())
+    assert row.admission_probability == 0.0
+    assert row.power == 0.0
+
+
+def test_shared_admission_at_tiny_probability_and_huge_n_matches_enclosure_value():
+    b = _shared_baseline(5e-17, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**53, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        0.3626008260690354971558086777112365971, rel=1e-12
+    )
+    assert row.admission_probability_unavailable_reason is None
+
+
+def test_shared_admission_at_probability_next_below_one_and_huge_n_matches_enclosure_value():
+    b = _shared_baseline(math.nextafter(1.0, 0.0), sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**53, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        0.6321204474030793601056603780064253, rel=1e-12
+    )
+
+
+def test_shared_admission_follows_float_binomial_law_at_rounding_tie():
+    p = float.fromhex("0x1.0c6f7e71455e0p-21")
+    b = _shared_baseline(p, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2, 20.0, b, procedure())
+    assert row.admission_probability == pytest.approx(
+        float(2 * Fraction(p) * (1 - Fraction(p))), rel=1e-12
+    )
+
+
+def test_shared_admission_reports_numerical_resolution_when_count_window_exceeds_budget():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = achieved(2**26, 20.0, b, procedure())
+    assert row.n == 2**26
+    assert row.admission_probability is None
+    assert row.admission_probability_unavailable_reason == "numerical_resolution"
+
+
+def test_shared_mde_is_unattained_when_admission_ceiling_is_below_target_at_n26():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    row = mde(26, b, procedure(), target_power=0.9999995)
+    assert row.mde_abs is None
+    assert row.mde_unavailable_reason == "unattained"
+
+
+def test_shared_required_size_for_strong_effect_respects_admission_at_n26():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(20.0, b, procedure(), target_power=0.9999999)
+    assert sizing.n == 25
+    power = achieved(26, 20.0, b, procedure()).power
+    assert power is not None and power < 0.9999999
+
+
+def test_shared_required_size_beyond_scan_limit_uses_conditional_bound():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(0.3, b, procedure(), target_power=0.8)
+    assert sizing.n is not None and sizing.n > 4096
+    below = achieved(sizing.n - 1, 0.3, b, procedure()).power
+    at = achieved(sizing.n, 0.3, b, procedure()).power
+    assert below is not None and below < 0.8
+    assert at is not None and at >= 0.8
+
+
+def test_shared_required_size_for_skewed_split_uses_both_orders_bound():
+    b = _shared_baseline(1e-4, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(20.0, b, procedure(), target_power=0.9)
+    assert sizing.n is not None and sizing.n > 13095
+    below = achieved(sizing.n - 1, 20.0, b, procedure()).power
+    at = achieved(sizing.n, 20.0, b, procedure()).power
+    assert below is not None and below < 0.9
+    assert at is not None and at >= 0.9
+
+
+def test_shared_required_size_reaches_target_when_power_and_both_orders_bind_jointly():
+    b = _shared_baseline(1e-4, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(0.2, b, procedure(), target_power=0.8)
+    assert sizing.n is not None and sizing.n_unavailable_reason is None
+    below = achieved(sizing.n - 1, 0.2, b, procedure()).power
+    at = achieved(sizing.n, 0.2, b, procedure()).power
+    assert below is not None and below < 0.8
+    assert at is not None and at >= 0.8
+
+
+@pytest.mark.slow
+def test_shared_required_size_scan_exhaustion_reports_search_budget_exhausted():
+    b = _shared_baseline(0.5, sd_a=10.0, sd_g=0.0, rho=0.0)
+    sizing = required(2.0, b, procedure(), target_power=0.9999999)
+    assert sizing.n is None
+    assert sizing.n_unavailable_reason == "search_budget_exhausted"
+
+
 def test_shared_schedule_mde_and_required_blocks_round_trip_under_admission_scaling():
     b = _shared_baseline(0.8, sd_a=10.0, sd_g=0.0, rho=0.0)
     p = procedure()
@@ -550,8 +667,8 @@ def test_shared_roster_counts_blocks_and_copies_input():
     assert row.n == 4 and row.df == 3 and row.planning_grain == "shared_block"
     # The noncentral-t reference itself is identical between the shared and
     # independent laws at the same n (sd_a/sd_g/rho/delta_ref are shared,
-    # unmodified defaults); only the admission-adjusted reported power
-    # differs, by exactly this design's P(both cycle orders occur).
+    # unmodified defaults); only the reported power differs, by the binomial mass of block
+    # counts that realize both cycle orders and pass the 1e-6 split check.
     independent_row = achieved(4, 0.5, baseline(), procedure())
     assert row.admission_probability == pytest.approx(1.0 - 0.75**4 - 0.25**4)
     assert independent_row.admission_probability == 1.0
@@ -950,3 +1067,50 @@ def test_single_shared_block_now_refuses_at_construction_not_only_at_planning():
     assert error.value.code == "source.frame.switchback.schedule"
     assert error.value.context["reason"] == "shared_schedule_missing_cycle_order"
     assert error.value.context["n_blocks"] == 1
+
+
+def _three_block_shared_pilot():
+    source = _pilot_source(shared=True, p=0.4, cycles=3, observation_steps=1, carryover_order=0)
+    metric = source.metrics[0]
+    return source.planning_baseline(metric), source.context.procedures["orders"]
+
+
+@pytest.mark.parametrize("planner", ["achieved", "mde", "required"])
+def test_shared_schedule_refuses_explicit_unit_reference_at_every_planner(planner):
+    import pickle
+
+    b, decision = _three_block_shared_pilot()
+    assert decision.reference is None
+    explicit = decision.model_copy(update={"reference": UnitCycleTApproximation()})
+    calls = {
+        "achieved": lambda: achieved(3, b.delta_ref + 1.0, b, explicit),
+        "mde": lambda: mde(3, b, explicit, target_power=0.8),
+        "required": lambda: required(1.0, b, explicit, target_power=0.8),
+    }
+    with pytest.raises(InvalidRequestError) as caught:
+        calls[planner]()
+    assert caught.value.code == "unit_cycle.reference_mismatch"
+    assert caught.value.context["reason"] == "unit_reference_on_shared_schedule"
+    restored = pickle.loads(pickle.dumps(caught.value))
+    assert restored.code == "unit_cycle.reference_mismatch"
+    assert restored.context["reason"] == "unit_reference_on_shared_schedule"
+
+
+def test_shared_schedule_implicit_reference_keeps_block_grain_df():
+    b, decision = _three_block_shared_pilot()
+    assert decision.reference is None
+    row = achieved(3, b.delta_ref, b, decision)
+    assert row.n == 3
+    assert row.df == 2
+
+
+def test_independent_explicit_unit_reference_is_accepted_with_unit_df():
+
+    source = _pilot_source(shared=False, p=0.75, cycles=5, observation_steps=4, carryover_order=1)
+    metric = source.metrics[0]
+    b = source.planning_baseline(metric)
+    decision = source.context.procedures["orders"]
+    explicit = decision.model_copy(update={"reference": UnitCycleTApproximation()})
+    n = source.contrast_stats(metric).n_units
+    row = achieved(n, b.delta_ref, b, explicit)
+    assert row.df == n - 1

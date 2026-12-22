@@ -33,7 +33,8 @@ more at FCR selection time -- see the secondary bullet below.
   rejects on its favorable side, every guardrail result is available and
   certified, and assignment integrity is qualified; a primary that rejects on
   its adverse side blocks with ``decision.primary.adverse``, and a guardrail
-  that does not reject blocks with ``decision.guardrail.not_certified``. The
+  that does not reject on its favorable side blocks with
+  ``decision.guardrail.not_certified``. The
   test is one-sided, so a guardrail that is not certified has no evidence of
   harm either way. A caller reading guardrail verdicts one at a time must
   apply the ship-only-if-all-certified rule; otherwise the joint probability

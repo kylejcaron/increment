@@ -860,7 +860,7 @@ def test_unit_summary_breakout_preserves_unit_column_used_as_covariate():
             "ds": [101, 102, 103, 104, 105, 106, 107, 108],
             "arm": ["control", "control", "treatment", "treatment"] * 2,
             "segment": ["A"] * 4 + ["B"] * 4,
-            "y": [2.0, 3.0, 4.0, 5.0, 3.0, 5.0, 6.0, 8.0],
+            "y": [2.0, 3.5, 4.5, 5.0, 3.0, 5.5, 6.0, 8.0],
         }
     )
     source = from_unit_summary(

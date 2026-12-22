@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any, cast
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, Any, cast
 
 from increment._evidence_refusals import require_evidence
 from increment._evidence_types import (
@@ -23,6 +23,7 @@ from increment._evidence_types import (
     SequentialCapture,
     SequentialCaptureRequest,
     SequentialSnapshotRequest,
+    UnitDayRowsRequest,
     UnitRows,
     UnitRowsRequest,
 )
@@ -33,6 +34,9 @@ from increment._source_types import (
     is_custom_source,
 )
 from increment.decision import ContrastContext
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 
 def _validate(provider: Any, request: object) -> None:
@@ -74,6 +78,11 @@ class _BuiltInEvidenceProvider(_OwnedLoaderAdapter):
         from increment.readouts._evidence import load_unit_rows
 
         return load_unit_rows(self.source, request)
+
+    def unit_day_rows(self, request: UnitDayRowsRequest) -> Iterator[tuple[object, IntoDataFrame]]:
+        """Validate and delegate per-day rows without normalizing their date labels."""
+        _validate(self.source, request)
+        return self.source.unit_day_rows(request)
 
     def method_fit(self, request: MethodFitRequest) -> MethodFitAnswer:
         _validate(self.source, request)

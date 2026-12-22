@@ -102,29 +102,6 @@ def ratio_metric_variable_window():
     )
 
 
-@pytest.fixture
-def ratio_metric_diff_window():
-    """Ratio metric where numerator and denominator have DIFFERENT window_days.
-
-    This tests the convention that numerator.window_days is canonical
-    for censoring and window filtering.
-    """
-    return RatioMetric(
-        name="revenue_per_pageview_diff",
-        entity="unit_id",
-        numerator=Measure(
-            fact="purchase",
-            aggregation="sum",
-            window_days=3,
-        ),
-        denominator=Measure(
-            fact="page_view",
-            aggregation="count",
-            window_days=1,  # different from numerator
-        ),
-    )
-
-
 # Tests: metric_events
 
 

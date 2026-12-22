@@ -85,7 +85,7 @@ _VARIANCE_REGISTRY_REFUSAL = RefusalSpec(
 _REFUSALS = refusals(
     InvalidRequestError,
     {
-        "estimation.engine.method.name_without_variance": "Method(name={self!r}) without its matching variance_reduction would label an unadjusted estimate as CUPED-adjusted.",
+        "estimation.engine.method.name_without_variance": "Method(name={self!r}) requires variance_reduction={self!r}; a missing or different reduction would label an estimate with an adjustment it does not apply.",
         "estimation.engine.method_covariates": "method {method!r} has an invalid CUPED covariate declaration for its variance-reduction procedure",
         "estimation.engine.method.name_iptw_does": "Method(name='iptw') does not accept outcome_learner/folds; IPTW fits one propensity model with no cross-fitting; set propensity_learner (mapped to iptw_estimate's learner=) instead, or use Method(name='dml') / Method(name='aipw') for cross-fit outcome-model pluggability.",
         "estimation.variance.registry.no_registered_available": _VARIANCE_REGISTRY_REFUSAL,
@@ -93,7 +93,9 @@ _REFUSALS = refusals(
         "estimation.estimator.ref.invalid_id": "Estimator id {estimator_id!r} must be a qualified identifier.",
         "estimation.estimator.ref.observational_needs": "Observational estimator {estimator_id!r} needs a route with total moments and design rows.",
         "estimation.estimator.ref.raw_rows_unsupported": "Observational estimator {estimator_id!r} declares raw unit rows, but observational estimators receive transformed rows; declare UnitRowsSpec(outcome_stage='transformed').",
+        "estimation.estimator.ref.estimand_unsupported": "Observational estimator {estimator_id!r} declares estimand {estimand!r}; observational estimators report 'ate', 'plr_slope' or 'overlap_subpopulation_ate'.",
         "estimation.estimator.ref.already_registered": "Estimator {estimator_id!r} is already registered with a different declaration.",
+        "estimation.estimator.ref.mapping_conflict": "Estimator {attempted_id!r} for selector {attempted_selector!r} conflicts with registered estimator {incumbent_id!r} for selector {incumbent_selector!r}.",
         "estimation.estimator.implementation.missing_ref": "Implementation for estimator {estimator_id!r} has no declared estimator ref.",
         "estimation.estimator.adjustment.callback_contract": "Adjustment callback for {estimator_id!r} must accept AdjustmentInputs, Metric and Design, plus the shared adjustment keyword arguments.",
     },
@@ -498,6 +500,9 @@ _ESTIMATORS: dict[str, EstimatorRef] = {ref.estimator_id: ref for ref in BUILTIN
 _IMPLEMENTATIONS: dict[str, Callable[..., Any]] = {}
 
 
+_OBSERVATIONAL_ESTIMANDS = ("ate", "plr_slope", "overlap_subpopulation_ate")
+
+
 def register(ref: EstimatorRef) -> None:
     if not ref.estimator_id or "." not in ref.estimator_id:
         _refuse("estimation.estimator.ref.invalid_id", estimator_id=ref.estimator_id)
@@ -508,6 +513,12 @@ def register(ref: EstimatorRef) -> None:
         for spec in route
     ):
         _refuse("estimation.estimator.ref.raw_rows_unsupported", estimator_id=ref.estimator_id)
+    if observational and ref.estimand not in _OBSERVATIONAL_ESTIMANDS:
+        _refuse(
+            "estimation.estimator.ref.estimand_unsupported",
+            estimator_id=ref.estimator_id,
+            estimand=ref.estimand,
+        )
     if observational and not any(
         any(isinstance(spec, MomentsSpec) and spec.grain == "total" for spec in route)
         and any(isinstance(spec, UnitRowsSpec) and spec.covariates == "design" for spec in route)
@@ -517,6 +528,16 @@ def register(ref: EstimatorRef) -> None:
     existing = _ESTIMATORS.get(ref.estimator_id)
     if existing is not None and existing != ref:
         _refuse("estimation.estimator.ref.already_registered", estimator_id=ref.estimator_id)
+    if observational and ref.selector is not None:
+        incumbent_id = estimator_id_for_selector(ref.selector)
+        if incumbent_id is not None and incumbent_id != ref.estimator_id:
+            _refuse(
+                "estimation.estimator.ref.mapping_conflict",
+                attempted_id=ref.estimator_id,
+                attempted_selector=ref.selector,
+                incumbent_id=incumbent_id,
+                incumbent_selector=ref.selector,
+            )
     _ESTIMATORS[ref.estimator_id] = ref
 
 
@@ -551,7 +572,16 @@ class AdjustmentRegistry(Registry[AdjustmentFn]):
     def register(self, key: str, value: AdjustmentFn) -> None:
         estimator_id = estimator_id_for_selector(key) or f"observational.{key}"
         _validate_adjustment_callback(estimator_id, value)
-        if estimator_id not in _ESTIMATORS:
+        incumbent = _ESTIMATORS.get(estimator_id)
+        if incumbent is not None and incumbent.selector != key:
+            _refuse(
+                "estimation.estimator.ref.mapping_conflict",
+                attempted_id=estimator_id,
+                attempted_selector=key,
+                incumbent_id=estimator_id,
+                incumbent_selector=incumbent.selector,
+            )
+        if incumbent is None:
             register(
                 EstimatorRef(
                     estimator_id, "", "", "panel", "ate", key, ((_TOTAL_MOMENTS, _DESIGN_ROWS),)
@@ -607,6 +637,15 @@ def estimator_id_for_selector(name: str) -> str | None:
         ),
         None,
     )
+
+
+def estimand_for_selector(name: str) -> str:
+    """The estimand the registered observational selector declares."""
+    estimator_id = estimator_id_for_selector(name)
+    if estimator_id is None:
+        ADJUSTMENTS.get(name)
+        raise AssertionError("unreachable")
+    return _ESTIMATORS[estimator_id].estimand
 
 
 def is_observational_name(name: str) -> bool:
@@ -705,7 +744,7 @@ class Method(CodedModel, BaseModel):
             "cuped_multicovariate",
         ):
             refuse_finite_sample_cuped(self.name)
-        if self.name == "cuped" and self.variance_reduction != "cuped":
+        if self.name in {"cuped", "cuped_multicovariate"} and self.variance_reduction != self.name:
             _refuse("estimation.engine.method.name_without_variance", self=self.name)
         if self.name == "iptw" and (self.outcome_learner is not None or self.folds is not None):
             _refuse("estimation.engine.method.name_iptw_does")
@@ -713,8 +752,14 @@ class Method(CodedModel, BaseModel):
 
     @property
     def is_observational(self) -> bool:
-        """Whether the method name selects an observational adjustment."""
-        return is_observational_name(self.name)
+        """Whether the method selects an observational adjustment by name.
+
+        Explicit and historical unadjusted methods never select one, even if a
+        registered selector uses the same name.
+        """
+        if self.variance_reduction == "none" and self.name in {"naive", "unadjusted"}:
+            return False
+        return self.procedure != "unadjusted" and is_observational_name(self.name)
 
     @classmethod
     def unadjusted(

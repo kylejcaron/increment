@@ -3,6 +3,7 @@
 import datetime as dt
 
 import ibis
+import pyarrow as pa
 import pytest
 
 from increment.errors import InvalidRequestError
@@ -164,6 +165,112 @@ def test_fact_events_before_first_change_get_null(con):
     assert _col(rows, "plan") == [None, "pro"]  # T0 predates history -> NULL, T2 -> pro
 
 
+def _instants(values, *, aware):
+    """*values* as a naive or UTC-aware timestamp column; ``None`` stays NULL."""
+    if not aware:
+        return pa.array(values, pa.timestamp("us"))
+    return pa.array(
+        [None if v is None else v.replace(tzinfo=dt.UTC) for v in values],
+        pa.timestamp("us", "UTC"),
+    )
+
+
+# One version of plan "free" from 04:00 UTC to the next midnight, then "pro" open-ended.
+_VERSION_FROM = dt.datetime(2025, 3, 8, 4)
+_VERSION_CLOSE = dt.datetime(2025, 3, 9)
+
+# Fact instants as UTC wall clock, each with the plan an as-of read in UTC must return.
+# A fractional microsecond sits just below each bound; a bound itself is inclusive
+# for ``valid_from`` and exclusive for ``valid_to``. u2 has no dim row.
+_MIXED_CLOCK_FACTS = [
+    ("u1", dt.datetime(2025, 3, 8, 3, 59, 59, 999999), None),
+    ("u1", _VERSION_FROM, "free"),
+    ("u2", dt.datetime(2025, 3, 8, 12), None),
+    ("u1", dt.datetime(2025, 3, 8, 23, 59, 59, 999999), "free"),
+    ("u1", _VERSION_CLOSE, "pro"),
+]
+
+
+def _mixed_clock_fact(con, *, aware):
+    facts = [(u, at) for u, at, _ in _MIXED_CLOCK_FACTS]
+    return con.create_table(
+        "fact_mixed",
+        pa.table(
+            {
+                "user_id": [u for u, _ in facts],
+                "ts": _instants([at for _, at in facts], aware=aware),
+                "amount": [float(i) for i in range(len(facts))],
+            }
+        ),
+    )
+
+
+def _ranged_mixed_dim(con, *, from_aware, to_aware):
+    return con.create_table(
+        "dim_mixed_ranged",
+        pa.table(
+            {
+                "user_id": ["u1", "u1"],
+                "plan": ["free", "pro"],
+                "valid_from": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=from_aware),
+                "valid_to": _instants([_VERSION_CLOSE, None], aware=to_aware),
+            }
+        ),
+    )
+
+
+def _assert_plan_in_every_session_zone(con, fact, model, dim):
+    out = join_dims(fact, ts_column="ts", dims=[(model, dim)]).order_by("ts")
+    expected = [plan for _, _, plan in _MIXED_CLOCK_FACTS]
+    for zone in ("UTC", "America/Los_Angeles", "Asia/Tokyo"):
+        con.raw_sql(f"SET TimeZone = '{zone}'")
+        assert _col(out.execute(), "plan") == expected, zone
+
+
+@pytest.mark.parametrize(
+    ("fact_aware", "dim_aware"),
+    [(True, False), (False, True), (True, True)],
+    ids=["aware_fact", "aware_dim", "both_aware"],
+)
+@pytest.mark.parametrize("shape", ["ranged", "changelog"])
+def test_mixed_clock_dim_resolves_utc_version_in_every_session_zone(
+    con, shape, fact_aware, dim_aware
+):
+    # A naive timestamp is UTC, so the same instant must select the same version whichever
+    # side carries the time zone and whatever the session time zone is.
+    fact = _mixed_clock_fact(con, aware=fact_aware)
+    if shape == "ranged":
+        dim = _ranged_mixed_dim(con, from_aware=dim_aware, to_aware=dim_aware)
+        model = _ranged_dim_model()
+    else:
+        dim = con.create_table(
+            "dim_mixed_changelog",
+            pa.table(
+                {
+                    "user_id": ["u1", "u1"],
+                    "plan": ["free", "pro"],
+                    "changed_at": _instants([_VERSION_FROM, _VERSION_CLOSE], aware=dim_aware),
+                }
+            ),
+        )
+        model = _changelog_dim_model()
+    _assert_plan_in_every_session_zone(con, fact, model, dim)
+
+
+@pytest.mark.parametrize(
+    ("fact_aware", "from_aware", "to_aware"),
+    [(True, True, False), (True, False, True), (False, True, False)],
+    ids=["aware_from_naive_to", "naive_from_aware_to", "naive_fact_aware_from"],
+)
+def test_mixed_bound_zones_resolve_utc_version_in_every_session_zone(
+    con, fact_aware, from_aware, to_aware
+):
+    # A range whose bounds disagree on time zone still selects the UTC version of each instant.
+    fact = _mixed_clock_fact(con, aware=fact_aware)
+    dim = _ranged_mixed_dim(con, from_aware=from_aware, to_aware=to_aware)
+    _assert_plan_in_every_session_zone(con, fact, _ranged_dim_model(), dim)
+
+
 def test_plain_dim_duplicate_rows_rejected_before_fanout(con):
     # Two dim rows for the same entity would otherwise fan the fact row out
     # into two joined rows, silently doubling additive aggregates.
@@ -306,3 +413,30 @@ def test_join_dims_compiles_to_snowflake(con):
     )
     sql = ibis.to_sql(out, dialect="snowflake")
     assert "LEFT" in sql.upper()  # the join strategy survives transpilation
+
+
+@pytest.mark.parametrize("shape", ["ranged", "changelog"])
+def test_all_aware_dim_join_compiles_on_dialect_without_utc_conversion(shape):
+    # Both the fact timestamp and the validity bounds carry UTC, so they compare as instants
+    # directly; a dialect with no naive-UTC conversion must still translate the join.
+    fact = ibis.table({"user_id": "string", "ts": "timestamp('UTC')"}, name="fact_aware")
+    if shape == "ranged":
+        dim = ibis.table(
+            {
+                "user_id": "string",
+                "plan": "string",
+                "valid_from": "timestamp('UTC')",
+                "valid_to": "timestamp('UTC')",
+            },
+            name="dim_aware_ranged",
+        )
+        model = _ranged_dim_model()
+    else:
+        dim = ibis.table(
+            {"user_id": "string", "plan": "string", "changed_at": "timestamp('UTC')"},
+            name="dim_aware_changelog",
+        )
+        model = _changelog_dim_model()
+    out = join_dims(fact, ts_column="ts", dims=[(model, dim)], execute=lambda _: 0)
+    sql = ibis.to_sql(out, dialect="trino")
+    assert "LEFT" in sql.upper()

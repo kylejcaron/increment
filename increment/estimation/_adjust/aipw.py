@@ -19,7 +19,9 @@ from increment.estimation._adjust.common import (
     NuisanceFoldSpec,
     OutcomeRole,
     _apply_overlap_gate,
+    _augmented_arm_mean,
     _cohort_clusters,
+    _contrast_from_parts,
     _crossfit_nuisances,
     _infer_adjusted_contrast,
     _joint_reference_from_influences,
@@ -41,31 +43,12 @@ if TYPE_CHECKING:
     from increment.semantics.models import Metric
 
 
-def _augmented_arm_mean(
-    m_hat: np.ndarray, weight: np.ndarray, y: np.ndarray
-) -> tuple[float, np.ndarray]:
-    """Normalized augmented mean of one arm over the cohort and its score.
-
-    With w = I_a / p_a, W = sum(w), residual r = y - m and b = sum(w r) / W,
-    mu_a = mean(m) + b and psi_a = m + (N w / W)(r - b) + b, so psi_a - mu_a
-    is arm a's influence: the outcome-prediction population term plus the
-    self-normalized residual correction. At m == 0 it is the Hajek mean.
-    """
-    n = y.shape[0]
-    big_w = float(weight.sum())
-    r = y - m_hat
-    b = float((weight * r).sum() / big_w)
-    mu = float(m_hat.mean() + b)
-    psi = m_hat + (n * weight / big_w) * (r - b) + b
-    return mu, psi
-
-
 def _aipw_contrast(
     request: AdjustedContrastRequest,
     *,
     data: AdjustmentData,
     clusters: ClusterSupport,
-    mu1: float,
+    tau: float,
     mu0: float,
     psi1: np.ndarray,
     psi0: np.ndarray,
@@ -73,11 +56,9 @@ def _aipw_contrast(
     """Infer one treatment's contrast from its arm and the shared control's
     augmented means and aligned cohort scores, reduced over every cohort
     cluster (`clusters`): the population terms reach every cohort row."""
-    tau = mu1 - mu0
     if_tau = psi1 - psi0
-    if_tau_centered = if_tau - float(if_tau.mean())
     abs_scores = _score_stats(
-        if_tau_centered,
+        if_tau,
         metric=request.metric.name,
         contrast=request.treatment_group,
         support=clusters,
@@ -89,7 +70,7 @@ def _aipw_contrast(
         raw_scores=abs_scores,
         mu0=mu0,
         mu0_se=lambda: _score_stats(
-            psi0 - mu0,
+            psi0,
             metric=request.metric.name,
             contrast=request.treatment_group,
             support=clusters,
@@ -109,8 +90,8 @@ def _aipw_contrast(
     abs_diff, abs_se = resolved.abs_diff, resolved.abs_se
     if request.value_scale != "absolute":
         joint_result = _joint_reference_from_influences(
-            if_tau_centered,
-            psi0 - mu0,
+            if_tau,
+            psi0,
             numerator_point=float(tau),
             denominator_point=float(mu0),
             supports=(clusters, clusters),
@@ -150,10 +131,14 @@ def _aipw_cohort(
     for a in range(1, data.n_treatments + 1):
         _validate_contrast(cohort, data, a, weights[a] + weights[0], clusters)
     means = [
-        _augmented_arm_mean(nuisance.outcomes[OutcomeRole("arm", t)], weights[t], data.y)
+        _augmented_arm_mean(nuisance.outcomes[OutcomeRole("arm", t)], weights[t], data.u)
         for t in arms
     ]
-    mu0, psi0 = means[0]
+    parts0, psi0 = means[0]
+    contrasts = {
+        a: _contrast_from_parts(means[a][0], parts0, data.origin)
+        for a in range(1, data.n_treatments + 1)
+    }
     summary = [
         _weight_summary(w, clusters.inv, clusters.k)
         if clusters.inv is not None
@@ -170,8 +155,8 @@ def _aipw_cohort(
             request,
             data=data,
             clusters=clusters,
-            mu1=means[a][0],
-            mu0=mu0,
+            tau=contrasts[a][0],
+            mu0=contrasts[a][1],
             psi1=means[a][1],
             psi0=psi0,
         ).model_copy(

@@ -1840,6 +1840,16 @@ class TestNonpositiveArmMeanUnavailableReason:
         fields.update(overrides)
         return LiftEstimate(**fields)
 
+    def test_additive_decision_has_no_construction_cause(self):
+        row = self._row()
+        assert row.stat_sig() is True
+        assert row.construction_cause() is None
+
+    def test_undecided_row_keeps_its_construction_cause(self):
+        row = self._row(abs_lb=None, abs_ub=None)
+        assert row.decision_available() is False
+        assert row.construction_cause() == "nonpositive_arm_mean"
+
     def test_run_row_matches_the_welch_t_test_and_keeps_its_interval(self):
         from scipy.stats import ttest_ind
 
@@ -2265,6 +2275,22 @@ class TestDecisionAvailability:
         )
         assert row_decision_available(cast("Any", decided)) is True
 
+    @pytest.mark.parametrize("status", ["unresolved", "abstained", "unavailable"])
+    def test_a_rejection_stands_on_undecided_sequential_bounds(self, status):
+        from increment.estimation.results import row_decision_available
+
+        row = SimpleNamespace(
+            failure_code=None,
+            sampling_available=True,
+            prior_shrunk=False,
+            low_reliability=False,
+            confidence_set=None,
+            sequential_result=SimpleNamespace(
+                rejects=lambda: True, bounds=SimpleNamespace(status=status)
+            ),
+        )
+        assert row_decision_available(cast("Any", row), verdict=True) is True
+
     @pytest.mark.parametrize("status", ["unresolved", "abstained"])
     def test_consumers_report_an_undecided_sequential_row_as_unavailable(self, status):
         pytest.importorskip("coeftable")
@@ -2276,6 +2302,73 @@ class TestDecisionAvailability:
         from increment.dashboard._format import result_outcome
 
         assert result_outcome(row).verdict == "unavailable"
+
+    def test_unresolved_endpoint_yields_a_stable_construction_cause(self):
+        from increment.estimation.results import row_construction_cause
+
+        row = SimpleNamespace(
+            failure_code=None,
+            sampling_available=True,
+            prior_shrunk=False,
+            relative_unavailable_reason=None,
+            sequential_result=SimpleNamespace(
+                rejects=lambda: False,
+                bounds=SimpleNamespace(
+                    status="unresolved",
+                    lower_certificate=SimpleNamespace(
+                        status="domain", reason="lower tail diagnostic text"
+                    ),
+                    upper_certificate=SimpleNamespace(
+                        status="unresolved",
+                        reason="endpoint search exhausted 32 geometric expansions per side",
+                    ),
+                ),
+            ),
+        )
+        assert row_construction_cause(cast("Any", row)) == "sequential.endpoint.unresolved"
+
+    def test_abstained_endpoint_yields_a_stable_construction_cause(self):
+        from increment.estimation.results import row_construction_cause
+
+        row = SimpleNamespace(
+            failure_code=None,
+            sampling_available=True,
+            prior_shrunk=False,
+            relative_unavailable_reason=None,
+            sequential_result=SimpleNamespace(
+                rejects=lambda: False,
+                bounds=SimpleNamespace(
+                    status="abstained",
+                    lower_certificate=SimpleNamespace(status="finite", reason=None),
+                    upper_certificate=SimpleNamespace(
+                        status="abstained",
+                        reason="temporary singular-prefix abstention: nonempty Gaussian scatter is not positive definite",
+                    ),
+                ),
+            ),
+        )
+        assert row_construction_cause(cast("Any", row)) == "sequential.endpoint.abstained"
+
+    def test_decided_one_sided_sequence_has_no_construction_cause(self):
+        from increment.estimation.results import row_construction_cause
+
+        row = SimpleNamespace(
+            failure_code=None,
+            sampling_available=True,
+            prior_shrunk=False,
+            relative_unavailable_reason=None,
+            sequential_result=SimpleNamespace(
+                rejects=lambda: False,
+                bounds=SimpleNamespace(
+                    status="interval",
+                    lower_certificate=SimpleNamespace(status="finite", reason=None),
+                    upper_certificate=SimpleNamespace(
+                        status="unbounded", reason="upper tail not requested"
+                    ),
+                ),
+            ),
+        )
+        assert row_construction_cause(cast("Any", row)) is None
 
     def test_native_absolute_row_decides_on_its_own_scale(self):
         pytest.importorskip("coeftable")

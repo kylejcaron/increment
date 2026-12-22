@@ -465,6 +465,65 @@ def test_linking_a_frozen_capture_to_an_earlier_unfrozen_parent_keeps_the_freeze
     assert linked.frozen == declared.frozen
     assert sequential_snapshot(*later).frozen == declared.frozen
     assert _row(later).require_asymptotic_sequential_result().checkpoint.status == "frozen"
+    relinked = capture_sequential(*later, finalized=True, previous=parent)
+    assert relinked.frozen == declared.frozen
+    assert sequential_snapshot(*later).frozen == declared.frozen
+
+
+def test_stale_pre_freeze_parent_cannot_unfreeze_a_committed_stop_on_the_same_reader():
+    """A parent captured before a freeze is stale on the same reader. Using it as
+    the capture parent would drop the freeze, so a favorable later wave could
+    reopen the stopped cell. The refusal keeps the freeze at the first look, while
+    the same reader, a restored live parent, and a fresh reader still capture."""
+    import pandas as pd
+
+    specs = [MetricSpec(name="outcome", type="mean", window_days=2)]
+    plan = _plan(specs, panel=True)
+    start = date(2025, 1, 1)
+    first = _frame([1, 2] * 16, [1, 2] * 16)
+    first["exposed"] = start
+    first["day"] = start
+    second = _frame([1, 2] * 16, [5, 7] * 16, offset=32)
+    second["exposed"] = start + timedelta(days=14)
+    second["day"] = start + timedelta(days=14)
+    frame = pd.concat([first, second], ignore_index=True)
+
+    def reader():
+        return from_frame(
+            frame,
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="exposed",
+            design=Randomized(control_group="control"),
+            metrics=specs,
+            experiment_id="experiment",
+            plan=plan,
+            observation_end=start + timedelta(days=40),
+        )
+
+    first_look = start + timedelta(days=14)
+    second_look = start + timedelta(days=27)
+    live = reader()
+    pre_freeze = capture_sequential(*live, finalized=True, as_of=first_look)
+    assert len(pre_freeze.records) == 64 and not pre_freeze.frozen
+    stale_parent = snapshot_from_json(pre_freeze.model_dump_json())
+    declared = capture_sequential(*live, finalized=True, as_of=first_look, freeze=["outcome"])
+    assert len(declared.records) == 64 and declared.frozen
+
+    with pytest.raises(CapabilityError) as raised:
+        capture_sequential(*live, finalized=True, as_of=second_look, previous=stale_parent)
+    assert raised.value.code == "sequential.continuation.rewrite"
+    assert sequential_snapshot(*live).frozen == declared.frozen
+    assert len(sequential_snapshot(*live).records) == 64
+
+    restored = snapshot_from_json(declared.model_dump_json())
+    grown = capture_sequential(*live, finalized=True, as_of=second_look, previous=restored)
+    assert grown.frozen == declared.frozen and len(grown.records) == 128
+
+    fresh = capture_sequential(*reader(), finalized=True, as_of=second_look, previous=stale_parent)
+    assert len(fresh.records) == 128
 
 
 def test_raw_records_and_analysis_freeze_every_cell_of_a_segmented_metric_alike():
@@ -587,6 +646,65 @@ def test_a_frozen_family_member_is_reselected_at_every_look():
     assert after["a"].require_sequential_result().checkpoint.status == "frozen"
     assert not after["b"].discovery
     assert not after["a"].discovery
+
+
+def test_a_frozen_checkpoint_grafted_onto_an_unfrozen_sibling_branch_is_refused():
+    """Branch ``a`` freezes its parent's look: eight control failures and eight
+    treatment successes. Branch ``b`` continues that parent unfrozen with eight
+    reversed pairs. Attaching ``a``'s frozen evidence to ``b``'s chain selects a
+    finite-sample discovery that ``b``'s own evidence does not support, so the
+    verifier refuses it for family selection and for saved-readout decoding."""
+    from increment.estimation.decision_types import DecisionComputation, sequential_hypothesis_key
+    from increment.estimation.family import select_sequential_family
+    from increment.estimation.readout_types import ReadoutResults
+    from increment.estimation.sequential import AlwaysValid
+    from tests.sequential_cases import capture, estimate_sequential, records, registration
+
+    reg = registration(cells=(SequentialCell(metric="outcome", group_id="treatment", family=True),))
+    spec = AlwaysValid(registration=reg)
+    key = sequential_hypothesis_key(reg.roster[0])
+    parent = capture(reg, records([0] * 8, [1] * 8))
+    frozen_a = declare_sequential_freeze(parent, ["outcome"])
+    branch_a = estimate_sequential(frozen_a, spec)
+    branch_b = capture(reg, records([1] * 8, [0] * 8, offset=8), previous=parent, append=True)
+
+    with pytest.raises(CapabilityError) as composed:
+        DecisionComputation(
+            results=branch_a.results,
+            evidence=branch_a.evidence,
+            failures=branch_a.failures,
+            sequential_snapshot=branch_b,
+        )
+    assert composed.value.code == "sequential.continuation.rewrite"
+    with pytest.raises(CapabilityError) as decoded:
+        ReadoutResults.model_validate_json(
+            LiftEstimates(list(branch_a.results), sequential_snapshot=branch_b).model_dump_json()
+        )
+    assert decoded.value.code == "sequential.continuation.rewrite"
+
+    own_b = estimate_sequential(branch_b, spec)
+    own_outcome = select_sequential_family(
+        [(key, row) for row in own_b.results], reg.q, spec, F(1, 20), computation=own_b
+    )
+    assert not own_outcome.selected
+    restored_b = ReadoutResults.model_validate_json(
+        LiftEstimates(list(own_b.results), sequential_snapshot=branch_b).model_dump_json()
+    )
+    assert len(restored_b) == 1
+
+    later = capture(reg, records([1] * 8, [0] * 8, offset=8), previous=frozen_a, append=True)
+    later_b = estimate_sequential(later, spec)
+    later_outcome = select_sequential_family(
+        [(key, row) for row in later_b.results], reg.q, spec, F(1, 20), computation=later_b
+    )
+    assert key in later_outcome.selected
+
+    own_freeze = declare_sequential_freeze_cells(branch_b, [reg.roster[0]])
+    freeze_b = estimate_sequential(own_freeze, spec)
+    freeze_outcome = select_sequential_family(
+        [(key, row) for row in freeze_b.results], reg.q, spec, F(1, 20), computation=freeze_b
+    )
+    assert not freeze_outcome.selected
 
 
 def test_a_registration_stored_under_bonferroni_asymptotic_families_cannot_continue():
@@ -1517,3 +1635,31 @@ def test_balance_advisory_abstains_on_unready_checkpoint():
         for advisory in record.advisories
         if advisory.code == "estimation.cuped.covariate_imbalance"
     ]
+
+
+def _unusable_arm_decisions(control, treatment):
+    from increment import run
+
+    specs = [MetricSpec(name="outcome", type="mean")]
+    plan = _plan(specs, cells=None)
+    return run(*_analysis(_frame(control, treatment), specs, plan)).decisions
+
+
+@pytest.mark.parametrize(
+    ("control", "cause"),
+    [([1.0] * 32, "zero_arm_variance"), ([1.0], "insufficient_arm_observations")],
+)
+def test_sequential_row_with_an_unusable_arm_is_not_evaluated(control, cause):
+    decisions = _unusable_arm_decisions(control, [10.0, 12.0] * 16)
+    (cell,) = decisions.cells
+    assert cell.status == "not_evaluated"
+    assert cell.reason_codes == (cause, "decision.evidence.unavailable")
+    assert decisions.program.status == "not_evaluated"
+    assert {"decision.primary.not_evaluated", cause} <= set(decisions.program.reason_codes)
+
+
+def test_sequential_row_with_both_arms_observed_keeps_a_decision():
+    decisions = _unusable_arm_decisions([7.0, 9.0] * 16, [8.0, 10.0] * 16)
+    (cell,) = decisions.cells
+    assert cell.status in {"reject", "retain"}
+    assert "decision.evidence.unavailable" not in cell.reason_codes

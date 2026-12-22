@@ -85,8 +85,9 @@ from increment.errors import (
     refuse,
     warn,
 )
-from increment.estimation._readout_refusals import READOUT_REFUSALS
+from increment.estimation._readout_refusals import READOUT_REFUSALS, refuse_percentile_winsorization
 from increment.estimation.arm_contract import (
+    PERCENTILE_WINSOR_REFUSAL,
     ArmPlanningProcedure,
     RelativeDecisionPolicy,
     arm_planning_support,
@@ -146,6 +147,16 @@ from increment.power._search import (
     float_from_ordinal,
     float_ordinal,
 )
+from increment.power._sequential_certificate import _BoundaryFamily, _CoefficientModel
+from increment.power._sequential_inverse import (
+    _resolved_point,
+    _SequentialMde,
+    _SequentialMdeSearch,
+    _SizeBeyondCap,
+    _SizeProblem,
+    _SizeSearch,
+    _SizeUnresolved,
+)
 from increment.power._shared import POWER_SOLVERS_RELATIVE
 from increment.power._shared import (
     cluster_counts as _cluster_counts,
@@ -175,17 +186,14 @@ from increment.power._validation import (
     _validate_planned_looks,
 )
 from increment.power.sequential import (
-    _NODE_CEILING,
     SequentialPlanningSpec,
-    _certified_crossing,
+    _CountSchedule,
     _CrossingEnclosure,
     _PlannedLooks,
-    _planning_bounds_from_log_se,
     _require_prospective,
+    _resolve_counts,
     _resolve_looks,
-    _sequential_estimates_from_log_se,
-    _SequentialMde,
-    _SequentialMdeSearch,
+    _resolved_estimates,
 )
 from increment.semantics.models import InferenceSpec, QuantileMetric
 
@@ -329,7 +337,7 @@ _REFUSALS = refusals(
         "power.relative_lift_lies": "relative_lift={relative_lift} lies below the null boundary (null_lift={null_lift}) but alternative='greater'; no sample size gives this design more than alpha power; flip the alternative or the sign of relative_lift",
         "power.relative_lift_lies_above_null": "relative_lift={relative_lift} lies above the null boundary (null_lift={null_lift}) but alternative='less'; no sample size gives this design more than alpha power; flip the alternative or the sign of relative_lift",
         "power.size_design_relative": "cannot size a design for a relative_lift exactly at the null boundary (relative_lift={relative_lift}, null_lift={null_lift}): the distance to detect is zero, so no finite sample size reaches any power above alpha; pass a lift away from the null (the same refusal segment_pairwise_required_sample_size makes for theta=0)",
-        "power.sample_size_detecting": "the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the float64 range: the log-scale distance is too small for the planning variance",
+        "power.sample_size_detecting": "the sample size detecting relative_lift={relative_lift} against null_lift={null_lift} at this baseline exceeds the sizes the planner can evaluate: the log-scale distance is too small for the planning variance, or the required per-arm count is beyond the closed-form search's range",
         "power.sequential_design_more": "sequential design requires more than 1024x the fixed-horizon sample size to reach power={power}; check the InferenceSpec(kind='asymptotic_mean') declared on ArmPlanningProcedure.standard() for a mismatch with the target relative_lift",
         "power.tau_b": "tau_b must be >= 0, got {tau_b}",
         "power.theta_var_one": "theta and var must be 1-D (one value per segment), got shapes {theta_shape} and {var_shape}",
@@ -379,9 +387,21 @@ def ratio_linearized_variance(
     mean_num: float, mean_den: float, var_num: float, var_den: float, cov_num_den: float
 ) -> float:
     """Per-unit variance of a ratio metric, ``Var(Num - R*Den) / mean_den**2`` with
-    ``R = mean_num / mean_den``, unvalidated so callers can inspect a degenerate value."""
-    r = mean_num / mean_den
-    return (var_num + r * r * var_den - 2.0 * r * cov_num_den) / (mean_den**2)
+    ``R = mean_num / mean_den``, unvalidated so callers can inspect a degenerate value.
+
+    The quadratic is evaluated exactly over the float inputs: its three terms are of
+    comparable size near a proportional cell, so rounding them one by one cancels the
+    residual. A non-finite input falls back to plain float arithmetic so it propagates."""
+    inputs = (mean_num, mean_den, var_num, var_den, cov_num_den)
+    if not all(math.isfinite(x) for x in inputs):
+        r = mean_num / mean_den
+        return (var_num + r * r * var_den - 2.0 * r * cov_num_den) / (mean_den**2)
+    r = Fraction(mean_num) / Fraction(mean_den)
+    quad = Fraction(var_num) + r * r * Fraction(var_den) - 2 * r * Fraction(cov_num_den)
+    try:
+        return float(quad / Fraction(mean_den) ** 2)
+    except OverflowError:
+        return math.inf if quad > 0 else -math.inf
 
 
 def _pilot_variance_bound(var: float, df: int, confidence: float = 0.80) -> float:
@@ -689,16 +709,17 @@ class Baseline(CodedModel, BaseModel):
         Only changes ``effective_var`` on the input side, so it feeds
         every solver's ``se2`` the same way regardless of inference axis.
 
-        The ``(1 - icc)`` mapping is measured, not asserted: cross-checked
-        against ``absorb_one_way`` on simulated one-way-factor data at
-        ICC 0.04-0.80, the predicted SE cut ``1 - sqrt(1 - icc)`` tracks
-        the measured ``AbsorptionResult.se_reduction`` within about a
-        percentage point (see ``tests/power/test_absorption_knob.py``).
-        At ``icc=0`` this returns ``effective_var == var`` exactly:
-        ``absorb_one_way`` measures an apparent ~0.5-1% SE cut even at
-        true ICC 0, but that is a finite-K sandwich-vs-naive-SE artifact,
-        not real variance reduction, and the ``icc`` knob here must not
-        credit it.
+        The ``(1 - icc)`` mapping is a planning approximation, calibrated in
+        simulation: on one-way-factor data at ICC 0.04-0.80 (see
+        ``tests/power/test_absorption_knob.py``), the predicted SE cut
+        ``1 - sqrt(1 - icc)`` lies within about a percentage point of the
+        ``AbsorptionResult.se_reduction`` it was compared with. That diagnostic
+        is a mixed-reference comparison against the independent-unit SE on the
+        same cells, so the calibration holds only in that regime and is not a
+        general guarantee of variance reduction. At ``icc=0`` this returns
+        ``effective_var == var`` exactly: ``absorb_one_way`` reports a nonzero
+        ``se_reduction`` (about 0.5-1%) even at true ICC 0, a finite-K
+        clustering artifact, so the ``icc`` knob here must not credit it.
 
         Does not compose with CUPED in the estimator: ``absorb_one_way``
         and a CUPED regression are not jointly fit against the same
@@ -902,14 +923,16 @@ class PowerResult(CodedModel, BaseModel):
         special-function error allowance, not uniform across builds.
     mde_relative : float | None
         Minimum detectable relative effect on the complier scale, expressed
-        RELATIVE TO the declared null: ``(exp(distance) - 1) /
-        baseline.compliance``, where ``distance`` is the search's own
-        log-scale gap from ``theta0 = log1p(decision.null_lift)``. At
-        ``compliance=1.0`` this is exactly ``exp(distance) - 1``; a lower
-        compliance rescales it up. To recover the implied ABSOLUTE
-        alternative, compose against the null rather than adding lifts:
-        ``expm1(log1p(decision.null_lift) + log1p(mde_relative *
-        baseline.compliance)) / baseline.compliance``. Positive for two-sided and one-sided
+        RELATIVE TO the declared null; a lower compliance rescales it up. Its
+        ABSOLUTE alternative composes against the null rather than adding
+        lifts: ``(decision.null_lift + (1 + decision.null_lift) *
+        (mde_relative * baseline.compliance)) / baseline.compliance``, which
+        is ``null_lift + (1 + null_lift) * mde_relative`` at ``compliance=1``.
+        The search scores each candidate at that composed lift as
+        ``achieved_power`` evaluates it, so it reaches the target power there
+        even where float64 rounding moves it off the exact composition; a
+        composed lift on the null's wrong side counts as the null itself.
+        Positive for two-sided and one-sided
         "greater"; negative for one-sided "less". ``None`` when no minimum
         detectable effect exists at the design's target power -- a valid
         supplied-effect answer can still be reported then -- with the cause
@@ -953,16 +976,14 @@ class PowerResult(CodedModel, BaseModel):
         no ``trigger_rate`` was declared; ``n_per_arm``/``n_total``
         always count assigned units.
     expected_n_total : int | None
-        Expected total N a sequential design stops at under the solved-for
-        effect: ``E[T] * n_total``, where ``E[T]`` charges each look's
-        first-boundary-exit mass its own information fraction and the
-        never-crossing remainder the final planned look (see
-        ``increment.power.sequential.sequential_expected_information_fraction``).
-        This is the honest economic counterpart to ``n_total`` (the
-        worst-case, never-stops-early size) -- early stopping is the
-        entire argument for monitoring sequentially. ``None`` when no
-        ``inference`` spec was given (a fixed-horizon design always runs
-        to ``n_total``).
+        Expected total assigned units a sequential design has enrolled when
+        it stops under the solved-for effect, rounded once. Each planned look
+        is resolved to the integer arm counts it analyzes; a first boundary
+        exit on either side is charged the units enrolled at its look, and
+        the never-crossing remainder ``n_total``. This is the economic
+        counterpart to ``n_total`` (the worst-case, never-stops-early size).
+        ``None`` when no ``inference`` spec was given (a fixed-horizon design
+        always runs to ``n_total``).
     inference_to_declare : InferenceSpec | None
         The exact runtime ``InferenceSpec`` this plan assumed -- pass it to
         ``InferenceSpec`` (or a YAML ``inference:`` block) at runtime
@@ -1133,16 +1154,16 @@ class PowerResult(CodedModel, BaseModel):
 # Internal helpers
 
 
-def _expected_n_total(expected_t: float | None, n_total: int) -> int | None:
-    """Round ``expected_t * n_total`` to an int, clamped to ``[0, n_total]``.
+def _expected_n_total(expected_fraction: float | None, n_total: int) -> int | None:
+    """Expected stopping enrollment, rounded once.
 
-    ``expected_t`` is ``None`` for fixed-horizon designs (no ``inference``
-    spec); floating-point error at ``expected_t`` near the boundary can
-    round fractionally outside ``[0, n_total]``, which the clamp corrects.
+    ``expected_fraction`` is the expected enrollment of a resolved count
+    schedule as a fraction of its final enrollment ``n_total``, or ``None``
+    for fixed-horizon designs.
     """
-    if expected_t is None:
+    if expected_fraction is None:
         return None
-    return max(0, min(n_total, round(expected_t * n_total)))
+    return round(expected_fraction * n_total)
 
 
 def _planned_quantile_fields(baseline: Baseline) -> tuple[str | None, float | None]:
@@ -1452,6 +1473,27 @@ def _arm_log_se_sq(
     return float(np.logaddexp(treatment, control))
 
 
+def _bernoulli_log_se_sq(allocation: float, mean_c: float, mean_t: float) -> float:
+    """``log`` of the per-unit log-ratio variance of two Bernoulli arms at the allocation.
+
+    Each arm contributes ``(1 - p) / p`` over its own count, so the total is set by the two
+    rates and the allocation alone. A treatment rate of zero gives ``+inf``, which the caller
+    refuses; a rate of one gives ``-inf`` for that arm, and the control term keeps the total.
+    """
+    treatment = _bernoulli_log_odds(mean_t) - math.log(allocation)
+    control = _bernoulli_log_odds(mean_c) - math.log1p(-allocation)
+    return float(np.logaddexp(treatment, control))
+
+
+def _bernoulli_log_odds(rate: float) -> float:
+    """``log((1 - rate) / rate)`` on ``[0, 1]``, with the boundary rates as infinities."""
+    if rate <= 0.0:
+        return math.inf
+    if rate >= 1.0:
+        return -math.inf
+    return math.log1p(-rate) - math.log(rate)
+
+
 def _distance_from_null(effective_lift: float, null_lift: float) -> float:
     """Signed log-scale distance ``log1p(effective_lift) - log1p(null_lift)``.
 
@@ -1612,6 +1654,8 @@ def _refuse_cuped_linear_planning(procedure: ArmPlanningProcedure) -> None:
 def _prepare_solver(
     procedure: ArmPlanningProcedure,
     baseline: Baseline,
+    *,
+    solver: str,
 ) -> tuple[ArmPlanningProcedure, Baseline]:
     """Revalidate planning policy, derive undeclared axes from the
     baseline, and refuse unsupported baseline combinations."""
@@ -1622,20 +1666,24 @@ def _prepare_solver(
         _raise("power.power_solvers_relative")
     _refuse_cuped_linear_planning(procedure)
     baseline = Baseline.model_validate(baseline)
-    procedure = _derive_axes_from_baseline(procedure, baseline)
-    if procedure.decision_method.variance_reduction == "none" and baseline.cuped_rho != 0.0:
-        baseline = baseline.model_copy(update={"cuped_rho": 0.0})
-    support = arm_planning_support(procedure, baseline=baseline)
-    if isinstance(support, Unsupported):
-        refuse_unsupported(support)
-    if procedure.metric.metric_type == "quantile":
-        _refuse_unanalyzable_quantile_plan(procedure, baseline)
-    elif isinstance(baseline, QuantileBaseline):
+    if isinstance(baseline, QuantileBaseline) and procedure.metric.metric_type != "quantile":
         _raise(
             "power.quantile_baseline.metric_not_quantile",
             metric=baseline.metric_name,
             metric_type=procedure.metric.metric_type,
         )
+    procedure = _derive_axes_from_baseline(procedure, baseline)
+    if procedure.decision_method.variance_reduction == "none" and baseline.cuped_rho != 0.0:
+        baseline = baseline.model_copy(update={"cuped_rho": 0.0})
+    support = arm_planning_support(procedure, baseline=baseline)
+    if isinstance(support, Unsupported):
+        if support.refusal_code == PERCENTILE_WINSOR_REFUSAL:
+            refuse_percentile_winsorization(solver)
+        refuse_unsupported(support)
+    if procedure.metric.metric_type == "quantile":
+        if not isinstance(baseline, QuantileBaseline):
+            _require_pilot_values(None, 0)
+        _refuse_unanalyzable_quantile_plan(procedure, baseline)
     _require_finite_sample_plannable(procedure)
     return procedure, baseline
 
@@ -1705,12 +1753,31 @@ def _assigned_minimum_per_arm(procedure: ArmPlanningProcedure, baseline: Baselin
     return math.ceil(_minimum_per_arm(procedure) / baseline.trigger_rate)
 
 
+def _count_schedule(
+    looks: _PlannedLooks,
+    n_t: int,
+    design: PowerDesign,
+    procedure: ArmPlanningProcedure,
+    baseline: Baseline,
+) -> _CountSchedule:
+    """The assigned arm counts each nominal look analyzes for final treatment
+    size ``n_t``, rounded through the same allocation rule as the final arms."""
+    minimum = _assigned_minimum_per_arm(procedure, baseline)
+    return _resolve_counts(
+        looks.looks, n_t, lambda m: _compute_arms(m, design, minimum_per_arm=minimum)
+    )
+
+
+def _refuse_non_integer_n_per_arm(n_per_arm: object) -> NoReturn:
+    _raise("power.core.n_per_arm_int", n_per_arm=n_per_arm)
+
+
 def _validate_per_arm_floor(
     n_per_arm: object, procedure: ArmPlanningProcedure, baseline: Baseline
 ) -> int:
     count = _as_count(n_per_arm)
     if count is None:
-        _raise("power.core.n_per_arm_int", n_per_arm=n_per_arm)
+        _refuse_non_integer_n_per_arm(n_per_arm)
     minimum = _assigned_minimum_per_arm(procedure, baseline)
     if count < minimum:
         _raise(
@@ -1940,37 +2007,47 @@ def _refuse_unreached_quantile_power(
     )
 
 
+def _represented_effect(
+    baseline: Baseline, relative_lift: float, *, null_lift: float, bounded: bool
+) -> tuple[float, float] | None:
+    """``(theta, distance)`` of an absolute complier-scale ``relative_lift``:
+    its effective log ratio ``log1p(relative_lift * compliance)`` and its
+    signed log-distance from ``null_lift``. For a bounded metric a rate of
+    one as written takes the boundary log ratio (``_bounded_point``) and a
+    rate above one gives ``None``. Supplied effects and replayed minimum
+    detectable effect candidates share this conversion."""
+    effective_lift = relative_lift * baseline.compliance
+    theta = math.log1p(effective_lift)
+    distance = _distance_from_null(effective_lift, null_lift)
+    if not bounded:
+        return theta, distance
+    return _bounded_point(
+        _written_rate(baseline.mean, relative_lift, baseline.compliance),
+        log_m0=math.log(baseline.mean),
+        theta=theta,
+        distance=distance,
+    )
+
+
 def _supplied_effect(
     procedure: ArmPlanningProcedure, baseline: Baseline, relative_lift: float, *, bounded: bool
 ) -> tuple[float, float]:
-    """``(theta, distance)`` of a supplied complier-scale ``relative_lift``:
-    its absolute effective log ratio ``log1p(relative_lift * compliance)``
-    and its signed log-distance from the null. Validates the public domain
-    and, for a bounded metric, refuses a rate above one as written and gives
-    a rate of one the boundary log ratio (``_bounded_point``) that minimum
-    detectable effect candidates share. Sizing and achieved power share this
+    """``(theta, distance)`` of a supplied complier-scale ``relative_lift``
+    (``_represented_effect``), validating the public domain and refusing a
+    bounded rate above one as written. Sizing and achieved power share this
     conversion, so their supplied effect is the same alternative the
     companion solver measures distance from.
     """
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     _validate_relative_lift(relative_lift)
-    effective_lift = relative_lift * baseline.compliance
-    theta = math.log1p(effective_lift)
-    distance = _distance_from_null(effective_lift, decision.null_lift)
-    if not bounded:
-        return theta, distance
-    rate = _written_rate(baseline.mean, relative_lift, baseline.compliance)
-    point = _bounded_point(
-        rate,
-        log_m0=math.log(baseline.mean),
-        theta=theta,
-        distance=distance,
+    point = _represented_effect(
+        baseline, relative_lift, null_lift=decision.null_lift, bounded=bounded
     )
     if point is None:
         _refuse_rate_above_one(
             procedure,
             baseline,
-            rate,
+            _written_rate(baseline.mean, relative_lift, baseline.compliance),
             role="alternative",
             relative_lift=relative_lift,
             compliance=baseline.compliance,
@@ -2121,6 +2198,22 @@ class _ArmPlan:
             alpha=self.procedure.compiled_alpha,
         )
 
+    def look_log_se_sq(self, schedule: _CountSchedule, theta: float) -> tuple[float, ...]:
+        """``log S^2(theta)`` at each resolved look's assigned counts; the
+        final pair is this plan's own."""
+        trigger = self.baseline.trigger_rate
+        return tuple(
+            _arm_log_se_sq(
+                n_t * trigger,
+                n_c * trigger,
+                self.baseline,
+                theta=theta,
+                bounded=self.bounded,
+                alpha=self.procedure.compiled_alpha,
+            )
+            for n_t, n_c in schedule.pairs
+        )
+
     def power(self, distance: float, theta: float) -> float:
         """Power at the signed log-distance ``distance`` from the null of an
         alternative whose absolute effective log ratio is ``theta``."""
@@ -2212,12 +2305,16 @@ def _decreasing_noncentrality_peak(r: float, q: float, log_q: float) -> float:
 class _MdeSearch:
     """Candidate space of one fixed-horizon minimum-detectable-effect solve.
 
-    A candidate is a public float ``m`` (the emitted ``mde_relative``);
-    its signed log-distance from the null is ``log1p(m * compliance)`` and
-    its implied absolute alternative ``expm1(theta0 + distance) /
-    compliance`` must itself be a representable relative lift above the
-    ``-1`` floor and, for a bounded metric, a rate at most one as written,
-    judged and placed by the same ``_bounded_point`` as a supplied effect.
+    A candidate is a public float ``m`` (the emitted ``mde_relative``). Zero
+    is the declared null itself, at distance zero; at a zero null ``m`` is
+    its own absolute alternative. Otherwise ``m`` is scored at the absolute
+    lift it replays to (``represented_lift``), converted as a supplied effect
+    is (``_represented_effect``), so its power is the power
+    ``achieved_power`` reports there. A replayed lift on the null's wrong
+    side is scored as the null, keeping ``sigma * distance >= 0``. Every
+    candidate's absolute alternative must be a representable relative lift
+    above the ``-1`` floor and, for a bounded metric, a rate at most one as
+    written, placed by ``_bounded_point``.
     The admissible candidates form one interval along the direction of
     increasing distance; its endpoints are located by bisecting float64
     ordinals between a rejected and an accepted float, as is the first
@@ -2260,18 +2357,24 @@ class _MdeSearch:
     def direction(self) -> str:
         return "decreasing" if self.sigma < 0.0 else "increasing"
 
-    def candidate(self, m: float) -> tuple[float, float] | None:
-        """``(signed distance, theta)`` of public candidate ``m``, or ``None``
-        when it or its implied absolute alternative leaves the public domain."""
-        if not math.isfinite(m) or m <= -1.0:
-            return None
-        if (m < 0.0) if self.sigma > 0.0 else (m > 0.0):
-            return None
+    def represented_lift(self, m: float) -> float:
+        """The absolute complier-scale lift candidate ``m`` replays to,
+        ``(null + (1 + null) * (m * compliance)) / compliance``; ``m`` itself
+        at a zero null."""
+        if self.null_lift == 0.0:
+            return m
+        return (self.null_lift + (1.0 + self.null_lift) * (m * self.compliance)) / self.compliance
+
+    def composed(self, m: float) -> tuple[float, float] | None:
+        """``(signed distance, theta)`` of ``m`` composed exactly with the
+        null, ``theta0 + log1p(m * compliance)``: the null itself at ``m = 0``
+        and the replayed effect at a zero null. The null's own domain check
+        uses the lift it replays to, as every nearby candidate's does."""
         distance = math.log1p(m * self.compliance)
         theta = self.theta0 + distance
         if theta >= _LOG_FLOAT_MAX:
             return None
-        implied = math.expm1(theta) / self.compliance
+        implied = self.represented_lift(0.0) if m == 0.0 else math.expm1(theta) / self.compliance
         if not math.isfinite(implied) or implied <= -1.0:
             return None
         if not self.plan.bounded:
@@ -2286,6 +2389,54 @@ class _MdeSearch:
             return None
         theta, distance = point
         return distance, theta
+
+    def candidate(self, m: float) -> tuple[float, float] | None:
+        """``(signed distance, theta)`` of public candidate ``m``, or ``None``
+        when it or the absolute alternative it replays to leaves the public
+        domain."""
+        if not math.isfinite(m) or m <= -1.0:
+            return None
+        if (m < 0.0) if self.sigma > 0.0 else (m > 0.0):
+            return None
+        if m == 0.0 or self.null_lift == 0.0:
+            return self.composed(m)
+        relative = self.represented_lift(m)
+        if not math.isfinite(relative) or relative <= -1.0:
+            return None
+        point = _represented_effect(
+            self.plan.baseline, relative, null_lift=self.null_lift, bounded=self.plan.bounded
+        )
+        if point is None:
+            # A decrease whose replayed rate rounds above one lies above the
+            # null's rate, which is at most one: it is the null's wrong side.
+            return self.composed(0.0) if self.sigma < 0.0 else None
+        theta, distance = point
+        if theta >= _LOG_FLOAT_MAX:
+            return None
+        if self.sigma * distance < 0.0:
+            # Rounding put the replayed lift past the null: it detects nothing
+            # the null does not.
+            return self.composed(0.0)
+        return distance, theta
+
+    def unresolved_null_replay(self, m: float) -> _MdeRefusal | None:
+        """Refuse an answer ``m`` that replays to the same lift as the null
+        does (``null_lift / compliance`` rounded off the null). Its power is
+        that rounding offset's, so no detectable effect is resolved."""
+        if self.null_lift == 0.0 or self.represented_lift(m) != self.represented_lift(0.0):
+            return None
+        return _MdeRefusal(
+            "numerical_resolution",
+            _MDE_NUMERICAL_RESOLUTION,
+            {
+                "target_power": self.target,
+                "direction": self.direction,
+                "unresolved_interval": (min(0.0, m), max(0.0, m)),
+                "power_enclosure": None,
+                "stopping_reason": "the null's own replayed lift, null_lift / compliance in "
+                "float64, already reaches the target",
+            },
+        )
 
     def admissible(self, m: float) -> bool:
         return self.candidate(m) is not None
@@ -2336,10 +2487,11 @@ class _MdeSearch:
         )
 
     def treatment_mean(self, m: float) -> float:
-        """The treatment mean the runtime receives for candidate ``m``,
-        ``m0 * (1 + null_lift) * (1 + m * compliance)``: at a zero null, the
-        mean ``achieved_power`` plans for ``relative_lift=m``."""
-        return self.plan.baseline.mean * ((1.0 + self.null_lift) * (1.0 + m * self.compliance))
+        """The treatment mean the runtime receives for candidate ``m``: the
+        mean ``achieved_power`` plans for its absolute alternative."""
+        if m == 0.0 or self.null_lift == 0.0:
+            return self.plan.baseline.mean * ((1.0 + self.null_lift) * (1.0 + m * self.compliance))
+        return self.plan.baseline.mean * (1.0 + self.represented_lift(m) * self.compliance)
 
     def decides(self, m: float) -> bool:
         point = self.candidate(m)
@@ -2575,28 +2727,103 @@ def _solve_arm_mde(
     return search.decidable(m, search.power_of(point))
 
 
-def _sequential_sample_size_detected(
-    enclosure: _CrossingEnclosure, target: float, n_per_arm: int
-) -> bool:
-    """Classify one integer size only from rigorous enclosure bounds."""
-    if enclosure.lower >= target and (enclosure.cheap or enclosure.resolved):
-        return True
-    if enclosure.upper < target:
-        return False
-    if not enclosure.resolved or not enclosure.converged or not enclosure.expected_converged:
-        reason = enclosure.resolution_reason or _NODE_CEILING
-        _raise("power.sequential_sample_size", n_per_arm=n_per_arm, reason=reason)
-    _raise(
-        "power.sequential_sample_size_target_inside_enclosure",
-        n_per_arm=n_per_arm,
-        lower=enclosure.lower,
-        upper=enclosure.upper,
+def _sequential_point(
+    looks: _PlannedLooks, plan: _ArmPlan, schedule: _CountSchedule, *, theta: float, delta: float
+) -> _CrossingEnclosure:
+    """Resolved power enclosure of ``plan`` at ``schedule`` for the
+    alternative ``theta`` with drift numerator ``delta``. Looks closer than
+    the walk resolves are merged only while the coupling allowance stays
+    within the point tolerance; otherwise the estimate refuses
+    (``_resolved_point``)."""
+    alpha_seq, exit_side, e_value_dual = _sequential_side(plan.procedure)
+    baseline = plan.baseline
+    return _resolved_point(
+        looks.spec,
+        schedule,
+        plan.look_log_se_sq(schedule, theta),
+        model=_CoefficientModel(
+            effective_var=baseline.effective_var,
+            mean=baseline.mean,
+            bounded=plan.bounded,
+            trigger=baseline.trigger_rate,
+        ),
+        family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
+        theta=theta,
+        delta=delta,
     )
+
+
+# The Normal seed bounds the sequential size search's region, not its start.
+SEQUENTIAL_SIZE_MULTIPLE = 1024
+
+
+def _sequential_size(
+    looks: _PlannedLooks,
+    procedure: ArmPlanningProcedure,
+    baseline: Baseline,
+    design: PowerDesign,
+    *,
+    theta: float,
+    delta: float,
+    seed: int,
+    bounded: bool,
+) -> int:
+    """First final treatment size whose resolved sequential power is
+    certified to reach ``design.power``, every smaller size from two being
+    certified below it (``_SizeSearch``). Sizes beyond
+    ``SEQUENTIAL_SIZE_MULTIPLE`` times the Normal ``seed`` refuse with
+    ``power.sequential_design_more``. A size the search cannot classify
+    refuses with ``power.sequential_sample_size_target_inside_enclosure``
+    when the target lies inside its resolved enclosure and with
+    ``power.sequential_sample_size`` otherwise, including an exhausted work
+    ceiling."""
+    alpha_seq, exit_side, e_value_dual = _sequential_side(procedure)
+    minimum = _assigned_minimum_per_arm(procedure, baseline)
+
+    def point(n_t: int) -> _CrossingEnclosure:
+        schedule = _count_schedule(looks, n_t, design, procedure, baseline)
+        n_T, n_C = schedule.pairs[-1]
+        candidate = _ArmPlan(procedure, baseline, n_T, n_C, None, bounded)
+        return _sequential_point(looks, candidate, schedule, theta=theta, delta=delta)
+
+    problem = _SizeProblem(
+        looks=looks.looks,
+        arms=lambda m: _compute_arms(m, design, minimum_per_arm=minimum),
+        allocation=design.allocation,
+        minimum=minimum,
+        model=_CoefficientModel(
+            effective_var=baseline.effective_var,
+            mean=baseline.mean,
+            bounded=bounded,
+            trigger=baseline.trigger_rate,
+        ),
+        family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
+        theta=theta,
+        delta=delta,
+        target=design.power,
+        cap=SEQUENTIAL_SIZE_MULTIPLE * seed,
+        point=point,
+    )
+    outcome = _SizeSearch(problem).solve()
+    if isinstance(outcome, _SizeBeyondCap):
+        _raise("power.sequential_design_more", power=design.power)
+    if isinstance(outcome, _SizeUnresolved):
+        if outcome.enclosure is not None:
+            lower, upper = outcome.enclosure
+            _raise(
+                "power.sequential_sample_size_target_inside_enclosure",
+                n_per_arm=outcome.size,
+                lower=lower,
+                upper=upper,
+            )
+        _raise("power.sequential_sample_size", n_per_arm=outcome.size, reason=outcome.reason)
+    return outcome
 
 
 def _solve_sequential_mde(
     looks: _PlannedLooks,
     plan: _ArmPlan,
+    schedule: _CountSchedule,
     *,
     target: float,
     null_lift: float,
@@ -2608,19 +2835,24 @@ def _solve_sequential_mde(
 ) -> _SequentialMde | _MdeRefusal:
     """Smallest admissible complier-scale relative effect whose sequential
     boundary-crossing power is certified to reach ``target`` at the plan's
-    counts, with the alternative's own variance behind the drift and the
-    boundary at every candidate. Every missing answer is an ``_MdeRefusal``,
-    including a target at or below the null's own certified crossing
-    probability when zero is admissible (``at_or_below_null_power``)."""
+    resolved count schedule, with the alternative's own variances behind the
+    drift, the information clock and the boundary at every candidate. Every
+    missing answer is an ``_MdeRefusal``, including a target at or below the
+    null's own certified crossing probability when zero is admissible
+    (``at_or_below_null_power``)."""
     search = _MdeSearch.build(plan, target=target, null_lift=null_lift, alternative=alternative)
-    return _SequentialMdeSearch.build(
+    solved = _SequentialMdeSearch.build(
         looks,
+        schedule,
         search,
         alpha_seq=alpha_seq,
         exit_side=exit_side,
         e_value_dual=e_value_dual,
         require_expected=require_expected,
     ).solve()
+    if isinstance(solved, _MdeRefusal):
+        return solved
+    return search.unresolved_null_replay(solved.mde_relative) or solved
 
 
 # prose: allow-long what a runtime-binomial plan's power is
@@ -3441,17 +3673,26 @@ def _fixed_mde(
     target: float,
     decision: RelativeDecisionPolicy,
 ) -> tuple[float, float] | _MdeRefusal:
+    """The fixed-horizon minimum detectable effect, refusing an answer that
+    replays to the null's own replayed lift (``unresolved_null_replay``)."""
     if model is not None:
-        return _solve_binomial_mde(
+        solved = _solve_binomial_mde(
             plan,
             model,
             target=target,
             null_lift=decision.null_lift,
             alternative=decision.alternative,
         )
-    return _solve_arm_mde(
+    else:
+        solved = _solve_arm_mde(
+            plan, target=target, null_lift=decision.null_lift, alternative=decision.alternative
+        )
+    if isinstance(solved, _MdeRefusal):
+        return solved
+    search = _MdeSearch.build(
         plan, target=target, null_lift=decision.null_lift, alternative=decision.alternative
     )
+    return search.unresolved_null_replay(solved[0]) or solved
 
 
 def _companion_mde(
@@ -3664,6 +3905,8 @@ def _binomial_size(
     distance: float,
     bounded: bool,
     proposal: int,
+    relative_lift: float,
+    null_lift: float,
     cache: _GeometryCache,
 ) -> tuple[int, int, _BinomialPlan, BinomialPower]:
     """Assigned ``(n_T, n_C)`` whose enclosure certifies the target (its lower end reaches it)
@@ -3687,8 +3930,9 @@ def _binomial_size(
 
     z_alpha = float(_norm.isf(procedure.compiled_tail_alpha))
     rate = _alternative_rate(math.log(baseline.mean), theta)
+    dense_ceiling = _analyzed_count_ceiling(design, floor, baseline, _MAX_DENSE_COUNT)
     dense_from = (
-        _dense_size(procedure, baseline, design, floor, rate, proposal)
+        _dense_size(procedure, baseline, design, floor, rate, proposal, dense_ceiling)
         if _conversion_mode(procedure) == "auto"
         else None
     )
@@ -3698,9 +3942,9 @@ def _binomial_size(
         )
         ceiling = _binomial_replay_ceiling(procedure, baseline, design, floor, arm_ceiling, rate)
     else:
-        # From `dense_from` the runtime takes the delta-method route at this effect's
-        # rates: no replay, no arm ceiling and no nuisance budget bound the search.
-        arm_ceiling = ceiling = _MAX_PLANNED_ARM
+        # From `dense_from` the runtime takes the delta-method route at this effect's rates,
+        # which has no replay or nuisance budget; the search stops at `dense_ceiling`.
+        arm_ceiling = ceiling = dense_ceiling
     powers: dict[int, BinomialPower] = {}
 
     def plan_at(n: int, route: Route = "exact") -> _BinomialPlan:
@@ -3719,6 +3963,8 @@ def _binomial_size(
         (nothing is established either way, so the probability is refused as unresolved), the
         replay bound when it stopped the search short of the arm ceiling, or the arm ceiling
         itself; the power named by the last two is the enclosure's published end."""
+        if dense_from is not None:
+            _raise("power.sample_size_detecting", relative_lift=relative_lift, null_lift=null_lift)
         n_T, n_C = _analyzed_counts(*_compute_arms(lo, design, minimum_per_arm=floor), baseline)
         if reached is _UNDECIDED:
             _refuse_undecided(
@@ -3890,8 +4136,10 @@ class _SizeBracket:
         return 2 ** max(0, strides - 2)
 
 
-# Largest assigned treatment size a planning search considers, far past any real arm.
-_MAX_PLANNED_ARM = 2**62
+# Largest analyzed count, in either arm, the closed-form search evaluates. Beyond it scipy's
+# binomial quantiles (the window bounds) turn NaN at some rates (a count of 9 * 2**50 at rate
+# 0.5), so the search refuses there as undetectable.
+_MAX_DENSE_COUNT = 2**50
 
 
 def _dense_size(
@@ -3901,10 +4149,12 @@ def _dense_size(
     floor: int,
     rate: float,
     start: int,
+    ceiling: int,
 ) -> int | None:
     """Smallest assigned treatment size from which the runtime takes the delta-method
     route with certainty (``planning_route`` is ``dense``) at treatment rate ``rate``, or
-    ``None`` when no size does (a rate of exactly one has no failures to count). Growing
+    ``None`` when no size up to ``ceiling`` does (a rate of exactly one has no
+    failures to count). Growing
     arms only raise each expected count against the fixed dense threshold, so the
     classification flips once."""
 
@@ -3922,12 +4172,12 @@ def _dense_size(
             == "dense"
         )
 
-    hi = max(start, floor)
+    hi = min(max(start, floor), ceiling)
     lo = floor - 1
     while not dense(hi):
-        lo, hi = hi, hi * 2
-        if hi > _MAX_PLANNED_ARM:
+        if hi == ceiling:
             return None
+        lo, hi = hi, min(2 * hi, ceiling)
     while hi - lo > 1:
         mid = lo + (hi - lo) // 2
         if dense(mid):
@@ -3938,13 +4188,18 @@ def _dense_size(
 
 
 def _binomial_arm_ceiling(design: PowerDesign, floor: int, baseline: Baseline) -> int:
-    """Largest assigned treatment size whose analyzed arms both stay within
-    the runtime's arm ceiling (beyond it every count pair is refused)."""
-    lo, hi = floor, math.ceil(FINITE_SAMPLE_MAX_ARM_SIZE / baseline.trigger_rate) + 1
+    """Largest assigned treatment size whose analyzed arms both stay within the runtime's
+    arm ceiling (beyond it every count pair is refused)."""
+    return _analyzed_count_ceiling(design, floor, baseline, FINITE_SAMPLE_MAX_ARM_SIZE)
+
+
+def _analyzed_count_ceiling(design: PowerDesign, floor: int, baseline: Baseline, limit: int) -> int:
+    """Largest assigned treatment size whose analyzed arms both stay within ``limit``."""
+    lo, hi = floor, math.ceil(limit / baseline.trigger_rate) + 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
         arms = _compute_arms(mid, design, minimum_per_arm=floor)
-        if max(_analyzed_counts(*arms, baseline)) <= FINITE_SAMPLE_MAX_ARM_SIZE:
+        if max(_analyzed_counts(*arms, baseline)) <= limit:
             lo = mid
         else:
             hi = mid - 1
@@ -4043,6 +4298,7 @@ def _binomial_replay_ceiling(
 def _sequential_companion(
     looks: _PlannedLooks,
     plan: _ArmPlan,
+    schedule: _CountSchedule,
     *,
     design: PowerDesign,
     alpha_seq: float,
@@ -4058,6 +4314,7 @@ def _sequential_companion(
     solved = _solve_sequential_mde(
         looks,
         plan,
+        schedule,
         target=design.power,
         null_lift=decision.null_lift,
         alternative=decision.alternative,
@@ -4210,10 +4467,13 @@ def required_sample_size(  # noqa: PLR0915
     and its companion is ``at_or_below_null_power``.
 
     ``GaussianScoreMixture`` computes the always-valid Gaussian-model
-    planning approximation the runtime's ``asymptotic_mean`` boundary
-    executes; equal-look batches default to 14 looks. Its crossing
-    enclosures do not certify power for Beta/NIG/NIW runtime likelihood
-    evidence. Registered runtime policies are refused.
+    planning approximation of the runtime's ``asymptotic_mean`` boundary
+    family; equal-look batches default to 14 looks. The planned boundary is
+    evaluated on the information clock of each look's resolved counts, so
+    on unequal arm counts it can differ at an intermediate look from the
+    runtime's count-clock boundary. Its crossing enclosures do not certify
+    power for Beta/NIG/NIW runtime likelihood evidence. Registered runtime
+    policies are refused.
 
     A sequential procedure with a ``trigger_rate < 1`` baseline is refused
     with ``sequential.route.unsupported``. Size a triggered experiment at a
@@ -4242,7 +4502,7 @@ def required_sample_size(  # noqa: PLR0915
     when ``inference`` is fixed.
     """
     procedure = default_procedure(baseline) if procedure is None else procedure
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="required_sample_size")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()
@@ -4304,17 +4564,19 @@ def required_sample_size(  # noqa: PLR0915
         if z_sum == 0.0:
             n_total_float = 0.0
         else:
-            log_n_total = (
-                _arm_log_se_sq(
+            if binomial:
+                # The binomial seed takes the Bernoulli variance of the two rates, not the
+                # baseline's manual variance; the search that follows verifies the size.
+                log_se_sq = _bernoulli_log_se_sq(design.allocation, baseline.mean, mean_t)
+            else:
+                log_se_sq = _arm_log_se_sq(
                     design.allocation,
                     1.0 - design.allocation,
                     baseline,
                     theta=theta,
                     bounded=bounded,
                 )
-                + 2.0 * math.log(z_sum)
-                - 2.0 * math.log(abs(distance))
-            )
+            log_n_total = log_se_sq + 2.0 * math.log(z_sum) - 2.0 * math.log(abs(distance))
             if log_n_total >= _LOG_FLOAT_MAX:
                 _raise(
                     "power.sample_size_detecting",
@@ -4336,43 +4598,28 @@ def required_sample_size(  # noqa: PLR0915
                 distance=distance,
                 bounded=bounded,
                 proposal=math.ceil(n_T / baseline.trigger_rate),
+                relative_lift=relative_lift,
+                null_lift=decision.null_lift,
                 cache={},
             )
         elif looks is not None:
-            spec, fractions = looks.spec, looks.fractions
-            bounds_cache = tuple(
-                _planning_bounds_from_log_se(
-                    spec, fractions, 0.0, alpha_seq, exit_side, e_value_dual=e_value_dual
-                )
-            )
-
-            def _seq_enclosure_at(n_t: int) -> _CrossingEnclosure:
-                nt, nc = _compute_arms(n_t, design, minimum_per_arm=_minimum_per_arm(procedure))
-                log_se_sq = _arm_log_se_sq(nt, nc, baseline, theta=theta, bounded=bounded)
-                return _certified_crossing(
-                    bounds_cache,
-                    fractions,
-                    _noncentrality(theta_dir, log_se_sq),
-                    exit_side,
-                )
-
-            lo, hi = n_T, 8 * n_T
-            cap = 1024 * n_T
-            while not _sequential_sample_size_detected(_seq_enclosure_at(hi), design.power, hi):
-                hi *= 2
-                if hi > cap:
-                    _raise("power.sequential_design_more", power=design.power)
+            # The search classifies ASSIGNED final treatment sizes, resolved
+            # with the same assigned minimum as every look's counts.
             n_T, n_C = _compute_arms(
-                bisect_first_true(
-                    lo,
-                    hi,
-                    lambda mid: _sequential_sample_size_detected(
-                        _seq_enclosure_at(mid), design.power, mid
-                    ),
+                _sequential_size(
+                    looks,
+                    procedure,
+                    baseline,
+                    design,
+                    theta=theta,
+                    delta=theta_dir,
+                    seed=n_T,
+                    bounded=bounded,
                 ),
                 design,
-                minimum_per_arm=_minimum_per_arm(procedure),
+                minimum_per_arm=_assigned_minimum_per_arm(procedure, baseline),
             )
+            searched_assigned = True
         else:
             # Search ASSIGNED treatment units. Triggering is applied after
             # recruitment, so the analyzed SE, the guard and any cluster
@@ -4398,8 +4645,8 @@ def required_sample_size(  # noqa: PLR0915
             searched_assigned = True
     # Re-compute power and MDE at the actual integer n.
     if searched_assigned:
-        # The fixed-horizon search already chose assigned units; do not ceil
-        # a second, independently rounded analyzed pair.
+        # The fixed-horizon and sequential searches already chose assigned
+        # units; do not ceil a second, independently rounded analyzed pair.
         assigned_T, assigned_C = n_T, n_C
         analyzed_T = assigned_T * baseline.trigger_rate
         analyzed_C = assigned_C * baseline.trigger_rate
@@ -4416,34 +4663,28 @@ def required_sample_size(  # noqa: PLR0915
     cluster_dof = _cluster_dof(assigned_T, assigned_C, baseline) if clustered else None
     plan = _ArmPlan(procedure, baseline, analyzed_T, analyzed_C, cluster_dof, bounded)
 
-    # Achieved power at this n, for the SUPPLIED effect.
+    # Achieved power and companion MDE at this n, for the SUPPLIED effect;
+    # the MDE is on the complier scale.
     if looks is not None:
-        power, expected_t = _sequential_estimates_from_log_se(
-            looks,
-            theta_dir,
-            plan.log_se_sq(theta),
-            alpha_seq,
-            exit_side,
-            e_value_dual=e_value_dual,
+        schedule = _count_schedule(looks, assigned_T, design, procedure, baseline)
+        power, expected_t = _resolved_estimates(
+            _sequential_point(looks, plan, schedule, theta=theta, delta=theta_dir)
         )
-    elif binomial_power is not None:
-        power = binomial_power.published
-        expected_t = None
-    else:
-        power = plan.power(distance, theta)
-        expected_t = None
-
-    # Companion MDE at this n, on the complier scale.
-    if looks is not None:
         mde_relative, _, mde_unavailable_reason = _sequential_companion(
             looks,
             plan,
+            schedule,
             design=design,
             alpha_seq=alpha_seq,
             exit_side=exit_side,
             e_value_dual=e_value_dual,
         )
     else:
+        if binomial_power is not None:
+            power = binomial_power.published
+        else:
+            power = plan.power(distance, theta)
+        expected_t = None
         mde_relative, mde_unavailable_reason = _companion_mde(plan, design, decision, model)
 
     triggered = baseline.trigger_rate < 1.0
@@ -4539,7 +4780,7 @@ def planned_enclosure(
     Calibration may retain ``power`` with its bounds even when ``reported`` refuses.
     """
     procedure = default_procedure(baseline) if procedure is None else procedure
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="planned_enclosure")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     design = PowerDesign() if design is None else PowerDesign.model_validate(design)
     bounded = _bounded_preflight(procedure, baseline, null_lift=decision.null_lift)
@@ -4565,7 +4806,7 @@ def _achieved_power(
     *,
     cache: _GeometryCache,
 ) -> PowerResult:
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="achieved_power")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()
@@ -4594,32 +4835,26 @@ def _achieved_power(
     )
     enclosure: BinomialPower | None = None
     if looks is not None:
-        power, expected_t = _sequential_estimates_from_log_se(
-            looks,
-            theta_dir,
-            plan.log_se_sq(theta),
-            alpha_seq,
-            exit_side,
-            e_value_dual=e_value_dual,
+        schedule = _count_schedule(looks, n_T, design, procedure, baseline)
+        power, expected_t = _resolved_estimates(
+            _sequential_point(looks, plan, schedule, theta=theta, delta=theta_dir)
         )
-    elif model is not None:
-        enclosure = model.supplied(theta, distance)
-        power = enclosure.published
-        expected_t = None
-    else:
-        power = plan.power(distance, theta)
-        expected_t = None
-
-    if looks is not None:
         mde_relative, _, mde_unavailable_reason = _sequential_companion(
             looks,
             plan,
+            schedule,
             design=design,
             alpha_seq=alpha_seq,
             exit_side=exit_side,
             e_value_dual=e_value_dual,
         )
     else:
+        if model is not None:
+            enclosure = model.supplied(theta, distance)
+            power = enclosure.published
+        else:
+            power = plan.power(distance, theta)
+        expected_t = None
         mde_relative, mde_unavailable_reason = _companion_mde(plan, design, decision, model)
 
     triggered = baseline.trigger_rate < 1.0
@@ -4709,7 +4944,7 @@ def _minimum_detectable_effect(
     *,
     cache: _GeometryCache,
 ) -> PowerResult:
-    procedure, baseline = _prepare_solver(procedure, baseline)
+    procedure, baseline = _prepare_solver(procedure, baseline, solver="minimum_detectable_effect")
     decision = cast("RelativeDecisionPolicy", procedure.decision)
     if design is None:
         design = PowerDesign()
@@ -4739,6 +4974,7 @@ def _minimum_detectable_effect(
         sequential = _solve_sequential_mde(
             looks,
             plan,
+            _count_schedule(looks, n_T, design, procedure, baseline),
             target=design.power,
             null_lift=decision.null_lift,
             alternative=decision.alternative,
@@ -4749,7 +4985,8 @@ def _minimum_detectable_effect(
         if isinstance(sequential, _MdeRefusal):
             refuse(sequential.spec, **sequential.context)
         mde_relative, power = sequential.mde_relative, sequential.power
-        # The answer's own enclosure carries E[T] at its alternative's variance.
+        # The answer's own enclosure carries expected enrollment at its
+        # alternative's variances.
         expected_t = sequential.enclosure.expected_fraction
     else:
         solved = _fixed_mde(plan, model, target=design.power, decision=decision)
@@ -4837,6 +5074,28 @@ def _solve_together(
 # segments' effects are equal; see each solver below for its exact/approximate power formula.
 
 
+def _fixed_q_noncentrality(theta: np.ndarray, var: np.ndarray) -> float:
+    """Cochran's Q noncentrality ``sum_k w_k (theta_k - theta_bar_w)^2`` with ``w = 1/var``.
+
+    Computed relative to the minimum-variance segment (the anchor) using
+    ``r_k = s_min / s_k``, so no absolute centre and no raw reciprocal weight
+    is formed. Returns ``inf`` when a difference or standardized residual
+    overflows float64, i.e. when the noncentrality exceeds float64 range.
+    """
+    s = np.sqrt(var)
+    anchor = int(np.argmin(var))
+    with np.errstate(over="ignore", invalid="ignore"):
+        d = theta - theta[anchor]
+        r = s[anchor] / s
+        big_w = math.fsum(r * r)
+        centre = math.fsum((d * r) * (r / big_w))
+        z = (d - centre) / s
+        if not (np.isfinite(d).all() and np.isfinite(z).all()):
+            return math.inf
+        h = math.hypot(*z)
+        return h * h
+
+
 def joint_q_power_fixed(
     theta: Sequence[float] | np.ndarray,
     var: Sequence[float] | np.ndarray,
@@ -4848,8 +5107,9 @@ def joint_q_power_fixed(
     ----------
     theta : array-like of float
         Each segment's true log-scale effect (or any per-segment quantity
-        Q is computed over). Only relative differences matter: a common
-        shift added to every ``theta_k`` does not change the result.
+        Q is computed over). Only relative differences matter: adding a
+        common shift to every ``theta_k`` does not change the result when
+        the shifted values are exact in float64.
     var : array-like of float
         Each segment's sampling variance, same length and order as ``theta``.
     alpha : float
@@ -4872,15 +5132,15 @@ def joint_q_power_fixed(
     var_arr = np.asarray(var, dtype=float)
     k = _validate_joint_q_inputs(theta_arr, var_arr, alpha)
 
-    w = 1.0 / var_arr
-    # theta_bar_w must be the precision-weighted mean: any other centre
-    # strictly overstates lambda (lambda_w = min_c sum_k w_k (theta_k - c)^2).
-    theta_bar_w = float((w * theta_arr).sum() / w.sum())
-    lam = float((w * (theta_arr - theta_bar_w) ** 2).sum())
+    lam = _fixed_q_noncentrality(theta_arr, var_arr)
     from scipy.stats import chi2 as _chi2
     from scipy.stats import ncx2 as _ncx2
 
     crit = _chi2.isf(alpha, k - 1)
+    # Once sqrt(lam) >= sqrt(crit) + 40, P(Q <= crit) <= Phi(-40) underflows, so power is
+    # exactly 1.0. scipy's ncx2.sf returns NaN for very large lam, so this shortcut is required.
+    if not math.isfinite(lam) or math.sqrt(lam) >= math.sqrt(crit) + 40.0:
+        return 1.0
     return float(_ncx2.sf(crit, k - 1, lam))
 
 

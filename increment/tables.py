@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import cache
 from html import escape as escape_html
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 from increment._display import (
     _readout_interval,
@@ -31,8 +31,10 @@ from increment._display import (
 from increment._interpretation import (
     _readout_cell_labels,
     interpret_readout,
+    negative_control_reverses,
     readout_evidence_columns,
     render_effect_interpretation,
+    row_metric_side,
 )
 from increment._optional import require_tables
 from increment._posterior_projection import _PosteriorQueryProjection, _project_posterior_query
@@ -148,6 +150,17 @@ def _has_additive_interval(estimate: Any) -> bool:
     )
 
 
+def _control_sign(est: object) -> int | None:
+    """The ratio control sign that orients a row, or ``None`` for rows without one."""
+    method = getattr(est, "control_sign", None)
+    if method is None:
+        return None
+    try:
+        return method()
+    except InvalidRequestError:
+        return None
+
+
 def _base_liftestimate_to_row(
     est: LiftEstimate | BreakoutEstimate | DailyLiftEstimate,
 ) -> dict[str, ReadoutValue]:
@@ -201,6 +214,9 @@ def _base_liftestimate_to_row(
         "estimand": getattr(est, "estimand", "itt"),
         "value_scale": getattr(est, "value_scale", "relative"),
         "preferred_direction": getattr(est, "preferred_direction", None),
+        "metric_rejection_side": row_metric_side(est),
+        "control_sign": _control_sign(est),
+        "reversed_control": negative_control_reverses(est),
         "note": getattr(est, "note", None),
         "inference": getattr(est, "inference", "fixed"),
         "analysis_population": getattr(est, "analysis_population", "assigned"),
@@ -491,15 +507,23 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
     from increment._interpretation import project_effect
 
     qualification = None
-    if isinstance(est, DailyMetricValue):
+    arm_mean = None
+    sampling_available = False
+    sampling_reason = None
+    descriptive = isinstance(est, DailyMetricValue)
+    if descriptive:
+        # An arm mean is a level, not a contrast: it has no lift or decision.
         value = est.value
-        point = None if value is None else value.value
+        arm_mean = None if value is None else value.value
         lower = None if value is None else value.lb
         upper = None if value is None else value.ub
         alpha = None if value is None else value.alpha
         level = None if value is None else value.level
+        point = None
         scale = "absolute"
         reason = est.unavailable
+        sampling_available = lower is not None and upper is not None
+        sampling_reason = est.interval_unavailable_reason
     else:
         effect = project_effect(est)
         point, lower, upper, alpha = effect.point, effect.lower, effect.upper, effect.alpha
@@ -513,16 +537,18 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "metric": est.metric,
         "source_snapshot_id": getattr(est, "source_snapshot_id", None),
         "method": getattr(est, "method", None) or "report",
-        "method_role": getattr(est, "method_role", "decision"),
+        "method_role": None if descriptive else getattr(est, "method_role", "decision"),
         "lift": point,
+        "arm_mean": arm_mean,
+        "descriptive": descriptive,
         "lower": lower,
         "higher": upper,
         "level": level,
         "coverage_alpha": alpha,
         "stat_sig": None,
-        "decision_scale": scale,
-        "decision_available": point is not None,
-        "estimand": getattr(est, "estimand", "itt"),
+        "decision_scale": None if descriptive else scale,
+        "decision_available": not descriptive and point is not None,
+        "estimand": None if descriptive else getattr(est, "estimand", "itt"),
         "value_scale": scale,
         "analysis_population": getattr(est, "analysis_population", "assigned"),
         "group_id": getattr(est, "group_id", None) or "reported",
@@ -532,10 +558,12 @@ def _report_projection_to_readout(est: Any) -> dict[str, ReadoutValue]:
         "dimension": getattr(est, "dimension", None),
         "source": getattr(est, "source", None),
         "note": getattr(est, "note", None) or reason or qualification,
+        "sensitivity_target": getattr(est, "sensitivity_target", None),
+        "sensitivity_direction": getattr(est, "sensitivity_direction", None),
         "unavailable": reason,
         "relative_unavailable_reason": reason,
-        "sampling_available": False,
-        "sampling_reason_code": None,
+        "sampling_available": sampling_available,
+        "sampling_reason_code": sampling_reason,
         "sampling_reason_context": None,
         "posterior_available": None,
         "posterior_chance_to_beat": None,
@@ -607,6 +635,104 @@ def estimates_to_readout(
 # Tables - coeftable readout table
 
 
+class _TrendIdentity(NamedTuple):
+    """The full identity a trend row must match on a headline row."""
+
+    metric: object
+    arm: object
+    method: object
+    estimand: object
+    value_scale: object
+    population: object
+    source: object
+    dimension: object
+    segment: object
+    sensitivity_target: object
+
+
+def _identity_keys(frame: Any, *, headline: Sequence[_TrendIdentity] = ()) -> list[_TrendIdentity]:
+    """Each row's full identity, with segment values as ``_literal_segments`` leaves them.
+
+    A missing value is ``None``. An absent optional column takes its readout
+    default. An absent ``group_id`` or ``method`` column takes the headline's
+    only value for that field when it has exactly one. An absent ``dimension``
+    or ``source`` column takes the value from the headline row with the same
+    segment, so an overall row stays without one.
+    """
+
+    def only(field: str) -> object:
+        found = {getattr(key, field) for key in headline} - {None}
+        return next(iter(found)) if len(found) == 1 else None
+
+    def values(name: str, *, absent: object = None, default: object = None) -> list[object]:
+        if name not in frame.columns:
+            return [absent] * len(frame)
+        return [default if _is_missing(value) else value for value in frame[name].to_list()]
+
+    def headline_by_segment(field: str) -> dict[object, object]:
+        found: dict[object, set[object]] = {}
+        for key in headline:
+            value = getattr(key, field)
+            if value is not None:
+                found.setdefault(key.segment, set()).add(value)
+        return {
+            segment: next(iter(ids)) if len(ids) == 1 else None for segment, ids in found.items()
+        }
+
+    segments = values("segment")
+    if "dimension" in frame.columns:
+        dimensions = values("dimension")
+    else:
+        by_segment = headline_by_segment("dimension")
+        dimensions = [by_segment.get(segment) for segment in segments]
+    if "source" in frame.columns:
+        sources = values("source")
+    else:
+        by_segment = headline_by_segment("source")
+        sources = [by_segment.get(segment) for segment in segments]
+    return [
+        _TrendIdentity(*row)
+        for row in zip(
+            values("metric"),
+            values("group_id", absent=only("arm")),
+            values("method", absent=only("method")),
+            values("estimand", absent="itt", default="itt"),
+            values("value_scale", absent="relative", default="relative"),
+            values("analysis_population", absent="assigned", default="assigned"),
+            sources,
+            dimensions,
+            segments,
+            values("sensitivity_target"),
+            strict=True,
+        )
+    ]
+
+
+def _raise_on_duplicate_rows(frame: Any, key_columns: list[str]) -> None:
+    """Refuse trend rows that repeat one (key columns, ds) identity."""
+    import narwhals as nw
+
+    group_keys = [*key_columns, "ds"]
+    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
+    duplicated = counts.filter(nw.col("__n") > 1)
+    if len(duplicated) > 0:
+        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
+        condition = nw.all_horizontal(
+            *(nw.col(column) == value for column, value in key_tuple.items()),
+            ignore_nulls=True,
+        )
+        matching_rows = frame.filter(condition)
+        other_columns = [c for c in frame.columns if c not in group_keys]
+        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
+        _raise(
+            "tables.readout_table_trend_duplicate_rows",
+            rows=len(matching_rows),
+            key=key_tuple,
+            varying=varying,
+            key_columns=key_columns,
+        )
+
+
 def _resolve_trend_frame(
     trend: Any,
     *,
@@ -614,11 +740,12 @@ def _resolve_trend_frame(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-    identity_labels: dict[tuple[object, ...], str],
+    identity_labels: dict[_TrendIdentity, str],
 ) -> Any:
-    """Align trend metric/nest/split keys with the resolved headline identities.
-    Reject missing keys, all-null dates, mixed date bases and repeated
-    identities at one date; layout requirements match ``readout_table``.
+    """Keep trend rows whose full identity matches a headline row, labelled with it.
+    Reject missing keys, all-null dates and mixed date bases over every trend row.
+    Reject repeated identities at one date over the matched rows, or over every
+    row when none match. Layout requirements match ``readout_table``.
     """
     import narwhals as nw
 
@@ -677,78 +804,33 @@ def _resolve_trend_frame(
         )
     if nest_column == "segment":
         frame = _literal_segments(frame)
-
-    metrics = frame["metric"].to_list()
-    estimands = (
-        frame["estimand"].to_list() if "estimand" in frame.columns else ["itt"] * len(metrics)
+    identity = _identity_keys(frame, headline=list(identity_labels))
+    matched = [key in identity_labels for key in identity]
+    labels = [identity_labels[key] for key in identity if key in identity_labels]
+    matched_series = nw.new_series(
+        "matched", matched, dtype=nw.Boolean, backend=nw.get_native_namespace(frame)
     )
-    relabeled = [
-        f"{metric} ({estimand})" if isinstance(estimand, str) and estimand != "itt" else metric
-        for metric, estimand in zip(metrics, estimands, strict=True)
-    ]
-    scales = (
-        frame["value_scale"].to_list()
-        if "value_scale" in frame.columns
-        else ["relative"] * len(metrics)
-    )
-    nests = frame[nest_column].to_list()
-    splits = frame[split_column].to_list() if split_columns is not None else [None] * len(metrics)
-    populations = (
-        frame["analysis_population"].to_list()
-        if "analysis_population" in frame.columns
-        else ["assigned"] * len(metrics)
-    )
-    labels = [
-        identity_labels.get(
-            (
-                metric,
-                estimand,
-                "relative" if _is_missing(scale) else scale,
-                nest,
-                split,
-                "assigned" if _is_missing(population) else population,
-            ),
-            base_label,
-        )
-        for metric, estimand, scale, nest, split, population, base_label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            relabeled,
-            strict=True,
-        )
-    ]
-    frame = frame.with_columns(
+    if not any(matched):
+        # Nothing to draw, so refuse layout collisions over every row to name the misuse.
+        _raise_on_duplicate_rows(frame, key_columns)
+    frame = frame.filter(matched_series).with_columns(
         nw.new_series("metric", labels, backend=nw.get_native_namespace(frame))
     )
-
-    group_keys = [*key_columns, "ds"]
-    counts = frame.group_by(group_keys).agg(nw.len().alias("__n"))
-    duplicated = counts.filter(nw.col("__n") > 1)
-    if len(duplicated) > 0:
-        key_tuple = {k: v for k, v in duplicated.rows(named=True)[0].items() if k != "__n"}
-        condition = nw.all_horizontal(
-            *(nw.col(column) == value for column, value in key_tuple.items()),
-            ignore_nulls=True,
-        )
-        matching_rows = frame.filter(condition)
-        other_columns = [c for c in frame.columns if c not in group_keys]
-        varying = [c for c in other_columns if matching_rows[c].n_unique() > 1]
-        _raise(
-            "tables.readout_table_trend_duplicate_rows",
-            rows=len(matching_rows),
-            key=key_tuple,
-            varying=varying,
-            key_columns=key_columns,
-        )
-
+    _raise_on_duplicate_rows(frame, key_columns)
     return frame
 
 
 # Rendered decision / metadata columns
+
+
+def _is_one_sided(value: Any) -> bool:
+    """A declared one-sided alternative. A missing marker is not one."""
+    return not _is_missing(value) and value in ("greater", "less")
+
+
+def _is_flag_set(value: Any) -> bool:
+    """A readout flag that is present and true. A NaN fill from a mixed row list is absent, not true."""
+    return not _is_missing(value) and bool(value)
 
 
 def _is_missing(value: Any) -> bool:
@@ -1217,6 +1299,41 @@ def _number_readout_caveats(
 type _ResultTone = Literal["favorable", "unfavorable", "detected", "inconclusive", "neutral"]
 
 
+def _negative_control(row: Mapping[str, Any]) -> bool:
+    """Whether a negative control turns the ratio's direction into the metric's."""
+    if _is_flag_set(row.get("reversed_control")):
+        return True
+    # Without a rejection side the row carries no reversal flag; the control sign alone orients it.
+    control = row.get("control_sign")
+    return (
+        _is_missing(row.get("metric_rejection_side")) and not _is_missing(control) and control == -1
+    )
+
+
+def _row_rejection_alternative(row: Mapping[str, Any]) -> str | None:
+    """The row's tested side, or ``None`` when its metric's rejection side is split or unresolved."""
+    # The metric's own preference order fixes direction; the ratio-scale side can point the other way.
+    metric_side = row.get("metric_rejection_side")
+    if not _is_missing(metric_side) and metric_side == "split":
+        return None
+    if not _is_missing(metric_side) and metric_side in ("greater", "less"):
+        return metric_side
+    alternative = row.get("alternative", "two-sided")
+    alternative = "two-sided" if _is_missing(alternative) else alternative
+    control = row.get("control_sign")
+    if _is_missing(control):
+        return alternative
+    # An unresolved control names no direction. A negative control reads a fixed-horizon ratio
+    # side in reverse; a sequential row's alternative is already in the metric's order.
+    if control == 0:
+        return None
+    inference = row.get("inference", "fixed")
+    fixed = _is_missing(inference) or inference == "fixed"
+    if control == -1 and fixed and alternative in ("greater", "less"):
+        return "less" if alternative == "greater" else "greater"
+    return alternative
+
+
 def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
     """Return the semantic tone and concise headline result for one row."""
 
@@ -1242,6 +1359,16 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         not interval_correction and any(not _is_missing(row.get(field)) for field in family_fields)
     )
     sampling_available = row.get("sampling_available")
+    descriptive = row.get("descriptive")
+    if (
+        not _is_missing(descriptive)
+        and bool(descriptive)
+        and not _is_missing(sampling_available)
+        and bool(sampling_available)
+        and _is_missing(row.get("failure_code"))
+    ):
+        # An arm mean is a level with an interval; it has no decision to reach.
+        return "neutral", "Arm mean"
     if (
         (not _is_missing(sampling_available) and not bool(sampling_available))
         or not _is_missing(row.get("failure_code"))
@@ -1269,7 +1396,9 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         and relative_set.geometry == "disconnected"
     )
     sequential_disconnected = (
-        not _is_missing(sequential_status) and sequential_status == "disconnected"
+        not _is_missing(sequential_status)
+        and sequential_status == "disconnected"
+        and row.get("metric_rejection_side") not in ("greater", "less")
     )
     if (_is_missing(decision_scale) or decision_scale != "absolute") and (
         relative_disconnected or sequential_disconnected
@@ -1281,23 +1410,37 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
         return "detected", "Difference detected"
 
     favorable_alternative = "greater" if preferred == "increase" else "less"
-    alternative = row.get("alternative", "two-sided")
-    if _is_missing(alternative):
-        alternative = "two-sided"
+    alternative = _row_rejection_alternative(row)
+    if alternative is None:
+        return "detected", "Difference detected"
 
     decision_margin = row.get("null_abs")
     if _is_missing(decision_margin):
         decision_margin = row.get("null_lift", 0.0)
+    # A negative control flips the metric's own direction against the ratio's sign.
+    guardrail_margin = (
+        -cast(float, decision_margin)
+        if _negative_control(row) and not _is_missing(decision_margin)
+        else decision_margin
+    )
     role = row.get("role")
     is_guardrail = not _is_missing(role) and role == "guardrail"
-    if alternative == favorable_alternative and (
-        is_guardrail
-        or (
-            not _is_missing(decision_margin)
-            and (
-                cast(float, decision_margin) < 0.0
-                if preferred == "increase"
-                else cast(float, decision_margin) > 0.0
+    # A declared primary or secondary is labelled by its threshold below, never as a guardrail.
+    infer_guardrail = _is_missing(role) or role not in ("primary", "secondary")
+    # Only a declared one-sided test can be a guardrail; the metric side sets its direction alone.
+    if (
+        _is_one_sided(row.get("alternative"))
+        and alternative == favorable_alternative
+        and (
+            is_guardrail
+            or (
+                infer_guardrail
+                and not _is_missing(decision_margin)
+                and (
+                    cast(float, guardrail_margin) < 0.0
+                    if preferred == "increase"
+                    else cast(float, guardrail_margin) > 0.0
+                )
             )
         )
     ):
@@ -1327,6 +1470,8 @@ def _result_presentation(row: Mapping[str, Any]) -> tuple[_ResultTone, str]:
             is_favorable = (cast(float, effect) > null) == (preferred == "increase")
         else:
             return "detected", "Difference detected"
+        if not sidecar and _negative_control(row):
+            is_favorable = not is_favorable
 
     if not _is_missing(decision_margin) and decision_margin != 0.0:
         above = is_favorable == (preferred == "increase")
@@ -1547,7 +1692,7 @@ def _readout_labels(
     nest_column: str,
     split_column: str,
     split_columns: str | None,
-) -> tuple[list[Any], list[Any], dict[tuple[object, ...], str]]:
+) -> tuple[list[Any], list[Any], dict[_TrendIdentity, str]]:
     """Resolve visible row labels and the equivalent trend identity mapping."""
     metrics = frame["metric"].to_list()
     estimands = (
@@ -1567,6 +1712,12 @@ def _readout_labels(
         labels = [
             f"{label} ({day})" if not _is_missing(day) else label
             for label, day in zip(labels, dates, strict=True)
+        ]
+    if "sensitivity_target" in frame.columns:
+        targets = frame["sensitivity_target"].to_list()
+        labels = [
+            f"{label} (risk-ratio target {target!r})" if not _is_missing(target) else label
+            for label, target in zip(labels, targets, strict=True)
         ]
     nests = frame[nest_column].to_list()
     splits = frame[split_column].to_list() if split_columns else [None] * len(labels)
@@ -1642,32 +1793,15 @@ def _readout_labels(
             if len(set(final_keys)) != len(final_keys):
                 _raise("tables.readout_table_duplicate")
 
-    identity_labels: dict[tuple[object, ...], str] = {
-        (
-            metric,
-            estimand,
-            "relative" if _is_missing(scale) else scale,
-            nest,
-            split,
-            "assigned" if _is_missing(population) else population,
-        ): label
-        for metric, estimand, scale, nest, split, population, label in zip(
-            metrics,
-            estimands,
-            scales,
-            nests,
-            splits,
-            populations,
-            labels,
-            strict=True,
-        )
-    }
+    identity_labels: dict[_TrendIdentity, str] = dict(
+        zip(_identity_keys(frame), labels, strict=True)
+    )
     return labels, scales, identity_labels
 
 
 def _prepare_readout_frame(
     frame: Any, labels: list[Any], scales: list[Any]
-) -> tuple[Any, frozenset[int], bool]:
+) -> tuple[Any, frozenset[int], bool, bool, bool]:
     """Apply plot labels and route intervals/values to renderable columns."""
     import narwhals as nw
 
@@ -1769,8 +1903,20 @@ def _prepare_readout_frame(
             )
         )
 
-    has_absolute_rows = any(scale == "absolute" for scale in scales)
-    if has_absolute_rows:
+    if "descriptive" in frame.columns:
+        descriptive = [
+            not _is_missing(value) and bool(value) for value in frame["descriptive"].to_list()
+        ]
+    else:
+        descriptive = [False] * len(frame)
+    has_mean_rows = any(descriptive)
+    # Lift columns stay unless every row is a descriptive arm mean.
+    shows_lift = not (has_mean_rows and all(descriptive))
+    has_absolute_rows = any(
+        scale == "absolute" and not is_mean
+        for scale, is_mean in zip(scales, descriptive, strict=True)
+    )
+    if any(scale == "absolute" for scale in scales):
         nan = float("nan")
         is_absolute = [scale == "absolute" for scale in scales]
         backend = nw.get_native_namespace(frame)
@@ -1798,7 +1944,7 @@ def _prepare_readout_frame(
                 )
             )
         frame = frame.with_columns(*routed)
-    return frame, unplottable_intervals, has_absolute_rows
+    return frame, unplottable_intervals, has_absolute_rows, has_mean_rows, shows_lift
 
 
 def _prepare_readout_metadata(
@@ -2065,6 +2211,36 @@ def _readout_coef_table_type(base_type: type[Any]) -> type[Any]:
     return ReadoutCoefTable
 
 
+def _add_readout_estimates(
+    table: Any, *, shows_lift: bool, has_absolute_rows: bool, has_mean_rows: bool
+) -> Any:
+    """Add only the estimate columns that have rows in the readout table."""
+    import coeftable as ct
+
+    if shows_lift:
+        table = table.estimate(
+            "Lift %",
+            "lift",
+            ci=("__interval_lower", "__interval_higher"),
+            fmt=ct.Percent(scale=100.0, decimals=1),
+        )
+    if has_absolute_rows:
+        table = table.estimate(
+            "Lift (absolute)",
+            "lift_absolute",
+            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
+            fmt=ct.Number(decimals=2, signed=True),
+        )
+    if has_mean_rows:
+        table = table.estimate(
+            "Arm mean",
+            "arm_mean",
+            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
+            fmt=ct.Number(decimals=2),
+        )
+    return table
+
+
 # Keep trend labels aligned with ``_resolve_trend_frame``. Row dicts may hold any cell type
 # pandas accepts; ``V`` keeps caller-typed rows assignable to the invariant ``list``.
 def readout_table[V](
@@ -2095,10 +2271,12 @@ def readout_table[V](
     ``nest_by="segment"``), as a narwhals-wrappable frame or
     ``estimates_to_readout`` row dicts. Optional columns change the
     render: ``estimand`` labels a non-"itt" row so colliding
-    estimand/metric pairs stay distinct; ``value_scale="absolute"`` rows
-    render under "Lift (absolute)" instead of "Lift %" with a blank
-    forest cell; ``preferred_direction`` colors a row by the metric's
-    declared favorability. ``estimates_to_readout`` emits explicitly
+    estimand/metric pairs stay distinct; ``value_scale="absolute"`` lift rows
+    render under "Lift (absolute)" instead of "Lift %" with a blank forest
+    cell; descriptive arm-mean rows (``DailyMetricValue``) render under
+    "Arm mean" instead, and the "Lift %" and "Lift Plot" columns are omitted
+    when every row is an arm mean; ``preferred_direction`` colors a row by the
+    metric's declared favorability. ``estimates_to_readout`` emits explicitly
     posterior-qualified values which are rendered only when
     ``advisory=True``; a shifted ``null_lift`` also draws a dashed forest
     reference line. Row notes and reliability/numerical caveats are shown
@@ -2132,17 +2310,22 @@ def readout_table[V](
 
     ``trend`` adds a per-day sparkline: a native frame, or a raw
     estimate sequence, converted via ``to_frame`` and renamed to the
-    main table's ``segment`` column. A metric absent from ``trend``
-    renders a blank cell rather than raising; ``None`` (default) omits
-    it.
+    main table's ``segment`` column. A headline row draws only trend rows
+    whose metric, arm, method, estimand, value scale, analysis population,
+    source, dimension, segment and sensitivity target all match it; a row without such rows
+    renders a blank cell, and trend rows matching no headline row are not
+    drawn. A trend without a ``group_id`` or ``method`` column takes the headline's
+    single value for it. A trend without a ``source`` or ``dimension`` column takes
+    that value from the headline row with the same segment. ``None`` (default) omits it.
 
     Raises ``ValueError`` if ``nest_by="segment"`` and ``data`` has more
     than one method; if visible row keys collide without distinct
     ``analysis_population`` values (the refusal's ``route`` names
     ``nest_by="segment"`` when the colliding rows differ by segment);
-    if ``trend`` is missing a required key column or
-    repeats a resolved readout identity at the same ``ds`` after scale/population
-    label disambiguation; or if ``trend`` mixes incompatible ``ds_basis`` values.
+    if ``trend`` is missing a required key column or repeats a resolved readout
+    identity at the same ``ds`` among the rows it would draw (all rows when none
+    match) after scale/population label disambiguation; or if ``trend`` mixes
+    incompatible ``ds_basis`` values.
 
     The sparkline's y-domain fit is hardcoded to ``"robust"`` (IQR-based)
     so a noisy early window in a cumulative/as-of series can't dominate
@@ -2183,7 +2366,9 @@ def readout_table[V](
     labels, scales, identity_labels = _readout_labels(
         frame, nest_column, split_column, split_columns
     )
-    frame, unplottable_intervals, has_absolute_rows = _prepare_readout_frame(frame, labels, scales)
+    frame, unplottable_intervals, has_absolute_rows, has_mean_rows, shows_lift = (
+        _prepare_readout_frame(frame, labels, scales)
+    )
 
     frame, display_columns, shifted_null_lift, group_column = _prepare_readout_metadata(
         frame,
@@ -2223,19 +2408,13 @@ def readout_table[V](
         split_columns=split_columns,
         source_notes=caveat_source_notes,
         **coeftable_kwargs,
-    ).estimate(
-        "Lift %",
-        "lift",
-        ci=("__interval_lower", "__interval_higher"),
-        fmt=ct.Percent(scale=100.0, decimals=1),
     )
-    if has_absolute_rows:
-        table = table.estimate(
-            "Lift (absolute)",
-            "lift_absolute",
-            ci=("__interval_lower_absolute", "__interval_higher_absolute"),
-            fmt=ct.Number(decimals=2, signed=True),
-        )
+    table = _add_readout_estimates(
+        table,
+        shows_lift=shows_lift,
+        has_absolute_rows=has_absolute_rows,
+        has_mean_rows=has_mean_rows,
+    )
     forest_type = ct.Forest
     if unplottable_intervals:
 
@@ -2244,24 +2423,25 @@ def readout_table[V](
                 return "" if ctx.index in unplottable_intervals else super().cell(ctx)
 
         forest_type = DefinedIntervalForest
-    table.columns = (
-        *table.columns,
-        forest_type(
-            "Lift Plot",
-            of="Lift %",
-            ref=0.0,
-            symmetric=True,
-            annotations=(
-                ct.Rule(
-                    at=shifted_null_lift,
-                    axis="x",
-                    color="#E17C05",
-                    width=2.0,
-                    dash="dashed",
+    if shows_lift:
+        table.columns = (
+            *table.columns,
+            forest_type(
+                "Lift Plot",
+                of="Lift %",
+                ref=0.0,
+                symmetric=True,
+                annotations=(
+                    ct.Rule(
+                        at=shifted_null_lift,
+                        axis="x",
+                        color="#E17C05",
+                        width=2.0,
+                        dash="dashed",
+                    ),
                 ),
             ),
-        ),
-    )
+        )
     for index, label in enumerate(display_columns):
         table = table.passthrough(label, f"__display_{index}")
 
@@ -2364,9 +2544,11 @@ def trend_table[V](
 
     The headline row per metric (nested by segment when a dimension
     column is present) shows the latest complete period's value and CI;
-    the full period series - incomplete tail included - renders as a
-    sparkline beside it. A frame with no complete period falls back to
-    the latest period available.
+    in a dimensioned trend a segment's headline skips empty-period
+    placeholders (n=0) and shows its latest period with data. The full
+    period series - incomplete tail included - renders as a sparkline
+    beside it. A frame with no complete period falls back to the latest
+    period available.
     """
     require_tables("trend_table")
     import coeftable as ct
@@ -2407,8 +2589,14 @@ def trend_table[V](
 
     # Prefer the latest complete period per (metric, nest), falling back to
     # the latest period overall; ascending sort + keep-last works since True sorts after False.
-    headline = frame.sort(["period_complete", "period"]).unique(
-        subset=["metric", nest_column], keep="last"
+    # In a dimensioned trend an empty period's placeholder (n=0) shares its NULL
+    # dimension with a real NULL segment, so observed rows rank above placeholders.
+    observed = (nw.col("n") > 0).fill_null(False) if dims and "n" in frame.columns else nw.lit(True)
+    headline = (
+        frame.with_columns(observed.alias("_observed"))
+        .sort(["_observed", "period_complete", "period"])
+        .unique(subset=["metric", nest_column], keep="last")
+        .drop("_observed")
     )
 
     has_ci = "ci_lb" in frame.columns and not headline["ci_lb"].is_null().all()

@@ -544,6 +544,15 @@ def _automatic_roster_plan(
     return allocations, admitted, q
 
 
+def registered_arms(registration) -> tuple[str, ...]:
+    """Every arm a registration names: its control and each roster cell's group."""
+    return tuple(
+        dict.fromkeys(
+            (registration.control_group, *(cell.group_id for cell in registration.roster))
+        )
+    )
+
+
 def registration_carries_segments(registration, segments) -> bool:
     """Whether every declared level of every declared dimension is a retained cell.
 
@@ -668,6 +677,7 @@ def auto_register_scalar_mean(  # noqa: PLR0913
             "scalar mean requires randomized assignment (randomized or encouragement design; "
             "assignment to encouragement is itself randomized)",
         )
+    _require_independent_assignment(design)
     arms = _treatment_arms(
         design,
         route="scalar registration",
@@ -833,6 +843,7 @@ def auto_register_bernoulli(
             "automatic Bernoulli registration requires randomized assignment (randomized or "
             "encouragement design; assignment to encouragement is itself randomized)",
         )
+    _require_independent_assignment(design)
     arms = _treatment_arms(
         design,
         route="automatic Bernoulli registration",
@@ -933,8 +944,26 @@ def validate_compliance_policy(plan, design, *, required=False):
     )
 
 
+def _require_independent_assignment(design):
+    """Refuse declared assignment schemes that sequential inference does not construct.
+
+    Only independent or undeclared assignment is accepted; treatment proportions never
+    establish independence.
+    """
+    scheme = getattr(design, "allocation_scheme", None)
+    if scheme not in (None, "independent"):
+        sequential_refuse(
+            "route.unsupported",
+            "sequential inference requires independent fixed-probability assignment; the "
+            "declared allocation scheme has no sequential analysis, and fixed-horizon "
+            "analysis also reports it as an unsupported assignment",
+            allocation_scheme=scheme,
+        )
+
+
 def validate_scalar_mean_design(registration, design):
     """Check observable design restrictions; distributional assumptions are declarations."""
+    _require_independent_assignment(design)
     from fractions import Fraction
 
     models = [m for m in registration.models if isinstance(m, ScalarMeanModel)]
@@ -1473,14 +1502,17 @@ def _link_population_snapshot(snapshot, previous):
         return snapshot
     if snapshot.registration_id != previous.registration_id:
         sequential_refuse("continuation.rewrite", "registration changed")
-    if snapshot.prefix_id == previous.prefix_id:
-        return _with_cursor(previous, snapshot.reveal_cursor)
     from increment.sequential_state import (
         SequentialAncestor,
         _PrefixContent,
         _refuse_rewritten_records,
+        _refuse_version_mismatch,
         declare_sequential_freeze_cells,
     )
+
+    _refuse_version_mismatch(previous, snapshot.version)
+    if snapshot.prefix_id == previous.prefix_id:
+        return _with_cursor(previous, snapshot.reveal_cursor)
 
     parent = SequentialAncestor(
         prefix_id=previous.prefix_id,

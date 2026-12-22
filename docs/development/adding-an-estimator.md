@@ -12,6 +12,10 @@ Missing bundled provider declarations refuse with
 
 `Method.name` is a selector for observational estimator refs and a result label; randomized lift uses `variance_reduction` to choose its estimator id. Observational plugins can use `ADJUSTMENTS.register(name, fn)` as the compatibility registration API, or register an `EstimatorRef` and its implementation directly. Do not infer a method from display text or add aliases.
 
+Two labels are reserved for CUPED: `Method(name='cuped')` requires `variance_reduction='cuped'`, and `Method(name='cuped_multicovariate')` requires `variance_reduction='cuped_multicovariate'`. A reserved label with a missing or different reduction refuses with `estimation.engine.method.name_without_variance` from `Method` at construction, which `MetricSpec` also reports because its method fields are typed `Method`. `MethodSpec` refuses with `definition.method.methodspec_name_cuped`. `frame.metric.method_name_cuped` is a defensive check in `MetricSpec` for `Method` instances that skipped validation, so a normally built `Method` refuses first. Any other label stays a free-text result label and never enables adjustment.
+
+The estimand a registered observational selector reports is the one its `EstimatorRef` declares; readouts derive expected cells and ATE/overlap alternates from that declaration, never from the selector name.
+
 `increment/_moment_plan.py` distinguishes counts, references, centered first moments, and centered second/cross moments. These cannot replace unit records or reconstruct membership and arbitrary distributions. Evidence is distinct too: reasons, guarantees, diagnostics, and source availability answer different questions from numeric moments. Preserve these distinctions through source, estimator, result, serialization, and presentation.
 
 Artifact query contracts live in `increment.query.artifact_ports`; core loaders
@@ -70,10 +74,20 @@ must use catalog-declared metrics, and `"any"` when they may select other
 metrics. Omitted values keep the legacy defaults. A native moments declaration
 is a non-artifact declaration whose `operations` include `moments_source`.
 For these declarations, temporal quantiles are unavailable and dimensioned
-daily requests require catalog-declared metrics. Temporal clusters are
+daily requests require catalog-declared metrics. Temporal clusters default to
 unavailable for these declarations and for artifact or definitions declarations.
-Explicit values override these defaults; new providers should declare these
-semantic capabilities explicitly.
+Explicit values override these defaults; an artifact declaration with
+`temporal_clusters=True` supplies clustered daily and as-of evidence. New
+providers should declare these semantic capabilities explicitly.
+
+For custom providers, the singular `population` and every entry in `populations=`
+must all be offered by the declaration. Each is checked before `scope()` runs, so
+an undeclared population refuses without calling the provider. On a triggered
+experiment, a request that names no population still names `assigned` as its
+singular population; its sequential and operation scopes add only the other
+populations the custom provider declares, so a provider without `assigned` must
+be asked for `triggered` explicitly. Whole-window runs still require both.
+Built-in loaders check the single requested population.
 
 Native moments declarations accept undeclared metric definitions through
 `metrics=` on day-axis views without creating an exploratory sibling.
@@ -96,7 +110,9 @@ total `MomentsRequest` without a method returns outcome moments only. Covariate
 moments require `include_covariate=True`; declaring pre-period data alone does
 not attach them. Method-specific requests retain the moments their method needs,
 and exported moments cubes retain available covariates for later analysis, so a
-source replaying such a cube returns its stored covariate rows as saved.
+source replaying such a cube returns its stored covariate rows as saved. A covariate refusal
+is scoped to the request that needs it: an outcome-only request succeeds regardless of which
+adjusted request ran earlier on the same source.
 
 To check a provider against an experiment's recorded declarations without
 running anything, wrap it in a resolver:
@@ -253,6 +269,8 @@ that signature and refuses incompatible callbacks with
 from `(frame, moment_rows, cluster, metric, design, **kwargs)` by accepting
 `inputs` and reading those three fields from it. Keep kernels data-only; they
 must not reach back into a source.
+
+A selector belongs to one observational estimator id. Registering a ref whose selector another id already claims, or a convenience callback whose implicit id another selector owns, refuses with `estimation.estimator.ref.mapping_conflict` before anything changes. Re-registering an identical ref, or replacing the callback for the same key, still succeeds. `Method.unadjusted(name=...)` always runs crude inference, even when `name` matches a registered selector.
 
 Every estimator ref carries alternative evidence routes as grouped request specs in `EstimatorRef.needs`. Observational registrations must declare at least one route containing total moments and design-covariate unit rows; the registry converts those specs to the typed evidence requests and checks source capabilities before a run. Extra requests gate runnability, but dispatch does not yet deliver them to callbacks. Add a ref and implementation registration in one plugin module; built-in entries are maintained in `increment/declarations.py`.
 
