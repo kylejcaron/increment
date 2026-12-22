@@ -212,7 +212,12 @@ WEB = {"dimension": "channel", "op": "eq", "value": "web"}
             "SUM(CASE WHEN (orders.channel = 'web') THEN orders.amount ELSE 0 END)",
             {"sum": "net_amount"},
         ),
+        (
+            "SUM(CASE WHEN orders.channel = 'web' THEN orders.amount ELSE NULL END)",
+            {"sum": "net_amount"},
+        ),
         ("COUNT(CASE WHEN orders.channel = 'web' THEN 1 END)", {"count_rows": True}),
+        ("COUNT(CASE WHEN orders.channel = 'web' THEN 1 ELSE NULL END)", {"count_rows": True}),
         ("COUNT(orders.order_id) FILTER (WHERE 'web' = orders.channel)", {"count_rows": True}),
         (
             "SUM(CASE WHEN orders.channel = 'web' THEN"
@@ -248,7 +253,7 @@ def test_ratio_keeps_each_filter_on_its_own_operand(tmp_path):
 def test_other_formulas_number_distinct_operands(tmp_path):
     catalog = write(
         tmp_path,
-        "-(SUM(orders.amount) - 2.5 * COUNT(orders.order_id)) + SUM(ORDERS.Amount)",
+        "-(SUM(orders.amount) - .5 * COUNT(orders.order_id)) + SUM(ORDERS.Amount)",
         block={"use": {"margin": "revenue"}},
     )
     assert measures(catalog) == {
@@ -257,7 +262,7 @@ def test_other_formulas_number_distinct_operands(tmp_path):
     }
     total, count = Reference("margin_1"), Reference("margin_2")
     assert formula(catalog, "margin") == Binary(
-        "+", Negation(Binary("-", total, Binary("*", Literal(2.5), count))), total
+        "+", Negation(Binary("-", total, Binary("*", Literal(0.5), count))), total
     )
 
 
@@ -326,6 +331,24 @@ def test_row_counts_name_the_table_for_a_ratio(tmp_path, sql, count):
             {"model": ("String", "Date")},
             [("region", "ge", "2026-01-01")],
             {"region": "date"},
+        ),
+        (
+            "orders.region >= '2026-01-01'",
+            {"model": ("String", "Date")},
+            [("region", "ge", "2026-01-01")],
+            {"region": "date"},
+        ),
+        (
+            "orders.channel IN ('2026-01-01', '2026-02-01')",
+            {"dimensions": {"channel": "date"}},
+            [("channel", "in", ("2026-01-01", "2026-02-01"))],
+            {"channel": "date"},
+        ),
+        (
+            "orders.channel = '2026-01-01'",
+            {},
+            [("channel", "eq", "2026-01-01")],
+            {"channel": "string"},
         ),
     ],
 )
@@ -613,6 +636,20 @@ SOURCE = "source: shop_db.main.orders"
                 f"COALESCE({SUM} / NULLIF({SUM}, 0), 0)",
                 f"{SUM} % 2",
                 f"{SUM} * 0.12345678901234567891",
+                f"{SUM} * 1e99999999999999999999999",
+                f"{SUM} FILTER (WHERE orders.amount > 1e-99999999999999999999999)",
+                # sqlglot repairs each of these.
+                f"{SUM} FILTER (WHERE orders.channel IN ('web',, 'app'))",
+                f"{SUM} FILTER (WHERE orders.channel IN (, 'app'))",
+                f"{SUM} FILTER (WHERE orders.channel IN ('web', ))",
+                f"COALESCE({SUM},, 0)",
+                f"{SUM} / NULLIF({SUM},, 0)",
+                f"{SUM} / . 2",
+                f"{SUM} FILTER (WHERE orders.amount >= . 20)",
+                "SUM(CASE WHEN orders.is_food orders.amount END)",
+                f"{SUM} FILTER (orders.is_food)",
+                "SUM(CASE WHEN orders.order_id NOT NULL THEN 1 END)",
+                f"{SUM} AS",
                 f"{SUM} OVER ()",
                 "1 / 2",
                 " + ".join([SUM] * 300),
@@ -666,7 +703,8 @@ SOURCE = "source: shop_db.main.orders"
                 ("orders.channel = 'web' AND orders.channel", {}),
                 ("orders.amount = '20'", {}),
                 ("orders.region = 20", {}),
-                ("orders.region = '2026-01-01'", {"model": ("String", "Date")}),
+                ("orders.region = '2026-1-1'", {"model": ("String", "Date")}),
+                ("orders.region IN ('2026-01-01', '2026-02-30')", {"model": ("String", "Date")}),
                 ("orders.region >= 20.5", {"model": ("String", "Integer")}),
             )
         ),
@@ -678,6 +716,12 @@ SOURCE = "source: shop_db.main.orders"
             "ossie_type_required",
             METRICS,
             "amount:",
+        ),
+        (
+            {"metric_sql": f"{SUM} FILTER (WHERE orders.margin >= 20)"},
+            "ossie_unsupported_source",
+            OSSIE,
+            "- cost",
         ),
         ({"metric_sql": "SUM(1)"}, "ossie_row_count_table", OSSIE, METRIC),
         ({"metric_sql": ROWS_PER_WEB}, "ossie_row_count_table", OSSIE, METRIC),
@@ -797,29 +841,59 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
 
 
 @pytest.mark.parametrize(
-    ("block", "code", "file", "fragment", "named"),
+    ("change", "code", "file", "fragment", "named"),
     [
-        ({"use": ["revenu"]}, "ossie_unknown_name", METRICS, "use:", ["'revenu'", "'revenue'"]),
         (
-            {"use": ["revenu", "refunds"]},
+            {"block": {"use": ["revenu"]}},
+            "ossie_unknown_name",
+            METRICS,
+            "use:",
+            ["'revenu'", "'revenue'"],
+        ),
+        (
+            {"block": {"use": ["revenu", "refunds"]}},
             "ossie_unknown_name",
             METRICS,
             "use:",
             ["'revenu'", "'refunds'"],
         ),
         (
-            {"use": ["revenu", "refunds"], "datasets": {"order": {}}},
+            {"block": {"use": ["revenu", "refunds"], "datasets": {"order": {}}}},
             "ossie_unknown_name",
             METRICS,
             "order:",
             ["'order'", "'orders'", "'revenu'", "'refunds'"],
         ),
-        ({"use": "revenue"}, "invalid_definition", METRICS, "use:", ["use"]),
+        (
+            {"model": (KEY, ""), "block": {"datasets": {"order": {}, "orders": {}}}},
+            "ossie_unknown_name",
+            METRICS,
+            "order:",
+            ["'order'", "'revenue'", "row_key"],
+        ),
         (
             {
-                "use": ["orders.gross", "orders.order_rows"],
-                "datasets": {"orders": {"time": "region"}},
+                "metric_sql": f"{SUM} FILTER (WHERE orders.amount = '20')",
+                "block": {"datasets": {"order": {}}},
             },
+            "ossie_unknown_name",
+            METRICS,
+            "order:",
+            ["'order'", "'revenue'", "'amount'"],
+        ),
+        (
+            {
+                "metric_sql": f"{SUM} FILTER (WHERE orders.region = '1 May')",
+                "model": ("String", "Date"),
+            },
+            "ossie_type_required",
+            OSSIE,
+            METRIC,
+            ["'region'", "DATE '2026-01-01'"],
+        ),
+        ({"block": {"use": "revenue"}}, "invalid_definition", METRICS, "use:", ["use"]),
+        (
+            {"time": "region", "block": {"use": ["orders.gross", "orders.order_rows"]}},
             "ossie_time_conflict",
             OSSIE,
             "defaults: {agg_time_dimension: placed_at",
@@ -827,9 +901,9 @@ def test_import_refusals_name_the_code_and_line(tmp_path, change, code, file, fr
         ),
     ],
 )
-def test_import_errors_name_everything_to_correct(tmp_path, block, code, file, fragment, named):
+def test_import_errors_name_everything_to_correct(tmp_path, change, code, file, fragment, named):
     with pytest.raises(CatalogError) as exc:
-        write(tmp_path, block=block)
+        write(tmp_path, **change)
     assert (exc.value.code, exc.value.path) == (code, tmp_path / file)
     assert fragment in exc.value.path.read_text().splitlines()[exc.value.line - 1]
     assert all(name in exc.value.detail for name in named)

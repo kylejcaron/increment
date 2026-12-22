@@ -107,7 +107,7 @@ Inside `import`, names are Ossie names. Outside it, names are catalog names and 
 
 **Operand names.** `<metric>` is the catalog name. A ratio of two aggregates creates `<metric>_numerator` and `<metric>_denominator`. Any other formula numbers its distinct aggregates `<metric>_1`, `<metric>_2`, from left to right. Adding to `use` never renames another metric's operands. Increment users bind these names to native events. A measure's filter is named `<measure>_filter`.
 
-**Types.** A filtered field uses its Ossie `datatype` or its `dimensions` entry; if they disagree, the import is refused. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. dbt output declares none.
+**Types.** A filtered field uses its Ossie `datatype` or its `dimensions` entry; if they disagree, the import is refused. If neither gives a type, a true/false test means `boolean` and equality with a string means `string`. Number and date filters need a declared type. Text written as `'2026-01-01'` counts as a date when that type is `Date`. dbt output declares no types.
 
 **Names.** Unquoted Ossie names ignore case and quoted names do not. The catalog keeps the declared spelling, so a name must also be a valid catalog name. Any two imported, generated or native names that match are an error, never an overwrite. Rename a metric in `use`, or rename the native declaration when a table name matches. Native measures may use an imported source.
 

@@ -34,6 +34,7 @@ from ._ossie_sql import (
     Number,
     Tree,
     UnsupportedExpression,
+    is_date,
     parse_field,
     parse_metric,
     parse_table,
@@ -44,11 +45,6 @@ from .models import FilterValue, Identifier, Location, ValueType
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 _VALUE_TYPES = get_args(ValueType.__value__)
-
-# Errors in a metric that a setting of its dataset prevents.
-_SETTINGS_CODES = frozenset(
-    {"ossie_row_key_required", "ossie_row_count_table", "ossie_type_required"}
-)
 
 type _Text = Annotated[str, Field(min_length=1)]
 
@@ -187,6 +183,13 @@ class _Place(NamedTuple):
 
     def error(self, code: str, detail: str) -> CatalogError:
         return self.document.error(self.location, code, detail)
+
+
+class _MissingEntryError(CatalogError):
+    """A metric needs a setting, and its dataset has no entry under datasets."""
+
+    def __init__(self, error: CatalogError) -> None:
+        super().__init__(error.code, error.path, error.line, error.column, error.detail)
 
 
 type _Names[T] = dict[tuple[str, ...], list[T]]
@@ -438,7 +441,7 @@ class _Importer:
         try:
             yield
         except CatalogError as exc:
-            if metrics and self._settings_failed and exc.code in _SETTINGS_CODES:
+            if metrics and self._settings_failed and isinstance(exc, _MissingEntryError):
                 return  # The setting may be in the entry that already failed.
             problem = (exc.code, exc.path, exc.line, exc.column, exc.detail)
             self._problems.setdefault(problem, []).extend(metrics)
@@ -593,8 +596,10 @@ class _Importer:
             dataset, _ = self._resolve(aggregate.conditions[0].field, None, place)
         assert dataset is not None  # Without a table to count, the metric was refused.
         self._import_source(dataset)
-        _check_time(metric, dataset)
-        if reading.user is not None:
+        if reading.user is None:
+            _check_time(metric, dataset)
+        else:
+            _check_time(metric, dataset, subject=repr(metric.label))
             _check_time(reading.user, dataset, default=False)
         if aggregate.kind == "count_field" and column != dataset.row_key:
             raise _unsupported_metric(
@@ -619,8 +624,9 @@ class _Importer:
             raise _unsupported_metric(
                 place, f"a condition needs a declared field, not source.{condition.field.name}"
             )
+        column = self._field_column(entry)
         dtype = _condition_type(condition, entry, dataset, place)
-        dimension: dict[str, str] = {"column": self._field_column(entry), "type": dtype}
+        dimension: dict[str, str] = {"column": column, "type": dtype}
         existing = dataset.dimensions.get(entry.label)
         if existing is None:
             self._declare(dataset.dimensions, entry.label, dimension, entry.place.at("name"))
@@ -676,6 +682,7 @@ class _Importer:
         for name, dtype in settings.dimensions.items():
             at = place.at("dimensions", name)
             entry = _named_field(dataset, name, at)
+            column = self._field_column(entry)
             datatype = entry.value.datatype
             declared = dtype if datatype is None else CATALOG_TYPES.get(datatype)
             if declared is None:
@@ -689,7 +696,7 @@ class _Importer:
                     "ossie_type_required",
                     f"Ossie declares {name!r} as {datatype}. Use {declared} here.",
                 )
-            dimension = {"column": self._field_column(entry), "type": dtype}
+            dimension = {"column": column, "type": dtype}
             self._declare(dimensions, entry.label, dimension, at)
         source["dimensions"] = dataset.dimensions = dimensions
         self._declare(self._declared.sources, dataset.label, source, dataset.place.at("name"))
@@ -750,12 +757,17 @@ class _Importer:
                 )
             return column
         if given is None:
-            raise dataset.place.at("name").error(
+            error = dataset.place.at("name").error(
                 "ossie_row_key_required",
                 f"Dataset {dataset.label!r} declares no primary key. Name its unique, non-null"
                 f" field: datasets: {{{dataset.label}: {{row_key: <field>}}}}",
             )
+            raise _missing_setting(error, dataset)
         return given
+
+
+def _missing_setting(error: CatalogError, dataset: _DatasetEntry) -> CatalogError:
+    return error if dataset.settings_place is not None else _MissingEntryError(error)
 
 
 def _metric_key(written: str) -> tuple[str, ...]:
@@ -776,11 +788,12 @@ def _row_count_table(
             " under metrics with a formula such as order_count / session_count.",
         )
     if counts and listed is None:
-        raise place.error(
+        error = place.error(
             "ossie_row_count_table",
             f"{name!r} counts rows but names no table. Add it to row_counts under the dataset it"
             f" counts: datasets: {{<dataset>: {{row_counts: [{name}]}}}}",
         )
+        raise _MissingEntryError(error)  # Its dataset is unknown, so it may have no entry.
     if listed is None:
         return None
     if not counts:
@@ -846,10 +859,15 @@ def _condition_type(
         declared == "integer" and literal == "number" and all(type(v) is int for v in values)
     ):
         return declared
+    route = "or the value it is compared with"
+    if declared == "date":
+        if all(isinstance(v, str) and is_date(v) for v in values):
+            return declared
+        route = "or write each value as a date, such as DATE '2026-01-01'"
     raise place.error(
         "ossie_type_required",
         f"{entry.label!r} has type {datatype or declared}, but is compared with the {literal}"
-        f" {', '.join(map(repr, values))}. Correct its type, or the value it is compared with.",
+        f" {', '.join(map(repr, values))}. Correct its type, {route}.",
     )
 
 
@@ -857,11 +875,12 @@ def _type_required(
     dataset: _DatasetEntry, entry: _FieldEntry, place: _Place, reason: str
 ) -> CatalogError:
     types = ", ".join(dtype for dtype in _VALUE_TYPES if dtype != "timestamp")  # Never filtered.
-    return place.error(
+    error = place.error(
         "ossie_type_required",
         f"{entry.label!r} is {reason}. Add its type, one of {types}:"
         f" datasets: {{{dataset.label}: {{dimensions: {{{entry.label}: <type>}}}}}}",
     )
+    return _missing_setting(error, dataset)
 
 
 def _dbt_values(
@@ -876,7 +895,13 @@ def _dbt_values(
             yield value, place.at("nonportable_extensions", i, "data", *path)
 
 
-def _check_time(metric: _MetricEntry, dataset: _DatasetEntry, *, default: bool = True) -> None:
+def _check_time(
+    metric: _MetricEntry,
+    dataset: _DatasetEntry,
+    *,
+    default: bool = True,
+    subject: str = "this metric",
+) -> None:
     """Refuse a metric that dbt dates by another field than the dataset's time.
 
     Without a date of its own, a metric uses the dataset's; `default` says whether to check it.
@@ -895,15 +920,16 @@ def _check_time(metric: _MetricEntry, dataset: _DatasetEntry, *, default: bool =
             continue
         # Other values are not printed, because nested aliases can expand them without limit.
         shown = repr(date) if isinstance(date, str) else "a value that is not a field name"
-        subject, route = repr(metric.label), "Remove"
+        route = "Remove this metric"
         if is_default:
             subject = f"metrics of {dataset.label!r} without their own date"
+            route = "Remove them"
             if isinstance(date, str):
-                route = f"Set time to {shown}, or remove"
+                route = f"Set time to {shown}, or remove them"
         raise place.error(
             "ossie_time_conflict",
             f"dbt dates {subject} by {shown}, but the time of {dataset.label!r} is {time!r}."
-            f" {route} the metric from use and declare a source with the other time and a measure"
+            f" {route} from use and declare a source with the other time and a measure"
             " on it in the metrics file.",
         )
 

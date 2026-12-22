@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Literal
 
 from ._ossie_spec import as_written, split_name, unquote, written_key
@@ -126,11 +126,49 @@ def parse_table(sql: str) -> str | None:
     return ".".join(names) or None
 
 
+def is_date(text: str) -> bool:
+    """Say whether text is a calendar date written as YYYY-MM-DD."""
+    try:
+        return date.fromisoformat(text).isoformat() == text
+    except ValueError:
+        return False
+
+
+def _check_tokens(sql: str) -> None:
+    """Refuse malformed SQL that sqlglot repairs instead of reporting."""
+    import sqlglot
+    from sqlglot.tokens import TokenType
+
+    tokens = sqlglot.tokenize(sql)
+    kinds = [token.token_type for token in tokens]
+    if kinds.count(TokenType.WHEN) != kinds.count(TokenType.THEN):
+        raise UnsupportedExpression("each WHEN needs a THEN")
+    ends = (None, TokenType.R_PAREN, TokenType.COMMA, TokenType.SEMICOLON)
+    padded = [None, *kinds, None, None]
+    for i in range(len(kinds)):
+        before, kind, after, second = padded[i : i + 4]
+        if kind == TokenType.COMMA:
+            if before in (None, TokenType.L_PAREN) or after in ends:
+                raise UnsupportedExpression("a comma has no value on one side")
+        elif kind == TokenType.DOT:
+            if after == TokenType.NUMBER and tokens[i].end + 1 != tokens[i + 1].start:
+                raise UnsupportedExpression("a decimal point is apart from its digits")
+        elif kind == TokenType.FILTER:
+            if after == TokenType.L_PAREN and second != TokenType.WHERE:
+                raise UnsupportedExpression("a FILTER needs the form FILTER (WHERE condition)")
+        elif kind == TokenType.NOT:
+            if after == TokenType.NULL and before != TokenType.IS:
+                raise UnsupportedExpression("NOT NULL needs the form IS NOT NULL")
+        elif kind == TokenType.ALIAS and after in ends:
+            raise UnsupportedExpression("AS has no name after it")
+
+
 def _parse(sql: str) -> exp.Expr:
     import sqlglot
     from sqlglot.errors import SqlglotError
 
     try:
+        _check_tokens(sql)
         statements = sqlglot.parse(sql)
     except (SqlglotError, RecursionError) as exc:
         raise UnsupportedExpression(f"{sql!r} is not valid SQL") from exc
@@ -239,12 +277,20 @@ def _count(argument: exp.Expr) -> Aggregate:
 
 def _branch(case: exp.Case, *, zero_otherwise: bool) -> tuple[exp.Expr, exp.Expr]:
     """Return the test and value of CASE WHEN test THEN value END."""
+    from sqlglot import exp
+
     branches = case.args["ifs"]
     if case.args.get("this") is not None or len(branches) != 1:
         raise UnsupportedExpression("a CASE must have the form CASE WHEN condition THEN value END")
     default = case.args.get("default")
-    if default is not None and not (zero_otherwise and _is_number(default, "0")):
-        allowed = "Only ELSE 0 is allowed in a SUM" if zero_otherwise else "COUNT also counts it"
+    if (
+        default is not None
+        and not isinstance(default, exp.Null)
+        and not (zero_otherwise and _is_number(default, "0"))
+    ):
+        allowed = (
+            "Only ELSE 0 or NULL is allowed in a SUM" if zero_otherwise else "COUNT also counts it"
+        )
         raise UnsupportedExpression(f"a CASE has ELSE {default.sql()}. {allowed}")
     return branches[0].this.unnest(), branches[0].args["true"].unnest()
 
@@ -319,11 +365,8 @@ def _literal(node: exp.Expr) -> tuple[str | bool | int | float, _LiteralKind] | 
     if type(node) is exp.Cast and node.is_type("date"):
         text = node.this
         if isinstance(text, exp.Literal) and text.is_string:
-            try:
-                if date.fromisoformat(text.this).isoformat() == text.this:
-                    return text.this, "date"
-            except ValueError:
-                pass
+            if is_date(text.this):
+                return text.this, "date"
             raise UnsupportedExpression(f"{text.this!r} is not a date written as YYYY-MM-DD")
     return None
 
@@ -332,11 +375,11 @@ def _number(text: str) -> int | float:
     """Return the exact value of a numeric literal."""
     try:
         value = int(text) if text.isdigit() else float(text)
-    except ValueError:  # Python limits the digits of an integer.
-        value = None
-    if value is None or Decimal(text) != Decimal(repr(value)):
-        raise UnsupportedExpression(f"the number {text} has too many digits to keep exactly")
-    return value
+        if Decimal(text) == Decimal(repr(value)):
+            return value
+    except (ValueError, InvalidOperation):  # Python limits integer digits and exponents.
+        pass
+    raise UnsupportedExpression(f"the number {text} cannot be kept exactly")
 
 
 def _field(node: exp.Expr) -> FieldRef | None:
