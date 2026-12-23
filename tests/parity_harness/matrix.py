@@ -558,6 +558,23 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "request",
         ),
     ),
+    "burnout": SwitchbackInteraction(
+        "Discard at the end of each window",
+        SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_law_matches_frame_route",
+            "request",
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "burn-out steps are validated and never retained",
+            f"{_WINDOW_LAW_FRAME_TESTS}::test_washout_and_burnout_steps_are_discarded_in_every_window",
+            "request",
+        ),
+    ),
 }
 
 

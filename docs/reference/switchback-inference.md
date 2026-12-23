@@ -375,7 +375,8 @@ Switchback construction failures expose these stable codes:
   `null_timestamp`: an event has no time. `no_events_in_horizon`: events were supplied and
   none is inside the horizon; the context carries both counts and the horizon's UTC bounds.
 - **`definition.assignment.calendar`:** the calendar is invalid: `naive_start` (the start has
-  no time zone) or `nonpositive_step`.
+  no time zone), `nonpositive_step`, or `numeric_start` or `numeric_step` (a bare number
+  instead of a date and time or a duration).
 - **`source.frame.switchback.observation_design`:** the schedule log does not fit the analysis:
   a calendar without `schedule=`, a drawn log whose assignment or identification differs,
   an invalid `seed`, a role column named `period_start` or `period_end` (with a calendar),

@@ -7,6 +7,7 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Any, Literal, NoReturn
 
 from pydantic import (
@@ -61,6 +62,17 @@ def _reject_bool(v: object) -> object:
     if isinstance(v, bool):
         _raise("definition.assignment.reject_bool")
     return v
+
+
+def _is_bare_number(v: object) -> bool:
+    """Whether *v* is a number, or text spelling one, that Pydantic would read as seconds."""
+    if isinstance(v, str | bytes):
+        try:
+            float(v)
+        except ValueError:
+            return False
+        return True
+    return isinstance(v, int | float | Decimal)
 
 
 class _AssignmentModel(CodedModel, BaseModel):
@@ -193,6 +205,30 @@ class SwitchbackCalendar(_AssignmentModel):
 
     start: datetime
     step: timedelta
+
+    @field_validator("start", mode="before")
+    @classmethod
+    def _reject_numeric_start(cls, v: object) -> object:
+        if _is_bare_number(v):
+            _raise(
+                "definition.assignment.calendar",
+                reason="numeric_start",
+                route="write start as a date and time with a time zone, "
+                "e.g. 2026-03-02T08:00:00Z, not a number",
+            )
+        return v
+
+    @field_validator("step", mode="before")
+    @classmethod
+    def _reject_numeric_step(cls, v: object) -> object:
+        if _is_bare_number(v):
+            _raise(
+                "definition.assignment.calendar",
+                reason="numeric_step",
+                route="write step as a duration with a unit, e.g. PT1H or timedelta(hours=1), "
+                "not a number",
+            )
+        return v
 
     @field_validator("start")
     @classmethod

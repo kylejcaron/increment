@@ -39,6 +39,7 @@ pytestmark = [
 ]
 
 _WINDOW = SwitchbackWindow(washout_steps=0, observation_steps=1)
+_BURNOUT_WINDOW = SwitchbackWindow(washout_steps=0, observation_steps=1, burnout_steps=1)
 
 _CONVERSION = {
     "type": "conversion",
@@ -80,6 +81,7 @@ def _window_declaration(
     probability: float = 0.5,
     forecasts: bool = False,
     columns: dict[str, object] = _COLUMNS,
+    window: SwitchbackWindow = _WINDOW,
 ) -> dict[str, object]:
     return _switchback(
         cycles=cycles,
@@ -89,20 +91,28 @@ def _window_declaration(
                 "probability_treated": probability,
                 "independence_unit": independence,
             },
-            "window": {"washout_steps": 0, "observation_steps": 1},
+            "window": window.model_dump(),
         },
         columns=columns,
         **({"forecasts": "analytics.forecasts"} if forecasts else {}),
     )
 
 
-def _load_window_tables(con, units: dict[str, Any], *, unobserved_revenue_windows=()) -> None:
-    """Write the frame fixture's windows as warehouse tables: one assignment and one outcome each.
+def _load_window_tables(
+    con,
+    units: dict[str, Any],
+    *,
+    unobserved_revenue_windows=(),
+    window: SwitchbackWindow = _WINDOW,
+    discarded_factor: int = 1,
+) -> None:
+    """Write the frame fixture's windows as warehouse tables: one assignment per window and one
+    outcome per step.
 
     ``unobserved_revenue_windows`` lists the (unit, cycle) windows whose revenue is NULL (unobserved);
     their orders and sessions stay.
     """
-    rows = list(_window_rows(units, window=_WINDOW))
+    rows = _window_rows(units, window=window, discarded_factor=discarded_factor)
     unobserved = set(unobserved_revenue_windows)
     con.raw_sql("CREATE SCHEMA analytics")
     con.raw_sql("CREATE TABLE analytics.roster (store_id VARCHAR)")
@@ -114,7 +124,9 @@ def _load_window_tables(con, units: dict[str, Any], *, unobserved_revenue_window
     con.raw_sql(
         "INSERT INTO analytics.assignments VALUES "
         + ", ".join(
-            f"('{row['unit']}', {row['cycle']}, {row['period']}, '{row['group']}')" for row in rows
+            f"('{row['unit']}', {row['cycle']}, {row['period']}, '{row['group']}')"
+            for row in rows
+            if row["step"] == 0
         )
     )
     con.raw_sql(
@@ -160,6 +172,7 @@ def _window_definitions(
     primary: Any = None,
     forecasts: bool = False,
     columns: dict[str, object] = _COLUMNS,
+    window: SwitchbackWindow = _WINDOW,
 ) -> dict[str, Any]:
     definitions: dict[str, Any] = _definitions(
         switchback=_window_declaration(
@@ -168,6 +181,7 @@ def _window_definitions(
             probability=probability,
             forecasts=forecasts,
             columns=columns,
+            window=window,
         ),
         metrics=metrics,
         primary=primary,
@@ -200,7 +214,7 @@ def _drop_roles(con, roles: tuple[str, ...], *, forecasts: bool) -> None:
             con.raw_sql(f"ALTER TABLE analytics.forecasts DROP COLUMN {role}")
 
 
-def _warehouse_rows(
+def _warehouse_rows(  # noqa: PLR0913
     tmp_path,
     units: dict[str, Any],
     *,
@@ -214,11 +228,19 @@ def _warehouse_rows(
     unobserved_revenue_windows=(),
     columns: dict[str, object] = _COLUMNS,
     missing_roles: tuple[str, ...] = (),
+    window: SwitchbackWindow = _WINDOW,
+    discarded_factor: int = 1,
 ) -> dict[str, Any]:
     ibis = pytest.importorskip("ibis")
     con = ibis.duckdb.connect()
     try:
-        _load_window_tables(con, units, unobserved_revenue_windows=unobserved_revenue_windows)
+        _load_window_tables(
+            con,
+            units,
+            unobserved_revenue_windows=unobserved_revenue_windows,
+            window=window,
+            discarded_factor=discarded_factor,
+        )
         if forecasts:
             _load_forecasts(con, units)
         _drop_roles(con, missing_roles, forecasts=forecasts)
@@ -232,6 +254,7 @@ def _warehouse_rows(
             primary=primary,
             forecasts=forecasts,
             columns=columns,
+            window=window,
         )
         experiment, reader = _load(_write_definitions(tmp_path, definitions), con)
         try:
@@ -242,11 +265,21 @@ def _warehouse_rows(
         con.disconnect()
 
 
-@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
-def test_warehouse_window_law_matches_frame_route(tmp_path, independence):
+@pytest.mark.parametrize(
+    ("independence", "window"),
+    [
+        ("unit_cycle", _WINDOW),
+        ("shared_block", _WINDOW),
+        ("unit_cycle", _BURNOUT_WINDOW),
+    ],
+    ids=["unit_cycle", "shared_block", "burnout"],
+)
+def test_warehouse_window_law_matches_frame_route(tmp_path, independence, window):
+    # Burn-out outcomes are 1000 times the window's own, so keeping them would move the estimate.
     units = {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
-    warehouse = _warehouse_rows(tmp_path, units, independence=independence)["orders"]
-    frame = _run_window_frame(units, independence_unit=independence)["orders"]
+    logged: dict[str, Any] = {"window": window, "discarded_factor": 1000}
+    warehouse = _warehouse_rows(tmp_path, units, independence=independence, **logged)["orders"]
+    frame = _run_window_frame(units, independence_unit=independence, **logged)["orders"]
     observed = (warehouse.estimate.value, warehouse.standard_error, warehouse.dof)
     assert observed == pytest.approx(
         (frame.estimate.value, frame.standard_error, frame.dof), rel=1e-12
