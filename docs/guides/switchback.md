@@ -680,16 +680,14 @@ takes the window assignment and reports the chance the planned schedule cannot b
   approximates the exact distribution of the kept count. The schedule refusal probability,
   `(1 − A)^N`, is exact. See
   [per-window coin-flip planning](../reference/switchback-inference.md#per-window-coin-flip-planning).
-- **Ratio metrics** are supported. The denominator is judged for all units combined, so one
-  unit with few windows does not disable the metric. The metric has a point but no test
-  (`weak_denominator`) only when an arm's combined denominator is too noisy. Interval
-  coverage is not calibrated, and two limits matter with few windows:
-    - With 20 units, 14 daily windows, an 80/20 split and a denominator that varies by
-      about 40% from day to day, a quick simulation gave a false-positive rate of about
-      6% when testing at 5%.
-    - When each arm has only a few windows and the numerator does not move with the
-      denominator, the ratio is biased: by about 4% of its level in that design. Use more
-      windows or a more even split.
+- **Ratio metrics** compare the ratio of each arm's totals across units, weighted by each
+  unit's share of windows. It is not the average of the units' own ratios, so units with a
+  larger denominator count for more. More units and more windows both shrink the ratio's
+  bias. Interval coverage is not calibrated.
+- **A ratio's denominator is judged for all units combined**, so one unit with few windows
+  or no denominator does not disable the metric. An arm whose combined denominator is zero
+  gives no point (`zero_denominator`); one that is too noisy gives a point but no test
+  (`weak_denominator`).
 - **Stores with different window counts** are planned at one common `windows_per_unit`.
 - See the [capability matrix](../reference/capabilities-by-entry-point.md#per-window-coin-flip-switchback-by-method)
   for which metrics and options each route supports.

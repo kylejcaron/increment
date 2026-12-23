@@ -482,8 +482,8 @@ class FrameSwitchbackSource:
                 if zero is not None:
                     _reject_metric(
                         message=(
-                            f"Metric {metric.name!r} has a zero mean denominator in the pilot "
-                            f"({zero.arm} arm); a ratio has no planning spread."
+                            f"Metric {metric.name!r} has a zero mean denominator across the "
+                            f"pilot's units ({zero.arm} arm); a ratio has no planning spread."
                         ),
                         metric=metric.name,
                         reason=zero.reason,
