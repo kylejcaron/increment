@@ -64,6 +64,36 @@ def test_successful_receipt_skips_selection(
     assert prepush_tests.main() == 0
 
 
+def test_only_a_push_of_nothing_but_merges_skips_the_unit_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import prepush_tests
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "--initial-branch=main")
+    _git(root, "config", "user.email", "tests@example.com")
+    _git(root, "config", "user.name", "Tests")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "base")
+    _git(root, "switch", "-qc", "feature")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "pushed work")
+    _git(root, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(root, "switch", "-q", "main")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "main moves on")
+    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(root, "switch", "-q", "feature")
+    _git(root, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+    commands: list[list[str]] = []
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(prepush_tests, "_run", lambda command, _: commands.append(command) or 0)
+
+    assert prepush_tests.main() == 0
+    _git(root, "commit", "-q", "--allow-empty", "-m", "unpushed work")
+    assert prepush_tests.main() == 0
+
+    assert ["--testmon" in command for command in commands] == [False, True]
+
+
 def test_unit_marker_filter_rejects_integration_item() -> None:
     from scripts.test_changed import _marker_expression
 
