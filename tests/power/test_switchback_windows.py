@@ -48,6 +48,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from tests.estimation.test_contrast import _make_window_stats
 from tests.test_switchback_window_frame import A6, B6, _window_pilot_baseline
 
 
@@ -239,6 +240,28 @@ def test_planner_ratio_variance_matches_runtime_at_matched_inputs():
         (math.sqrt(closed_variance), closed_df), rel=1e-12
     )
     assert (runtime.se, runtime.dof) == pytest.approx((math.sqrt(5 / 8), 500 / 29), rel=1e-12)
+
+
+def test_ratio_pilot_reproduces_the_runtime_standard_error_across_unit_levels():
+    # Two small and two large units, whose ratios and denominator levels both differ.
+    flags = (True,) * 6 + (False,) * 2
+    small = (flags, (5, 9, 4, 8, 6, 7, 3, 5), (2, 3, 2, 3, 2, 3, 2, 3))
+    large = (flags, (90, 99, 84, 96, 93, 90, 61, 70), (20, 22, 19, 23, 21, 21, 20, 22))
+    units = (small, small, large, large)
+    runtime = window_ratio([series_moments(*unit) for unit in units], alpha=0.05)
+    pilot = SwitchbackWindowBaseline.from_pilot(
+        _make_window_stats(*units, aggregation="ratio", treatment_probability=0.75),
+        _assignment(0.75, "unit_cycle"),
+    )
+    # The 80% bound multiplies each arm's pooled variance: 4·5 treated and 4·1 control df.
+    unbounded = pilot.model_copy(
+        update={
+            "sd_treated": pilot.sd_treated / math.sqrt(_pilot_variance_bound(1.0, 20)),
+            "sd_control": pilot.sd_control / math.sqrt(_pilot_variance_bound(1.0, 4)),
+        }
+    )
+    planned_variance, _ = _closed_form_variance(4, unbounded)
+    assert runtime.se == pytest.approx(math.sqrt(planned_variance), rel=1e-12)
 
 
 # Task 6's asymmetric matched case: 6 treated and 2 control windows per unit.
@@ -779,6 +802,23 @@ def test_ratio_history_linearizes_each_stretch_at_its_own_ratio():
     baseline = _history((MATCHED_Y + shifted,), denominators=((1.0, 2.0) * 8,), windows_per_unit=8)
     assert baseline.sd_control == pytest.approx(
         math.sqrt(_pilot_variance_bound(9892 / 567, 14)), rel=1e-12
+    )
+
+
+def test_ratio_history_linearizes_at_the_ratio_across_units():
+    # R = (12 + 48)/(8 + 16) = 5/2 and D̄ = 3. Unit 1 has SS_yy = 14, SS_yd = 6, SS_dd = 4, so
+    # 14 - 30 + 25 = 9; unit 2 has a constant denominator and SS_yy = 16. Over 9·3 each, pooled.
+    baseline = _history(((1, 2, 3, 6), (10, 10, 14, 14)), denominators=((1, 1, 3, 3), (4, 4, 4, 4)))
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(25 / 54, 6)), rel=1e-12
+    )
+
+
+def test_ratio_history_allows_one_unit_with_a_zero_denominator():
+    # D̄ = 1/2 and both denominators are constant: spreads 0 and (47/7)/(1/4), pooled over df 14.
+    baseline = _history(((0,) * 8, MATCHED_Y), denominators=((0,) * 8, (1,) * 8))
+    assert baseline.sd_control == pytest.approx(
+        math.sqrt(_pilot_variance_bound(94 / 7, 14)), rel=1e-12
     )
 
 

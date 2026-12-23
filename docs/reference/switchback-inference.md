@@ -667,24 +667,33 @@ Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
 - The extra diagnostic cell (20 units, 14 windows, p = .8, minority count 56) refuses no
   repetitions under Welch. The forecast-adjusted interval is usable in 11 of 2,000, so its
   coverage is not an estimate.
-- Ratio metrics are not part of this calibration. In a quick simulation of 20 units, 14 daily
-  windows, p = .8 and a denominator with a within-unit coefficient of variation of 0.4, the
-  false-positive rate was about 6% at a nominal 5%. When each arm has
-  only a few windows and the numerator does not move with the denominator, the ratio is
-  biased: by about 4% of its level in that design. More windows or a more even split reduce it.
+- Ratio metrics are not part of this calibration; their interval coverage is not calibrated.
 
-### Per-window ratio denominators
+### Per-window ratios
 
-A per-window ratio takes the ratio of totals in each arm of each unit, then averages the
-unit differences weighted by their share of windows, `w_s`. A zero denominator in either arm
-of any kept unit gives `zero_denominator` and no point. Otherwise the denominator is judged for
-all units combined, so one unit with few windows does not disable the metric. For each arm:
+A per-window ratio is the ratio of each arm's totals across units, weighted by each unit's
+share of windows, `w_s`. It is not the average of the units' own ratios. More units and more
+windows both shrink its bias. With `Ȳ_s` and `D̄_s` a unit's mean numerator and denominator in
+an arm, and `n_s` its window count there:
 
-    rel = Σ w_s² · rel_s,        dof = rel² / Σ [(w_s² · rel_s)² / (n_s − 1)]
+    Ȳ = Σ w_s · Ȳ_s,        D̄ = Σ w_s · D̄_s,        R = Ȳ / D̄
 
-`rel_s` is the squared coefficient of variation of the unit's mean denominator in that arm and
-`n_s` its window count. When `t(1 − alpha/2, dof)² · rel ≥ 1`, `weak_denominator` keeps the
-point only and names the arm. A shared schedule counts as one unit.
+The point is the treated `R` minus the control `R`. Each window contributes `(Y − R·D) / D̄`.
+Its variance is the sum over arms and units of `w_s² · s² / n_s`, where `s²` is the sample
+variance of the contributions around that unit's own mean, with Satterthwaite degrees of
+freedom over the same terms. This is a first-order approximation. Planning from a pilot or
+from recorded windows uses the same contributions.
+
+The denominator is judged for all units combined, so one unit with few windows or no
+denominator does not disable the metric. `zero_denominator` means that `D̄` is zero in an arm,
+and gives no point. Otherwise, for each arm, with `v_s` the sample variance of the unit's
+denominators:
+
+    rel = Σ [w_s² · v_s / n_s] / D̄²
+
+Its degrees of freedom are Satterthwaite's over those terms. When
+`t(1 − alpha/2, dof)² · rel ≥ 1`, `weak_denominator` keeps the point only and names the arm.
+A shared schedule counts as one unit.
 
 ## Response meaning and independent certification
 

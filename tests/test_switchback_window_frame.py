@@ -657,15 +657,19 @@ def test_declared_allocation_defect_refuses_before_the_group_column_is_read(monk
     )
 
 
-def test_ratio_pilot_with_a_zero_treated_denominator_is_refused_for_planning():
-    experiment, reader = _frame_experiment(
-        {"a": A6, "b": B6},
-        independence_unit="unit_cycle",
-        metrics=("orders_per_session",),
-        sessions_zero=(("a", True),),
-    )
+def test_ratio_pilot_is_refused_only_when_no_unit_has_a_treated_denominator():
+    def pilot(*idle):
+        experiment, reader = _frame_experiment(
+            {"a": A6, "b": B6},
+            independence_unit="unit_cycle",
+            metrics=("orders_per_session",),
+            sessions_zero=tuple((unit, True) for unit in idle),
+        )
+        return planning_baseline(experiment, reader, "orders_per_session")
+
+    assert isinstance(pilot("a"), SwitchbackWindowBaseline)
     with pytest.raises(CodedError) as caught:
-        planning_baseline(experiment, reader, "orders_per_session")
+        pilot("a", "b")
     assert (caught.value.code, caught.value.context["reason"]) == (
         "source.frame.switchback.metric",
         "zero_denominator",
