@@ -6,6 +6,15 @@ An arm's relative variance is its variance of the mean over its mean squared,
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from math import sqrt
+
+import numpy as np
+from numpy.typing import NDArray
+
+_Lifts = Sequence[float] | NDArray[np.float64]
+_Pairs = Sequence[tuple[float, float]] | NDArray[np.float64]
+
 # Below this relative difference between the arm means, the two standard errors no longer
 # separate the arms.
 _EQUAL_MEANS = 1e-9
@@ -41,3 +50,35 @@ def corrected_log_ratio(y: float, q_control: float, q_treat: float) -> float:
     """``y`` less its small-sample bias: ``E log(mean) = log(mu) - q / 2`` per arm
     (Lajeunesse 2015), so the log ratio leans by ``(q_c - q_t) / 2``."""
     return y - (q_control - q_treat) / 2.0
+
+
+def leftover_bias_ratio(y: _Lifts, se: float, q: _Pairs) -> float:
+    """The bias left in the average of corrected lifts ``y``, over the standard error ``se``
+    of the range shown for it.
+
+    ``q`` holds each experiment's (control, treatment) relative variances, so its own
+    variance is ``q_c + q_t``. Per arm, ``E log(mean) - log(mu) = -q/2 + k/3 - 3 q**2 / 4``
+    to second order, with ``k`` the arm's third moment of its mean over ``mu**3``. After the
+    correction, ``k`` shows in the covariance of lift and variance across experiments:
+    ``|-(2/3) Cov(y, q_c + q_t) + (7/12) mean(q_c**2 - q_t**2)| / se``.
+    """
+    lifts, (q_c, q_t) = np.asarray(y, dtype=float), np.asarray(q, dtype=float).T
+    leftover = -2.0 / 3.0 * _covariance(lifts, q_c + q_t) + 7.0 / 12.0 * np.mean(q_c**2 - q_t**2)
+    return float(abs(leftover) / se)
+
+
+def percent_average_se(y: _Lifts, q: _Pairs) -> float:
+    """Standard error of the equal-weight average of corrected lifts ``y``.
+
+    A log ratio of skewed arms varies more than ``q_c + q_t``; the excess,
+    ``V = max(0, 2 Cov(y, q_t - q_c) + 1.5 mean(q_c**2 + q_t**2))``, is added to the mean
+    variance: ``SE**2 = (mean(q_c + q_t) + V) / K``.
+    """
+    lifts, (q_c, q_t) = np.asarray(y, dtype=float), np.asarray(q, dtype=float).T
+    excess = 2.0 * _covariance(lifts, q_t - q_c) + 1.5 * np.mean(q_c**2 + q_t**2)
+    return sqrt((np.mean(q_c + q_t) + max(0.0, excess)) / len(lifts))
+
+
+def _covariance(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+    """Sample covariance across experiments, from centered values."""
+    return float(np.dot(a - a.mean(), b - b.mean()) / (len(a) - 1))
