@@ -34,6 +34,25 @@ instructions for the current API.
   `estimation.contrast.percent_lift_unavailable` with `unsupported_construction`, and their
   additive effect is unchanged.
 
+## Switchback percent lift
+
+- Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
+  `level`, with `value_scale="relative"`. The additive effect moves to
+  `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.
+  Rows without a percent point (ratio, forecast-adjusted, nonpositive control or
+  zero denominator) keep `lift` empty and show the additive effect. Saved
+  switchback results from before this change read with
+  `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
+  with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
+  budget of the displayed interval (2α for a one-sided bounded percent set), the additive
+  interval fields `abs_lb`, `abs_ub`, `abs_alpha`, `abs_diff`, `abs_open_side`,
+  `abs_interval_available` and `abs_reference_kind`, and `decision_available`,
+  `mean_control`, `relative_confidence_set`, `relative_error_code` and
+  `relative_error_context`. Contrast
+  result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
+  `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
+  when there is no percent point.
+
 ## November audit repairs
 
 Corrections from the November package audit. Each item names what changed for
@@ -258,25 +277,6 @@ reading data:
   no pair of experiments overlaps in the analysis window.
 - Dashboard rendering avoids repeated searches through the same saved results.
   Estimates, intervals and saved-data formats are unchanged.
-
-## Switchback percent lift
-
-- Switchback readout rows put the percent lift in `lift`, `lower`, `higher` and
-  `level`, with `value_scale="relative"`. The additive effect moves to
-  `abs_diff`, `abs_lb`, `abs_ub` and `abs_alpha`, with `decision_scale="absolute"`.
-  Rows without a percent point (ratio, forecast-adjusted, nonpositive control or
-  zero denominator) keep `lift` empty and show the additive effect. Saved
-  switchback results from before this change read with
-  `relative_unavailable_reason="not_recorded"`. This is a pre-1.0 column change
-  with no deprecation period. Readout rows also carry `coverage_alpha`, the noncoverage
-  budget of the displayed interval (2α for a one-sided bounded percent set), the additive
-  interval fields `abs_lb`, `abs_ub`, `abs_alpha`, `abs_diff`, `abs_open_side`,
-  `abs_interval_available` and `abs_reference_kind`, and `decision_available`,
-  `mean_control`, `relative_confidence_set`, `relative_error_code` and
-  `relative_error_context`. Contrast
-  result frames gain `lift`, `lift_lb`, `lift_ub`, `mean_control` and
-  `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
-  when there is no percent point.
 
 ## Earlier release notes
 
