@@ -108,6 +108,8 @@ def test_float_estimators_match_exact_estimators_with_dropped_units():
     assert not np.isfinite(adjusted.point[1])
 
 
+@pytest.mark.slow
+@pytest.mark.parameter_recovery
 def test_campaign_cell_covers_near_nominal():
     record = run_cell(n_units=4, windows=48, p=0.5, rho=0.0, reps=400, seed=7)
     assert 0.90 <= record["coverage"] <= 0.99

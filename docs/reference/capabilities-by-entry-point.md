@@ -8432,6 +8432,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** request
 
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
 <span id="capability-ingresses-switchback-window-interactions-from_definitions"></span>
 
 #### Per-window coin-flip switchback by method — Definitions
@@ -8557,6 +8565,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** supported
 
 **Reason:** a declared calendar places timestamped events in windows as the dataframe route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
 
 **Stage:** request
 

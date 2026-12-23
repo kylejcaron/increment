@@ -277,6 +277,9 @@ def test_calendar_reads_yaml_spellings_and_round_trips():
         ("2026-03-02", timedelta(hours=1), "naive_start"),
         (datetime(2026, 3, 2, tzinfo=UTC), timedelta(0), "nonpositive_step"),
         (datetime(2026, 3, 2, tzinfo=UTC), -timedelta(hours=1), "nonpositive_step"),
+        (0, timedelta(hours=1), "numeric_start"),
+        ("1700000000.5", timedelta(hours=1), "numeric_start"),
+        (datetime(2026, 3, 2, tzinfo=UTC), 30, "numeric_step"),
     ],
 )
 def test_invalid_calendar_refuses_with_one_code(start, step, reason):

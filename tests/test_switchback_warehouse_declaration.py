@@ -4168,25 +4168,82 @@ def test_prepare_relations_without_forecasts_maps_to_no_columns(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("extra_rows", "key"),
+    ("replacements", "key"),
     [
-        pytest.param(
-            [_forecast_row("z", 0, 0), _forecast_row("c", 0, 0)], ("c", 0, 0), id="outside"
-        ),
-        pytest.param(
-            [_forecast_row("b", 1, 1), _forecast_row("a", 0, 0)], ("a", 0, 0), id="repeated"
-        ),
+        pytest.param([("z", 0, 0), ("c", 0, 0)], ("c", 0, 0), id="outside"),
+        pytest.param([("b", 0, 1), ("a", 0, 0)], ("a", 0, 0), id="repeated"),
+        pytest.param([], ("b", 1, 0), id="missing"),
     ],
 )
-def test_forecast_key_refusal_names_least_offending_key(tmp_path, extra_rows, key):
+def test_forecast_key_refusal_names_least_offending_key(tmp_path, replacements, key):
+    from datetime import date
+
+    import polars as pl
+
+    from increment import MetricSpec, from_switchback_frame
+    from increment.declarations import Method
+    from increment.semantics.design import Randomized
+
+    scheduled = [(unit, cycle, period) for unit in "ab" for cycle in (0, 1) for period in (0, 1)]
+    forecast_keys = [*scheduled[:-2], *replacements]
     err, _, _ = _run_cuped_error(
-        tmp_path, columns=_FORECAST_COLUMNS, rows=[*_all_forecast_rows(), *extra_rows]
+        tmp_path,
+        columns=_FORECAST_COLUMNS,
+        rows=[_forecast_row(*forecast_key) for forecast_key in forecast_keys],
     )
-    assert (err.code, err.context["reason"], err.context["key"]) == (
-        "source.frame.switchback.metric",
-        "forecast_keys",
-        key,
-    )
+    assert (err.code, err.context["reason"]) == ("source.frame.switchback.metric", "forecast_keys")
+    assert tuple(err.context[field] for field in ("unit", "cycle", "period")) == key
+
+    with pytest.raises(CodedError) as frame_refusal:
+        from_switchback_frame(
+            pl.DataFrame(
+                [
+                    {
+                        "unit": unit,
+                        "cycle": cycle,
+                        "period": period,
+                        "step": 0,
+                        "arm": "treatment" if (cycle + period) % 2 else "control",
+                        "purchase": 1,
+                    }
+                    for unit, cycle, period in scheduled
+                ]
+            ),
+            unit="unit",
+            cycle="cycle",
+            period="period",
+            step="step",
+            group="arm",
+            metrics=(
+                MetricSpec(
+                    name="orders",
+                    value_column="purchase",
+                    decision_method=Method.cuped(covariates="forecast"),
+                ),
+            ),
+            identification=Randomized(
+                control_group="control", allocation={"control": 0.5, "treatment": 0.5}
+            ),
+            assignment=_assignment(),
+            pre_assignment_forecasts=pl.DataFrame(
+                [
+                    {
+                        "unit": unit,
+                        "cycle": cycle,
+                        "period": period,
+                        "forecast_at": date(2025, 12, 31),
+                        "assigned_at": date(2026, 1, 1),
+                        "forecast": 1.5,
+                    }
+                    for unit, cycle, period in forecast_keys
+                ]
+            ),
+        )
+    frame_err = frame_refusal.value
+    assert (frame_err.code, frame_err.context["reason"]) == (err.code, err.context["reason"])
+    # The dataframe route refuses a short table by its row count, before it can name a key.
+    if replacements:
+        assert set(frame_err.context) == set(err.context)
 
 
 @pytest.mark.parametrize("name", ["store_id", "cycle", "period", "forecast_at", "assigned_at"])
