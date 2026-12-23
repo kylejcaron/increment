@@ -10,6 +10,7 @@ from increment.errors import refuse
 
 if TYPE_CHECKING:
     from increment._metric_specs import MetricSpec
+    from increment.semantics.assignment import SwitchbackAssignment
 
 type Reject = Callable[..., NoReturn]
 
@@ -171,12 +172,18 @@ def validate_switchback_metric_admission(
     schedule: Any = None,
     pre_assignment_forecasts: Any = None,
     warehouse_forecasts: bool | None = None,
+    assignment: SwitchbackAssignment | None = None,
+    fact_columns: Iterable[tuple[str, str | None]] = (),
 ) -> dict[str, str]:
     """Reject unsupported metric, plan, and forecast declarations for switchbacks.
 
     ``warehouse_forecasts`` is None on the dataframe route. On the warehouse route it says
     whether the declaration carries a ``forecasts`` relation, and CUPED is read from plan entries.
+    ``assignment`` is None on the dataframe route. ``fact_columns`` pairs each warehouse fact
+    with its value column; a fact with no column is an occurrence fact, which a calendar counts.
     """
+    calendar = assignment is not None and assignment.calendar is not None
+    occurrence_facts = frozenset(name for name, column in fact_columns if column is None)
     metrics = tuple(metrics)
     unsupported = [
         metric.name for metric in metrics if metric.type not in ("mean", "conversion", "ratio")
@@ -220,7 +227,16 @@ def validate_switchback_metric_admission(
                     reason="unsupported_measure",
                 )
             aggregation = getattr(measure, "aggregation", None)
-            if aggregation is not None and aggregation != "sum":
+            occurrence = calendar and getattr(measure, "fact", None) in occurrence_facts
+            if occurrence and aggregation not in (None, "count"):
+                refuse_switchback_metric(
+                    message=f"switchback metric {metric.name!r} counts calendar occurrences, so it supports only aggregation='count'",
+                    metric=metric.name,
+                    field="aggregation",
+                    reason="unsupported_measure",
+                    route="declare aggregation: count",
+                )
+            if aggregation is not None and aggregation != "sum" and not occurrence:
                 refuse_switchback_metric(
                     message=f"switchback metric {metric.name!r} declares aggregation={aggregation!r}, which switchback aggregation does not reproduce",
                     metric=metric.name,

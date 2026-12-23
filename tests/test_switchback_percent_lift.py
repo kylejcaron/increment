@@ -315,6 +315,8 @@ def _frame_result(
     rows: list[dict[str, Any]],
     plan: Any = None,
     reference: Any = None,
+    washout_steps: int = 0,
+    burnout_steps: int = 0,
 ):
     import polars as pl
 
@@ -363,7 +365,9 @@ def _frame_result(
         assignment=SwitchbackAssignment(
             periods_per_cycle=_SHAPE[law][2],
             sequence=sequence,
-            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            window=SwitchbackWindow(
+                washout_steps=washout_steps, observation_steps=1, burnout_steps=burnout_steps
+            ),
         ),
         contrast_references=(
             {"orders": reference if reference is not None else UnitCycleTApproximation()}
@@ -434,6 +438,22 @@ def test_warehouse_and_frame_percent_lift_agree(tmp_path, law, metric_type):
         assert result.lift is not None
         assert result.lift.lb is not None and result.lift.ub is not None
     assert_lift_agrees(warehouse, frame)
+
+
+@pytest.mark.filterwarnings("ignore:.*windows in the estimate")
+@pytest.mark.parametrize("law", ["independent", "shared", "fixed_count_unit", "window_unit_cycle"])
+def test_discarded_steps_leave_percent_lift_unchanged(law):
+    rows = _window_rows("unit_cycle", "mean") if law.startswith("window") else _rows(law, "mean")
+    # Step 1 is retained; washout and burn-out outcomes would scale both levels if kept.
+    logged = [
+        {**row, "step": step, "purchase": row["purchase"] * factor}
+        for row in rows
+        for step, factor in enumerate((100, 1, 1000))
+    ]
+    expected = _frame_result(law, "mean", rows)
+    actual = _frame_result(law, "mean", logged, washout_steps=1, burnout_steps=1)
+    assert expected.lift is not None
+    assert (actual.mean_control, actual.lift) == (expected.mean_control, expected.lift)
 
 
 def test_fixed_count_percent_lift_matches_hand_value(tmp_path):

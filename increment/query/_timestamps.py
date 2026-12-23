@@ -14,7 +14,7 @@ import sqlglot.expressions as sge
 from ibis.common.annotations import attribute
 
 
-def _utc_timestamp_literal(ts: ir.TimestampColumn, value: dt.datetime) -> ir.Scalar:
+def _utc_timestamp_literal(ts: ir.TimestampValue, value: dt.datetime) -> ir.Scalar:
     """Bind an instant as UTC; naive calendar timestamps are UTC, never host-local."""
     normalized = (
         value.replace(tzinfo=dt.UTC)

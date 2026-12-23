@@ -23,6 +23,7 @@ from increment.power.switchback_windows import SwitchbackWindowBaseline
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     SwitchbackAssignment,
+    SwitchbackCalendar,
     SwitchbackWindow,
 )
 from increment.semantics.design import Randomized
@@ -60,12 +61,14 @@ class _Outcome:
     context: dict[str, Any] = field(default_factory=dict)
 
 
-def _window_rows(units, *, window: SwitchbackWindow, washout_outcome=None, sessions_zero=()):
+def _window_rows(units, *, window: SwitchbackWindow, discarded_factor=1, sessions_zero=()):
+    """One row per logged step; washout and burn-out outcomes are scaled by ``discarded_factor``."""
     rows: list[dict[str, Any]] = []
+    observed = range(window.washout_steps, window.washout_steps + window.observation_steps)
     for unit, (arms, orders) in units.items():
         for cycle, (treated, y) in enumerate(zip(arms, orders, strict=True)):
-            for step in range(window.washout_steps + window.observation_steps):
-                washout = step < window.washout_steps
+            for step in range(window.steps_per_period):
+                outcome = float(y if step in observed else y * discarded_factor)
                 rows.append(
                     {
                         "unit": unit,
@@ -73,10 +76,8 @@ def _window_rows(units, *, window: SwitchbackWindow, washout_outcome=None, sessi
                         "period": 0,
                         "step": step,
                         "group": "treatment" if treated else "control",
-                        "orders": float(
-                            washout_outcome if washout and washout_outcome is not None else y
-                        ),
-                        "revenue": float(y),
+                        "orders": outcome,
+                        "revenue": outcome,
                         "sessions": 0 if (unit, treated) in sessions_zero else 2,
                     }
                 )
@@ -135,7 +136,7 @@ def _frame_experiment(  # noqa: PLR0913
     independence_unit="unit_cycle",
     metrics=("orders",),
     window=None,
-    washout_outcome=None,
+    discarded_factor=1,
     sessions_zero=(),
     allocation=None,
     contrast_reference=None,
@@ -147,6 +148,8 @@ def _frame_experiment(  # noqa: PLR0913
     step="step",
     with_schedule=False,
     extra_columns=None,
+    calendar=None,
+    timestamp=None,
 ):
     window = window or SwitchbackWindow(washout_steps=0, observation_steps=1)
     specs = []
@@ -185,6 +188,7 @@ def _frame_experiment(  # noqa: PLR0913
             probability_treated=probability, independence_unit=independence_unit
         ),
         window=window,
+        calendar=calendar,
     )
     references = {}
     if contrast_reference is not None:
@@ -193,7 +197,7 @@ def _frame_experiment(  # noqa: PLR0913
     forecasts = _forecast_rows(units) if "orders_adj" in metrics and with_forecasts else None
     rows = _name_roles(
         _window_rows(
-            units, window=window, washout_outcome=washout_outcome, sessions_zero=sessions_zero
+            units, window=window, discarded_factor=discarded_factor, sessions_zero=sessions_zero
         ),
         period=period,
         step=step,
@@ -205,6 +209,7 @@ def _frame_experiment(  # noqa: PLR0913
         cycle="cycle",
         period=period,
         step=step,
+        timestamp=timestamp,
         group="group",
         metrics=specs,
         identification=Randomized(control_group="control", allocation=allocation),
@@ -411,6 +416,28 @@ def test_window_law_reference_refuses_before_the_outcome_column_is_read(monkeypa
     )
 
 
+def test_calendar_placement_never_precedes_the_window_law_refusal():
+    # Every event time is null, so placing events would refuse on the calendar. The window-law
+    # refusal needs no data read and must come first.
+    calendar = SwitchbackCalendar(
+        start=datetime.datetime(2026, 3, 2, tzinfo=datetime.UTC),
+        step=datetime.timedelta(hours=1),
+    )
+    outcome = _run_window_frame_outcome(
+        units={"a": A6, "b": B6},
+        contrast_reference=UnitCycleTApproximation(),
+        calendar=calendar,
+        with_schedule=True,
+        timestamp="at",
+        step=None,
+        extra_columns={"at": None},
+    )
+    assert (outcome.code, outcome.context["reason"]) == (
+        "source.switchback.contrast_reference",
+        "window_law_reference",
+    )
+
+
 def test_ratio_and_forecast_metrics_run_under_window_law():
     ratio = _run_window_frame({"a": A6, "b": B6}, metrics=("orders_per_session",))
     assert ratio["orders_per_session"].method == "switchback_window_welch_t"
@@ -421,16 +448,22 @@ def test_ratio_and_forecast_metrics_run_under_window_law():
     assert forecast.estimate is not None
 
 
-def test_washout_steps_are_discarded_in_every_window():
-    window = SwitchbackWindow(washout_steps=1, observation_steps=1)
-    clean = _run_window_frame({"a": A6, "b": B6}, window=window, washout_outcome=0.0)["orders"]
-    dirty = _run_window_frame({"a": A6, "b": B6}, window=window, washout_outcome=1000.0)["orders"]
-    assert (dirty.estimate.value, dirty.standard_error, dirty.dof) == (
-        clean.estimate.value,
-        clean.standard_error,
-        clean.dof,
+@pytest.mark.parametrize("with_schedule", [False, True])
+def test_washout_and_burnout_steps_are_discarded_in_every_window(with_schedule):
+    # Discarded outcomes scale with the window's own outcome, so keeping any of them would move
+    # the difference; adding one constant to both arms would cancel.
+    rows = _run_window_frame(
+        {"a": A6, "b": B6},
+        window=SwitchbackWindow(washout_steps=1, observation_steps=1, burnout_steps=1),
+        discarded_factor=1000,
+        metrics=("orders", "orders_per_session"),
+        with_schedule=with_schedule,
     )
-    assert clean.estimate.value == pytest.approx(5 / 2)
+    orders = rows["orders"]
+    assert (orders.estimate.value, orders.standard_error, orders.dof) == pytest.approx(
+        (5 / 2, math.sqrt(17 / 24), 867 / 211), rel=1e-12
+    )
+    assert rows["orders_per_session"].estimate.value == pytest.approx(5 / 4, rel=1e-12)
 
 
 def test_two_primary_metrics_keep_their_own_decisions():
