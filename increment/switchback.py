@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
@@ -19,11 +19,17 @@ import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
 from increment._frame_switchback_metrics import (
-    forecast_column,
+    forecast_data,
     reduce_joint_metrics,
     validate_metric_columns,
 )
 from increment._frame_switchback_observations import reconcile_switchback_observations
+from increment._frame_validation import (
+    MissingForecast as MissingForecast,
+)
+from increment._frame_validation import (
+    classify_forecast_values as classify_forecast_values,
+)
 from increment._study import (
     SWITCHBACK_IDENTIFICATION,
     SwitchbackStudyEnvelope,
@@ -675,6 +681,7 @@ class RetainedPeriodSummaries:
     treatment_group: str
     values: dict[str, np.ndarray | list[Any]]
     window: SwitchbackWindow
+    forecasts: Mapping[str, np.ndarray | MissingForecast] = field(default_factory=dict)
 
 
 def _summarize_retained_periods(
@@ -957,34 +964,38 @@ def reduce_switchback_period_summaries(
     summaries: RetainedPeriodSummaries,
     keys: tuple[str, str, str],
     metadata: dict[str, Any],
+    forecast_columns: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Dispatch retained period summaries through the shared switchback reducers."""
     if not specs:
         return {}, {}
-    if all(spec.type == "ratio" for spec in specs):
+    columns_by_metric = forecast_columns or {}
+    if all(spec.type == "ratio" or spec.name in columns_by_metric for spec in specs):
         treated = (np.asarray(summaries.arms) == summaries.treatment_group).reshape(
             len(summaries.units), len(summaries.cycles), summaries.periods_per_cycle
         )
-        columns = dict.fromkeys(
-            column
-            for spec in specs
-            for column in (spec.y_column, spec.denominator)
-            if column is not None
-        )
+        totals: dict[str, np.ndarray] = {}
+        for spec in specs:
+            if spec.type == "ratio":
+                for column in (spec.y_column, spec.denominator):
+                    if column is not None:
+                        totals[column] = np.asarray(summaries.values[column])
+            else:
+                totals[spec.y_column] = np.asarray(summaries.values[spec.name])
         stats = reduce_joint_metrics(
             specs,
             assignment=assignment,
-            totals={column: np.asarray(summaries.values[column]) for column in columns},
+            totals=totals,
             treated=treated,
-            forecast_columns={},
-            forecast_frame=None,
-            keys=keys,
-            units=summaries.units,
-            cycles=summaries.cycles,
+            forecast_columns=columns_by_metric,
+            forecasts=summaries.forecasts,
             metadata=metadata,
-            reject=_reject_metric,
         )
         return stats, {}
+    if any(spec.name in columns_by_metric for spec in specs):
+        raise AssertionError(
+            "forecast-adjusted metrics cannot share a reducer batch with unadjusted metrics"
+        )
     if isinstance(sequence, FixedCountOrder):
         return _fixed_count_stats(assignment, specs, summaries), {}
     if sequence.independence_unit == "shared_block":
@@ -1685,7 +1696,6 @@ def _validate_metric_declarations(
         plan,
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
-        forecast_column=forecast_column,
     )
 
 
@@ -1971,12 +1981,16 @@ def from_switchback_panel(  # noqa: PLR0913, PLR0915
                     },
                     treated=aligned,
                     forecast_columns=forecasts,
-                    forecast_frame=pre_assignment_forecasts,
-                    keys=(unit, cycle, period),
-                    units=blocks.units,
-                    cycles=cycles,
+                    forecasts=forecast_data(
+                        pre_assignment_forecasts,
+                        forecasts,
+                        keys=(unit, cycle, period),
+                        units=blocks.units,
+                        cycles=cycles,
+                        periods=assignment.periods_per_cycle,
+                        reject=_reject_metric,
+                    ),
                     metadata=metadata,
-                    reject=_reject_metric,
                 )
             )
         for spec in specs:
