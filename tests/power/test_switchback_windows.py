@@ -13,7 +13,9 @@ from hypothesis import strategies as st
 from scipy.stats import nct, norm, t
 
 from increment._unit_cycle import window_admission_rule
+from increment.compatibility import _primary_arm_level
 from increment.errors import CodedError, InvalidRequestError
+from increment.estimation.contrast import WindowArmComparisons
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.estimation.switchback_windows import (
     series_moments,
@@ -22,14 +24,14 @@ from increment.estimation.switchback_windows import (
     window_difference,
     window_ratio,
 )
-from increment.power._switchback_guards import _ROUTES
-from increment.power.core import _pilot_variance_bound
-from increment.power.switchback import (
-    SwitchbackBaseline,
+from increment.power import (
     switchback_achieved_power,
     switchback_minimum_detectable_effect,
     switchback_required_blocks_or_units,
 )
+from increment.power._switchback_guards import _ROUTES
+from increment.power.core import _pilot_variance_bound
+from increment.power.switchback import SwitchbackBaseline
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
@@ -49,6 +51,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from increment.semantics.models import AnalysisPlan
 from tests.estimation.test_contrast import _make_window_stats
 from tests.test_switchback_window_frame import A6, B6, A, B, _window_pilot_baseline
 
@@ -83,6 +86,10 @@ def _baseline(
         sd_treated=control if sd_treated is None else sd_treated,
         mean_control=mean_control,
     )
+
+
+# One primary, orders: per arm it compiles to _procedure() split across the treated arms.
+_PLAN = AnalysisPlan(primary=("orders",))
 
 
 def _procedure(alpha=0.05, forecast_column=None, metric="orders", alternative="two-sided"):
@@ -144,6 +151,108 @@ def test_refusal_probability_many_short_window_units():
     ) == pytest.approx((15 / 8192) ** 20, rel=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("units", "windows", "expected"),
+    [(2, 4, 0.98507008), (2, 5, 0.89383168), (1, 7, 0.72784)],
+)
+def test_design_refusal_over_arms_matches_enumeration(units, windows, expected):
+    # Exact enumeration of the 3**windows label patterns per unit, arms B and C at 0.3 and the
+    # leftover 0.4 as control: the design refuses when some arm's pair fails in every unit.
+    assert switchback_schedule_refusal_probability(
+        _assignment({"B": 0.3, "C": 0.3}, "unit_cycle"), units, cycles_per_unit=windows
+    ) == pytest.approx(expected, rel=1e-8)
+
+
+def test_named_arm_refusal_is_its_pair_against_control():
+    # Arm B at 0.3 against control at 0.4; the third arm C counts toward neither side.
+    assert switchback_schedule_refusal_probability(
+        _assignment({"B": 0.3, "C": 0.3}, "unit_cycle"), 1, cycles_per_unit=7, arm="B"
+    ) == pytest.approx(0.4720096, rel=1e-9)
+
+
+def test_unknown_arm_is_a_registered_refusal():
+    with pytest.raises(CodedError) as caught:
+        switchback_schedule_refusal_probability(
+            _assignment({"B": 0.3, "C": 0.3}, "unit_cycle"), 1, cycles_per_unit=7, arm="Z"
+        )
+    assert (caught.value.code, caught.value.context["field"]) == (
+        "power.switchback.baseline",
+        "arm",
+    )
+
+
+def _enumerated_refused_arm_sets(windows, arm_probabilities, control):
+    # Exhaustive law of the arms whose pair refuses one unit's series. Label 0 is control;
+    # labels 1.. are the arms in mapping order.
+    weights = (control, *arm_probabilities.values())
+    law: dict[frozenset[int], float] = {}
+    for pattern in product(range(len(weights)), repeat=windows):
+        counts = [pattern.count(label) for label in range(len(weights))]
+        refused = frozenset(
+            arm for arm in range(1, len(weights)) if counts[0] <= 1 or counts[arm] <= 1
+        )
+        law[refused] = law.get(refused, 0.0) + math.prod(weights[label] for label in pattern)
+    return law
+
+
+def _enumerated_design_refusal(windows, units, arm_probabilities, control):
+    # Some arm keeps no series when, in every unit, its pair refuses.
+    law = _enumerated_refused_arm_sets(windows, arm_probabilities, control)
+    total = 0.0
+    for combo in product(law.items(), repeat=units):
+        if frozenset.intersection(*(refused for refused, _ in combo)):
+            total += math.prod(mass for _, mass in combo)
+    return total
+
+
+@pytest.mark.parametrize(
+    ("units", "arms"),
+    [
+        (1, {"B": 0.1, "C": 0.15, "D": 0.2, "E": 0.1, "F": 0.2}),
+        (2, {"B": 0.1, "C": 0.15, "D": 0.2, "E": 0.1, "F": 0.2}),
+        (1, {f"A{i}": 0.05 for i in range(10)}),
+    ],
+)
+def test_design_refusal_over_five_and_ten_arms_matches_enumeration(units, arms):
+    windows = 4
+    control = 1 - math.fsum(arms.values())
+    assert switchback_schedule_refusal_probability(
+        _assignment(arms, "unit_cycle"), units, cycles_per_unit=windows
+    ) == pytest.approx(_enumerated_design_refusal(windows, units, arms, control), rel=1e-9)
+
+
+def test_design_refusal_over_ten_arms_is_refused_with_bounds():
+    # The exact design refusal costs about 3**arms terms, so past ten arms it refuses with
+    # bounds: the largest arm refusal to the power of the series, and their capped sum.
+    arms = {f"A{i}": 0.05 for i in range(11)}
+    windows, units = 4, 2
+    control = 1 - math.fsum(arms.values())
+    law = _enumerated_refused_arm_sets(windows, arms, control)
+    per_arm = [
+        sum(mass for refused, mass in law.items() if arm in refused) ** units
+        for arm in range(1, len(arms) + 1)
+    ]
+    with pytest.raises(CodedError) as caught:
+        switchback_schedule_refusal_probability(
+            _assignment(arms, "unit_cycle"), units, cycles_per_unit=windows
+        )
+    context = caught.value.context
+    assert (caught.value.code, context["reason"], context["field"]) == (
+        "power.switchback.n",
+        "design_refusal_too_costly",
+        "probability_treated",
+    )
+    assert context["lower"] == pytest.approx(max(per_arm), rel=1e-9)
+    assert context["upper"] == pytest.approx(min(1.0, math.fsum(per_arm)), rel=1e-9)
+
+
+def test_one_arm_mapping_design_refusal_is_the_two_arm_refusal():
+    # p = 1/2 with T = 4: A = 6/16 and the unit is refused with 1 - A; two units square it.
+    assert switchback_schedule_refusal_probability(
+        _assignment({"B": 0.5}, "unit_cycle"), 2, cycles_per_unit=4
+    ) == pytest.approx(25 / 64, rel=1e-12)
+
+
 def test_shared_window_refusal_probability_needs_one_cycle_per_unit():
     with pytest.raises(CodedError) as caught:
         switchback_schedule_refusal_probability(
@@ -199,7 +308,7 @@ def test_forecast_adjusted_procedure_refuses_in_planner():
         switchback_window_power(
             4, 1.0, _baseline(p=0.5, T=48, sd=2.0), _procedure(forecast_column="forecast")
         )
-    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.code == "power.switchback.plan"
 
 
 def test_planner_variance_matches_runtime_at_matched_inputs():
@@ -256,6 +365,7 @@ def test_ratio_pilot_reproduces_the_runtime_standard_error_across_unit_levels():
         _make_window_stats(*units, aggregation="ratio", treatment_probability=0.75),
         _assignment(0.75, "unit_cycle"),
     )
+    assert isinstance(pilot.sd_treated, float) and isinstance(pilot.sd_control, float)
     # The 80% bound multiplies each arm's pooled variance: 4·5 treated and 4·1 control df.
     unbounded = pilot.model_copy(
         update={
@@ -339,7 +449,7 @@ def test_pilot_baseline_refuses_a_forecast_adjusted_metric():
         _window_pilot_baseline(
             units={"a": B6, "b": B6}, independence_unit="unit_cycle", metric="orders_adj"
         )
-    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.code == "power.switchback.baseline"
 
 
 @pytest.mark.parametrize(
@@ -508,14 +618,14 @@ def test_nonfinite_window_delta_is_refused(delta):
 def test_forecast_adjusted_procedure_names_its_field():
     with pytest.raises(CodedError) as caught:
         switchback_window_power(4, 1.0, _baseline(0.5, 8), _procedure(forecast_column="forecast"))
-    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.code == "power.switchback.plan"
     assert caught.value.context["field"] == "forecast_column"
 
 
 def test_mismatched_metric_names_its_field():
     with pytest.raises(CodedError) as caught:
         switchback_window_power(4, 1.0, _baseline(0.5, 8), _procedure(metric="revenue"))
-    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.code == "power.switchback.plan"
     assert caught.value.context["field"] == "metric"
 
 
@@ -557,8 +667,8 @@ def test_one_sided_power_uses_the_favorable_tail():
 
 def _call_window_solver(solver, baseline, procedure):
     if solver == "minimum_detectable_effect":
-        return switchback_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
-    return switchback_required_blocks_or_units(1.0, baseline, procedure, target_power=0.8)
+        return switchback_window_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
+    return switchback_window_required_size(1.0, baseline, procedure, target_power=0.8)
 
 
 def test_mde_four_units_is_the_closed_form():
@@ -689,14 +799,14 @@ def test_mde_at_p_three_quarters_matches_hand_arithmetic():
 
 def test_public_solvers_dispatch_window_baselines():
     baseline, procedure = _baseline(0.5, 48), _procedure(alpha=0.05)
-    assert switchback_achieved_power(4, 1.0, baseline, procedure) == switchback_window_power(
+    assert switchback_achieved_power(4, 1.0, baseline, _PLAN) == switchback_window_power(
         4, 1.0, baseline, procedure
     )
     assert switchback_minimum_detectable_effect(
-        4, baseline, procedure, target_power=0.8
+        4, baseline, _PLAN
     ) == switchback_window_minimum_detectable_effect(4, baseline, procedure, target_power=0.8)
     assert switchback_required_blocks_or_units(
-        1.0, baseline, procedure, target_power=0.8
+        1.0, baseline, _PLAN
     ) == switchback_window_required_size(1.0, baseline, procedure, target_power=0.8)
 
 
@@ -704,7 +814,7 @@ def test_public_solvers_dispatch_window_baselines():
 def test_forecast_adjusted_procedure_refuses_in_both_solvers(solver):
     with pytest.raises(CodedError) as caught:
         _call_window_solver(solver, _baseline(0.5, 48), _procedure(forecast_column="forecast"))
-    assert caught.value.code == "power.switchback.procedure"
+    assert caught.value.code == "power.switchback.plan"
 
 
 def test_mde_target_the_null_already_meets_returns_the_null():
@@ -899,17 +1009,36 @@ def test_history_refusal_names_the_reason(reason, kwargs):
     assert caught.value.context["reason"] == reason
 
 
-def test_fixed_count_history_refuses_as_a_non_window_law():
+@pytest.mark.parametrize(
+    ("assignment", "reason", "route_names"),
+    [
+        (_fixed_count_assignment(), "non_window_law", "SwitchbackBaseline"),
+        (_window_assignment({"B": 0.2, "C": 0.2}), "several_arm_history", "planning_baseline"),
+    ],
+)
+def test_history_of_an_unplannable_law_refuses_with_its_route(assignment, reason, route_names):
     with pytest.raises(CodedError) as caught:
         SwitchbackWindowBaseline.from_control_windows(
-            assignment=_fixed_count_assignment(),
+            assignment=assignment,
             metric="orders",
             control="control",
             treatment="treatment",
             observed=(MATCHED_Y,),
         )
     assert caught.value.code == "power.switchback.baseline"
-    assert caught.value.context["reason"] == "non_window_law"
+    assert caught.value.context["reason"] == reason
+    assert route_names in str(caught.value.context["route"])
+
+
+def test_per_arm_fixed_count_design_value_bounds_the_pairs():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = switchback_schedule_refusal_probability(assignment, 4)
+    pairs = [switchback_schedule_refusal_probability(assignment, 4, arm=arm) for arm in ("B", "C")]
+    assert max(pairs) <= design <= sum(pairs)
 
 
 def test_window_relative_mde_times_control_level_is_the_additive_mde():
@@ -1034,3 +1163,215 @@ def test_ratio_pilot_has_no_percent_base():
     stats = _make_window_stats(ratio_a, ratio_b, aggregation="ratio")
     baseline = SwitchbackWindowBaseline.from_pilot(stats, _assignment(0.5, "unit_cycle"))
     assert baseline.mean_control is None
+
+
+def _arm_baseline(probabilities, windows, arms, *, independence="unit_cycle"):
+    """Several-arm window baseline; arms maps each treated group to (sd_treated, sd_control, mean_control)."""
+    shared = independence == "shared_block"
+    return SwitchbackWindowBaseline(
+        assignment=SwitchbackAssignment(
+            sequence=BernoulliWindowOrder(
+                probability_treated=probabilities, independence_unit=independence
+            ),
+            window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+        ),
+        metric="orders",
+        control_group="control",
+        windows_per_unit=None if shared else windows,
+        sd_control={group: sd_c for group, (_, sd_c, _) in arms.items()},
+        sd_treated={group: sd_t for group, (sd_t, _, _) in arms.items()},
+        mean_control={group: mean for group, (_, _, mean) in arms.items()},
+    )
+
+
+_ARMS = {"a": (2.0, 2.0, 10.0), "b": (4.0, 2.0, 10.0)}
+_ARM_P = {"a": 0.3, "b": 0.2}
+
+
+def test_several_arm_pair_admits_on_its_own_probability_against_control():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    result = switchback_achieved_power(40, 0.5, baseline, _PLAN, arm="a")
+    # Control keeps the mass the arms leave: 1 - 0.3 - 0.2 = 0.5. The pair admits a window
+    # law when the arm and the control each number at least two of the 16 windows.
+    windows, p_arm, p_control = 16, 0.3, 0.5
+    admitted = sum(
+        math.comb(windows, a)
+        * math.comb(windows - a, c)
+        * p_arm**a
+        * p_control**c
+        * (1 - p_arm - p_control) ** (windows - a - c)
+        for a in range(2, windows + 1)
+        for c in range(2, windows - a + 1)
+    )
+    assert result.arm == "a"
+    assert result.admission_probability == pytest.approx(1 - (1 - admitted) ** 40, rel=1e-12)
+
+
+def test_several_arm_power_plans_each_arm_at_its_share_of_alpha():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    result = switchback_achieved_power(40, 0.5, baseline, _PLAN, arm="b")
+    assert result.standard_error is not None
+    # Two treated arms split alpha: each arm's two-sided test runs at 0.025.
+    critical = t.isf(0.025 / 2, result.df)
+    expected = result.admission_probability * norm.cdf(0.5 / result.standard_error - critical)
+    assert result.power == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("planned", "replayed"),
+    [
+        (
+            lambda baseline: switchback_achieved_power(40, 0.5, baseline, _PLAN, arm="b"),
+            lambda baseline, rule: switchback_window_power(40, 0.5, baseline, rule, arm="b"),
+        ),
+        (
+            lambda baseline: switchback_minimum_detectable_effect(40, baseline, _PLAN, arm="b"),
+            lambda baseline, rule: switchback_window_minimum_detectable_effect(
+                40, baseline, rule, target_power=0.8, arm="b"
+            ),
+        ),
+        (
+            lambda baseline: switchback_required_blocks_or_units(0.5, baseline, _PLAN, arm="b"),
+            lambda baseline, rule: switchback_window_required_size(
+                0.5, baseline, rule, target_power=0.8, arm="b"
+            ),
+        ),
+    ],
+    ids=["power", "minimum_effect", "required_size"],
+)
+def test_several_arm_result_records_its_per_arm_rule(planned, replayed):
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    result = planned(baseline)
+    # The result records the rule each arm is judged under, so replaying it reproduces the result.
+    assert result.power is not None
+    assert result.procedure.alpha == _primary_arm_level(0.05, 1, 2)
+    assert replayed(baseline, result.procedure) == result
+
+
+def test_several_arm_power_without_an_arm_refuses_and_names_the_arm_route():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    with pytest.raises(CodedError) as caught:
+        switchback_achieved_power(40, 0.5, baseline, _PLAN)
+    assert caught.value.code == "power.switchback.arm"
+
+
+def test_several_arm_power_with_an_unknown_arm_refuses():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    with pytest.raises(CodedError) as caught:
+        switchback_achieved_power(40, 0.5, baseline, _PLAN, arm="zz")
+    assert caught.value.code == "power.switchback.arm"
+
+
+def test_several_arm_required_size_without_an_arm_is_the_size_every_arm_attains():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    sizes: list[int] = []
+    for group in _ARM_P:
+        size = switchback_required_blocks_or_units(
+            0.5, baseline, _PLAN, target_power=0.8, arm=group
+        ).n
+        assert size is not None
+        sizes.append(size)
+    overall = switchback_required_blocks_or_units(0.5, baseline, _PLAN, target_power=0.8)
+    assert overall.n == max(sizes)
+
+
+def test_several_arm_minimum_effect_without_an_arm_reports_the_hardest_arm():
+    baseline = _arm_baseline(_ARM_P, 16, _ARMS)
+    per_arm = {
+        group: switchback_minimum_detectable_effect(
+            40, baseline, _PLAN, target_power=0.8, arm=group
+        )
+        for group in _ARM_P
+    }
+    overall = switchback_minimum_detectable_effect(40, baseline, _PLAN, target_power=0.8)
+    deltas: dict[str, float] = {}
+    for group in _ARM_P:
+        delta = per_arm[group].delta
+        assert delta is not None
+        deltas[group] = delta
+    hardest = max(deltas, key=deltas.__getitem__)
+    assert overall.arm == hardest
+    assert overall.delta == pytest.approx(deltas[hardest])
+
+
+def test_several_arm_pilot_gives_each_arm_its_own_two_arm_spreads():
+    assignment = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=_ARM_P, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    other = ((False, True, True, False, True), (3, 8, 6, 2, 9))
+    stats_a = _make_window_stats(A, B, treatment_group="a")
+    stats_b = _make_window_stats(A, other, treatment_group="b")
+    pilot = WindowArmComparisons(
+        metric="orders",
+        control_group="control",
+        independence_grain="unit_cycle",
+        treatment_probabilities={"a": 0.3, "b": 0.2},
+        comparisons=(stats_a, stats_b),
+        windows=4,
+    )
+    baseline = SwitchbackWindowBaseline.from_pilot(pilot, assignment)
+    pair_a = SwitchbackWindowBaseline.from_pilot(stats_a, _assignment(0.5, "unit_cycle"))
+    pair_b = SwitchbackWindowBaseline.from_pilot(stats_b, _assignment(0.5, "unit_cycle"))
+    assert baseline.treated_arms == ("a", "b")
+    assert isinstance(baseline.sd_treated, dict)
+    assert isinstance(baseline.sd_control, dict)
+    assert isinstance(baseline.mean_control, dict)
+    assert baseline.sd_treated["a"] == pytest.approx(pair_a.sd_treated)
+    assert baseline.sd_control["b"] == pytest.approx(pair_b.sd_control)
+    assert baseline.mean_control["a"] == pytest.approx(pair_a.mean_control)
+
+
+def test_two_arm_baseline_serializes_scalar_spreads_and_its_group():
+    baseline = SwitchbackWindowBaseline.from_pilot(
+        _make_window_stats(A, B), _assignment(0.5, "unit_cycle")
+    )
+    payload = baseline.model_dump(mode="json")
+    assert payload["treatment_group"] == "treatment"
+    assert isinstance(payload["sd_control"], float)
+    assert isinstance(payload["sd_treated"], float)
+
+
+def _several_arm_pilot_baseline(*, ratio=False) -> SwitchbackWindowBaseline:
+    assignment = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=_ARM_P, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    other = ((False, True, True, False, True), (3, 8, 6, 2, 9))
+    aggregation = "ratio" if ratio else "sum"
+
+    def with_denominators(*series):
+        if not ratio:
+            return series
+        return tuple((*unit, (1,) * len(unit[1])) for unit in series)
+
+    pilot = WindowArmComparisons(
+        metric="orders",
+        control_group="control",
+        independence_grain="unit_cycle",
+        treatment_probabilities=_ARM_P,
+        comparisons=(
+            _make_window_stats(
+                *with_denominators(A, B), treatment_group="a", aggregation=aggregation
+            ),
+            _make_window_stats(
+                *with_denominators(A, other), treatment_group="b", aggregation=aggregation
+            ),
+        ),
+        windows=8,
+    )
+    return SwitchbackWindowBaseline.from_pilot(pilot, assignment)
+
+
+def test_two_arm_repr_omits_the_several_arm_fields():
+    stats = _make_window_stats(A, B)
+    baseline = SwitchbackWindowBaseline.from_pilot(stats, _assignment(0.5, "unit_cycle"))
+    text = repr(baseline)
+    assert text.startswith("SwitchbackWindowBaseline(assignment=")
+    assert "treatment_group='treatment'" in text
+    assert "metric_kind" not in text
+
+
+def test_several_arm_repr_shows_its_metric_kind():
+    text = repr(_several_arm_pilot_baseline(ratio=True))
+    assert "metric_kind='ratio'" in text

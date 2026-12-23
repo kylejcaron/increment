@@ -167,8 +167,6 @@ def draw_switchback_schedule(
             route=(
                 "add cycles or units; switchback_schedule_refusal_probability "
                 "estimates the redraw rate"
-                if len(arms) == 1
-                else "add cycles or units"
             ),
         )
 

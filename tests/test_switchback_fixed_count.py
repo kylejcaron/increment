@@ -1431,17 +1431,35 @@ def test_absent_responses_in_two_treatment_arms_locate_each_pair_at_its_own_arm(
         assert row.failure_context["first_missing_key"][2] == period
 
 
-def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
-    _, resolver = _run_frame(
-        _repeated_three_arm_frame(),
+def test_planning_baseline_removes_each_arms_fitted_shift_from_its_own_pair():
+    experiment, resolver = _run_frame(
+        _repeated_three_arm_frame(_SUPPORTED_SCHEDULE, unit_scale=(1.0, 0.5, 1.5, -0.5)),
         _arm_assignment(6, {"B": 2, "C": 2}),
         {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3},
     )
     source = bound_source(resolver)
-    with pytest.raises(InvalidRequestError) as caught:
-        source.planning_baseline(source.metrics[0])
-    assert caught.value.code == "power.switchback.baseline"
-    assert caught.value.context["reason"] == "per_arm_counts"
+    metric = source.metrics[0]
+    runtime: dict[str, float] = {}
+    for row in contrast_rows(view_readout(experiment, resolver)):
+        assert row.estimate is not None
+        runtime[row.treatment_group] = row.estimate.value
+    baseline = source.planning_baseline(metric)
+    # The arms' runtime deltas differ, so each arm's planning shift must match its own estimate.
+    assert runtime["B"] != pytest.approx(runtime["C"])
+    assert baseline.delta_ref == pytest.approx(runtime)
+
+
+def test_planning_baseline_refuses_an_arm_with_unobserved_responses():
+    complete = _repeated_three_arm_frame(_SUPPORTED_SCHEDULE).with_columns(
+        pl.col("value").alias("other")
+    )
+    frame, _ = _without_other_step(complete, period=0)
+    frame, _ = _without_other_step(frame, period=1)
+    _, resolver = _three_arm_experiment(frame)
+    source = bound_source(resolver)
+    with pytest.raises(CodedError) as caught:
+        source.planning_baseline(_source_metric(source, "other"))
+    assert caught.value.code == "source.frame.switchback.response_unobserved"
 
 
 def _multi_arm_frame_refusal(frame=None, *, metrics=None, plan=None, references=None):

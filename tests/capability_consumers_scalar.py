@@ -762,12 +762,73 @@ MULTI_ARM_SCHEDULE_CAPABILITIES = ConsumerContract(
                 "test_multi_arm_draw_redraws_until_every_pair_has_support",
             ),
         ),
+        _e(
+            "schedule-refusal-probability",
+            "switchback_schedule_refusal_probability",
+            "power",
+            "Schedule refusal probability",
+            "supported",
+            evidence=(
+                "tests/power/test_switchback_schedule.py::"
+                "test_design_refusal_beyond_work_limit_refuses_with_a_bracket",
+            ),
+        ),
+    ),
+)
+
+
+SWITCHBACK_PROFILE_PLAN = ConsumerContract(
+    "switchback-profile-plan",
+    (
+        _e(
+            "several-arms-dataframe",
+            "switchback_profile_plan",
+            "from_switchback_panel",
+            "several treatment arms from a dataframe pilot return one grid per arm",
+            "supported",
+            evidence=(
+                "tests/power/test_switchback_profiles.py::"
+                "test_multi_arm_profile_plan_counts_each_arm_per_grid_point",
+                "tests/test_switchback_fixed_count.py::"
+                "test_planning_baseline_removes_each_arms_fitted_shift_from_its_own_pair",
+            ),
+        ),
+        _e(
+            "warehouse-planning",
+            "switchback planning baseline",
+            "from_definitions",
+            "the warehouse planning baseline refuses at every arm count, several arms included; "
+            "the dataframe route is the route forward",
+            "unfinished",
+            reason="the warehouse planning baseline refuses at every arm count",
+            stage="construction",
+            evidence=(
+                "tests/test_switchback_warehouse_declaration.py::"
+                "test_warehouse_planning_baseline_refuses_without_reading",
+            ),
+        ),
+        _e(
+            "moment-t-two-arm",
+            "switchback baseline",
+            "power",
+            "the paired-mean switchback baseline refuses fixed-count schedules "
+            "and names the profile plan",
+            "refused",
+            codes=("power.switchback.baseline",),
+            reason="the moment-t baseline refuses fixed-count schedules; the profile plan sizes them",
+            stage="construction",
+            evidence=(
+                "tests/power/test_switchback_profiles.py::"
+                "test_moment_baseline_refusal_routes_to_the_profile_plan",
+            ),
+        ),
     ),
 )
 
 
 CONSUMER_CONTRACTS = (
     MULTI_ARM_SCHEDULE_CAPABILITIES,
+    SWITCHBACK_PROFILE_PLAN,
     RATIO_DENOMINATOR_ADVISORY,
     SWITCHBACK_FORECAST,
     SWITCHBACK_PLAN,

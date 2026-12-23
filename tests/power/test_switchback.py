@@ -15,17 +15,12 @@ from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.power import (
     SwitchbackBaseline,
     SwitchbackPowerResult,
-)
-from increment.power import (
-    switchback_achieved_power as achieved,
-)
-from increment.power import (
-    switchback_minimum_detectable_effect as mde,
-)
-from increment.power import (
-    switchback_required_blocks_or_units as required,
+    switchback_achieved_power,
 )
 from increment.power.switchback import _coefficients, _quadratic_roots, _variance
+from increment.power.switchback import _two_arm_achieved_power as achieved
+from increment.power.switchback import _two_arm_minimum_detectable_effect as mde
+from increment.power.switchback import _two_arm_required_blocks_or_units as required
 from increment.semantics.assignment import (
     IndependentBernoulliOrder,
     SharedScheduleOrder,
@@ -139,13 +134,13 @@ def test_power_and_required_n_replay_the_recorded_effect_at_a_large_null():
     p = procedure(null_abs=float(2**53))
     effect = 2**53 + 1
     result = achieved(20, effect, b, p)
-    assert result.delta is not None
+    assert result.delta is not None and isinstance(result.baseline, SwitchbackBaseline)
     replay = achieved(20, result.delta, result.baseline, result.procedure)
     assert result.power == replay.power
     assert result.power == pytest.approx(p.alpha)
 
     sizing = required(effect, b, p, target_power=0.8)
-    assert sizing.delta is not None
+    assert sizing.delta is not None and isinstance(sizing.baseline, SwitchbackBaseline)
     replay_sizing = required(sizing.delta, sizing.baseline, sizing.procedure, target_power=0.8)
     assert sizing.n is None
     assert sizing.n_unavailable_reason == "non_favorable_effect"
@@ -751,12 +746,6 @@ def unchecked_change(model, path, value, mode):
             1,
             "definition.assignment.carryover_order_range",
         ),
-        ("procedure", "alpha", 0.0, "model.field.range"),
-        ("procedure", "alpha", 0.5, "decision.arm_decision.one_sided_alpha"),
-        ("procedure", "null_abs", math.inf, "model.field.nonfinite"),
-        ("procedure", "alternative", "invalid", "model.field.literal"),
-        ("procedure", "family.kind", "bonferroni", "model.field.literal"),
-        ("procedure", "inference.kind", "sequential", "model.field.literal"),
     ],
 )
 def test_solvers_revalidate_before_calculation(solver, mode, input_name, path, value, code):
@@ -807,19 +796,16 @@ def test_solvers_accept_valid_nested_models_in_mapping(solver, mapping):
     assert forged.assignment is assignment
 
 
-@pytest.mark.parametrize("input_name", ["baseline", "procedure"])
 @pytest.mark.parametrize("value", [None, {}, "invalid"])
-def test_solvers_reject_wrong_input_types(solver, input_name, value):
-    inputs = {"baseline": baseline(), "procedure": procedure()}
-    inputs[input_name] = value
+def test_solvers_reject_wrong_baseline_types(solver, value):
     with pytest.raises(InvalidRequestError) as exc:
-        solver(inputs["baseline"], inputs["procedure"])
-    assert exc.value.code == f"power.switchback.{input_name}"
+        solver(value, procedure())
+    assert exc.value.code == "power.switchback.baseline"
 
 
 def test_numpy_integer_n_matches_python_int():
     b, p = baseline(), procedure()
-    assert achieved(np.int64(20), 1.0, b, p) == achieved(20, 1.0, b, p)  # ty: ignore[no-matching-overload]
+    assert achieved(np.int64(20), 1.0, b, p) == achieved(20, 1.0, b, p)  # ty: ignore[invalid-argument-type]
 
 
 def test_solvers_consume_validated_copies(solver):
@@ -827,16 +813,12 @@ def test_solvers_consume_validated_copies(solver):
     expected = solver(b, p)
     object.__setattr__(b, "sd_a", "1.0")
     object.__setattr__(b.assignment.sequence, "probability_ct", "0.75")
-    object.__setattr__(p, "null_abs", "0.0")
-    object.__setattr__(p, "alpha", "0.05")
     result = solver(b, p)
     assert result == expected
     assert result.baseline is not b
     assert result.baseline.assignment is not b.assignment
     assert result.baseline.assignment.sequence is not b.assignment.sequence
-    assert result.procedure is not p
     assert b.sd_a == "1.0"
-    assert p.alpha == "0.05"
 
 
 def test_models_frozen_serializable_and_public_exports():
@@ -850,7 +832,7 @@ def test_models_frozen_serializable_and_public_exports():
             setattr(obj, field, value)
     assert SwitchbackPowerResult.model_validate_json(row.model_dump_json()) == row
     assert estimators.SwitchbackBaseline is SwitchbackBaseline
-    assert estimators.switchback_achieved_power is achieved
+    assert estimators.switchback_achieved_power is switchback_achieved_power
     with pytest.raises(InvalidRequestError):
         SwitchbackPowerResult.model_validate(dict(row.model_dump(), mde_unavailable_reason=None))
 
@@ -1080,7 +1062,7 @@ def test_single_shared_block_now_refuses_at_construction_not_only_at_planning():
 
 def test_relative_mde_is_the_absolute_mde_over_the_control_level():
     row = mde(12, baseline(mean_control=40.0, sd_control=12.0), procedure(), target_power=0.8)
-    assert row.mde_abs is not None
+    assert row.mde_abs is not None and row.mde_relative is not None
     assert row.mde_relative * 40.0 == pytest.approx(row.mde_abs, rel=1e-15)
 
 

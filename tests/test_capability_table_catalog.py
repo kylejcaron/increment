@@ -219,4 +219,26 @@ def test_multi_arm_schedule_capabilities_are_standalone_not_route_claims():
         (clause.condition, resolve_cell((clause,))[0][1].status) for clause in row.family_clauses
     ] == [
         ("Multi-arm schedule draw with pair support", "supported"),
+        ("Schedule refusal probability", "supported"),
     ]
+
+
+def test_several_arm_profile_planning_is_supported_on_the_dataframe_route_only():
+    from tests.capability_entry_point_catalog import ENTRY_ROWS, resolve_cell
+
+    rows = {row.id: row for row in ENTRY_ROWS}
+    row = rows["switchback-profile-plan"]
+    statuses = {
+        ingress: [display.status for _, display in resolve_cell(row.bindings[ingress])]
+        for ingress in INGRESSES
+    }
+    assert statuses["from_switchback_panel"] == ["supported"]
+    assert statuses["from_definitions"] == ["unfinished"]
+    assert all(
+        statuses[ingress] == ["no_disposition"]
+        for ingress in INGRESSES
+        if ingress not in {"from_switchback_panel", "from_definitions"}
+    )
+    assert [
+        (clause.condition, resolve_cell((clause,))[0][1].status) for clause in row.family_clauses
+    ] == [("Moment-t switchback baseline stays two-arm", "refused")]

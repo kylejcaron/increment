@@ -370,12 +370,9 @@ Two depots share each two-period block; CT is more likely than TC but
 each depot still receives treatment in half its periods.
 
 ```python
+from increment import AnalysisPlan, MetricSpec
 from increment.estimators import SharedScheduleOrder, SwitchbackAssignment, SwitchbackWindow
-from increment.power import (
-    ContrastDecisionProcedure,
-    SwitchbackConversionBaseline,
-    switchback_profile_plan,
-)
+from increment.power import SwitchbackConversionBaseline, switchback_profile_plan
 
 delivery = SwitchbackConversionBaseline(
     assignment=SwitchbackAssignment(
@@ -389,16 +386,12 @@ delivery = SwitchbackConversionBaseline(
     cycles_per_unit=1,
     untreated_risk=0.60,
 )
-decision = ContrastDecisionProcedure(
-    metric="on_time",
-    role="primary",
-    alternative="greater",
-    null_abs=0.0,
-    alpha=0.05,
-)
+# The future study's plan: one primary, tested for an increase at alpha 0.05.
+study_plan = AnalysisPlan(primary=["on_time"], alternative="greater", alpha=0.05)
 delivery_plan = switchback_profile_plan(
     delivery,
-    decision,
+    study_plan,
+    metrics=[MetricSpec(name="on_time", type="conversion", preferred_direction="increase")],
     sizes=(32, 96, 192),
     effects=(0.10,),
     target_power=0.8,

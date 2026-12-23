@@ -154,7 +154,9 @@ if TYPE_CHECKING:
         SwitchbackConversionBaseline,
         SwitchbackTrajectoryBaseline,
     )
-    from increment.power.switchback_windows import SwitchbackWindowBaseline
+    from increment.power.switchback_windows import (
+        SwitchbackWindowBaseline,
+    )
     from increment.query.session import WarehouseSession
 
 

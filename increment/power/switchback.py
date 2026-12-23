@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal, localcontext
 from fractions import Fraction
 from functools import lru_cache
-from typing import Literal, NoReturn, overload
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from scipy.optimize import brentq
@@ -48,14 +48,14 @@ from increment.power._switchback_guards import (
     relative_mde,
 )
 from increment.power._validation import _as_count
-from increment.power.switchback_windows import (
-    SwitchbackWindowBaseline,
-    SwitchbackWindowPowerResult,
-    switchback_window_minimum_detectable_effect,
-    switchback_window_power,
-    switchback_window_required_size,
-)
 from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
+
+if TYPE_CHECKING:
+    from increment.power.switchback_profiles import (
+        GridPoint,
+        SwitchbackConversionBaseline,
+        SwitchbackTrajectoryBaseline,
+    )
 
 UnavailableReason = Literal[
     "not_requested",
@@ -285,16 +285,28 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     ``mde_abs`` is the absolute favorable effect delta, not a standardized or
     relative lift. ``mde_relative`` is the total effect over the control level,
     ``mde_abs / mean_control``, not measured from the null. Achieved-power and
-    required-N leave ``mde_abs`` null with ``mde_unavailable_reason='not_requested'``;
-    there is no default target.
+    required-N leave ``mde_abs`` null with ``mde_unavailable_reason='not_requested'``.
     Full assignment/window, labels, assumptions and decision metadata are
-    retained in ``baseline`` and ``procedure`` and in their JSON serialization.
+    retained in ``baseline`` and ``procedure`` (the rule compiled from the plan) and in
+    their JSON serialization.
+
+    A pilot baseline is answered by simulation. ``size_axis`` names what ``n`` counts: stores
+    (``units``), cycles per store (``cycles``) or shared blocks (``blocks``). ``power``,
+    ``power_lower`` and ``power_upper`` are the hardest treatment arm's power and simultaneous
+    Monte Carlo bounds at the answer, or at the best size simulated when there is no answer;
+    ``status`` is that design's verdict on the target, or ``ceiling_reached`` when the search
+    reached its largest size first, with that size in ``limit`` and what set it in
+    ``limit_kind``. ``bracket`` is the last size (or effect) found below the target and the first
+    found at or above it; ``points`` are the designs reported for each arm, and ``assumption``
+    how cycles beyond the pilot were drawn.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    power_kind: Literal["moment_t_approximation"] = "moment_t_approximation"
-    baseline: SwitchbackBaseline
+    power_kind: Literal["moment_t_approximation", "model_based_joint_admission_and_rejection"] = (
+        "moment_t_approximation"
+    )
+    baseline: SwitchbackBaseline | SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline
     procedure: ContrastDecisionProcedure
     n: int | None = Field(ge=2, strict=True)
     df: int | None = Field(ge=1, strict=True)
@@ -314,6 +326,30 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     admission_probability_unavailable_reason: UnavailableReason | None = None
     mde_relative_unavailable_reason: UnavailableReason | None = None
     relative_bounds_probability_unavailable_reason: UnavailableReason | None = None
+    status: Literal["attained", "undecided", "not_attained", "ceiling_reached"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    power_lower: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    power_upper: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    bracket: tuple[int | float | None, int | float] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    points: tuple[GridPoint, ...] = Field(default=(), exclude_if=lambda value: not value)
+    size_axis: Literal["units", "cycles", "blocks"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    assumption: Literal["pilot_cycles", "resampled_cycles", "independent_windows"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    route: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    limit: int | float | None = Field(default=None, exclude_if=lambda value: value is None)
+    limit_kind: Literal["search_bound", "window_budget", "effect_domain"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackPowerResult:
@@ -331,7 +367,11 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
                 "relative_bounds_probability": "relative_bounds_probability_unavailable_reason",
             },
         )
-        if (self.n is None) != (self.df is None) or (self.n is not None and self.df != self.n - 1):
+        # With cycles per store as the answer, df counts the fixed stores instead.
+        counts_replicates = self.size_axis != "cycles"
+        if (self.n is None) != (self.df is None) or (
+            counts_replicates and self.n is not None and self.df != self.n - 1
+        ):
             _invalid(
                 "result",
                 "df must equal n - 1 at the independent planning grain",
@@ -348,7 +388,8 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
                 constraint="mde_abs equals delta",
             )
         if self.mde_relative is not None and (
-            self.baseline.mean_control is None
+            not isinstance(self.baseline, SwitchbackBaseline)
+            or self.baseline.mean_control is None
             or self.mde_abs is None
             or self.mde_relative != self.mde_abs / self.baseline.mean_control
         ):
@@ -364,6 +405,96 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
     @property
     def planning_grain(self) -> Literal["unit", "shared_block"]:
         return self.baseline.planning_grain
+
+    def __repr__(self) -> str:
+        if self.power_kind != "model_based_joint_admission_and_rejection":
+            return super().__repr__()
+        return "\n".join(("SwitchbackPowerResult(", *_search_lines(self), ")"))
+
+    __str__ = __repr__
+
+
+def _percent(value: float) -> str:
+    return f"{100 * value:.0f}%"
+
+
+def _search_design(units: int | None, cycles: int | None, axis: str) -> str:
+    if axis == "blocks":
+        return f"{cycles} blocks"
+    if axis == "cycles":
+        return f"{cycles} cycles per unit, with {units} units"
+    return f"{units} units, each running {cycles} cycles"
+
+
+_SIZE_NOUNS = {"units": "units", "cycles": "cycles per unit", "blocks": "blocks"}
+
+_ASSUMPTIONS = {
+    "pilot_cycles": "future {noun} look like the pilot's {noun}",
+    "resampled_cycles": "later cycles look like the pilot's cycles",
+    "independent_windows": "each window converts on its own, at the pilot's rate",
+}
+
+
+def _no_answer(result: SwitchbackPowerResult, noun: str, best: str) -> str:
+    """Why there is no answer and what to do next, in plain sentences."""
+    reason = result.n_unavailable_reason if result.size_axis else result.mde_unavailable_reason
+    if result.status == "ceiling_reached":
+        limit = "" if result.limit is None else f" up to {result.limit:.4g}{noun}"
+        what = "effect" if result.size_axis is None else "size"
+        return f"none. No {what}{limit} reaches the target power."
+    if reason == "non_favorable_effect":
+        return "none. The effect is zero or in the direction the test does not look for."
+    if reason == "effect_outside_domain":
+        return "none. No effect keeps the conversion rate between 0% and 100%."
+    if result.status == "undecided":
+        return (
+            f"none. At {best}, simulation error leaves it unclear whether power reaches the "
+            "target; ask again with a slightly larger effect or size."
+        )
+    best_text = f" The best was {best}." if best else ""
+    return (
+        f"none. None of the sizes checked reaches the target power.{best_text} "
+        "Ask again with a larger effect or more units."
+    )
+
+
+def _search_lines(result: SwitchbackPowerResult) -> list[str]:
+    """The answer with its unit, the power and its simulation error, and what was assumed."""
+    effect_search = result.size_axis is None
+    axis = result.size_axis or ("blocks" if result.planning_grain == "shared_block" else "units")
+    if effect_search:
+        at = [p for p in result.points if p.delta == result.mde_abs]
+    else:
+        at = [p for p in result.points if result.n is not None and p.n == result.n]
+    shown = at or [
+        p for p in result.points if p.power == result.power and p.power_lower == result.power_lower
+    ]
+    first = shown[0] if shown else None
+    design = "" if first is None else _search_design(first.units, first.cycles, axis)
+    if effect_search:
+        if result.mde_abs is not None:
+            lines = [
+                f"  smallest effect: {result.mde_abs:.3g} in {result.baseline.metric}, with {design}"
+            ]
+        else:
+            lines = [f"  smallest effect: {_no_answer(result, '', design)}"]
+    elif result.n is not None:
+        lines = [f"  answer: {design}"]
+    else:
+        lines = [f"  answer: {_no_answer(result, f' {_SIZE_NOUNS[axis]}', design)}"]
+    if result.power is not None and result.power_lower is not None:
+        several = len({p.arm for p in result.points}) > 1
+        lines.append(
+            f"  power: {_percent(result.power)} ({_percent(result.power_lower)} to "
+            f"{_percent(result.power_upper or result.power)} allowing for simulation error)"
+            f"{', for the hardest arm to detect' if several else ''}"
+        )
+    if result.assumption is not None:
+        noun = "blocks" if axis == "blocks" else "units"
+        lines.append(f"  assumes: {_ASSUMPTIONS[result.assumption].format(noun=noun)}")
+    if result.route is not None:
+        lines.append(f"  next step: {result.route}")
+    return lines
 
 
 def _result(
@@ -415,9 +546,14 @@ def _result(
     )
 
 
-def _prepare(
-    baseline: SwitchbackBaseline, procedure: ContrastDecisionProcedure
-) -> tuple[SwitchbackBaseline, ContrastDecisionProcedure, UnavailableReason | None]:
+def _moment_baseline(result: SwitchbackPowerResult) -> SwitchbackBaseline:
+    """The paired-mean baseline of a result the moment solvers produced."""
+    assert isinstance(result.baseline, SwitchbackBaseline)
+    return result.baseline
+
+
+def _checked_baseline(baseline: object) -> SwitchbackBaseline:
+    """A revalidated copy of a moment baseline, refusing any other object."""
     if not isinstance(baseline, SwitchbackBaseline):
         _invalid(
             "baseline",
@@ -426,16 +562,8 @@ def _prepare(
             value=baseline,
             constraint="SwitchbackBaseline instance",
         )
-    if not isinstance(procedure, ContrastDecisionProcedure):
-        _invalid(
-            "procedure",
-            "procedure must be ContrastDecisionProcedure",
-            field="procedure",
-            value=procedure,
-            constraint="ContrastDecisionProcedure instance",
-        )
     try:
-        baseline = SwitchbackBaseline.model_validate(baseline)
+        return SwitchbackBaseline.model_validate(baseline)
     except InvalidRequestError:
         raise
     except ValidationError as exc:
@@ -446,18 +574,12 @@ def _prepare(
             value=baseline,
             constraint="valid SwitchbackBaseline model",
         )
-    try:
-        procedure = ContrastDecisionProcedure.model_validate(procedure)
-    except InvalidRequestError:
-        raise
-    except ValidationError as exc:
-        _invalid(
-            "procedure",
-            str(exc),
-            field="procedure",
-            value=procedure,
-            constraint="valid ContrastDecisionProcedure model",
-        )
+
+
+def _prepare(
+    baseline: SwitchbackBaseline, procedure: ContrastDecisionProcedure
+) -> tuple[SwitchbackBaseline, ContrastDecisionProcedure, UnavailableReason | None]:
+    baseline = _checked_baseline(baseline)
     if baseline.planning_grain == "shared_block" and procedure.reference is not None:
         _unit_refuse(
             "unit_cycle.reference_mismatch",
@@ -465,12 +587,12 @@ def _prepare(
         )
     if procedure.reference is not None and procedure.reference.kind != "unit_t_approximation":
         _invalid(
-            "procedure",
-            "variance-envelope procedures require unit_cycle_model_power",
-            field="procedure.reference.kind",
+            "plan",
+            "variance-envelope references require unit_cycle_model_power",
+            field="plan",
             value=procedure.reference.kind,
             constraint="unit_t_approximation for switchback planning",
-            route="Use unit_cycle_model_power for a variance-envelope procedure.",
+            route="Use unit_cycle_model_power for a variance-envelope reference.",
         )
     reason: UnavailableReason | None = (
         "metadata_mismatch" if baseline.metric != procedure.metric else None
@@ -745,43 +867,18 @@ def _inside(delta: float, baseline: SwitchbackBaseline) -> bool:
     )
 
 
-@overload
-def switchback_achieved_power(
+def _two_arm_achieved_power(
     n: int,
     delta: float,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
-) -> SwitchbackPowerResult: ...
-
-
-@overload
-def switchback_achieved_power(
-    n: int,
-    delta: float,
-    baseline: SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-) -> SwitchbackWindowPowerResult: ...
-
-
-def switchback_achieved_power(
-    n: int,
-    delta: float,
-    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
-    """Noncentral-t planning power at SE=sqrt(V(delta)/n), df=n-1.
+) -> SwitchbackPowerResult:
+    """Noncentral-t planning power at SE=sqrt(V(delta)/n), df=n-1, under a compiled rule.
 
     A true zero variance is unavailable. Positive variance below float range
     remains positive for power calculation; only an unrepresentable SE is null.
     Effects are normalized to binary64 before calculation and recording.
-
-    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
-    normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows (shared grain).
     """
-
-    if isinstance(baseline, SwitchbackWindowBaseline):
-        return switchback_window_power(n, delta, baseline, procedure)
-
     n = _check_n(n)
     delta = _check_delta(delta)
     baseline, procedure, reason = _prepare(baseline, procedure)
@@ -906,7 +1003,7 @@ def _certify_effect(
     sign = _search_sign(procedure)
 
     def evaluate(t: float) -> SwitchbackPowerResult:
-        return switchback_achieved_power(n, sign * t, baseline, procedure)
+        return _two_arm_achieved_power(n, sign * t, baseline, procedure)
 
     def finish(row: SwitchbackPowerResult) -> SwitchbackPowerResult:
         return row.model_copy(update={"mde_abs": row.delta, "mde_unavailable_reason": None})
@@ -1011,7 +1108,7 @@ def _finish_mde(
     target: float,
 ) -> SwitchbackPowerResult:
     """Check the descending candidate only after excluding every ascending float."""
-    n, baseline, procedure = result.n, result.baseline, result.procedure
+    n, baseline, procedure = result.n, _moment_baseline(result), result.procedure
     assert n is not None
     sign = _search_sign(procedure)
 
@@ -1019,12 +1116,12 @@ def _finish_mde(
         return _result(baseline, procedure, n=n, delta=None, reason=reason, mde_reason=reason)
 
     if result.mde_unavailable_reason == "unrepresentable" and descending_start is not None:
-        descending = switchback_achieved_power(n, descending_start, baseline, procedure)
+        descending = _two_arm_achieved_power(n, descending_start, baseline, procedure)
         if descending.power is None:
             return failed("numerical_resolution")
         if descending.power >= target:
             previous_delta = sign * math.nextafter(sign * descending_start, -math.inf)
-            previous = switchback_achieved_power(n, previous_delta, baseline, procedure)
+            previous = _two_arm_achieved_power(n, previous_delta, baseline, procedure)
             if (previous.power is not None and previous.power < target) or (
                 previous.power_unavailable_reason == "degenerate_zero_variance"
             ):
@@ -1091,43 +1188,21 @@ def _conditional_target(
     return target_power / _published_admission(bounds)
 
 
-@overload
-def switchback_minimum_detectable_effect(
+def _two_arm_minimum_detectable_effect(
     n: int,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
     *,
     target_power: float,
-) -> SwitchbackPowerResult: ...
-
-
-@overload
-def switchback_minimum_detectable_effect(
-    n: int,
-    baseline: SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-    *,
-    target_power: float,
-) -> SwitchbackWindowPowerResult: ...
-
-
-def switchback_minimum_detectable_effect(
-    n: int,
-    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-    *,
-    target_power: float,
-) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
+) -> SwitchbackPowerResult:
     """First favorable absolute effect attaining target_power, analytically inverted.
 
     mde_relative is mde_abs over the control level. It is recomputed here on the
     returned row, since several solver paths copy mde_abs without revalidating.
     """
     row = _minimum_detectable_effect(n, baseline, procedure, target_power=target_power)
-    if not isinstance(row, SwitchbackPowerResult):
-        return row
     mde_relative, reason = relative_mde(
-        row.baseline.mean_control, row.mde_abs, row.mde_unavailable_reason
+        _moment_baseline(row).mean_control, row.mde_abs, row.mde_unavailable_reason
     )
     return row.model_copy(
         update={"mde_relative": mde_relative, "mde_relative_unavailable_reason": reason}
@@ -1136,11 +1211,11 @@ def switchback_minimum_detectable_effect(
 
 def _minimum_detectable_effect(
     n: int,
-    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
+    baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
     *,
     target_power: float,
-) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
+) -> SwitchbackPowerResult:
     """First favorable absolute effect attaining target_power, analytically inverted.
 
     Write delta=null_abs+sign*x, x>=0, and V=a*x²+2*b*x+c. The derivative
@@ -1148,17 +1223,7 @@ def _minimum_detectable_effect(
     otherwise the curve increases to sqrt(n/a) (or infinity when a=0).
     A zero-variance maximum is excluded. c=0 is a constant positive
     half-line; a=c=0 is wholly degenerate. Asymptote equality is unattained.
-
-    A SwitchbackWindowBaseline dispatches to the per-window closed form, inverting
-    B times the normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows
-    (shared grain).
     """
-
-    if isinstance(baseline, SwitchbackWindowBaseline):
-        return switchback_window_minimum_detectable_effect(
-            n, baseline, procedure, target_power=target_power
-        )
-
     n = _check_n(n)
     _check_target(target_power)
 
@@ -1183,7 +1248,7 @@ def _minimum_detectable_effect(
     if start_t > top_t:
         return failed("effect_outside_domain")
     start = sign * start_t
-    initial = switchback_achieved_power(n, start, baseline, procedure)
+    initial = _two_arm_achieved_power(n, start, baseline, procedure)
     if start == null and initial.power is not None and initial.power >= target_power:
         return initial.model_copy(update={"mde_abs": start, "mde_unavailable_reason": None})
     if initial.power is None and initial.power_unavailable_reason != "degenerate_zero_variance":
@@ -1292,33 +1357,13 @@ def _joint_requirement(
     return bisect_first_true(low + 1, high, reaches)
 
 
-@overload
-def switchback_required_blocks_or_units(
+def _two_arm_required_blocks_or_units(
     delta: float,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
     *,
     target_power: float,
-) -> SwitchbackPowerResult: ...
-
-
-@overload
-def switchback_required_blocks_or_units(
-    delta: float,
-    baseline: SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-    *,
-    target_power: float,
-) -> SwitchbackWindowPowerResult: ...
-
-
-def switchback_required_blocks_or_units(
-    delta: float,
-    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
-    procedure: ContrastDecisionProcedure,
-    *,
-    target_power: float,
-) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
+) -> SwitchbackPowerResult:
     """Smallest integer independent N>=2 meeting target, with df=N-1 each time.
 
     For fixed delta, V(delta)>0 is fixed and the reference is the one-sample
@@ -1331,22 +1376,12 @@ def switchback_required_blocks_or_units(
     Shared-schedule admission breaks it: the product of conditional power and the both-orders
     probability bounds the search from below, and candidates from that bound are scanned in order.
     The exact-integer float reference range is capped at 2**53.
-    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
-    normal-tail power, searched at n >= 1 units (unit grain) or n >= 4 windows (shared
-    grain).
     """
-
-    if isinstance(baseline, SwitchbackWindowBaseline):
-        return switchback_window_required_size(
-            delta, baseline, procedure, target_power=target_power
-        )
-
     _check_target(target_power)
-    first = switchback_achieved_power(2, delta, baseline, procedure)
-    assert isinstance(first, SwitchbackPowerResult)
+    first = _two_arm_achieved_power(2, delta, baseline, procedure)
     assert first.delta is not None
     delta = first.delta
-    baseline, procedure = first.baseline, first.procedure
+    baseline, procedure = _moment_baseline(first), first.procedure
 
     def failed(reason: UnavailableReason) -> SwitchbackPowerResult:
         return _result(baseline, procedure, n=None, delta=delta, reason=reason)
@@ -1375,7 +1410,7 @@ def switchback_required_blocks_or_units(
         except _PowerUnavailable as error:
             return failed(error.reason)
         for count in range(start, min(2**53, start + _REQUIRED_SCAN_LIMIT - 1) + 1):
-            row = switchback_achieved_power(count, delta, baseline, procedure)
+            row = _two_arm_achieved_power(count, delta, baseline, procedure)
             if row.power is None:
                 return failed(row.power_unavailable_reason or "numerical_resolution")
             if row.power >= target_power:
@@ -1384,7 +1419,7 @@ def switchback_required_blocks_or_units(
         return failed("search_budget_exhausted")
     low, high = 2, 4
     while True:
-        row = switchback_achieved_power(high, delta, baseline, procedure)
+        row = _two_arm_achieved_power(high, delta, baseline, procedure)
         if row.power is None:
             return failed(row.power_unavailable_reason or "numerical_resolution")
         if row.power >= target_power:
@@ -1394,7 +1429,7 @@ def switchback_required_blocks_or_units(
         low, high = high, min(2**53, high * 2)
 
     def accepts(n: int) -> bool:
-        row = switchback_achieved_power(n, delta, baseline, procedure)
+        row = _two_arm_achieved_power(n, delta, baseline, procedure)
         if row.power is None:
             raise _PowerUnavailable(row.power_unavailable_reason or "numerical_resolution")
         return row.power >= target_power
@@ -1403,8 +1438,8 @@ def switchback_required_blocks_or_units(
         high = bisect_first_true(low + 1, high, accepts)
     except _PowerUnavailable as error:
         return failed(error.reason)
-    result = switchback_achieved_power(high, delta, baseline, procedure)
-    predecessor = switchback_achieved_power(high - 1, delta, baseline, procedure)
+    result = _two_arm_achieved_power(high, delta, baseline, procedure)
+    predecessor = _two_arm_achieved_power(high - 1, delta, baseline, procedure)
     if (
         result.power is None
         or result.power < target_power
@@ -1418,7 +1453,4 @@ def switchback_required_blocks_or_units(
 __all__ = [
     "SwitchbackBaseline",
     "SwitchbackPowerResult",
-    "switchback_achieved_power",
-    "switchback_minimum_detectable_effect",
-    "switchback_required_blocks_or_units",
 ]

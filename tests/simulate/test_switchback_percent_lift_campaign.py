@@ -31,6 +31,7 @@ from increment.semantics.assignment import (
     SwitchbackAssignment,
     SwitchbackWindow,
 )
+from increment.semantics.models import AnalysisPlan
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 _RNG_SEED = 20261202
@@ -327,10 +328,8 @@ def test_planner_bounds_probability_matches_the_calibration_bounded_share():
         mean_control=1.0,
         sd_control=20.0,
     )
-    procedure = ContrastDecisionProcedure(
-        metric="orders", role="primary", alternative="two-sided", null_abs=0, alpha=0.05
-    )
-    planned = switchback_achieved_power(6, 1.0, baseline, procedure).relative_bounds_probability
+    plan = AnalysisPlan(primary=("orders",))
+    planned = switchback_achieved_power(6, 1.0, baseline, plan).relative_bounds_probability
     rng = np.random.default_rng(20261201)
     controls = rng.normal(1.0, 20.0, size=(20_000, 6))
     deltas = rng.normal(0.0, 1.0, size=(20_000, 6))

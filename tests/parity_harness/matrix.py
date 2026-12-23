@@ -782,6 +782,27 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
             "request",
         ),
     ),
+    "several_arms_planning": SwitchbackInteraction(
+        "Several-arm window planning",
+        SwitchbackVerdict(
+            "unfinished",
+            "source.frame.switchback.assignment",
+            "the warehouse route has no planning baseline for a several-arm window law; "
+            "plan from the dataframe route",
+            f"{_WINDOW_LAW_WAREHOUSE_TESTS}::"
+            "test_warehouse_several_arm_window_law_refuses_before_reading",
+            "declaration",
+            _T_SEVERAL_ARM_WINDOW,
+        ),
+        frame=SwitchbackVerdict(
+            "supported",
+            None,
+            "each arm is planned from its own window pair, on unit or shared schedules",
+            f"{_WINDOW_LAW_FRAME_TESTS}::"
+            "test_several_arm_window_planning_plans_each_arm_from_its_own_pair",
+            "request",
+        ),
+    ),
 }
 
 _PERCENT_LIFT_TESTS = "tests/test_switchback_percent_lift.py"

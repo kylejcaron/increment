@@ -108,6 +108,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Logged-policy contrast | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_summary) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_switchback_panel) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_definitions) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_unit_day_artifact) | [not expressible (conditional)](#capability-ingresses-logged-policy-contrast-from_moments) |
 | TabularPolicy persistence (JSON dump and validate) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_summary) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_switchback_panel) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_definitions) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_unit_day_artifact) | [not comparable (conditional)](#capability-ingresses-tabular-policy-persistence-from_moments) |
 | Multi-arm schedule capabilities | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_summary) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_panel) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_switchback_panel) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_definitions) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_unit_day_artifact) | [no disposition](#capability-ingresses-multi-arm-schedule-capabilities-from_moments) |
+| Several-arm switchback sizing | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_summary) | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_panel) | [supported (conditional)](#capability-ingresses-switchback-profile-plan-from_switchback_panel) | [unfinished (conditional)](#capability-ingresses-switchback-profile-plan-from_definitions) | [no disposition](#capability-ingresses-switchback-profile-plan-from_unit_day_artifact) | [no disposition](#capability-ingresses-switchback-profile-plan-from_moments) |
 | Switchback contrast by method, dataframe and warehouse definitions | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-warehouse-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-warehouse-interactions-from_moments) |
 | Per-window coin-flip switchback by method | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_summary) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_panel) | [supported / refused / not expressible (conditional)](#capability-ingresses-switchback-window-interactions-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-window-interactions-from_definitions) | [not measured](#capability-ingresses-switchback-window-interactions-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-window-interactions-from_moments) |
 | Percent of the control level on a switchback contrast, by method | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_summary) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_switchback_panel) | [supported / refused (conditional)](#capability-ingresses-switchback-percent-lift-from_definitions) | [not measured](#capability-ingresses-switchback-percent-lift-from_unit_day_artifact) | [not measured](#capability-ingresses-switchback-percent-lift-from_moments) |
@@ -8001,6 +8002,99 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** read
 
+**Condition:** Schedule refusal probability
+
+**Status:** supported
+
+**Operation:** `switchback_schedule_refusal_probability`
+
+**Stage:** read
+
+
+<span id="capability-ingresses-switchback-profile-plan"></span>
+
+### Several-arm switchback sizing
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_summary"></span>
+
+#### Several-arm switchback sizing — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_panel"></span>
+
+#### Several-arm switchback sizing — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_switchback_panel"></span>
+
+#### Several-arm switchback sizing — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** several treatment arms from a dataframe pilot return one grid per arm
+
+**Status:** supported
+
+**Operation:** `switchback_profile_plan`
+
+**Stage:** read
+
+<span id="capability-ingresses-switchback-profile-plan-from_definitions"></span>
+
+#### Several-arm switchback sizing — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Condition:** the warehouse planning baseline refuses at every arm count, several arms included; the dataframe route is the route forward
+
+**Status:** unfinished
+
+**Classification:** UNFINISHED
+
+**Reason:** the warehouse planning baseline refuses at every arm count
+
+**Operation:** `switchback planning baseline`
+
+**Stage:** construction
+
+<span id="capability-ingresses-switchback-profile-plan-from_unit_day_artifact"></span>
+
+#### Several-arm switchback sizing — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-from_moments"></span>
+
+#### Several-arm switchback sizing — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** no disposition
+
+<span id="capability-ingresses-switchback-profile-plan-family"></span>
+
+#### Several-arm switchback sizing: family-owned operations
+
+**Condition:** Moment-t switchback baseline stays two-arm
+
+**Status:** refused
+
+**Codes:** `power.switchback.baseline`
+
+**Reason:** the moment-t baseline refuses fixed-count schedules; the profile plan sizes them
+
+**Operation:** `switchback baseline`
+
+**Stage:** construction
+
 
 <span id="capability-ingresses-switchback-warehouse-interactions"></span>
 
@@ -8637,6 +8731,14 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** request
 
+**Condition:** Several-arm window planning
+
+**Status:** supported
+
+**Reason:** each arm is planned from its own window pair, on unit or shared schedules
+
+**Stage:** request
+
 <span id="capability-ingresses-switchback-window-interactions-from_definitions"></span>
 
 #### Per-window coin-flip switchback by method — Definitions
@@ -8824,6 +8926,20 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Codes:** `source.frame.switchback.assignment`
 
 **Reason:** the warehouse route refuses one treated probability per arm before it reads rows, whatever the metric; use the dataframe route
+
+**Stage:** declaration
+
+**Tracked issue:** `fv29`
+
+**Condition:** Several-arm window planning
+
+**Status:** refused
+
+**Classification:** UNFINISHED
+
+**Codes:** `source.frame.switchback.assignment`
+
+**Reason:** the warehouse route has no planning baseline for a several-arm window law; plan from the dataframe route
 
 **Stage:** declaration
 
