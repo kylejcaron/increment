@@ -1,15 +1,19 @@
-"""A program's track record: what its experiments achieved and what the next one may do."""
+"""A program's track record: what its experiments achieved, what the next one may do, and
+what the launched ones added up to."""
 
 from __future__ import annotations
 
+import math
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from numbers import Real
 from typing import TYPE_CHECKING, Literal
 
 import increment.synthesis as synthesis
 from increment._canonical import canonical_json_bytes
+from increment._frame_validation import eager_frame, require_eager_frame
 from increment._literals import Backend, default_frame_backend
 from increment._replication_evidence import (
     EvidenceReason,
@@ -20,8 +24,16 @@ from increment._replication_evidence import (
     is_cuped_record,
     recorded_caps,
 )
+from increment.errors import MODEL_FIELD_REFUSALS, refuse
 from increment.estimation.program_effects import ProgramEffects, fit_program_effects
 from increment.estimation.replication import average_of_included
+from increment.portfolio._archive_frames import (
+    DUPLICATE_ENTRY,
+    MISSING_ENTRY,
+    FrameRow,
+    check_rows,
+    frame_rows,
+)
 from increment.synthesis import (
     _native_frame,
     _unfinished_units,
@@ -82,6 +94,8 @@ _FRAME_COLUMNS = (
 )
 _FLOAT_COLUMNS = frozenset({"estimate", "se", "lower", "upper", "measured", "probability_increase"})
 _COUNT_COLUMNS = frozenset({"n_included", "n_selected"})
+_IMPACT = "TrackRecord.shipped_impact"
+_EXPOSURE_COLUMNS = ("experiment_id", "units")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,9 +168,29 @@ class TrackRecord:
     experiments: tuple[ExperimentLine, ...]
     cautions: tuple[EvidenceReason, ...]
     as_of: datetime
-    # The fitted model of the included experiments and the program's observation window.
+    # The fitted model of the included experiments, and the program's observation window
+    # and randomization unit.
     _fit: ProgramEffects | None = field(default=None, repr=False, compare=False)
     _window: str = field(default="", repr=False, compare=False)
+    _unit: str = field(default="", repr=False, compare=False)
+
+    def shipped_impact(self, exposure: IntoDataFrame) -> ShippedImpact:
+        """What the launched experiments added up to: the sum over them of the units that
+        got each change times its true effect per unit, over one observation window each.
+
+        ``exposure`` has one row per launched experiment: ``experiment_id``, and ``units``,
+        how many units got its change in the period reported; other columns are ignored.
+        Listing an experiment says it launched, and a launch recorded by the record's date
+        without a row is listed and left out. Left out by name: an experiment the record
+        left out, one whose latest recorded launch fact confirms it was not launched, and
+        one with no units. Zero units add zero. IDs that are not experiments of this
+        record are ignored and named in a caution. A repeated ID, negative or infinite
+        units, or a table with rows but no experiment of this record refuses, naming every
+        refusing row. Reads only what the record holds, so later archive changes do not
+        alter it.
+        """
+        selected = {line.experiment_id for line in self.experiments}
+        return _shipped(self, _read_exposure(exposure, selected), selected)
 
     def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
         """One row per experiment, then the ``average`` and ``next_experiment`` rows.
@@ -190,6 +224,223 @@ class TrackRecord:
         return _native_frame(
             rows, default_frame_backend(backend), _FRAME_COLUMNS, _FLOAT_COLUMNS, _COUNT_COLUMNS
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ShippedRow:
+    """One launched experiment: counted with its units and effects per unit, or left out
+    with why.
+
+    ``measured`` is the effect the track record used and ``corrected`` the model's estimate
+    of its true effect, each per unit over one observation window.
+    """
+
+    experiment_id: str
+    status: Literal["counted", "left_out"]
+    units: float | None
+    measured: float | None
+    corrected: float | None
+    reason: EvidenceReason | None
+
+
+@dataclass(frozen=True, slots=True)
+class ShippedImpact:
+    """What a program's launched experiments added up to, as the record stood at ``as_of``.
+
+    ``lower`` and ``upper`` bound a 95% range for the sum over counted experiments of
+    units times true effect, ``label`` says over which window, and ``total`` is the best
+    guess. They come from the model of every included experiment's effect, which corrects
+    the high reading of experiments launched for their good results;
+    ``unadjusted_total`` adds up the measured effects instead. Effects are assumed to add
+    up without overlapping; a holdout measured with ``measure_impact`` is stronger
+    evidence. When unavailable, the four numbers are None and ``reason`` says why.
+    """
+
+    total: float | None
+    lower: float | None
+    upper: float | None
+    unadjusted_total: float | None
+    unit: str
+    window: str
+    rows: tuple[ShippedRow, ...]
+    cautions: tuple[EvidenceReason, ...]
+    reason: EvidenceReason | None
+    as_of: datetime
+
+    @property
+    def label(self) -> str:
+        """The window the total covers, as in "over each account's first 28 days"."""
+        return f"over each {self.unit}'s {self.window}"
+
+
+def _read_exposure(exposure: IntoDataFrame, known: Collection[str]) -> dict[str, float | None]:
+    """Each listed experiment's units, None when missing, in table order."""
+    require_eager_frame(exposure, constructor=_IMPACT)
+    table = eager_frame(exposure)
+    used = [name for name in table.columns if name in _EXPOSURE_COLUMNS]
+    rows = frame_rows(
+        table.select(used).to_native(),
+        method=_IMPACT,
+        columns=_EXPOSURE_COLUMNS,
+        required=_EXPOSURE_COLUMNS,
+    )
+    listed: dict[str, float | None] = {}
+
+    def check(model: str, row: FrameRow, refused: Collection[str]) -> None:
+        del refused  # a repeat is caught by ``listed``, which also holds refused rows
+        eid, units = row.cells.get("experiment_id"), row.cells.get("units")
+        if not isinstance(eid, str) or not eid:
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.type"],
+                model=model,
+                field="experiment_id",
+                value=eid,
+                constraint="an experiment ID",
+            )
+        if eid in listed:
+            refuse(
+                DUPLICATE_ENTRY,
+                model=model,
+                field="experiment_id",
+                kind="exposure row for experiment",
+                name=eid,
+                action="remove the repeated row",
+            )
+        listed[eid] = None
+        if units is None:
+            return
+        if not isinstance(units, Real) or isinstance(units, bool):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.type"],
+                model=model,
+                field="units",
+                value=units,
+                constraint="a number of units",
+            )
+        value = float(units)
+        if not (math.isfinite(value) and value >= 0):
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.range"],
+                model=model,
+                field="units",
+                value=units,
+                constraint="a finite number of units, at least 0",
+            )
+        listed[eid] = value
+
+    check_rows(_IMPACT, rows, check, kept="counted")
+    if listed and not listed.keys() & known:
+        refuse(
+            MISSING_ENTRY,
+            model=_IMPACT,
+            field="experiment_id",
+            kind="experiment in this track record named",
+            name=next(iter(listed)),
+            action="no ID in the exposure table is one of its experiments, so check that column",
+        )
+    return listed
+
+
+def _left_out(line: ExperimentLine, listed: Mapping[str, float | None]) -> EvidenceReason | None:
+    """Why a listed or recorded launch does not count, or None when it counts."""
+    eid = line.experiment_id
+    if line.status == "left_out":
+        return line.reason
+    if eid not in listed:
+        return EvidenceReason(code="shipped_impact.not_in_exposure", context={"experiment_id": eid})
+    if line.launch != "launched" and line.launch_date is not None:
+        # The fact behind any other status with a date is a no-launch confirmation.
+        confirmed = line.launch_date.astimezone(UTC).isoformat()
+        return EvidenceReason(
+            code="shipped_impact.not_launched",
+            context={"experiment_id": eid, "confirmed_at": confirmed},
+        )
+    if listed[eid] is None:
+        return EvidenceReason(code="shipped_impact.units_missing", context={"experiment_id": eid})
+    return None
+
+
+def _shipped(
+    record: TrackRecord, listed: Mapping[str, float | None], selected: Collection[str]
+) -> ShippedImpact:
+    """The shipped total of ``record``'s launched experiments with ``listed`` units."""
+    rows = [
+        (line, listed.get(line.experiment_id), _left_out(line, listed))
+        for line in record.experiments
+        if line.experiment_id in listed or line.launch == "launched"
+    ]
+    counted = {
+        line.experiment_id: (units, line.estimate)
+        for line, units, reason in rows
+        if reason is None and units is not None and line.estimate is not None
+    }
+    included = [line.experiment_id for line in record.experiments if line.status == "included"]
+    # Weights follow the fit's order: the included experiments in record order.
+    weights = [counted[eid][0] if eid in counted else 0.0 for eid in included]
+    reason = record.average.reason
+    if reason is None and not any(weights):
+        reason = EvidenceReason(code="shipped_impact.no_units", context={"counted": len(counted)})
+    named = {
+        "shipped_impact.launch_from_exposure": tuple(
+            line.experiment_id
+            for line, _, row_reason in rows
+            if row_reason is None and line.launch != "launched"
+        ),
+        "shipped_impact.launches_not_in_exposure": tuple(
+            line.experiment_id
+            for line, _, row_reason in rows
+            if row_reason is not None and row_reason.code == "shipped_impact.not_in_exposure"
+        ),
+        "shipped_impact.not_in_record": tuple(eid for eid in listed if eid not in selected),
+    }
+    cautions = [
+        EvidenceReason(
+            code=code,
+            context={"experiment_ids": ids}
+            if code != "shipped_impact.launches_not_in_exposure"
+            else {"launches": len(ids), "experiment_ids": ids},
+        )
+        for code, ids in named.items()
+        if ids
+    ]
+    effects: dict[str, float] = {}
+    total = lower = upper = unadjusted = None
+    if reason is None:
+        assert record._fit is not None  # a record whose average is available has its fit
+        result = record._fit.weighted_total(weights)
+        total, lower, upper = result.total, result.lower, result.upper
+        effects = dict(zip(included, result.effects, strict=True))
+        unadjusted = math.fsum(units * measured for units, measured in counted.values())
+        if len(included) < _ENOUGH:
+            cautions.append(
+                EvidenceReason(
+                    code="track_record.few_experiments", context={"experiments": len(included)}
+                )
+            )
+        if lower <= 0 <= upper:
+            cautions.append(EvidenceReason(code="shipped_impact.range_includes_zero"))
+    return ShippedImpact(
+        total=total,
+        lower=lower,
+        upper=upper,
+        unadjusted_total=unadjusted,
+        unit=record._unit,
+        window=record._window,
+        rows=tuple(
+            ShippedRow(
+                experiment_id=line.experiment_id,
+                status="left_out" if row_reason is not None else "counted",
+                units=units,
+                measured=None if row_reason is not None else line.estimate,
+                corrected=effects.get(line.experiment_id),
+                reason=row_reason,
+            )
+            for line, units, row_reason in rows
+        ),
+        cautions=tuple(cautions),
+        reason=reason,
+        as_of=record.as_of,
+    )
 
 
 def _reason_pair(reason: EvidenceReason | None) -> dict[str, object]:
@@ -415,6 +666,7 @@ def summarize_track_record(
     without_rule: Sequence[str],
     undated: Sequence[str],
     window: str,
+    unit: str,
     as_of: datetime,
 ) -> TrackRecord:
     """Judge each experiment of a read set alone and summarize the included ones.
@@ -531,4 +783,5 @@ def summarize_track_record(
         as_of=as_of,
         _fit=fit,
         _window=window,
+        _unit=unit,
     )

@@ -1316,6 +1316,33 @@ naming the experiment on its row, every caution on the summary rows),
 is null. `increment.tables.track_record_table(record)` shows the record as a
 table, with each reason and caution in words.
 
+### Shipped impact
+
+`record.shipped_impact(exposure)` returns a `ShippedImpact`; the
+[guide](../guides/track-record.md#what-the-launched-experiments-added-up-to) says
+which launched experiments count.
+
+| Field | Meaning |
+|---|---|
+| `lower`, `upper`, `total` | A 95% range and best guess for the sum over counted experiments of units times true effect, from the record's model of every included experiment. |
+| `unadjusted_total` | The same sum of units times measured effect. |
+| `unit`, `window`, `label` | The program's randomization unit and observation window; `label` reads "over each account's first 28 days after assignment". The total covers that window once per unit. |
+| `rows` | One per experiment of the record that is listed in `exposure` or has a recorded launch: `status` `counted` with `units`, `measured` and `corrected` effect per unit, or `left_out` with `reason`. |
+| `cautions` | What the total rests on, each with the experiments or counts it names. |
+| `reason` | Why `total`, `lower`, `upper` and `unadjusted_total` are `None`, when they are. |
+| `as_of` | The record's date. |
+
+Left-out rows carry `shipped_impact.not_in_exposure` (a recorded launch with no
+row), `shipped_impact.not_launched` with `confirmed_at`,
+`shipped_impact.units_missing`, or the reason the track record left the
+experiment out. Cautions: `shipped_impact.launch_from_exposure` (counted with no
+recorded launch), `shipped_impact.launches_not_in_exposure` with the number of
+`launches`, `shipped_impact.not_in_record` (ignored IDs),
+`track_record.few_experiments` and `shipped_impact.range_includes_zero`. An
+unavailable total's `reason` is `shipped_impact.no_units` or the reason the
+record's average is unavailable. `increment.tables.shipped_impact_table(impact)`
+shows it as a table.
+
 ## Report a guardrail that cannot be checked
 
 This example samples assignment independently with probability 0.5, then

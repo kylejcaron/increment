@@ -699,3 +699,207 @@ def test_summary_rows_read_at_a_past_date_are_named_as_undated(tmp_path):
     with pytest.raises(CodedError) as excinfo:
         archive.track_record("checkout-v1", summaries=_rows(range(2)), as_of=datetime(2026, 3, 1))
     assert excinfo.value.code == "portfolio.event.invalid_chronology"
+
+
+# Shipped impact.
+LAUNCHED = datetime(2026, 2, 10, tzinfo=UTC)
+AS_OF = datetime(2026, 3, 1, tzinfo=UTC)
+
+
+def _launch(archive, eid, at=LAUNCHED, *, launched=True):
+    archive.record(eid, DeploymentEvent(occurred_at=at, available_at=at, launched=launched))
+
+
+def _exposure(units):
+    return pl.DataFrame(
+        {"experiment_id": list(units), "units": list(units.values())},
+        schema={"experiment_id": pl.String, "units": pl.Float64},
+    )
+
+
+def _expected_total(record, units):
+    """``weighted_total`` of a model fitted to the record's included experiments, in order."""
+    included = [line for line in record.experiments if line.status == "included"]
+    fit = fit_program_effects([line.estimate for line in included], [line.se for line in included])
+    total = fit.weighted_total([units.get(line.experiment_id, 0) for line in included])
+    corrected = dict(zip((line.experiment_id for line in included), total.effects, strict=True))
+    return total, corrected, {line.experiment_id: line.estimate for line in included}
+
+
+def _shipped_rows(impact):
+    return {
+        row.experiment_id: (row.status, row.units, None if row.reason is None else row.reason.code)
+        for row in impact.rows
+    }
+
+
+def test_the_total_weights_the_model_of_every_included_experiment_by_units(tmp_path):
+    ids = [_id(i) for i in range(10)]
+    archive = _archive(tmp_path, ids)
+    for eid in (ids[0], ids[2]):
+        _launch(archive, eid)
+    record = archive.track_record("checkout-v1", summaries=_rows(range(10)))
+    units = {ids[0]: 1000, ids[1]: 0, ids[2]: 2500, ids[5]: 400}
+
+    # A column the total does not use is ignored.
+    impact = record.shipped_impact(_exposure(units).with_columns(team=pl.lit("checkout")))
+
+    expected, corrected, measured = _expected_total(record, units)
+    assert expected.lower > 0
+    assert (impact.total, impact.lower, impact.upper) == pytest.approx(
+        (expected.total, expected.lower, expected.upper), rel=1e-12
+    )
+    # A warehouse SUM arrives as a decimal.
+    decimals = _exposure(units).with_columns(pl.col("units").cast(pl.Decimal(38, 0)))
+    assert record.shipped_impact(decimals).total == impact.total
+    assert impact.unadjusted_total == pytest.approx(
+        fsum(n * measured[eid] for eid, n in units.items()), rel=1e-12
+    )
+    assert [
+        (row.experiment_id, row.status, row.units, row.measured, row.corrected)
+        for row in impact.rows
+    ] == [
+        (eid, "counted", units[eid], measured[eid], pytest.approx(corrected[eid], rel=1e-12))
+        for eid in ids
+        if eid in units
+    ]
+    # One observation window per unit, named.
+    assert (impact.unit, impact.window) == ("account", PROGRAM["observation_window"])
+    assert "account" in impact.label and PROGRAM["observation_window"] in impact.label
+    assert {caution.code: caution.context for caution in impact.cautions} == {
+        "shipped_impact.launch_from_exposure": {"experiment_ids": (ids[1], ids[5])}
+    }
+
+
+def test_launch_facts_and_listed_ids_decide_what_counts(tmp_path):
+    ids = [_id(i) for i in range(6)]
+    archive = _archive(tmp_path, ids)
+    for eid in (ids[0], ids[2], ids[5]):
+        _launch(archive, eid)
+    # An old confirmation that it was not launched.
+    _launch(archive, ids[1], REGISTERED + timedelta(days=3), launched=False)
+    archive.register(
+        "late",
+        program="checkout-v1",
+        setting="late",
+        independence_group="late",
+        registered_at=AS_OF + timedelta(days=1),
+    )
+    record = archive.track_record("checkout-v1", summaries=_rows([0, 1, 2, 4, 5]), as_of=AS_OF)
+    units = {
+        ids[0]: 1000,
+        ids[1]: 500,
+        ids[3]: 700,
+        ids[4]: 300,
+        ids[5]: None,
+        "late": 50,
+        "elsewhere": 80,
+    }
+
+    impact = record.shipped_impact(_exposure(units))
+
+    assert _shipped_rows(impact) == {
+        ids[0]: ("counted", 1000, None),
+        ids[1]: ("left_out", 500, "shipped_impact.not_launched"),
+        ids[2]: ("left_out", None, "shipped_impact.not_in_exposure"),
+        ids[3]: ("left_out", 700, "summary_missing"),
+        ids[4]: ("counted", 300, None),
+        ids[5]: ("left_out", None, "shipped_impact.units_missing"),
+    }
+    expected, _, _ = _expected_total(record, {ids[0]: 1000, ids[4]: 300})
+    assert (impact.total, impact.lower, impact.upper) == pytest.approx(
+        (expected.total, expected.lower, expected.upper), rel=1e-12
+    )
+    named = {caution.code: caution.context for caution in impact.cautions}
+    assert named["shipped_impact.launch_from_exposure"] == {"experiment_ids": (ids[4],)}
+    assert named["shipped_impact.launches_not_in_exposure"] == {
+        "launches": 1,
+        "experiment_ids": (ids[2],),
+    }
+    assert named["shipped_impact.not_in_record"] == {"experiment_ids": ("late", "elsewhere")}
+    assert named["track_record.few_experiments"] == {"experiments": 5}
+    # None has a decision rule, and they count all the same.
+    assert "track_record.no_decision_rule" in _named(record)
+
+
+@pytest.mark.parametrize("as_of", [None, AS_OF])
+def test_a_launch_recorded_after_the_record_changes_nothing(tmp_path, as_of):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids)
+    table = _exposure({ids[0]: 1000, ids[1]: 2000})
+    record = archive.track_record("checkout-v1", summaries=_rows(range(4)), as_of=as_of)
+    before = record.shipped_impact(table)
+    assert before.total is not None
+
+    later = datetime.now(UTC)
+    _launch(archive, ids[0], later, launched=False)
+    _launch(archive, ids[1], later)
+
+    assert record.shipped_impact(table) == before
+    taken_now = archive.track_record("checkout-v1", summaries=_rows(range(4)))
+    assert taken_now.shipped_impact(table) != before
+
+
+def test_bad_exposure_rows_refuse_together_and_a_table_of_other_ids_refuses(tmp_path):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids)
+    record = archive.track_record("checkout-v1", summaries=_rows(range(4)))
+    table = pl.DataFrame(
+        {
+            "experiment_id": [ids[0], ids[0], ids[1], ids[2], "elsewhere"],
+            "units": [100.0, 200.0, -5.0, float("inf"), 10.0],
+        }
+    )
+
+    with pytest.raises(CodedError) as excinfo:
+        record.shipped_impact(table)
+
+    assert excinfo.value.code == "portfolio.archive.duplicate_entry"
+    refused: Any = excinfo.value.context["rows"]
+    assert [(row["position"], row["code"]) for row in refused] == [
+        (1, "portfolio.archive.duplicate_entry"),
+        (2, "model.field.range"),
+        (3, "model.field.range"),
+    ]
+    with pytest.raises(CodedError) as excinfo:
+        record.shipped_impact(_exposure({"elsewhere": 10, "other": 20}))
+    assert excinfo.value.code == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.parametrize("case", ["empty_table", "no_usable_row", "one_experiment"])
+def test_without_units_or_a_fit_the_total_is_unavailable_and_rows_are_kept(tmp_path, case):
+    k = 1 if case == "one_experiment" else 4
+    ids = [_id(i) for i in range(k)]
+    archive = _archive(tmp_path, ids)
+    record = archive.track_record("checkout-v1", summaries=_rows(range(k)))
+    units = {
+        "empty_table": {},
+        "no_usable_row": {ids[0]: None, ids[-1]: 0},
+        "one_experiment": {ids[0]: 100},
+    }[case]
+
+    impact = record.shipped_impact(_exposure(units))
+
+    assert (impact.total, impact.lower, impact.upper, impact.unadjusted_total) == (None,) * 4
+    assert impact.reason is not None
+    assert impact.reason.code == (
+        "track_record.too_few" if case == "one_experiment" else "shipped_impact.no_units"
+    )
+    assert [row.experiment_id for row in impact.rows] == list(units)
+
+
+def test_a_range_including_zero_says_it_is_too_early(tmp_path):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids)
+    # No true difference between the groups.
+    table = pl.DataFrame([_row(i, mean_treatment=_row(i)["mean_control"]) for i in range(4)])
+    record = archive.track_record("checkout-v1", summaries=table)
+    units = {ids[0]: 1000}
+
+    impact = record.shipped_impact(_exposure(units))
+
+    expected, _, _ = _expected_total(record, units)
+    assert expected.lower < 0 < expected.upper
+    assert impact.total == pytest.approx(expected.total, rel=1e-12)
+    codes = {caution.code for caution in impact.cautions}
+    assert {"shipped_impact.range_includes_zero", "track_record.few_experiments"} <= codes

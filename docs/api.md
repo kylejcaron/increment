@@ -153,6 +153,7 @@ values.
 ### Current changes
 
 - [A program's track record](guides/track-record.md): `ExperimentArchive.track_record(program, store=...)` returns a `TrackRecord` with the average effect of the program's experiments and its 95% range, the chance that the next similar experiment's true effect is an increase with a range for it, the decision and launch counts, and one line per experiment, included or left out with its reason. `as_of=` gives the record as the archive stood then. `increment.tables.track_record_table` shows it with every reason and caution in words. `ExperimentArchive.combine` now defaults `model="exchangeable"` and `selection="outcome_independent"`.
+- [What launched experiments added up to](guides/track-record.md#what-the-launched-experiments-added-up-to): `TrackRecord.shipped_impact(exposure)` takes a table of `experiment_id` and `units` and returns a `ShippedImpact`: a 95% range and best guess for the sum of units times true effect over the launched experiments, corrected for launching experiments with good results, beside the sum of their measured effects, with one row per launched experiment counted or left out with its reason. `increment.tables.shipped_impact_table` shows it.
 - Combined replication results flag differences in saved metric hashes. Matching hashes do not establish that the experiments measured the same outcome.
 - [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
 - `ReplicationSet`'s `inclusion_rule`, `independence_basis` and `model_rationale` are optional, and `dependence` defaults to `"independent"`.
@@ -1804,6 +1805,8 @@ See [results in a store](guides/replication-synthesis.md#results-in-a-store) and
 
 ::: increment.portfolio.TrackRecord
 
+::: increment.portfolio.ShippedImpact
+
 ### Cross-experiment evidence
 
 See [comparing effects across experiments](guides/portfolio-tradeoffs.md#compare-effects-across-experiments).
@@ -2162,6 +2165,8 @@ Use `ParquetResultsStore` for the
 ::: increment.tables.synthesis_table
 
 ::: increment.tables.track_record_table
+
+::: increment.tables.shipped_impact_table
 
 ## Synthetic data (`increment.simulate`)
 

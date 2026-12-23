@@ -10,7 +10,13 @@ from datetime import datetime
 import narwhals as nw
 
 from increment._frame_validation import eager_frame, require_eager_frame
-from increment.errors import MODEL_FIELD_REFUSALS, CodedError, refuse
+from increment.errors import (
+    MODEL_FIELD_REFUSALS,
+    CodedError,
+    InvalidRequestError,
+    RefusalSpec,
+    refuse,
+)
 
 # pandas' missing values, matched by type name so this module never imports pandas.
 _MISSING_TYPES = frozenset({"NaTType", "NAType"})
@@ -19,6 +25,19 @@ _MISSING_TYPES = frozenset({"NaTType", "NAType"})
 _NESTED = "a column holding one value per cell"
 _MICROSECONDS = "a time in whole microseconds"
 _LISTED_ROWS = 10  # refusing rows a message names; its context keeps every one
+
+MISSING_ENTRY = RefusalSpec(
+    "portfolio.archive.missing_entry",
+    InvalidRequestError,
+    template="The experiment archive has no {kind} {name!r}; {action}.",
+    # The public method refused; from a table, the row.
+    keys=frozenset({"model"}),
+)
+DUPLICATE_ENTRY = RefusalSpec(
+    "portfolio.archive.duplicate_entry",
+    InvalidRequestError,
+    template="Found an existing {kind} {name!r}; {action}.",
+)
 
 
 @dataclass(frozen=True, slots=True)
