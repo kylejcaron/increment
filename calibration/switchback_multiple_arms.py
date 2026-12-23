@@ -34,7 +34,7 @@ NOISE_SD = 10.0
 
 @dataclass(frozen=True)
 class ArmContrast:
-    """Per-replicate fixed-count contrast of one arm against the control."""
+    """Fixed-count contrast of one arm against the control, per Monte Carlo draw."""
 
     point: np.ndarray
     se: np.ndarray
@@ -118,8 +118,8 @@ def arm_contrast(
     unit-cycle. Replicates are cycles when ``shared`` (roster sums over units) and
     units otherwise (unit sums over cycles), mirroring the shipped route's grouping.
 
-    A replicate whose standard error is zero or non-finite is unavailable: its
-    ``p`` is 1, a non-rejection, and ``available`` is False.
+    A Monte Carlo draw whose standard error is zero or non-finite is unavailable:
+    its ``p`` is 1, a non-rejection, and ``available`` is False.
     """
     labels = np.asarray(labels)
     totals = np.asarray(totals, dtype=float)
@@ -165,7 +165,7 @@ def arm_contrast(
 
 
 def familywise_error(rejected: np.ndarray, null_arms: np.ndarray) -> np.ndarray:
-    """Per replicate, whether any null-arm comparison rejected.
+    """Per Monte Carlo draw, whether any null-arm comparison rejected.
 
     Any rejected null-arm comparison counts, whatever the sign of its point.
     """
@@ -299,7 +299,7 @@ def detectable_inflation(level: float, *, reps: int = NULL_REPS) -> float:
     """Smallest true rejection rate at which the rule fails a cell w.p. at least 1/2.
 
     A null cell fails when the 99% Clopper-Pearson lower bound over ``reps``
-    replicates exceeds ``level``; the failing count is the smallest such count.
+    Monte Carlo draws exceeds ``level``; the failing count is the smallest such count.
     """
     counts = np.arange(1, reps + 1)
     lower = beta.ppf(CONFIDENCE_TAIL, counts, reps - counts + 1)
@@ -335,8 +335,8 @@ def passes(records: Sequence[Mapping[str, Any]], *, alpha: str) -> bool:
     is at most the level. Alternative records: the lower bound of the null arm's
     ``partial_null_by_comparison`` is at most the level. Familywise and power are
     reported and never judged. The records must come from one design cell, and no
-    replicate may lack a standard error: such a replicate is counted as a non-rejection,
-    which would quietly lower the rates.
+    Monte Carlo draw may lack a standard error: such a draw is counted as a
+    non-rejection, which would quietly lower the rates.
     """
     found = {(record["kind"], record["rho"], record["carryover"]) for record in records}
     if found != EXPECTED_SETS or len(found) != len(records):
@@ -359,7 +359,7 @@ def passes(records: Sequence[Mapping[str, Any]], *, alpha: str) -> bool:
 
 
 def run_cell(cell: Cell, *, reps: int) -> dict[str, Any]:
-    """Simulate ``reps`` replicates of ``cell`` and tabulate every level on the same draws."""
+    """Simulate ``reps`` Monte Carlo draws of ``cell``, tabulating every level on each."""
     started = time.perf_counter()
     cell_id = cell.cell_id
     seed = seed_for(cell_id)
