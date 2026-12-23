@@ -192,6 +192,8 @@ def test_hand_replicates_match_runtime_percent_lift(control, reason):
     _assert_relative_matches(difference, 0, _exact_relative(arms[0], y[0], exact))
 
 
+@pytest.mark.slow
+@pytest.mark.parameter_recovery
 def test_campaign_cell_covers_near_nominal():
     record = run_cell(n_units=4, windows=48, p=0.5, rho=0.0, reps=400, seed=7)
     assert 0.90 <= record["coverage"] <= 0.99
