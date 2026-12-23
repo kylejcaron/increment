@@ -6,6 +6,7 @@ import math
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 import narwhals as nw
 
@@ -192,19 +193,21 @@ def _row(row: dict[str, object], nanoseconds: dict[str, int]) -> FrameRow:
 def _is_null(cell: object) -> bool:
     return (
         cell is None
-        or (isinstance(cell, float) and math.isnan(cell))
+        or (isinstance(cell, (float, Decimal)) and math.isnan(cell))
         or type(cell).__name__ in _MISSING_TYPES
     )
 
 
 def _value(cell: object) -> object:
-    """Read a pandas timestamp as its datetime and an integral float as its integer.
+    """Read a pandas timestamp as its datetime, a decimal as a number and an integral
+    float or decimal as its integer.
 
-    pandas stores an integer column holding a missing value as floats.
+    pandas stores an integer column holding a missing value as floats, and warehouses
+    return sums and averages as decimals.
     """
     convert = getattr(cell, "to_pydatetime", None)
     if isinstance(cell, datetime) and callable(convert):
         return convert(warn=False)
-    if isinstance(cell, float) and math.isfinite(cell) and cell.is_integer():
+    if isinstance(cell, (float, Decimal)) and math.isfinite(cell) and cell == int(cell):
         return int(cell)
-    return cell
+    return float(cell) if isinstance(cell, Decimal) else cell

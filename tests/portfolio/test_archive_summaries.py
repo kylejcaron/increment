@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import polars as pl
+import polars.selectors as cs
 import pytest
 
 from increment import CupedCovariate, Method, MetricSpec, Randomized, from_frame, run
@@ -133,6 +134,20 @@ def test_every_bad_row_is_listed_and_the_archive_is_unchanged(tmp_path):
     ]
     archive.save()
     assert (tmp_path / "archive.json").read_bytes() == saved
+
+
+@pytest.mark.parametrize("form", [_mean_row, _successes_row], ids=["mean", "successes"])
+def test_warehouse_decimals_read_as_the_same_numbers(tmp_path, form):
+    archive = _archive(tmp_path)
+    rows = pl.DataFrame([form(eid) for eid in EXPERIMENTS])
+    decimals = rows.with_columns(cs.numeric().cast(pl.Decimal(38, 6)))
+
+    got, expected = (
+        archive.combine("checkout-v1", summaries=table, **JUDGMENTS) for table in (decimals, rows)
+    )
+
+    assert expected.mean.point is not None
+    assert (got.mean.point, got.mean.se) == (expected.mean.point, expected.mean.se)
 
 
 def test_neither_store_nor_summaries_refuses_before_the_program_is_read(tmp_path):
