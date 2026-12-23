@@ -216,6 +216,7 @@ def _split(part, cell, count):
             "unit_slopes",
             "exact_unit_deltas",
             "ct_counts_by_unit",
+            "unit_control_levels",
         }
     )
     return [
@@ -229,6 +230,11 @@ def _split(part, cell, count):
             },
             ct_counts_by_unit={
                 key: part.ct_counts_by_unit[key] for key in values if key in part.ct_counts_by_unit
+            },
+            unit_control_levels={
+                key: part.unit_control_levels[key]
+                for key in values
+                if key in part.unit_control_levels
             },
         )
         for values, sizes in zip(deltas, cycles, strict=True)

@@ -38,3 +38,11 @@ def default_frame_backend(preferred: Backend | None = None) -> Backend:
 
 ALTERNATIVE_VALUES = frozenset(get_args(Alternative))
 VALUE_SCALE_VALUES = frozenset(get_args(ValueScale))
+
+# Control-moment fields a contrast carries only when its control levels are representable.
+CONTROL_MOMENT_FIELDS = (
+    "reference_control",
+    "mean_control_residual",
+    "m2_control",
+    "c2_delta_control",
+)

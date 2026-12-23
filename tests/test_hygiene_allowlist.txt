@@ -323,7 +323,8 @@ tests/test_cuped_portable_journey.py 1
 tests/test_cuped_review_followups.py 1
 tests/test_cuped_route_admission.py 4
 tests/test_cuped_warehouse_cells.py 16
-tests/test_dashboard.py 11
+# Dashboard row, format, and HTML helpers have no public export; the tests pin them directly.
+tests/test_dashboard.py 19
 tests/test_dashboard_capture.py 10
 tests/test_dashboard_group_data.py 5
 tests/test_dashboard_group_laws.py 1
@@ -333,7 +334,8 @@ tests/test_dashboard_population.py 6
 # Formatter, overview, capture and bounds helpers pinned in isolation; no full dashboard render.
 tests/test_dashboard_result_evidence.py 15
 tests/test_errors.py 1
-tests/test_evidence_identity_parity.py 4
+# Identity parity compares the internal CONTROL_MOMENT_FIELDS constant; no public export.
+tests/test_evidence_identity_parity.py 5
 # The health snapshot test injects allocation and trigger-rate results into one binding's
 # health checks and compares each check's identity projection; health_check takes neither.
 tests/test_experiment_health.py 4
@@ -355,8 +357,9 @@ tests/test_plan_resolver.py 3
 tests/test_policy_alpha.py 2
 tests/test_policy_parity.py 1
 tests/test_readout_execution_context.py 1
-# Interval interpretation of synthetic split and negative-control rows; no public route builds them.
-tests/test_readout_interpretation.py 10
+# Interval interpretation of synthetic split and negative-control rows, and percent-lift
+# rendered text, are pinned directly; no public route builds or exports them.
+tests/test_readout_interpretation.py 14
 tests/test_readout_metadata.py 4
 tests/test_readout_public_scope.py 8
 tests/test_readout_request.py 5
@@ -373,7 +376,8 @@ tests/test_render_compatibility.py 7
 tests/test_sequential_public_sources.py 3
 tests/test_source_capabilities.py 10
 tests/test_sources.py 3
-tests/test_tables.py 6
+# Table confidence-set text and retained-coverage alpha helpers have no public export.
+tests/test_tables.py 8
 # Borrowed-scope switchback contrast acquisition, assignment loading, relation resolution, and the frame calendar placement helpers the warehouse horizon is compared against.
 tests/test_switchback_observations.py 2
 tests/test_switchback_warehouse_declaration.py 19
@@ -405,6 +409,10 @@ tests/test_window_admission_rule.py 1
 tests/test_switchback_bernoulli_window.py 3
 # The warehouse window tests bind experiments through the internal source binder.
 tests/test_switchback_warehouse_window.py 1
+# Parity harness compares the internal CONTROL_MOMENT_FIELDS constant; no public export.
+tests/parity_harness/expected_differences.py 1
+# Switchback campaign checks the internal control-state and percent-lift helpers; no public export.
+tests/simulate/test_switchback_windows_campaign.py 2
 # Multi-arm switchback tests of the admission table, the schedule validator, the fixed-count
 # statistic and the decision-scope predicate exercise internal contracts with no public seam.
 tests/test_switchback_fixed_count.py 14

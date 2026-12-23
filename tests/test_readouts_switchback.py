@@ -302,7 +302,8 @@ def test_contrast_results_convert_to_readout_rows():
     from increment.tables import estimates_to_readout
 
     row = estimates_to_readout(view_readout(experiment, resolver))[0]
-    assert row["value_scale"] == "absolute"
+    assert row["value_scale"] == "relative"
+    assert row["decision_scale"] == "absolute"
     assert row["estimand"] == "retained_window_total_difference"
     assert row["n_units"] == 2
     assert row["method"] == "switchback_unit_t_approximation"
@@ -446,7 +447,7 @@ def test_conversion_readout_uses_retained_window_estimand(shared, carryover_orde
     assert row["estimand"] == "retained_window_conversion_difference"
     assert row["observation_steps"] == 3
     assert row["retained_steps"] == 3 - carryover_order
-    assert row["lift"] == pytest.approx(0.5)
+    assert row["abs_diff"] == pytest.approx(0.5)
     expected_counts = (2, 2) if shared else (4, 4)
     assert (result.ct_cycles, result.tc_cycles) == expected_counts
     assert (row["ct_cycles"], row["tc_cycles"]) == expected_counts

@@ -13,7 +13,7 @@ import json
 import math
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import numpy as np
@@ -26,16 +26,34 @@ REPS = 2000
 ROSTER_UNITS = 10
 CHUNK_REPS = 200
 NORMAL_Z = float(norm.isf(ALPHA / 2))
+UNSUPPORTED = "unsupported_construction"
+# Reasons a percent-lift Fieller set is withheld, in the runtime's order. The joint covariance
+# cannot be indefinite here (var_a·var_c − var_c² = var_c·t_part ≥ 0), so no such reason exists.
+RELATIVE_REASONS = (
+    "insufficient_replicates",
+    "numeric_range",
+    "zero_denominator",
+    "nonpositive_arm_mean",
+    "relative_unrepresentable",
+    "zero_standard_error",
+    "zero_variance",
+    "zero_relative_variance",
+    "joint_covariance_unrepresentable",
+)
 
 
 @dataclass(frozen=True, slots=True)
 class WindowBatch:
-    """Per-rep point, standard error and Satterthwaite dof; NaN where unavailable."""
+    """Per-rep additive fit and percent-lift Fieller set; NaN where unavailable."""
 
     point: np.ndarray
     se: np.ndarray
     dof: np.ndarray
     available: np.ndarray
+    relative_lower: np.ndarray
+    relative_upper: np.ndarray
+    relative_bounded: np.ndarray
+    relative_reason: np.ndarray
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,8 +158,8 @@ def _combine(
     dfs: np.ndarray,
     center: np.ndarray,
     available: np.ndarray,
-) -> WindowBatch:
-    """Variance of the weighted difference and its Satterthwaite dof, per rep."""
+) -> dict[str, np.ndarray]:
+    """Point, standard error and Satterthwaite dof of the weighted difference, per rep."""
     w = weights[..., None]
     variance = (w * w * variances).sum(axis=(1, 2))
     safe_df = np.where(dfs > 0, dfs, 1.0)
@@ -150,16 +168,80 @@ def _combine(
     dof = variance * variance / denominator
     ok = available & np.isfinite(center) & np.isfinite(se) & np.isfinite(dof)
     nan = np.full(center.shape, np.nan)
-    return WindowBatch(
-        point=np.where(ok, center, nan),
-        se=np.where(ok, se, nan),
-        dof=np.where(ok, dof, nan),
-        available=ok,
+    return {
+        "point": np.where(ok, center, nan),
+        "se": np.where(ok, se, nan),
+        "dof": np.where(ok, dof, nan),
+        "available": ok,
+    }
+
+
+def _percent_fields(
+    *,
+    kept_any: np.ndarray,
+    center: np.ndarray,
+    level: np.ndarray,
+    var_a: np.ndarray,
+    var_c: np.ndarray,
+    t_part: np.ndarray,
+    dof: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Fieller set for the percent lift and its reason, per rep.
+
+    The arm means have covariance −var_c, so var(a − θc) = var_a + 2θ·var_c + θ²·var_c and
+    the set is where A·θ² − 2B·θ + C ≤ 0. Reasons follow contrast._percent_lift_fields; the
+    first failing check, in that order, wins.
+    """
+    q = _critical(dof, np.isfinite(dof))
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        ratio = center / level
+        a_coef = level * level - q * q * var_c
+        b_coef = center * level + q * q * var_c
+        c_coef = center * center - q * q * var_a
+        root = np.sqrt(b_coef * b_coef - a_coef * c_coef)
+        lower = (b_coef - root) / a_coef
+        upper = (b_coef + root) / a_coef
+        finite_set = np.isfinite(lower) & np.isfinite(upper)
+        zero_relative = (t_part == 0) & (var_c > 0) & (center + level == 0)
+    conditions = (
+        (~kept_any, "insufficient_replicates"),
+        (~np.isfinite(center), "numeric_range"),
+        (level == 0, "zero_denominator"),
+        (level < 0, "nonpositive_arm_mean"),
+        (~np.isfinite(ratio), "relative_unrepresentable"),
+        (var_a == 0, "zero_standard_error"),
+        (var_c == 0, "zero_variance"),
+        (zero_relative, "zero_relative_variance"),
+        (~(np.isfinite(var_a) & np.isfinite(var_c)), "joint_covariance_unrepresentable"),
+        (~np.isfinite(q) | ((a_coef > 0) & ~finite_set), "relative_unrepresentable"),
     )
+    reason = np.full(kept_any.shape, "", dtype="<U32")
+    for condition, name in reversed(conditions):
+        reason = np.where(condition, name, reason)
+    bounded = (reason == "") & (a_coef > 0)
+    return {
+        "relative_lower": np.where(bounded, lower, np.nan),
+        "relative_upper": np.where(bounded, upper, np.nan),
+        "relative_bounded": bounded,
+        "relative_reason": reason,
+    }
+
+
+def _unsupported(ok: np.ndarray) -> dict[str, np.ndarray]:
+    """No Fieller set for a construction the runtime refuses outright."""
+    return {
+        "relative_lower": np.full(ok.shape, np.nan),
+        "relative_upper": np.full(ok.shape, np.nan),
+        "relative_bounded": np.zeros(ok.shape, dtype=bool),
+        "relative_reason": np.full(ok.shape, UNSUPPORTED, dtype="<U32"),
+    }
 
 
 def window_difference_batch(arms: np.ndarray, outcomes: np.ndarray) -> WindowBatch:
-    """Hájek difference of arm means over kept series, with the Neyman variance."""
+    """Hájek difference of arm means over kept series, with the Neyman variance.
+
+    The percent lift is the Fieller set of that difference against the weighted control mean.
+    """
     arms, outcomes = _validate(arms, outcomes)
     with np.errstate(divide="ignore", invalid="ignore"):
         kept = _kept(arms)
@@ -169,10 +251,25 @@ def window_difference_batch(arms: np.ndarray, outcomes: np.ndarray) -> WindowBat
         total = raw.sum(axis=1, keepdims=True)
         weights = np.divide(raw, total, out=np.zeros_like(raw), where=total > 0)
         center = (weights * np.where(kept, m1 - m0, 0.0)).sum(axis=1)
+        level = (weights * np.where(kept, m0, 0.0)).sum(axis=1)
         variances = np.stack([v1 / np.maximum(n1, 1), v0 / np.maximum(n0, 1)], axis=-1)
         dfs = np.stack([n1 - 1, n0 - 1], axis=-1).astype(float)
         variances = np.where(kept[..., None], variances, 0.0)
-        return _combine(weights, variances, dfs, center, kept.any(axis=1))
+        kept_any = kept.any(axis=1)
+        combined = _combine(weights, variances, dfs, center, kept_any)
+        squared = weights * weights
+        t_part = (squared * variances[..., 0]).sum(axis=1)
+        var_c = (squared * variances[..., 1]).sum(axis=1)
+        percent = _percent_fields(
+            kept_any=kept_any,
+            center=center,
+            level=level,
+            var_a=t_part + var_c,
+            var_c=var_c,
+            t_part=t_part,
+            dof=combined["dof"],
+        )
+        return WindowBatch(**combined, **percent)
 
 
 def _hc2_arm(
@@ -222,7 +319,8 @@ def window_forecast_adjusted_batch(
         variances = np.stack([t_var, c_var], axis=-1)
         variances = np.where(kept[..., None], variances, 0.0)
         dfs = np.stack([t_n - 2, c_n - 2], axis=-1)
-        return _combine(weights, variances, dfs, center, usable)
+        combined = _combine(weights, variances, dfs, center, usable)
+        return WindowBatch(**combined, **_unsupported(combined["available"]))
 
 
 def _kept_target(tau: np.ndarray, kept: np.ndarray, *, shared: bool) -> np.ndarray:
@@ -232,6 +330,16 @@ def _kept_target(tau: np.ndarray, kept: np.ndarray, *, shared: bool) -> np.ndarr
     count = kept.sum(axis=1)
     total = (kept * tau.mean(axis=1)).sum(axis=1)
     return np.divide(total, count, out=np.full(total.shape, np.nan), where=count > 0)
+
+
+def _ratio_target(d: Draws, kept: np.ndarray, *, shared: bool) -> np.ndarray:
+    """θ = ΣY1 / ΣY0 − 1 over the kept series' windows; NaN without a kept series."""
+    tau = d.tau.mean(axis=0, keepdims=True) if shared else d.tau
+    mask = kept[..., None]
+    treated = np.where(mask, d.null_outcomes + tau, 0.0).sum(axis=(1, 2))
+    control = np.where(mask, d.null_outcomes, 0.0).sum(axis=(1, 2))
+    ratio = np.divide(treated, control, out=np.full(control.shape, np.nan), where=control != 0)
+    return ratio - 1.0
 
 
 def _critical(dof: np.ndarray, ok: np.ndarray) -> np.ndarray:
@@ -244,10 +352,10 @@ def _critical(dof: np.ndarray, ok: np.ndarray) -> np.ndarray:
 
 def _concat(parts: list[WindowBatch]) -> WindowBatch:
     return WindowBatch(
-        point=np.concatenate([p.point for p in parts]),
-        se=np.concatenate([p.se for p in parts]),
-        dof=np.concatenate([p.dof for p in parts]),
-        available=np.concatenate([p.available for p in parts]),
+        **{
+            field.name: np.concatenate([getattr(p, field.name) for p in parts])
+            for field in fields(WindowBatch)
+        }
     )
 
 
@@ -270,14 +378,15 @@ def run_cell(
     shared: bool = False,
     n_units: int | None = None,
 ) -> dict:
-    """One grid cell: coverage, size and width of the Welch and forecast-adjusted intervals."""
+    """One grid cell: coverage, size and width of the Welch and forecast-adjusted intervals,
+    and coverage of the per-window percent-lift Fieller set."""
     units = ROSTER_UNITS if shared and n_units is None else n_units
     if units is None:
         raise ValueError("n_units is required for unit-grain cells")
     started = time.perf_counter()
     rng = np.random.default_rng(seed)
     pop = population(rng, units)
-    diffs, nulls, lins, kept_counts, targets = [], [], [], [], []
+    diffs, nulls, lins, kept_counts, targets, ratio_targets = [], [], [], [], [], []
     done = 0
     while done < reps:
         size = min(CHUNK_REPS, reps - done)
@@ -286,11 +395,13 @@ def run_cell(
         kept = _kept(d.arms)
         kept_counts.append(kept.sum(axis=1))
         targets.append(_kept_target(d.tau, kept, shared=shared))
+        ratio_targets.append(_ratio_target(d, kept, shared=shared))
         diffs.append(window_difference_batch(d.arms, d.outcomes))
         nulls.append(window_difference_batch(d.arms, d.null_outcomes))
         lins.append(window_forecast_adjusted_batch(d.arms, d.outcomes, d.forecasts))
     kept_count = np.concatenate(kept_counts)
     target = np.concatenate(targets)
+    ratio_target = np.concatenate(ratio_targets)
     diff, null, lin = _concat(diffs), _concat(nulls), _concat(lins)
     with np.errstate(invalid="ignore"):
         diff_ok, null_ok, lin_ok = _ok(diff), _ok(null), _ok(lin)
@@ -303,7 +414,17 @@ def run_cell(
         rejected = null_ok & (np.abs(null.point) > null_crit * null.se)
         lin_crit = _critical(lin.dof, lin_ok)
         lin_hit = lin_ok & (np.abs(lin.point - target) <= lin_crit * lin.se)
+        relative_hit = (
+            diff.relative_bounded
+            & (diff.relative_lower <= ratio_target)
+            & (ratio_target <= diff.relative_upper)
+        )
     kept_available = kept_count[diff.available]
+    relative_unbounded = diff.available & (diff.relative_reason == "") & ~diff.relative_bounded
+    reason_shares = {
+        reason: float(np.mean(diff.relative_reason == reason)) for reason in RELATIVE_REASONS
+    }
+    reason_shares["kept"] = float(np.mean(diff.relative_reason == ""))
     return {
         "cell": _cell_id(shared=shared, units=units, windows=windows, p=p, rho=rho),
         "reps": reps,
@@ -316,6 +437,10 @@ def run_cell(
         "coverage_forecast_adjusted": _rate(lin_hit, lin_ok),
         "size": _rate(rejected, null_ok),
         "mean_width": float(np.nanmean(width)) if diff_ok.any() else None,
+        "bounded_share_relative": _rate(diff.relative_bounded, diff.available),
+        "coverage_relative": _rate(relative_hit, diff.relative_bounded),
+        "unbounded_set_share_relative": _rate(relative_unbounded, diff.available),
+        "reason_shares_relative": reason_shares,
         "seed": seed,
     }
 
