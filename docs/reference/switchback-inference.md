@@ -214,7 +214,7 @@ The reason is the first condition that applies, in this order:
 
 | # | Condition | `relative_unavailable_reason` | Point |
 |---|---|---|---|
-| 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
+| 1 | Ratio, forecast-adjusted, variance-envelope (dataframe route) or several treatment arms | `unsupported_construction` | none |
 | 2 | Additive row has no point | the additive reason | none |
 | 3 | No finite control level recorded | `control_level_unrecorded` | none |
 | 4 | μ̂_C = 0 | `zero_denominator` | none |

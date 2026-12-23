@@ -70,6 +70,18 @@ def _invalid(
     )
 
 
+def planned_treated_count(treated_periods: int | dict[str, int]) -> int:
+    """Treated positions per cycle for planning; per-arm mappings have no planner yet."""
+    if isinstance(treated_periods, dict):
+        _invalid(
+            "baseline",
+            "Planning covers one treatment arm; per-arm treated counts have no planner yet.",
+            field="assignment",
+            reason="per_arm_counts",
+        )
+    return treated_periods
+
+
 def _require_null_reasons(model: BaseModel, fields: Mapping[str, str]) -> None:
     """Each field is null exactly when its paired reason is set."""
     for field, reason in fields.items():

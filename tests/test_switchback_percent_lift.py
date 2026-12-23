@@ -576,6 +576,53 @@ def _window_cuped(tmp_path: Any, route: str):
     )["orders"]
 
 
+def _several_arms(tmp_path: Any, route: str):
+    """The first of two arm comparisons, after checking that both keep only the additive effect."""
+    from tests.analysis_factory import contrast_rows, view_readout
+    from tests.test_switchback_warehouse_declaration import (
+        _MEAN_ORDERS,
+        _THREE_ARM_ALLOCATION,
+        _THREE_ARM_CYCLES,
+        _bind,
+        _create_outcome_table,
+        _create_schedule_tables,
+        _three_arm_declaration,
+        _three_arm_frame,
+        _three_arm_rows,
+    )
+
+    rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
+    con = None
+    if route == "frame":
+        experiment, reader = _three_arm_frame(
+            rows, "A1", "unit_cycle", _THREE_ARM_CYCLES, _THREE_ARM_ALLOCATION
+        )
+    else:
+        con = pytest.importorskip("ibis").duckdb.connect()
+        _create_schedule_tables(con, rows)
+        _create_outcome_table(con, rows)
+        experiment, reader = _bind(
+            tmp_path,
+            con,
+            _three_arm_declaration("A1", "unit_cycle", _THREE_ARM_CYCLES),
+            metrics=[_MEAN_ORDERS],
+            primary=["orders"],
+            allocation=_THREE_ARM_ALLOCATION,
+        )
+    try:
+        results = contrast_rows(view_readout(experiment, reader))
+    finally:
+        reader.close()
+        if con is not None:
+            con.disconnect()
+    assert [result.treatment_group for result in results] == ["B", "C"]
+    for result in results:
+        assert result.estimate is not None and result.estimate.lb is not None
+        assert result.lift is None and result.mean_control is None
+        assert result.relative_unavailable_reason == "unsupported_construction"
+    return results[0]
+
+
 def _outcome(tmp_path: Any, key: str, route: str):
     """The outcome of one recorded percent-lift case on one route: a ContrastResult, or the
     CodedError the route raises."""
@@ -620,6 +667,8 @@ def _outcome(tmp_path: Any, key: str, route: str):
             )
         if key == "window_cuped":
             return _window_cuped(tmp_path, route)
+        if key == "several_arms":
+            return _several_arms(tmp_path, route)
         if key == "contrast_references":
             return _route_result(
                 tmp_path,
@@ -658,6 +707,7 @@ _UNSUPPORTED_CONSTRUCTION = {
     "contrast_references": "variance_envelope",
     "window_ratio": "ratio",
     "window_cuped": "forecast_adjusted",
+    "several_arms": "several_arms",
 }
 
 

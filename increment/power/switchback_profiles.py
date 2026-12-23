@@ -38,10 +38,14 @@ from increment._unit_cycle import (
 from increment.errors import CodedModel, InvalidRequestError
 from increment.estimation._tails import student_t_isf, tail_isf
 from increment.estimation.decision_types import ContrastDecisionProcedure, exact_fraction
-from increment.power._switchback_guards import _invalid
+from increment.power._switchback_guards import _invalid, planned_treated_count
 from increment.power._validation import _as_count
 from increment.power.switchback import _window_law_refusal
-from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    SwitchbackAssignment,
+)
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
 # Bound simulated window arrays independently of the requested number of draws.
@@ -106,6 +110,8 @@ def _pilot(
     if not isinstance(assignment, SwitchbackAssignment):
         _invalid("baseline", "Provide a switchback assignment with its window.")
     assignment = SwitchbackAssignment.model_validate(assignment.model_dump())
+    if isinstance(assignment.sequence, FixedCountOrder):
+        planned_treated_count(assignment.sequence.treated_periods)
     try:
         # Object dtype preserves integer totals and exact rationals across heterogeneous rows.
         y = np.asarray(observed, dtype=object)
@@ -131,7 +137,7 @@ def _pilot(
     if not np.isin(z, (0, 1)).all():
         _invalid("baseline", "Pilot assignments must be complete zero/one indicators.")
     z = z.astype(bool)
-    m = seq.treated_periods if seq.scheme == "fixed_count" else 1
+    m = planned_treated_count(seq.treated_periods) if isinstance(seq, FixedCountOrder) else 1
     if not (z.sum(axis=2) == m).all():
         _invalid("baseline", "Pilot treatment counts differ from the declared schedule.")
     shared = seq.independence_unit == "shared_block"
@@ -398,7 +404,8 @@ def _assignments(b: _Baseline, rng: np.random.Generator, batch: int, n: int) -> 
         _window_law_refusal()
     if seq.scheme == "fixed_count":
         # Generator.permuted independently shuffles each slice, without floating rank/tie bias.
-        return rng.permuted(np.broadcast_to(np.arange(k) < seq.treated_periods, shape), axis=-1)
+        m = planned_treated_count(seq.treated_periods)
+        return rng.permuted(np.broadcast_to(np.arange(k) < m, shape), axis=-1)
     ct = _bernoulli(rng, Fraction(seq.probability_ct), batch * n * g).reshape(shape[:-1])
     return np.stack((~ct, ct), axis=-1)
 
@@ -531,7 +538,7 @@ def _trajectory_draws(
 ) -> _Draws:
     seq = b.assignment.sequence
     assert seq.scheme == "fixed_count"
-    k, m = b.assignment.periods_per_cycle, seq.treated_periods
+    k, m = b.assignment.periods_per_cycle, planned_treated_count(seq.treated_periods)
     selected = np.where(z, table.untreated[indices], 0).sum(axis=(2, 3))
     # X = delta + [K sum_T Y0 - m sum_all Y0] / [g m (K-m)].
     numerator = k * selected - m * table.total[indices]
@@ -558,7 +565,7 @@ def _conversion_draws(
     seq = b.assignment.sequence
     g, k = shape[2:]
     if seq.scheme == "fixed_count":
-        m = seq.treated_periods
+        m = planned_treated_count(seq.treated_periods)
         numerator = k * (arm & y).sum(axis=(2, 3)) - m * y.sum(axis=(2, 3))
         return _fixed_count_draws(numerator, m * (k - m) * g, Fraction(0), _admission(b, z), proc)
     # Exact counts in each branch, then round the weighted replicate only once.
@@ -775,6 +782,8 @@ def switchback_profile_plan(
     if not isinstance(baseline, (SwitchbackTrajectoryBaseline, SwitchbackConversionBaseline)):
         _invalid("baseline", "Use a complete trajectory or retained-window conversion baseline.")
     baseline = type(baseline).model_validate(baseline)
+    if isinstance(baseline.assignment.sequence, FixedCountOrder):
+        planned_treated_count(baseline.assignment.sequence.treated_periods)
     if not isinstance(procedure, ContrastDecisionProcedure):
         _invalid("procedure", "Provide a fixed-horizon switchback decision procedure.")
     procedure = ContrastDecisionProcedure.model_validate(procedure)

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from increment.estimation.contrast import (
         ContrastStats,
+        SwitchbackArmComparisons,
         SwitchbackMetricStats,
         UnavailableContrastStats,
     )
@@ -101,6 +102,7 @@ def scope_contrast_results(
     *,
     metrics: Sequence[Metric],
     stats: Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
+    arm_comparisons: Mapping[str, SwitchbackArmComparisons],
     procedures: Mapping[str, Any],
     component_source: str | None = None,
     dimension: str | None = None,
@@ -120,7 +122,7 @@ def scope_contrast_results(
             source=component_source,
             dimension=dimension,
         )
-        for metric, value in stats.items()
+        for metric, value in {**stats, **arm_comparisons}.items()
     ]
     source = composite_source(components)
     construction_fields = {
@@ -147,16 +149,17 @@ def scope_contrast_results(
         "treatment_probability",
         "forecast_column",
     }
+    every_metric = {**stats, **arm_comparisons}
     request = {
         "kind": "contrast",
-        "metrics": sorted(stats),
+        "metrics": sorted(every_metric),
         "procedures": {
-            metric: procedures[metric].model_dump(mode="json") for metric in sorted(stats)
+            metric: procedures[metric].model_dump(mode="json") for metric in sorted(every_metric)
         },
         "populations": ["assigned"],
         "construction": {
-            metric: stats[metric].model_dump(mode="json", include=construction_fields)
-            for metric in sorted(stats)
+            metric: every_metric[metric].model_dump(mode="json", include=construction_fields)
+            for metric in sorted(every_metric)
         },
     }
     snapshot_id = (
@@ -176,9 +179,24 @@ def scope_contrast_results(
     )
 
     metric_types = declared_metric_types(metrics)
-    unavailable = tuple(sorted(row.metric for row in results if not row.sampling_available))
+    unavailable = tuple(sorted({row.metric for row in results if not row.sampling_available}))
+    arm_metrics = set(arm_comparisons)
+    unavailable_comparisons = tuple(
+        sorted(
+            (row.metric, row.treatment_group)
+            for row in results
+            if not row.sampling_available and row.metric in arm_metrics
+        )
+    )
     complete = not unavailable
-    scope_reason = {"unavailable_metrics": unavailable} if unavailable else None
+    scope_reason = {
+        key: value
+        for key, value in (
+            ("unavailable_metrics", unavailable),
+            ("unavailable_comparisons", unavailable_comparisons),
+        )
+        if value
+    } or None
     stamped = [
         row.model_copy(
             update={
@@ -199,7 +217,15 @@ def scope_contrast_results(
         sorted({group for row in results for group in (row.control_group, row.treatment_group)})
     )
     design = next(iter(stats.values()), None)
-    if design is not None and design.randomization_law == "fixed_count":
+    arm = next(iter(arm_comparisons.values()), None)
+    if arm is not None:
+        integrity = fixed_count_integrity(
+            periods=arm.periods_per_cycle,
+            treated=arm.treated_periods,
+            grain=arm.independence_grain,
+            draws=arm.draws,
+        )
+    elif design is not None and design.randomization_law == "fixed_count":
         assert design.periods_per_cycle is not None and design.treated_periods is not None
         integrity = fixed_count_integrity(
             periods=design.periods_per_cycle,

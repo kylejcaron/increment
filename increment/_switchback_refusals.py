@@ -15,6 +15,9 @@ def _render_message(*, message: str, **_: Any) -> str:
 SWITCHBACK_ASSIGNMENT = RefusalSpec(
     "source.frame.switchback.assignment", InvalidRequestError, _render_message
 )
+SWITCHBACK_IDENTIFICATION = RefusalSpec(
+    "source.frame.switchback.identification", InvalidRequestError, _render_message
+)
 SWITCHBACK_ASSIGNMENT_UNRECORDED = RefusalSpec(
     "source.frame.switchback.assignment_unrecorded",
     InvalidRequestError,

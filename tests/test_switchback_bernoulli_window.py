@@ -133,9 +133,7 @@ def _window_assignment(
     ],
 )
 def test_allocation_must_equal_probability_treated(p, allocation, accepted):
-    defect = allocation_defect(
-        allocation["control"], allocation["treatment"], _window_assignment(p)
-    )
+    defect = allocation_defect(allocation, "control", _window_assignment(p))
     assert (defect is None) == accepted
 
 
@@ -178,9 +176,7 @@ def test_derived_allocation_passes_the_window_allocation_check():
         0.8, control_group="control", realized_labels={"control", "treatment"}
     )
     assert derived == {"control": 1 - 0.8, "treatment": 0.8}
-    assert (
-        allocation_defect(derived["control"], derived["treatment"], _window_assignment(0.8)) is None
-    )
+    assert allocation_defect(derived, "control", _window_assignment(0.8)) is None
 
 
 @pytest.mark.parametrize(
@@ -203,7 +199,6 @@ def test_allocation_refusal_names_the_law_weights():
             "unequal_allocation",
             allocation={"control": 0.5, "treatment": 0.5},
             control_group="control",
-            treatment_group="treatment",
             assignment=_window_assignment(0.8),
         )
     assert caught.value.context["reason"] == "unequal_allocation"
