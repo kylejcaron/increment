@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
 import pytest
 from scipy.stats import beta
 
-_REPORT = Path(__file__).parents[2] / "calibration/reports/percent_scale.json"
+_REPORT = Path(__file__).parents[2] / "calibration/reports/percent_scale.json.gz"
 _K = (10, 30, 100, 300, 1000)
 _TAIL = 0.05 / 15
 
@@ -21,7 +22,7 @@ def _lower(groups: list[dict]) -> float:
 @pytest.mark.slow
 def test_percent_ranges_meet_the_data_based_rule():
     # calibration/protocols/percent_scale.md.
-    report = json.loads(_REPORT.read_text())
+    report = json.loads(gzip.decompress(_REPORT.read_bytes()))
     cells, cuped = report["cells"], report["cuped"]
     fixed = {(c["kind"], c["smaller"], c["allocation"]) for c in cells if c["design"] == "fixed"}
     assert len(fixed) + len(report["not_drawn"]) == 120

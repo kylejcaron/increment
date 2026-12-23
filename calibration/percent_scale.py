@@ -6,6 +6,7 @@ Implements ``protocols/percent_scale.md``.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import time
@@ -553,7 +554,8 @@ def main(argv: list[str] | None = None) -> int:
         "passed": passed,
         **_provenance(PROTOCOL),
     }
-    args.output.write_text(json.dumps(report, allow_nan=False, sort_keys=True, indent=1) + "\n")
+    text = json.dumps(report, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n"
+    args.output.write_bytes(gzip.compress(text.encode(), mtime=0))
     print(f"passed={passed} in {wall:.0f} s; {args.output}")
     return 0
 
