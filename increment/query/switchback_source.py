@@ -1132,20 +1132,27 @@ class SwitchbackWarehouseSource:
             key = min(outside)
             self._refuse_forecast(
                 message=f"Forecast row {key!r} is outside the scheduled units and periods.",
-                key=key,
+                unit=key[0],
+                cycle=key[1],
+                period=key[2],
                 reason="forecast_keys",
             )
         if repeated:
             key = min(repeated)
             self._refuse_forecast(
                 message=f"Forecast key {key!r} has more than one row.",
-                key=key,
+                unit=key[0],
+                cycle=key[1],
+                period=key[2],
                 reason="forecast_keys",
             )
         if len(seen) != len(expected):
+            key = min(expected - seen)
             self._refuse_forecast(
                 message="Every scheduled unit, cycle and period needs exactly one forecast row.",
-                first_missing_key=min(expected - seen),
+                unit=key[0],
+                cycle=key[1],
+                period=key[2],
                 reason="forecast_keys",
             )
         for index, column in enumerate(decimal_columns):
