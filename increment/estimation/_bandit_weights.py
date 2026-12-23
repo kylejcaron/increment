@@ -148,6 +148,17 @@ def _true_averages(
     return _number_averages(cast("Sequence[NumberSummary]", summaries), bar_value, special)
 
 
+def _shares(right: _Array, results: Sequence[object]) -> tuple[float, ...]:
+    """Divide by the total, after giving arms with the same results the same value.
+
+    Each arm multiplies the others in a different order, so equal arms would
+    otherwise differ in the last bits and could not tie exactly.
+    """
+    first: dict[object, int] = {}
+    shared = right[[first.setdefault(result, k) for k, result in enumerate(results)]]
+    return tuple((shared / shared.sum()).tolist())
+
+
 def bandit_chances(
     main: Sequence[NumberSummary] | Sequence[RateSummary],
     *,
@@ -187,6 +198,7 @@ def bandit_chances(
 
     count = len(main)
     main, lower_is_better = _counted_from_zero(main, lower_is_better=lower_is_better)
+    results: Sequence[object] = main if bar is None else list(zip(main, bar, strict=True))
     grid = (np.arange(_GRID) + 0.5) / _GRID
     points = np.clip(grid, _LOWEST, _HIGHEST)
     averages = _true_averages(main, None, special)
@@ -210,7 +222,7 @@ def bandit_chances(
                 product *= miss[j] + play[j] * worse
         right[k] = play[k] * product.mean()
     if on_bar is None:
-        return tuple((right / right.sum()).tolist()), None
+        return _shares(right, results), None
 
     # Nobody in play: the arm closest to clearing, over the side of the bar that misses.
     fallback = np.zeros(count)
@@ -225,4 +237,4 @@ def bandit_chances(
             fallback[k] = miss[k] * product.mean()
     if fallback.sum() > 0.0:
         right += math.prod(miss) * fallback / fallback.sum()
-    return tuple((right / right.sum()).tolist()), tuple(play)
+    return _shares(right, results), tuple(play)
