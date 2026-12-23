@@ -173,7 +173,7 @@ The simulation has one value per period, so it cannot show that a given washout 
 - **Percent lift on coin flips with several arms**, and coin flips shared by all units.
 - **Carryover.** No verdict applies when carryover reaches the measured periods.
 - **Fewer than 14 cycles**, more than four treatment arms, other mixes of periods per arm, and other levels. The analysis accepts these designs; they rest on the same large-sample argument as a two-arm switchback.
-- **Outcomes that are not normal.** In a separate quick check of the t test, whose records were not kept, very skewed (lognormal, σ = 1.5) outcomes gave 5.8–6.5% false positives at level 0.05 with a 3:1 split of time, and 1.5–3.8% with an equal split.
+- **Outcomes that are not normal.** In a separate quick check of the t test, whose records were not kept (one treatment arm, independent blocks, 20,000 draws per design), very skewed (lognormal, σ = 1.5) outcomes gave 5.8–6.5% false positives at level 0.05 with a 3:1 split of time and 14 to 112 blocks, and 1.5–3.8% with an equal split.
 - **Refusals for missing positions.** With few cycles, a shared schedule can leave an arm that never takes some position of the cycle, and the analysis refuses that comparison. The simulation keeps such draws.
 
 ## How to reproduce

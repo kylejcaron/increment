@@ -311,9 +311,10 @@ random assignment it can call a change more often than the chosen alpha.
 The [48-block example](../reference/switchback-inference.md#unadjusted-means-and-conversions)
 shows when that happens. More transactions per block do not fix it.
 The t test already allows for few stores or blocks: its interval widens as they get fewer.
-A very skewed metric, such as revenue, with arms given unequal time can still call a change
-slightly more often than the chosen alpha, even in a long test; for such a metric, give each
-arm equal time.
+Be careful with a very skewed metric, such as revenue, when arms get unequal time. In one quick
+check with very skewed data, a 3:1 split of time called a change 5.8% to 6.5% of the time at an
+alpha of 5%, with 14 to 112 blocks; an equal split stayed under 5%. That check is not part of the
+several-arm calibration. For such a metric, give each arm equal time.
 
 The reader keeps the pilot values measured at construction. Editing the
 original dataframe later doesn't change planning or the readout; build
