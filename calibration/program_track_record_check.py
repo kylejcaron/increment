@@ -58,7 +58,9 @@ UNEQUAL = ((100, 100), (173, 300), (316, 1000))
 TAIL = 0.01 / 128
 
 
-def monitored_programs(seed: int, program: int, k: int, start: int, reps: int) -> list[list[float]]:
+def monitored_programs(
+    seed: int, program: int, k: int, start: int, reps: int, share: float = SHARE
+) -> list[list[float]]:
     """Covered, error and SE of the corrected average, then of the plain one, per program."""
     law, spread, rule = PROGRAMS[program]
     rows = []
@@ -70,7 +72,7 @@ def monitored_programs(seed: int, program: int, k: int, start: int, reps: int) -
         else:
             theta = spread * LAWS[law](rng, (1, k))
         path = np.cumsum(rng.standard_normal((1, k, LOOKS)), axis=2) / sqrt(LOOKS)
-        monitored = rng.random(k) < SHARE
+        monitored = rng.random(k) < share
         look_se = full[..., None] / np.sqrt(_FRACTION)
         estimate = theta[..., None] + full[..., None] * path / _FRACTION
         z = (estimate / look_se)[..., :-1]
