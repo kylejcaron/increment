@@ -37,9 +37,11 @@ from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
 from increment._frame_switchback_observations import resolve_declaration
 from increment._optional import require_warehouse
+from increment._switchback_metric_admission import _admit_multi_arm_registration
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
+from increment.semantics.assignment import FixedCountOrder
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -201,16 +203,24 @@ def _bind_definitions(
         )
         from increment.semantics.design import Randomized
         from increment.switchback import (
+            _frame_groups,
             default_unit_cycle_references,
             validate_switchback_metric_admission,
         )
 
-        sequence = experiment.design.assignment.sequence
+        assignment = experiment.design.assignment
+        sequence = assignment.sequence
+        per_arm = assignment.per_arm_fixed_count
+        treatment_arms: tuple[str, ...] = ()
+        if per_arm:
+            treated = cast(dict[str, int], cast(FixedCountOrder, sequence).treated_periods)
+            treatment_arms = tuple(str(arm) for arm in treated)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
-            assignment=experiment.design.assignment,
+            assignment=assignment,
+            treatment_arms=len(treatment_arms) if per_arm else 1,
             fact_columns=(
                 (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
             ),
@@ -225,7 +235,27 @@ def _bind_definitions(
             contrast_references=references,
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
+            treatment_arms=treatment_arms,
         )
+        if per_arm:
+            control, treatments = _frame_groups(
+                cast(Randomized, design), experiment.design.assignment
+            )
+            _admit_multi_arm_registration(
+                SwitchbackStudyEnvelope(
+                    identification=cast(Randomized, design),
+                    assignment=experiment.design.assignment,
+                    observation_design=SwitchbackObservationDesign(
+                        units=None,
+                        cycles=experiment.design.cycles,
+                        complete_event_metrics=experiment.design.complete_event_metrics,
+                    ),
+                ),
+                procedures,
+                control=control,
+                treatments=treatments,
+                plan=experiment.plan,
+            )
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
@@ -451,9 +481,13 @@ def _bind_switchback(  # noqa: PLR0913
     schedule: SwitchbackObservationSchedule | None = None,
     pre_assignment_forecasts: IntoDataFrame | None = None,
 ) -> SourceBinding:
+    from increment._study import with_derived_allocation
+    from increment.semantics.design import Randomized
     from increment.switchback import from_switchback_panel
 
     identification, assignment = resolve_declaration(schedule, identification, assignment)
+    if assignment is not None and isinstance(identification, Randomized):
+        identification = with_derived_allocation(identification, assignment)
 
     source = from_switchback_panel(
         frame,

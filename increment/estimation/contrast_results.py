@@ -188,9 +188,9 @@ def _valid_missing_key(
 def _valid_missing_response(
     context: Mapping[str, object], metric: str, control: str, treatment: str
 ) -> bool:
-    return _valid_missing_key(context, metric, "unobserved_response", 4) and context.get("arm") in (
-        control,
-        treatment,
+    arm = context.get("arm")
+    return _valid_missing_key(context, metric, "unobserved_response", 4) and (
+        arm in (control, treatment)
     )
 
 
@@ -298,7 +298,14 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         default=None, ge=0, strict=True, exclude_if=lambda x: x is None
     )
 
-    def _validate_exposure(self, law: RandomizationLaw, probability_ct: float | None) -> None:
+    def _validate_exposure(
+        self,
+        law: RandomizationLaw,
+        probability_ct: float | None,
+        *,
+        multi_arm_comparison: bool = False,
+        per_arm_treated_periods: dict[str, int] | None = None,
+    ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
         no_window_counts = all(
             count is None
@@ -312,9 +319,20 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         )
         if law == "fixed_count":
             if (
+                per_arm_treated_periods is not None
+                and k is not None
+                and m is None
+                and p is None
+                and probability_ct is None
+                and no_window_counts
+                and len(per_arm_treated_periods) >= 2
+                and all(0 < count < k for count in per_arm_treated_periods.values())
+            ):
+                return
+            if (
                 k is not None
                 and m is not None
-                and k >= 3
+                and (k >= 3 or (multi_arm_comparison and k >= 2))
                 and 0 < m < k
                 and p == m / k
                 and probability_ct is None
@@ -353,6 +371,7 @@ class ContrastResult(_FixedCountMetadata):
     method: ContrastMethod = "switchback_unit_t_approximation"
     method_role: Literal["decision"] = "decision"
     role: Role = "unassigned"
+    multi_arm_comparison: bool = Field(default=False, strict=True, exclude_if=lambda x: x is False)
     estimand: ContrastEstimand
     aggregation: ContrastAggregation
     probability_ct: float | None = Field(gt=0.0, lt=1.0)
@@ -576,12 +595,22 @@ class ContrastResult(_FixedCountMetadata):
             or (estimate is not None and (estimate.lb is not None or estimate.ub is not None))
         ):
             return False
+        if reason == "missing_position_support":
+            return (
+                self.multi_arm_comparison
+                and self.failure_code == "source.frame.switchback.schedule"
+                and estimate is None
+                and self.failure_context.get("treatment_group") == self.treatment_group
+            )
         if reason == "unobserved_response":
             return (
                 self.failure_code == "source.frame.switchback.response_unobserved"
                 and estimate is None
                 and _valid_missing_response(
-                    self.failure_context, self.metric, self.control_group, self.treatment_group
+                    self.failure_context,
+                    self.metric,
+                    self.control_group,
+                    self.treatment_group,
                 )
             )
         if reason == "missing_forecast":
@@ -610,7 +639,11 @@ class ContrastResult(_FixedCountMetadata):
     def _consistent_design(self) -> ContrastResult:
         _validate_retained_window(self.observation_steps, self.retained_steps, self.carryover_order)
         _validate_assignment_metadata(self.randomization_law, self.independence_grain)
-        self._validate_exposure(self.randomization_law, self.probability_ct)
+        self._validate_exposure(
+            self.randomization_law,
+            self.probability_ct,
+            multi_arm_comparison=self.multi_arm_comparison,
+        )
         replicates = _validate_replication_counts(
             self.randomization_law,
             self.independence_grain,

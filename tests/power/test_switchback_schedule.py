@@ -180,3 +180,10 @@ def test_refusal_chance_rejects_unrepresentable_or_noninteger_counts(n, cycles):
     with pytest.raises(InvalidRequestError) as caught:
         probability(_fixed(5, 4, shared=False), n, cycles_per_unit=cycles)
     assert caught.value.code == "power.switchback.n"
+
+
+def test_per_arm_schedule_has_no_refusal_probability():
+    with pytest.raises(InvalidRequestError) as caught:
+        power.switchback_schedule_refusal_probability(_fixed(6, {"B": 2, "C": 2}), 10)
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_counts"

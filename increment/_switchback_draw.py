@@ -108,13 +108,25 @@ def _paired_draw(
     return treated
 
 
+def refuse_per_arm_schedule_draw(assignment: SwitchbackAssignment) -> None:
+    """Refuse a per-arm fixed-count schedule: no schedule draw is registered for it."""
+    sequence = assignment.sequence
+    if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict):
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message="A per-arm fixed-count schedule has no schedule draw yet.",
+            reason="no_schedule_draw",
+            scheme=sequence.scheme,
+        )
+
+
 def _fixed_count_draw(
     assignment: SwitchbackAssignment, units: Sequence[str], cycles: int, seed: int, attempt: int
 ) -> np.ndarray:
     sequence = cast("FixedCountOrder", assignment.sequence)
     shared = sequence.independence_unit == "shared_block"
     periods = assignment.periods_per_cycle
-    treated_periods = sequence.treated_periods
+    treated_periods = sequence.single_count
     orders = math.comb(periods, treated_periods)
     if orders > _WORD_SCALE:
         refuse(

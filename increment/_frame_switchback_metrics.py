@@ -247,8 +247,8 @@ def _arm_averages(
     totals = [[Fraction(0), Fraction(0)] for _ in range(cycles if shared else units)]
     if isinstance(sequence, FixedCountOrder):
         weights = (
-            Fraction(1, (k - sequence.treated_periods) * divisor),
-            Fraction(1, sequence.treated_periods * divisor),
+            Fraction(1, (k - sequence.single_count) * divisor),
+            Fraction(1, sequence.single_count * divisor),
         )
         by_order = (weights, weights)
     else:
