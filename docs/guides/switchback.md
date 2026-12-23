@@ -1070,7 +1070,8 @@ steps.
   Otherwise the definition refuses with `definition.assignment.calendar`
   and reason `naive_start` or `nonpositive_step`. A bare number such as
   `start: 0` or `step: 30` refuses with `numeric_start` or `numeric_step`;
-  write a date and time, and a duration such as `PT30M`.
+  write a date and time, and a duration such as `PT30M`. YAML also reads an
+  unquoted `1:30:00` as a number, so write `PT1H30M` instead.
 - An order timestamp with no zone is read as UTC.
 - Only orders inside the span of the planned cycles are copied into the run.
   Orders before the start or after the end are counted as
@@ -1093,7 +1094,8 @@ columns as the schedule. Its columns are:
   `assigned_at`, and a NULL in either column also refuses. Increment compares the
   two columns; it cannot check them against the scheduler.
 - the forecast column: the numeric column named in the metric's `covariates`. The
-  example names it `forecast`. It holds a forecast of the metric's total for that step.
+  example names it `forecast`. It holds a forecast of the metric's retained-window
+  total for that store, cycle and period, not of a single step.
 
 The example forecasts each store's orders from its rank in the store list and the
 period of the day, on 27 February, before the study starts. The forecast misses by a
