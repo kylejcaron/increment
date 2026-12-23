@@ -1,4 +1,4 @@
-"""JSON records returned by an allocation evaluator."""
+"""JSON records returned by an allocation evaluator and by bandit_weights."""
 
 from typing import Literal, TypedDict
 
@@ -26,3 +26,12 @@ class Decision(TypedDict):
     layer_bps: int | None
     enrollment_bps: int | None
     arm_bps: int | None
+
+
+class BanditWeights(TypedDict):
+    """Arm weights computed from results so far, with the chances behind them."""
+
+    revision: str
+    arms: list[dict[str, str | int]]
+    chance_clears_bar: dict[str, float | None] | None
+    chance_right_pick: dict[str, float]
