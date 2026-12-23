@@ -633,8 +633,8 @@ mutants, while `candidates_for_removal`, `killed_nothing` and
 String-literal-only kills can overstate behavioral coverage.
 
 Before pushing, the pre-push checks run lint, type-checking and the changed unit
-tests, or only the user-facing text checks when every new commit is a merge. CI
-is the authoritative full-suite gate; `make check` is an optional
+tests; when every new commit is a merge, the user-facing text checks replace the
+unit tests. CI is the authoritative full-suite gate; `make check` is an optional
 broader local check. Use `make fmt` to apply formatting and safe lint fixes.
 
 `make lint` also checks explicit `Any` annotations in public signatures and
