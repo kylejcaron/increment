@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         "campaign": "program_track_record_share",
         "seed": SEED,
         "cells": cells,
-        "git_commit": _provenance()["git_commit"],
+        **{k: v for k, v in _provenance().items() if not k.startswith("protocol")},
     }
     args.output.write_text(json.dumps(report, allow_nan=False, sort_keys=True, indent=1) + "\n")
     return 0
