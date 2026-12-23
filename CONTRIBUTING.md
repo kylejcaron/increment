@@ -107,7 +107,8 @@ The pre-push checks run lint, type-checking, a warning-only `test-weakening`
 report and `prepush-tests`. The latter runs the changed unit tests, uses
 pytest-testmon after seeding its database from the unit tier, and records a
 successful receipt keyed by the tree and merge base so identical pushes skip
-testing. Pushes MAY use `git push --no-verify`; CI is the required PR gate.
+testing. A push whose only new commits are merges runs the user-facing text
+checks instead. Pushes MAY use `git push --no-verify`; CI is the required PR gate.
 Numerical certification is selected from the certified modules' transitive
 `tach.toml` import graph, certification-test changes and CI/build configuration;
 unrelated module changes such as `increment/dashboard/_html.py` do not select it.
@@ -372,7 +373,9 @@ parity, fixtures, public-smoke, documentation, scientific or full-suite gates.
 CI is the authoritative full-suite gate. The pre-push hook runs lint,
 type-checking, the warning-only weakening report and changed unit tests through
 `prepush-tests`; it skips a successful receipt for an identical tree and merge
-base. Pushes MAY use `git push --no-verify`, with CI as the required gate.
+base. A push whose only new commits are merges runs the user-facing text checks
+instead of the unit tests. Pushes MAY use `git push --no-verify`, with CI as the
+required gate.
 CI accepts test-reduction approval only through the `test-reduction-approved`
 PR label; local checks continue to accept the `Test-Reduction-Approved:`
 trailer on a reducing commit. `make check` is an optional broader local check.
@@ -629,8 +632,9 @@ mutants, while `candidates_for_removal`, `killed_nothing` and
 `string_literal_only` are review inputs, not automatic deletion instructions.
 String-literal-only kills can overstate behavioral coverage.
 
-Before pushing, the pre-push checks run lint, type-checking and the affected
-fast tier. CI is the authoritative full-suite gate; `make check` is an optional
+Before pushing, the pre-push checks run lint, type-checking and the changed unit
+tests; when every new commit is a merge, the user-facing text checks replace the
+unit tests. CI is the authoritative full-suite gate; `make check` is an optional
 broader local check. Use `make fmt` to apply formatting and safe lint fixes.
 
 `make lint` also checks explicit `Any` annotations in public signatures and
@@ -773,7 +777,7 @@ pytest-split distributes tests evenly.
 Make targets default to `max(1, CPU count // TEST_SLOTS, CPU count // held slots)` workers after acquiring their slot; override with
 `WORKERS=auto` or a specific count. CI passes `WORKERS=auto`; ordinary
 commands accept `PYTEST_ARGS` for pytest options. The pre-push checks run
-lint, type-checking and the unit tests the change executed (testmon selection, skipped for an already-passed tree); the CI matrix is the full-suite
+lint, type-checking and the unit tests the change executed (testmon selection, skipped for an already-passed tree; user-facing text checks only when every new commit is a merge); the CI matrix is the full-suite
 gate.
 
 The test bootstrap defaults numerical-library thread pools to one per process,

@@ -1,10 +1,16 @@
-"""Run unit tests affected by the current tree, reusing successful receipts."""
+"""Run unit tests affected by the current tree, reusing successful receipts.
+
+A push that adds only merges runs just the user-facing text checks: merging main marks most unit
+tests as affected, and CI runs them on the pushed head.
+"""
 
 from __future__ import annotations
 
 import subprocess
 import sys
 from pathlib import Path
+
+_TEXT_CHECKS = "tests/test_consumer_standard.py"
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -33,6 +39,13 @@ def _changed_paths(root: Path, base: str) -> set[str]:
     return paths
 
 
+def _adds_only_merges(root: Path) -> bool:
+    """Whether every commit at HEAD that origin lacks is a merge."""
+    new = _git(root, "rev-list", "HEAD", "--not", "--remotes=origin").splitlines()
+    own = _git(root, "rev-list", "--no-merges", "HEAD", "--not", "--remotes=origin")
+    return bool(new) and not own
+
+
 def main() -> int:
     root = Path.cwd()
     base = _git(root, "merge-base", "origin/main", "HEAD")
@@ -44,6 +57,10 @@ def main() -> int:
     status = 0
     if "tach.toml" in _changed_paths(root, base):
         status = _run(["uv", "run", "--no-sync", "tach", "check"], root)
+    if status == 0 and _adds_only_merges(root):
+        print("pre-push: only merges are new; running text checks and leaving unit tests to CI")
+        # No receipt: the unit tests have not passed for this tree.
+        return _run([sys.executable, "-m", "pytest", "-q", "-m", "", _TEXT_CHECKS], root)
     if status == 0:
         if (root / ".testmondata").exists():
             status = _run([sys.executable, "-m", "scripts.test_changed", "--tier", "unit"], root)
