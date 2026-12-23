@@ -6076,19 +6076,12 @@ def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("metric", "options"),
-    [
-        ("conversion_per_session", {}),
-        ("revenue", {"winsorized": True}),
-    ],
-    ids=["ratio", "winsorized"],
-)
-def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
+def test_experiment_form_leaves_a_ratio_metric_unadjusted(tmp_path):
+    metric = "conversion_per_session"
     store = ParquetResultsStore(tmp_path / "runs")
     archive = ExperimentArchive.create(tmp_path / "archive.json")
     _add_program(archive, metrics=CHECKOUT_METRICS)
-    experiment, reader = _checkout_build("R", (metric,), **options, **{metric: (CUPED,)})
+    experiment, reader = _checkout_build("R", (metric,), **{metric: (CUPED,)})
     _register_experiment(archive, experiment)
     (member,) = _replication_set(archive, metric=metric).members
     assert member.method is None
@@ -6098,11 +6091,12 @@ def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metri
 
 
 @pytest.mark.integration
-def test_experiment_form_declares_cuped_on_a_mean_checked_as_it_ran(tmp_path):
+@pytest.mark.parametrize("option", ["sequential", "winsorized"], ids=["monitored", "capped"])
+def test_experiment_form_declares_cuped_on_a_monitored_or_capped_mean(tmp_path, option):
     store = ParquetResultsStore(tmp_path / "runs")
     archive = ExperimentArchive.create(tmp_path / "archive.json")
     _add_program(archive, metrics=CHECKOUT_METRICS)
-    experiment, reader = _checkout_build("R", ("revenue",), sequential=True, revenue=(CUPED,))
+    experiment, reader = _checkout_build("R", ("revenue",), **{option: True}, revenue=(CUPED,))
     _register_experiment(archive, experiment)
     (member,) = _replication_set(archive, metric="revenue").members
     assert member.method == DECLARED_CUPED

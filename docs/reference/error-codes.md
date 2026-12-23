@@ -27968,7 +27968,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L154).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L155).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28064,13 +28064,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L167).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L168).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `covariate`, `declared`, `experiment_id`, `field`, `metric`, `model`, `reason`, `run_method`
+**Context keys:** `caps`, `covariate`, `declared`, `experiment_id`, `field`, `metric`, `model`, `reason`, `run_method`
 
 **Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
@@ -28080,7 +28080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L183).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L201).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

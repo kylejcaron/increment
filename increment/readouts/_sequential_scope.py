@@ -398,6 +398,16 @@ def scope_sequential_results(
     )
 
     metric_types = declared_metric_types(src.context.metrics)
+    # Fixed caps clip each outcome as it arrives (percentile caps are refused at
+    # registration); the row keeps them as a fixed-look row does.
+    caps = {
+        metric.name: {
+            "winsor_lower_bound": bounds.lower_value,
+            "winsor_upper_bound": bounds.upper_value,
+        }
+        for metric in src.context.metrics
+        if (bounds := getattr(metric, "winsorization", None)) is not None
+    }
     output = []
     records: list[CellRecord] = []
     for cell in sorted(assigned_rows, key=cell_order):
@@ -407,6 +417,7 @@ def scope_sequential_results(
                 "metric_type": declared_metric_type(cell, metric_types),
                 "sampling_available": True,
                 "decision_scope_complete": True,
+                **({} if cell.estimand == "compliance" else caps.get(cell.metric, {})),
             }
         )
         output.append(row)

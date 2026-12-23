@@ -413,7 +413,7 @@ reason is `recorded_before_cuped_hash_format`.
 | CUPED | An unadjusted decision, with or without a CUPED sensitivity estimate | Refuses `synthesis.target_mismatch` |
 | CUPED | The declared CUPED estimate is unavailable, for example because the covariate does not vary | Records it as unavailable, and the combined estimate is withheld; no other estimate replaces it |
 | Either | No estimate for this experiment, metric and treatment | Refuses `synthesis.identity_conflict` |
-| Either | No estimate is a whole-window mean or conversion comparison (ratio metrics, clustered, winsorized, triggered and segment estimates, multicovariate CUPED) | Refuses `synthesis.unsupported_evidence` |
+| Either | No estimate is a whole-window mean or conversion comparison (ratio metrics, clustered estimates, outcomes capped at a percentile, triggered and segment estimates, multicovariate CUPED) | Refuses `synthesis.unsupported_evidence` |
 | Either | More than one estimate matches the declaration | Refuses `synthesis.identity_conflict` |
 
 Each of these refusals names the experiment, the metric, the declared method,
@@ -426,13 +426,27 @@ the run's decision method and a `reason`, and its message gives the route:
   or, for an unadjusted declaration, add `Method.unadjusted()` as a sensitivity
   method; for `recorded_before_cuped_hash_format`, rerun with this release.
 - `synthesis.unsupported_evidence`: declare `Method.unadjusted()` or CUPED with a
-  named covariate. A ratio metric, or a clustered or winsorized analysis, cannot
-  be combined: where the metric is a mean or a conversion, rerun it without
-  them and declare that method; otherwise leave the metric out of the
-  synthesis. A learned prior takes only means.
+  named covariate. A ratio metric, a clustered analysis, or an outcome capped at
+  a percentile cannot be combined: where the metric is a mean or a conversion,
+  rerun it without them and declare that method; otherwise leave the metric out
+  of the synthesis. A cap at a fixed value can be combined, as below. A learned
+  prior takes only uncapped means.
 - `synthesis.identity_conflict`: capture from a run of this experiment that
   analyzed this metric for this treatment, or keep one method that matches the
   declaration in the run.
+
+### Outcomes capped at a fixed value
+
+A mean whose outcome is capped at values fixed in advance,
+`Winsorization(upper_value=...)` with or without `lower_value=...`, combines
+like any mean: its estimate is the mean of the capped outcome, unadjusted or with
+scalar CUPED (only the outcome is capped, not the covariate), read once or checked
+as it ran. The caps are part of what is averaged, so experiments capped at
+different values, or capped and not capped, refuse `synthesis.target_mismatch`
+with each experiment's caps in the context's `caps` (experiment ID, lower,
+upper). A summary-table row records no cap and counts as not capped. A cap at a
+percentile is computed from the run's own data and refuses
+`synthesis.unsupported_evidence`; cap at a fixed value instead.
 
 ## Results in a store
 
@@ -736,8 +750,8 @@ For a definitions experiment, register the experiment itself, or
 declaration of a bare covariate does not name the alias binding the run's hash records.
 
 `register(experiment)` declares CUPED only for a mean or a conversion, without
-clustering or winsorization, because synthesis combines no other estimate. For a
-ratio metric, or a clustered or winsorized analysis, it leaves the
+clustering or a cap at a percentile, because synthesis combines no other estimate.
+For a ratio metric, a clustered analysis or a percentile cap, it leaves the
 metric unadjusted, so its runs are still added and the experiment still counts in
 the archive's other summaries. A `methods=` entry beside the experiment only
 confirms what it reads: an entry it would not store refuses at `register` with the
@@ -764,10 +778,10 @@ that they are fixed.
       estimate if it has one.
 - `synthesis.unsupported_evidence` from `add_run`: a metric declared CUPED with
   `methods=` has no estimate synthesis can combine, because the run analyzed it as a
-  ratio, or with clustering or winsorization. Rerun it as a mean or conversion
-  without clustering or winsorization. When the metric cannot be
-  analyzed that way, such as a ratio metric, clear the declaration before the
-  experiment's first run is recorded, then add the run.
+  ratio, with clustering, or capped at a percentile. Rerun it as a mean or
+  conversion without clustering, capped at fixed values if at all. When the
+  metric cannot be analyzed that way, such as a ratio metric, clear the
+  declaration before the experiment's first run is recorded, then add the run.
 - `synthesis.identity_conflict` with reason `no_cell_for_member`: the run did not
   analyze a metric the experiment declares. Rerun with that metric analyzed, then
   `add_run`.

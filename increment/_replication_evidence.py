@@ -96,12 +96,13 @@ _DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
     ),
     "no_supported_comparison": (
         "no estimate for this metric is a whole-window mean of the assigned population",
-        "A ratio metric, a clustered or winsorized analysis, or a triggered population "
-        "cannot be combined, and a learned prior takes only means. Where the metric is a "
-        "mean or a conversion, rerun it unadjusted or with scalar CUPED on a named "
-        "covariate, and declare that method; otherwise leave the metric out of the "
-        "synthesis. In an archive, register the experiment again with methods={} before "
-        "its first run.",
+        "A ratio metric, a clustered analysis, an outcome capped at a percentile, or a "
+        "triggered population cannot be combined, and a learned prior takes only uncapped "
+        "means. An outcome capped at a fixed value, Winsorization(upper_value=...) or "
+        "lower_value=..., can be combined. Where the metric is a mean or a conversion, "
+        "rerun it unadjusted or with scalar CUPED on a named covariate, and declare that "
+        "method; otherwise leave the metric out of the synthesis. In an archive, register "
+        "the experiment again with methods={} before its first run.",
     ),
     "monitored_run": (
         "the run was checked repeatedly as it ran, and a learned prior uses only runs "
@@ -174,10 +175,27 @@ def _render_target(
     run_method: str | None = None,
     model: str | None = None,
     field: str | None = None,
+    caps: tuple[tuple[str, float | None, float | None], ...] | None = None,
 ) -> str:
     del model, field  # a table row's position, kept in context only
     lead = f"Replication {experiment_id} does not match the declared comparison"
+    if caps is not None:
+        held = "; ".join(f"{eid} {_held(lower, upper)}" for eid, lower, upper in caps)
+        return (
+            f"{lead}: {reason} ({held}). The caps are part of what is averaged: combine "
+            "experiments whose outcome is capped at the same fixed values, and rerun the "
+            "others with those caps or leave them out of the set. A summary-table row "
+            "counts as not capped."
+        )
     return _declaration_text(lead, reason, metric, declared, covariate, run_method)
+
+
+def _held(lower: float | None, upper: float | None) -> str:
+    if lower is None:
+        return "is not capped" if upper is None else f"is capped at {upper:g}"
+    if upper is None:
+        return f"is held at or above {lower:g}"
+    return f"is held between {lower:g} and {upper:g}"
 
 
 def _render_unsupported(
@@ -453,7 +471,8 @@ class Replication(_WireRecord):
     ``monitored`` marks a run checked repeatedly as it ran, or a run or summary row
     stopped early; its estimate is the ordinary one at its last look.
     ``unmeasured_only_while_open`` marks a run whose declaration shows that an assigned
-    unit lacks an outcome only while its measurement window is open.
+    unit lacks an outcome only while its measurement window is open. ``caps`` holds the
+    fixed (lower, upper) values a run's outcome was capped at, ``None`` when uncapped.
     """
 
     member: Member
@@ -471,6 +490,9 @@ class Replication(_WireRecord):
     advisories: tuple[ReadoutAdvisory, ...] = ()
     monitored: bool = Field(default=False, exclude_if=lambda value: not value)
     unmeasured_only_while_open: bool = Field(default=False, exclude_if=lambda value: not value)
+    caps: tuple[float | None, float | None] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @classmethod
     def missing(cls, member: Member, *, scale: Scale, reason: str) -> Replication:
@@ -515,7 +537,7 @@ class Replication(_WireRecord):
                 self.status == "available"
                 or self.integrity is not None
                 or self.advisories
-                or any(value is not None for value in (self.n_control, self.n_treat))
+                or any(value is not None for value in (self.n_control, self.n_treat, self.caps))
             ):
                 refuse(
                     _IDENTITY, experiment_id=member.experiment_id, reason="missing terminal binding"
@@ -702,11 +724,18 @@ def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
         )
 
 
+_EXPERIMENTAL_REFERENCE = "evidence.experimental_reference"
+
+
 def _ordinary_mean(cell: ResultCell, *, means_only: bool) -> bool:
-    """Whether a retained row, if any, is an unclustered, untransformed mean or conversion
-    (a mean with ``means_only``) at one fixed look or at a combinable monitored last look."""
-    if cell.components["sampling"][1] is None:
-        return True
+    """Whether a retained row, if any, is an unclustered mean or conversion, uncapped or
+    capped at fixed values (an uncapped mean with ``means_only``), at one fixed look or at
+    a combinable monitored last look."""
+    status, state = cell.components["sampling"]
+    if state is None:
+        # A cap at a percentile leaves only an experimental confidence set, withheld with
+        # this code; any other unavailable cell is judged on its identity.
+        return status.code != _EXPERIMENTAL_REFERENCE
     try:
         row = cell.retained_row()
     except CodedError:
@@ -714,8 +743,10 @@ def _ordinary_mean(cell: ResultCell, *, means_only: bool) -> bool:
         # on its identity, as capture records it from its status.
         return True
     kinds = {"mean"} if means_only else _COMBINED_METRIC_TYPES
+    capped = row.winsor_lower_bound is not None or row.winsor_upper_bound is not None
     return (
         row.metric_type in kinds
+        and not (means_only and capped)
         and (row.sequential_result is None or _combinable_checkpoint(row) is not None)
         and all(
             value is None
@@ -724,8 +755,6 @@ def _ordinary_mean(cell: ResultCell, *, means_only: bool) -> bool:
                 row.dof,
                 row.winsor_lower_percentile,
                 row.winsor_upper_percentile,
-                row.winsor_lower_bound,
-                row.winsor_upper_bound,
                 row.confidence_set,
             )
         )
@@ -753,15 +782,19 @@ def _combinable_checkpoint(row: LiftEstimate) -> SequentialCheckpoint | None:
     return None
 
 
+_PERCENTILE_CAPS = ("lower_percentile", "upper_percentile")
+
+
 def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool) -> bool:
     """Whether a declared metric and plan give the rows ``_ordinary_mean`` accepts.
 
     ``metric`` is the metric's recorded declaration; ``clustered`` says whether the
     analysis clusters units.
     """
+    caps = cast("Mapping[str, object] | None", metric.get("winsorization"))
     return (
         metric.get("type") in _COMBINED_METRIC_TYPES
-        and metric.get("winsorization") is None
+        and (caps is None or all(caps.get(side) is None for side in _PERCENTILE_CAPS))
         and not clustered
     )
 
@@ -1271,6 +1304,7 @@ def capture_record(
         open_window_metric_hash == identity.metric_hash
     )
     status, state = cell.components["sampling"]
+    caps = None
     if record.failure is not None:
         fields: dict[str, object] = {
             "status": "unavailable",
@@ -1303,6 +1337,8 @@ def capture_record(
             record.advisories,
             unfinished=(monitored or open_windows) and row.population is None,
         )
+        bounds = (row.winsor_lower_bound, row.winsor_upper_bound)
+        caps = None if bounds == (None, None) else bounds
     return Replication.model_validate(
         {
             "member": member,
@@ -1312,6 +1348,7 @@ def capture_record(
             "advisories": record.advisories,
             "monitored": monitored,
             "unmeasured_only_while_open": open_windows,
+            "caps": caps,
             **fields,
         }
     )
@@ -1365,12 +1402,26 @@ def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Repli
                 experiment_id=member.experiment_id,
                 reason="no record; represent a missing run explicitly",
             )
-    return tuple(by_id[member.experiment_id] for member in roster.members)
+    ordered = tuple(by_id[member.experiment_id] for member in roster.members)
+    _check_roster_targets(
+        roster, {r.member.experiment_id: r.caps for r in ordered if r.status == "available"}
+    )
+    return ordered
 
 
-def _check_roster_targets(roster: ReplicationSet) -> None:
+def _check_roster_targets(
+    roster: ReplicationSet,
+    caps: Mapping[str, tuple[float | None, float | None] | None] | None = None,
+) -> None:
+    """Refuse members that do not measure the same thing.
+
+    ``caps`` maps each experiment with an estimate to the fixed values its outcome was
+    capped at, ``None`` when uncapped; they are part of what is averaged.
+    """
+    held = {} if caps is None else caps
     groups: set[str] = set()
     targets: set[tuple[str, ...]] = set()
+    seen_caps: set[tuple[float | None, float | None] | None] = set()
     for member in roster.members:
         eid = member.experiment_id
         _check_protocol(member)
@@ -1387,9 +1438,19 @@ def _check_roster_targets(roster: ReplicationSet) -> None:
                 member.randomization_unit,
             )
         )
-        if len(targets) > 1:
+        if eid in held:
+            seen_caps.add(held[eid])
+        if len(targets) > 1 or len(seen_caps) > 1:
+            named = {
+                "caps": tuple(
+                    (m.experiment_id, *(held[m.experiment_id] or (None, None)))
+                    for m in roster.members
+                    if m.experiment_id in held
+                )
+            }
             refuse(
                 _TARGET,
                 experiment_id=eid,
-                reason="incompatible intervention, metric, window or unit",
+                reason="incompatible intervention, metric, cap, window or unit",
+                **(named if len(seen_caps) > 1 else {}),
             )

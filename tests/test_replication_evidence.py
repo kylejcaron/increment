@@ -26,7 +26,11 @@ from increment import (
     from_frame,
     run,
 )
-from increment._replication_evidence import capture_record, declared_ordinary_mean
+from increment._replication_evidence import (
+    capture_record,
+    declared_ordinary_mean,
+    select_declared,
+)
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.evidence import BreakoutIdentity
@@ -300,15 +304,6 @@ def test_replay_refuses_retained_row_from_another_snapshot():
     with pytest.raises(InvalidRequestError) as exc:
         capture(pinned, AnalysisEnvelope.from_payload(payload), scale="difference")
     assert exc.value.code == "synthesis.identity_conflict"
-
-
-def test_fixed_value_winsorization_conflicts_with_untransformed_protocol():
-    member = _member("checkout-a")
-    capped = MetricSpec(name="rev", type="mean", winsorization={"upper_value": 12.0})
-    native = _terminal(member.experiment_id, metric=capped)
-    with pytest.raises(CapabilityError) as exc:
-        capture(member, native, scale="difference")
-    assert exc.value.code == "synthesis.unsupported_evidence"
 
 
 @pytest.mark.parametrize(
@@ -708,10 +703,16 @@ def _declared_and_run_ordinary(spec: MetricSpec, *, cluster: bool, sequential: b
             MetricSpec(name="revenue", winsorization=Winsorization(upper_value=15.0)),
             False,
             False,
+            True,
+        ),
+        (
+            MetricSpec(name="revenue", winsorization=Winsorization(upper_percentile=0.9)),
+            False,
+            False,
             False,
         ),
     ],
-    ids=["mean", "ratio", "sequential", "conversion", "clustered", "winsorized"],
+    ids=["mean", "ratio", "sequential", "conversion", "clustered", "capped", "percentile-capped"],
 )
 def test_declared_ordinary_mean_agrees_with_the_run_rows(spec, cluster, sequential, ordinary):
     declared, ran = _declared_and_run_ordinary(spec, cluster=cluster, sequential=sequential)
@@ -1048,6 +1049,102 @@ def test_monitored_cuped_reports_covariate_imbalance_as_a_fixed_run_does(pre_shi
             )
 
 
+_CAPS = (5.5, 9.0)
+
+
+_FIXED_CAPS = Winsorization(lower_value=_CAPS[0], upper_value=_CAPS[1])
+
+
+def _capped(caps: Winsorization | None, method: Method | None = None) -> MetricSpec:
+    return MetricSpec(name="rev", type="mean", decision_method=method, winsorization=caps)
+
+
+def _log_welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, float]:
+    """Log ratio of means, its delta-method standard error and Welch-Satterthwaite df."""
+    arms = (control, treatment)
+    means = [cast(float, series.mean()) for series in arms]
+    parts = [
+        cast(float, series.var()) / (series.len() * mean**2)
+        for series, mean in zip(arms, means, strict=True)
+    ]
+    df = sum(parts) ** 2 / sum(part**2 / (s.len() - 1) for part, s in zip(parts, arms, strict=True))
+    return log(means[1] / means[0]), sqrt(sum(parts)), df
+
+
+@pytest.mark.parametrize("inference", [None, "asymptotic_mean"], ids=["fixed", "monitored"])
+@pytest.mark.parametrize("method", [None, _CUPED], ids=["unadjusted", "cuped"])
+def test_capped_run_gives_the_estimate_of_capped_data(method, inference):
+    frame = _units("mean")
+    lower, upper = _CAPS
+    clipped = frame.with_columns(rev=pl.col("rev").clip(lower, upper))
+    # Both caps bind on this outcome.
+    assert clipped["rev"].n_unique() < frame["rev"].n_unique() - 20
+    envelope = _analyzed(frame, "mean", method, inference, metric=_capped(_FIXED_CAPS, method))
+    member = _member("checkout-a", method=method)
+    if method is None:
+        arms = _arm_values(clipped, pl.col("rev"))
+        expected = {"difference": _welch(*arms), "log_ratio": _log_welch(*arms)}
+    else:
+        # CUPED: a fixed run of the capped outcome on the uncapped covariate.
+        (row,) = (cell.retained_row() for cell in _analyzed(clipped, "mean", method).cells)
+        assert row.lift is not None
+        expected = {
+            "difference": (row.abs_diff, row.abs_se, row.abs_reference_df),
+            "log_ratio": (row.lift.log_mean, row.lift.log_se, row.reference_df),
+        }
+    for scale in ("difference", "log_ratio"):
+        record = Replication.from_json(capture(member, envelope, scale=scale).to_json())
+        assert (record.caps, record.monitored) == (_CAPS, inference is not None)
+        assert (record.y, record.se, record.reference_df) == pytest.approx(
+            expected[scale], rel=1e-9
+        )
+    assert_support("capped_replication_synthesis", "from_unit_summary", record, stage="capture")
+
+
+@pytest.mark.parametrize(
+    ("caps", "code"),
+    [
+        (_FIXED_CAPS, None),
+        (Winsorization(lower_value=5.5, upper_value=9.5), "synthesis.target_mismatch"),
+        (None, "synthesis.target_mismatch"),
+        (Winsorization(upper_percentile=0.9), "synthesis.unsupported_evidence"),
+    ],
+    ids=["same-caps", "different-caps", "uncapped", "percentile"],
+)
+def test_only_experiments_capped_alike_combine(caps, code):
+    a, b = _member("checkout-a"), _member("checkout-b")
+    first = _analyzed(_units("mean"), "mean", metric=_capped(_FIXED_CAPS))
+    second = _analyzed(
+        _units("mean", n=40), "mean", metric=_capped(caps), experiment_id=b.experiment_id
+    )
+    records = [capture(a, first, scale="difference")]
+    if code == "synthesis.unsupported_evidence":
+        with pytest.raises(CapabilityError) as unsupported:
+            capture(b, second, scale="difference")
+        assert unsupported.value.context["reason"] == "no_supported_comparison"
+        assert_refusal(
+            "capped_replication_synthesis",
+            "from_unit_summary_percentile",
+            unsupported.value,
+            stage="capture",
+        )
+        return
+    records.append(capture(b, second, scale="difference"))
+    if code is None:
+        assert synthesize(_roster(a, b), records).k_estimable == 2
+        return
+    with pytest.raises(InvalidRequestError) as mismatch:
+        synthesize(_roster(a, b), records)
+    other = (None, None) if caps is None else (caps.lower_value, caps.upper_value)
+    assert mismatch.value.context["caps"] == (("checkout-a", *_CAPS), ("checkout-b", *other))
+    assert_refusal(
+        "capped_replication_synthesis",
+        "from_unit_summary_different_caps",
+        mismatch.value,
+        stage="admission",
+    )
+
+
 def _other_monitored(change: str, tmp_path: Path) -> tuple[Member, AnalysisEnvelope]:
     if change == "ratio":
         frame = _units("mean")
@@ -1085,6 +1182,13 @@ def test_other_monitored_runs_still_refuse(change, tmp_path):
     ingress = "from_definitions" if change == "triggered" else "from_unit_summary"
     outcome = f"{ingress}_{change}"
     assert_refusal("monitored_replication_synthesis", outcome, exc.value, stage="capture")
+
+
+def test_learned_prior_takes_no_capped_mean():
+    envelope = _analyzed(_units("mean"), "mean", metric=_capped(Winsorization(upper_value=9.0)))
+    with pytest.raises(CapabilityError) as exc:
+        select_declared(_member("checkout-a"), envelope, means_only=True)
+    assert exc.value.context["reason"] == "no_supported_comparison"
 
 
 def test_one_unit_arm_at_the_last_look_is_unavailable_with_a_reason():

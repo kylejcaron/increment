@@ -1813,6 +1813,48 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
         ),
     ),
     ConsumerContract(
+        "capped_replication_synthesis",
+        (
+            _expectation(
+                "from_unit_summary",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a mean capped at fixed values, unadjusted or with scalar CUPED, read once or "
+                "checked as it ran",
+                "supported",
+                "tests.test_replication_evidence::test_capped_run_gives_the_estimate_of_capped_data",
+                reason="The record holds the estimate of the capped outcome on either scale and "
+                "the caps it was computed with.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_different_caps",
+                "synthesize()",
+                "from_unit_summary",
+                "experiments whose metric is capped at different values, or capped in one and "
+                "not in another",
+                "refused",
+                "tests.test_replication_evidence::test_only_experiments_capped_alike_combine",
+                codes=("synthesis.target_mismatch",),
+                reason="The caps are part of what is averaged; the refusal names each "
+                "experiment's caps.",
+                stage="admission",
+            ),
+            _expectation(
+                "from_unit_summary_percentile",
+                "capture()",
+                "from_unit_summary",
+                "a cap at a percentile, computed from the run's own data",
+                "refused",
+                "tests.test_replication_evidence::test_only_experiments_capped_alike_combine",
+                codes=("synthesis.unsupported_evidence",),
+                reason="A cap computed from the data leaves no estimate synthesis can combine; "
+                "cap at a fixed value instead.",
+                stage="capture",
+            ),
+        ),
+    ),
+    ConsumerContract(
         "cuped_replication_synthesis",
         tuple(
             _expectation(

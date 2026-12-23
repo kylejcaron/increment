@@ -581,6 +581,7 @@ def _cuped_replication(ingress: str, *variants: str) -> tuple[CellClause, ...]:
 
 
 _MONITORED_UNMEASURED = "no test combines a monitored run read from this entry point"
+_CAPPED_UNMEASURED = "no test combines a capped run read from this entry point"
 
 
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
@@ -628,6 +629,18 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             ),
             A: (_unmeasured(_MONITORED_UNMEASURED),),
             M: (_unmeasured(_MONITORED_UNMEASURED),),
+        },
+    ),
+    _row(
+        "capped-replication-synthesis",
+        "Synthesis of means capped at fixed values",
+        {
+            S: tuple(
+                _consumer("capped_replication_synthesis", outcome)
+                for outcome in (S, f"{S}_different_caps", f"{S}_percentile")
+            ),
+            SB: (_consumer("replication_synthesis", "switchback_refused"),),
+            **{ingress: (_unmeasured(_CAPPED_UNMEASURED),) for ingress in (P, D, A, M)},
         },
     ),
     _row(

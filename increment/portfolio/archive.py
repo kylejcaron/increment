@@ -1001,10 +1001,11 @@ class ExperimentArchive:
         declarations, a mapping replaces them and ``{}`` clears them; once the experiment
         has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
         program metric's method is read from its decision plan: scalar CUPED with a named
-        covariate on an unwinsorized mean or conversion, analyzed without clustering, is
-        declared, and any other method or analysis leaves the metric unadjusted. A
-        ``methods`` entry that differs refuses with the code ``records`` would give its run:
-        ``synthesis.target_mismatch`` for another method than the experiment decides with,
+        covariate on a mean or conversion, analyzed without clustering and uncapped or
+        capped at fixed values, is declared, and any other method or analysis leaves the
+        metric unadjusted. A ``methods`` entry that differs refuses with the code
+        ``records`` would give its run: ``synthesis.target_mismatch`` for another method
+        than the experiment decides with,
         ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
         ``synthesis.identity_conflict`` for a metric the experiment does not analyze.
         """

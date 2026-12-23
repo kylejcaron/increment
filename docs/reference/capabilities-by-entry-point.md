@@ -32,6 +32,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 | Synthesis across independent experiment replications | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-independent-replication-synthesis-from_switchback_panel) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_definitions) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-independent-replication-synthesis-from_moments) |
 | Synthesis of CUPED estimates across independent experiment replications | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_switchback_panel) | [supported / refused / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_definitions) | [supported / refused (conditional)](#capability-ingresses-cuped-replication-synthesis-from_unit_day_artifact) | [supported / unfinished (conditional)](#capability-ingresses-cuped-replication-synthesis-from_moments) |
 | Synthesis of experiments checked as they ran or stopped early | [supported / refused (conditional)](#capability-ingresses-monitored-replication-synthesis-from_unit_summary) | [supported (conditional)](#capability-ingresses-monitored-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-monitored-replication-synthesis-from_switchback_panel) | [not measured / refused (conditional)](#capability-ingresses-monitored-replication-synthesis-from_definitions) | [not measured](#capability-ingresses-monitored-replication-synthesis-from_unit_day_artifact) | [not measured](#capability-ingresses-monitored-replication-synthesis-from_moments) |
+| Synthesis of means capped at fixed values | [supported / refused (conditional)](#capability-ingresses-capped-replication-synthesis-from_unit_summary) | [not measured](#capability-ingresses-capped-replication-synthesis-from_unit_panel) | [refused (conditional)](#capability-ingresses-capped-replication-synthesis-from_switchback_panel) | [not measured](#capability-ingresses-capped-replication-synthesis-from_definitions) | [not measured](#capability-ingresses-capped-replication-synthesis-from_unit_day_artifact) | [not measured](#capability-ingresses-capped-replication-synthesis-from_moments) |
 | Capture and verify uncertainty between two paired mean effects | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_unit_summary) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_panel) | [not measured](#capability-ingresses-paired-effect-capture-from_switchback_panel) | [supported (conditional)](#capability-ingresses-paired-effect-capture-from_definitions) | [not measured](#capability-ingresses-paired-effect-capture-from_unit_day_artifact) | [not measured](#capability-ingresses-paired-effect-capture-from_moments) |
 | Observed trade-offs between two mean effects | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_summary) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_panel) | [refused (conditional)](#capability-ingresses-observed-frontier-from_switchback_panel) | [supported (conditional)](#capability-ingresses-observed-frontier-from_definitions) | [supported (conditional)](#capability-ingresses-observed-frontier-from_unit_day_artifact) | [supported (conditional)](#capability-ingresses-observed-frontier-from_moments) |
 | Declared + exploratory metrics in one physical capture | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_summary) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_panel) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_switchback_panel) | [supported (conditional)](#capability-ingresses-shared-capture-exploratory-from_definitions) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_unit_day_artifact) | [refused (conditional)](#capability-ingresses-shared-capture-exploratory-from_moments) |
@@ -592,6 +593,109 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Status:** not measured
 
 **Reason:** no test combines a monitored run read from this entry point
+
+
+<span id="capability-ingresses-capped-replication-synthesis"></span>
+
+### Synthesis of means capped at fixed values
+
+<span id="capability-ingresses-capped-replication-synthesis-from_unit_summary"></span>
+
+#### Synthesis of means capped at fixed values — Unit summary
+
+**Recorded path:** `from_unit_summary`
+
+**Condition:** a mean capped at fixed values, unadjusted or with scalar CUPED, read once or checked as it ran
+
+**Status:** supported
+
+**Reason:** The record holds the estimate of the capped outcome on either scale and the caps it was computed with.
+
+**Operation:** `capture() → synthesize()`
+
+**Stage:** capture
+
+**Condition:** experiments whose metric is capped at different values, or capped in one and not in another
+
+**Status:** refused
+
+**Codes:** `synthesis.target_mismatch`
+
+**Reason:** The caps are part of what is averaged; the refusal names each experiment's caps.
+
+**Operation:** `synthesize()`
+
+**Stage:** admission
+
+**Condition:** a cap at a percentile, computed from the run's own data
+
+**Status:** refused
+
+**Codes:** `synthesis.unsupported_evidence`
+
+**Reason:** A cap computed from the data leaves no estimate synthesis can combine; cap at a fixed value instead.
+
+**Operation:** `capture()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-capped-replication-synthesis-from_unit_panel"></span>
+
+#### Synthesis of means capped at fixed values — Unit panel
+
+**Recorded path:** `from_unit_panel`
+
+**Status:** not measured
+
+**Reason:** no test combines a capped run read from this entry point
+
+<span id="capability-ingresses-capped-replication-synthesis-from_switchback_panel"></span>
+
+#### Synthesis of means capped at fixed values — Switchback panel
+
+**Recorded path:** `from_switchback_panel`
+
+**Condition:** the matching terminal result is a switchback contrast
+
+**Status:** refused
+
+**Codes:** `synthesis.unsupported_evidence`
+
+**Reason:** This workflow requires individually randomized fixed-horizon comparisons.
+
+**Operation:** `capture()`
+
+**Stage:** capture
+
+<span id="capability-ingresses-capped-replication-synthesis-from_definitions"></span>
+
+#### Synthesis of means capped at fixed values — Definitions
+
+**Recorded path:** `from_definitions`
+
+**Status:** not measured
+
+**Reason:** no test combines a capped run read from this entry point
+
+<span id="capability-ingresses-capped-replication-synthesis-from_unit_day_artifact"></span>
+
+#### Synthesis of means capped at fixed values — Unit-day artifact
+
+**Recorded path:** `from_unit_day_artifact`
+
+**Status:** not measured
+
+**Reason:** no test combines a capped run read from this entry point
+
+<span id="capability-ingresses-capped-replication-synthesis-from_moments"></span>
+
+#### Synthesis of means capped at fixed values — Portable moments
+
+**Recorded path:** `from_moments`
+
+**Status:** not measured
+
+**Reason:** no test combines a capped run read from this entry point
 
 
 <span id="capability-ingresses-paired-effect-capture"></span>
