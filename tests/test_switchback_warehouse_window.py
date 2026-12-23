@@ -360,7 +360,25 @@ def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path, indepe
     )
 
 
-def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, monkeypatch):
+def _window_health(tmp_path, units: dict[str, Any], *, independence: str = "unit_cycle") -> Any:
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        _load_window_tables(con, units)
+        experiment, reader = _load(
+            _write_definitions(tmp_path, _window_definitions(units, independence=independence)),
+            con,
+        )
+        try:
+            return health_check(experiment, reader)
+        finally:
+            reader.close()
+    finally:
+        con.disconnect()
+
+
+@pytest.mark.parametrize("admitted", [True, False])
+def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, monkeypatch, admitted):
     from increment.query.switchback_source import SwitchbackWarehouseSource
 
     def _no_outcome_read(self, *args, **kwargs):
@@ -380,30 +398,40 @@ def test_warehouse_window_health_reads_window_law_without_outcomes(tmp_path, mon
         return original_pin_sources(self, metrics, assignment_only=True)
 
     monkeypatch.setattr(SwitchbackWarehouseSource, "pin_sources", _assignment_only_pins)
-    ibis = pytest.importorskip("ibis")
-    units = {"a": A6, "b": B6}
-    con = ibis.duckdb.connect()
-    try:
-        _load_window_tables(con, units)
-        experiment, reader = _load(
-            _write_definitions(tmp_path, _window_definitions(units, independence="unit_cycle")),
-            con,
-        )
-        try:
-            report = health_check(experiment, reader)
-        finally:
-            reader.close()
-    finally:
-        con.disconnect()
+    one_treated = ((True, False, False, False, False, False), A6[1])
+    report = _window_health(
+        tmp_path, {"a": A6, "b": B6} if admitted else {"a": one_treated, "b": one_treated}
+    )
     assert assignment_pins, "health_check must pin the assignment relations"
     (check,) = [
         check
         for check in report.checks
         if check.check == "assigned_allocation" and check.analysis_population == "assigned"
     ]
-    assert check.availability == "available"
-    assert check.conclusion == "not_rejected"
-    assert check.context["observed"] == {"control": 7, "treatment": 5}
+    if admitted:
+        assert check.availability == "available"
+        assert check.conclusion == "not_rejected"
+        assert check.context["observed"] == {"control": 7, "treatment": 5}
+    else:
+        assert (check.availability, check.code) == (
+            "unavailable",
+            "source.frame.switchback.schedule",
+        )
+        assert check.context["failing_unit_count"] == 2
+        assert check.context["units"][0] == {
+            "unit": "a",
+            "treated_windows": 1,
+            "control_windows": 5,
+        }
+
+
+def test_warehouse_window_health_raises_on_a_schedule_that_breaks_the_shared_order(tmp_path):
+    with pytest.raises(CodedError) as raised:
+        _window_health(tmp_path, {"a": A6, "b": B6}, independence="shared_block")
+    assert (raised.value.code, raised.value.context["reason"]) == (
+        "source.frame.switchback.schedule",
+        "shared_block_order_mismatch",
+    )
 
 
 def _assert_window_expected_weights(context) -> None:

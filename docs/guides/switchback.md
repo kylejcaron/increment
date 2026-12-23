@@ -717,9 +717,13 @@ result = run(experiment, reader)
   naming `step`.
 
 In a warehouse declaration, write the same design with `period: null` and `step: null` in
-`columns`. An omitted column still means a column with that name. `health_check` on a window
-schedule that cannot be admitted refuses with `insufficient_windows_per_arm`, as frame
-construction does.
+`columns`. An omitted column still means a column with that name.
+
+If no unit has enough windows in each arm, `run` refuses with
+`source.frame.switchback.schedule` and reason `insufficient_windows_per_arm`. On a warehouse
+schedule `health_check` still returns its report: the `assigned_allocation` check is
+unavailable, with the same code and the window counts of up to 20 units. A dataframe refuses
+earlier, in `from_switchback_frame`.
 
 ### Plan from history first
 
@@ -1560,7 +1564,10 @@ response is unobserved or the schedule has a gap, is reported unavailable with
   `definition.assignment.calendar` and reason `naive_start`; event timestamps
   without a zone are read as UTC, so a naive feed can fall outside the
   horizon. A step that is not positive refuses with
-  `definition.assignment.calendar` and reason `nonpositive_step`.
+  `definition.assignment.calendar` and reason `nonpositive_step`. A bare
+  number for `start` or `step` refuses with `numeric_start` or
+  `numeric_step`; write a date and time with a zone, and a duration such as
+  `PT30M`.
 - **Several arms outside the admission table?** A design, size or alpha level
   with no admission row refuses with `source.frame.switchback.identification`
   and reason `multi_arm_design_not_evaluated`. Use an admitted design from the
