@@ -400,7 +400,7 @@ def passes(records: Sequence[Mapping[str, Any]], *, alpha: str) -> bool:
     if len({tuple(record[name] for name in fields) for record in records}) != 1:
         raise ValueError("passes needs records from one design cell")
     if any(count for record in records for count in record["unavailable"].values()):
-        raise ValueError("a replicate had no standard error; its rate would be lowered")
+        raise ValueError("a Monte Carlo draw had no standard error; its rate would be lowered")
     level = level_for(alpha)
     for record in records:
         entry = record[alpha]
