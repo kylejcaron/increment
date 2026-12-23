@@ -196,12 +196,27 @@ def _bind_definitions(
         from increment.decision import ContrastContext, compile_contrast_procedures
         from increment.query.switchback_source import SwitchbackWarehouseSource
         from increment.semantics.design import Randomized
-        from increment.switchback import default_unit_cycle_references
+        from increment.switchback import (
+            default_unit_cycle_references,
+            validate_switchback_metric_admission,
+        )
 
         sequence = experiment.design.assignment.sequence
-        references = default_unit_cycle_references(metrics, sequence)
+        forecast_columns = validate_switchback_metric_admission(
+            metrics,
+            experiment.plan,
+            warehouse_forecasts=experiment.design.forecasts is not None,
+        )
+        references = default_unit_cycle_references(
+            [metric for metric in metrics if metric.name not in forecast_columns], sequence
+        )
         procedures = compile_contrast_procedures(
-            experiment.plan, metrics, path="frame", contrast_references=references
+            experiment.plan,
+            metrics,
+            path="frame",
+            contrast_references=references,
+            forecast_columns=forecast_columns,
+            forecasts_from_plan=True,
         )
         context = ContrastContext(
             study_id=experiment.name,

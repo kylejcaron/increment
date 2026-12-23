@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache
@@ -15,8 +14,11 @@ import narwhals as nw
 import numpy as np
 
 from increment._frame_validation import (
+    MissingForecast,
+    _finite,
     _is_missing,
     _missing_count,
+    classify_forecast_values,
     eager_frame,
     require_eager_frame,
 )
@@ -26,7 +28,6 @@ from increment.estimation.contrast import (
     _exact_sum,
 )
 from increment.semantics.assignment import FixedCountOrder, SwitchbackAssignment
-from increment.semantics.models import CupedCovariateBinding
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -35,48 +36,6 @@ if TYPE_CHECKING:
 
 
 type _Reject = Callable[..., NoReturn]
-
-
-def forecast_column(spec: MetricSpec, reject: _Reject) -> str | None:
-    method = spec.decision_method
-    if method is None or method.variance_reduction != "cuped":
-        return None
-    if spec.type != "mean":
-        reject(
-            message=f"CUPED on this switchback requires a mean, not {spec.type!r}.",
-            metric=spec.name,
-            field="decision_method",
-            reason="cuped_requires_mean",
-        )
-    if (
-        method.name != "cuped"
-        or method.conversion_inference != "auto"
-        or method.propensity_learner is not None
-        or method.outcome_learner is not None
-        or method.folds is not None
-        or method.procedure is not None
-    ):
-        reject(
-            message="Declare the switchback adjustment with Method.cuped(covariates='column').",
-            metric=spec.name,
-            field="decision_method",
-            reason="ignored_metric_option",
-        )
-    covariates = method.covariates
-    if (
-        not covariates
-        or len(covariates) != 1
-        or covariates[0].kind != "continuous"
-        or covariates[0].missing != "refuse"
-        or isinstance(covariates[0], CupedCovariateBinding)
-    ):
-        reject(
-            message="Declare one complete numeric forecast column for switchback CUPED.",
-            metric=spec.name,
-            field="covariates",
-            reason="invalid_forecast_declaration",
-        )
-    return covariates[0].name
 
 
 def _numeric_values(series: nw.Series[Any]) -> bool:
@@ -130,14 +89,6 @@ def validate_metric_columns(
                     )
 
 
-def _finite(value: Any) -> bool:
-    if isinstance(value, Integral | Fraction):
-        return True
-    if isinstance(value, Decimal):
-        return value.is_finite()
-    return math.isfinite(value)
-
-
 def _forecast_clock(frame: nw.DataFrame[Any], reject: _Reject) -> None:
     schema = frame.schema
     before, after = schema["forecast_at"], schema["assigned_at"]
@@ -179,44 +130,33 @@ def _forecast_clock(frame: nw.DataFrame[Any], reject: _Reject) -> None:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _MissingForecast:
-    count: int
-    first_key: tuple[str, int, int]
-
-
 def _forecast_values(
     table: nw.DataFrame[Any],
     column: str,
-    keys: tuple[str, str, str],
+    schedule_keys: Sequence[tuple[object, int, int]],
     ordered: list[int],
     shape: tuple[int, int, int],
     reject: _Reject,
-) -> np.ndarray | _MissingForecast:
+) -> np.ndarray | MissingForecast:
     series = table[column]
     missing = table.select(_is_missing(table, column))[column]
-    count = int(missing.sum())
-    observed = series.filter(~missing) if count else series
+    observed = series.filter(~missing)
     if len(observed) and not _numeric_values(observed):
         reject(
             message=f"Forecast column {column!r} must be numeric.",
             column=column,
             reason="nonnumeric_forecast",
         )
-    values = observed.to_list()
-    if not all(map(_finite, values)):
-        reject(
-            message=f"Forecast column {column!r} must be finite.",
-            column=column,
-            reason="nonfinite_forecast",
-        )
-    if count:
-        u, c, p = min(table.select(*keys).filter(missing).iter_rows())
-        return _MissingForecast(count, (u, int(c), int(p)))
-    return np.asarray([values[i] for i in ordered], dtype=object).reshape(shape)
+    values = [
+        None if gap else value
+        for value, gap in zip(series.to_list(), missing.to_list(), strict=True)
+    ]
+    return classify_forecast_values(
+        column, schedule_keys, [values[row] for row in ordered], shape, reject
+    )
 
 
-def _forecast_data(
+def forecast_data(
     frame: IntoDataFrame | None,
     forecasts: Mapping[str, str],
     *,
@@ -225,7 +165,7 @@ def _forecast_data(
     cycles: Sequence[int],
     periods: int,
     reject: _Reject,
-) -> dict[str, np.ndarray | _MissingForecast]:
+) -> dict[str, np.ndarray | MissingForecast]:
     if not forecasts:
         return {}
     if frame is None:
@@ -248,6 +188,9 @@ def _forecast_data(
         )
     _forecast_clock(table, reject)
     shape = (len(units), len(cycles), periods)
+    schedule_keys = tuple(
+        (u, int(c), int(p)) for u in units for c in cycles for p in range(periods)
+    )
     if len(table) != math.prod(shape):
         reject(
             message="Supply one forecast per scheduled unit, cycle and period.",
@@ -284,7 +227,9 @@ def _forecast_data(
                 reason="forecast_keys",
             )
         ordered[i] = row
-    return {col: _forecast_values(table, col, keys, ordered, shape, reject) for col in columns}
+    return {
+        col: _forecast_values(table, col, schedule_keys, ordered, shape, reject) for col in columns
+    }
 
 
 def _arm_averages(
@@ -330,31 +275,18 @@ def reduce_joint_metrics(
     totals: Mapping[str, np.ndarray],
     treated: np.ndarray,
     forecast_columns: Mapping[str, str],
-    forecast_frame: IntoDataFrame | None,
-    keys: tuple[str, str, str],
-    units: Sequence[object],
-    cycles: Sequence[int],
+    forecasts: Mapping[str, np.ndarray | MissingForecast],
     metadata: Mapping[str, Any],
-    reject: _Reject,
 ) -> dict[str, SwitchbackMetricStats | UnavailableContrastStats]:
-    forecasts = _forecast_data(
-        forecast_frame,
-        forecast_columns,
-        keys=keys,
-        units=units,
-        cycles=cycles,
-        periods=assignment.periods_per_cycle,
-        reject=reject,
-    )
 
     @cache
     def arm_levels(column: str) -> list[tuple[Fraction, Fraction]]:
         return _arm_averages(totals[column].reshape(treated.shape), treated, assignment)
 
     @cache
-    def signed_forecast(column: str) -> tuple[Fraction, ...] | _MissingForecast:
+    def signed_forecast(column: str) -> tuple[Fraction, ...] | MissingForecast:
         data = forecasts[column]
-        if isinstance(data, _MissingForecast):
+        if isinstance(data, MissingForecast):
             return data
         return tuple(t - c for t, c in _arm_averages(data, treated, assignment))
 
@@ -376,7 +308,7 @@ def reduce_joint_metrics(
         else:
             col = forecast_columns[spec.name]
             predictor = signed_forecast(col)
-            if isinstance(predictor, _MissingForecast):
+            if isinstance(predictor, MissingForecast):
                 results[spec.name] = UnavailableContrastStats(
                     metric=spec.name,
                     aggregation="sum",
