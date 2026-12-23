@@ -113,9 +113,17 @@ def _plain_average(estimates):
     return point, point - half, point + half
 
 
-def _archive(tmp_path, ids, *, finite_variance=True, planned=(N, N), rule=False):
+def _archive(
+    tmp_path, ids, *, finite_variance=True, positive_ratio_scale=True, planned=(N, N), rule=False
+):
     archive = ExperimentArchive.create(tmp_path / "archive.json")
-    metric = ArchivedMetric(DEFINITION, "USD", untransformed=True, finite_variance=finite_variance)
+    metric = ArchivedMetric(
+        DEFINITION,
+        "USD",
+        untransformed=True,
+        finite_variance=finite_variance,
+        positive_ratio_scale=positive_ratio_scale,
+    )
     archive.add_program(
         "checkout-v1", **PROGRAM, metrics={"revenue": metric}, **(RULE if rule else {})
     )
@@ -593,21 +601,38 @@ def test_many_monitored_experiments_are_named(tmp_path, monitored, named):
     assert caution == ({"monitored": monitored, "experiments": k} if named else None)
 
 
-@pytest.mark.parametrize("finite_variance", [None, False])
-def test_variance_unstated_is_assumed_and_infinite_makes_both_lines_unavailable(
-    tmp_path, finite_variance
+@pytest.mark.parametrize(
+    ("declaration", "assumed", "refused"),
+    [
+        (
+            "finite_variance",
+            "track_record.finite_variance_assumed",
+            "track_record.infinite_variance",
+        ),
+        (
+            "positive_ratio_scale",
+            "track_record.positive_ratio_scale_assumed",
+            "track_record.not_positive_ratio_scale",
+        ),
+    ],
+)
+@pytest.mark.parametrize("declared", [None, False])
+def test_an_unstated_metric_assumption_is_named_and_a_denied_one_makes_both_lines_unavailable(
+    tmp_path, declaration, assumed, refused, declared
 ):
     ids = [_id(i) for i in range(4)]
-    archive = _archive(tmp_path, ids, finite_variance=finite_variance)
-    record = archive.track_record("checkout-v1", summaries=_rows(range(4)))
+    archive = _archive(tmp_path, ids, **{declaration: declared})
+    # Whether the metric is on a ratio scale matters for percent changes only.
+    scale = "percent" if declaration == "positive_ratio_scale" else "difference"
+    record = archive.track_record("checkout-v1", summaries=_rows(range(4)), scale=scale)
     named = _named(record)
-    if finite_variance is None:
+    if declared is None:
         assert record.average.estimate is not None and record.next_experiment.lower is not None
-        assert "track_record.finite_variance_assumed" in named
+        assert named[assumed] == {"metric": "revenue"}
         return
-    assert "track_record.finite_variance_assumed" not in named
+    assert assumed not in named
     for line in (record.average, record.next_experiment):
-        assert line.reason is not None and line.reason.code == "track_record.infinite_variance"
+        assert line.reason is not None and line.reason.code == refused
     average, nxt = record.average, record.next_experiment
     assert (average.estimate, average.lower, average.upper, average.measured) == (None,) * 4
     assert (nxt.probability_increase, nxt.lower, nxt.upper) == (None,) * 3
@@ -685,6 +710,154 @@ def test_each_run_is_opened_once(tmp_path, store):
     assert record.average.n_included == 5
     assert len(record.decisions.rows) == 5
     assert sorted(counting.opened.values()) == [1] * 5
+
+
+# Percent changes. Each row's groups have 50 units; the treatment group's spread and lift
+# grow together, so the log ratio's extra variance is positive.
+def _percent_row(index, n=50, *, spread_control=3.0, spread=None, lift=None):
+    mean_treatment = 10.0 * (1 + 0.05 * index if lift is None else lift)
+    return {
+        "experiment_id": _id(index),
+        "n_control": n,
+        "mean_control": 10.0,
+        "sd_control": spread_control,
+        "n_treatment": n,
+        "mean_treatment": mean_treatment,
+        "sd_treatment": 3.0 + index if spread is None else spread,
+    }
+
+
+def _percent_terms(rows):
+    """Each row's log ratio, relative variances (q_c, q_t) and corrected log ratio."""
+    terms = []
+    for row in rows:
+        means = row["mean_control"], row["mean_treatment"]
+        q = tuple(
+            row[f"sd_{side}"] ** 2 / (row[f"n_{side}"] * mean**2)
+            for side, mean in zip(("control", "treatment"), means, strict=True)
+        )
+        y = np.log(means[1] / means[0])
+        terms.append((float(y), q, float(y - (q[0] - q[1]) / 2)))
+    return terms
+
+
+def _percent_average(rows):
+    """Average of corrected lifts, its widened standard error, its leftover bias ratio,
+    the excess variance and the t critical value of the experiments' Welch degrees of
+    freedom combined as in ``_plain_average``."""
+    terms = _percent_terms(rows)
+    k = len(terms)
+    corrected = [c for _, _, c in terms]
+    q_c, q_t = [q[0] for _, q, _ in terms], [q[1] for _, q, _ in terms]
+    df = [
+        (c + t) ** 2 / (c * c / (row["n_control"] - 1) + t * t / (row["n_treatment"] - 1))
+        for c, t, row in zip(q_c, q_t, rows, strict=True)
+    ]
+    se2 = [c + t for c, t in zip(q_c, q_t, strict=True)]
+    dof = fsum(se2) ** 2 / fsum(s * s / d for s, d in zip(se2, df, strict=True))
+    excess = 2 * statistics.covariance(
+        corrected, [t - c for c, t in zip(q_c, q_t, strict=True)]
+    ) + 1.5 * statistics.fmean(c * c + t * t for c, t in zip(q_c, q_t, strict=True))
+    se = sqrt(fsum(c + t for c, t in zip(q_c, q_t, strict=True)) / k**2 + max(0.0, excess) / k)
+    leftover = -2 / 3 * statistics.covariance(
+        corrected, [c + t for c, t in zip(q_c, q_t, strict=True)]
+    ) + 7 / 12 * statistics.fmean(c * c - t * t for c, t in zip(q_c, q_t, strict=True))
+    return fsum(corrected) / k, se, abs(leftover) / se, excess, stats.t.isf(0.025, dof)
+
+
+def test_a_percent_record_averages_corrected_lifts_with_a_widened_range(tmp_path):
+    ids = [_id(i) for i in range(6)]
+    archive = _archive(tmp_path, ids)
+    _launch(archive, ids[0])
+    rows = [_percent_row(i) for i in range(6)]
+
+    record = archive.track_record("checkout-v1", summaries=pl.DataFrame(rows), scale="percent")
+
+    terms = _percent_terms(rows)
+    point, se, ratio, excess, critical = _percent_average(rows)
+    assert excess > 0 and ratio <= 0.05
+    half = critical * se
+    average = record.average
+    assert (average.estimate, average.lower, average.upper, average.measured) == pytest.approx(
+        (point, point - half, point + half, point), rel=1e-9
+    )
+    # Each experiment keeps its own estimate; the lines use the corrected ones.
+    assert [line.estimate for line in record.experiments] == pytest.approx(
+        [y for y, _, _ in terms], rel=1e-9
+    )
+    named = _named(record)
+    assert named["track_record.percent_corrected"]["experiment_ids"] == tuple(ids)
+    assert "synthesis.percent_skew" not in named
+    fit = fit_program_effects(
+        [c for _, _, c in terms], [sqrt(q[0] + q[1]) for _, q, _ in terms]
+    ).next_effect()
+    upcoming = record.next_experiment
+    assert (upcoming.probability_increase, upcoming.lower, upcoming.upper) == pytest.approx(
+        (fit.probability_increase, fit.lower, fit.upper), rel=1e-6
+    )
+    with pytest.raises(CodedError) as excinfo:
+        record.shipped_impact(_exposure({ids[0]: 1000}))
+    assert excinfo.value.code == "model.field.literal"
+    assert excinfo.value.context["value"] == "percent"
+
+
+def test_a_percent_average_with_too_much_leftover_bias_keeps_its_point_only(tmp_path):
+    ids = [_id(i) for i in range(10)]
+    archive = _archive(tmp_path, ids)
+    # Every other experiment has a far noisier control group and a large lift.
+    rows = [
+        _percent_row(i, n=20, spread_control=20.0, spread=1.0, lift=np.e)
+        if i % 2 == 0
+        else _percent_row(i, n=20, spread_control=0.5, spread=0.5, lift=1.0)
+        for i in range(10)
+    ]
+
+    record = archive.track_record("checkout-v1", summaries=pl.DataFrame(rows), scale="percent")
+
+    point, _, ratio, _, _ = _percent_average(rows)
+    assert ratio > 0.15
+    average = record.average
+    assert (average.estimate, average.measured) == pytest.approx((point, point), rel=1e-9)
+    assert (average.lower, average.upper) == (None, None)
+    assert average.reason is not None and average.reason.context["reason"] == (
+        "percent_skew_too_large"
+    )
+    assert average.reason.context["leftover_bias"] == pytest.approx(ratio, rel=1e-9)
+    # The next-experiment range has no such limit.
+    assert record.next_experiment.reason is None and record.next_experiment.lower is not None
+
+
+@pytest.mark.integration
+def test_on_the_percent_scale_unequal_cuped_uses_its_unadjusted_lift(tmp_path, store):
+    good = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, good)
+    for eid in (*SMALL_CUPED, "cuped-large"):
+        _add_cuped(archive, store, eid)
+    table = _rows(range(4))
+
+    record = archive.track_record("checkout-v1", store=store, summaries=table, scale="percent")
+
+    lines = _lines(record)
+    # Kept on the difference scale, but not here: its run has no unadjusted estimate.
+    for eid in ("cuped-only", "cuped-large"):
+        assert lines[eid].reason is not None
+        assert lines[eid].reason.code == "track_record.no_unadjusted_estimate"
+    replaced = ("cuped-kept", "cuped-monitored")
+    groups = [_cuped_units(eid)[:2] for eid in replaced] + [_units(i) for i in range(4)]
+    corrected = []
+    for control, treatment in groups:
+        means = statistics.fmean(control), statistics.fmean(treatment)
+        q = [
+            statistics.variance(arm) / (len(arm) * m * m)
+            for arm, m in zip((control, treatment), means, strict=True)
+        ]
+        corrected.append(np.log(means[1] / means[0]) - (q[0] - q[1]) / 2)
+    for eid, (control, treatment) in zip(replaced, groups[:2], strict=True):
+        own = np.log(statistics.fmean(treatment) / statistics.fmean(control))
+        assert lines[eid].estimate == pytest.approx(own, rel=1e-9)
+        assert "track_record.cuped_unadjusted" in lines[eid].cautions
+    assert record.average.n_included == 6
+    assert record.average.estimate == pytest.approx(fsum(corrected) / 6, rel=1e-9)
 
 
 def test_summary_rows_read_at_a_past_date_are_named_as_undated(tmp_path):

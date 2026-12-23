@@ -1278,9 +1278,10 @@ leave-one-out estimates stay. `result.cautions` names what an interval rests on
 without being checked, such as `synthesis.assignment_not_checked` with the
 `experiment_ids` whose assignment was not checked,
 `synthesis.assumptions_defaulted` with the setting `assumptions` the set left
-unstated, or `synthesis.study_count_beyond_measured` with `k` experiments past
-the `k_measured` the intervals were checked with; it is derived from the
-result, so a result read back with `from_json` has the same cautions.
+unstated, `synthesis.percent_skew` with the `leftover_bias` of a percent mean, or
+`synthesis.study_count_beyond_measured` with `k` experiments past the
+`k_measured` the intervals were checked with; it is derived from the result, so
+a result read back with `from_json` has the same cautions.
 `result.qualification_version` names the qualification the intervals follow:
 `replication_v4` for a set without a CUPED estimate, `replication_v5` for one
 with. A saved result recording an earlier version, or naming the percent scale
@@ -1289,7 +1290,10 @@ with. A saved result recording an earlier version, or naming the percent scale
 On the `percent` scale, an experiment row's `estimate` is the run's own log
 ratio. The `combined` and `new_setting` rows, the weights and the leave-one-out
 estimates use each unadjusted lift less its small-sample bias, half the
-difference between its groups' `relative_variances` on the record.
+difference between its groups' `relative_variances` on the record. When the
+bias left after that correction is more than .15 of the mean interval's
+standard error, `mean.interval_reason` is `synthesis.interval_not_qualified`
+with `reason` `percent_skew_too_large` and that `leftover_bias`.
 
 ## Track record
 
@@ -1304,15 +1308,24 @@ difference between its groups' `relative_variances` on the record.
 | `experiments` | One line per selected experiment: `status` `included` with `estimate` and `se`, or `left_out` with `reason`; `cautions`, the codes naming it; `launch` and `launch_date`. |
 | `cautions` | What the numbers rest on without being checked, each with the experiments or counts it names. |
 | `as_of` | The time the record describes: the `as_of` given, or the time of the call. |
+| `scale` | `difference`, effects in the metric's units, or `percent`, effects as log ratios of the group means, as in a combined result. |
 
 When `average` or `next_experiment` is unavailable, every number on it is `None`
 and `reason` holds the code and context: `track_record.too_few` with the
-`experiments` that could be used, or `track_record.infinite_variance` with the
-`metric`. A left-out experiment's `reason` is its own: a refusal keeps its code,
-its context and, in `message`, its text.
+`experiments` that could be used, or `track_record.infinite_variance` or
+`track_record.not_positive_ratio_scale` with the `metric`. When only the
+average's range is withheld, `lower` and `upper` are `None` and `reason` is
+`synthesis.interval_not_qualified` with `reason` `percent_skew_too_large` and
+its `leftover_bias`. A left-out experiment's `reason` is its own: a refusal keeps
+its code, its context and, in `message`, its text.
+
+On the `percent` scale, `average` and `next_experiment` use each unadjusted lift
+less its small-sample bias, while an experiment's `estimate` is its own log
+ratio; `track_record.percent_corrected` names them. `track_record_table` shows
+every effect as a percent change.
 
 `record.to_frame(backend=...)` returns one row per experiment, then an `average`
-and a `next_experiment` row (`row_kind`). Its columns are `experiment_id`,
+and a `next_experiment` row (`row_kind`). Its columns are `scale`, `experiment_id`,
 `status` (`included` or `left_out`; `available` or `unavailable` on the two
 summary rows), `estimate`, `se`, `lower`, `upper`, `measured`,
 `probability_increase`, `n_included`, `n_selected`, `reason_code`,
@@ -1347,7 +1360,8 @@ recorded launch), `shipped_impact.launches_not_in_exposure` with the number of
 `track_record.few_experiments` and `shipped_impact.range_includes_zero`. An
 unavailable total's `reason` is `shipped_impact.no_units` or the reason the
 record's average is unavailable. `increment.tables.shipped_impact_table(impact)`
-shows it as a table.
+shows it as a table. On a `percent` record, `shipped_impact` refuses
+`model.field.literal` for its `scale`: take the record on the difference scale.
 
 ## Report a guardrail that cannot be checked
 

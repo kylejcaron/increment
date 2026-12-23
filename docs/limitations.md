@@ -1898,17 +1898,26 @@ new-setting intervals rely on that shape; the mean can cover well under 95% at
 small or moderate numbers of experiments when a few settings account for most
 of the effect.
 
-On the difference scale without a CUPED estimate, the exchangeable mean and
-new-effect intervals were
-[measured](reference/validation-evidence.md#ev-replication-synthesis-large-k)
-up to 1,000 experiments. Larger sets keep them, with
-`synthesis.study_count_beyond_measured`, on an argument rather than a
-measurement: the mean interval's sampling error shrinks as experiments are
-added, but a bias shared by experiments does not, and the new-effect interval
-at many experiments still relies on Normal setting effects. A descriptive
-symmetric-sparse check covered 89.5% to 90.4% at 1,000 experiments. On the
-percent scale, and for sets with a CUPED estimate, intervals were measured
-only up to 30 experiments and are withheld past that.
+The exchangeable mean and new-effect intervals were measured up to 1,000
+experiments: on the difference scale without a CUPED estimate
+([large sets](reference/validation-evidence.md#ev-replication-synthesis-large-k)),
+and the mean on the percent scale and with CUPED estimates at equal groups
+([percent scale](reference/validation-evidence.md#ev-percent-scale),
+[track record](reference/validation-evidence.md#ev-program-track-record)). Larger
+sets keep them, with `synthesis.study_count_beyond_measured`, on an argument
+rather than a measurement: the mean interval's sampling error shrinks as
+experiments are added, but a bias shared by experiments does not, and the
+new-effect interval at many experiments still relies on Normal setting effects.
+A descriptive symmetric-sparse check covered 89.5% to 90.4% at 1,000
+experiments.
+
+On the percent scale, skewed outcomes leave a bias in each lift after its
+small-sample correction, and that bias is shared by the experiments. It is
+measured from the set itself, and a mean interval it would make unreliable is
+withheld with `percent_skew_too_large`; the difference scale has no such bias.
+On simulated sets, 7% or fewer of sets with smaller groups of 5,000 or more
+were cautioned and almost none were withheld; sets of small, very skewed groups
+are withheld more often, and more often the more experiments they hold.
 
 ### Combined intervals with CUPED estimates are measured in a narrow range
 
@@ -1943,7 +1952,13 @@ programs, not proven for every program. Where they fall short:
   few such experiments are in the set (about 220 of 500). In the hardest case
   measured, 1,000 units, a 9 to 1 split, very skewed revenue and a pre-period
   measure correlated .9 with the outcome, the average's range covered about 92%.
-  Past that limit the unadjusted estimate is used.
+  Past that limit the unadjusted estimate is used. In percent changes every
+  CUPED experiment with unequal groups uses its unadjusted estimate, since keeping
+  CUPED was measured on the difference scale only.
+- **Percent changes of skewed outcomes.** The average's range is withheld when the
+  bias left after the small-sample correction is too large for it, as for
+  [`combine`](#replication-intervals-are-approximate); the next-experiment range
+  has no such check.
 - **Experiments checked as they ran.** One stopped on a good day reads high. From
   10 experiments the average corrects them through a model of the program's
   effects, which covered 95% on 500 experiments when 10% were checked as they ran,

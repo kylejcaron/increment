@@ -67,18 +67,27 @@ def leftover_bias_ratio(y: _Lifts, se: float, q: _Pairs) -> float:
     return float(abs(leftover) / se)
 
 
-def percent_average_se(y: _Lifts, q: _Pairs) -> float:
-    """Standard error of the equal-weight average of corrected lifts ``y``.
-
-    A log ratio of skewed arms varies more than ``q_c + q_t``; the excess,
-    ``V = max(0, 2 Cov(y, q_t - q_c) + 1.5 mean(q_c**2 + q_t**2))``, is added to the mean
-    variance: ``SE**2 = (mean(q_c + q_t) + V) / K``.
-    """
+def percent_excess_variance(y: _Lifts, q: _Pairs) -> float:
+    """How much more than ``q_c + q_t`` a log ratio of skewed arms varies, on average over
+    the experiments with corrected lifts ``y``:
+    ``V = max(0, 2 Cov(y, q_t - q_c) + 1.5 mean(q_c**2 + q_t**2))``."""
     lifts, (q_c, q_t) = np.asarray(y, dtype=float), np.asarray(q, dtype=float).T
     excess = 2.0 * _covariance(lifts, q_t - q_c) + 1.5 * np.mean(q_c**2 + q_t**2)
-    return sqrt((np.mean(q_c + q_t) + max(0.0, excess)) / len(lifts))
+    return max(0.0, float(excess))
+
+
+def percent_average_se(y: _Lifts, q: _Pairs) -> float:
+    """Standard error of the equal-weight average of corrected lifts ``y``, with
+    ``percent_excess_variance`` added to the mean variance:
+    ``SE**2 = (mean(q_c + q_t) + V) / K``.
+    """
+    q_c, q_t = np.asarray(q, dtype=float).T
+    return sqrt((np.mean(q_c + q_t) + percent_excess_variance(y, q)) / len(q_c))
 
 
 def _covariance(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
-    """Sample covariance across experiments, from centered values."""
+    """Sample covariance across experiments, from centered values; zero for one experiment,
+    which shows no spread."""
+    if len(a) < 2:
+        return 0.0
     return float(np.dot(a - a.mean(), b - b.mean()) / (len(a) - 1))

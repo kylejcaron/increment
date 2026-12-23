@@ -2473,6 +2473,11 @@ _REASON_TEXT: dict[str, str] = {
         "The new-setting interval also relies on roughly Normal setting effects, and a "
         "bias shared by experiments does not shrink as more experiments are added."
     ),
+    "synthesis.percent_skew": (
+        "Skewed outcomes leave a small bias in percent changes after their correction, "
+        "here a noticeable share of the range for the average; read that range as "
+        'approximate, or compare it with the same experiments on scale="difference".'
+    ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
     SUMMARY_MISSING: "This experiment has no run and no row in the summary table.",
     SUMMARY_NOT_ADJUSTED: (
@@ -2483,12 +2488,6 @@ _REASON_TEXT: dict[str, str] = {
     "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
 }
 _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
-    "study_count_outside_qualified_range": (
-        "No interval: intervals for more than 30 experiments are not checked yet on the "
-        "log-ratio scale or with a CUPED estimate. Combine at most 30 chosen without looking "
-        "at their results, such as the 30 most recent: pass their IDs as experiments= and say "
-        "how you chose them in inclusion_rule=."
-    ),
     "setting_effect_distribution_unspecified": (
         'No interval: setting_effects="unspecified" withholds it. Pass '
         'setting_effects="approximately_normal" if true effects vary between settings '
@@ -2505,6 +2504,11 @@ _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
     "estimated_se_not_qualified": (
         "No interval: a common effect has no checked interval, so only the estimate is "
         'shown. Combine with model="exchangeable" for an interval.'
+    ),
+    "percent_skew_too_large": (
+        "No interval: skewed outcomes leave too large a bias in these percent changes after "
+        "their correction for an interval to be trusted, so only the estimate is shown. "
+        'Combine with scale="difference" for an interval.'
     ),
 }
 # Each experiment check an interval needs, completing "Experiments ...: <names>.".
@@ -2902,6 +2906,7 @@ _TRACK_RECORD_LEADS = {
     "track_record.summary_row_undated": "From the summary table",
     "track_record.average_corrected": "Corrected in the average",
     "track_record.no_decision_rule": "Experiments without a decision rule",
+    "track_record.percent_corrected": "Percent changes corrected in the two lines",
 }
 _TRACK_RECORD_TEXT = {
     "synthesis.monitored": (
@@ -2921,9 +2926,9 @@ _TRACK_RECORD_TEXT = {
         "split and very skewed revenue) the average's 95% range covered about 92% of the time."
     ),
     "track_record.cuped_unadjusted": (
-        "These CUPED experiments had unequal groups and either fewer than 1,000 units in the "
-        "smaller group or too many such experiments in the set, so their unadjusted "
-        "estimates are used."
+        "These CUPED experiments had unequal groups and fewer than 1,000 units in the "
+        "smaller group, too many such experiments in the set, or effects read as percent "
+        "changes, so their unadjusted estimates are used."
     ),
     "track_record.recorded_stop": (
         "A stop may have had nothing to do with the result; one stopped because it looked "
@@ -2940,6 +2945,11 @@ _TRACK_RECORD_TEXT = {
     "track_record.no_decision_rule": (
         "They count in the average and the next-experiment line, not in the decision counts. "
         "Give their program a decision rule to count them."
+    ),
+    "track_record.percent_corrected": (
+        "A percent change of a small or noisy group reads slightly off. The average and the "
+        "next-experiment line take off that small-sample bias; each experiment's own line "
+        "shows its estimate as measured."
     ),
     "track_record.no_unadjusted_estimate": (
         "Its CUPED estimate is not used because of its unequal groups, and its run has no "
@@ -2978,6 +2988,12 @@ def _track_caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> st
             "finite variance, so they are assumed to: no outcome so extreme that it rules an "
             "average. Declare finite_variance on the program's metric."
         )
+    if code == "track_record.positive_ratio_scale_assumed":
+        return (
+            f"The metric {context['metric']} does not state whether a percent change suits "
+            "it, so it is assumed to: its outcomes are positive amounts, such as revenue or "
+            "counts. Declare positive_ratio_scale on the program's metric."
+        )
     if code == "track_record.few_experiments":
         k = cast(int, context["experiments"])
         return (
@@ -2988,11 +3004,21 @@ def _track_caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> st
 
 
 def _track_line_reason(reason: EvidenceReason) -> str:
-    """Why the average and next-experiment lines are not shown."""
+    """Why the average and next-experiment lines, or the average's range, are not shown."""
     if reason.code == "track_record.too_few":
         return (
             f"Not shown: {reason.context['experiments']} experiments could be used, and at "
             "least 2 are needed."
+        )
+    if reason.code == "track_record.not_positive_ratio_scale":
+        return (
+            f"Not shown: the metric {reason.context['metric']} is declared without "
+            'positive_ratio_scale, so its effects have no percent change. Use scale="difference".'
+        )
+    if reason.code == _NOT_QUALIFIED:
+        return (
+            "No range: skewed outcomes leave too large a bias in these percent changes after "
+            'their correction for the range to be trusted. Use scale="difference" for a range.'
         )
     return (
         f"Not shown: the metric {reason.context['metric']} is declared without a finite "
@@ -3043,8 +3069,9 @@ def track_record_table(
     """Show a program's track record: the average, the next similar experiment, the
     decisions, and each experiment, included or left out with why.
 
-    Effects are in the metric's units. Notes below the table name each experiment a
-    caution covers and what it means. The subtitle defaults to the record's date.
+    Effects are in the metric's units, or percent changes for a ``percent`` record. Notes
+    below the table name each experiment a caution covers and what it means. The subtitle
+    defaults to the record's date.
     """
     require_tables("track_record_table")
     import coeftable as ct
@@ -3053,17 +3080,30 @@ def track_record_table(
 
     average, upcoming, decisions = record.average, record.next_experiment, record.decisions
     ranges = ((average.lower, average.upper), (upcoming.lower, upcoming.upper))
-    fmt = ct.Number(decimals=_effect_decimals(ranges), signed=True)
+    number = ct.Number(decimals=_effect_decimals(ranges), signed=True)
+    percent = ct.Percent(scale=100.0, decimals=1)
+
+    def fmt(value: float) -> str:
+        if record.scale != "percent":
+            return number(value)
+        shown = _ratio_change(value)
+        return _WITHHELD if shown is None else percent(shown)
+
     count = f"{average.n_included:,} of {average.n_selected:,} experiments"
-    if average.reason is None:
-        assert average.estimate is not None and average.lower is not None
-        assert average.upper is not None and average.measured is not None
+    if average.estimate is not None:
+        assert average.measured is not None
         average_result = fmt(average.estimate)
-        average_range = f"{fmt(average.lower)} to {fmt(average.upper)}"
-        average_note = f"{count}, {_TRACK_AVERAGE_NOTE}"
+        if average.lower is None or average.upper is None:
+            assert average.reason is not None
+            average_range = _WITHHELD
+            average_note = f"{count}, {_TRACK_AVERAGE_NOTE} {_track_line_reason(average.reason)}"
+        else:
+            average_range = f"{fmt(average.lower)} to {fmt(average.upper)}"
+            average_note = f"{count}, {_TRACK_AVERAGE_NOTE}"
         if average.measured != average.estimate:
             average_note += f" Measured average: {fmt(average.measured)}."
     else:
+        assert average.reason is not None
         average_result = average_range = _WITHHELD
         average_note = f"{count}. {_track_line_reason(average.reason)}"
     if upcoming.reason is None:

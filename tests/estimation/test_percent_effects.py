@@ -49,8 +49,7 @@ def test_recovered_relative_variances_match_the_arms(lift):
     got = relative_variances(
         row.abs_se, row.lift.log_se, row.mean_control, row.mean_treat, row.n_control, row.n_treat
     )
-    se2 = sum(truth)
-    assert [abs(g - t) / se2 for g, t in zip(got, truth, strict=True)] < [1e-6, 1e-6]
+    assert list(got) == pytest.approx(truth, rel=0, abs=1e-6 * sum(truth))
 
 
 def test_correction_moves_a_lift_by_half_the_difference_of_relative_variances():

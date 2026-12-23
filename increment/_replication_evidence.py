@@ -43,7 +43,6 @@ from increment.estimation.diagnostics import (
     null_nonfinite,
 )
 from increment.estimation.engine import fixed_log_lift
-from increment.estimation.percent_effects import corrected_log_ratio
 from increment.estimation.percent_effects import relative_variances as recovered_variances
 from increment.kernel.contracts import (
     CellIdentity,
@@ -1287,16 +1286,15 @@ def unadjusted_alternative(
     scale: Scale,
     stopped_early: bool = False,
     open_window_metric_hash: str | None = None,
-) -> tuple[bool, tuple[float, float, float | None] | None]:
+) -> tuple[bool, tuple[float, float, float | None, tuple[float, float] | None] | None]:
     """For a CUPED member whose record has an estimate: whether the run fitted its CUPED
-    slope from the data, and the unadjusted estimate, standard error and t degrees of
-    freedom of the same units, or None when the run keeps none.
+    slope from the data, and the unadjusted estimate, standard error, t degrees of freedom
+    and, on the percent scale, each group's relative variance of the same units, or None
+    when the run keeps none.
 
     A monitored run gives it from the outcome moments of its last look, and one whose
     coefficient was fixed in advance fitted no slope; a run read at one fixed look gives
-    its unadjusted cell, captured as ``capture_record`` would with the same flags. A
-    percent estimate comes with its small-sample bias corrected, as combining corrects an
-    unadjusted record.
+    its unadjusted cell, captured as ``capture_record`` would with the same flags.
     """
     cell, _ = select_declared(member, envelope)
     row = cell.retained_row()
@@ -1324,12 +1322,9 @@ def unadjusted_alternative(
         )
     if fields["status"] != "available":
         return True, None
-    y = cast(float, fields["y"])
-    if (relative := fields.get("relative_variances")) is not None:
-        y = corrected_log_ratio(y, *cast("tuple[float, float]", relative))
     return True, cast(
-        "tuple[float, float, float | None]",
-        (y, fields["se"], fields["reference_df"]),
+        "tuple[float, float, float | None, tuple[float, float] | None]",
+        (fields["y"], fields["se"], fields["reference_df"], fields.get("relative_variances")),
     )
 
 

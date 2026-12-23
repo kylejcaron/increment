@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -449,7 +450,7 @@ def test_frame_includes_every_result_caution_only_on_summary_rows(large_sets):
     } <= set(expected.split(";"))
 
 
-def test_interval_applicability_is_reported_before_the_study_count_limit():
+def test_interval_applicability_names_the_model_and_the_new_setting_choice():
     from increment.synthesis import synthesize
 
     records = _clones(_revenue_record("base", method=None, scale="percent"), 31)
@@ -723,15 +724,14 @@ def test_common_effect_interval_is_withheld_on_both_scales():
 
 @pytest.fixture(scope="module")
 def large_sets():
-    """1,001 unadjusted difference and 31 log-ratio and CUPED records, cloned from one run each."""
+    """1,001 records of each kind, cloned from one run each; CUPED ones have equal groups."""
     bases = {
         "difference": _revenue_record("base", method=None),
         "percent": _revenue_record("base", method=None, scale="percent"),
         "cuped": _revenue_record("base"),
+        "cuped_percent": _revenue_record("base", scale="percent"),
     }
-    return {
-        kind: _clones(base, 1001 if kind == "difference" else 31) for kind, base in bases.items()
-    }
+    return {kind: _clones(base, 1001) for kind, base in bases.items()}
 
 
 def _clones(record, count: int):
@@ -761,39 +761,125 @@ def _clones(record, count: int):
 
 
 @pytest.mark.parametrize(
-    ("kind", "k", "interval", "beyond"),
+    ("kind", "k", "beyond"),
     [
-        ("difference", 31, True, False),
-        ("difference", 1000, True, False),
-        ("difference", 1001, True, True),
-        ("percent", 30, True, False),
-        ("percent", 31, False, False),
-        ("cuped", 31, False, False),
+        ("difference", 31, False),
+        ("difference", 1000, False),
+        ("difference", 1001, True),
+        ("percent", 31, False),
+        ("percent", 500, False),
+        ("percent", 1001, True),
+        ("cuped", 31, False),
+        ("cuped", 1001, True),
+        ("cuped_percent", 31, False),
+        ("cuped_percent", 1001, True),
     ],
 )
-def test_study_count_limit_follows_the_measured_range(large_sets, kind, k, interval, beyond):
+def test_intervals_are_kept_past_the_measured_range_with_a_caution(large_sets, kind, k, beyond):
     from increment.synthesis import SynthesisResult, synthesize
 
     records = large_sets[kind][:k]
-    scale = "percent" if kind == "percent" else "difference"
+    scale = "percent" if kind.endswith("percent") else "difference"
     roster = _roster(*(r.member for r in records)).model_copy(update={**_QUALIFIED, "scale": scale})
     result = synthesize(roster, records)
-    assert result.mean.point is not None and result.prediction.center is not None
     for part in (result.mean, result.prediction):
-        if interval:
-            assert part.lower is not None and part.interval_reason is None
-        else:
-            assert part.lower is None and part.interval_reason is not None
-            assert dict(part.interval_reason.context) == {
-                "reason": "study_count_outside_qualified_range",
-                "k": k,
-                "k_measured": 30,
-            }
+        assert part.lower is not None and part.interval_reason is None
     cautions = [(c.code, dict(c.context)) for c in result.cautions]
     assert cautions == (
         [("synthesis.study_count_beyond_measured", {"k": k, "k_measured": 1000})] if beyond else []
     )
     assert SynthesisResult.from_json(result.to_json()).cautions == result.cautions
+
+
+@functools.cache
+def _percent_base(cuped: bool):
+    return _revenue_record("base", method=_CUPED if cuped else None, scale="percent")
+
+
+def _percent_set(lifts, relative, cuped=0):
+    """Unadjusted percent records with these lifts and (control, treatment) relative
+    variances, then ``cuped`` CUPED percent records with equal planned groups."""
+    from increment.synthesis import Replication
+
+    records = [
+        Replication.model_validate(json.loads(record.to_json()) | {"y": y, "relative_variances": q})
+        for record, y, q in zip(
+            _clones(_percent_base(False), len(lifts)), lifts, relative, strict=True
+        )
+    ]
+    return records + list(_clones(_percent_base(True), len(lifts) + cuped)[len(lifts) :])
+
+
+# Every unadjusted record has relative variances (.01, 0): Cov(y, q_c + q_t) = 0, so the
+# leftover bias is (7/12) mean(q_c^2 - q_t^2) = 5.8333e-5 for each one.
+_LEFTOVER = 7 / 12 * 1e-4
+
+
+@pytest.mark.parametrize(
+    ("ratio", "unadjusted", "cuped", "expected"),
+    [
+        (0.0499, 2, 0, None),
+        (0.0501, 2, 0, "synthesis.percent_skew"),
+        (0.1499, 2, 0, "synthesis.percent_skew"),
+        (0.1501, 2, 0, "percent_skew_too_large"),
+        # Half the set adjusted: half the leftover bias.
+        (0.1501, 2, 2, "synthesis.percent_skew"),
+        (0.0999, 2, 2, None),
+        # One unadjusted record of three shows no covariance and a third of its bias.
+        (0.4501, 1, 2, "percent_skew_too_large"),
+        (0.4499, 1, 2, "synthesis.percent_skew"),
+        (10.0, 0, 3, None),
+    ],
+)
+def test_percent_range_reason_follows_the_leftover_bias(ratio, unadjusted, cuped, expected):
+    from increment.synthesis import percent_range_reason
+
+    lifts = [0.02 + 0.01 * i for i in range(unadjusted)]
+    records = _percent_set(lifts, [(0.01, 0.0)] * unadjusted, cuped)
+    reason = percent_range_reason(records, _LEFTOVER / ratio)
+    if expected is None:
+        assert reason is None
+        return
+    assert reason is not None
+    share = unadjusted / (unadjusted + cuped)
+    if expected == "synthesis.percent_skew":
+        assert reason.code == expected
+    else:
+        assert reason.code == "synthesis.interval_not_qualified"
+        assert reason.context["reason"] == expected
+    assert reason.context["leftover_bias"] == pytest.approx(ratio * share, rel=1e-9)
+
+
+@pytest.mark.parametrize(("q_control", "shown"), [(0.027, True), (0.04, False)])
+def test_a_percent_mean_with_too_much_leftover_bias_keeps_its_point_only(q_control, shown):
+    from increment.estimation.replication import fit_mean
+    from increment.synthesis import SynthesisResult, synthesize
+
+    lifts = [0.05 + 0.001 * (i % 3) for i in range(10)]
+    records = _percent_set(lifts, [(q_control, 0.0)] * 10)
+    roster = _roster(*(r.member for r in records)).model_copy(
+        update={**_QUALIFIED, "scale": "percent"}
+    )
+    result = synthesize(roster, records)
+
+    corrected = [y - q_control / 2 for y in lifts]
+    fit = fit_mean(corrected, [r.se for r in records], model="exchangeable")
+    ratio = 7 / 12 * q_control**2 / fit.interval_scale
+    assert (0.05 < ratio <= 0.15) if shown else ratio > 0.15
+    assert result.mean.point == pytest.approx(fit.estimate, rel=1e-12)
+    assert result.prediction.lower is not None
+    if shown:
+        assert result.mean.lower is not None
+        (caution,) = [c for c in result.cautions if c.code == "synthesis.percent_skew"]
+        assert caution.context["leftover_bias"] == pytest.approx(ratio, rel=1e-9)
+    else:
+        assert result.mean.lower is None and result.mean.interval_reason is not None
+        assert result.mean.interval_reason.context["reason"] == "percent_skew_too_large"
+        assert result.mean.interval_reason.context["leftover_bias"] == pytest.approx(
+            ratio, rel=1e-9
+        )
+        assert "synthesis.percent_skew" not in {c.code for c in result.cautions}
+    assert SynthesisResult.from_json(result.to_json()) == result
 
 
 @pytest.mark.parametrize(

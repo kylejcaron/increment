@@ -325,6 +325,17 @@ def average_of_included(
     return IncludedAverage(point, mean_se, dof, lower, upper)
 
 
+def widened(average: IncludedAverage, variance: float) -> IncludedAverage:
+    """``average`` with ``variance`` added to its squared standard error, and its 95%
+    interval on the same reference."""
+    se = sqrt(average.se * average.se + variance)
+    critical = _NORMAL_975 if average.df is None else student_t_isf(0.025, average.df)
+    lower, upper = wald_bounds(
+        average.estimate, critical, se, what="average of included experiments"
+    )
+    return IncludedAverage(average.estimate, se, average.df, lower, upper)
+
+
 def leave_one_out(
     y: Sequence[float],
     se: Sequence[float],

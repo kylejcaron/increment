@@ -4278,6 +4278,7 @@ _SYNTHESIS_REASONS = (
     "synthesis.covariate_fill_share_unmeasured",
     "synthesis.assumptions_defaulted",
     "synthesis.study_count_beyond_measured",
+    "synthesis.percent_skew",
     "run_not_added",
     "summary_missing",
     "summary_not_adjusted",
@@ -4285,11 +4286,11 @@ _SYNTHESIS_REASONS = (
     "estimation.tails.unresolvable",
 )
 _QUALIFICATIONS = (
-    "study_count_outside_qualified_range",
     "setting_effect_distribution_unspecified",
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
+    "percent_skew_too_large",
 )
 _NOT_ESTIMATED = "Spread between experiments not estimated: "
 
@@ -4824,8 +4825,11 @@ _TRACK_CAUTIONS = {
     "track_record.average_corrected": {"experiment_ids": ("t-02",)},
     "track_record.many_monitored": {"monitored": 300, "experiments": 500},
     "track_record.finite_variance_assumed": {"metric": "revenue"},
+    "track_record.positive_ratio_scale_assumed": {"metric": "revenue"},
     "track_record.few_experiments": {"experiments": 2},
     "track_record.no_decision_rule": {"experiment_ids": ("t-01", "t-02")},
+    "track_record.percent_corrected": {"experiment_ids": ("t-01", "t-02")},
+    "synthesis.percent_skew": {"leftover_bias": 0.08},
 }
 # Every reason an experiment can be left out for, with a context of its shape.
 _TRACK_LEFT_OUT = {
@@ -4849,7 +4853,9 @@ _TRACK_LEFT_OUT = {
 }
 
 
-def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
+def _track_record(
+    *, cautions=(), withheld=None, left_out=(), scale=1.0, percent=False, range_withheld=None
+):
     from datetime import UTC, datetime
 
     from increment._replication_evidence import EvidenceReason
@@ -4864,6 +4870,9 @@ def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
         else (0.5 * scale, 0.25 * scale, 0.75 * scale, 0.625 * scale)
     )
     upcoming = (None, None, None) if reason else (0.7, -3.0 * scale, 5.0 * scale)
+    if range_withheld is not None:
+        reason = EvidenceReason(code=range_withheld[0], context=range_withheld[1])
+        average = (average[0], None, None, average[3])
     included = [
         ExperimentLine(f"t-{i:02d}", "included", 0.1 * i, 0.3, None, (), "unknown", None)
         for i in range(1, 29)
@@ -4904,6 +4913,7 @@ def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
         experiments=(*included, *dropped),
         cautions=tuple(EvidenceReason(code=c, context=_TRACK_CAUTIONS[c]) for c in cautions),
         as_of=when,
+        scale="percent" if percent else "difference",
     )
 
 
@@ -4938,11 +4948,24 @@ def test_track_record_table_shows_each_line_and_every_reason_in_words():
     for withheld in (
         ("track_record.too_few", {"experiments": 1}),
         ("track_record.infinite_variance", {"metric": "revenue"}),
+        ("track_record.not_positive_ratio_scale", {"metric": "revenue"}),
     ):
         rows, _ = render(_track_record(withheld=withheld))
         (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
         assert not any(re.search(r"\d\.\d\d", cell) for cell in average[1:-1])
         assert average[-1].strip() != "28 of 28 experiments" and len(average[-1]) > 30
+
+    # On the percent scale a log ratio of 0.5 shows as a 64.9% increase.
+    rows, _ = render(_track_record(percent=True))
+    (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
+    assert "64.9%" in average[1] and "28.4%" in average[2] and "111.7%" in average[2]
+    skewed = {"reason": "percent_skew_too_large", "leftover_bias": 0.2}
+    rows, _ = render(
+        _track_record(percent=True, range_withheld=("synthesis.interval_not_qualified", skewed))
+    )
+    (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
+    assert "64.9%" in average[1] and not re.search(r"\d", average[2])
+    assert 'scale="difference"' in average[-1]
 
 
 @pytest.mark.integration
