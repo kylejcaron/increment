@@ -41,7 +41,7 @@ _REFUSALS = refusals(
     {
         "definition.assignment.reject_bool": "expected an int, got a bool",
         "definition.assignment.carryover_order_type": "carryover_order must be a non-boolean int",
-        "definition.assignment.fixed_count": "Cannot choose {treated_periods} treated positions in a fixed-count cycle of {periods_per_cycle} periods: use at least three periods and leave the control arm at least one position. For two periods with one treatment, use IndependentBernoulliOrder or SharedScheduleOrder with probability_ct=0.5.",
+        "definition.assignment.fixed_count": "Cannot choose {treated_periods} treated positions in a fixed-count cycle of {periods_per_cycle} periods: use at least three periods and leave the control arm at least one position. For two periods with one treatment, use IndependentBernoulliOrder(probability_ct=0.5) when each unit has its own schedule, or SharedScheduleOrder(probability_ct=0.5) when all units share one.",
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
         "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
         "definition.assignment.calendar": ("Invalid switchback calendar: {route}.", ("reason",)),
