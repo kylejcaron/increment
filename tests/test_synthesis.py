@@ -470,6 +470,59 @@ def test_saved_record_with_an_unsupported_assignment_refuses():
     assert error.value.code == "synthesis.unsupported_evidence"
 
 
+def test_combine_qualifications_are_unchanged():
+    from increment.synthesis import capture, synthesize
+
+    members = tuple(_member(f"checkout-{market}") for market in "abcde")
+    # Smaller group 200, 199, 200 with a failed check, 200, 199 with a failed check.
+    counts = ((200, 200), (199, 199), (200, 300), (200, 200), (199, 300))
+    unadjusted = [
+        capture(member, _terminal(member.experiment_id, n_control=c, n_treat=t), scale="difference")
+        for member, (c, t) in zip(members, counts, strict=True)
+    ]
+    unadjusted[0] = _unchecked(unadjusted[0], None)
+    cuped = (
+        _revenue_record("checkout-a"),
+        _revenue_record("checkout-b", planned=(3000, 1000)),
+        _revenue_record("checkout-c", planned=(None, None)),
+        _revenue_record("checkout-d", method=None, planned=(3000, 1000)),
+    )
+    results = (
+        synthesize(_roster(*members).model_copy(update=_QUALIFIED), unadjusted),
+        synthesize(_exchangeable(cuped), cuped),
+    )
+    expected = (
+        (
+            (
+                ("assignment_check_failed", "checkout-c"),
+                ("assignment_check_failed", "checkout-e"),
+                ("observed_arm_below_200", "checkout-b"),
+                ("observed_arm_below_200", "checkout-e"),
+            ),
+            [("synthesis.assignment_not_checked", {"experiment_ids": ("checkout-a",)})],
+        ),
+        (
+            (
+                ("allocation_not_qualified", "checkout-b"),
+                ("allocation_not_qualified", "checkout-c"),
+            ),
+            [],
+        ),
+    )
+    for result, (qualifications, cautions) in zip(results, expected, strict=True):
+        assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+            ("synthesis.interval_not_qualified", {"reason": reason, "experiment_id": eid})
+            for reason, eid in qualifications
+        ]
+        assert [(item.code, dict(item.context)) for item in result.cautions] == cautions
+        for interval in (result.mean, result.prediction):
+            assert interval.lower is None and interval.interval_reason is not None
+            assert (interval.interval_reason.code, dict(interval.interval_reason.context)) == (
+                "synthesis.interval_not_qualified",
+                {"reason": "member_checks_not_met"},
+            )
+
+
 def test_unrepresentable_fractional_display_keeps_valid_log_point():
     from increment.synthesis import Replication, capture, synthesize
 

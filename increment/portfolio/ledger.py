@@ -388,7 +388,7 @@ def _check_experiment(entry: PortfolioExperiment) -> None:
 
 
 def _visible[T: _TimedEvent](
-    events: Iterable[T], entry: PortfolioExperiment, cutoff: datetime, kind: str
+    events: Iterable[T], entry: _Timeline | PortfolioExperiment, cutoff: datetime, kind: str
 ) -> Iterator[T]:
     for event in events:
         if event.available_at > cutoff:
@@ -425,11 +425,16 @@ def _terminal(entry: PortfolioExperiment, cutoff: datetime) -> TerminalDecision 
     return decision
 
 
-def _deployment(
-    entry: PortfolioExperiment, cutoff: datetime
+def deployment_status(
+    timeline: _Timeline | PortfolioExperiment, cutoff: datetime
 ) -> tuple[_DeploymentStatus, DeploymentEvent | None]:
+    """The launch status at ``cutoff`` and the fact it rests on; needs no decision rule.
+
+    The fact is the earliest launch, else the latest no-launch confirmation of any age,
+    which makes the status ``not_launched`` only when it reaches ``cutoff``.
+    """
     launch = confirmation = None
-    for event in _visible(entry.deployments, entry, cutoff, "deployment"):
+    for event in _visible(timeline.deployments, timeline, cutoff, "deployment"):
         if event.launched:
             if launch is None or (event.occurred_at, event.available_at) < (
                 launch.occurred_at,
@@ -445,7 +450,7 @@ def _deployment(
             )
         ):
             confirmation = event
-    _check_launches(launch, confirmation, entry.experiment_id)
+    _check_launches(launch, confirmation, timeline.experiment_id)
     if launch is not None:
         return "launched", launch
     if confirmation is not None and confirmation.occurred_at == cutoff:
@@ -472,7 +477,7 @@ def _row(entry: PortfolioExperiment, cutoff: datetime) -> DecisionRow:
         status, reason = "stopped", stop.reason
     else:
         status, reason = "missing", "decision_not_recorded"
-    deployment_status, deployment = _deployment(entry, cutoff)
+    launch_status, deployment = deployment_status(entry, cutoff)
     return DecisionRow(
         experiment_id=entry.experiment_id,
         intervention_class=entry.intervention_class,
@@ -487,7 +492,7 @@ def _row(entry: PortfolioExperiment, cutoff: datetime) -> DecisionRow:
         decision=decision,
         stop=stop,
         integrity_finding=finding,
-        deployment_status=deployment_status,
+        deployment_status=launch_status,
         deployment=deployment,
     )
 

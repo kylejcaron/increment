@@ -2301,6 +2301,53 @@ def test_combining_a_program_without_experiments_is_too_few(saved):
     assert mean_reason.code == prediction_reason.code == "synthesis.too_few"
 
 
+def _read(archive, saved, **changes):
+    arguments = {"method": "ExperimentArchive.combine", "store": saved.store} | JUDGMENTS
+    return archive._read_set("checkout-v1", **(arguments | changes))
+
+
+@pytest.mark.integration
+def test_a_kept_refusal_replaces_only_its_experiments_record(saved):
+    with pytest.raises(CodedError) as excinfo:
+        _read(_shared_independence_group(saved), saved, keep_refusals=True)
+    assert _code(excinfo) == "synthesis.dependent"
+
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    rewritten = ExperimentArchive.open(path)
+
+    read = _read(rewritten, saved, keep_refusals=True)
+    east, *others = read.records
+    assert isinstance(east, CodedError) and east.code == "portfolio.corpus.run_mismatch"
+    assert tuple(others) == _expected(saved, read.roster)[1:]
+    assert sorted(read.handles) == ["north", "south", "west"]
+    with pytest.raises(CodedError) as excinfo:
+        _read(rewritten, saved, keep_refusals=False)
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+
+@pytest.mark.integration
+def test_a_set_read_at_a_time_ignores_runs_pinned_after_it(saved):
+    archive = _with_runs(saved, MARKETS[:3], pinned_at=BASE)
+    _pin(archive, saved, "west", BASE + 2 * DAY)
+    then = _read(archive, saved, keep_refusals=False, at=BASE + DAY)
+    now = _read(archive, saved, keep_refusals=False)
+    assert then.roster == now.roster
+    assert then.records[:3] == now.records[:3]
+    west_then, west_now = then.records[3], now.records[3]
+    assert isinstance(west_then, Replication) and isinstance(west_now, Replication)
+    assert (west_then.status, west_now.status) == ("missing", "available")
+    assert sorted(then.handles) == ["east", "north", "south"]
+
+    with pytest.raises(CodedError) as excinfo:
+        _read(archive, saved, keep_refusals=False, at=(BASE + DAY).replace(tzinfo=None))
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
+
+
 def _trial_registration(eid, manifest, control="current", treatment="new"):
     """The reuse guide's registration, as its hand-written replay builds it."""
     return TrialRegistration(

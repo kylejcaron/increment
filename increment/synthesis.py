@@ -517,6 +517,107 @@ def _version(records: Sequence[Replication]) -> Literal["replication_v2", "repli
     )
 
 
+HazardCode = Literal[
+    "assignment_not_checked",
+    "assignment_check_failed",
+    "arm_counts_missing",
+    "smaller_group",
+    "finite_variance_not_declared",
+    "positive_ratio_scale_not_declared",
+    "covariate_imbalance",
+    "cuped_groups_unequal",
+    "cuped_groups_unregistered",
+    "covariate_missing_not_qualified",
+]
+_ASSIGNMENT_HAZARDS: frozenset[HazardCode] = frozenset(
+    {"assignment_not_checked", "assignment_check_failed"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Hazard:
+    """A property of one record that can limit what its estimate supports.
+
+    ``measured`` is the smaller group's analyzed units for ``smaller_group``, the planned
+    (control, treatment) units for ``cuped_groups_unequal`` and the analyzed ones, when
+    both are known, for ``cuped_groups_unregistered``.
+    """
+
+    code: HazardCode
+    measured: int | tuple[int, int] | None = None
+
+
+def record_hazards(record: Replication) -> tuple[Hazard, ...]:
+    """Each hazard of ``record``: its assignment check, then those of its estimate.
+
+    ``smaller_group`` is listed for every estimate with both counts, so each caller
+    applies its own size rule.
+    """
+    hazards: list[Hazard] = []
+    if record.binding is not None:
+        check = record.integrity
+        if check is None or check.status in _NOT_CHECKED:
+            hazards.append(Hazard("assignment_not_checked"))
+        elif check.status == "failed":
+            hazards.append(Hazard("assignment_check_failed"))
+    if record.y is None:
+        return tuple(hazards)
+    member, counts = record.member, (record.n_control, record.n_treat)
+    if counts[0] is None or counts[1] is None:
+        hazards.append(Hazard("arm_counts_missing"))
+        observed = None
+    else:
+        observed = (counts[0], counts[1])
+        hazards.append(Hazard("smaller_group", min(observed)))
+    if member.finite_variance is not True:
+        hazards.append(Hazard("finite_variance_not_declared"))
+    if record.scale == "log_ratio" and member.positive_ratio_scale is not True:
+        hazards.append(Hazard("positive_ratio_scale_not_declared"))
+    if not is_cuped_record(record):
+        return tuple(hazards)
+    if any(item.code == _COVARIATE_IMBALANCE for item in record.advisories):
+        hazards.append(Hazard("covariate_imbalance"))
+    planned = (member.planned_n_control, member.planned_n_treat)
+    if planned[0] is None or planned[1] is None:
+        hazards.append(Hazard("cuped_groups_unregistered", observed))
+    elif planned[0] != planned[1]:
+        hazards.append(Hazard("cuped_groups_unequal", (planned[0], planned[1])))
+    missing = None if member.method is None else member.method.covariate.missing
+    # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
+    if missing not in _QUALIFIED_MISSING_POLICIES:
+        hazards.append(Hazard("covariate_missing_not_qualified"))
+    return tuple(hazards)
+
+
+# What ``combine`` does with each hazard: name the experiment in a caution, or withhold
+# its intervals for the reason given. The campaign measured equal arms of at least 200
+# units; only equal planned counts make equal arms known.
+_COMBINE_SMALL_GROUP: Final = 200
+_COMBINE_OUTCOMES: dict[HazardCode, str] = {
+    "assignment_not_checked": "caution",
+    "assignment_check_failed": "assignment_check_failed",
+    "arm_counts_missing": "observed_arm_counts_missing",
+    "smaller_group": "observed_arm_below_200",
+    "finite_variance_not_declared": "finite_variance_not_declared",
+    "positive_ratio_scale_not_declared": "positive_ratio_scale_not_declared",
+    "covariate_imbalance": "covariate_imbalance",
+    "cuped_groups_unequal": "allocation_not_qualified",
+    "cuped_groups_unregistered": "allocation_not_qualified",
+    "covariate_missing_not_qualified": "covariate_missing_not_qualified",
+}
+
+
+def _combine_outcome(hazard: Hazard) -> str | None:
+    """``combine``'s outcome for ``hazard``; None for a group of at least 200 units."""
+    if (
+        hazard.code == "smaller_group"
+        and isinstance(hazard.measured, int)
+        and hazard.measured >= _COMBINE_SMALL_GROUP
+    ):
+        return None
+    return _COMBINE_OUTCOMES[hazard.code]
+
+
 def _assignment_verdicts(
     records: Sequence[Replication],
 ) -> tuple[tuple[EvidenceReason, ...], tuple[str, ...]]:
@@ -529,19 +630,17 @@ def _assignment_verdicts(
     qualifications: list[EvidenceReason] = []
     unchecked: list[str] = []
     for record in records:
-        if record.binding is None:
-            continue
-        eid, check = record.member.experiment_id, record.integrity
-        if check is None or check.status in _NOT_CHECKED:
-            unchecked.append(eid)
-        elif check.status == "failed":
-            qualifications.append(
-                _reason(
-                    "interval_not_qualified", reason="assignment_check_failed", experiment_id=eid
+        eid = record.member.experiment_id
+        for hazard in record_hazards(record):
+            if hazard.code not in _ASSIGNMENT_HAZARDS:
+                continue
+            outcome = _combine_outcome(hazard)
+            if outcome == "caution":
+                unchecked.append(eid)
+            elif outcome is not None:
+                qualifications.append(
+                    _reason("interval_not_qualified", reason=outcome, experiment_id=eid)
                 )
-            )
-        elif check.status != "not_rejected":
-            qualifications.extend(_integrity_qualifications((record,)))
     return tuple(qualifications), tuple(unchecked)
 
 
@@ -615,43 +714,21 @@ def _aggregate_reason(records: Sequence[Replication]) -> EvidenceReason | None:
 
 
 def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceReason, ...]:
+    """The first reason, if any, each estimate's own hazards withhold the intervals."""
     reasons = []
     for record in records:
-        if record.y is None:
-            continue
-        member = record.member
-        cuped = is_cuped_record(record)
-        missing = None if member.method is None else member.method.covariate.missing
-        tests = (
-            (None in (record.n_control, record.n_treat), "observed_arm_counts_missing"),
-            (min(record.n_control or 0, record.n_treat or 0) < 200, "observed_arm_below_200"),
-            (member.finite_variance is not True, "finite_variance_not_declared"),
-            (
-                record.scale == "log_ratio" and member.positive_ratio_scale is not True,
-                "positive_ratio_scale_not_declared",
-            ),
-            (
-                cuped and any(item.code == _COVARIATE_IMBALANCE for item in record.advisories),
-                "covariate_imbalance",
-            ),
-            # The campaign measured equal arms; only equal planned counts make that known.
-            (
-                cuped
-                and (
-                    member.planned_n_control is None
-                    or member.planned_n_control != member.planned_n_treat
-                ),
-                "allocation_not_qualified",
-            ),
-            # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
-            (
-                cuped and missing not in _QUALIFIED_MISSING_POLICIES,
-                "covariate_missing_not_qualified",
-            ),
+        outcomes = (
+            _combine_outcome(hazard)
+            for hazard in record_hazards(record)
+            if hazard.code not in _ASSIGNMENT_HAZARDS
         )
-        if reason := next((label for failed, label in tests if failed), None):
+        if reason := next((outcome for outcome in outcomes if outcome is not None), None):
             reasons.append(
-                _reason("interval_not_qualified", reason=reason, experiment_id=member.experiment_id)
+                _reason(
+                    "interval_not_qualified",
+                    reason=reason,
+                    experiment_id=record.member.experiment_id,
+                )
             )
     return tuple(reasons)
 
