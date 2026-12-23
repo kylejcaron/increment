@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import random
 from datetime import UTC, datetime, timedelta
@@ -18,13 +17,6 @@ import pytest
 
 from increment import SwitchbackObservationSchedule, from_switchback_frame
 from increment._frame_validation import _validate_switchback_schedule
-from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
-from increment._switchback_metric_admission import (
-    MULTI_ARM_ADMISSION,
-    _admit_multi_arm_registration,
-    _nearest_admitted,
-    admit_multi_arm_design,
-)
 from increment.compatibility import _conservative_divide
 from increment.decision import compile_contrast_procedures
 from increment.decision_wire import compiled_plan_from_dict, compiled_plan_to_dict
@@ -35,7 +27,6 @@ from increment.estimation.decision_types import ContrastDecisionProcedure, PValu
 from increment.estimation.results import contrast_p_value, contrast_rejection_side
 from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
 from increment.frame import MetricSpec
-from increment.kernel.experiment import Experiment
 from increment.plan import compile_decision_plan
 from increment.semantics.assignment import SwitchbackCalendar
 from increment.semantics.design import Randomized
@@ -430,19 +421,30 @@ def test_mapping_keys_must_equal_non_control_arms():
     assert caught.value.context["reason"] == "invalid_allocation"
 
 
-def test_per_arm_schedule_draw_refuses_without_a_schedule_draw():
-    from increment._frame_switchback_schedule import draw_switchback_schedule
-
+def test_single_count_refuses_per_arm_counts():
+    order = FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle")
     with pytest.raises(InvalidRequestError) as caught:
-        draw_switchback_schedule(
-            _arm_assignment(6, {"B": 2, "C": 2}),
-            Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}),
-            units=("u1", "u2"),
-            cycles=1,
-            seed=1,
-        )
+        _ = order.single_count
     assert caught.value.code == "source.frame.switchback.assignment"
-    assert caught.value.context["reason"] == "no_schedule_draw"
+    assert caught.value.context["reason"] == "per_arm_counts"
+
+
+def test_per_arm_draw_accepts_the_mapping():
+    from increment._switchback_draw import draw_treated_by_arm
+
+    masks = draw_treated_by_arm(
+        _arm_assignment(6, {"B": 2, "C": 2}),
+        ["u1", "u2"],
+        2,
+        29,
+        0,
+        control="A",
+        treatments=("B", "C"),
+    )
+    assert set(masks) == {"B", "C"}
+    for arm in ("B", "C"):
+        assert (masks[arm].sum(axis=2) == 2).all()
+    assert not (masks["B"] & masks["C"]).any()
 
 
 def test_per_arm_mapping_refuses_for_a_single_named_arm():
@@ -547,164 +549,8 @@ def test_two_arm_experiment_json_unchanged():
     assert _two_arm_experiment().to_json() == expected.removesuffix("\n")
 
 
-def _three_arm_design():
-    return Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
-
-
 def _metric(name):
     return MeanMetric(name=name, entity="user", fact="revenue", aggregation="sum")
-
-
-def _nearest_from_committed_table(grain):
-    return _nearest_admitted(
-        MULTI_ARM_ADMISSION,
-        control_count=2,
-        treatment_counts=(2, 2),
-        periods_per_cycle=6,
-        grain=grain,
-        alternative="two-sided",
-        level=0.05,
-        units=2,
-        cycles=28,
-    )
-
-
-def test_registration_refuses_unadmitted_multi_arm_design():
-    study = SwitchbackStudyEnvelope(
-        identification=_three_arm_design(),
-        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-        observation_design=SwitchbackObservationDesign(
-            units=("s1", "s2"), cycles=28, complete_event_metrics=()
-        ),
-    )
-    procedures = compile_contrast_procedures(
-        None, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
-    )
-    with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(
-            study, procedures, control="A", treatments=("B", "C"), plan=None
-        )
-    assert (caught.value.code, caught.value.context["reason"]) == (
-        "source.frame.switchback.identification",
-        "multi_arm_design_not_evaluated",
-    )
-    assert caught.value.context["nearest_admitted"] == _nearest_from_committed_table("unit_cycle")
-
-
-def _saved_three_arm_registration() -> str:
-    payload = json.loads(
-        (
-            Path(__file__).parent / "fixtures" / "switchback_two_arm_experiment_prechange.json"
-        ).read_text(encoding="utf-8")
-    )
-    design = payload["design"]
-    design["identification"]["allocation"] = {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
-    design["assignment"]["sequence"]["treated_periods"] = {"B": 2, "C": 2}
-    return json.dumps(payload)
-
-
-def test_saved_multi_arm_registration_loads_without_readmission(monkeypatch):
-    def refuse_readmission(*args, **kwargs):
-        raise AssertionError("loading a saved registration must not admit the design again")
-
-    monkeypatch.setattr(
-        "increment._switchback_metric_admission.admit_multi_arm_design", refuse_readmission
-    )
-    saved = Experiment.from_json(_saved_three_arm_registration())
-    assert Experiment.from_json(saved.to_json()) == saved
-
-
-def test_saved_multi_arm_registration_loads_after_table_narrows(monkeypatch):
-    monkeypatch.setattr("increment._switchback_metric_admission.MULTI_ARM_ADMISSION", ())
-    with pytest.raises(InvalidRequestError) as caught:
-        admit_multi_arm_design(
-            _arm_assignment(6, {"B": 2, "C": 2}),
-            control="A",
-            units=40,
-            cycles=28,
-            metric_tests={"orders": ("two-sided", 0.05, "primary")},
-        )
-    assert (caught.value.code, caught.value.context["reason"]) == (
-        "source.frame.switchback.identification",
-        "multi_arm_design_not_evaluated",
-    )
-    saved = Experiment.from_json(_saved_three_arm_registration())
-    assert Experiment.from_json(saved.to_json()) == saved
-
-
-def _warehouse_study() -> SwitchbackStudyEnvelope:
-    return SwitchbackStudyEnvelope(
-        identification=_three_arm_design(),
-        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-        observation_design=SwitchbackObservationDesign(
-            units=None, cycles=28, complete_event_metrics=()
-        ),
-    )
-
-
-def test_registration_refuses_plan_alpha_outside_base_levels():
-    plan = AnalysisPlan(alpha=0.02, alternative="greater", primary=("orders",))
-    procedures = compile_contrast_procedures(
-        plan, (_metric("orders"),), path="frame/contrast", treatment_arms=("B", "C")
-    )
-    with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(
-            _warehouse_study(), procedures, control="A", treatments=("B", "C"), plan=plan
-        )
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
-    assert caught.value.code == "source.frame.switchback.identification"
-
-
-def test_registration_refuses_more_than_three_primary_metrics():
-    names = ("m1", "m2", "m3", "m4")
-    plan = AnalysisPlan(alpha=0.05, alternative="greater", primary=names)
-    procedures = compile_contrast_procedures(
-        plan,
-        tuple(_metric(name) for name in names),
-        path="frame/contrast",
-        treatment_arms=("B", "C"),
-    )
-    with pytest.raises(CodedError) as caught:
-        _admit_multi_arm_registration(
-            _warehouse_study(), procedures, control="A", treatments=("B", "C"), plan=plan
-        )
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
-    assert caught.value.code == "source.frame.switchback.identification"
-
-
-@pytest.mark.parametrize(
-    "primaries", [("orders",), ("orders", "visits"), ("orders", "visits", "clicks")]
-)
-def test_registration_admits_one_to_three_primaries_with_a_guardrail(primaries):
-    plan = AnalysisPlan(
-        alpha=0.05,
-        alternative="greater",
-        primary=primaries,
-        guardrails=(ExperimentMetric(metric="latency", margin_abs=0.02),),
-    )
-    procedures = compile_contrast_procedures(
-        plan,
-        (
-            *(_metric(name) for name in primaries),
-            MeanMetric(
-                name="latency",
-                entity="user",
-                fact="revenue",
-                aggregation="sum",
-                preferred_direction="decrease",
-            ),
-        ),
-        path="frame/contrast",
-        treatment_arms=("B", "C"),
-    )
-    study = SwitchbackStudyEnvelope(
-        identification=_three_arm_design(),
-        assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-        observation_design=SwitchbackObservationDesign(
-            units=tuple(f"s{i}" for i in range(40)), cycles=28, complete_event_metrics=()
-        ),
-    )
-    _admit_multi_arm_registration(study, procedures, control="A", treatments=("B", "C"), plan=plan)
 
 
 def test_primary_level_is_split_over_primaries_and_arms():
@@ -1332,6 +1178,7 @@ _SUPPORTED_SCHEDULE = (
 
 def _repeated_three_arm_frame(
     schedule: tuple[tuple[str, ...], ...] = _REPEATED_SCHEDULE,
+    unit_scale: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0),
 ) -> pl.DataFrame:
     """Four units repeating a four-row arm schedule, so the design clears admission."""
     rng = random.Random(7)
@@ -1346,7 +1193,7 @@ def _repeated_three_arm_frame(
                         1000.0 * (step < 2)
                         + (1 + period) ** 2
                         + 2.0 * cycle
-                        + shifts[arm]
+                        + shifts[arm] * unit_scale[unit]
                         + rng.gauss(0.0, 0.5)
                     )
                     rows.append(
@@ -1597,10 +1444,6 @@ def test_planning_baseline_refuses_a_multi_arm_frame_with_its_coded_error():
     assert caught.value.context["reason"] == "per_arm_counts"
 
 
-_IDENTIFICATION = "source.frame.switchback.identification"
-_REASON = "multi_arm_design_not_evaluated"
-
-
 def _multi_arm_frame_refusal(frame=None, *, metrics=None, plan=None, references=None):
     """Bind the repeated three-arm frame with one declaration and return the coded refusal."""
     with pytest.raises(CodedError) as caught:
@@ -1620,20 +1463,6 @@ def _multi_arm_frame_refusal(frame=None, *, metrics=None, plan=None, references=
             contrast_references=references,
         )
     return caught.value
-
-
-def test_multi_arm_frame_refuses_a_ratio_metric_with_its_coded_error():
-    frame = _repeated_three_arm_frame().with_columns(num=pl.col("value"), den=pl.lit(1.0))
-    refusal = _multi_arm_frame_refusal(
-        frame,
-        metrics=[MetricSpec(name="y", type="ratio", numerator="num", denominator="den")],
-    )
-    assert (refusal.code, refusal.context["reason"]) == (_IDENTIFICATION, _REASON)
-
-
-def test_multi_arm_frame_refuses_contrast_references_with_its_coded_error():
-    refusal = _multi_arm_frame_refusal(references={"value": UnitCycleTApproximation()})
-    assert (refusal.code, refusal.context["reason"]) == (_IDENTIFICATION, _REASON)
 
 
 def test_multi_arm_frame_refuses_secondary_family_inference_with_its_coded_error():
@@ -1730,48 +1559,6 @@ def test_pair_is_reported_when_a_third_arm_alone_holds_a_position():
         1,
         0.5,
     )
-
-
-def test_unadmitted_three_arm_design_refuses_before_metric_values_are_read():
-    frame = _three_arm_frame(3, units=2).with_columns(pl.col("value").cast(pl.Utf8))
-    with pytest.raises(InvalidRequestError) as caught:
-        _run_frame(
-            frame, _arm_assignment(6, {"B": 2, "C": 2}), {"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
-        )
-    assert caught.value.code == "source.frame.switchback.identification"
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
-
-
-def test_unadmitted_declared_three_arm_design_refuses_before_an_unreadable_frame_is_read():
-    frame = _three_arm_frame(3, units=2)
-    schedule = SwitchbackObservationSchedule(
-        assignments=frame.select("unit", "cycle", "period", "group").unique(),
-        units=("u0", "u1"),
-        cycles=14,
-    )
-    unreadable = frame.with_columns(
-        pl.when(pl.col("period") == 0)
-        .then(pl.lit(None, dtype=pl.String))
-        .otherwise(pl.col("group"))
-        .alias("group")
-    )
-    with pytest.raises(CodedError) as caught:
-        from_switchback_frame(
-            unreadable,
-            unit="unit",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="group",
-            metrics={"value": "mean"},
-            identification=Randomized(
-                control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3}
-            ),
-            assignment=_arm_assignment(6, {"B": 2, "C": 2}),
-            schedule=schedule,
-        )
-    assert caught.value.code == "source.frame.switchback.identification"
-    assert caught.value.context["reason"] == "multi_arm_design_not_evaluated"
 
 
 def test_decision_verdict_retains_the_available_arm_and_withholds_only_the_unavailable_arm():

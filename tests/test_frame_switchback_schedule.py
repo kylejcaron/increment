@@ -21,11 +21,17 @@ from increment import (
     from_switchback_frame,
 )
 from increment._frame_validation import SwitchbackSchedule
-from increment._switchback_draw import draw_treated
+from increment._switchback_draw import (
+    MULTI_ARM_PROCEDURE,
+    PROCEDURE,
+    draw_treated,
+    draw_treated_by_arm,
+)
 from increment.errors import InvalidRequestError
 from increment.power import switchback_schedule_refusal_probability
 from increment.power.switchback_profiles import _admission, _assignments
 from increment.semantics.assignment import (
+    BernoulliWindowOrder,
     FixedCountOrder,
     IndependentBernoulliOrder,
     SharedScheduleOrder,
@@ -136,18 +142,145 @@ def test_a_design_no_draw_can_support_refuses_after_the_attempt_limit():
     )
 
 
-def test_per_arm_fixed_count_schedule_refuses_to_draw():
+def test_per_arm_fixed_count_schedule_draws_every_arm():
     assignment = SwitchbackAssignment(
         periods_per_cycle=6,
         sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
         window=SwitchbackWindow(washout_steps=0, observation_steps=1),
     )
-    design = Randomized(control_group="A")
-    with pytest.raises(InvalidRequestError) as raised:
-        draw_switchback_schedule(assignment, design, units=["north", "south"], cycles=2, seed=29)
-    assert (raised.value.code, raised.value.context["reason"]) == (
-        "source.frame.switchback.assignment",
-        "no_schedule_draw",
+    design = Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    schedule = draw_switchback_schedule(
+        assignment, design, units=["north", "south"], cycles=2, seed=29, backend="polars"
+    )
+    log = nw.from_native(schedule.assignments, eager_only=True)
+    assert set(log["group"].to_list()) == {"A", "B", "C"}
+    for unit in ("north", "south"):
+        for cycle in (0, 1):
+            cell = log.filter((nw.col("unit") == unit) & (nw.col("cycle") == cycle))
+            assert sorted(cell["group"].to_list()) == ["A", "A", "B", "B", "C", "C"]
+
+
+def test_frame_schedule_multi_arm_draw():
+    window = SwitchbackWindow(washout_steps=0, observation_steps=1)
+    three_arm = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=window,
+    )
+    three_design = Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    drawn = draw_switchback_schedule(
+        three_arm, three_design, units=["south", "north"], cycles=3, seed=29
+    )
+    assert drawn.draw_attempts is not None
+    # The draw module indexes units in sorted order; its accepted attempt is the last one.
+    masks = draw_treated_by_arm(
+        three_arm,
+        ["north", "south"],
+        3,
+        29,
+        drawn.draw_attempts - 1,
+        control="A",
+        treatments=("B", "C"),
+    )
+    expected = {
+        (unit, cycle, period): next(
+            (arm for arm, mask in masks.items() if mask[row, cycle, period]), "A"
+        )
+        for row, unit in enumerate(("north", "south"))
+        for cycle in range(3)
+        for period in range(6)
+    }
+    assert _arms(drawn) == expected
+
+    two_arm = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods=3, independence_unit="unit_cycle"),
+        window=window,
+    )
+    two = draw_switchback_schedule(two_arm, DESIGN, units=["south", "north"], cycles=4, seed=29)
+    arms = _arms(two)
+    treated = np.array(
+        [
+            [[arms[unit, cycle, p] == "treatment" for p in range(6)] for cycle in range(4)]
+            for unit in ("north", "south")
+        ]
+    )
+    # Literal Task 2.1 pin (test_two_arm_draw_bytes_pinned), reached through the frame route.
+    assert np.packbits(treated).tobytes().hex() == "38e54e54b56a"
+
+
+def _pair_gaps(draws, control, arms):
+    """The (arm, period) comparisons with no support, judged from the labels alone.
+
+    ``draws`` holds one label tuple per unit-cycle. A period the pair occupies in some draw
+    needs both the arm and the control in some draw there.
+    """
+    gaps = []
+    for arm in arms:
+        for period in range(len(draws[0])):
+            column = {draw[period] for draw in draws}
+            if column & {control, arm} and not {control, arm} <= column:
+                gaps.append((arm, period))
+    return gaps
+
+
+def _draws_from_log(schedule) -> list[tuple[str, ...]]:
+    arms = _arms(schedule)
+    return [
+        tuple(arms[(unit, cycle, period)] for period in range(6))
+        for unit in ("north", "south")
+        for cycle in (0, 1)
+    ]
+
+
+def _draws_from_masks(masks, control) -> list[tuple[str, ...]]:
+    shape = next(iter(masks.values())).shape
+    labels = np.full(shape, control, dtype=object)
+    for arm, mask in masks.items():
+        labels[mask] = arm
+    return [tuple(row) for row in labels.reshape(-1, shape[-1]).tolist()]
+
+
+def test_multi_arm_draw_redraws_until_every_pair_has_support():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    units = ["north", "south"]
+    first = draw_treated_by_arm(assignment, units, 2, 29, 0, control="A", treatments=("B", "C"))
+    # Attempt 0 leaves pairs without support, so the schedule must come from a later attempt.
+    assert _pair_gaps(_draws_from_masks(first, "A"), "A", ("B", "C"))
+    schedule = draw_switchback_schedule(assignment, design, units=units, cycles=2, seed=29)
+    assert schedule.draw_attempts is not None and schedule.draw_attempts > 1
+    assert _pair_gaps(_draws_from_log(schedule), "A", ("B", "C")) == []
+
+
+def test_one_unit_one_cycle_multi_arm_draw_refuses_like_two_arm():
+    # One draw gives each position a single arm, so no pair has support on any attempt.
+    window = SwitchbackWindow(washout_steps=0, observation_steps=1)
+    two_arm = SwitchbackAssignment(
+        periods_per_cycle=4,
+        sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+        window=window,
+    )
+    three_arm = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=window,
+    )
+    two_design = Randomized(control_group="control", allocation={"control": 0.5, "treatment": 0.5})
+    three_design = Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    refusals = []
+    for assignment, design in ((two_arm, two_design), (three_arm, three_design)):
+        with pytest.raises(InvalidRequestError) as raised:
+            draw_switchback_schedule(assignment, design, units=["north"], cycles=1, seed=29)
+        refusals.append(
+            (raised.value.code, raised.value.context["reason"], raised.value.context["attempts"])
+        )
+    assert (
+        refusals[0] == refusals[1] == ("source.frame.switchback.schedule", "no_supported_draw", 100)
     )
 
 
@@ -207,21 +340,26 @@ def test_drawn_schedule_alone_is_enough_to_call_the_builder():
         group="arm",
         backend="polars",
     )
-    roles: dict[str, Any] = {
-        "unit": "store",
-        "cycle": "cycle",
-        "period": "period",
-        "step": "step",
-        "group": "arm",
-        "metrics": [MetricSpec(name="orders")],
-    }
-    drawn, reader = from_switchback_frame(_empty_frame(), **roles, schedule=schedule)
+    metrics = [MetricSpec(name="orders")]
+    # The drawn log names its unit, cycle, period and group columns; the call names only step.
+    drawn, reader = from_switchback_frame(
+        _empty_frame(), step="step", metrics=metrics, schedule=schedule
+    )
     reader.close()
     hand = SwitchbackObservationSchedule(
         assignments=schedule.assignments, units=("north", "south"), cycles=12
     )
     by_hand, reader = from_switchback_frame(
-        _empty_frame(), **roles, identification=DESIGN, assignment=paired, schedule=hand
+        _empty_frame(),
+        unit="store",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="arm",
+        metrics=metrics,
+        identification=DESIGN,
+        assignment=paired,
+        schedule=hand,
     )
     reader.close()
     assert drawn.to_json() == by_hand.to_json()  # draw-time fields never enter the hash
@@ -249,6 +387,15 @@ def test_drawn_schedule_alone_is_enough_to_call_the_builder():
             False,
             "assignment",
         ),  # a log built by hand still needs the assignment
+        (
+            {
+                "identification": DESIGN,
+                "assignment": _paired(IndependentBernoulliOrder()),
+                "unit": None,
+            },
+            False,
+            "unit",
+        ),  # ... and its column names
     ],
 )
 def test_declaration_other_than_the_drawn_one_refuses(changes, drawn, field):
@@ -266,17 +413,19 @@ def test_declaration_other_than_the_drawn_one_refuses(changes, drawn, field):
         schedule = SwitchbackObservationSchedule(
             assignments=schedule.assignments, units=("north", "south"), cycles=12
         )
+    roles: dict[str, Any] = {
+        "unit": "store",
+        "cycle": "cycle",
+        "period": "period",
+        "step": "step",
+        "group": "arm",
+    }
     with pytest.raises(InvalidRequestError) as raised:
         from_switchback_frame(
             _empty_frame(),
-            unit="store",
-            cycle="cycle",
-            period="period",
-            step="step",
-            group="arm",
             metrics=[MetricSpec(name="orders")],
             schedule=schedule,
-            **changes,
+            **(roles | changes),
         )
     assert (raised.value.code, raised.value.context["field"]) == (
         "source.frame.switchback.observation_design",
@@ -360,9 +509,9 @@ def test_invalid_draw_inputs_refuse_before_drawing(kwargs, field, monkeypatch):
 
     def record(*args, **options):
         drawn.append(args)
-        return draw_treated(*args, **options)
+        return draw_treated_by_arm(*args, **options)
 
-    monkeypatch.setattr("increment._frame_switchback_schedule.draw_treated", record)
+    monkeypatch.setattr("increment._frame_switchback_schedule.draw_treated_by_arm", record)
     calendar = None
     if kwargs.pop("calendar", False):
         calendar = SwitchbackCalendar(
@@ -452,3 +601,140 @@ def test_drawn_period_spans_washout_observation_and_burnout():
     # Cycle 1, period 0 starts (1 * 2 + 0) * 3 steps = 3 hours after the start.
     row = log.filter((nw.col("unit") == "north") & (nw.col("cycle") == 1) & (nw.col("period") == 0))
     assert row["period_start"].to_list() == [datetime(2026, 3, 2, 11, tzinfo=UTC)]
+
+
+def _draw_procedures(schedule) -> list[str]:
+    log = nw.from_native(schedule.assignments, eager_only=True)
+    return log.get_column("draw_procedure").unique().to_list()
+
+
+def test_draw_switchback_schedule_writes_draw_procedure():
+    window = SwitchbackWindow(washout_steps=0, observation_steps=1)
+    two_arm = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods=3, independence_unit="unit_cycle"),
+        window=window,
+    )
+    two = draw_switchback_schedule(two_arm, DESIGN, units=["north", "south"], cycles=2, seed=29)
+    assert _draw_procedures(two) == [PROCEDURE]
+
+    three_arm = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2, "C": 2}, independence_unit="unit_cycle"),
+        window=window,
+    )
+    design = Randomized(control_group="A", allocation={"A": 1 / 3, "B": 1 / 3, "C": 1 / 3})
+    three = draw_switchback_schedule(three_arm, design, units=["north", "south"], cycles=2, seed=29)
+    assert _draw_procedures(three) == [MULTI_ARM_PROCEDURE]
+
+
+def test_one_treatment_mapping_mask_matches_scalar_draw():
+    window = SwitchbackWindow(washout_steps=0, observation_steps=1)
+    mapped = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods={"B": 2}, independence_unit="unit_cycle"),
+        window=window,
+    )
+    scalar = SwitchbackAssignment(
+        periods_per_cycle=6,
+        sequence=FixedCountOrder(treated_periods=2, independence_unit="unit_cycle"),
+        window=window,
+    )
+    units = ["north", "south"]
+    mapped_treated = draw_treated_by_arm(mapped, units, 4, 1, 0, control="A", treatments=["B"])["B"]
+    scalar_treated = draw_treated(scalar, units, 4, 1, 0)
+
+    assert mapped_treated.sum() == scalar_treated.sum()
+    assert np.array_equal(mapped_treated, scalar_treated)
+
+
+def test_window_mapping_draw_returns_the_multi_arm_window_procedure():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=1,
+        sequence=BernoulliWindowOrder(
+            probability_treated={"B": 0.3, "C": 0.3}, independence_unit="unit_cycle"
+        ),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = Randomized(control_group="A", allocation={"A": 0.4, "B": 0.3, "C": 0.3})
+    schedule = draw_switchback_schedule(
+        assignment, design, units=["north", "south"], cycles=4, seed=29, backend="polars"
+    )
+    assert _draw_procedures(schedule) == ["increment.switchback.multi_arm_window.v1"]
+
+
+def test_one_key_window_mapping_refuses_on_the_draw_route():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=1,
+        sequence=BernoulliWindowOrder(
+            probability_treated={"B": 0.3}, independence_unit="unit_cycle"
+        ),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = Randomized(control_group="A", allocation={"A": 0.7, "B": 0.3})
+    with pytest.raises(InvalidRequestError) as caught:
+        draw_switchback_schedule(
+            assignment, design, units=["north", "south"], cycles=4, seed=29, backend="polars"
+        )
+    assert caught.value.code == "source.frame.switchback.identification"
+
+
+def _window_grid_from_masks(masks, control):
+    """Window labels per unit, read from each arm's boolean mask."""
+    shape = next(iter(masks.values())).shape
+    labels = np.full(shape, control, dtype=object)
+    for arm, mask in masks.items():
+        labels[mask] = arm
+    return {
+        unit: [labels[index, cycle, 0] for cycle in range(shape[1])]
+        for index, unit in enumerate(("north", "south"))
+    }
+
+
+def _window_grid_from_log(schedule):
+    arms = _arms(schedule)
+    return {unit: [arms[(unit, cycle, 0)] for cycle in range(5)] for unit in ("north", "south")}
+
+
+def _arms_without_a_kept_unit(grid, control, arms):
+    """The arms that no unit holds at two windows on both sides of the control."""
+    return [
+        arm
+        for arm in arms
+        if not any(row.count(arm) >= 2 and row.count(control) >= 2 for row in grid.values())
+    ]
+
+
+def test_window_draw_redraws_until_every_arm_keeps_a_series():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=1,
+        sequence=BernoulliWindowOrder(
+            probability_treated={"B": 0.3, "C": 0.3}, independence_unit="unit_cycle"
+        ),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    design = Randomized(control_group="A", allocation={"A": 0.4, "B": 0.3, "C": 0.3})
+    units = ["north", "south"]
+    first = draw_treated_by_arm(assignment, units, 5, 29, 0, control="A", treatments=("B", "C"))
+    # Attempt 0 leaves B with no unit at two windows on both sides, so a later attempt is drawn.
+    assert _arms_without_a_kept_unit(_window_grid_from_masks(first, "A"), "A", ("B", "C"))
+    schedule = draw_switchback_schedule(assignment, design, units=units, cycles=5, seed=29)
+    assert schedule.draw_attempts is not None and schedule.draw_attempts > 1
+    assert _arms_without_a_kept_unit(_window_grid_from_log(schedule), "A", ("B", "C")) == []
+
+
+def test_window_admission_keeps_an_arm_thin_for_every_unit():
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=1,
+        sequence=BernoulliWindowOrder(
+            probability_treated={"B": 0.3, "C": 0.3}, independence_unit="unit_cycle"
+        ),
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    treated = {"B": np.zeros((2, 5, 1), dtype=bool), "C": np.zeros((2, 5, 1), dtype=bool)}
+    treated["B"][:, 0, 0] = True
+    treated["C"][:, 1:3, 0] = True
+    schedule = SimpleNamespace(units=("north", "south"), treated_by_arm=treated)
+    diagnostic = admit_switchback_assignment(schedule, assignment, range(5), "A", None)
+    assert diagnostic.n_units == 2
+    assert diagnostic.per_arm_treatment_probability == {"B": 0.3, "C": 0.3}

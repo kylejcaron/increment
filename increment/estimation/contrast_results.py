@@ -21,6 +21,7 @@ from increment._literals import (
     Role,
     default_frame_backend,
 )
+from increment._switchback_small_design import SMALL_DESIGN_NOTE, SMALL_DESIGN_REPEATS
 from increment._unit_cycle import unit_cycle_envelope_cutoff
 from increment.declarations import freeze, thaw
 from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, refuse
@@ -134,7 +135,7 @@ def _contrast_identity(
 # Percent lift is the additive point over the control level. Its reason names why the
 # ratio cannot be kept as an interval or a point.
 PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
-PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope", "several_arms"]
+PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope"]
 ContrastRelativeReason = Literal[
     "unsupported_construction",
     "control_level_unrecorded",
@@ -367,6 +368,7 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         *,
         multi_arm_comparison: bool = False,
         per_arm_treated_periods: dict[str, int] | None = None,
+        per_arm_treatment_probability: dict[str, float] | None = None,
     ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
         no_window_counts = all(
@@ -403,6 +405,16 @@ class _FixedCountMetadata(CodedModel, BaseModel):
                 return
         elif law == "bernoulli_window":
             if k == 1 and m is None and p is not None and 0 < p < 1 and probability_ct is None:
+                return
+            if (
+                k == 1
+                and m is None
+                and p is None
+                and probability_ct is None
+                and per_arm_treatment_probability is not None
+                and all(0 < value < 1 for value in per_arm_treatment_probability.values())
+                and sum(per_arm_treatment_probability.values()) < 1
+            ):
                 return
         elif (
             k is None
@@ -567,7 +579,16 @@ class ContrastResult(_FixedCountMetadata):
         return None if self.reference in _ENVELOPE_REFERENCES else "t"
 
     @property
+    def _small_design(self) -> bool:
+        """Fewer independent repeats than ``SMALL_DESIGN_REPEATS``: shared blocks, otherwise
+        unit-cycles (windows on a per-window design)."""
+        repeats = self.n_blocks if self.n_blocks is not None else self.n_cycles
+        return repeats < SMALL_DESIGN_REPEATS
+
+    @property
     def reference_qualification(self) -> str | None:
+        if self.multi_arm_comparison and self.sampling_available and self._small_design:
+            return SMALL_DESIGN_NOTE
         if (
             self.sampling_available
             and self.standard_error
@@ -692,7 +713,7 @@ class ContrastResult(_FixedCountMetadata):
             or (estimate is not None and (estimate.lb is not None or estimate.ub is not None))
         ):
             return False
-        if reason == "missing_position_support":
+        if reason in ("missing_position_support", "insufficient_windows_per_arm"):
             return (
                 self.multi_arm_comparison
                 and self.failure_code == "source.frame.switchback.schedule"

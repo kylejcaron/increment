@@ -18,6 +18,7 @@ from increment.errors import (
     refuse,
 )
 from increment.semantics.assignment import (
+    BernoulliWindowOrder,
     FixedCountOrder,
     ParallelAssignment,
     SwitchbackAssignment,
@@ -55,6 +56,10 @@ def allocation_defect(
     sequence = assignment.sequence
     if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict):
         return _arm_map_defect(allocation, control, assignment, sequence.treated_periods)
+    if isinstance(sequence, BernoulliWindowOrder) and isinstance(
+        sequence.probability_treated, dict
+    ):
+        return _arm_map_defect(allocation, control, assignment, sequence.probability_treated)
     treatments = [arm for arm in allocation if arm != control]
     if control not in allocation or len(treatments) != 1:
         return "invalid_allocation"
@@ -65,9 +70,9 @@ def _arm_map_defect(
     allocation: Mapping[str, object],
     control: str,
     assignment: SwitchbackAssignment,
-    treated: Mapping[str, int],
+    treated: Mapping[str, float],
 ) -> AllocationDefect | None:
-    # exposure_by_arm runs first, so a control that also carries a per-arm count refuses
+    # exposure_by_arm runs first, so a control that also carries a per-arm weight refuses
     # before the allocation checks.
     expected = assignment.exposure_by_arm(control)
     if control not in allocation or set(allocation) != {control, *treated}:
@@ -80,6 +85,12 @@ def _arm_map_defect(
         weights[arm] = weight
     if not math.isclose(sum(weights.values()), 1.0, rel_tol=0.0, abs_tol=1e-12):
         return "not_normalized"
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        # A treatment weight is its declared probability exactly; the control weight is the
+        # remainder, already bounded by the normalization check above.
+        if any(weights[arm] != probability for arm, probability in treated.items()):
+            return "unequal_allocation"
+        return None
     # Each exposure is count / K computed once in exposure_by_arm; allow at most one ulp of drift.
     if all(
         abs(weights[arm] - exposure) <= math.ulp(exposure) for arm, exposure in expected.items()
@@ -150,7 +161,7 @@ def refuse_allocation_defect(
             reason="invalid_allocation",
         )
     sequence = assignment.sequence
-    if isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict):
+    if assignment.per_arm_allocation:
         refuse(
             SWITCHBACK_IDENTIFICATION,
             message=(
@@ -261,7 +272,7 @@ class SwitchbackStudyEnvelope(CodedModel, BaseModel):
         control = self.identification.control_group
         if control not in allocation:
             _raise("facade.study.switchback_study.allocation_include_its")
-        per_arm = self.assignment.per_arm_fixed_count
+        per_arm = self.assignment.per_arm_allocation
         if not per_arm and sum(arm != control for arm in allocation) != 1:
             _raise("facade.study.switchback_study.identification_exactly_one")
         defect = allocation_defect(allocation, control, self.assignment)

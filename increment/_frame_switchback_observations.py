@@ -64,7 +64,7 @@ def _positive_cycles(cycles: object) -> int:
     return int(cycles)
 
 
-_DRAW_FIELDS = ("draw_attempts", "assignment", "identification", "seed", "procedure")
+_DRAW_FIELDS = ("draw_attempts", "assignment", "identification", "seed", "procedure", "columns")
 
 
 def carry_draw_fields(
@@ -90,10 +90,10 @@ class SwitchbackObservationSchedule:
     For those metrics only, ``missing='zero'`` means an absent event row contributes
     zero. A recorded null is still an unknown measurement, as is an absent denominator.
 
-    ``draw_attempts``, ``assignment``, ``identification``, ``seed`` and ``procedure`` record how
-    a schedule from ``draw_switchback_schedule`` was drawn: the attempts used, the declaration,
-    the integer seed, and the procedure name. A log the caller supplied leaves all five as
-    ``None``.
+    ``draw_attempts``, ``assignment``, ``identification``, ``seed``, ``procedure`` and
+    ``columns`` record how a schedule from ``draw_switchback_schedule`` was drawn: the attempts
+    used, the declaration, the integer seed, the procedure name, and the log's unit, cycle,
+    period and group column names. A log the caller supplied leaves all six as ``None``.
     """
 
     assignments: IntoDataFrame = field(repr=False)
@@ -107,6 +107,7 @@ class SwitchbackObservationSchedule:
     identification: Randomized | None = field(default=None, init=False, repr=False)
     seed: int | None = field(default=None, init=False, repr=False)
     procedure: str | None = field(default=None, init=False, repr=False)
+    columns: tuple[str, str, str, str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "cycles", _positive_cycles(self.cycles))
@@ -166,6 +167,41 @@ def resolve_declaration(
     elif drawn_assignment is not None and assignment != drawn_assignment:
         refuse(SWITCHBACK_OBSERVATION_DESIGN, field="assignment", reason=_DIFFERS_FROM_DRAW)
     return identification, assignment
+
+
+def resolve_columns(
+    schedule: SwitchbackObservationSchedule | None,
+    assignment: SwitchbackAssignment,
+    *,
+    unit: str | None,
+    cycle: str | None,
+    period: str | None,
+    group: str | None,
+) -> tuple[str, str, str | None, str]:
+    """Return the unit, cycle, period and group columns, taking omitted ones from a drawn log.
+
+    A passed name always wins. A per-window coin flip keeps an omitted period omitted, since
+    each window is its own period. Without a drawn log, unit, cycle and group must be passed.
+    """
+    drawn: tuple[str | None, ...] = (None,) * 4
+    if schedule is not None and schedule.columns is not None:
+        drawn = schedule.columns
+
+    def name(value: str | None, default: str | None, role: str) -> str:
+        if value is not None:
+            return value
+        if default is None:
+            refuse(SWITCHBACK_OBSERVATION_DESIGN, field=role, reason=_SUPPLY_OR_DRAW)
+        return default
+
+    if period is None and assignment.sequence.scheme != "bernoulli_window":
+        period = drawn[2]
+    return (
+        name(unit, drawn[0], "unit"),
+        name(cycle, drawn[1], "cycle"),
+        period,
+        name(group, drawn[3], "group"),
+    )
 
 
 type _Period = tuple[str, int, int]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,7 +14,7 @@ import scipy.stats
 
 from increment import AnalysisPlan, MetricSpec, SwitchbackObservationSchedule, from_switchback_frame
 from increment.declarations import Method
-from increment.errors import CodedError
+from increment.errors import CodedError, IncrementWarning
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
 from increment.evidence import BreakoutIdentity
@@ -61,12 +62,23 @@ class _Outcome:
     context: dict[str, Any] = field(default_factory=dict)
 
 
-def _window_rows(units, *, window: SwitchbackWindow, discarded_factor=1, sessions_zero=()):
+def _group(treated) -> str:
+    """Group label of a window: a bool arm (True = treated) or an arm name."""
+    if isinstance(treated, str):
+        return treated
+    return "treatment" if treated else "control"
+
+
+def _window_rows(
+    units, *, window: SwitchbackWindow, discarded_factor=1, sessions_zero=(), missing_windows=()
+):
     """One row per logged step; washout and burn-out outcomes are scaled by ``discarded_factor``."""
     rows: list[dict[str, Any]] = []
     observed = range(window.washout_steps, window.washout_steps + window.observation_steps)
     for unit, (arms, orders) in units.items():
         for cycle, (treated, y) in enumerate(zip(arms, orders, strict=True)):
+            if (unit, cycle) in missing_windows:
+                continue
             for step in range(window.steps_per_period):
                 outcome = float(y if step in observed else y * discarded_factor)
                 rows.append(
@@ -75,7 +87,7 @@ def _window_rows(units, *, window: SwitchbackWindow, discarded_factor=1, session
                         "cycle": cycle,
                         "period": 0,
                         "step": step,
-                        "group": "treatment" if treated else "control",
+                        "group": _group(treated),
                         "orders": outcome,
                         "revenue": outcome,
                         "sessions": 0 if (unit, treated) in sessions_zero else 2,
@@ -84,13 +96,21 @@ def _window_rows(units, *, window: SwitchbackWindow, discarded_factor=1, session
     return rows
 
 
+def _covariate(unit, cycle):
+    """Pre-period covariate of a unit's window, keyed by its original cycle.
+
+    Distinct for every cycle of a unit, so each arm's windows within a unit vary.
+    """
+    return float(cycle + 2 * sum(map(ord, unit)))
+
+
 def _forecast_rows(units):
     return [
         {
             "unit": unit,
             "cycle": cycle,
             "period": 0,
-            "pre": float(cycle % 3),
+            "pre": _covariate(unit, cycle),
             "forecast_at": datetime.date(2026, 1, 1),
             "assigned_at": datetime.date(2026, 1, 2),
         }
@@ -119,7 +139,7 @@ def _schedule_log(units, *, period):
     rows = []
     for unit, (arms, _) in units.items():
         for cycle, treated in enumerate(arms):
-            row = {"unit": unit, "cycle": cycle, "group": "treatment" if treated else "control"}
+            row = {"unit": unit, "cycle": cycle, "group": _group(treated)}
             if period is not None:
                 row[period] = 0
             rows.append(row)
@@ -150,6 +170,10 @@ def _frame_experiment(  # noqa: PLR0913
     extra_columns=None,
     calendar=None,
     timestamp=None,
+    forecast_rows=None,
+    control_group="control",
+    missing_windows=(),
+    frame_transform=None,
 ):
     window = window or SwitchbackWindow(washout_steps=0, observation_steps=1)
     specs = []
@@ -194,17 +218,29 @@ def _frame_experiment(  # noqa: PLR0913
     if contrast_reference is not None:
         references = dict.fromkeys(metrics, contrast_reference)
     with_forecasts = interaction != "cuped_without_forecasts"
-    forecasts = _forecast_rows(units) if "orders_adj" in metrics and with_forecasts else None
+    if forecast_rows is None and "orders_adj" in metrics and with_forecasts:
+        forecast_rows = _forecast_rows(units)
+    forecasts = forecast_rows if "orders_adj" in metrics and with_forecasts else None
     rows = _name_roles(
         _window_rows(
-            units, window=window, discarded_factor=discarded_factor, sessions_zero=sessions_zero
+            units,
+            window=window,
+            discarded_factor=discarded_factor,
+            sessions_zero=sessions_zero,
+            missing_windows=missing_windows,
         ),
         period=period,
         step=step,
         extra=extra_columns,
     )
+    if calendar is not None and timestamp is not None:
+        for row in rows:
+            row[timestamp] = calendar.start + calendar.step * row["cycle"]
+    frame = pl.DataFrame(rows)
+    if frame_transform is not None:
+        frame = frame_transform(frame)
     experiment, resolver = from_switchback_frame(
-        pl.DataFrame(rows),
+        frame,
         unit="unit",
         cycle="cycle",
         period=period,
@@ -212,7 +248,7 @@ def _frame_experiment(  # noqa: PLR0913
         timestamp=timestamp,
         group="group",
         metrics=specs,
-        identification=Randomized(control_group="control", allocation=allocation),
+        identification=Randomized(control_group=control_group, allocation=allocation),
         assignment=assignment,
         experiment_id="exp",
         plan=AnalysisPlan(primary=primary or tuple(metrics), **_plan_options(interaction)),
@@ -702,3 +738,345 @@ def test_unit_left_out_of_the_pilot_leaves_the_spreads_unchanged():
         (alone.sd_treated, alone.sd_control), rel=1e-12
     )
     assert with_excluded.windows_per_unit == 6
+
+
+# Three labelled arms; A is the control. Each unit's labels rotate through the pattern at its
+# own offset, and each arm adds its own lift to the outcome.
+_ARMS_PATTERN = ("A", "B", "C", "A", "B", "A", "C", "B", "A", "A", "B", "C")
+_LIFT = {"A": 0.0, "B": 1.5, "C": -0.8}
+_THREE_ARM_PROBABILITY = {"B": 0.3, "C": 0.3}
+_PAIR_METRICS = ("orders", "orders_per_session", "orders_adj")
+_PAIR_KINDS = ("total", "ratio", "forecast_adjusted")
+
+
+def _labelled_units(units=8, cycles=12):
+    labelled = {}
+    for unit in range(units):
+        arms = tuple(_ARMS_PATTERN[(unit + cycle) % len(_ARMS_PATTERN)] for cycle in range(cycles))
+        orders = tuple(
+            10.0 + unit % 3 + _LIFT[arm] + 0.25 * (cycle % 4) for cycle, arm in enumerate(arms)
+        )
+        labelled[f"u{unit}"] = (arms, orders)
+    return labelled
+
+
+def _pre_rows(entries):
+    """Forecast rows for (unit, position, cycle) entries; the covariate follows the original cycle."""
+    return [
+        {
+            "unit": unit,
+            "cycle": position,
+            "period": 0,
+            "pre": _covariate(unit, cycle),
+            "forecast_at": datetime.date(2026, 1, 1),
+            "assigned_at": datetime.date(2026, 1, 2),
+        }
+        for unit, position, cycle in entries
+    ]
+
+
+def _pair_units(units, arm):
+    """The two-arm frame for control A against *arm*: that pair's windows, cycles renumbered."""
+    pair, entries = {}, []
+    for unit, (arms, orders) in units.items():
+        kept = [cycle for cycle, label in enumerate(arms) if label in ("A", arm)]
+        pair[unit] = (tuple(arms[c] for c in kept), tuple(orders[c] for c in kept))
+        entries.extend((unit, position, cycle) for position, cycle in enumerate(kept))
+    return pair, _pre_rows(entries)
+
+
+def _pair_probability(arm):
+    """Conditional probability that a window in the A-versus-*arm* pair is treated."""
+    control = 1 - sum(_THREE_ARM_PROBABILITY.values())
+    return _THREE_ARM_PROBABILITY[arm] / (_THREE_ARM_PROBABILITY[arm] + control)
+
+
+def _three_arm_rows(units, **frame):
+    """Readout rows keyed by (arm, metric) for the three-arm frame."""
+    forecasts = _pre_rows(
+        (unit, cycle, cycle) for unit, (arms, _) in units.items() for cycle in range(len(arms))
+    )
+    experiment, resolver = _frame_experiment(
+        units,
+        metrics=_PAIR_METRICS,
+        probability=_THREE_ARM_PROBABILITY,
+        control_group="A",
+        forecast_rows=forecasts,
+        **frame,
+    )
+    return {(row.treatment_group, row.metric): row for row in view_readout(experiment, resolver)}
+
+
+def _pair_rows(units, arm, **frame):
+    """Readout rows keyed by metric for the two-arm frame of control A against *arm*."""
+    pair, forecasts = _pair_units(units, arm)
+    experiment, resolver = _frame_experiment(
+        pair,
+        metrics=_PAIR_METRICS,
+        probability=_pair_probability(arm),
+        control_group="A",
+        forecast_rows=forecasts,
+        **frame,
+    )
+    return {row.metric: row for row in view_readout(experiment, resolver)}
+
+
+def _assert_pair_matches(multi_row, pair_row):
+    assert multi_row.estimate is not None and pair_row.estimate is not None
+    assert multi_row.estimate.value == pytest.approx(pair_row.estimate.value, rel=1e-12)
+    assert multi_row.standard_error == pytest.approx(pair_row.standard_error, rel=1e-12)
+    assert multi_row.dof == pytest.approx(pair_row.dof, rel=1e-12)
+    assert contrast_p_value(multi_row) == pytest.approx(contrast_p_value(pair_row), rel=1e-12)
+
+
+_CLOCK = {
+    "calendar": SwitchbackCalendar(
+        start=datetime.datetime(2026, 3, 2, tzinfo=datetime.UTC),
+        step=datetime.timedelta(hours=1),
+    ),
+    "timestamp": "at",
+    "step": None,
+    "with_schedule": True,
+}
+
+
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_window_welch_pair_equals_two_arm_window_frame(arm):
+    units = _labelled_units()
+    multi, pair = _three_arm_rows(units), _pair_rows(units, arm)
+    _assert_pair_matches(multi[(arm, "orders")], pair["orders"])
+
+
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_window_ratio_pair_equals_two_arm_window_frame(arm):
+    # One unit has no denominator in the arm, so its own ratio is undefined; the pair keeps an
+    # estimate because the denominator is judged for the units combined.
+    units, idle = _labelled_units(), {"sessions_zero": (("u0", arm),)}
+    multi, pair = _three_arm_rows(units, **idle), _pair_rows(units, arm, **idle)
+    _assert_pair_matches(multi[(arm, "orders_per_session")], pair["orders_per_session"])
+
+
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_window_cuped_pair_equals_two_arm_window_frame(arm):
+    units = _labelled_units()
+    multi, pair = _three_arm_rows(units), _pair_rows(units, arm)
+    _assert_pair_matches(multi[(arm, "orders_adj")], pair["orders_adj"])
+
+
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_window_clock_time_pair_equals_two_arm_window_frame(arm):
+    units = _labelled_units()
+    multi, pair = _three_arm_rows(units, **_CLOCK), _pair_rows(units, arm, **_CLOCK)
+    _assert_pair_matches(multi[(arm, "orders")], pair["orders"])
+
+
+def _unreadable_periods(frame):
+    """Blank the group of every period-0 row, so a read of the frame cannot succeed."""
+    return frame.with_columns(
+        pl.when(pl.col("period") == 0)
+        .then(pl.lit(None, dtype=pl.String))
+        .otherwise(pl.col("group"))
+        .alias("group")
+    )
+
+
+def _window_warnings(arms):
+    orders = tuple(10.0 + _LIFT[arm] + 0.25 * (i % 4) for i, arm in enumerate(arms))
+    experiment, resolver = _frame_experiment(
+        {"u0": (tuple(arms), orders)}, probability=_THREE_ARM_PROBABILITY, control_group="A"
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        view_readout(experiment, resolver)
+    return {
+        message.code: message.context
+        for message in (item.message for item in caught)
+        if isinstance(message, IncrementWarning) and message.code.startswith("readouts.switchback.")
+    }
+
+
+def test_window_warning_names_the_thinnest_estimated_pair():
+    # B has one window, so its pair keeps none: the warning reports C, the thin estimated arm,
+    # and no unit is left out of C's pair.
+    assert _window_warnings(["B"] + ["A", "C"] * 24 + ["A"]) == {
+        "readouts.switchback.few_minority_windows": {
+            "minority_arm": "C",
+            "retained_windows": 24,
+            "threshold": 40,
+        }
+    }
+    # B's pair is plentiful; C, with 15 windows, is the pair to warn about.
+    assert _window_warnings((["A"] * 10 + ["B"] * 9 + ["C"]) * 15) == {
+        "readouts.switchback.few_minority_windows": {
+            "minority_arm": "C",
+            "retained_windows": 15,
+            "threshold": 40,
+        }
+    }
+
+
+def test_too_few_windows_to_adjust_leaves_only_that_pair_unavailable():
+    # The only unit keeps two C windows: enough for the plain and ratio contrasts, too few for a
+    # lone unit to fit the forecast adjustment in that arm. The run reports this one pair and
+    # analyses the rest.
+    arms, orders = _labelled_units(units=1)["u0"]
+    first_c = arms.index("C")
+    rows = _three_arm_rows(
+        {"u0": (tuple("A" if i == first_c else a for i, a in enumerate(arms)), orders)}
+    )
+    assert set(rows) == {(arm, metric) for arm in ("B", "C") for metric in _PAIR_METRICS}
+    unavailable = rows[("C", "orders_adj")]
+    assert unavailable.estimate is None
+    assert unavailable.failure_context["reason"] == "insufficient_replicates"
+    for key, row in rows.items():
+        if key != ("C", "orders_adj"):
+            assert row.estimate is not None and row.sampling_available, key
+
+
+@pytest.mark.parametrize(("dropped", "unavailable"), [("C", ("C",)), ("A", ("B", "C"))])
+def test_unobserved_arm_makes_only_its_window_pair_unavailable(dropped, unavailable):
+    units = _labelled_units()
+    cycle = list(units["u0"][0]).index(dropped)
+    multi = _three_arm_rows(units, with_schedule=True, missing_windows=(("u0", cycle),))
+    for arm in ("B", "C"):
+        row = multi[(arm, "orders")]
+        if arm in unavailable:
+            assert row.estimate is None
+            control = 1 - sum(_THREE_ARM_PROBABILITY.values())
+            conditional = _THREE_ARM_PROBABILITY[arm] / (_THREE_ARM_PROBABILITY[arm] + control)
+            assert row.treatment_probability == pytest.approx(conditional)
+            assert row.failure_code == "source.frame.switchback.response_unobserved"
+            assert row.failure_context["arm"] == dropped
+        else:
+            pair = _pair_rows(units, arm, with_schedule=True)
+            _assert_pair_matches(row, pair["orders"])
+
+
+def _three_arm_experiment(units, *, probability=_THREE_ARM_PROBABILITY):
+    forecasts = _pre_rows(
+        (unit, cycle, cycle) for unit, (arms, _) in units.items() for cycle in range(len(arms))
+    )
+    return _frame_experiment(
+        units,
+        metrics=_PAIR_METRICS,
+        probability=probability,
+        control_group="A",
+        forecast_rows=forecasts,
+    )
+
+
+def _lone_c_units():
+    units = {
+        unit: (tuple("B" if arm == "C" else arm for arm in arms), orders)
+        for unit, (arms, orders) in _labelled_units().items()
+    }
+    units["lone"] = (
+        ("A", "B", "A", "B", "A", "B", "A", "B", "A", "B", "C", "A"),
+        tuple(10.0 + cycle % 4 for cycle in range(12)),
+    )
+    return units
+
+
+def _shared_units():
+    return {
+        f"s{unit}": (_ARMS_PATTERN, tuple(float(unit + cycle % 3) for cycle in range(12)))
+        for unit in range(8)
+    }
+
+
+def test_arm_with_one_window_refuses_with_the_schedule_reason_and_keeps_the_other_pair():
+    rows = {
+        (row.treatment_group, row.metric): row
+        for row in view_readout(*_three_arm_experiment(_lone_c_units()))
+    }
+    unavailable = rows[("C", "orders")]
+    assert unavailable.estimate is None
+    assert unavailable.failure_code == "source.frame.switchback.schedule"
+    assert unavailable.failure_context["reason"] == "insufficient_windows_per_arm"
+    assert rows[("B", "orders")].estimate is not None
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+@pytest.mark.parametrize("arm", ["B", "C"])
+def test_window_pair_counts_match_two_arm_window_frame(arm, independence):
+    units = _shared_units() if independence == "shared_block" else _labelled_units()
+    multi = _three_arm_rows(units, independence_unit=independence)[(arm, "orders")]
+    pair = _pair_rows(units, arm, independence_unit=independence)["orders"]
+    counts = ("n_units", "treated_windows", "control_windows", "excluded_units")
+    assert [getattr(multi, name) for name in counts] == [getattr(pair, name) for name in counts]
+    _assert_pair_matches(multi, pair)
+
+
+def test_several_arm_window_law_is_runnable_and_estimates_on_the_frame_route():
+    from increment import run
+    from increment.kernel.resolver import runnable
+
+    experiment, resolver = _frame_experiment(
+        _labelled_units(units=4, cycles=112),
+        metrics=("orders",),
+        probability={"B": 0.2, "C": 0.2},
+        control_group="A",
+    )
+    preflight = runnable(experiment, "orders")["switchback.contrast"].static_refusals
+    assert not preflight
+    result = run(experiment, resolver)
+    assert len(result.effects) == 2
+    assert all(effect is not None for effect in result.effects)
+
+
+def test_planning_baseline_refuses_a_several_arm_window_pilot():
+    experiment, resolver = _three_arm_experiment(_labelled_units())
+    with pytest.raises(CodedError) as caught:
+        planning_baseline(experiment, resolver, "orders")
+    assert caught.value.code == "power.switchback.baseline"
+    assert caught.value.context["reason"] == "per_arm_probabilities"
+
+
+def test_window_probabilities_exist_only_for_a_per_arm_window_law():
+    window = SwitchbackWindow(washout_steps=1, observation_steps=3)
+    scalar = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+        window=window,
+    )
+    per_arm = SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(
+            probability_treated={"B": 0.3, "C": 0.3}, independence_unit="unit_cycle"
+        ),
+        window=window,
+    )
+    assert scalar.window_probabilities is None
+    assert per_arm.window_probabilities == {"B": 0.3, "C": 0.3}
+
+
+def _thin_units(units=400):
+    """Three windows per unit, one per arm: no pair reaches two windows in each arm."""
+    patterns = (("A", "B", "C"), ("B", "C", "A"), ("C", "A", "B"))
+    return {
+        f"u{unit}": (
+            patterns[unit % 3],
+            tuple(10.0 + unit % 5 + 0.25 * cycle for cycle in range(3)),
+        )
+        for unit in range(units)
+    }
+
+
+def test_thin_several_arm_pairs_keep_the_conditional_probability_and_pass_integrity():
+    units = _thin_units()
+    forecasts = _pre_rows(
+        (unit, cycle, cycle) for unit, (arms, _) in units.items() for cycle in range(len(arms))
+    )
+    experiment, resolver = _frame_experiment(
+        units,
+        metrics=_PAIR_METRICS,
+        probability=_THREE_ARM_PROBABILITY,
+        control_group="A",
+        forecast_rows=forecasts,
+    )
+    results = view_readout(experiment, resolver)
+    rows = {(row.treatment_group, row.metric): row for row in results}
+    (scope,) = results.metadata.scope.by_source.values()
+    for arm in ("B", "C"):
+        row = rows[(arm, "orders")]
+        assert row.failure_code == "source.frame.switchback.schedule"
+        assert row.treatment_probability == pytest.approx(3 / 7, rel=1e-12)
+    assert {integrity.status.value for integrity in scope.integrity} == {"not_rejected"}

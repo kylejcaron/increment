@@ -10,6 +10,7 @@ from increment._binding import require_reader
 from increment._compile_gaps import translating_compile_gaps
 from increment._execute import _run_identity_hashes
 from increment._interpretation import EffectEstimate
+from increment._switchback_small_design import SMALL_DESIGN_NOTE
 from increment.comparisons import ComparisonResults, ComparisonRow
 from increment.errors import CodedError, InvalidRequestError, RefusalSpec, WireFormatError, refuse
 from increment.estimation.readout_types import (
@@ -266,6 +267,14 @@ class RunResult:
                 lines.append(f"{indent}{line}")
             if len(indexes) > _REPR_CELLS_PER_VIEW:
                 lines.append(f"{indent}… {len(indexes) - _REPR_CELLS_PER_VIEW} more cells")
+        # The small-design note applies to many rows; print it once, naming its comparisons.
+        compared = dict.fromkeys(
+            f"{row.treatment_group} vs {row.control_group}"
+            for row in rows
+            if getattr(row, "reference_qualification", None) == SMALL_DESIGN_NOTE
+        )
+        if compared:
+            lines.append(f"{', '.join(compared)}: {SMALL_DESIGN_NOTE}")
         readout = (
             ""
             if not self._scoped

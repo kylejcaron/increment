@@ -748,7 +748,26 @@ CONFOUNDING_SENSITIVITY = ConsumerContract(
 )
 
 
+MULTI_ARM_SCHEDULE_CAPABILITIES = ConsumerContract(
+    "multi-arm-schedule-capabilities",
+    (
+        _e(
+            "schedule-draw-pair-support",
+            "draw_switchback_schedule",
+            "power",
+            "Multi-arm schedule draw with pair support",
+            "supported",
+            evidence=(
+                "tests/test_frame_switchback_schedule.py::"
+                "test_multi_arm_draw_redraws_until_every_pair_has_support",
+            ),
+        ),
+    ),
+)
+
+
 CONSUMER_CONTRACTS = (
+    MULTI_ARM_SCHEDULE_CAPABILITIES,
     RATIO_DENOMINATOR_ADVISORY,
     SWITCHBACK_FORECAST,
     SWITCHBACK_PLAN,

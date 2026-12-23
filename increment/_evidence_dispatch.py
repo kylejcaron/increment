@@ -21,6 +21,7 @@ from increment.estimation.contrast import (
     SwitchbackArmComparisons,
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowArmComparisons,
     WindowContrastStats,
     compute_contrast,
     unavailable_contrast,
@@ -166,13 +167,13 @@ class ContrastHandler:
                 ContrastStatsRequest(metric),
                 execution_context=execution_context,
             )
-            if isinstance(evidence, SwitchbackArmComparisons):
+            if isinstance(evidence, (SwitchbackArmComparisons, WindowArmComparisons)):
                 arm_comparisons[metric.name] = evidence
             else:
                 stats[metric.name] = evidence
             items = (
                 evidence.comparisons
-                if isinstance(evidence, SwitchbackArmComparisons)
+                if isinstance(evidence, (SwitchbackArmComparisons, WindowArmComparisons))
                 else (evidence,)
             )
             for item in items:

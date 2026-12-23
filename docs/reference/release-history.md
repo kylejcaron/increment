@@ -53,6 +53,21 @@ instructions for the current API.
   `relative_unavailable_reason`. The dashboard card shows percent lift, or the additive effect
   when there is no percent point.
 
+## Several-arm ratio, CUPED and percent lift
+
+- Switchback designs with several treatment arms analyse ratio metrics and forecast-adjusted
+  (CUPED) metrics on the dataframe and warehouse routes. Each treatment arm is compared with
+  control, and each pair's result equals the two-arm analysis of that pair. They run at any
+  schedule mix, number of arms, number of primary metrics, plan alpha and size; a pair or metric
+  is refused or unavailable only when its data cannot answer.
+- A ratio pair whose denominator is too variable keeps its point estimate only, with no interval or test, and reports `weak_denominator`; the other pairs still report.
+- Percent lift on several arms is shown per pair, computed with that pair's own control mean,
+  wherever its own interval can be computed. Ratio and CUPED percent lift remain unavailable.
+- A comparison with fewer than 14 independent repeats (blocks, store-cycles or windows) says in
+  an advisory message on its rows, and once in the run's printout naming the comparison, that it rests on few independent
+  repeats, so a few unusual periods can sway it.
+- The default `UnitCycleTApproximation` reference is accepted on several treatment arms, with each pair analysed as its two-arm design. A declared variance envelope refuses on several arms with `unit_cycle.reference_mismatch` (reason `assignment_or_groups`), since envelopes apply only to independent coin-flip orders.
+
 ## November audit repairs
 
 Corrections from the November package audit. Each item names what changed for

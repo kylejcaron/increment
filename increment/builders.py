@@ -35,13 +35,17 @@ if TYPE_CHECKING:
 
 from increment._analysis_config import UNSET, _Unset
 from increment._binding import ExperimentReader, SourceBinding, resolver_for
-from increment._frame_switchback_observations import resolve_declaration
+from increment._frame_switchback_observations import resolve_columns, resolve_declaration
 from increment._optional import require_warehouse
-from increment._switchback_metric_admission import _admit_multi_arm_registration
+from increment._switchback_procedures import compile_switchback_procedures
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
 from increment.kernel.contracts import _refuse
 from increment.kernel.experiment import Experiment
-from increment.semantics.assignment import FixedCountOrder
+from increment.semantics.assignment import (
+    BernoulliWindowOrder,
+    FixedCountOrder,
+    _require_warehouse_window_law,
+)
 
 _BINDING_REFUSALS = refusals(
     InvalidRequestError,
@@ -151,6 +155,13 @@ def bind_source(
     return SourceBinding(state)
 
 
+def _treatment_arm_labels(sequence: object, *, per_arm: bool) -> tuple[str, ...]:
+    if per_arm:
+        treated = cast(dict[str, int], cast(FixedCountOrder, sequence).treated_periods)
+        return tuple(str(arm) for arm in treated)
+    return ()
+
+
 def _bind_definitions(
     experiment_name: str,
     definitions_path: str | Path,
@@ -196,66 +207,45 @@ def _bind_definitions(
 
     if isinstance(experiment.design, SwitchbackDeclaration):
         from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
-        from increment.decision import ContrastContext, compile_contrast_procedures
+        from increment.decision import ContrastContext
         from increment.query.switchback_source import (
             SwitchbackWarehouseSource,
             resolve_window_identification,
         )
         from increment.semantics.design import Randomized
-        from increment.switchback import (
-            _frame_groups,
-            default_unit_cycle_references,
-            validate_switchback_metric_admission,
-        )
+        from increment.switchback import _frame_groups, validate_switchback_metric_admission
 
         assignment = experiment.design.assignment
         sequence = assignment.sequence
+        if isinstance(sequence, BernoulliWindowOrder):
+            _require_warehouse_window_law(sequence)
         per_arm = assignment.per_arm_fixed_count
-        treatment_arms: tuple[str, ...] = ()
-        if per_arm:
-            treated = cast(dict[str, int], cast(FixedCountOrder, sequence).treated_periods)
-            treatment_arms = tuple(str(arm) for arm in treated)
+        treatment_arms = _treatment_arm_labels(sequence, per_arm=per_arm)
         forecast_columns = validate_switchback_metric_admission(
             metrics,
             experiment.plan,
             warehouse_forecasts=experiment.design.forecasts is not None,
             assignment=assignment,
-            treatment_arms=len(treatment_arms) if per_arm else 1,
             fact_columns=(
                 (fact.name, fact.column) for source in defs.fact_sources for fact in source.facts
             ),
         )
-        references = default_unit_cycle_references(
-            [metric for metric in metrics if metric.name not in forecast_columns], sequence
-        )
-        procedures = compile_contrast_procedures(
+        procedures = compile_switchback_procedures(
             experiment.plan,
             metrics,
-            path="frame",
-            contrast_references=references,
-            forecast_columns=forecast_columns,
-            forecasts_from_plan=True,
+            assignment,
+            route="warehouse",
+            forecasts=forecast_columns,
             treatment_arms=treatment_arms,
         )
+        references = {
+            name: procedure.reference
+            for name, procedure in procedures.items()
+            if procedure.reference is not None
+        }
         if per_arm:
-            control, treatments = _frame_groups(
-                cast(Randomized, design), experiment.design.assignment
-            )
-            _admit_multi_arm_registration(
-                SwitchbackStudyEnvelope(
-                    identification=cast(Randomized, design),
-                    assignment=experiment.design.assignment,
-                    observation_design=SwitchbackObservationDesign(
-                        units=None,
-                        cycles=experiment.design.cycles,
-                        complete_event_metrics=experiment.design.complete_event_metrics,
-                    ),
-                ),
-                procedures,
-                control=control,
-                treatments=treatments,
-                plan=experiment.plan,
-            )
+            # Refuses an allocation that disagrees with the per-arm counts before any read.
+            _frame_groups(cast(Randomized, design), experiment.design.assignment)
         session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
         verify_sql_admission_matches_execution(defs, con)
         # The run re-validates these labels against the pinned schedule before any read.
@@ -466,12 +456,12 @@ def _bind_artifact(
 def _bind_switchback(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
-    unit: str,
-    cycle: str,
+    unit: str | None = None,
+    cycle: str | None = None,
     period: str | None = None,
     step: str | None = None,
     timestamp: str | None = None,
-    group: str,
+    group: str | None = None,
     metrics: MetricsArg,
     identification: Randomized | None = None,
     assignment: SwitchbackAssignment | None = None,
@@ -486,6 +476,9 @@ def _bind_switchback(  # noqa: PLR0913
     from increment.switchback import from_switchback_panel
 
     identification, assignment = resolve_declaration(schedule, identification, assignment)
+    unit, cycle, period, group = resolve_columns(
+        schedule, assignment, unit=unit, cycle=cycle, period=period, group=group
+    )
     if assignment is not None and isinstance(identification, Randomized):
         identification = with_derived_allocation(identification, assignment)
 
@@ -1063,12 +1056,12 @@ def from_unit_day_artifact(
 def from_switchback_frame(  # noqa: PLR0913
     frame: IntoDataFrame,
     *,
-    unit: str,
-    cycle: str,
+    unit: str | None = None,
+    cycle: str | None = None,
     period: str | None = None,
     step: str | None = None,
     timestamp: str | None = None,
-    group: str,
+    group: str | None = None,
     metrics: MetricsArg,
     identification: Randomized | None = None,
     assignment: SwitchbackAssignment | None = None,
@@ -1081,7 +1074,10 @@ def from_switchback_frame(  # noqa: PLR0913
     """Bind a switchback frame and return its experiment and reader.
 
     ``identification`` and ``assignment`` may be omitted when ``schedule`` came from
-    ``draw_switchback_schedule``, which supplies them.
+    ``draw_switchback_schedule``, which supplies them. So may ``unit``, ``cycle``, ``period``
+    and ``group``, which then name the schedule's columns; a per-window coin flip still treats
+    an omitted ``period`` as one period per window. Without a drawn schedule, ``unit``,
+    ``cycle`` and ``group`` are required.
     """
     binding = _bind_switchback(
         frame,

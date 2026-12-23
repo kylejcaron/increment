@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from collections import Counter
@@ -1451,6 +1452,8 @@ def _missing_count(frame: nw.DataFrame[Any], col: str) -> int:
 class MissingForecast:
     count: int
     first_key: tuple[object, int, int]
+    # Forecasts in schedule shape, None at each gap, so a pair can restrict them.
+    values: np.ndarray = dataclasses.field(compare=False, repr=False)
 
 
 def _is_missing_value(value: object) -> bool:
@@ -1476,7 +1479,10 @@ def classify_forecast_values(
         key for key, value in zip(schedule_keys, values, strict=True) if _is_missing_value(value)
     ]
     if missing:
-        return MissingForecast(len(missing), min(missing))
+        filled = np.asarray(
+            [None if _is_missing_value(value) else value for value in values], dtype=object
+        ).reshape(shape)
+        return MissingForecast(len(missing), min(missing), filled)
     return np.asarray(values, dtype=object).reshape(shape)
 
 

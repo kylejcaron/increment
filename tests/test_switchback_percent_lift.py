@@ -576,9 +576,26 @@ def _window_cuped(tmp_path: Any, route: str):
     )["orders"]
 
 
+def _window_several_arms(tmp_path: Any, route: str):
+    """The first of two arm comparisons of a coin flip, after checking the second's percent."""
+    from tests.test_switchback_warehouse_window import _warehouse_rows
+    from tests.test_switchback_window_frame import _labelled_units, _three_arm_rows
+
+    if route == "warehouse":
+        return _warehouse_rows(
+            tmp_path, {"b": B6}, independence="unit_cycle", probability={"B": 0.3, "C": 0.3}
+        )
+    rows = _three_arm_rows(_labelled_units())
+    second = rows[("C", "orders")]
+    assert second.relative_unavailable_reason is None
+    assert second.lift.lb is not None
+    return rows[("B", "orders")]
+
+
 def _several_arms(tmp_path: Any, route: str):
-    """The first of two arm comparisons, after checking that both keep only the additive effect."""
+    """The first of two arm comparisons, after checking that both report percent lift."""
     from tests.analysis_factory import contrast_rows, view_readout
+    from tests.parity_harness.matrix_cases import _three_arm_declaration, _three_arm_rows
     from tests.test_switchback_warehouse_declaration import (
         _MEAN_ORDERS,
         _THREE_ARM_ALLOCATION,
@@ -586,9 +603,7 @@ def _several_arms(tmp_path: Any, route: str):
         _bind,
         _create_outcome_table,
         _create_schedule_tables,
-        _three_arm_declaration,
         _three_arm_frame,
-        _three_arm_rows,
     )
 
     rows = _three_arm_rows("A1", "unit_cycle", _THREE_ARM_CYCLES)
@@ -618,8 +633,9 @@ def _several_arms(tmp_path: Any, route: str):
     assert [result.treatment_group for result in results] == ["B", "C"]
     for result in results:
         assert result.estimate is not None and result.estimate.lb is not None
-        assert result.lift is None and result.mean_control is None
-        assert result.relative_unavailable_reason == "unsupported_construction"
+        assert result.lift is not None and result.lift.lb is not None
+        assert result.mean_control is not None
+        assert result.relative_unavailable_reason is None
     return results[0]
 
 
@@ -669,6 +685,8 @@ def _outcome(tmp_path: Any, key: str, route: str):
             return _window_cuped(tmp_path, route)
         if key == "several_arms":
             return _several_arms(tmp_path, route)
+        if key == "window_several_arms":
+            return _window_several_arms(tmp_path, route)
         if key == "contrast_references":
             return _route_result(
                 tmp_path,
@@ -707,7 +725,6 @@ _UNSUPPORTED_CONSTRUCTION = {
     "contrast_references": "variance_envelope",
     "window_ratio": "ratio",
     "window_cuped": "forecast_adjusted",
-    "several_arms": "several_arms",
 }
 
 

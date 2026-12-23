@@ -146,17 +146,94 @@ class FixedCountOrder(_AssignmentModel):
         return self.treated_periods
 
 
+_TreatedProbability = Annotated[float, Field(gt=0.0, lt=1.0)]
+
+
 class BernoulliWindowOrder(_AssignmentModel):
     """Flip an independent coin for each switchback window.
 
     A window is one cycle, so the law is used with ``periods_per_cycle=1``.
     ``unit_cycle`` flips one coin per unit and window; ``shared_block`` flips
     one coin per window for the whole roster.
+
+    ``probability_treated`` is one treatment arm's probability, or a mapping from each
+    non-control arm to its probability. The control arm takes the remaining probability,
+    so the probabilities of the treatment arms must sum to less than one.
     """
 
     scheme: Literal["bernoulli_window"] = "bernoulli_window"
-    probability_treated: float = Field(gt=0.0, lt=1.0)
+    probability_treated: (
+        _TreatedProbability | Annotated[dict[str, _TreatedProbability], Field(min_length=1)]
+    )
     independence_unit: Literal["unit_cycle", "shared_block"]
+
+    @model_validator(mode="after")
+    def _treated_total_leaves_control(self) -> BernoulliWindowOrder:
+        if isinstance(self.probability_treated, dict):
+            total = sum(self.probability_treated[arm] for arm in sorted(self.probability_treated))
+            if total >= 1.0:
+                from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
+                refuse(
+                    SWITCHBACK_ASSIGNMENT,
+                    message=(
+                        f"per-arm treated probabilities sum to {total!r}; they must sum to less "
+                        "than one so the control arm keeps a positive probability"
+                    ),
+                    reason="treated_probability_total",
+                    treated_probability_total=total,
+                )
+        return self
+
+    def two_arm_probability(self) -> float:
+        """The treatment probability of a two-arm window law; per-arm mappings refuse."""
+        from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
+        if isinstance(self.probability_treated, dict):
+            refuse(
+                SWITCHBACK_ASSIGNMENT,
+                message=(
+                    "Per-arm treated probabilities name one probability per arm, so a single "
+                    "treated probability is undefined."
+                ),
+                reason="per_arm_probabilities",
+                probability_treated=self.probability_treated,
+            )
+        return self.probability_treated
+
+    @property
+    def multi_arm(self) -> bool:
+        """True for a law naming a treated probability per arm of two or more treatment arms."""
+        return isinstance(self.probability_treated, dict) and len(self.probability_treated) >= 2
+
+
+def _require_warehouse_window_law(sequence: BernoulliWindowOrder) -> None:
+    """Refuse a law the warehouse route cannot analyse, before any relation is read.
+
+    A law with several treatment arms names the dataframe route; a one-arm mapping
+    refuses as `two_arm_probability` does.
+    """
+    from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
+
+    if sequence.multi_arm:
+        refuse(
+            SWITCHBACK_ASSIGNMENT,
+            message=(
+                "Warehouse definitions analyse a per-window coin flip with one treated "
+                "probability; a coin flip with a probability per treatment arm is analysed "
+                "with from_switchback_frame."
+            ),
+            reason="per_arm_probabilities",
+            probability_treated=sequence.probability_treated,
+            route="Analyse this design with from_switchback_frame.",
+        )
+    sequence.two_arm_probability()
+
+
+def window_allocation(probabilities: Mapping[str, float], control: str) -> dict[str, float]:
+    """Declared exposure of every arm of a per-arm window law; the control takes the remainder."""
+    arms = sorted(probabilities)
+    return {control: 1 - sum(probabilities[arm] for arm in arms), **probabilities}
 
 
 AssignmentSequence = Annotated[
@@ -357,12 +434,27 @@ class SwitchbackAssignment(_AssignmentModel):
         )
 
     @property
+    def window_probabilities(self) -> dict[str, float] | None:
+        """Each treatment arm's window probability under a per-window law; None otherwise."""
+        if not isinstance(self.sequence, BernoulliWindowOrder):
+            return None
+        probability = self.sequence.probability_treated
+        return probability if isinstance(probability, dict) else None
+
+    @property
+    def per_arm_allocation(self) -> bool:
+        """True when the schedule names every treatment arm's exposure in a mapping."""
+        if isinstance(self.sequence, BernoulliWindowOrder):
+            return isinstance(self.sequence.probability_treated, dict)
+        return self.per_arm_fixed_count
+
+    @property
     def exposure(self) -> tuple[float, float]:
         """Declared control and treatment probabilities averaged over positions."""
         from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT
 
         if isinstance(self.sequence, BernoulliWindowOrder):
-            p = self.sequence.probability_treated
+            p = self.sequence.two_arm_probability()
             return 1 - p, p
         if isinstance(self.sequence, FixedCountOrder):
             if isinstance(self.sequence.treated_periods, dict):
@@ -384,12 +476,25 @@ class SwitchbackAssignment(_AssignmentModel):
         from increment._switchback_refusals import SWITCHBACK_ASSIGNMENT, SWITCHBACK_IDENTIFICATION
 
         sequence = self.sequence
+        if isinstance(sequence, BernoulliWindowOrder) and isinstance(
+            sequence.probability_treated, dict
+        ):
+            probabilities = sequence.probability_treated
+            if control in probabilities:
+                refuse(
+                    SWITCHBACK_IDENTIFICATION,
+                    message="the control arm cannot also carry a per-arm treated probability",
+                    control_group=control,
+                    probability_treated=probabilities,
+                    reason="invalid_allocation",
+                )
+            return window_allocation(probabilities, control)
         if not (
             isinstance(sequence, FixedCountOrder) and isinstance(sequence.treated_periods, dict)
         ):
             refuse(
                 SWITCHBACK_ASSIGNMENT,
-                message="exposure_by_arm needs per-arm treated counts; a two-arm design has exposure()",
+                message="exposure_by_arm needs per-arm treated probabilities or counts; a two-arm design has exposure()",
                 reason="no_per_arm_counts",
                 scheme=sequence.scheme,
             )
@@ -409,12 +514,7 @@ class SwitchbackAssignment(_AssignmentModel):
         self, control: str, allocation: Mapping[str, float] | None
     ) -> dict[str, float] | None:
         """Allocation an omitted declaration takes from per-arm counts; None when none applies."""
-        sequence = self.sequence
-        if (
-            allocation is not None
-            or not isinstance(sequence, FixedCountOrder)
-            or not isinstance(sequence.treated_periods, dict)
-        ):
+        if allocation is not None or not self.per_arm_allocation:
             return None
         return self.exposure_by_arm(control)
 

@@ -1,4 +1,4 @@
-# Traced on commit: 9ed9b9c9e524b2d03c45fbb20da4e3d8f80c49e8
+# Traced on commit: 17b84f005cda9ffbcf414ae72c029c496e02aea4
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -54,9 +54,12 @@ increment._source_types
 increment._source_workflows
 increment._study
 increment._switchback_metric_admission
+increment._switchback_procedures
 increment._switchback_refusals
+increment._switchback_small_design
 increment._trigger_integrity
 increment._unit_cycle
+increment._unit_cycle_references
 increment._warehouse_namespace
 increment._window
 increment._winsor_errors

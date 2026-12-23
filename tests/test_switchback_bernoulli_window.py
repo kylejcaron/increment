@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Literal
 
+import numpy as np
 import polars as pl
 import pytest
+from pydantic import ValidationError
 
 from increment import from_switchback_frame
 from increment._study import (
@@ -15,6 +18,7 @@ from increment._study import (
     refuse_allocation_defect,
 )
 from increment.errors import CodedError
+from increment.kernel.experiment import Experiment
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     FixedCountOrder,
@@ -25,6 +29,7 @@ from increment.semantics.assignment import (
 )
 from increment.semantics.design import Randomized
 from increment.semantics.models import SwitchbackDeclaration
+from increment.switchback import _window_kept
 from tests.test_switchback_window_frame import (
     A6,
     B6,
@@ -139,7 +144,7 @@ def test_allocation_must_equal_probability_treated(p, allocation, accepted):
 
 def _window_declaration(
     *,
-    probability_treated: float = 0.8,
+    probability_treated: float | dict[str, float] = 0.8,
     window: dict[str, int] | None = None,
     columns: dict[str, object] | None = None,
     **overrides: object,
@@ -464,3 +469,136 @@ def test_existing_frame_experiment_json_is_unchanged():
     experiment, _ = _fixed_count_frame_build(period="position")
     digest = hashlib.sha256(experiment.to_json().encode()).hexdigest()
     assert digest == _BASE_FIXED_COUNT_EXPERIMENT_SHA256
+
+
+_PER_ARM = {"B": 0.2, "C": 0.3}
+
+
+def _per_arm_window_assignment(probabilities: dict[str, float] = _PER_ARM) -> SwitchbackAssignment:
+    return SwitchbackAssignment(
+        sequence=BernoulliWindowOrder(
+            probability_treated=probabilities, independence_unit="unit_cycle"
+        ),
+        window=ONE_STEP,
+    )
+
+
+@pytest.mark.parametrize("probabilities", [{"B": 0.0, "C": 0.3}, {"B": 0.2, "C": 1.0}, {"B": -0.1}])
+def test_per_arm_probability_must_lie_strictly_inside_the_unit_interval(probabilities):
+    with pytest.raises(ValidationError):
+        BernoulliWindowOrder(probability_treated=probabilities, independence_unit="unit_cycle")
+
+
+def test_per_arm_probabilities_must_name_at_least_one_arm():
+    with pytest.raises(ValidationError):
+        BernoulliWindowOrder(probability_treated={}, independence_unit="unit_cycle")
+
+
+@pytest.mark.parametrize("probabilities", [{"B": 0.5, "C": 0.5}, {"B": 0.6, "C": 0.6}])
+def test_per_arm_probabilities_must_leave_the_control_arm_a_share(probabilities):
+    with pytest.raises(CodedError) as caught:
+        BernoulliWindowOrder(probability_treated=probabilities, independence_unit="unit_cycle")
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "treated_probability_total"
+
+
+def test_two_arm_window_declaration_json_is_unchanged():
+    dumped = SwitchbackDeclaration.model_validate(
+        _window_declaration(probability_treated=0.8)
+    ).model_dump_json()
+    digest = hashlib.sha256(dumped.encode()).hexdigest()
+    assert digest == "9008fa38e55415e654604b500f3d2e70ebc80a3d11309f6a2a208dd232331e5e"
+
+
+def test_two_arm_window_frame_experiment_json_is_unchanged():
+    experiment, _ = _frame_without_roles(
+        BernoulliWindowOrder(probability_treated=0.8, independence_unit="unit_cycle"),
+        period=None,
+        step=None,
+    )
+    digest = hashlib.sha256(experiment.to_json().encode()).hexdigest()
+    assert digest == "2e22c61dc60a9c18055a500d170e53926e6b7bafe3887f6c67f164b4b035f88f"
+
+
+def test_two_arm_probability_refuses_per_arm_probabilities():
+    with pytest.raises(CodedError) as caught:
+        BernoulliWindowOrder(
+            probability_treated=_PER_ARM, independence_unit="unit_cycle"
+        ).two_arm_probability()
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_probabilities"
+
+
+def test_two_arm_exposure_refuses_per_arm_probabilities():
+    with pytest.raises(CodedError) as caught:
+        _ = _per_arm_window_assignment().exposure
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_probabilities"
+
+
+def test_per_arm_window_allocation_gives_the_control_arm_the_remainder():
+    assignment = _per_arm_window_assignment()
+    expected = {"control": 0.5, "B": 0.2, "C": 0.3}
+    assert assignment.exposure_by_arm("control") == pytest.approx(expected)
+    assert assignment.derived_allocation("control", None) == pytest.approx(expected)
+
+
+def test_control_arm_cannot_also_carry_a_per_arm_probability():
+    with pytest.raises(CodedError) as caught:
+        _per_arm_window_assignment({"control": 0.2, "C": 0.3}).exposure_by_arm("control")
+    assert caught.value.code == "source.frame.switchback.identification"
+    assert caught.value.context["reason"] == "invalid_allocation"
+
+
+@pytest.mark.parametrize(
+    ("probabilities", "allocation", "accepted"),
+    [
+        (_PER_ARM, {"control": 0.5, "B": 0.2, "C": 0.3}, True),
+        ({"B": 0.3, "C": 0.54}, {"control": 0.16, "B": 0.3, "C": 0.54}, True),
+        (_PER_ARM, {"control": 0.6, "B": 0.2, "C": 0.2}, False),
+        (_PER_ARM, {"control": 0.5, "B": 0.3, "C": 0.2}, False),
+        (_PER_ARM, {"control": 0.6, "B": 0.2, "C": 0.3}, False),
+    ],
+)
+def test_per_arm_allocation_must_match_each_treatment_arm(probabilities, allocation, accepted):
+    defect = allocation_defect(allocation, "control", _per_arm_window_assignment(probabilities))
+    assert (defect is None) == accepted
+
+
+def test_mapping_hash_insertion_order_invariant():
+    experiment, _ = _frame_without_roles(
+        BernoulliWindowOrder(probability_treated=0.8, independence_unit="unit_cycle"),
+        period=None,
+        step=None,
+    )
+    document = json.loads(experiment.to_json())
+
+    def rebuilt(probabilities: dict[str, float]) -> Experiment:
+        document["design"]["assignment"]["sequence"]["probability_treated"] = probabilities
+        return Experiment.from_json(json.dumps(document))
+
+    forward = rebuilt({"B": 0.3, "C": 0.54})
+    backward = rebuilt({"C": 0.54, "B": 0.3})
+    assert forward.hash() == backward.hash()
+    assert forward.to_json() == backward.to_json()
+
+
+def test_frame_route_refuses_per_arm_window_probabilities_before_reading():
+    with pytest.raises(CodedError) as caught:
+        _frame_without_roles(
+            BernoulliWindowOrder(probability_treated={"B": 0.2}, independence_unit="unit_cycle")
+        )
+    assert caught.value.code == "source.frame.switchback.assignment"
+    assert caught.value.context["reason"] == "per_arm_probabilities"
+
+
+def test_window_kept_uses_realized_pair_counts():
+    # Eight windows per unit with control A. Pair B counts only B and A windows, so
+    # a third arm's windows never stand in for control.
+    labels = ["BCCCAAAA", "BBCCAAAA", "BBBAAAAA", "BBCAAAAA", "BBCCCCAA", "BBCCCCCA"]
+    chars = np.array([list(row) for row in labels])
+    control = chars == "A"
+    kept_b = _window_kept(chars == "B", control)
+    kept_c = _window_kept(chars == "C", control)
+    assert kept_b.tolist() == [False, True, True, True, True, False]
+    assert kept_c.tolist() == [True, True, False, False, True, False]

@@ -272,9 +272,27 @@ layer = "core"
 depends_on = ["increment.errors"]
 
 [[modules]]
+path = "increment._switchback_small_design"
+layer = "core"
+depends_on = []
+
+[[modules]]
 path = "increment._switchback_metric_admission"
 layer = "core"
-depends_on = ["increment._switchback_refusals", "increment.compatibility", "increment.errors"]
+depends_on = ["increment._switchback_refusals", "increment.errors"]
+
+[[modules]]
+path = "increment._unit_cycle_references"
+layer = "core"
+depends_on = ["increment.semantics"]
+
+[[modules]]
+path = "increment._switchback_procedures"
+layer = "core"
+depends_on = [
+  "increment._metric_specs", "increment._unit_cycle_references", "increment.decision",
+]
+
 [[modules]]
 path = "increment._assignment_ledger_contract"
 layer = "core"
@@ -923,7 +941,7 @@ depends_on = ["increment.errors", "increment.estimation.switchback_metrics"]
 [[modules]]
 path = "increment.estimation.contrast_results"
 layer = "core"
-depends_on = [
+depends_on = ["increment._switchback_small_design",
   "increment._canonical",
   "increment._literals",
   "increment._unit_cycle",
@@ -1430,6 +1448,7 @@ depends_on = [
   "increment._switchback_refusals", "increment.estimation.switchback_windows",
   "increment.power.switchback_windows", "increment.power._switchback_guards",
   "increment._switchback_metric_admission",
+  "increment._switchback_procedures", "increment._unit_cycle_references",
 ]
 
 [[modules]]
@@ -1989,6 +2008,7 @@ depends_on = ["increment.sequential_source", "increment.sequential_state", "incr
 path = "increment.readouts"
 layer = "core"
 depends_on = [
+  "increment.estimation.contrast",
   "increment._literals", "increment._multiplicity",
   "increment._frame_panel",
   "increment._frame_validation",
@@ -2492,7 +2512,7 @@ depends_on = [
   "increment._analysis_config", "increment._binding", "increment._cuped_evidence",
   "increment._frame_validation", "increment._study",
   "increment._frame_switchback_observations",
-  "increment.decision", "increment.errors", "increment.frame", "increment._switchback_metric_admission",
+  "increment.decision", "increment.errors", "increment.frame", "increment._switchback_procedures",
   "increment.kernel", "increment.kernel.contracts",
   "increment.plan", "increment.query", "increment.semantics",
   "increment.query.switchback_source",
@@ -2538,7 +2558,7 @@ depends_on = [
 [[modules]]
 path = "increment._run"
 layer = "core"
-depends_on = [
+depends_on = ["increment._switchback_small_design",
   "increment._analysis_config",
   "increment._binding",
   "increment._compile_gaps",
