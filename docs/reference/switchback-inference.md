@@ -831,9 +831,10 @@ kept units. A shared schedule counts as one unit.
 - `high_leverage`: one window has `h = 1`, so only the point is reported.
 
 The false-positive evidence is a quick simulation, not a calibration. At a nominal 5%, false
-positives were 4.3% to 5.3% over seven designs with 20 to 200 units, 28 to 112 windows and
-50/50 to 80/20 splits, where the forecast-outcome relation was linear or quadratic. Other
-relations, skewed outcomes and fewer units with a curved relation are not covered by it.
+positives were 4.1% to 5.3% over seven designs with 20 to 200 units, 28 to 112 windows and
+50/50 to 80/20 splits, where the forecast-outcome relation was linear or quadratic. With very
+few units, an 80/20 split and a quadratic relation the rate was higher: 6.7% with 3 units and
+28 windows, 8.6% with 2 units and 14 windows. Other relations are not covered.
 
 ## Response meaning and independent certification
 
