@@ -296,6 +296,27 @@ def without_stamped_sequential_direction(
     return projected
 
 
+def without_recorded_fixed_caps(
+    expected: Mapping[str, Any],
+    actual: Mapping[str, Any],
+    caps: Mapping[str, tuple[float | None, float | None]],
+) -> dict[str, Any]:
+    """``actual`` without the fixed caps a sequential row records since its capture.
+
+    A ``winsor_lower_bound`` or ``winsor_upper_bound`` is projected to None only when its
+    captured value is null and its value is exactly the cap its metric declares in ``caps``,
+    as ``(lower_value, upper_value)``; every other row and field is returned as is.
+    """
+    projected = dict(actual)
+    declared = caps.get(actual.get("metric", ""))
+    if declared is None or actual.get("inference") not in {"always_valid", "asymptotic_mean"}:
+        return projected
+    for bound, cap in zip(("winsor_lower_bound", "winsor_upper_bound"), declared, strict=True):
+        if expected.get(bound) is None and cap is not None and actual.get(bound) == cap:
+            projected[bound] = None
+    return projected
+
+
 VALUE_SCALE_SNAPSHOT_REASON = (
     "A values snapshot digests each emitted row, and a daily or as-of value row now records "
     "value_scale='absolute'; the values are unchanged."

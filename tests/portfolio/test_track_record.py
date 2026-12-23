@@ -4,7 +4,7 @@ import json
 import shutil
 import statistics
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import fsum, sqrt
 from typing import Any
 
@@ -25,10 +25,11 @@ from increment import (
     from_frame,
     run,
 )
-from increment.errors import CodedError
+from increment.errors import CodedError, IncrementWarning
 from increment.estimation.program_effects import fit_program_effects
 from increment.portfolio import (
     ArchivedMetric,
+    DeploymentEvent,
     ExperimentArchive,
     ExperimentStop,
     TerminalDecision,
@@ -59,8 +60,10 @@ CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continu
 # Units per arm: at the size where the small-group caution stops.
 N = 2000
 EFFECTS = (0.30, -0.10, 0.50, 0.05, 0.20, -0.25, 0.40, 0.10, 0.00, 0.15, 0.35, -0.05)
-# The unequal-group CUPED runs: 100 control and 300 treatment units.
+# The unequal-group CUPED runs: 100 control and 300 treatment units, and one whose
+# smaller group is just large enough to keep CUPED.
 UNEQUAL = (100, 300)
+LARGE = (synthesis.CUPED_UNEQUAL_MIN_GROUP, 3 * synthesis.CUPED_UNEQUAL_MIN_GROUP)
 CAP = 12.0
 
 
@@ -72,7 +75,8 @@ def _units(index, n=N):
     """Each arm's outcomes; spreads differ by experiment, so their standard errors do."""
     spread = 1.0 + index % 3 / 2
     control = [10.0 + (j * 7 % 11) / 3 for j in range(n)]
-    treatment = [10.0 + (j * 5 % 13) / 3 * spread + EFFECTS[index] for j in range(n)]
+    effect = EFFECTS[index % len(EFFECTS)]
+    treatment = [10.0 + (j * 5 % 13) / 3 * spread + effect for j in range(n)]
     return control, treatment
 
 
@@ -194,23 +198,30 @@ def _save(store, eid, control, treatment, *, spec=None, monitored=False, pre=Non
         run(experiment, reader, results_store=store)
 
 
+def _sizes(eid):
+    return LARGE if eid == "cuped-large" else UNEQUAL
+
+
 def _cuped_units(eid):
-    """Outcomes tracking a pre-period covariate, in arms of ``UNEQUAL`` units."""
+    """Outcomes tracking a pre-period covariate, in arms of ``_sizes(eid)`` units."""
+    control = _sizes(eid)[0]
     rng = np.random.default_rng(sum(map(ord, eid)))
-    pre = rng.normal(5.0, 1.0, sum(UNEQUAL))
+    pre = rng.normal(5.0, 1.0, sum(_sizes(eid)))
     outcome = 3.0 + 0.8 * pre + rng.normal(0.0, 1.0, len(pre))
-    outcome[UNEQUAL[0] :] += 0.3
+    outcome[control:] += 0.3
     values = outcome.tolist()
-    return values[: UNEQUAL[0]], values[UNEQUAL[0] :], pre.tolist()
+    return values[:control], values[control:], pre.tolist()
 
 
 # Each CUPED run's sensitivity methods: one also kept its unadjusted estimate, one was
-# monitored, and one has neither.
+# monitored, and the small and large ones have neither.
 CUPED_RUNS: dict[str, tuple[Method, ...]] = {
     "cuped-kept": (Method.unadjusted(),),
     "cuped-monitored": (),
     "cuped-only": (),
+    "cuped-large": (),
 }
+SMALL_CUPED = ("cuped-kept", "cuped-monitored", "cuped-only")
 
 
 @pytest.fixture(scope="module")
@@ -224,6 +235,16 @@ def runs_template(tmp_path_factory):
     _save(store, "ratio", *_units(6, n=200), spec=ratio, monitored=True)
     capped = MetricSpec(name="revenue", type="mean", winsorization=Winsorization(upper_value=CAP))
     _save(store, "capped", *_units(5, n=200), spec=capped)
+    # Half the treatment outcomes were lost after assignment.
+    lost = [*_units(7, n=200)[1][:100], *[None] * 100]
+    with pytest.warns(IncrementWarning):
+        _save(
+            store,
+            "lost-run",
+            _units(7, n=200)[0],
+            lost,
+            spec=MetricSpec(name="revenue", type="mean", missing="skip"),
+        )
     for eid, sensitivity in CUPED_RUNS.items():
         control, treatment, pre = _cuped_units(eid)
         spec = MetricSpec(
@@ -248,7 +269,7 @@ def _add_run(archive, store, eid):
 
 
 def _add_cuped(archive, store, eid):
-    _register(archive, eid, UNEQUAL, methods={"revenue": CUPED})
+    _register(archive, eid, _sizes(eid), methods={"revenue": CUPED})
     _add_run(archive, store, eid)
 
 
@@ -304,6 +325,12 @@ def _units_lost(tmp_path, store):
     return archive, None, [row]
 
 
+def _stopped_run_lost_units(tmp_path, store):
+    """A run whose outcomes were lost, stopped early: its lost units are not unfinished."""
+    archive, store, _ = _with_run("lost-run")(tmp_path, store)
+    return archive, store, [_row(7, n=200, stopped_early=True) | {"experiment_id": "lost-run"}]
+
+
 def _with_run(eid, planned=(200, 200)):
     def build(tmp_path, store):
         archive = _archive(tmp_path, map(_id, range(4)))
@@ -332,6 +359,7 @@ def _changed_run(tmp_path, store):
         (_failed_check, "failed", "synthesis.assignment_integrity_failed"),
         (_no_run, "missing", "summary_missing"),
         (_units_lost, "lost", "synthesis.incomplete_assigned_outcomes"),
+        (_stopped_run_lost_units, "lost-run", "synthesis.incomplete_assigned_outcomes"),
         (_with_run("ratio"), "ratio", "synthesis.unsupported_evidence"),
         (_changed_run, "changed", "portfolio.corpus.run_mismatch"),
     ],
@@ -339,6 +367,7 @@ def _changed_run(tmp_path, store):
         "failed_check",
         "no_run",
         "units_lost",
+        "stopped_run_units_lost",
         "monitored_ratio",
         "changed_run",
     ],
@@ -404,9 +433,7 @@ def test_an_experiment_capped_unlike_most_is_left_out(tmp_path, store, uncapped)
         ("unmeasured_units", "synthesis.unfinished_units"),
     ],
 )
-def test_unproven_experiments_are_included_with_a_caution(
-    tmp_path, store, monkeypatch, trait, code
-):
+def test_unproven_experiments_are_included_with_a_caution(tmp_path, store, trait, code):
     good = [_id(i) for i in range(4)]
     archive = _archive(tmp_path, good)
     rows = [_row(i) for i in range(4)]
@@ -417,8 +444,7 @@ def test_unproven_experiments_are_included_with_a_caution(
         _register(archive, "trait", (N - 1, N - 1))
         rows.append(_row(4, n=N - 1) | {"experiment_id": "trait"})
     elif trait == "cuped_unequal":
-        monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_MIN_GROUP", UNEQUAL[0])
-        _add_cuped(archive, store, "cuped-kept")
+        _add_cuped(archive, store, "cuped-large")
     elif trait == "recorded_stop":
         _register(archive, "trait")
         rows.append(_row(4) | {"experiment_id": "trait"})
@@ -429,7 +455,7 @@ def test_unproven_experiments_are_included_with_a_caution(
         _register(archive, "trait")
         unmeasured = {"assigned_control": N + 10, "assigned_treatment": N + 10}
         rows.append(_row(4, stopped_early=True, **unmeasured) | {"experiment_id": "trait"})
-    named = "cuped-kept" if trait == "cuped_unequal" else "trait"
+    named = "cuped-large" if trait == "cuped_unequal" else "trait"
 
     record = archive.track_record("checkout-v1", store=store, summaries=pl.DataFrame(rows))
 
@@ -445,19 +471,25 @@ def test_unproven_experiments_are_included_with_a_caution(
     assert not any(code in _lines(record)[eid].cautions for eid in good)
 
 
+def test_unequal_cuped_is_kept_with_enough_units_and_few_such_tests():
+    least, load = synthesis.CUPED_UNEQUAL_MIN_GROUP, synthesis.CUPED_UNEQUAL_LOAD
+    kept = synthesis.unequal_cuped_kept
+    assert kept({"enough": least, "short": least - 1, "uncounted": None}, 3) == {"enough"}
+    # Every one of k experiments such a test: m * m <= load * k keeps them up to k = load.
+    at_limit = {f"e{i}": least for i in range(load)}
+    assert kept(at_limit, load) == set(at_limit)
+    assert kept(at_limit | {"one more": least}, load + 1) == frozenset()
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize("past_limit", [False, True], ids=["within", "past"])
-def test_unequal_cuped_past_its_limit_uses_the_unadjusted_estimate(
-    tmp_path, store, monkeypatch, past_limit
+@pytest.mark.parametrize("enough_units", [True, False], ids=["kept", "replaced"])
+def test_unequal_cuped_without_enough_units_uses_the_unadjusted_estimate(
+    tmp_path, store, enough_units
 ):
     good = [_id(i) for i in range(4)]
     archive = _archive(tmp_path, good)
-    for eid in CUPED_RUNS:
+    for eid in ("cuped-large",) if enough_units else SMALL_CUPED:
         _add_cuped(archive, store, eid)
-    # Smaller groups of 100 count; past the limit, three such tests in seven are too many.
-    monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_MIN_GROUP", UNEQUAL[0])
-    if past_limit:
-        monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_LOAD", 1)
     table = _rows(range(4))
 
     record = archive.track_record("checkout-v1", store=store, summaries=table)
@@ -465,12 +497,12 @@ def test_unequal_cuped_past_its_limit_uses_the_unadjusted_estimate(
 
     lines = _lines(record)
     cuped = {r.member.experiment_id: r.y for r in combined.records if r.member.method is not None}
-    if not past_limit:
-        assert record.average.n_included == 7
-        for eid, y in cuped.items():
-            assert lines[eid].estimate == y
-            assert "track_record.cuped_unequal_groups" in lines[eid].cautions
+    if enough_units:
+        assert record.average.n_included == 5
+        assert lines["cuped-large"].estimate == cuped["cuped-large"]
+        assert "track_record.cuped_unequal_groups" in lines["cuped-large"].cautions
         return
+    # Smaller groups of 100 units are too few to keep CUPED.
     assert (record.average.n_included, record.average.n_selected) == (6, 7)
     for eid in ("cuped-kept", "cuped-monitored"):
         control, treatment, _ = _cuped_units(eid)
@@ -528,11 +560,30 @@ def test_only_monitored_tests_are_corrected_in_the_average(tmp_path, k, correcte
     )
 
 
-@pytest.mark.parametrize(("monitored", "named"), [(6, False), (7, True)])
-def test_many_monitored_experiments_are_named(tmp_path, monkeypatch, monitored, named):
-    k = len(EFFECTS)
-    # 6 * 6 equals 3 * 12.
-    monkeypatch.setattr(synthesis, "MANY_MONITORED_LOAD", 3)
+def test_without_a_rule_a_no_launch_confirmation_of_any_age_is_the_latest_launch_fact(tmp_path):
+    archive = _archive(tmp_path, [_id(i) for i in range(4)])
+    confirmed = REGISTERED + timedelta(days=3)
+    no_launch = DeploymentEvent(occurred_at=confirmed, available_at=confirmed, launched=False)
+    archive.record(_id(0), no_launch)
+    table = _rows(range(4))
+
+    def launch(as_of):
+        record = archive.track_record("checkout-v1", summaries=table, as_of=as_of)
+        line = _lines(record)[_id(0)]
+        return line.launch, line.launch_date
+
+    assert launch(confirmed + timedelta(days=6)) == ("unknown", confirmed)
+    assert launch(confirmed) == ("not_launched", confirmed)
+    assert launch(confirmed - timedelta(days=1)) == ("unknown", None)
+
+
+# m monitored in k are named past m * m = load * k: with k = load + 2, at m = load + 1.
+@pytest.mark.parametrize(
+    ("monitored", "named"),
+    [(synthesis.MANY_MONITORED_LOAD, False), (synthesis.MANY_MONITORED_LOAD + 1, True)],
+)
+def test_many_monitored_experiments_are_named(tmp_path, monitored, named):
+    k = synthesis.MANY_MONITORED_LOAD + 2
     archive = _archive(tmp_path, [_id(i) for i in range(k)])
     table = pl.DataFrame([_row(i, stopped_early=i < monitored) for i in range(k)])
 

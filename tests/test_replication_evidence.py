@@ -26,11 +26,7 @@ from increment import (
     from_frame,
     run,
 )
-from increment._replication_evidence import (
-    capture_record,
-    declared_ordinary_mean,
-    select_declared,
-)
+from increment._replication_evidence import declared_ordinary_mean
 from increment.errors import CapabilityError, IncrementWarning, InvalidRequestError, WireFormatError
 from increment.estimation.priors import Normal
 from increment.evidence import BreakoutIdentity
@@ -380,10 +376,6 @@ def test_synthesis_retains_the_slot_but_never_pools_observed_only_outcomes():
     assert (masked.n_control, masked.n_treat) == (400, 200)
     assert Replication.from_json(masked.to_json()) == masked
     assert synthesize(roster, (complete, masked)).mean.point is None
-    # Stopping early leaves windows open, but these outcomes are missing.
-    stopped = capture_record(b, envelope, scale="difference", stopped_early=True)
-    assert stopped.monitored and stopped.y is None and stopped.reason is not None
-    assert stopped.reason.code == "synthesis.incomplete_assigned_outcomes"
 
 
 def test_member_rejects_evidence_from_before_enrollment_across_repeated_hour():
@@ -1212,13 +1204,6 @@ def test_other_monitored_runs_still_refuse(change, tmp_path):
     ingress = "from_definitions" if change == "triggered" else "from_unit_summary"
     outcome = f"{ingress}_{change}"
     assert_refusal("monitored_replication_synthesis", outcome, exc.value, stage="capture")
-
-
-def test_learned_prior_takes_no_capped_mean():
-    envelope = _analyzed(_units("mean"), "mean", metric=_capped(Winsorization(upper_value=9.0)))
-    with pytest.raises(CapabilityError) as exc:
-        select_declared(_member("checkout-a"), envelope, means_only=True)
-    assert exc.value.context["reason"] == "no_supported_comparison"
 
 
 def test_one_unit_arm_at_the_last_look_is_unavailable_with_a_reason():
