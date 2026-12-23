@@ -7,7 +7,7 @@ is pinned in ``tests/simulate/test_switchback_multiple_arms_campaign.py``.
 Full campaign across worker processes (``--workers N`` runs cells in N spawned
 processes; every record matches the serial run except ``wall_seconds``):
 
-    agent-slots -j <N> -- uv run python -m calibration.switchback_multiple_arms --out DIR --workers <N>
+    uv run python -m calibration.switchback_multiple_arms --out DIR --workers <N>
 """
 
 from __future__ import annotations
@@ -566,7 +566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--workers",
         type=int,
         default=1,
-        help="worker processes; 1 runs serially. Heavy runs: agent-slots -j N -- uv run python -m calibration.switchback_multiple_arms --out DIR --workers N",
+        help="worker processes; 1 runs serially.",
     )
     args = parser.parse_args(argv)
     if args.workers < 1:
