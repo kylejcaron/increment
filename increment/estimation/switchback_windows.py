@@ -142,32 +142,56 @@ def _den(arm: ArmMoments) -> DenominatorMoments:
     return arm.den
 
 
+@dataclass(frozen=True, slots=True)
+class RatioLevel:
+    """One arm's mean outcome and mean denominator, combined over series by weight."""
+
+    outcome: Fraction
+    denominator: Fraction
+
+    @property
+    def ratio(self) -> Fraction:
+        return self.outcome / self.denominator
+
+
+def ratio_level(arms: Sequence[ArmMoments], weights: Sequence[Fraction]) -> RatioLevel:
+    """Combine one arm's means over its series; the denominator may be zero."""
+    return RatioLevel(
+        sum((w * arm.mean_y for w, arm in zip(weights, arms, strict=True)), Fraction(0)),
+        sum((w * _den(arm).mean for w, arm in zip(weights, arms, strict=True)), Fraction(0)),
+    )
+
+
 def window_arm_spread(
     series: Sequence[SeriesMoments], *, ratio: bool
 ) -> tuple[tuple[int, Fraction, int, Fraction], ...]:
     """Per series: (n1, s1², n0, s0²), the sample variances of each arm's contributions.
 
-    With `ratio`, a contribution is (Y − r·D)/D̄ for its arm, with r = mean_y/mean_d.
-    Its mean is zero, so the sample variance comes straight from the moments.
+    With `ratio`, a contribution is (Y − R·D)/D̄, with the arm's ratio R and mean
+    denominator D̄ combined over all series.
     """
+    treated, control = _ratio_levels(series, _weights(series)) if ratio else (None, None)
     return tuple(
         (
             s.treated.n,
-            arm_spread(s.treated, ratio=ratio),
+            arm_spread(s.treated, treated),
             s.control.n,
-            arm_spread(s.control, ratio=ratio),
+            arm_spread(s.control, control),
         )
         for s in series
     )
 
 
-def arm_spread(arm: ArmMoments, *, ratio: bool) -> Fraction:
-    """Sample variance of one arm's contributions; see `window_arm_spread`."""
-    if not ratio:
+def arm_spread(arm: ArmMoments, level: RatioLevel | None) -> Fraction:
+    """Sample variance of one arm's contributions around their own series mean.
+
+    `level` is the arm's combined ratio level, or None for a plain mean.
+    """
+    if level is None:
         return arm.m2_yy / (arm.n - 1)
     den = _den(arm)
-    r = arm.mean_y / den.mean
-    return (arm.m2_yy - 2 * r * den.m2_yd + r * r * den.m2) / (den.mean**2 * (arm.n - 1))
+    r = level.ratio
+    return (arm.m2_yy - 2 * r * den.m2_yd + r * r * den.m2) / (level.denominator**2 * (arm.n - 1))
 
 
 def _replicated(series: Sequence[SeriesMoments]) -> bool:
@@ -180,21 +204,13 @@ def _weights(series: Sequence[SeriesMoments]) -> list[Fraction]:
     return [Fraction(count, total) for count in counts]
 
 
-def _rate(arm: ArmMoments, *, ratio: bool) -> Fraction:
-    if not ratio:
-        return arm.mean_y
-    return arm.mean_y / _den(arm).mean
-
-
-def _center(
-    series: Sequence[SeriesMoments], weights: Sequence[Fraction], *, ratio: bool
-) -> Fraction:
-    return sum(
-        (
-            w * (_rate(s.treated, ratio=ratio) - _rate(s.control, ratio=ratio))
-            for w, s in zip(weights, series, strict=True)
-        ),
-        Fraction(0),
+def _ratio_levels(
+    series: Sequence[SeriesMoments], weights: Sequence[Fraction]
+) -> tuple[RatioLevel, RatioLevel]:
+    """The treated and control ratio levels."""
+    return (
+        ratio_level([s.treated for s in series], weights),
+        ratio_level([s.control for s in series], weights),
     )
 
 
@@ -222,27 +238,44 @@ def _dof(terms: Sequence[tuple[Fraction, Fraction, int]]) -> float:
 
 
 def zero_denominator(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit | None:
-    """The first series whose treated or control mean denominator is zero, if any."""
-    for s in series:
-        if not _den(s.treated).mean:
-            return SwitchbackMetricFit(reason="zero_denominator", arm="treatment")
-        if not _den(s.control).mean:
-            return SwitchbackMetricFit(reason="zero_denominator", arm="control")
+    """The first arm whose mean denominator, combined over all series, is zero, if any."""
+    return _zero_level(_ratio_levels(series, _weights(series)))
+
+
+def _zero_level(levels: tuple[RatioLevel, RatioLevel]) -> SwitchbackMetricFit | None:
+    treated, control = levels
+    if not treated.denominator:
+        return SwitchbackMetricFit(reason="zero_denominator", arm="treatment")
+    if not control.denominator:
+        return SwitchbackMetricFit(reason="zero_denominator", arm="control")
     return None
 
 
-def _relative_variance(arm: ArmMoments) -> Fraction:
-    """Squared coefficient of variation of the arm's mean denominator."""
-    den = _den(arm)
-    return den.m2 / (arm.n * (arm.n - 1) * den.mean**2)
+def _denominator_arms(
+    series: Sequence[SeriesMoments],
+    weights: Sequence[Fraction],
+    levels: tuple[RatioLevel, RatioLevel],
+) -> list[tuple[Arm, Fraction, float]]:
+    """Per arm: the squared coefficient of variation of its combined mean denominator, and its dof.
 
-
-def _denominator_arms(series: Sequence[SeriesMoments]) -> list[tuple[Arm, Fraction, int]]:
-    arms: list[tuple[Arm, Fraction, int]] = []
-    for s in series:
-        arms.append(("treatment", _relative_variance(s.treated), s.treated.n))
-        arms.append(("control", _relative_variance(s.control), s.control.n))
-    return arms
+    Series combine as in the estimator, with Satterthwaite dof, so one series with
+    few windows counts only by its weight.
+    """
+    treated, control = levels
+    sides: tuple[tuple[Arm, RatioLevel, list[ArmMoments]], ...] = (
+        ("treatment", treated, [s.treated for s in series]),
+        ("control", control, [s.control for s in series]),
+    )
+    combined: list[tuple[Arm, Fraction, float]] = []
+    for name, level, arms in sides:
+        terms = [
+            (w, _den(arm).m2 / (arm.n * (arm.n - 1) * level.denominator**2), arm.n - 1)
+            for w, arm in zip(weights, arms, strict=True)
+        ]
+        rel_var = _variance(terms)
+        if rel_var:
+            combined.append((name, rel_var, _dof(terms)))
+    return combined
 
 
 def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
@@ -250,7 +283,10 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
     if not _replicated(series):
         return SwitchbackMetricFit(reason="insufficient_replicates")
     weights = _weights(series)
-    center = _center(series, weights, ratio=False)
+    center = sum(
+        (w * (s.treated.mean_y - s.control.mean_y) for w, s in zip(weights, series, strict=True)),
+        Fraction(0),
+    )
     point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
@@ -264,20 +300,25 @@ def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
 
 
 def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> SwitchbackMetricFit:
-    """Ratio of retained totals per arm, weighted by each series' share of windows."""
+    """Difference of arm ratios, each a ratio of the arm's totals across all series.
+
+    Both totals weight a series' window means by its share of retained windows, so the
+    bias of the ratio shrinks with more series as well as with more windows.
+    """
     if not 0 < alpha < 1:
         return SwitchbackMetricFit(reason="invalid_input")
     if not _replicated(series):
         return SwitchbackMetricFit(reason="insufficient_replicates")
-    zero = zero_denominator(series)
+    weights = _weights(series)
+    treated, control = levels = _ratio_levels(series, weights)
+    zero = _zero_level(levels)
     if zero is not None:
         return zero
-    weights = _weights(series)
-    center = _center(series, weights, ratio=True)
+    center = treated.ratio - control.ratio
     point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
-    guard = denominator_guard(point, _denominator_arms(series), alpha)
+    guard = denominator_guard(point, _denominator_arms(series, weights, levels), alpha)
     if guard is not None:
         return guard
     terms = _arm_terms(series, weights, ratio=True)

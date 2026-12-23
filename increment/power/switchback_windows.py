@@ -23,7 +23,12 @@ from increment._unit_cycle import window_admission_rule
 from increment.errors import CodedModel
 from increment.estimation.contrast import WindowContrastStats
 from increment.estimation.decision_types import ContrastDecisionProcedure
-from increment.estimation.switchback_windows import arm_spread, series_moments, window_arm_spread
+from increment.estimation.switchback_windows import (
+    arm_spread,
+    ratio_level,
+    series_moments,
+    window_arm_spread,
+)
 from increment.power._search import bisect_first_true
 from increment.power._switchback_guards import (
     _check_delta,
@@ -166,7 +171,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
 
     The SD is the spread the variance uses at each grain: at unit grain, the spread of
     window values within one unit; at shared grain, the spread of the roster-mean window
-    value; for a ratio metric, the linearized contribution.
+    value; for a ratio metric, the contribution linearized at the arm's ratio across units.
     A pilot's SDs (``from_pilot``) are 80% upper bounds on the pooled spread, not point estimates.
     ``from_control_windows`` plans from recorded untreated windows, with the same bound.
     """
@@ -224,8 +229,8 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
         """Planning SDs from a pilot's window spreads, each at its 80% upper bound.
 
         Each arm pools its series' spreads by degrees of freedom. The spreads are the ones
-        the runtime variance uses; a ratio pilot with a zero mean denominator must be
-        refused before this call.
+        the runtime variance uses; a ratio pilot whose mean denominator across units is
+        zero in an arm must be refused before this call.
         """
         if stats.forecast_column is not None:
             _invalid(
@@ -266,8 +271,8 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
         Each unit's history is cut into consecutive stretches of ``windows_per_unit`` windows,
         the remainder dropped, and the stretches pool by degrees of freedom. A shared schedule
         cuts the roster-mean series instead. A ratio metric passes ``denominators``; each
-        stretch is linearized at its own ratio of totals. The stretch length defaults to the
-        recorded window count.
+        stretch is linearized at its ratio of totals across units, as the analysis would.
+        The stretch length defaults to the recorded window count.
         """
         sequence = assignment.sequence
         if not isinstance(sequence, BernoulliWindowOrder):
@@ -311,20 +316,23 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
         shared = sequence.independence_unit == "shared_block"
         if shared:
             series = [_roster_mean(series)]
+        weights = [Fraction(1, len(series))] * len(series)
         pooled: list[tuple[int, Fraction]] = []
-        for ys, ds in series:
-            for k in range(history // planned):
-                cut = slice(k * planned, (k + 1) * planned)
-                if ds is not None and sum(ds[cut], Fraction(0)) == 0:
-                    _invalid(
-                        "baseline",
-                        "A stretch's denominators sum to zero, so its ratio is undefined.",
-                        field="denominators",
-                        reason="zero_denominator",
-                    )
-                denominators_cut = None if ds is None else ds[cut]
-                arm = series_moments([False] * planned, ys[cut], denominators_cut).control
-                pooled.append((planned, arm_spread(arm, ratio=ds is not None)))
+        for k in range(history // planned):
+            cut = slice(k * planned, (k + 1) * planned)
+            arms = [
+                series_moments([False] * planned, ys[cut], None if ds is None else ds[cut]).control
+                for ys, ds in series
+            ]
+            level = None if denominators is None else ratio_level(arms, weights)
+            if level is not None and not level.denominator:
+                _invalid(
+                    "baseline",
+                    "A stretch's denominators sum to zero across units, so its ratio is undefined.",
+                    field="denominators",
+                    reason="zero_denominator",
+                )
+            pooled.extend((planned, arm_spread(arm, level)) for arm in arms)
         return cls(
             assignment=assignment,
             metric=metric,

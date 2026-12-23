@@ -2,6 +2,7 @@ import math
 from fractions import Fraction
 
 import pytest
+import scipy.stats
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -169,37 +170,59 @@ def test_ratio_zero_spread_keeps_point_and_center():
 
 def test_ratio_rejects_zero_denominator_arm():
     series = series_moments((True, True, False, False), (4, 6, 2, 2), (0, 0, 2, 2))
-    fit = window_ratio((series,), alpha=0.05)
+    fit = window_ratio((series,) * 2, alpha=0.05)
     assert fit.reason == "zero_denominator"
     assert fit.arm == "treatment"
 
 
-def test_ratio_rejects_weak_denominator_arm():
-    # Treated denominators (1, 3) have squared CV 1/4 against t_{0.975, 1}² ≈ 161.
-    series = series_moments((True, True, False, False), (4, 6, 2, 2), (1, 3, 2, 2))
-    fit = window_ratio((series,), alpha=0.05)
+def test_ratio_is_available_when_only_one_unit_has_a_zero_denominator():
+    # Control totals combine to (16 + 0)/2 over (10 + 0)/2, so the ratio is 8/5; treated is 21/10.
+    idle = series_moments(_STEADY[0], (21, 19, 23, 0, 0, 0), (10, 10, 10, 0, 0, 0))
+    fit = window_ratio((series_moments(*_STEADY), idle), alpha=0.05)
+    assert fit.reason is None
+    assert fit.center == Fraction(1, 2)
+
+
+@pytest.mark.parametrize(
+    ("denominators", "units", "arm"),
+    [
+        # Squared CV 1/4 against t_{0.975, 1}² ≈ 161.
+        ((1, 3, 2, 2), 1, "treatment"),
+        # Two units at weight 1/2 combine to 1/8 on 2 dof, against t_{0.975, 2}² ≈ 18.5.
+        ((2, 2, 1, 3), 2, "control"),
+    ],
+)
+def test_ratio_rejects_weak_denominator_arm(denominators, units, arm):
+    series = series_moments((True, True, False, False), (4, 6, 2, 3), denominators)
+    fit = window_ratio((series,) * units, alpha=0.05)
+    assert fit.point is not None
+    assert fit.se is None
     assert fit.reason == "weak_denominator"
-    assert fit.arm == "treatment"
+    assert fit.arm == arm
 
 
 def _ratio_reference(series):
-    """Linearised ratio per arm: contributions (y - r d) / dbar, Satterthwaite dof."""
+    """Ratio of weighted arm totals: contributions (y - R d) / D, centred within each series."""
     total = sum(len(ys) for _, ys, _ in series)
     center = Fraction(0)
     terms = []
-    for flags, ys, ds in series:
-        weight = Fraction(len(ys), total)
-        for arm, sign in ((True, 1), (False, -1)):
-            ids = [i for i, flag in enumerate(flags) if flag == arm]
-            y = [Fraction(ys[i]) for i in ids]
-            d = [Fraction(ds[i]) for i in ids]
+    for arm, sign in ((True, 1), (False, -1)):
+        rows = [
+            (
+                Fraction(len(ys), total),
+                [Fraction(y) for y, flag in zip(ys, flags, strict=True) if flag == arm],
+                [Fraction(d) for d, flag in zip(ds, flags, strict=True) if flag == arm],
+            )
+            for flags, ys, ds in series
+        ]
+        level = sum(w * sum(d) / len(d) for w, _, d in rows)
+        rate = sum(w * sum(y) / len(y) for w, y, _ in rows) / level
+        center += sign * rate
+        for weight, y, d in rows:
             n = len(y)
-            rate = sum(y) / sum(d)
-            dbar = sum(d) / n
-            contrib = [(a - rate * b) / dbar for a, b in zip(y, d, strict=True)]
+            contrib = [(a - rate * b) / level for a, b in zip(y, d, strict=True)]
             mean = sum(contrib) / n
             spread = sum((c - mean) ** 2 for c in contrib) / (n - 1)
-            center += sign * weight * rate
             terms.append((weight, spread / n, n - 1))
     variance = sum(w * w * v for w, v, _ in terms)
     dof = variance**2 / sum(w**4 * v * v / df for w, v, df in terms)
@@ -225,6 +248,89 @@ def test_ratio_matches_linearised_reference_across_series():
     assert fit.center == center
     assert fit.se == pytest.approx(math.sqrt(variance), rel=1e-12)
     assert fit.dof == pytest.approx(dof, rel=1e-12)
+
+
+# Control denominators (9, 10, 11): squared CV of the mean 2/(3·2·10²) = 1/300 on 2 dof.
+_STEADY = ((True,) * 3 + (False,) * 3, (21, 19, 23, 14, 18, 16), (10, 10, 10, 9, 10, 11))
+# Exactly two control windows, (8, 12): squared CV of the mean 8/(2·1·10²) = 1/25 on 1 dof.
+_THIN = ((True,) * 4 + (False,) * 2, (21, 19, 23, 20, 13, 18), (10, 10, 10, 10, 8, 12))
+
+
+# Denominator level four times _STEADY's in both arms, with different ratios.
+_LARGE = ((True,) * 3 + (False,) * 3, (110, 120, 100, 84, 80, 88), (40,) * 6)
+
+
+@pytest.mark.parametrize(
+    ("rows", "center", "variance", "dof"),
+    [
+        # Treated 21/10, sum of squares 8. Control 16/10, with 8 - 2(1.6)(2) + (1.6)²(2) = 6.72.
+        # Each term is its sum of squares over 10²·2·3 on 2 dof.
+        ((_STEADY,), 21 / 10 - 16 / 10, 14.72 / 600, 14.72**2 / ((8**2 + 6.72**2) / 2)),
+        # Treated (21 + 110)/(10 + 40), sums of squares 8 and 200.
+        # Control (16 + 84)/(10 + 40) = 2, with 8 - 2(2)(2) + 2²(2) = 8, and 32.
+        # Each term is (1/2)² of its sum of squares over 25²·2·3 on 2 dof. The average of the
+        # units' own ratios would give 0.575.
+        (
+            (_STEADY, _LARGE),
+            131 / 50 - 2,
+            248 / 4 / 3750,
+            248**2 / ((8**2 + 200**2 + 8**2 + 32**2) / 2),
+        ),
+    ],
+    ids=["one-unit", "two-levels"],
+)
+def test_ratio_matches_hand_arithmetic(rows, center, variance, dof):
+    fit = window_ratio(tuple(series_moments(*row) for row in rows), alpha=0.05)
+    assert fit.reason is None
+    assert (fit.point, fit.se, fit.dof) == pytest.approx(
+        (center, math.sqrt(variance), dof), rel=1e-12
+    )
+
+
+def test_ratio_has_no_bias_that_survives_adding_units():
+    # Every window expects 10 over 2 in both arms, so the effect is zero. The two control
+    # denominators take each pair from {1, 3} equally often, unrelated to the numerator.
+    # The units' own control ratios 10, 5, 5 and 10/3 average 35/6, a bias of -5/6 at any count.
+    flags = (True,) * 4 + (False,) * 2
+    units = [
+        series_moments(flags, (9, 11, 9, 11, 9, 11), (2, 2, 2, 2, first, second))
+        for first in (1, 3)
+        for second in (1, 3)
+    ]
+    fit = window_ratio(units * 10, alpha=0.05)
+    assert fit.reason is None
+    assert fit.center == 0
+
+
+def test_ratio_is_available_when_one_of_many_units_has_two_dispersed_windows():
+    rows = (_STEADY,) * 9 + (_THIN,)
+    center, variance, dof = _ratio_reference(rows)
+    fit = window_ratio(tuple(series_moments(*row) for row in rows), alpha=0.05)
+    assert fit.reason is None
+    assert fit.center == center
+    assert fit.se == pytest.approx(math.sqrt(variance), rel=1e-12)
+    assert fit.dof == pytest.approx(dof, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("rows", "relative_variance", "dof"),
+    [
+        ((_STEADY,), 1 / 300, 2),
+        ((_THIN,), 1 / 25, 1),
+        # Weights are 1/10 each: (9/300 + 1/25)/100 = 7/10⁴, and
+        # (7/100)² / (9·(1/300)²/2 + (1/25)²/1) = 98/33 dof.
+        ((_STEADY,) * 9 + (_THIN,), 7 / 10**4, 98 / 33),
+        # Only _STEADY varies: (1/2)²·2/(3·2) over the combined mean 25².
+        ((_STEADY, _LARGE), 1 / 7500, 2),
+    ],
+    ids=["one-steady-unit", "one-thin-unit", "combined", "two-levels"],
+)
+def test_ratio_denominator_turns_weak_at_its_combined_t_threshold(rows, relative_variance, dof):
+    series = tuple(series_moments(*row) for row in rows)
+    threshold = 2 * scipy.stats.t.sf(1 / math.sqrt(relative_variance), dof)
+    assert window_ratio(series, alpha=threshold * (1 + 1e-6)).reason is None
+    weak = window_ratio(series, alpha=threshold * (1 - 1e-6))
+    assert (weak.reason, weak.arm) == ("weak_denominator", "control")
 
 
 def test_ratio_guard_uses_each_arms_own_replicates():

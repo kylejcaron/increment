@@ -354,8 +354,9 @@ values.
   `switchback_minimum_detectable_effect` and `switchback_required_blocks_or_units` accept the
   baseline, and `planning_baseline` returns it for a per-window pilot. Period and step may be
   omitted for this law (one step per window); an omitted allocation is derived as
-  `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
-  not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+  `{control: 1 - p, treatment: p}`. A ratio metric is the ratio of each arm's totals across units,
+  weighted by each unit's share of windows; its interval coverage is not calibrated. See
+  [per-window ratios](reference/switchback-inference.md#per-window-ratios).
 
 - Switchback calendars: `SwitchbackCalendar` (from `increment.estimators`) and
   `SwitchbackAssignment(calendar=...)` place timestamped events into steps through
