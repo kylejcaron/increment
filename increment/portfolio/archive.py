@@ -2107,8 +2107,10 @@ class ExperimentArchive:
         unadjusted estimate when the smaller group has fewer than 1,000 units, or when too
         many such experiments would bias the average; one without that estimate is left
         out. A metric not declared with ``finite_variance`` is assumed to have it;
-        declared infinite, both lines are unavailable. Problems of the whole set refuse as
-        in ``combine``.
+        declared infinite, both lines are unavailable. An experiment whose outcome is
+        capped unlike most of those with an estimate, no cap counting as one cap, is left
+        out; with no single most common cap the set refuses, and ``experiments`` chooses.
+        Other problems of the whole set refuse as in ``combine``.
 
         ``as_of`` gives the record as the archive stood then: the experiments registered
         by then, each with the run on record just before it, and the decisions, launches

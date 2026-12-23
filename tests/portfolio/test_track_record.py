@@ -21,6 +21,7 @@ from increment import (
     Method,
     MetricSpec,
     Randomized,
+    Winsorization,
     from_frame,
     run,
 )
@@ -60,6 +61,7 @@ N = 2000
 EFFECTS = (0.30, -0.10, 0.50, 0.05, 0.20, -0.25, 0.40, 0.10, 0.00, 0.15, 0.35, -0.05)
 # The unequal-group CUPED runs: 100 control and 300 treatment units.
 UNEQUAL = (100, 300)
+CAP = 12.0
 
 
 def _id(index):
@@ -220,6 +222,8 @@ def runs_template(tmp_path_factory):
     _save(store, "changed", *_units(4, n=200))
     ratio = MetricSpec(name="revenue", type="ratio", numerator="revenue", denominator="visits")
     _save(store, "ratio", *_units(6, n=200), spec=ratio, monitored=True)
+    capped = MetricSpec(name="revenue", type="mean", winsorization=Winsorization(upper_value=CAP))
+    _save(store, "capped", *_units(5, n=200), spec=capped)
     for eid, sensitivity in CUPED_RUNS.items():
         control, treatment, pre = _cuped_units(eid)
         spec = MetricSpec(
@@ -366,6 +370,29 @@ def test_one_bad_experiment_is_left_out_and_named(tmp_path, store, problem, bad,
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("uncapped", [1, 2], ids=["tie", "majority"])
+def test_an_experiment_capped_unlike_most_is_left_out(tmp_path, store, uncapped):
+    archive, store, _ = _with_run("capped")(tmp_path, store)
+    # The registered experiments without a row have no estimate and do not count.
+    summaries = _rows(range(uncapped))
+    if uncapped == 1:
+        with pytest.raises(CodedError) as excinfo:
+            archive.track_record("checkout-v1", store=store, summaries=summaries)
+        assert excinfo.value.code == "synthesis.target_mismatch"
+        assert "experiments=" in str(excinfo.value)
+        return
+
+    record = archive.track_record("checkout-v1", store=store, summaries=summaries)
+
+    assert record.average.n_included == 2
+    line = _lines(record)["capped"]
+    assert line.status == "left_out" and line.reason is not None
+    assert line.reason.code == "track_record.different_cap"
+    context = line.reason.context
+    assert (context["caps"], context["caps_used"]) == ((None, CAP), (None, None))
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("trait", "code"),
     [
@@ -498,6 +525,20 @@ def test_only_monitored_tests_are_corrected_in_the_average(tmp_path, k, correcte
         named["track_record.average_corrected"]["experiment_ids"]
         == named["synthesis.monitored"]["experiment_ids"]
     )
+
+
+@pytest.mark.parametrize(("monitored", "named"), [(6, False), (7, True)])
+def test_many_monitored_experiments_are_named(tmp_path, monkeypatch, monitored, named):
+    k = len(EFFECTS)
+    # 6 * 6 equals 3 * 12.
+    monkeypatch.setattr(synthesis, "MANY_MONITORED_LOAD", 3)
+    archive = _archive(tmp_path, [_id(i) for i in range(k)])
+    table = pl.DataFrame([_row(i, stopped_early=i < monitored) for i in range(k)])
+
+    record = archive.track_record("checkout-v1", summaries=table)
+
+    caution = _named(record).get("track_record.many_monitored")
+    assert caution == ({"monitored": monitored, "experiments": k} if named else None)
 
 
 @pytest.mark.parametrize("finite_variance", [None, False])

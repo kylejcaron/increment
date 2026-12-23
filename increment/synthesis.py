@@ -625,6 +625,10 @@ def _combine_outcome(hazard: Hazard) -> str | None:
 SMALL_GROUP: Final = 2000
 CUPED_UNEQUAL_MIN_GROUP: Final = 1000
 CUPED_UNEQUAL_LOAD: Final = 100
+# m monitored experiments in K included, with the average corrected for them, covered
+# about .93 at m * m / K = 25 to 45, .90 at 100, .88 at 125 and .75 at 500 (8 simulated
+# programs, calibration/program_track_record_share.py); a caution names them past 50.
+MANY_MONITORED_LOAD: Final = 50
 # Without registered planned counts, groups are unequal past this observed ratio.
 _UNEQUAL_RATIO: Final = 1.25
 TrackOutcome = Literal[

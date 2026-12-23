@@ -1145,6 +1145,36 @@ def test_only_experiments_capped_alike_combine(caps, code):
     )
 
 
+@pytest.mark.parametrize(
+    ("caps", "combines"),
+    [(_FIXED_CAPS, True), (Winsorization(upper_value=9.5), False)],
+    ids=["same-metric", "other-metric"],
+)
+def test_monitored_run_saved_without_its_caps_takes_those_of_its_metric(caps, combines):
+    a, b = _member("checkout-a"), _member("checkout-b")
+    monitored = _analyzed(
+        _units("mean"), "mean", inference="asymptotic_mean", metric=_capped(_FIXED_CAPS)
+    )
+    # Saved before a monitored run kept its caps on its row.
+    old = capture(a, monitored, scale="difference").model_copy(update={"caps": None})
+    new = capture(
+        b,
+        _analyzed(
+            _units("mean", n=40), "mean", metric=_capped(caps), experiment_id=b.experiment_id
+        ),
+        scale="difference",
+    )
+    if combines:
+        assert synthesize(_roster(a, b), [old, new]).k_estimable == 2
+        return
+    with pytest.raises(InvalidRequestError) as mismatch:
+        synthesize(_roster(a, b), [old, new])
+    assert mismatch.value.context["caps"] == (
+        ("checkout-a", None, None),
+        ("checkout-b", None, 9.5),
+    )
+
+
 def _other_monitored(change: str, tmp_path: Path) -> tuple[Member, AnalysisEnvelope]:
     if change == "ratio":
         frame = _units("mean")

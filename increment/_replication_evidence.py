@@ -183,9 +183,9 @@ def _render_target(
         held = "; ".join(f"{eid} {_held(lower, upper)}" for eid, lower, upper in caps)
         return (
             f"{lead}: {reason} ({held}). The caps are part of what is averaged: combine "
-            "experiments whose outcome is capped at the same fixed values, and rerun the "
-            "others with those caps or leave them out of the set. A summary-table row "
-            "counts as not capped."
+            "experiments whose outcome is capped at the same fixed values, choosing them "
+            "with experiments= when reading an archive, and rerun the others with those caps "
+            "or leave them out of the set. A summary-table row counts as not capped."
         )
     return _declaration_text(lead, reason, metric, declared, covariate, run_method)
 
@@ -1451,10 +1451,30 @@ def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Repli
                 reason="no record; represent a missing run explicitly",
             )
     ordered = tuple(by_id[member.experiment_id] for member in roster.members)
-    _check_roster_targets(
-        roster, {r.member.experiment_id: r.caps for r in ordered if r.status == "available"}
-    )
+    _check_roster_targets(roster, recorded_caps(ordered))
     return ordered
+
+
+def recorded_caps(
+    records: Sequence[Replication],
+) -> dict[str, tuple[float | None, float | None] | None]:
+    """The caps of each record with an estimate, ``None`` when uncapped.
+
+    A monitored run saved before its row kept its caps has none; its metric hash covers
+    the caps, so it takes those of a record with the same metric hash.
+    """
+    by_metric = {
+        r.binding.identity.metric_hash: r.caps
+        for r in records
+        if r.binding is not None and r.caps is not None
+    }
+    return {
+        r.member.experiment_id: r.caps
+        if r.caps is not None or r.binding is None
+        else by_metric.get(r.binding.identity.metric_hash)
+        for r in records
+        if r.status == "available"
+    }
 
 
 def _check_roster_targets(

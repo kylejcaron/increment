@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from increment._replication_evidence import (
     ReplicationSet,
     admit,
     is_cuped_record,
+    recorded_caps,
 )
 from increment.estimation.program_effects import ProgramEffects, fit_program_effects
 from increment.estimation.replication import average_of_included
@@ -266,6 +268,39 @@ def _failed_check(record: Replication) -> EvidenceReason:
     )
 
 
+def _set_aside_other_caps(records: Sequence[Replication]) -> list[Replication]:
+    """Leave out each record capped unlike most records with an estimate.
+
+    No cap counts as one cap. With no single most common cap the records are returned
+    unchanged, and ``admit`` refuses them.
+    """
+    caps = recorded_caps(records)
+    counts = Counter(caps.values()).most_common(2)
+    if len(counts) < 2 or counts[0][1] == counts[1][1]:
+        return list(records)
+    used = counts[0][0]
+    no_estimate = dict.fromkeys(("y", "se", "reference", "reference_df"))
+    return [
+        record
+        if caps.get(eid := record.member.experiment_id, used) == used
+        else record.model_copy(
+            update=no_estimate
+            | {
+                "status": "unavailable",
+                "reason": EvidenceReason(
+                    code="track_record.different_cap",
+                    context={
+                        "experiment_id": eid,
+                        "caps": caps[eid] or (None, None),
+                        "caps_used": used or (None, None),
+                    },
+                ),
+            }
+        )
+        for record in records
+    ]
+
+
 @dataclass(slots=True)
 class _Judged:
     """One record's line while the set is judged."""
@@ -388,14 +423,18 @@ def summarize_track_record(
     ``alternatives`` holds, for a CUPED record that may give way, whether its slope was
     fitted and its unadjusted estimate; ``stopped`` names experiments with a recorded
     stop, ``without_rule`` those without a decision rule and ``undated`` those taken from
-    an undated summary row. Problems of the whole set refuse as ``combine`` refuses them.
+    an undated summary row. An experiment capped unlike most of those with an estimate is
+    left out; other problems of the whole set, and caps with no single most common one,
+    refuse as ``combine`` refuses them.
     """
     ordered = admit(
         roster,
-        [
-            _refused(member, record, roster.scale)
-            for member, record in zip(roster.members, records, strict=True)
-        ],
+        _set_aside_other_caps(
+            [
+                _refused(member, record, roster.scale)
+                for member, record in zip(roster.members, records, strict=True)
+            ]
+        ),
     )
     judged: dict[str, _Judged] = {}
     outcomes: dict[str, set[synthesis.TrackOutcome]] = {}
@@ -434,6 +473,14 @@ def summarize_track_record(
                     code="track_record.average_corrected", context={"experiment_ids": corrected}
                 )
             )
+            m = len(corrected)
+            if m * m > synthesis.MANY_MONITORED_LOAD * k:
+                cautions.append(
+                    EvidenceReason(
+                        code="track_record.many_monitored",
+                        context={"monitored": m, "experiments": k},
+                    )
+                )
         if finite_variance is None:
             cautions.append(
                 EvidenceReason(
