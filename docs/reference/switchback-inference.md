@@ -70,9 +70,10 @@ roster, log and response table above; the
 shows each. The same schedule validation applies. Cycle, period and step
 columns must have an integer type, and metric fact columns an integer,
 DECIMAL or (for a conversion) boolean type
-(`source.switchback.float_fact` for a floating-point type). Every run captures
-the three relations once in TEMP tables; live reads refuse with
-`source.switchback.capture_required`.
+(`source.switchback.float_fact` for a floating-point type). An optional
+`forecasts` relation supplies the pre-assignment forecasts for CUPED. Every run
+captures the three relations, plus `forecasts` when a metric adjusts by it, once
+in TEMP tables; live reads refuse with `source.switchback.capture_required`.
 
 **Separate forecast table.** For scalar mean CUPED, `pre_assignment_forecasts`
 needs exactly one row per unit × cycle × period, using the builder's key
