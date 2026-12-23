@@ -1,0 +1,608 @@
+"""A program's track record: what its experiments achieved and what the next one may do."""
+
+import json
+import shutil
+import statistics
+from collections import Counter
+from datetime import UTC, datetime
+from math import fsum, sqrt
+from typing import Any
+
+import numpy as np
+import polars as pl
+import pytest
+from scipy import stats
+
+import increment.synthesis as synthesis
+from increment import (
+    AnalysisPlan,
+    CupedCovariate,
+    InferenceSpec,
+    Method,
+    MetricSpec,
+    Randomized,
+    from_frame,
+    run,
+)
+from increment.errors import CodedError
+from increment.estimation.program_effects import fit_program_effects
+from increment.portfolio import (
+    ArchivedMetric,
+    ExperimentArchive,
+    ExperimentStop,
+    TerminalDecision,
+)
+from increment.store import ParquetResultsStore
+
+REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
+STOPPED = datetime(2026, 2, 1, tzinfo=UTC)
+DEFINITION = "seven-day revenue per assigned account v1"
+PROGRAM: dict[str, Any] = {
+    "intervention_class": "checkout",
+    "intervention": "new checkout",
+    "comparator": "current checkout",
+    "population": "eligible checkout accounts",
+    "observation_window": "first seven days after assignment",
+    "randomization_unit": "account",
+    "control": "current",
+    "treatment": "new",
+    "one_fixed_look": True,
+    "independent_units": True,
+}
+RULE: dict[str, Any] = {
+    "rule_id": "checkout-ship",
+    "rule_version": "1",
+    "rule_available_at": REGISTERED,
+}
+CUPED = Method.cuped(covariates=CupedCovariate(name="pre_revenue", kind="continuous"))
+# Units per arm: at the size where the small-group caution stops.
+N = 2000
+EFFECTS = (0.30, -0.10, 0.50, 0.05, 0.20, -0.25, 0.40, 0.10, 0.00, 0.15, 0.35, -0.05)
+# The unequal-group CUPED runs: 100 control and 300 treatment units.
+UNEQUAL = (100, 300)
+
+
+def _id(index):
+    return f"e{index:02d}"
+
+
+def _units(index, n=N):
+    """Each arm's outcomes; spreads differ by experiment, so their standard errors do."""
+    spread = 1.0 + index % 3 / 2
+    control = [10.0 + (j * 7 % 11) / 3 for j in range(n)]
+    treatment = [10.0 + (j * 5 % 13) / 3 * spread + EFFECTS[index] for j in range(n)]
+    return control, treatment
+
+
+def _row(index, n=N, **changes):
+    control, treatment = _units(index, n)
+    row = {"experiment_id": _id(index)}
+    for side, values in (("control", control), ("treatment", treatment)):
+        row |= {
+            f"n_{side}": len(values),
+            f"mean_{side}": statistics.fmean(values),
+            f"sd_{side}": statistics.stdev(values),
+        }
+    return row | changes
+
+
+def _welch(control, treatment):
+    """Difference of means, Welch standard error and Welch-Satterthwaite df."""
+    parts = [statistics.variance(arm) / len(arm) for arm in (control, treatment)]
+    se2 = fsum(parts)
+    df = se2**2 / fsum(
+        part**2 / (len(arm) - 1) for part, arm in zip(parts, (control, treatment), strict=True)
+    )
+    return statistics.fmean(treatment) - statistics.fmean(control), sqrt(se2), df
+
+
+def _plain_average(estimates):
+    """Equal-weight mean, sqrt(sum se^2) / K and a Satterthwaite t interval."""
+    y, se, df = zip(*estimates, strict=True)
+    k = len(y)
+    point = fsum(y) / k
+    error = sqrt(fsum(s * s for s in se)) / k
+    dof = fsum(s * s for s in se) ** 2 / fsum(s**4 / d for s, d in zip(se, df, strict=True))
+    half = stats.t.isf(0.025, dof) * error
+    return point, point - half, point + half
+
+
+def _archive(tmp_path, ids, *, finite_variance=True, planned=(N, N), rule=False):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    metric = ArchivedMetric(DEFINITION, "USD", untransformed=True, finite_variance=finite_variance)
+    archive.add_program(
+        "checkout-v1", **PROGRAM, metrics={"revenue": metric}, **(RULE if rule else {})
+    )
+    for eid in ids:
+        _register(archive, eid, planned)
+    return archive
+
+
+def _register(archive, eid, planned=(N, N), **changes):
+    archive.register(
+        eid,
+        program="checkout-v1",
+        setting=eid,
+        independence_group=eid,
+        registered_at=REGISTERED,
+        planned_control=planned[0],
+        planned_treatment=planned[1],
+        **changes,
+    )
+
+
+def _rows(indices, **changes):
+    return pl.DataFrame([_row(i, **changes) for i in indices])
+
+
+def _lines(record):
+    return {line.experiment_id: line for line in record.experiments}
+
+
+def _named(record):
+    return {caution.code: caution.context for caution in record.cautions}
+
+
+# Saved runs. Each test copies the store; none writes to the template.
+def _frame(eid, control, treatment, pre=None):
+    n_c, n_t = len(control), len(treatment)
+    # Arms interleave in exposure order, so every look sees both.
+    positions = [j / n_c for j in range(n_c)] + [j / n_t for j in range(n_t)]
+    exposure = [0] * len(positions)
+    for rank, row in enumerate(sorted(range(len(positions)), key=positions.__getitem__)):
+        exposure[row] = rank
+    return pl.DataFrame(
+        {
+            "unit": [f"{eid}/{j}" for j in range(n_c + n_t)],
+            "arm": ["current"] * n_c + ["new"] * n_t,
+            "revenue": [*control, *treatment],
+            "pre_revenue": pre if pre is not None else [float(j % 7) for j in range(n_c + n_t)],
+            "visits": [1.0 + j % 2 for j in range(n_c + n_t)],
+            "exposure": exposure,
+        }
+    )
+
+
+def _save(store, eid, control, treatment, *, spec=None, monitored=False, pre=None):
+    sequential: dict[str, Any] = (
+        {
+            "plan": AnalysisPlan(
+                primary="revenue", inference=InferenceSpec(kind="asymptotic_mean")
+            ),
+            "exposure_date": "exposure",
+        }
+        if monitored
+        else {}
+    )
+    experiment, reader = from_frame(
+        _frame(eid, control, treatment, pre),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=eid,
+        metrics=[spec or MetricSpec(name="revenue", type="mean")],
+        design=Randomized(
+            control_group="current",
+            allocation={"current": len(control), "new": len(treatment)},
+            allocation_scheme="independent",
+        ),
+        **sequential,
+    )
+    with reader:
+        run(experiment, reader, results_store=store)
+
+
+def _cuped_units(eid):
+    """Outcomes tracking a pre-period covariate, in arms of ``UNEQUAL`` units."""
+    rng = np.random.default_rng(sum(map(ord, eid)))
+    pre = rng.normal(5.0, 1.0, sum(UNEQUAL))
+    outcome = 3.0 + 0.8 * pre + rng.normal(0.0, 1.0, len(pre))
+    outcome[UNEQUAL[0] :] += 0.3
+    values = outcome.tolist()
+    return values[: UNEQUAL[0]], values[UNEQUAL[0] :], pre.tolist()
+
+
+# Each CUPED run's sensitivity methods: one also kept its unadjusted estimate, one was
+# monitored, and one has neither.
+CUPED_RUNS: dict[str, tuple[Method, ...]] = {
+    "cuped-kept": (Method.unadjusted(),),
+    "cuped-monitored": (),
+    "cuped-only": (),
+}
+
+
+@pytest.fixture(scope="module")
+def runs_template(tmp_path_factory):
+    root = tmp_path_factory.mktemp("track-record-runs")
+    store = ParquetResultsStore(root)
+    for index in range(4):
+        _save(store, _id(index), *_units(index))
+    _save(store, "changed", *_units(4, n=200))
+    ratio = MetricSpec(name="revenue", type="ratio", numerator="revenue", denominator="visits")
+    _save(store, "ratio", *_units(6, n=200), spec=ratio, monitored=True)
+    for eid, sensitivity in CUPED_RUNS.items():
+        control, treatment, pre = _cuped_units(eid)
+        spec = MetricSpec(
+            name="revenue", type="mean", decision_method=CUPED, sensitivity_methods=sensitivity
+        )
+        _save(
+            store, eid, control, treatment, spec=spec, monitored=eid == "cuped-monitored", pre=pre
+        )
+    return root
+
+
+@pytest.fixture
+def store(runs_template, tmp_path):
+    root = tmp_path / "runs"
+    shutil.copytree(runs_template, root)
+    return ParquetResultsStore(root)
+
+
+def _add_run(archive, store, eid):
+    (saved,) = store.saved_runs(eid)
+    archive.add_run(store, saved)
+
+
+def _add_cuped(archive, store, eid):
+    _register(archive, eid, UNEQUAL, methods={"revenue": CUPED})
+    _add_run(archive, store, eid)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source", ["runs", "summary_rows", "both"])
+def test_the_three_lines_for_a_known_program(tmp_path, store, source):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids)
+    from_runs = {"runs": ids, "summary_rows": (), "both": ids[:2]}[source]
+    for eid in from_runs:
+        _add_run(archive, store, eid)
+    record = archive.track_record(
+        "checkout-v1",
+        store=None if source == "summary_rows" else store,
+        summaries=None if source == "runs" else _rows(range(4)),
+    )
+
+    expected = [_welch(*_units(i)) for i in range(4)]
+    average = record.average
+    assert (average.n_included, average.n_selected, average.reason) == (4, 4, None)
+    assert (average.estimate, average.lower, average.upper) == pytest.approx(
+        _plain_average(expected), rel=1e-9
+    )
+    assert average.measured == average.estimate
+    upcoming = fit_program_effects([y for y, _, _ in expected], [s for _, s, _ in expected])
+    forecast = upcoming.next_effect()
+    nxt = record.next_experiment
+    assert (nxt.probability_increase, nxt.lower, nxt.upper) == pytest.approx(
+        (forecast.probability_increase, forecast.lower, forecast.upper), rel=1e-6
+    )
+    assert nxt.reason is None
+    assert [(line.status, line.estimate) for line in record.experiments] == [
+        ("included", pytest.approx(y, rel=1e-9)) for y, _, _ in expected
+    ]
+    # No experiment has a decision rule: no decisions are counted, and all are named.
+    assert record.decisions.rows == ()
+    assert _named(record)["track_record.no_decision_rule"]["experiment_ids"] == tuple(ids)
+
+
+def _failed_check(tmp_path, store):
+    archive = _archive(tmp_path, [*map(_id, range(4)), "failed"])
+    row = _row(4, n_treatment=1500) | {"experiment_id": "failed"}
+    return archive, None, [row]
+
+
+def _no_run(tmp_path, store):
+    return _archive(tmp_path, [*map(_id, range(4)), "missing"]), None, []
+
+
+def _units_lost(tmp_path, store):
+    archive = _archive(tmp_path, [*map(_id, range(4)), "lost"])
+    row = _row(4, assigned_control=N, assigned_treatment=N + 50) | {"experiment_id": "lost"}
+    return archive, None, [row]
+
+
+def _with_run(eid, planned=(200, 200)):
+    def build(tmp_path, store):
+        archive = _archive(tmp_path, map(_id, range(4)))
+        _register(archive, eid, planned)
+        _add_run(archive, store, eid)
+        return archive, store, []
+
+    return build
+
+
+def _changed_run(tmp_path, store):
+    archive, store, rows = _with_run("changed")(tmp_path, store)
+    archive.save()
+    path = tmp_path / "archive.json"
+    data = json.loads(path.read_text())
+    (other,) = store.saved_runs(_id(0))
+    data["experiments"]["changed"]["run"]["manifest_hash"] = other.manifest_hash
+    path.write_text(json.dumps(data))
+    return ExperimentArchive.open(path), store, rows
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("problem", "bad", "code"),
+    [
+        (_failed_check, "failed", "synthesis.assignment_integrity_failed"),
+        (_no_run, "missing", "summary_missing"),
+        (_units_lost, "lost", "synthesis.incomplete_assigned_outcomes"),
+        (_with_run("ratio"), "ratio", "synthesis.unsupported_evidence"),
+        (_changed_run, "changed", "portfolio.corpus.run_mismatch"),
+    ],
+    ids=[
+        "failed_check",
+        "no_run",
+        "units_lost",
+        "monitored_ratio",
+        "changed_run",
+    ],
+)
+def test_one_bad_experiment_is_left_out_and_named(tmp_path, store, problem, bad, code):
+    archive, store, rows = problem(tmp_path, store)
+    table = pl.DataFrame([_row(i) for i in range(4)] + rows)
+    record = archive.track_record("checkout-v1", store=store, summaries=table)
+    good = [_id(i) for i in range(4)]
+    others = archive.track_record(
+        "checkout-v1",
+        store=store,
+        summaries=table,
+        experiments=good,
+        inclusion_rule="the experiments without a known problem",
+    )
+
+    assert (record.average.n_included, record.average.n_selected) == (4, 5)
+    assert record.average.estimate == others.average.estimate
+    assert (record.average.lower, record.average.upper) == (
+        others.average.lower,
+        others.average.upper,
+    )
+    assert record.next_experiment == others.next_experiment
+    line = _lines(record)[bad]
+    assert (line.status, line.estimate, line.se) == ("left_out", None, None)
+    assert line.reason is not None
+    assert line.reason.code == code
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("trait", "code"),
+    [
+        ("not_checked", "synthesis.assignment_not_checked"),
+        ("small_group", "track_record.small_group"),
+        ("cuped_unequal", "track_record.cuped_unequal_groups"),
+        ("recorded_stop", "track_record.recorded_stop"),
+        ("unmeasured_units", "synthesis.unfinished_units"),
+    ],
+)
+def test_unproven_experiments_are_included_with_a_caution(
+    tmp_path, store, monkeypatch, trait, code
+):
+    good = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, good)
+    rows = [_row(i) for i in range(4)]
+    if trait == "not_checked":
+        _register(archive, "trait", (None, None))
+        rows.append(_row(4) | {"experiment_id": "trait"})
+    elif trait == "small_group":
+        _register(archive, "trait", (N - 1, N - 1))
+        rows.append(_row(4, n=N - 1) | {"experiment_id": "trait"})
+    elif trait == "cuped_unequal":
+        monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_MIN_GROUP", UNEQUAL[0])
+        _add_cuped(archive, store, "cuped-kept")
+    elif trait == "recorded_stop":
+        _register(archive, "trait")
+        rows.append(_row(4) | {"experiment_id": "trait"})
+        stop = ExperimentStop(occurred_at=STOPPED, available_at=STOPPED, reason="pricing incident")
+        archive.record("trait", stop)
+    else:
+        # Stopped early, before ten assigned units per arm were measured.
+        _register(archive, "trait")
+        unmeasured = {"assigned_control": N + 10, "assigned_treatment": N + 10}
+        rows.append(_row(4, stopped_early=True, **unmeasured) | {"experiment_id": "trait"})
+    named = "cuped-kept" if trait == "cuped_unequal" else "trait"
+
+    record = archive.track_record("checkout-v1", store=store, summaries=pl.DataFrame(rows))
+
+    assert (record.average.n_included, record.average.n_selected) == (5, 5)
+    assert record.average.estimate is not None and record.next_experiment.lower is not None
+    line = _lines(record)[named]
+    assert line.status == "included" and code in line.cautions
+    context = _named(record)[code]
+    if code == "synthesis.unfinished_units":
+        assert [item["experiment_id"] for item in context["experiments"]] == [named]
+    else:
+        assert context["experiment_ids"] == (named,)
+    assert not any(code in _lines(record)[eid].cautions for eid in good)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("past_limit", [False, True], ids=["within", "past"])
+def test_unequal_cuped_past_its_limit_uses_the_unadjusted_estimate(
+    tmp_path, store, monkeypatch, past_limit
+):
+    good = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, good)
+    for eid in CUPED_RUNS:
+        _add_cuped(archive, store, eid)
+    # Smaller groups of 100 count; past the limit, three such tests in seven are too many.
+    monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_MIN_GROUP", UNEQUAL[0])
+    if past_limit:
+        monkeypatch.setattr(synthesis, "CUPED_UNEQUAL_LOAD", 1)
+    table = _rows(range(4))
+
+    record = archive.track_record("checkout-v1", store=store, summaries=table)
+    combined = archive.combine("checkout-v1", store=store, summaries=table, scale="difference")
+
+    lines = _lines(record)
+    cuped = {r.member.experiment_id: r.y for r in combined.records if r.member.method is not None}
+    if not past_limit:
+        assert record.average.n_included == 7
+        for eid, y in cuped.items():
+            assert lines[eid].estimate == y
+            assert "track_record.cuped_unequal_groups" in lines[eid].cautions
+        return
+    assert (record.average.n_included, record.average.n_selected) == (6, 7)
+    for eid in ("cuped-kept", "cuped-monitored"):
+        control, treatment, _ = _cuped_units(eid)
+        assert lines[eid].estimate == pytest.approx(_welch(control, treatment)[0], rel=1e-9)
+        assert lines[eid].estimate != pytest.approx(cuped[eid], rel=1e-6)
+        assert "track_record.cuped_unadjusted" in lines[eid].cautions
+    left_out = lines["cuped-only"]
+    assert left_out.status == "left_out" and left_out.reason is not None
+    assert left_out.reason.code == "track_record.no_unadjusted_estimate"
+    estimates = [_welch(*_units(i)) for i in range(4)]
+    estimates += [_welch(*_cuped_units(eid)[:2]) for eid in ("cuped-kept", "cuped-monitored")]
+    order = ["cuped-kept", "cuped-monitored", *good]
+    assert [line.experiment_id for line in record.experiments if line.status == "included"] == order
+    assert (record.average.estimate, record.average.lower, record.average.upper) == pytest.approx(
+        _plain_average(estimates), rel=1e-9
+    )
+
+
+@pytest.mark.parametrize(("k", "corrected"), [(9, False), (10, True)])
+def test_only_monitored_tests_are_corrected_in_the_average(tmp_path, k, corrected):
+    ids = [_id(i) for i in range(k)]
+    archive = _archive(tmp_path, ids)
+    monitored = [i % 3 == 0 for i in range(k)]
+    table = pl.DataFrame(
+        [_row(i, stopped_early=flag) for i, flag in zip(range(k), monitored, strict=True)]
+    )
+
+    record = archive.track_record("checkout-v1", summaries=table)
+
+    expected = [_welch(*_units(i)) for i in range(k)]
+    plain = _plain_average(expected)
+    average = record.average
+    assert average.measured == pytest.approx(plain[0], rel=1e-9)
+    named = _named(record)
+    assert named["synthesis.monitored"]["experiment_ids"] == tuple(
+        eid for eid, flag in zip(ids, monitored, strict=True) if flag
+    )
+    if not corrected:
+        assert (average.estimate, average.lower, average.upper) == pytest.approx(plain, rel=1e-9)
+        assert "track_record.average_corrected" not in named
+        return
+    y, se = [e[0] for e in expected], [e[1] for e in expected]
+    flags = np.array(monitored, dtype=float)
+    part = fit_program_effects(y, se)._weighted_average(flags / k)
+    point = fsum(v for v, flag in zip(y, monitored, strict=True) if not flag) / k + part.estimate
+    variance = fsum(s * s for s, flag in zip(se, monitored, strict=True) if not flag) / k**2
+    error = sqrt(variance + part.sd**2)
+    half = stats.norm.isf(0.025) * error
+    assert (average.estimate, average.lower, average.upper) == pytest.approx(
+        (point, point - half, point + half), rel=1e-9
+    )
+    assert (
+        named["track_record.average_corrected"]["experiment_ids"]
+        == named["synthesis.monitored"]["experiment_ids"]
+    )
+
+
+@pytest.mark.parametrize("finite_variance", [None, False])
+def test_variance_unstated_is_assumed_and_infinite_makes_both_lines_unavailable(
+    tmp_path, finite_variance
+):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids, finite_variance=finite_variance)
+    record = archive.track_record("checkout-v1", summaries=_rows(range(4)))
+    named = _named(record)
+    if finite_variance is None:
+        assert record.average.estimate is not None and record.next_experiment.lower is not None
+        assert "track_record.finite_variance_assumed" in named
+        return
+    assert "track_record.finite_variance_assumed" not in named
+    for line in (record.average, record.next_experiment):
+        assert line.reason is not None and line.reason.code == "track_record.infinite_variance"
+    average, nxt = record.average, record.next_experiment
+    assert (average.estimate, average.lower, average.upper, average.measured) == (None,) * 4
+    assert (nxt.probability_increase, nxt.lower, nxt.upper) == (None,) * 3
+    # The experiments keep their own estimates.
+    assert all(line.estimate is not None for line in record.experiments)
+
+
+@pytest.mark.parametrize("k", [0, 1, 2, 9, 10])
+def test_few_experiments(tmp_path, k):
+    archive = _archive(tmp_path, [_id(i) for i in range(k)])
+    table = _rows(range(k)) if k else pl.DataFrame([_row(0)])
+    record = archive.track_record("checkout-v1", summaries=table)
+    named = _named(record)
+    average, nxt = record.average, record.next_experiment
+    if k < 2:
+        for line in (average, nxt):
+            assert line.reason is not None and line.reason.code == "track_record.too_few"
+            assert line.reason.context["experiments"] == k
+        assert (average.estimate, nxt.probability_increase) == (None, None)
+        return
+    assert average.reason is None and nxt.reason is None
+    if k < 10:
+        assert named["track_record.few_experiments"]["experiments"] == k
+    else:
+        assert "track_record.few_experiments" not in named
+
+
+def test_no_decision_rule_still_gives_the_average_and_names_them(tmp_path):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids[1:])
+    _register(archive, ids[0], **RULE)
+    decided = datetime(2026, 2, 1, tzinfo=UTC)
+    archive.record(
+        ids[0],
+        TerminalDecision(
+            outcome="win",
+            occurred_at=decided,
+            available_at=decided,
+            rule_id="checkout-ship",
+            rule_version="1",
+        ),
+    )
+
+    record = archive.track_record("checkout-v1", summaries=_rows(range(4)))
+
+    assert record.average.n_included == 4 and record.average.estimate is not None
+    decisions = record.decisions
+    assert [row.experiment_id for row in decisions.rows] == ids[:1]
+    assert (decisions.n_win, decisions.completed_win_fraction) == (1, 1.0)
+    assert _named(record)["track_record.no_decision_rule"]["experiment_ids"] == tuple(ids[1:])
+
+
+class _Counting:
+    """A store that counts how often each run is opened."""
+
+    def __init__(self, store):
+        self._store, self.opened = store, Counter()
+
+    def open_run(self, experiment_id, analysis_spec_hash, run_id=None):
+        self.opened[run_id] += 1
+        return self._store.open_run(experiment_id, analysis_spec_hash, run_id)
+
+
+@pytest.mark.integration
+def test_each_run_is_opened_once(tmp_path, store):
+    ids = [_id(i) for i in range(4)]
+    archive = _archive(tmp_path, ids, rule=True)
+    for eid in ids:
+        _add_run(archive, store, eid)
+    _add_cuped(archive, store, "cuped-monitored")
+    counting: Any = _Counting(store)
+
+    record = archive.track_record("checkout-v1", store=counting)
+
+    assert record.average.n_included == 5
+    assert len(record.decisions.rows) == 5
+    assert sorted(counting.opened.values()) == [1] * 5
+
+
+def test_summary_rows_read_at_a_past_date_are_named_as_undated(tmp_path):
+    ids = [_id(0), _id(1)]
+    archive = _archive(tmp_path, ids)
+    now = archive.track_record("checkout-v1", summaries=_rows(range(2)))
+    assert "track_record.summary_row_undated" not in _named(now)
+    then = datetime(2026, 3, 1, tzinfo=UTC)
+    past = archive.track_record("checkout-v1", summaries=_rows(range(2)), as_of=then)
+    assert past.as_of == then
+    assert _named(past)["track_record.summary_row_undated"]["experiment_ids"] == tuple(ids)
+    with pytest.raises(CodedError) as excinfo:
+        archive.track_record("checkout-v1", summaries=_rows(range(2)), as_of=datetime(2026, 3, 1))
+    assert excinfo.value.code == "portfolio.event.invalid_chronology"

@@ -350,6 +350,7 @@
   "increment.portfolio.ShipRule": {},
   "increment.portfolio.TerminalDecision": {},
   "increment.portfolio.TerminalEValue": {},
+  "increment.portfolio.TrackRecord": {},
   "increment.portfolio.TrialAvailability": {},
   "increment.portfolio.TrialEffect": {},
   "increment.portfolio.TrialEvidence": {},

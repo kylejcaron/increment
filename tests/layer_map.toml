@@ -120,6 +120,7 @@ program = [
   "increment.portfolio.online_testing",
   "increment.portfolio.program_report",
   "increment.portfolio.relationships",
+  "increment.portfolio.track_record",
   "increment.store*",
 ]
 

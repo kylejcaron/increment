@@ -2266,7 +2266,7 @@ def _excluded_after_its_run_was_removed(saved):
         ),
     ],
 )
-def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, selection, code):
+def test_set_hazards_refuse_before_reading_any_run(saved, build, selection, code):
     archive = build(saved)
     shutil.rmtree(saved.root / "runs")
     untyped: Any = selection
@@ -2281,6 +2281,11 @@ def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, select
     assert _code(excinfo) == code
     if code == "portfolio.archive.outcome_dependent_exclusion":
         assert excinfo.value.context["experiments"] == ("east",)
+    if selection == "outcome_independent":
+        # A track record takes no selection claim and refuses the same hazards of the set.
+        with pytest.raises(CodedError) as excinfo:
+            archive.track_record("checkout-v1", store=saved.store)
+        assert _code(excinfo) == code
 
 
 @pytest.mark.integration
@@ -5500,6 +5505,65 @@ def test_boundary_instants_in_both_builders(saved):
     assert pins["east"] == (saved.runs["east-rerun"].manifest_hash, c)
     assert "north" not in pins
     assert "south" not in pins
+
+
+def _track(archive, saved, **changes):
+    return archive.track_record("checkout-v1", store=saved.store, **changes)
+
+
+def _included(record):
+    return {
+        line.experiment_id: line.estimate
+        for line in record.experiments
+        if line.status == "included"
+    }
+
+
+@pytest.mark.integration
+def test_a_past_record_does_not_change_when_later_facts_arrive(saved):
+    archive = _decided_archive(saved)
+    _register(archive, "central", registration_available_at=BASE + 6 * DAY)
+    before = _track(archive, saved, as_of=C)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.record("central", _decision(BASE + 6 * DAY + MINUTE, "loss"))
+    launch = BASE + 6 * DAY
+    archive.record("north", DeploymentEvent(occurred_at=launch, available_at=launch, launched=True))
+    archive.remove_run("south", at=BASE + 6 * DAY, note="wrong window")
+    archive.exclude("central", reason="canceled before launch", at=BASE + 7 * DAY)
+
+    assert _track(archive, saved, as_of=C) == before
+    now = _track(archive, saved)
+    assert now != before
+    assert sorted(_included(now)) == ["east", "north", "west"]
+    assert (before.decisions.n_launched, now.decisions.n_launched) == (0, 1)
+    lines = {line.experiment_id: line for line in now.experiments}
+    assert (lines["north"].launch, lines["north"].launch_date) == ("launched", launch)
+
+
+@pytest.mark.integration
+def test_a_past_record_uses_a_backfilled_run_from_its_pinned_date(saved):
+    archive = _report_archive(saved, pinned=("east",))
+    archive.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
+    lines = {line.experiment_id: line for line in _track(archive, saved, as_of=C).experiments}
+    assert lines["east"].status == "included"
+    north = lines["north"]
+    assert north.status == "left_out" and north.reason is not None
+    assert north.reason.code == "run_not_added"
+
+
+@pytest.mark.integration
+def test_a_past_record_agrees_with_program_report_at_the_same_cutoff(saved):
+    archive = _decided_archive(saved)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.remove_run("south", at=BASE + 4 * DAY, note="wrong window")
+    report = _report(archive, saved.store)
+    record = _track(archive, saved, as_of=C)
+    assert record.decisions == report.decisions
+    observed = {row.experiment_id: row.estimate for row in report.rows if row.status == "observed"}
+    assert sorted(observed) == ["east", "north", "west"]
+    assert _included(record) == pytest.approx(observed, rel=1e-12)
 
 
 @pytest.mark.integration

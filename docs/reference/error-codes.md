@@ -27992,7 +27992,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `reason`
 
-**Registering modules:** `increment.estimation._fit_input`, `increment.estimation.replication`
+**Registering modules:** `increment.estimation._fit_input`, `increment.estimation.program_effects`, `increment.estimation.replication`
 
 <span id="synthesis.invalid_sampling_pair"></span>
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal, Self, get_args
 
@@ -618,6 +618,70 @@ def _combine_outcome(hazard: Hazard) -> str | None:
     return _COMBINE_OUTCOMES[hazard.code]
 
 
+# What a track record does with each hazard. Simulated averages kept their coverage from
+# 2,000 units in the smaller group; a CUPED slope fitted to unequal groups biases it more as
+# such experiments are added, and m of them with 1,000 units in a set of K kept coverage
+# while m * m <= 100 * K.
+SMALL_GROUP: Final = 2000
+CUPED_UNEQUAL_MIN_GROUP: Final = 1000
+CUPED_UNEQUAL_LOAD: Final = 100
+# Without registered planned counts, groups are unequal past this observed ratio.
+_UNEQUAL_RATIO: Final = 1.25
+TrackOutcome = Literal[
+    "left_out",
+    "not_checked",
+    "small_group",
+    "finite_variance",
+    "covariate_imbalance",
+    "cuped_unequal",
+    "unadjusted",
+]
+_TRACK_RECORD_OUTCOMES: dict[HazardCode, TrackOutcome | None] = {
+    "assignment_not_checked": "not_checked",
+    "assignment_check_failed": "left_out",
+    "arm_counts_missing": "small_group",
+    "smaller_group": "small_group",
+    "finite_variance_not_declared": "finite_variance",
+    # A track record reads the difference scale only.
+    "positive_ratio_scale_not_declared": None,
+    "covariate_imbalance": "covariate_imbalance",
+    "cuped_groups_unequal": "cuped_unequal",
+    "cuped_groups_unregistered": "cuped_unequal",
+    # Fail-closed guard, as in ``record_hazards``: an unchecked missing-covariate rule
+    # gives up its CUPED estimate.
+    "covariate_missing_not_qualified": "unadjusted",
+}
+
+
+def track_record_outcome(hazard: Hazard) -> TrackOutcome | None:
+    """A track record's outcome for ``hazard``; None for a group of at least
+    ``SMALL_GROUP`` units or observed groups within 1.25 to 1."""
+    measured = hazard.measured
+    if hazard.code == "smaller_group" and isinstance(measured, int) and measured >= SMALL_GROUP:
+        return None
+    if (
+        hazard.code == "cuped_groups_unregistered"
+        and isinstance(measured, tuple)
+        and min(measured) > 0
+        and max(measured) <= _UNEQUAL_RATIO * min(measured)
+    ):
+        return None
+    return _TRACK_RECORD_OUTCOMES[hazard.code]
+
+
+def unequal_cuped_kept(smaller_groups: Mapping[str, int | None], k: int) -> frozenset[str]:
+    """Which CUPED experiments with unequal groups keep CUPED in a set of ``k``.
+
+    Each needs at least ``CUPED_UNEQUAL_MIN_GROUP`` units in its smaller group; while the
+    number m of those has ``m * m <= CUPED_UNEQUAL_LOAD * k`` they all keep it, and past
+    that none does.
+    """
+    large = frozenset(
+        eid for eid, n in smaller_groups.items() if n is not None and n >= CUPED_UNEQUAL_MIN_GROUP
+    )
+    return large if len(large) ** 2 <= CUPED_UNEQUAL_LOAD * k else frozenset()
+
+
 def _assignment_verdicts(
     records: Sequence[Replication],
 ) -> tuple[tuple[EvidenceReason, ...], tuple[str, ...]]:
@@ -917,11 +981,19 @@ def _summary_row(
     }
 
 
-def _native_frame(rows: Sequence[dict[str, object]], backend: Backend) -> IntoDataFrame:
-    data = {name: [row[name] for row in rows] for name in _FRAME_COLUMNS}
+def _native_frame(
+    rows: Sequence[dict[str, object]],
+    backend: Backend,
+    columns: Sequence[str] = _FRAME_COLUMNS,
+    floats: Collection[str] = _FLOAT_COLUMNS,
+    counts: Collection[str] = _COUNT_COLUMNS,
+) -> IntoDataFrame:
+    """``columns`` of ``rows``: ``floats`` as nullable floats, ``counts`` as nullable
+    integers and the rest as strings."""
+    data = {name: [row[name] for row in rows] for name in columns}
     kinds = {
-        name: "float" if name in _FLOAT_COLUMNS else "count" if name in _COUNT_COLUMNS else "string"
-        for name in _FRAME_COLUMNS
+        name: "float" if name in floats else "count" if name in counts else "string"
+        for name in columns
     }
     if backend == "pandas":
         import pandas as pd

@@ -1025,13 +1025,15 @@ def _last_look(
     checkpoint: SequentialCheckpoint,
     scale: Scale,
     advisories: tuple[ReadoutAdvisory, ...],
+    *,
+    adjust: bool = True,
 ) -> dict[str, object]:
     """The estimate a fixed-horizon analysis of a monitored run's last look gives.
 
     A difference of means with its Welch standard error and Welch-Satterthwaite df, or the
     log lift a fixed-horizon row keeps, after a CUPED fit of the saved outcome and
-    covariate moments when the run fitted one. The run's own look-by-look covariate check
-    is replaced by the fixed-horizon one.
+    covariate moments when the run fitted one and ``adjust`` is set. The run's own
+    look-by-look covariate check is replaced by the fixed-horizon one.
     """
     control, treatment = checkpoint.control, checkpoint.treatment
     for arm in (control, treatment):
@@ -1041,7 +1043,7 @@ def _last_look(
                 _ARM_BELOW_TWO,
                 context | {"metric": member.metric, "n": arm.n, "method": row.method},
             )
-    if checkpoint.model.law == "adjusted_mean":
+    if checkpoint.model.law == "adjusted_mean" and adjust:
         arms = [_covariate_stats(member, control), _covariate_stats(member, treatment)]
         try:
             fit = fit_cuped(arms)
@@ -1216,6 +1218,52 @@ def _covariate_imbalance(
 def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Replication:
     """Freeze a registered comparison from a retained terminal run envelope."""
     return capture_record(member, envelope, scale=scale, stopped_early=False)
+
+
+def unadjusted_alternative(
+    member: Member,
+    envelope: AnalysisEnvelope,
+    *,
+    scale: Scale,
+    stopped_early: bool = False,
+    open_window_metric_hash: str | None = None,
+) -> tuple[bool, tuple[float, float, float | None] | None]:
+    """For a CUPED member whose record has an estimate: whether the run fitted its CUPED
+    slope from the data, and the unadjusted estimate, standard error and t degrees of
+    freedom of the same units, or None when the run keeps none.
+
+    A monitored run gives it from the outcome moments of its last look, and one whose
+    coefficient was fixed in advance fitted no slope; a run read at one fixed look gives
+    its unadjusted cell, captured as ``capture_record`` would with the same flags.
+    """
+    cell, _ = select_declared(member, envelope)
+    row = cell.retained_row()
+    checkpoint = _combinable_checkpoint(row)
+    if checkpoint is not None:
+        if checkpoint.model.law != "adjusted_mean":
+            return False, None
+        fields = _last_look(member, row, checkpoint, scale, (), adjust=False)
+    else:
+        try:
+            record = capture_record(
+                member.model_copy(update={"method": None}),
+                envelope,
+                scale=scale,
+                stopped_early=stopped_early,
+                open_window_metric_hash=open_window_metric_hash,
+            )
+        except InvalidRequestError as error:
+            # No unadjusted cell beside the CUPED decision.
+            if error.code != _TARGET.code:
+                raise
+            return True, None
+        fields = record.model_dump(include={"status", "y", "se", "reference_df"})
+    if fields["status"] != "available":
+        return True, None
+    return True, cast(
+        "tuple[float, float, float | None]",
+        (fields["y"], fields["se"], fields["reference_df"]),
+    )
 
 
 def capture_record(

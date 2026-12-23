@@ -32,10 +32,12 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import minimize
-from scipy.special import expit, log_expit, ndtr
+from scipy.special import expit, log_expit, ndtr, ndtri
 
-from increment.estimation._fit_input import validate_estimates
+from increment.errors import refuse
+from increment.estimation._fit_input import INVALID_FIT_INPUT, validate_estimates
 from increment.estimation._tail_inversion import invert_tail
+from increment.estimation.replication import IncludedAverage
 
 _Array = NDArray[np.float64]
 _Index = NDArray[np.int64]
@@ -66,6 +68,7 @@ _EXACT_SHARE = 0.002
 _ELEMENTS = 1 << 20
 _NEIGHBOURS = np.vstack([np.eye(3, dtype=np.int64), -np.eye(3, dtype=np.int64)])
 _LOG_HALF = log(0.5)
+_NORMAL_975 = -float(ndtri(0.025))
 
 
 class _Tail(Protocol):
@@ -421,6 +424,29 @@ class ProgramEffects:
         experiments."""
         k = len(self._y)
         return self._weighted_average(np.full(k, 1 / k))
+
+    def average_with_monitored(self, monitored: Sequence[bool]) -> IncludedAverage:
+        """Mean true effect of the fitted experiments, each ``monitored`` one taken from the
+        posterior and the others as measured.
+
+        The two parts' variances add, and the range is the estimate +/- 1.96 standard
+        errors. Only the monitored tests are corrected: the model's average of the whole
+        set is unreliable when effects are skewed and sizes differ.
+        """
+        flags = np.asarray(monitored, dtype=bool)
+        k = len(self._y)
+        if flags.shape != (k,):
+            refuse(INVALID_FIT_INPUT, reason="mark each fitted experiment monitored or not")
+        measured = ~flags[self._order]
+        point = float(self._y[measured].sum()) * self._scale / k
+        variance = float(self._se2[measured].sum()) * (self._scale / k) ** 2
+        if flags.any():
+            part = self._weighted_average(flags / k)
+            point += part.estimate
+            variance += part.sd**2
+        se = sqrt(variance)
+        half = _NORMAL_975 * se
+        return IncludedAverage(point, se, None, point - half, point + half)
 
     def _weighted_average(self, weights: _Array) -> PosteriorAverage:
         """Posterior mean and central 95% range of ``sum_i weights[i] theta_i``, for

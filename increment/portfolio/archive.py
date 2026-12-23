@@ -54,6 +54,7 @@ from increment._replication_evidence import (
     declared_ordinary_mean,
     run_not_added_reason,
     select_declared,
+    unadjusted_alternative,
 )
 from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
@@ -127,8 +128,15 @@ from increment.portfolio.ledger import (
     _check_registration,
     _check_timeline,
     _registered_by,
+    deployment_status,
+    summarize_decisions,
 )
 from increment.portfolio.program_report import _summarize_program
+from increment.portfolio.track_record import (
+    TrackRecord,
+    needs_unadjusted,
+    summarize_track_record,
+)
 from increment.store import SavedRun
 from increment.synthesis import (
     Member,
@@ -1987,9 +1995,9 @@ class ExperimentArchive:
         store: ResultsStore | None = None,
         summaries: IntoDataFrame | None = None,
         metric: str | None = None,
-        model: Literal["common", "exchangeable"],
+        model: Literal["common", "exchangeable"] = "exchangeable",
         scale: Literal["difference", "log_ratio"],
-        selection: Literal["outcome_independent"],
+        selection: Literal["outcome_independent"] = "outcome_independent",
         experiments: Sequence[str] | None = None,
         inclusion_rule: str | None = None,
         independence_basis: str | None = None,
@@ -2072,6 +2080,112 @@ class ExperimentArchive:
         result = synthesize(read.roster, cast("tuple[Replication, ...]", read.records))
         _note_summary_rows(result, read.summary_rows)
         return result
+
+    def track_record(
+        self,
+        program: str,
+        *,
+        store: ResultsStore | None = None,
+        summaries: IntoDataFrame | None = None,
+        metric: str | None = None,
+        experiments: Sequence[str] | None = None,
+        inclusion_rule: str | None = None,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
+        as_of: datetime | None = None,
+    ) -> TrackRecord:
+        """What a program's experiments achieved, what the next similar one may do, and
+        how often they won.
+
+        Selects and reads the experiments as ``combine`` does, from ``store``, ``summaries``
+        or both, on the difference scale, and judges each one alone. One that cannot be
+        used is left out and named with its reason: no run or row, no estimate, a failed
+        assignment check, units lost after assignment, or a run ``combine`` would refuse.
+        One whose result is less certain is included and named in a caution: assignment
+        not checked, fewer than 2,000 units in the smaller group, a covariate that differs
+        between groups under CUPED, CUPED with unequal groups, checked as it ran or
+        stopped early, or a recorded stop. A CUPED experiment with unequal groups uses its
+        unadjusted estimate when the smaller group has fewer than 1,000 units, or when too
+        many such experiments would bias the average; one without that estimate is left
+        out. A metric not declared with ``finite_variance`` is assumed to have it;
+        declared infinite, both lines are unavailable. Problems of the whole set refuse as
+        in ``combine``.
+
+        ``as_of`` gives the record as the archive stood then: the experiments registered
+        by then, each with the run on record just before it, and the decisions, launches
+        and stops available by then. An imported run counts from its ``pinned_at``.
+        Summary rows carry no date and are named in a caution. Without ``as_of`` the
+        record is taken now, and ``as_of`` holds that time. Decisions derived from saved
+        runs need ``store``; experiments without a decision rule are left out of
+        ``decisions`` and named in a caution.
+        """
+        method = "ExperimentArchive.track_record"
+        cutoff = _now() if as_of is None else _aware_cutoff(as_of, "the track record")
+        at = None if as_of is None else cutoff
+        read = self._read_set(
+            program,
+            method=method,
+            model="exchangeable",
+            scale="difference",
+            selection="outcome_independent",
+            keep_refusals=True,
+            store=store,
+            summaries=summaries,
+            metric=metric,
+            experiments=experiments,
+            inclusion_rule=inclusion_rule,
+            planned_split=planned_split,
+            at=at,
+        )
+        members = read.roster.members
+        resolved = dict(self._resolved_at([member.experiment_id for member in members], at))
+        roster: list[PortfolioExperiment] = []
+        without_rule: list[str] = []
+        launches = {}
+        stopped = []
+        alternatives = {}
+        for member, record in zip(members, read.records, strict=True):
+            eid = member.experiment_id
+            entry = self._entries[eid]
+            declared = self._programs[entry.program]
+            handle = read.handles.get(eid)
+            if _effective_rule(entry, declared) is None:
+                without_rule.append(eid)
+            else:
+                # Only a run already opened derives a decision, so none is opened twice.
+                row = None if handle is None else resolved[eid].rows[0]
+                roster.append(
+                    self._with_derived(
+                        cast("ResultsStore", store),
+                        eid,
+                        row=row,
+                        handle=handle,
+                        method=method,
+                        at=cutoff,
+                    )
+                )
+            launches[eid] = deployment_status(_timeline(eid, entry, declared), cutoff)
+            if any(stop.available_at <= cutoff for stop in entry.stops):
+                stopped.append(eid)
+            if handle is not None and isinstance(record, Replication) and needs_unadjusted(record):
+                alternatives[eid] = unadjusted_alternative(
+                    member,
+                    handle.envelope(),
+                    scale="difference",
+                    stopped_early=record.monitored,
+                    open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
+                )
+        return summarize_track_record(
+            read.roster,
+            read.records,
+            alternatives=alternatives,
+            decisions=summarize_decisions(roster, as_of=cutoff),
+            launches=launches,
+            stopped=stopped,
+            without_rule=without_rule,
+            undated=() if as_of is None else read.summary_rows.used,
+            window=self._programs[program].observation_window,
+            as_of=cutoff,
+        )
 
     def _read_set(  # noqa: PLR0913
         self,
