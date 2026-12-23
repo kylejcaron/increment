@@ -2602,14 +2602,14 @@ def _reason_sentence(reason: EvidenceReason) -> str:
     return _REASON_TEXT[reason.code]
 
 
-_LISTED = 10  # items a note names; the result's ``cautions`` keep every one
+_LISTED = 10  # items a note names; the result keeps every one
 
 
-def _listed(items: Sequence[str], separator: str = ", ") -> str:
-    """The first ``_LISTED`` items, and how many more ``cautions`` holds."""
+def _listed(items: Sequence[str], separator: str = ", ", *, where: str = "cautions") -> str:
+    """The first ``_LISTED`` items, and how many more the result's ``where`` holds."""
     more = len(items) - _LISTED
     shown = separator.join(items[:_LISTED])
-    return f"{shown} and {more:,} more (listed in cautions)" if more > 0 else shown
+    return f"{shown} and {more:,} more (listed in {where})" if more > 0 else shown
 
 
 def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
@@ -2861,13 +2861,15 @@ def synthesis_table(
             check = _member_check_text(reason)
             failed.setdefault(check, []).append(by_id[reason.context["experiment_id"]])
         source_notes.extend(
-            f"Experiments {check}: {', '.join(names)}." for check, names in failed.items()
+            f"Experiments {check}: {_listed(names, where='qualifications')}."
+            for check, names in failed.items()
         )
         if _MEMBER_CHECK_TEXT["assignment_check_failed"] in failed:
             source_notes.append(_FAILED_CHECK_ROUTE)
     for field, text in _SUMMARY_ROW_TEXT:
         if ids := getattr(result.summary_rows, field):
-            source_notes.append(f"{text}: {', '.join(by_id[eid] for eid in ids)}.")
+            names = _listed([by_id[eid] for eid in ids], where=f"summary_rows.{field}")
+            source_notes.append(f"{text}: {names}.")
     if unmatched := result.summary_rows.unmatched_rows:
         source_notes.append(
             f"Summary table rows that matched no experiment and metric here: {unmatched}. "

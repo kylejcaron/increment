@@ -483,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the check and save its record, or print only wall time with ``--timing``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timing", action="store_true")
+    parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--workers", type=int, default=5)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -492,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
         _require_committed_protocol(PROTOCOL)
     for name in _THREADS:
         os.environ.setdefault(name, "1")
-    seed = TIMING_SEED if args.timing else SEED
+    seed = TIMING_SEED if args.timing else args.seed
     fraction = TIMING_FRACTION if args.timing else 1
     started = time.perf_counter()
     with ProcessPoolExecutor(args.workers) as executor:

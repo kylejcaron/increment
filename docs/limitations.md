@@ -1915,6 +1915,10 @@ On the percent scale, skewed outcomes leave a bias in each lift after its
 small-sample correction, and that bias is shared by the experiments. It is
 measured from the set itself, and a mean interval it would make unreliable is
 withheld with `percent_skew_too_large`; the difference scale has no such bias.
+This rule was met up to 1,000 experiments in two of three
+[simulation runs](reference/validation-evidence.md#ev-percent-scale); at 1,000,
+with heavy-tailed outcomes and uneven groups, a caution can be missing slightly
+more often than the rule asks (94% flagged against 95%).
 On simulated sets, 7% or fewer of sets with smaller groups of 5,000 or more
 were cautioned and almost none were withheld; sets of small, very skewed groups
 are withheld more often, and more often the more experiments they hold.

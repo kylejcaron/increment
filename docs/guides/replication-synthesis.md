@@ -309,8 +309,10 @@ result does not record how many units each experiment filled.
   the combined estimate stays; combine on `scale="difference"` for an
   interval. CUPED records keep no relative variances, so in a set with CUPED
   experiments only the unadjusted ones count, by their share of the set. On
-  simulated sets of 10 to 1,000 experiments, shown intervals covered about 95%,
-  and sets whose interval fell short were flagged in at least 98% of draws
+  simulated sets of 10 to 1,000 experiments, shown intervals covered about 95%.
+  The rule was met up to 1,000 experiments in two of three runs; at 1,000, with
+  heavy-tailed outcomes and uneven groups, a caution can be missing slightly
+  more often than the rule asks (94% flagged against 95%)
   ([validation](../reference/validation-evidence.md#ev-percent-scale)).
 - If a registered experiment has no archived final result, use
   `Replication.missing(member, scale=roster.scale, reason="terminal_not_saved")`.

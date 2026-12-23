@@ -4698,6 +4698,24 @@ def test_member_check_notes_name_each_failed_check_and_its_experiments(checked_r
     assert not any("checkout-b" in note for note in notes)
     assert not [note for note in notes if _DOTTED_CODE.search(note) or "_not_" in note]
 
+    # A long list names ten experiments and says where every one is listed.
+    from increment.synthesis import SummaryRows, _note_summary_rows
+
+    many = tuple(
+        capture_replication(
+            _member(eid).model_copy(update={"finite_variance": None}),
+            _terminal(eid, n_control=200, n_treat=200),
+            scale="difference",
+        )
+        for eid in (f"n-{i:02d}" for i in range(12))
+    )
+    crowded = _synthesis((*checked_runs[1:], *many))
+    _note_summary_rows(crowded, SummaryRows(used=tuple(r.member.experiment_id for r in many)))
+    notes = _source_notes(synthesis_table(crowded).gt().as_raw_html())
+    for where in ("qualifications", "summary_rows"):
+        (note,) = [note for note in notes if f"and 2 more (listed in {where}" in note]
+        assert "n-09" in note and "n-10" not in note
+
 
 @pytest.mark.integration
 def test_filled_covariate_caution_is_a_note_below_the_table():

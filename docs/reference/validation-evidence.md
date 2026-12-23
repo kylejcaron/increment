@@ -494,9 +494,11 @@ its small-sample bias, the bias left after that correction measured against the
 range's standard error, and the track record's widened standard error
 ([guide](../guides/track-record.md#percent-changes)). The range is shown up to .05
 of its standard error, shown with `synthesis.percent_skew` to .15 and withheld
-past that, at any number of experiments; sets with CUPED estimates at equal
-groups have no limit on their number either. The rules are recomputed from the
-report by
+past that. The rule was met up to 1,000 experiments in two of three runs; at
+1,000, with heavy-tailed outcomes and uneven groups, a caution can be missing
+slightly more often than the rule asks (94% flagged against 95%). Sets with CUPED
+estimates at equal groups have no limit on their number. The rules are recomputed
+from the report by
 `tests/calibration/test_percent_scale.py::test_percent_ranges_meet_the_data_based_rule`.
 
 **Coverage:** Seed `2026122330`. Sets of 10, 30, 100, 300 and 1,000 experiments
@@ -535,7 +537,9 @@ was 87%. Reports: `helper:calibration/reports/percent_scale_repeat_1.json.gz`
 (uncompressed SHA-256
 `f8da365383e600cd369baaffbc3de4686bb7194d76c66a105e91587f8d631453`) and
 `helper:calibration/reports/percent_scale_repeat_2.json.gz` (uncompressed SHA-256
-`c7c7bdbdf532e8cb7d55f27cf5aaf9747f2ff374da955703cab3e04850b64b42`).
+`c7c7bdbdf532e8cb7d55f27cf5aaf9747f2ff374da955703cab3e04850b64b42`), from
+`uv run python -m calibration.percent_scale --seed 2026122332 --output <path>` and
+`uv run python -m calibration.percent_scale --seed 2026122333 --output <path>`.
 
 **Protocol and artifact:** `helper:calibration/protocols/percent_scale.md`
 (SHA-256 `fccad7c78866ae9eeff7df39838d42244572c0bcecc0e472788ef1f65d8794dd`,
