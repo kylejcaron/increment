@@ -8263,7 +8263,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** ratio metrics run under the window law; interval coverage is not simulated
+**Reason:** ratio metrics run under the window law; interval coverage is not calibrated
 
 **Stage:** request
 
@@ -8379,7 +8379,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** ratio metrics run under the window law; interval coverage is not simulated
+**Reason:** ratio metrics run under the window law; interval coverage is not calibrated
 
 **Stage:** request
 

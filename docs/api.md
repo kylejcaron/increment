@@ -370,8 +370,9 @@ values.
   `switchback_minimum_detectable_effect` and `switchback_required_blocks_or_units` accept the
   baseline, and `planning_baseline` returns it for a per-window pilot. Period and step may be
   omitted for this law (one step per window); an omitted allocation is derived as
-  `{control: 1 - p, treatment: p}`. Ratio metrics are supported, but their interval coverage is
-  not simulated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
+  `{control: 1 - p, treatment: p}`. Ratio metrics are supported, and their denominator is judged
+  for all units combined, so one unit with few windows does not disable the metric. Their interval
+  coverage is not calibrated; see the [per-window interval coverage](reference/switchback-inference.md#per-window-interval-coverage).
   `SwitchbackWindowBaseline` gains `mean_control` from a pilot with a positive control level and a non-ratio metric. `SwitchbackWindowPowerResult` gains `mde_relative` and `relative_bounds_probability`, with `mde_relative_unavailable_reason` and `relative_bounds_probability_unavailable_reason`; without a control level these report `not_requested`.
 
 - Per-window percent lift: a `BernoulliWindowOrder` switchback reports `lift`, `lift_lb` and

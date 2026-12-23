@@ -236,12 +236,27 @@ def _relative_variance(arm: ArmMoments) -> Fraction:
     return den.m2 / (arm.n * (arm.n - 1) * den.mean**2)
 
 
-def _denominator_arms(series: Sequence[SeriesMoments]) -> list[tuple[Arm, Fraction, int]]:
-    arms: list[tuple[Arm, Fraction, int]] = []
-    for s in series:
-        arms.append(("treatment", _relative_variance(s.treated), s.treated.n))
-        arms.append(("control", _relative_variance(s.control), s.control.n))
-    return arms
+def _denominator_arms(
+    series: Sequence[SeriesMoments], weights: Sequence[Fraction]
+) -> list[tuple[Arm, Fraction, float]]:
+    """Per arm: the squared coefficient of variation combined over series, and its dof.
+
+    Series combine as in the estimator, Σ w²·rel with Satterthwaite dof, so one
+    series with few windows counts only by its weight.
+    """
+    sides: tuple[tuple[Arm, list[ArmMoments]], ...] = (
+        ("treatment", [s.treated for s in series]),
+        ("control", [s.control for s in series]),
+    )
+    combined: list[tuple[Arm, Fraction, float]] = []
+    for name, arms in sides:
+        terms = [
+            (w, _relative_variance(arm), arm.n - 1) for w, arm in zip(weights, arms, strict=True)
+        ]
+        rel_var = _variance(terms)
+        if rel_var:
+            combined.append((name, rel_var, _dof(terms)))
+    return combined
 
 
 def window_difference(series: Sequence[SeriesMoments]) -> SwitchbackMetricFit:
@@ -296,7 +311,7 @@ def window_ratio(series: Sequence[SeriesMoments], *, alpha: float) -> Switchback
     point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
-    guard = denominator_guard(point, _denominator_arms(series), alpha)
+    guard = denominator_guard(point, _denominator_arms(series, weights), alpha)
     if guard is not None:
         return guard
     terms = _arm_terms(weights, window_arm_spread(series, ratio=True))
