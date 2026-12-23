@@ -4781,6 +4781,26 @@ def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
         assert _reason_text("synthesis.transformation_range") in cells[-1]
 
 
+@pytest.mark.integration
+def test_small_differences_keep_their_digits():
+    pytest.importorskip("coeftable")
+    from increment.synthesis import capture
+    from tests.test_replication_evidence import _member, _terminal
+
+    records = [
+        capture(_member(eid), _terminal(eid, effect=0.1), scale="difference")
+        for eid in ("checkout-a", "checkout-b")
+    ]
+    small = []
+    for record in records:
+        assert record.y is not None and record.se is not None
+        small.append(record.model_copy(update={"y": record.y * 1e-3, "se": record.se * 1e-3}))
+    result = _synthesis(small, model="exchangeable")
+    assert result.mean.point == pytest.approx(1e-4)
+    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    assert rows["Combined"][1][1].startswith("+0.0001")
+
+
 # Every caution a track record can carry, with a context of its shape.
 _TRACK_CAUTIONS = {
     "synthesis.metric_definitions_differ": {"experiment_groups": (("t-01",), ("t-02",))},

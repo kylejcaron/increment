@@ -18,7 +18,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from html import escape as escape_html
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -3102,7 +3102,11 @@ def track_record_table(
         else:
             result, note = fmt(line.estimate), ""
         if line.launch == "launched":
-            day = "" if line.launch_date is None else f" on {line.launch_date.date().isoformat()}"
+            day = (
+                ""
+                if line.launch_date is None
+                else f" on {line.launch_date.astimezone(UTC).date().isoformat()}"
+            )
             note = f"{note} Launched{day}.".strip()
         rows.append(("Each experiment", line.experiment_id, result, "", note))
 
@@ -3134,7 +3138,9 @@ def track_record_table(
     )
     return table.header(
         "Track record" if title is None else title,
-        f"As of {record.as_of.date().isoformat()}" if subtitle is None else subtitle,
+        f"As of {record.as_of.astimezone(UTC).date().isoformat()}"
+        if subtitle is None
+        else subtitle,
     )
 
 

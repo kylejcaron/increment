@@ -147,9 +147,12 @@ has twelve experiments on 28-day revenue per account, in USD.
 **Did these experiments help, on average?** `record.average` is the average of the
 included experiments' effects, losses included: here +$0.91 per account. The 95%
 range, +$0.67 to +$1.14, is where the average true effect of these experiments
-lies; a range built this way contains it 95% of the time. A true effect is what
-an experiment would show with unlimited units, without sampling noise. The
-average describes these experiments. It is not a forecast for the next one.
+should lie. On simulated programs such ranges held the true average about 95% of
+the time in most cases, and less often in
+[a few hard ones](../limitations.md#a-track-records-ranges-are-measured-not-guaranteed).
+A true effect is what an experiment would show with unlimited units, without
+sampling noise. The average describes these experiments. It is not a forecast for
+the next one.
 
 **What will the next one like these do?** `record.next_experiment` gives the
 chance that the true effect of the next similar experiment is an increase, 77%,
