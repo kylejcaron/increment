@@ -876,20 +876,20 @@ def projection(work: Path, units: list[Unit], workers: int) -> dict[str, Any]:
     }
 
 
-def _require_committed_protocol() -> None:
-    path = str(PROTOCOL.relative_to(_ROOT))
+def _require_committed_protocol(protocol: Path = PROTOCOL) -> None:
+    path = str(protocol.relative_to(_ROOT))
     tracked = _git("ls-files", "--error-unmatch", path).returncode == 0
     if not tracked or _git("diff", "--quiet", "HEAD", "--", path).returncode != 0:
         raise SystemExit(f"Commit {path} unchanged before the full run.")
 
 
-def _provenance() -> dict[str, Any]:
-    path = str(PROTOCOL.relative_to(_ROOT))
+def _provenance(protocol: Path = PROTOCOL) -> dict[str, Any]:
+    path = str(protocol.relative_to(_ROOT))
     return {
         "git_commit": _git("rev-parse", "HEAD").stdout.strip(),
         "git_dirty": bool(_git("status", "--porcelain").stdout.strip()),
         "protocol_commit": _git("log", "-1", "--format=%H", "--", path).stdout.strip(),
-        "protocol_sha256": sha256(PROTOCOL.read_bytes()).hexdigest(),
+        "protocol_sha256": sha256(protocol.read_bytes()).hexdigest(),
         "versions": {**_versions(), "platform": sys.platform},
     }
 

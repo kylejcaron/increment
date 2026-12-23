@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from math import log, sqrt
@@ -18,6 +19,7 @@ from scipy.stats import beta
 
 from calibration.program_track_record import (
     _FRACTION,
+    _THREADS,
     LAWS,
     LOOKS,
     POOL_CELLS,
@@ -28,12 +30,14 @@ from calibration.program_track_record import (
     _model_effects,
     _plain_bounds,
     _provenance,
+    _require_committed_protocol,
     _resample,
     build_pool,
 )
 from calibration.replication_synthesis import _lower_bound
 from increment.estimation.program_effects import fit_program_effects
 
+PROTOCOL = Path(__file__).with_name("protocols") / "program_track_record_check.md"
 SEED, TIMING_SEED = 2026122310, 2026122311
 PROGRAMS: tuple[tuple[str, float | None, str], ...] = (
     ("sparse_positive", 1.0, "win"),
@@ -154,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.timing and args.output is None:
         parser.error("--output is required")
+    if not args.timing:
+        _require_committed_protocol(PROTOCOL)
+    for name in _THREADS:
+        os.environ.setdefault(name, "1")
     seed = TIMING_SEED if args.timing else SEED
     reps, pool_reps = (PROGRAM_BATCH, 2_000) if args.timing else (PROGRAM_REPS, POOL_REPS)
     started = time.perf_counter()
@@ -192,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         "monitored": {"cells": cells, "pooled": pooled},
         "pools": checks,
         "passed": all(c["passed"] for c in (*pooled, *checks)),
-        **_provenance(),
+        **_provenance(PROTOCOL),
     }
     args.output.write_text(json.dumps(report, allow_nan=False, sort_keys=True, indent=1) + "\n")
     print(f"passed={report['passed']} in {wall:.0f} s; {args.output}")
