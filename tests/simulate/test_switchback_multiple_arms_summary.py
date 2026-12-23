@@ -253,9 +253,12 @@ def test_percent_lift_intervals_are_graded_like_the_error_rate(miss, again, disa
     assert _verdict_at_05(records)[0] == verdict
 
 
-def test_a_draw_without_a_standard_error_leaves_its_design_ungraded():
-    records = _raw_records(1.0)
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_a_draw_without_a_standard_error_leaves_its_design_ungraded(confirmed):
+    records = _raw_records(1.5 if confirmed else 1.0)
     records[0]["unavailable"]["B"] = 1
+    if confirmed:
+        records += _raw_records(1.0, prefix="v3c/")
     summarized = [summarize_record(record) for record in records]
     (cell,) = design_cells(summarized)
     assert {verdict for verdict, _, _ in cell["verdicts"].values()} == {"unsound"}

@@ -8,6 +8,8 @@ counts), plans from it at two and four times the pilot's cycles, and compares ea
 power with fresh experiments of that length drawn from the same law. A point is gated when its
 fresh power lies in [0.3, 0.95] and passes when the two differ by at most 0.05.
 
+The recorded run is in ``calibration/protocols/switchback_duration_validation.md``.
+
 Invoke with ``python -m calibration.switchback_duration_validation --out <file> [--rho 0 0.5]``.
 Existing output files are never overwritten.
 """

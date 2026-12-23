@@ -16,7 +16,7 @@ import gzip
 import json
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -357,10 +357,12 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             raise ValueError(
                 f"{design} has confirmation records but is a candidate at no level key"
             )
-        graded = {
-            name: _judge(design, confirmations, j) if name in candidates else original[j]
-            for j, name in enumerate(keys)
-        }
+        graded = {name: original[j] for j, name in enumerate(keys)}
+        for j, name in enumerate(keys):
+            if name in candidates:
+                confirmed = _judge(design, confirmations, j)
+                # New draws replace the rates, never the finding that the first draws are ungradable.
+                graded[name] = replace(confirmed, sound=confirmed.sound and original[j].sound)
         verdicts = {name: _verdict(judgment, level_for(name)) for name, judgment in graded.items()}
         cells.append(
             {

@@ -310,7 +310,7 @@ For a fixed-count schedule, a reported t-test is approximate: even with
 random assignment it can call a change more often than the chosen alpha.
 The [48-block example](../reference/switchback-inference.md#unadjusted-means-and-conversions)
 shows when that happens. More transactions per block do not fix it.
-The t test already allows for few stores or blocks: its interval widens as they get fewer.
+The interval gets wider with fewer stores or blocks, but that does not make the approximation exact.
 Be careful with a very skewed metric, such as revenue, when arms get unequal time. In one quick
 check with very skewed data, a 3:1 split of time called a change 5.8% to 6.5% of the time at an
 alpha of 5%, with 14 to 112 blocks; an equal split stayed under 5%. That check is not part of the
