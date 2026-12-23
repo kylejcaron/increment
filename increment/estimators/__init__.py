@@ -121,6 +121,7 @@ _EXPORTS = {
     "WireFormatError": ("increment.errors", "WireFormatError"),
     "Assignment": ("increment.semantics.assignment", "Assignment"),
     "ParallelAssignment": ("increment.semantics.assignment", "ParallelAssignment"),
+    "BernoulliWindowOrder": ("increment.semantics.assignment", "BernoulliWindowOrder"),
     "FixedCountOrder": ("increment.semantics.assignment", "FixedCountOrder"),
     "IndependentBernoulliOrder": ("increment.semantics.assignment", "IndependentBernoulliOrder"),
     "SharedScheduleOrder": ("increment.semantics.assignment", "SharedScheduleOrder"),
@@ -303,6 +304,9 @@ if TYPE_CHECKING:
         Assignment as Assignment,
     )
     from increment.semantics.assignment import (
+        BernoulliWindowOrder as BernoulliWindowOrder,
+    )
+    from increment.semantics.assignment import (
         FixedCountOrder as FixedCountOrder,
     )
     from increment.semantics.assignment import (
@@ -473,6 +477,7 @@ __all__ = [
     "WireFormatError",
     "Assignment",
     "ParallelAssignment",
+    "BernoulliWindowOrder",
     "FixedCountOrder",
     "IndependentBernoulliOrder",
     "SharedScheduleOrder",

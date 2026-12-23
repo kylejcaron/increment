@@ -20,12 +20,14 @@ from increment.errors import refuse as _refuse
 from increment.estimation.contrast import (
     SwitchbackMetricStats,
     UnavailableContrastStats,
+    WindowContrastStats,
     compute_contrast,
     unavailable_contrast,
 )
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.inference import Prior
 from increment.estimation.results import LiftEstimate
+from increment.semantics.assignment import BernoulliWindowOrder
 from increment.semantics.models import Metric
 from increment.sources import EvidenceSource
 
@@ -129,6 +131,7 @@ class ContrastHandler:
                 )
             if (
                 source.context.study.assignment.sequence.independence_unit == "unit_cycle"
+                and not isinstance(source.context.study.assignment.sequence, BernoulliWindowOrder)
                 and procedure.reference is None
                 and metric.type != "ratio"
                 and procedure.forecast_column is None
@@ -165,7 +168,10 @@ class ContrastHandler:
             computation = compute_contrast(evidence, procedure)
             results.extend(computation.results)
             if not computation.results:
-                assert isinstance(evidence, (SwitchbackMetricStats, UnavailableContrastStats))
+                assert isinstance(
+                    evidence,
+                    (SwitchbackMetricStats, WindowContrastStats, UnavailableContrastStats),
+                )
                 (failure,) = computation.failures.values()
                 results.append(unavailable_contrast(evidence, procedure, failure))
         rows = scope_contrast_results(

@@ -39,6 +39,7 @@ _REFUSALS = refusals(
             "with probability_ct=0.5."
         ),
         "definition.assignment.carryover_order_range": "carryover_order={carryover_order} must satisfy 0 <= carryover_order < observation_steps={observation_steps}; an order at or past observation_steps would discard the entire retained window",
+        "definition.assignment.bernoulli_window_periods": "a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})",
     },
 )
 _raise = raiser(_REFUSALS)
@@ -101,8 +102,22 @@ class FixedCountOrder(_AssignmentModel):
     independence_unit: Literal["unit_cycle", "shared_block"]
 
 
+class BernoulliWindowOrder(_AssignmentModel):
+    """Flip an independent coin for each switchback window.
+
+    A window is one cycle, so the law is used with ``periods_per_cycle=1``.
+    ``unit_cycle`` flips one coin per unit and window; ``shared_block`` flips
+    one coin per window for the whole roster.
+    """
+
+    scheme: Literal["bernoulli_window"] = "bernoulli_window"
+    probability_treated: float = Field(gt=0.0, lt=1.0)
+    independence_unit: Literal["unit_cycle", "shared_block"]
+
+
 AssignmentSequence = Annotated[
-    IndependentBernoulliOrder | SharedScheduleOrder | FixedCountOrder, Field(discriminator="scheme")
+    IndependentBernoulliOrder | SharedScheduleOrder | FixedCountOrder | BernoulliWindowOrder,
+    Field(discriminator="scheme"),
 ]
 
 
@@ -161,30 +176,35 @@ class SwitchbackAssignment(_AssignmentModel):
     @classmethod
     def _paired_periods(cls, value: Any) -> Any:
         """Keep the original two-period literal validation for paired orders."""
-        if isinstance(value, Mapping) and "periods_per_cycle" in value:
-            sequence = value.get("sequence")
-            scheme = (
-                sequence.get("scheme")
-                if isinstance(sequence, Mapping)
-                else getattr(sequence, "scheme", None)
-            )
-            if scheme != "fixed_count":
-                periods = value["periods_per_cycle"]
-                if periods != 2:
-                    from pydantic import ValidationError
+        if not isinstance(value, Mapping):
+            return value
+        sequence = value.get("sequence")
+        scheme = (
+            sequence.get("scheme")
+            if isinstance(sequence, Mapping)
+            else getattr(sequence, "scheme", None)
+        )
+        if scheme == "bernoulli_window":
+            # A window is one cycle: an omitted value means 1, and
+            # _interior_count refuses any other explicit value.
+            return value if "periods_per_cycle" in value else {**value, "periods_per_cycle": 1}
+        if "periods_per_cycle" in value and scheme != "fixed_count":
+            periods = value["periods_per_cycle"]
+            if periods != 2:
+                from pydantic import ValidationError
 
-                    raise ValidationError.from_exception_data(
-                        cls.__name__,
-                        [
-                            {
-                                "type": "literal_error",
-                                "loc": ("periods_per_cycle",),
-                                "input": periods,
-                                "ctx": {"expected": "2"},
-                            }
-                        ],
-                    )
-                return {**value, "periods_per_cycle": 2}
+                raise ValidationError.from_exception_data(
+                    cls.__name__,
+                    [
+                        {
+                            "type": "literal_error",
+                            "loc": ("periods_per_cycle",),
+                            "input": periods,
+                            "ctx": {"expected": "2"},
+                        }
+                    ],
+                )
+            return {**value, "periods_per_cycle": 2}
         return value
 
     @model_validator(mode="after")
@@ -197,11 +217,19 @@ class SwitchbackAssignment(_AssignmentModel):
                 periods_per_cycle=self.periods_per_cycle,
                 treated_periods=self.sequence.treated_periods,
             )
+        if isinstance(self.sequence, BernoulliWindowOrder) and self.periods_per_cycle != 1:
+            _raise(
+                "definition.assignment.bernoulli_window_periods",
+                periods_per_cycle=self.periods_per_cycle,
+            )
         return self
 
     @property
     def exposure(self) -> tuple[float, float]:
         """Declared control and treatment probabilities averaged over positions."""
+        if isinstance(self.sequence, BernoulliWindowOrder):
+            p = self.sequence.probability_treated
+            return 1 - p, p
         if isinstance(self.sequence, FixedCountOrder):
             m, k = self.sequence.treated_periods, self.periods_per_cycle
             return (k - m) / k, m / k
@@ -411,6 +439,7 @@ class AssignmentSpec:
 __all__ = [
     "AssignmentSpec",
     "Assignment",
+    "BernoulliWindowOrder",
     "FixedCountOrder",
     "IndependentBernoulliOrder",
     "ParallelAssignment",

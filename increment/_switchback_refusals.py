@@ -88,7 +88,20 @@ SWITCHBACK_EVENT_COVERAGE = RefusalSpec(
 )
 
 
-def _render_contrast_reference(*, metrics: tuple[str, ...], field: str | None = None) -> str:
+def _render_contrast_reference(
+    *, metrics: tuple[str, ...], field: str | None = None, reason: str | None = None
+) -> str:
+    if reason == "window_law_reference":
+        subject, remedy = (
+            (f"contrast references requested for {metrics}", " for those metrics")
+            if metrics
+            else ("contrast references", "")
+        )
+        return (
+            f"{subject} are not available under per-window coin-flip switchbacks: their "
+            "estimate is a window-level Welch t-test with no unit-cycle reference. "
+            f"Remove contrast_references{remedy}."
+        )
     requested = (
         f"contrast references requested for {metrics} are"
         if metrics
@@ -106,3 +119,39 @@ SWITCHBACK_CONTRAST_REFERENCE = RefusalSpec(
     CapabilityError,
     render=_render_contrast_reference,
 )
+
+
+def refuse_omitted_window_roles(
+    *,
+    period: str | None,
+    step: str | None,
+    scheme: str,
+    washout_steps: int,
+    observation_steps: int,
+    carryover_order: int,
+) -> None:
+    """Refuse an omitted period or step unless the window law makes it a constant."""
+    coin_flip = scheme == "bernoulli_window"
+    law = {
+        "scheme": scheme,
+        "washout_steps": washout_steps,
+        "observation_steps": observation_steps,
+        "carryover_order": carryover_order,
+    }
+    if period is None and not coin_flip:
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="period is required unless the schedule is a per-window coin-flip schedule",
+            field="period",
+            reason="period_required",
+            **law,
+        )
+    one_step = washout_steps == 0 and observation_steps == 1
+    if step is None and not (coin_flip and one_step and carryover_order == 0):
+        refuse(
+            SWITCHBACK_COLUMNS,
+            message="step is required unless each window of the coin-flip schedule has one step",
+            field="step",
+            reason="step_required",
+            **law,
+        )

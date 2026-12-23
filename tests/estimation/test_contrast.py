@@ -1,16 +1,29 @@
+import copy
 import math
+import pickle
+from fractions import Fraction
 from typing import Any, cast
 
 import pytest
 from scipy.stats import t as _t
 
 from increment.decision import ContrastDecisionProcedure, FixedInference, NoFamily
-from increment.errors import CapabilityError, InvalidRequestError
+from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.estimation.contrast import (
     ContrastPartition,
     ContrastStats,
+    SwitchbackMetricStats,
+    WindowContrastStats,
     estimate_contrast,
     reduce_contrast_partitions,
+)
+from increment.estimation.contrast_results import ContrastResult
+from increment.estimation.results import contrast_p_value, contrast_stat_sig
+from increment.estimation.switchback_windows import (
+    series_moments,
+    window_difference,
+    window_forecast_adjusted,
+    window_ratio,
 )
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 
@@ -340,3 +353,230 @@ class TestTinyAlphaContrastEndToEnd:
         estimate = result.estimate
         assert estimate is not None
         assert estimate.level == pytest.approx(0.95)
+
+
+A = ((True, True, False, False), (10, 12, 7, 9))
+B = ((True, True, True, False, False), (5, 9, 7, 4, 6))
+
+
+def _make_window_stats(*units, **overrides):
+    """Folds one (arms, outcomes[, denominators]) tuple per unit, as the reducer does."""
+    values: dict[str, Any] = {
+        "metric": "orders",
+        "aggregation": "sum",
+        "probability_ct": None,
+        "randomization_law": "bernoulli_window",
+        "independence_grain": "unit_cycle",
+        "carryover_order": 0,
+        "observation_steps": 1,
+        "retained_steps": 1,
+        "control_group": "control",
+        "treatment_group": "treatment",
+        "n_units": len(units),
+        "n_cycles": sum(len(unit[0]) for unit in units),
+        "periods_per_cycle": 1,
+        "treatment_probability": 0.5,
+        "series": tuple(series_moments(*unit) for unit in units),
+    }
+    values.update(overrides)
+    return WindowContrastStats(**values)
+
+
+def _window_procedure(**overrides):
+    """The window law takes no reference; a unit reference is refused."""
+    return _procedure(**{"reference": None, **overrides})
+
+
+def test_window_stats_produce_welch_row_with_fractional_dof():
+    (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure()).results
+    assert row.method == "switchback_window_welch_t"
+    assert row.reference == "window_welch_t"
+    assert row.reference_qualification is not None
+    assert row.dof == pytest.approx(73441 / 15233)
+    assert row.estimate is not None
+    assert row.estimate.value == pytest.approx(22 / 9)
+    half = _t.isf(0.025, 73441 / 15233) * math.sqrt(271 / 243)
+    assert row.estimate.lb == pytest.approx(22 / 9 - half, rel=1e-12)
+    assert row.estimate.ub == pytest.approx(22 / 9 + half, rel=1e-12)
+
+
+def test_window_result_round_trips_json_pickle_and_deepcopy():
+    (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure()).results
+    assert pickle.loads(pickle.dumps(row)) == row
+    assert copy.deepcopy(row) == row
+    assert ContrastResult.model_validate_json(row.model_dump_json()) == row
+
+
+def test_window_stats_need_no_reference_and_refuse_one():
+    stats = _make_window_stats(A, B)
+    assert estimate_contrast(stats, _window_procedure(reference=None)).results
+    with pytest.raises(CodedError) as caught:
+        estimate_contrast(stats, _window_procedure(reference=UnitCycleTApproximation()))
+    assert caught.value.code == "source.switchback.contrast_reference"
+    assert caught.value.context["metrics"] == ("orders",)
+    assert caught.value.context["reason"] == "window_law_reference"
+
+
+def test_window_verdict_reads_the_reported_p_value_at_the_boundary():
+    # Hand p: t = (22/9)/sqrt(271/243), dof = 73441/15233. Alpha does not move p.
+    p_hand = 2 * _t.sf((22 / 9) / math.sqrt(271 / 243), 73441 / 15233)
+    (row,) = estimate_contrast(_make_window_stats(A, B), _window_procedure(alpha=0.05)).results
+    p = contrast_p_value(row)
+    assert p == pytest.approx(p_hand, rel=1e-12)
+    assert p is not None
+    # alpha = p puts an interval bound on the null up to rounding; the verdict follows p < alpha.
+    for alpha, rejects in ((p, False), (math.nextafter(p, 1.0), True)):
+        (edge,) = estimate_contrast(
+            _make_window_stats(A, B), _window_procedure(alpha=alpha)
+        ).results
+        assert contrast_p_value(edge) == p
+        assert contrast_stat_sig(edge) is rejects
+
+
+def test_zero_variance_window_mean_reports_zero_standard_error_row():
+    stats = _make_window_stats(((True, True, False, False), (5, 5, 3, 3)))
+    (row,) = estimate_contrast(stats, _window_procedure()).results
+    assert row.failure_context is not None
+    assert (row.failure_code, row.failure_context["reason"]) == (
+        "evidence.p_value.unavailable",
+        "zero_standard_error",
+    )
+    assert row.estimate is not None and row.estimate.value == 2.0
+    assert row.standard_error == 0 and row.dof is None
+    assert row.estimate.lb is None and row.estimate.ub is None
+
+
+def test_window_stats_refuse_an_arm_with_one_window():
+    with pytest.raises(CodedError) as caught:
+        _make_window_stats(((True, False, False), (1, 2, 3)))
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_window_stats_refuse_a_series_outside_the_admission_rule():
+    # One treated window of four is below the two-per-arm admission floor.
+    with pytest.raises(CodedError) as caught:
+        _make_window_stats(((True, False, False, False), (1, 2, 3, 4)))
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_window_difference_overflow_reports_an_unavailable_row():
+    """Overflowing window moments are an unavailable row, not a refused contrast."""
+    huge = ((True, True, False, False), (1e308, 1.7e308, -1e308, -1.7e308))
+    (row,) = estimate_contrast(_make_window_stats(huge, B), _window_procedure()).results
+    assert row.failure_code == "evidence.p_value.unavailable"
+    assert row.failure_context is not None
+    assert row.failure_context["reason"] == "numeric_range"
+
+
+def _window_metric_fields(**overrides):
+    values: dict[str, Any] = {
+        "metric": "orders",
+        "aggregation": "ratio",
+        "probability_ct": None,
+        "randomization_law": "bernoulli_window",
+        "independence_grain": "unit_cycle",
+        "carryover_order": 0,
+        "observation_steps": 1,
+        "retained_steps": 1,
+        "control_group": "control",
+        "treatment_group": "treatment",
+        "n_units": 3,
+        "n_cycles": 6,
+        "periods_per_cycle": 1,
+        "treatment_probability": 0.5,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_window_law_is_refused_by_switchback_metric_stats():
+    with pytest.raises(CodedError) as caught:
+        SwitchbackMetricStats(**_window_metric_fields(), ratio_components=((Fraction(1),) * 4,) * 3)
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_window_law_is_refused_by_contrast_stats():
+    with pytest.raises(CodedError) as caught:
+        ContrastStats(
+            **_window_metric_fields(
+                aggregation="sum", reference_delta=1.0, mean_residual=0.0, m2_delta=1.0
+            )
+        )
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_window_stats_refuse_a_window_count_that_disagrees_with_the_series():
+    with pytest.raises(CodedError) as caught:
+        _make_window_stats(A, B, n_cycles=8)
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+def test_shared_block_window_stats_count_windows_against_blocks():
+    stats = _make_window_stats(
+        A, independence_grain="shared_block", n_units=2, n_blocks=4, n_cycles=8
+    )
+    (row,) = estimate_contrast(stats, _window_procedure()).results
+    assert row.method == "switchback_window_welch_t"
+    assert row.estimate is not None
+    fit = window_difference((series_moments(*A),))
+    assert fit.point is not None
+    assert row.estimate.value == pytest.approx(fit.point)
+
+
+def test_window_stats_refuse_a_non_window_randomization_law():
+    with pytest.raises(CodedError) as caught:
+        _make_window_stats(
+            A,
+            B,
+            randomization_law="independent_bernoulli_order",
+            periods_per_cycle=None,
+            treatment_probability=None,
+            probability_ct=0.5,
+        )
+    assert caught.value.code == "estimation.contrast.metric_components"
+
+
+FORECAST_UNITS = (
+    ((True, True, True, False, False, False), (10, 12, 11, 7, 9, 8), (9, 11, 10, 6, 8, 7)),
+    ((True, True, True, False, False, False), (5, 9, 7, 4, 6, 8), (5, 8, 6, 4, 5, 7)),
+)
+RATIO_UNITS = (
+    ((True, True, False, False), (10, 12, 7, 9), (2, 3, 2, 3)),
+    ((True, True, True, False, False), (5, 9, 7, 4, 6), (1, 2, 2, 1, 3)),
+)
+
+
+def test_forecast_adjusted_window_row_uses_the_forecast_route():
+    stats = _make_window_stats(
+        *((arms, ys) for arms, ys, _ in FORECAST_UNITS),
+        forecast_column="forecast",
+        window_rows=tuple(
+            tuple((arm, Fraction(y), Fraction(f)) for arm, y, f in zip(arms, ys, fs, strict=True))
+            for arms, ys, fs in FORECAST_UNITS
+        ),
+    )
+    (row,) = estimate_contrast(stats, _window_procedure(forecast_column="forecast")).results
+    point = window_forecast_adjusted(
+        [arms for arms, _, _ in FORECAST_UNITS],
+        [ys for _, ys, _ in FORECAST_UNITS],
+        [fs for _, _, fs in FORECAST_UNITS],
+    ).point
+    unadjusted = window_difference(
+        [series_moments(arms, ys) for arms, ys, _ in FORECAST_UNITS]
+    ).point
+    assert point is not None and unadjusted is not None
+    assert row.method == "switchback_window_welch_t"
+    assert row.estimate is not None
+    assert row.estimate.value == pytest.approx(point)
+    assert row.estimate.value != pytest.approx(unadjusted)
+
+
+def test_window_ratio_row_uses_the_ratio_route():
+    stats = _make_window_stats(*RATIO_UNITS, aggregation="ratio")
+    (row,) = estimate_contrast(stats, _window_procedure()).results
+    fit = window_ratio([series_moments(*unit) for unit in RATIO_UNITS], alpha=0.05)
+    assert row.method == "switchback_window_welch_t"
+    assert row.estimate is not None
+    assert fit.point is not None
+    assert row.estimate.value == pytest.approx(fit.point)
+    assert row.dof == pytest.approx(fit.dof)

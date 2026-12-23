@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 from increment._analysis_config import overlay_configs, resolve_configs
 from increment._evidence_loaders import day_axis_grains as _declared_day_axis_grains
 from increment._evidence_loaders import (
+    load_assignment_diagnostic,
     load_moments,
     load_moments_batch,
     load_unit_rows,
@@ -90,8 +91,9 @@ from increment._source_types import (
 from increment._trigger_integrity import (
     validate_trigger_fires_in_every_arm as _validate_trigger,
 )
-from increment.decision import DefinitionsArmAnalysisState
+from increment.decision import ContrastAnalysisState, DefinitionsArmAnalysisState
 from increment.errors import CapabilityError, CodedError, refuse
+from increment.semantics.assignment import BernoulliWindowOrder
 from increment.semantics.models import Breakout
 from increment.sources import BreakoutMomentsSource, EvidenceSource, require_operation
 
@@ -551,6 +553,16 @@ def acquire_health_scope(
 def health_population(src: EvidenceSource) -> Literal["assigned", "triggered"]:
     """Select the health report's capture population from its declaration."""
     return _view_population(src)
+
+
+def has_window_assignment_law(state: ContrastAnalysisState) -> bool:
+    """Whether the study's declared assignment law is per-window."""
+    return isinstance(state.source.context.study.assignment.sequence, BernoulliWindowOrder)
+
+
+def window_law_counts(src: EvidenceSource) -> Any:
+    """Acquire the per-window law's assigned window counts without reading outcomes."""
+    return load_assignment_diagnostic(src)
 
 
 def load_health_diagnostics(

@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal, localcontext
 from fractions import Fraction
 from functools import lru_cache
-from typing import Literal, NoReturn
+from typing import Literal, NoReturn, overload
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from scipy.optimize import brentq
@@ -27,13 +27,7 @@ from scipy.optimize import brentq
 from increment._unit_cycle import _refuse as _unit_refuse
 from increment._unit_cycle import unit_cycle_admission_rule
 from increment.compatibility import _conservative_divide
-from increment.errors import (
-    CodedModel,
-    InvalidRequestError,
-    RefusalSpec,
-    _safe_error_value,
-    refuse,
-)
+from increment.errors import CodedModel, InvalidRequestError
 from increment.estimation.contrast_results import IndependenceGrain, RandomizationLaw
 from increment.estimation.decision_types import ContrastDecisionProcedure
 from increment.power._noncentral_t import _scalar_power_from_nc
@@ -42,10 +36,23 @@ from increment.power._search import (
     bisect_first_true,
     float_from_ordinal,
     float_ordinal,
-    require_reason_when_null,
+)
+from increment.power._switchback_guards import (
+    _check_delta,
+    _check_target,
+    _invalid,
+    _require_null_reasons,
+    _search_sign,
 )
 from increment.power._validation import _as_count
-from increment.semantics.assignment import SwitchbackAssignment
+from increment.power.switchback_windows import (
+    SwitchbackWindowBaseline,
+    SwitchbackWindowPowerResult,
+    switchback_window_minimum_detectable_effect,
+    switchback_window_power,
+    switchback_window_required_size,
+)
+from increment.semantics.assignment import BernoulliWindowOrder, SwitchbackAssignment
 
 UnavailableReason = Literal[
     "not_requested",
@@ -59,58 +66,14 @@ UnavailableReason = Literal[
     "search_budget_exhausted",
 ]
 
-_REFUSALS = {
-    f"power.switchback.{name}": RefusalSpec(
-        f"power.switchback.{name}",
-        InvalidRequestError,
-        template="{message}",
-        keys=frozenset({"field", "value", "constraint", "route"}),
-    )
-    for name in (
+
+def _window_law_refusal() -> NoReturn:
+    _invalid(
         "baseline",
-        "roster",
-        "procedure",
-        "n",
-        "target_power",
-        "delta",
-        "result",
-        "bounded_model_required",
-    )
-}
-
-
-_ROUTES = {
-    "baseline": "Correct the switchback baseline declaration.",
-    "roster": "Correct the shared roster declaration.",
-    "procedure": "Use a procedure compatible with the switchback baseline.",
-    "n": "Provide a valid independent unit or block count.",
-    "target_power": "Provide a finite target power strictly between zero and one.",
-    "delta": "Provide a finite effect value within the declared effect domain.",
-    "result": "Construct or serialize a result satisfying its declared invariants.",
-    "bounded_model_required": "Use aggregation='sum' with the additive contribution model.",
-}
-
-
-def _invalid(
-    name: str,
-    message: str,
-    *,
-    field: str | None = None,
-    value: object = None,
-    constraint: str | None = None,
-    route: str | None = None,
-) -> NoReturn:
-    refuse(
-        _REFUSALS[f"power.switchback.{name}"],
-        message=message,
-        field=field or name,
-        value=(
-            tuple(_safe_error_value(item) for item in value)
-            if isinstance(value, (tuple, list))
-            else _safe_error_value(value)
-        ),
-        constraint=constraint or message,
-        route=route or _ROUTES[name],
+        "Per-window coin-flip schedules plan with SwitchbackWindowBaseline.",
+        field="assignment.sequence.scheme",
+        value="bernoulli_window",
+        route="Use SwitchbackWindowBaseline with the per-window planners.",
     )
 
 
@@ -165,6 +128,8 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackBaseline:
+        if isinstance(self.assignment.sequence, BernoulliWindowOrder):
+            _window_law_refusal()
         if self.aggregation == "any":
             _invalid(
                 "bounded_model_required",
@@ -261,7 +226,10 @@ class SwitchbackBaseline(CodedModel, BaseModel):
 
     @property
     def randomization_law(self) -> RandomizationLaw:
-        return self.assignment.sequence.scheme
+        sequence = self.assignment.sequence
+        if isinstance(sequence, BernoulliWindowOrder):
+            _window_law_refusal()
+        return sequence.scheme
 
     @property
     def independence_grain(self) -> IndependenceGrain:
@@ -305,31 +273,18 @@ class SwitchbackPowerResult(CodedModel, BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> SwitchbackPowerResult:
-        for field in (
-            "n",
-            "df",
-            "delta",
-            "standard_error",
-            "power",
-            "mde_abs",
-            "admission_probability",
-        ):
-            reason = (
-                "mde_unavailable_reason" if field == "mde_abs" else f"{field}_unavailable_reason"
-            )
-            require_reason_when_null(
-                getattr(self, field),
-                getattr(self, reason),
-                name=field,
-                invalid=lambda message, field=field, reason=reason: _invalid(
-                    "result",
-                    message,
-                    field=field,
-                    value=(getattr(self, field), getattr(self, reason)),
-                    constraint=message,
-                    route="Set an unavailable reason exactly when the corresponding value is null.",
-                ),
-            )
+        _require_null_reasons(
+            self,
+            {
+                "n": "n_unavailable_reason",
+                "df": "df_unavailable_reason",
+                "delta": "delta_unavailable_reason",
+                "standard_error": "standard_error_unavailable_reason",
+                "power": "power_unavailable_reason",
+                "mde_abs": "mde_unavailable_reason",
+                "admission_probability": "admission_probability_unavailable_reason",
+            },
+        )
         if (self.n is None) != (self.df is None) or (self.n is not None and self.df != self.n - 1):
             _invalid(
                 "result",
@@ -468,17 +423,6 @@ def _check_n(n: object) -> int:
             constraint="integer in [2, 2**53], excluding bool",
         )
     return count
-
-
-def _check_target(target: float) -> None:
-    if not math.isfinite(target) or not 0 < target < 1:
-        _invalid(
-            "target_power",
-            "target_power must be finite and strictly between zero and one",
-            field="target_power",
-            value=target,
-            constraint="finite value strictly between 0 and 1",
-        )
 
 
 _ADMISSION_PRECISIONS = (80, 160, 320)
@@ -698,37 +642,45 @@ def _inside(delta: float, baseline: SwitchbackBaseline) -> bool:
     )
 
 
+@overload
 def switchback_achieved_power(
     n: int,
     delta: float,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
-) -> SwitchbackPowerResult:
+) -> SwitchbackPowerResult: ...
+
+
+@overload
+def switchback_achieved_power(
+    n: int,
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> SwitchbackWindowPowerResult: ...
+
+
+def switchback_achieved_power(
+    n: int,
+    delta: float,
+    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
     """Noncentral-t planning power at SE=sqrt(V(delta)/n), df=n-1.
 
     A true zero variance is unavailable. Positive variance below float range
     remains positive for power calculation; only an unrepresentable SE is null.
     Effects are normalized to binary64 before calculation and recording.
+
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
+    normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows (shared grain).
     """
+
+    if isinstance(baseline, SwitchbackWindowBaseline):
+        return switchback_window_power(n, delta, baseline, procedure)
+
     n = _check_n(n)
-    try:
-        delta = float(delta)
-    except (TypeError, ValueError, OverflowError):
-        _invalid(
-            "delta",
-            "delta must be a finite binary64 value",
-            field="delta",
-            value=delta,
-            constraint="finite binary64 value",
-        )
-    if not math.isfinite(delta):
-        _invalid(
-            "delta",
-            "delta must be finite",
-            field="delta",
-            value=delta,
-            constraint="finite real value",
-        )
+    delta = _check_delta(delta)
     baseline, procedure, reason = _prepare(baseline, procedure)
     if reason is not None:
         return _result(baseline, procedure, n=n, delta=delta, reason=reason)
@@ -831,15 +783,6 @@ def _required_nc(n: int, procedure: ContrastDecisionProcedure, target: float) ->
         )
     except (ValueError, RuntimeError):
         return None
-
-
-def _search_sign(procedure: ContrastDecisionProcedure) -> int:
-    """Return the signed effect direction used by inverse planning."""
-    if procedure.alternative == "less" or (
-        procedure.alternative == "two-sided" and procedure.preferred_direction == "decrease"
-    ):
-        return -1
-    return 1
 
 
 def _certify_effect(
@@ -1025,13 +968,53 @@ def _constant_mde(
     )
 
 
+def _conditional_target(
+    n: int, baseline: SwitchbackBaseline, target_power: float
+) -> float | Literal["unattained", "numerical_resolution"]:
+    """Power required given an admissible schedule, or why no effect can reach the target."""
+    bounds = _admission_bounds(n, baseline)
+    if bounds is None:
+        return "numerical_resolution"
+    admission_low, admission_high = bounds
+    if admission_high <= Fraction(target_power):
+        # Conditional power is a survival probability below 1 at every finite delta, so a
+        # rescaled target >= 1 is unattainable (equality included, as at the asymptote). Report
+        # "unattained" before _required_nc sees it: with a=0 it would return None and misreport
+        # "numerical_resolution". Admission is not monotone in blocks; probability_ct nearer 0.5 raises the both-orders probability.
+        return "unattained"
+    if admission_low <= Fraction(target_power):
+        # The enclosure straddles the target, so the ceiling is undecided at this resolution.
+        return "numerical_resolution"
+    return target_power / _published_admission(bounds)
+
+
+@overload
 def switchback_minimum_detectable_effect(
     n: int,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
     *,
     target_power: float,
-) -> SwitchbackPowerResult:
+) -> SwitchbackPowerResult: ...
+
+
+@overload
+def switchback_minimum_detectable_effect(
+    n: int,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackWindowPowerResult: ...
+
+
+def switchback_minimum_detectable_effect(
+    n: int,
+    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
     """First favorable absolute effect attaining target_power, analytically inverted.
 
     Write delta=null_abs+sign*x, x>=0, and V=a*x²+2*b*x+c. The derivative
@@ -1039,7 +1022,17 @@ def switchback_minimum_detectable_effect(
     otherwise the curve increases to sqrt(n/a) (or infinity when a=0).
     A zero-variance maximum is excluded. c=0 is a constant positive
     half-line; a=c=0 is wholly degenerate. Asymptote equality is unattained.
+
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, inverting
+    B times the normal-tail power, at n >= 1 units (unit grain) or n >= 4 windows
+    (shared grain).
     """
+
+    if isinstance(baseline, SwitchbackWindowBaseline):
+        return switchback_window_minimum_detectable_effect(
+            n, baseline, procedure, target_power=target_power
+        )
+
     n = _check_n(n)
     _check_target(target_power)
 
@@ -1049,20 +1042,10 @@ def switchback_minimum_detectable_effect(
     baseline, procedure, reason = _prepare(baseline, procedure)
     if reason is not None:
         return failed(reason)
-    bounds = _admission_bounds(n, baseline)
-    if bounds is None:
-        return failed("numerical_resolution")
-    admission_low, admission_high = bounds
-    if admission_high <= Fraction(target_power):
-        # Conditional power is a survival probability below 1 at every finite delta, so a
-        # rescaled target >= 1 is unattainable (equality included, as at the asymptote). Report
-        # "unattained" before _required_nc sees it: with a=0 it would return None and misreport
-        # "numerical_resolution". Admission is not monotone in blocks; probability_ct nearer 0.5 raises the both-orders probability.
-        return failed("unattained")
-    if admission_low <= Fraction(target_power):
-        # The enclosure straddles the target, so the ceiling is undecided at this resolution.
-        return failed("numerical_resolution")
-    target_power_given_admissible = target_power / _published_admission(bounds)
+    conditional = _conditional_target(n, baseline, target_power)
+    if isinstance(conditional, str):
+        return failed(conditional)
+    target_power_given_admissible = conditional
     sign = _search_sign(procedure)
     null = procedure.null_abs
     a, b, c = _coefficients(baseline, null, sign)
@@ -1183,13 +1166,33 @@ def _joint_requirement(
     return bisect_first_true(low + 1, high, reaches)
 
 
+@overload
 def switchback_required_blocks_or_units(
     delta: float,
     baseline: SwitchbackBaseline,
     procedure: ContrastDecisionProcedure,
     *,
     target_power: float,
-) -> SwitchbackPowerResult:
+) -> SwitchbackPowerResult: ...
+
+
+@overload
+def switchback_required_blocks_or_units(
+    delta: float,
+    baseline: SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackWindowPowerResult: ...
+
+
+def switchback_required_blocks_or_units(
+    delta: float,
+    baseline: SwitchbackBaseline | SwitchbackWindowBaseline,
+    procedure: ContrastDecisionProcedure,
+    *,
+    target_power: float,
+) -> SwitchbackPowerResult | SwitchbackWindowPowerResult:
     """Smallest integer independent N>=2 meeting target, with df=N-1 each time.
 
     For fixed delta, V(delta)>0 is fixed and the reference is the one-sample
@@ -1202,9 +1205,19 @@ def switchback_required_blocks_or_units(
     Shared-schedule admission breaks it: the product of conditional power and the both-orders
     probability bounds the search from below, and candidates from that bound are scanned in order.
     The exact-integer float reference range is capped at 2**53.
+    A SwitchbackWindowBaseline dispatches to the per-window closed form, B times the
+    normal-tail power, searched at n >= 1 units (unit grain) or n >= 4 windows (shared
+    grain).
     """
+
+    if isinstance(baseline, SwitchbackWindowBaseline):
+        return switchback_window_required_size(
+            delta, baseline, procedure, target_power=target_power
+        )
+
     _check_target(target_power)
     first = switchback_achieved_power(2, delta, baseline, procedure)
+    assert isinstance(first, SwitchbackPowerResult)
     assert first.delta is not None
     delta = first.delta
     baseline, procedure = first.baseline, first.procedure

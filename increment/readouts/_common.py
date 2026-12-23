@@ -184,6 +184,26 @@ _register_warning(
 )
 
 
+_register_warning(
+    "readouts.switchback.few_minority_windows",
+    IncrementWarning,
+    lambda *, minority_arm, retained_windows, threshold: (
+        f"switchback: the {minority_arm!r} arm has {retained_windows} windows in the "
+        f"estimate, fewer than {threshold}; the interval may be unreliable."
+    ),
+)
+
+
+_register_warning(
+    "readouts.switchback.excluded_units",
+    IncrementWarning,
+    lambda *, excluded_units, units: (
+        f"switchback: the estimate covers {units - excluded_units} of {units} units; "
+        f"{excluded_units} were left out of the estimate."
+    ),
+)
+
+
 def _sequential_inference(plan: CompiledDecisionPlan):
     """Return the optional sequential runtime object; fixed is a sentinel."""
     return plan.inference if isinstance(plan.inference, SEQUENTIAL_POLICIES) else None

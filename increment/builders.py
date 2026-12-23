@@ -194,7 +194,10 @@ def _bind_definitions(
     if isinstance(experiment.design, SwitchbackDeclaration):
         from increment._study import SwitchbackObservationDesign, SwitchbackStudyEnvelope
         from increment.decision import ContrastContext, compile_contrast_procedures
-        from increment.query.switchback_source import SwitchbackWarehouseSource
+        from increment.query.switchback_source import (
+            SwitchbackWarehouseSource,
+            resolve_window_identification,
+        )
         from increment.semantics.design import Randomized
         from increment.switchback import (
             default_unit_cycle_references,
@@ -218,6 +221,10 @@ def _bind_definitions(
             forecast_columns=forecast_columns,
             forecasts_from_plan=True,
         )
+        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
+        verify_sql_admission_matches_execution(defs, con)
+        # The run re-validates these labels against the pinned schedule before any read.
+        design = resolve_window_identification(con, experiment.design, design)
         context = ContrastContext(
             study_id=experiment.name,
             study=SwitchbackStudyEnvelope(
@@ -233,8 +240,6 @@ def _bind_definitions(
             procedures=procedures,
             contrast_references=references,
         )
-        session = WarehouseSession(con, defs, source_snapshot_evidence=source_snapshot_evidence)
-        verify_sql_admission_matches_execution(defs, con)
         session.drop_materialized()
         source = SwitchbackWarehouseSource(session, experiment.design, context)
         binding = bind_source(
@@ -428,8 +433,8 @@ def _bind_switchback(  # noqa: PLR0913
     *,
     unit: str,
     cycle: str,
-    period: str,
-    step: str,
+    period: str | None = None,
+    step: str | None = None,
     group: str,
     metrics: MetricsArg,
     identification: Randomized,
@@ -458,7 +463,12 @@ def _bind_switchback(  # noqa: PLR0913
         schedule=schedule,
         pre_assignment_forecasts=pre_assignment_forecasts,
     )
-    binding = bind_source(cast(Any, source), identification)
+    # A per-window declaration may omit its allocation; the panel fills it from the realized
+    # labels, so the design to bind is the one the source carries.
+    bound = identification
+    if identification.allocation is None:
+        bound = cast(Any, source.context).study.identification
+    binding = bind_source(cast(Any, source), bound)
     return SourceBinding(binding.state, input_backend=_input_backend_of(frame))
 
 
@@ -1012,8 +1022,8 @@ def from_switchback_frame(  # noqa: PLR0913
     *,
     unit: str,
     cycle: str,
-    period: str,
-    step: str,
+    period: str | None = None,
+    step: str | None = None,
     group: str,
     metrics: MetricsArg,
     identification: Randomized,

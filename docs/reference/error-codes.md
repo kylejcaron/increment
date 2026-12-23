@@ -3310,6 +3310,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.semantics.loader`, `increment.semantics.models`
 
+<span id="definition.assignment.bernoulli_window_periods"></span>
+
+### `definition.assignment.bernoulli_window_periods`
+
+**Cause and message:**
+
+<p>a bernoulli_window cycle is one window: use periods_per_cycle=1 (got {periods_per_cycle})</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `periods_per_cycle`
+
+**Registering modules:** `increment.semantics.assignment`
+
 <span id="definition.assignment.carryover_order_range"></span>
 
 ### `definition.assignment.carryover_order_range`
@@ -14086,6 +14102,54 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.estimation.sitewide`
 
+<span id="estimation.switchback.denominators_mixed"></span>
+
+### `estimation.switchback.denominators_mixed`
+
+**Cause and message:**
+
+<p>partitions must both carry denominators or neither</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
+<span id="estimation.switchback.denominators_required"></span>
+
+### `estimation.switchback.denominators_required`
+
+**Cause and message:**
+
+<p>ratio estimators need denominators in every window</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
+<span id="estimation.switchback.window_alignment"></span>
+
+### `estimation.switchback.window_alignment`
+
+**Cause and message:**
+
+<p>window arms, outcomes, denominators and forecasts must align one entry per window within each series; observed lengths {lengths}</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `lengths`
+
+**Registering modules:** `increment.estimation.switchback_windows`
+
 <span id="estimation.tails.unresolvable"></span>
 
 ### `estimation.tails.unresolvable`
@@ -19564,7 +19628,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L192).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L193).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19580,7 +19644,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L207).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L208).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19708,7 +19772,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L181).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/decision.py#L182).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21420,7 +21484,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.bounded_model_required"></span>
 
@@ -21436,7 +21500,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.delta"></span>
 
@@ -21452,7 +21516,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.n"></span>
 
@@ -21468,7 +21532,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.procedure"></span>
 
@@ -21484,7 +21548,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.result"></span>
 
@@ -21500,7 +21564,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.roster"></span>
 
@@ -21516,7 +21580,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.switchback.target_power"></span>
 
@@ -21532,7 +21596,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `message`, `route`, `value`
 
-**Registering modules:** `increment.power.switchback`
+**Registering modules:** `increment.power._switchback_guards`
 
 <span id="power.tau_b"></span>
 
@@ -23196,7 +23260,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_dispatch.py#L37).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_evidence_dispatch.py#L39).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25576,7 +25640,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L36).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L37).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -25584,7 +25648,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `message`
 
-**Registering modules:** `increment._study`, `increment.switchback`
+**Registering modules:** `increment._study`, `increment.query.switchback_source`, `increment.switchback`
 
 <span id="source.frame.switchback.metric"></span>
 
@@ -26094,9 +26158,9 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Error class:** `CapabilityError`
 
-**Context keys:** `field`, `metrics`
+**Context keys:** `field`, `metrics`, `reason`
 
-**Registering modules:** `increment._evidence_refusals`, `increment._switchback_refusals`
+**Registering modules:** `increment._evidence_refusals`, `increment._switchback_refusals`, `increment.estimation.contrast`, `increment.switchback`
 
 <span id="source.switchback.float_fact"></span>
 

@@ -2467,7 +2467,7 @@ def _validate_switchback_schedule(
     cycles: Sequence[int],
     step_domain: range,
     periods_per_cycle: int = 2,
-    treated_periods: int = 1,
+    treated_periods: int | None = 1,
     reject_missingness: Callable[..., NoReturn],
     reject_schedule: Callable[..., NoReturn],
 ) -> SwitchbackSchedule:
@@ -2562,9 +2562,9 @@ def _validate_switchback_schedule(
     labels = np.asarray(cells[group].to_list(), dtype=object).reshape(shape)
     units = tuple(cells[unit].gather_every(cycle_count * periods_per_cycle).to_list())
     treated = labels == treatment
-    valid = (single & (treated | (labels == control))).all(axis=2) & (
-        treated.sum(axis=2) == treated_periods
-    )
+    valid = (single & (treated | (labels == control))).all(axis=2)
+    if treated_periods is not None:
+        valid &= treated.sum(axis=2) == treated_periods
     if not valid.all():
         # Report the first offending unit-cycle in stable unit order.
         offending = next(
