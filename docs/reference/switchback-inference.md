@@ -632,7 +632,8 @@ Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
   repetitions under Welch. The forecast-adjusted interval is usable in 11 of 2,000, so its
   coverage is not an estimate.
 - Ratio metrics are not part of this calibration. In a quick simulation of 20 units, 14 daily
-  windows and p = .8, the false-positive rate was about 6% at a nominal 5%. When each arm has
+  windows, p = .8 and a denominator with a within-unit coefficient of variation of 0.4, the
+  false-positive rate was about 6% at a nominal 5%. When each arm has
   only a few windows and the numerator does not move with the denominator, the ratio is
   biased: by about 4% of its level in that design. More windows or a more even split reduce it.
 

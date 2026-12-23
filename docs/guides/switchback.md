@@ -562,8 +562,9 @@ takes the window assignment and reports the chance the planned schedule cannot b
   unit with few windows does not disable the metric. The metric has a point but no test
   (`weak_denominator`) only when an arm's combined denominator is too noisy. Interval
   coverage is not calibrated, and two limits matter with few windows:
-    - With 20 units, 14 daily windows and an 80/20 split, a quick simulation gave a
-      false-positive rate of about 6% when testing at 5%.
+    - With 20 units, 14 daily windows, an 80/20 split and a denominator that varies by
+      about 40% from day to day, a quick simulation gave a false-positive rate of about
+      6% when testing at 5%.
     - When each arm has only a few windows and the numerator does not move with the
       denominator, the ratio is biased: by about 4% of its level in that design. Use more
       windows or a more even split.
