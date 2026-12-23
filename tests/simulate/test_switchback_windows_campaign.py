@@ -125,32 +125,33 @@ def _assert_relative_matches(batch, r, exact_row):
 
 
 def test_float_estimators_match_exact_estimators_with_dropped_units():
-    arms = np.zeros((2, 3, 8), dtype=bool)
+    arms = np.zeros((3, 3, 8), dtype=bool)
     arms[0, 0, 0] = True  # unit 0: one treated window, dropped
     arms[0, 1, :3] = True  # unit 1: three treated, kept
     arms[0, 2, ::2] = True  # unit 2: four treated, kept
     arms[1, 0, 0] = True  # unit 0: dropped again
-    arms[1, 1, :2] = True  # unit 1: exactly two treated, kept, but the forecast fit is refused
+    arms[1, 1, :2] = True  # unit 1: exactly two treated, kept
     arms[1, 2, ::2] = True  # unit 2: kept
+    arms[2, 1, :2] = True  # unit 1: kept alone, so the forecast fit is refused
     rng = np.random.default_rng(5)
     y = rng.normal(50.0, 2.0, size=arms.shape)
     f = rng.normal(50.0, 2.0, size=arms.shape)
     difference = window_difference_batch(arms, y)
     adjusted = window_forecast_adjusted_batch(arms, y, f)
-    for r in range(2):
-        exact_difference, _ = _exact_on_kept(arms[r], y[r], f[r])
+    for r in range(3):
+        exact_difference, exact_adjusted = _exact_on_kept(arms[r], y[r], f[r])
         assert exact_difference.center is not None
         assert (difference.point[r], difference.se[r], difference.dof[r]) == pytest.approx(
             (float(exact_difference.center), exact_difference.se, exact_difference.dof), rel=1e-9
         )
-    _, exact_adjusted = _exact_on_kept(arms[0], y[0], f[0])
-    assert exact_adjusted.center is not None
-    assert (adjusted.point[0], adjusted.se[0], adjusted.dof[0]) == pytest.approx(
-        (float(exact_adjusted.center), exact_adjusted.se, exact_adjusted.dof), rel=1e-9
-    )
-    _, refused = _exact_on_kept(arms[1], y[1], f[1])
-    assert refused.center is None
-    assert not np.isfinite(adjusted.point[1])
+        if r == 2:
+            assert exact_adjusted.reason == "insufficient_replicates"
+            assert not adjusted.available[r]
+            continue
+        assert exact_adjusted.center is not None
+        assert (adjusted.point[r], adjusted.se[r], adjusted.dof[r]) == pytest.approx(
+            (float(exact_adjusted.center), exact_adjusted.se, exact_adjusted.dof), rel=1e-9
+        )
 
 
 def test_zero_variance_control_withholds_relative_bounds():

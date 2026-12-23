@@ -13,7 +13,6 @@ from fractions import Fraction
 from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation.switchback_metrics import (
     Arm,
-    Reason,
     SwitchbackMetricFit,
     denominator_guard,
     point_value,
@@ -22,6 +21,8 @@ from increment.estimation.switchback_metrics import (
 
 _Value = int | Fraction | Decimal
 _Moments = tuple[int, Fraction, Fraction]
+_Window = tuple[Fraction, Fraction]  # forecast, outcome
+_Term = tuple[Fraction, Fraction, int | Fraction]  # weight, variance, degrees of freedom
 
 _REFUSALS = refusals(
     InvalidRequestError,
@@ -225,11 +226,11 @@ def _arm_terms(
     return terms
 
 
-def _variance(terms: Sequence[tuple[Fraction, Fraction, int]]) -> Fraction:
+def _variance(terms: Sequence[_Term]) -> Fraction:
     return sum((w * w * v for w, v, _ in terms), Fraction(0))
 
 
-def _dof(terms: Sequence[tuple[Fraction, Fraction, int]]) -> float:
+def _dof(terms: Sequence[_Term]) -> float:
     """Satterthwaite degrees of freedom; requires a positive variance."""
     variance = _variance(terms)
     denominator = sum((w**4 * v * v / df for w, v, df in terms), Fraction(0))
@@ -352,91 +353,102 @@ def window_forecast_adjusted(
     outcomes: Sequence[Sequence[_Value]],
     forecasts: Sequence[Sequence[_Value]],
 ) -> SwitchbackMetricFit:
-    """Forecast-adjusted difference per series, read from raw windows.
+    """Forecast-adjusted difference, with one forecast slope per arm shared by all series.
 
-    Within each arm, y is regressed on the forecast; each arm's intercept is taken
-    at the series' pooled forecast mean. Variance is HC2, and series are weighted
-    by their share of retained windows.
+    Series are weighted by their share of retained windows. A slope of each series' own
+    would leave a bias that more series do not shrink.
     """
     if not (len(arms) == len(outcomes) == len(forecasts)):
         _raise(
             "estimation.switchback.window_alignment",
             lengths=(len(arms), len(outcomes), len(forecasts)),
         )
-    rows: list[tuple[list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]]] = []
+    treated: list[list[_Window]] = []
+    control: list[list[_Window]] = []
     for flags, ys, fs in zip(arms, outcomes, forecasts, strict=True):
         if not (len(flags) == len(ys) == len(fs)):
             _raise(
                 "estimation.switchback.window_alignment",
                 lengths=(len(flags), len(ys), len(fs)),
             )
-        triples = list(zip(flags, ys, fs, strict=True))
-        treated = [(Fraction(f), Fraction(y)) for t, y, f in triples if t]
-        control = [(Fraction(f), Fraction(y)) for t, y, f in triples if not t]
-        rows.append((treated, control))
-    if not rows or any(min(len(t), len(c)) < 3 for t, c in rows):
+        rows = [(t, (Fraction(f), Fraction(y))) for t, y, f in zip(flags, ys, fs, strict=True)]
+        treated.append([row for t, row in rows if t])
+        control.append([row for t, row in rows if not t])
+    # Each arm spends one residual dof on its slope, so a lone series needs a third window.
+    fewest = 3 if len(arms) == 1 else 2
+    if not arms or any(min(len(t), len(c)) < fewest for t, c in zip(treated, control, strict=True)):
         return SwitchbackMetricFit(reason="insufficient_replicates")
 
-    counts = [len(t) + len(c) for t, c in rows]
+    counts = [len(flags) for flags in arms]
     total = sum(counts)
-    center = Fraction(0)
-    unleveraged = True
-    terms: list[tuple[Fraction, Fraction, int]] = []
-    for count, (treated, control) in zip(counts, rows, strict=True):
-        w = Fraction(count, total)
-        pooled = sum((f for f, _ in treated + control), Fraction(0)) / count
-        treated_fit = _hc2_intercept(treated, pooled)
-        if not isinstance(treated_fit, tuple):
-            return SwitchbackMetricFit(reason=treated_fit)
-        control_fit = _hc2_intercept(control, pooled)
-        if not isinstance(control_fit, tuple):
-            return SwitchbackMetricFit(reason=control_fit)
-        center += w * (treated_fit[0] - control_fit[0])
-        if treated_fit[1] is None or control_fit[1] is None:
-            unleveraged = False
-            continue
-        terms.append((w, treated_fit[1], len(treated) - 2))
-        terms.append((w, control_fit[1], len(control) - 2))
+    weights = [Fraction(count, total) for count in counts]
+    anchors = [
+        sum((f for f, _ in t + c), Fraction(0)) / count
+        for t, c, count in zip(treated, control, counts, strict=True)
+    ]
+    treated_fit = _shared_slope_level(treated, weights, anchors)
+    control_fit = _shared_slope_level(control, weights, anchors)
+    if treated_fit is None or control_fit is None:
+        return SwitchbackMetricFit(reason="rank_deficient")
+    center = treated_fit[0] - control_fit[0]
     point = point_value(center)
     if point is None:
         return SwitchbackMetricFit(reason="numeric_range")
-    if not unleveraged:
+    if treated_fit[1] is None or control_fit[1] is None:
         return SwitchbackMetricFit(point=point, reason="high_leverage", center=center)
+    terms = treated_fit[1] + control_fit[1]
     variance = _variance(terms)
     if not variance:
         return SwitchbackMetricFit(point=point, reason="zero_spread", center=center)
     return with_variance(point, center, variance, _dof(terms))
 
 
-def _hc2_intercept(
-    pairs: Sequence[tuple[Fraction, Fraction]], center: Fraction
-) -> tuple[Fraction, Fraction | None] | Reason:
-    """Intercept at `center` of y on the forecast within one arm, with its HC2 variance.
+def _rounded(value: Fraction) -> Fraction:
+    """`value` to 128 significant bits, far below the binary64 resolution of a reported result.
 
-    The variance is None when an observation has leverage 1, where HC2 is undefined.
+    HC2 terms have unrelated denominators, so their exact sum grows with every window.
     """
-    n = len(pairs)
-    f_mean = sum((f for f, _ in pairs), Fraction(0)) / n
-    y_mean = sum((y for _, y in pairs), Fraction(0)) / n
-    c = [f - f_mean for f, _ in pairs]
-    sxx = sum((x * x for x in c), Fraction(0))
+    scale = Fraction(2) ** (128 - value.numerator.bit_length() + value.denominator.bit_length())
+    return round(value * scale) / scale
+
+
+def _shared_slope_level(
+    series: Sequence[Sequence[_Window]],
+    weights: Sequence[Fraction],
+    anchors: Sequence[Fraction],
+) -> tuple[Fraction, list[_Term] | None] | None:
+    """One arm's weighted level at each series' mean forecast, with its HC2 variance terms.
+
+    The fit is y on series intercepts and one forecast slope. Returns None when the forecast
+    never varies within a series; the terms are None when a window has leverage 1, where HC2
+    is undefined.
+    """
+    centered: list[tuple[int, list[_Window]]] = []
+    level = gap = sxx = sxy = Fraction(0)
+    for rows, w, anchor in zip(series, weights, anchors, strict=True):
+        n = len(rows)
+        f_mean = sum((f for f, _ in rows), Fraction(0)) / n
+        y_mean = sum((y for _, y in rows), Fraction(0)) / n
+        deviations = [(f - f_mean, y - y_mean) for f, y in rows]
+        level += w * y_mean
+        gap += w * (f_mean - anchor)
+        sxx += sum((x * x for x, _ in deviations), Fraction(0))
+        sxy += sum((x * e for x, e in deviations), Fraction(0))
+        centered.append((n, deviations))
     if not sxx:
-        return "rank_deficient"
-    beta = (
-        sum(
-            (x * (y - y_mean) for x, (_, y) in zip(c, pairs, strict=True)),
-            Fraction(0),
-        )
-        / sxx
-    )
-    intercept = y_mean + beta * (center - f_mean)
-    xbar = f_mean - center
-    variance = Fraction(0)
-    for x, (_, y) in zip(c, pairs, strict=True):
-        leverage = Fraction(1, n) + x * x / sxx
-        if leverage == 1:
-            return intercept, None
-        weight = Fraction(1, n) - xbar * x / sxx
-        resid = (y - y_mean) - beta * x
-        variance += weight * weight * resid * resid / (1 - leverage)
-    return intercept, variance
+        return None
+    slope = sxy / sxx
+    level -= slope * gap
+    tilt = gap / sxx
+    terms: list[_Term] = []
+    for (n, deviations), w in zip(centered, weights, strict=True):
+        variance = Fraction(0)
+        for x, e in deviations:
+            slack = 1 - Fraction(1, n) - x * x / sxx
+            if not slack:
+                return level, None
+            influence = (w / n - tilt * x) * (e - slope * x)
+            variance += _rounded(influence * influence / slack)
+        # The slope's one degree of freedom is shared equally by the series.
+        terms.append((Fraction(1), variance, n - 1 - Fraction(1, len(series))))
+    return level, terms

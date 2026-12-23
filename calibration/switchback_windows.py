@@ -273,32 +273,39 @@ def window_difference_batch(arms: np.ndarray, outcomes: np.ndarray) -> WindowBat
 
 
 def _hc2_arm(
-    outcomes: np.ndarray, forecasts: np.ndarray, mask: np.ndarray, pooled: np.ndarray
+    outcomes: np.ndarray,
+    forecasts: np.ndarray,
+    mask: np.ndarray,
+    pooled: np.ndarray,
+    weights: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Intercept at the pooled forecast mean, and its HC2 variance, for one arm per series."""
+    """Weighted level of one arm at each series' pooled forecast mean, per rep, with the HC2
+    variance and dof of each series. All series share the arm's forecast slope."""
     n = mask.sum(axis=2).astype(float)
     safe = np.maximum(n, 1)
     f_mean = np.where(mask, forecasts, 0.0).sum(axis=2) / safe
     y_mean = np.where(mask, outcomes, 0.0).sum(axis=2) / safe
-    c = np.where(mask, forecasts - f_mean[..., None], 0.0)
-    sxx = (c * c).sum(axis=2)
-    beta = (c * (outcomes - y_mean[..., None])).sum(axis=2) / sxx
-    intercept = y_mean + beta * (pooled - f_mean)
-    xbar = (f_mean - pooled)[..., None]
-    leverage = 1.0 / safe[..., None] + c * c / sxx[..., None]
-    weight = 1.0 / safe[..., None] - xbar * c / sxx[..., None]
-    resid = (outcomes - y_mean[..., None]) - beta[..., None] * c
-    contribution = np.where(mask, weight * weight * resid * resid / (1.0 - leverage), 0.0)
-    return intercept, contribution.sum(axis=2), n
+    x = np.where(mask, forecasts - f_mean[..., None], 0.0)
+    e = np.where(mask, outcomes - y_mean[..., None], 0.0)
+    sxx = (x * x).sum(axis=(1, 2))
+    slope = (x * e).sum(axis=(1, 2)) / sxx
+    gap = (weights * (f_mean - pooled)).sum(axis=1)
+    level = (weights * y_mean).sum(axis=1) - slope * gap
+    leverage = 1.0 / safe[..., None] + x * x / sxx[:, None, None]
+    influence = (weights / safe)[..., None] - (gap / sxx)[:, None, None] * x
+    resid = e - slope[:, None, None] * x
+    contribution = np.where(mask, (influence * resid) ** 2 / (1.0 - leverage), 0.0)
+    kept = np.maximum((n > 0).sum(axis=1, keepdims=True), 1)
+    return level, contribution.sum(axis=2), n - 1 - 1 / kept
 
 
 def window_forecast_adjusted_batch(
     arms: np.ndarray, outcomes: np.ndarray, forecasts: np.ndarray
 ) -> WindowBatch:
-    """Forecast-adjusted difference (Lin fit per arm, HC2) over kept series.
+    """Forecast-adjusted difference (one slope per arm, HC2) over kept series.
 
-    A rep is unavailable when a kept series has fewer than three windows in an arm,
-    as the exact estimator refuses the whole metric then.
+    A rep is unavailable without a kept series, or when its only kept series has two
+    windows in an arm.
     """
     arms, outcomes = _validate(arms, outcomes)
     forecasts = np.asarray(forecasts, dtype=float)
@@ -306,20 +313,23 @@ def window_forecast_adjusted_batch(
         raise ValueError("forecasts must match outcomes in shape")
     with np.errstate(divide="ignore", invalid="ignore"):
         kept = _kept(arms)
-        n1 = arms.sum(axis=2)
-        n0 = arms.shape[2] - n1
-        usable = kept.any(axis=1) & ((~kept) | ((n1 >= 3) & (n0 >= 3))).all(axis=1)
-        raw = np.where(kept, (n1 + n0).astype(float), 0.0)
+        raw = np.where(kept, float(arms.shape[2]), 0.0)
         total = raw.sum(axis=1, keepdims=True)
         weights = np.divide(raw, total, out=np.zeros_like(raw), where=total > 0)
         pooled = forecasts.mean(axis=2)
-        t_int, t_var, t_n = _hc2_arm(outcomes, forecasts, arms, pooled)
-        c_int, c_var, c_n = _hc2_arm(outcomes, forecasts, ~arms, pooled)
-        center = (weights * np.where(kept, t_int - c_int, 0.0)).sum(axis=1)
-        variances = np.stack([t_var, c_var], axis=-1)
-        variances = np.where(kept[..., None], variances, 0.0)
-        dfs = np.stack([t_n - 2, c_n - 2], axis=-1)
-        combined = _combine(weights, variances, dfs, center, usable)
+        treated = arms & kept[..., None]
+        control = ~arms & kept[..., None]
+        t_level, t_var, t_dof = _hc2_arm(outcomes, forecasts, treated, pooled, weights)
+        c_level, c_var, c_dof = _hc2_arm(outcomes, forecasts, control, pooled, weights)
+        smaller = np.minimum(treated.sum(axis=(1, 2)), control.sum(axis=(1, 2)))
+        usable = smaller - kept.sum(axis=1) - 1 >= 1  # Residual dof of the smaller arm.
+        combined = _combine(
+            np.ones_like(weights),  # The variances already carry the weights.
+            np.stack([t_var, c_var], axis=-1),
+            np.stack([t_dof, c_dof], axis=-1),
+            t_level - c_level,
+            usable,
+        )
         return WindowBatch(**combined, **_unsupported(combined["available"]))
 
 

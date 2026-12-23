@@ -447,14 +447,16 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         SwitchbackVerdict(
             "supported",
             None,
-            "forecast adjustment runs under the window law with at least three windows per arm",
+            "forecast adjustment fits one slope per arm, shared across units, and needs no more than "
+            "the two windows per arm of a kept unit; a single series needs three",
             f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_forecast_adjusted_matches_frame_route",
             "request",
         ),
         frame=SwitchbackVerdict(
             "supported",
             None,
-            "forecast adjustment runs under the window law with at least three windows per arm",
+            "forecast adjustment fits one slope per arm, shared across units, and needs no more than "
+            "the two windows per arm of a kept unit; a single series needs three",
             f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
             "request",
         ),

@@ -339,9 +339,11 @@ def test_warehouse_window_metrics_match_frame_route(
 
 @pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
 def test_warehouse_window_forecast_adjusted_matches_frame_route(tmp_path, independence):
-    # Forecast adjustment needs three treated and three control windows per series; B6 has 3/3.
+    # A6 has two treated windows; a shared schedule is one series, which needs three.
     units = (
-        {"b": B6} if independence == "unit_cycle" else {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+        {"a": A6, "b": B6}
+        if independence == "unit_cycle"
+        else {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
     )
     warehouse = _warehouse_rows(
         tmp_path,
@@ -830,14 +832,14 @@ _METRIC_KEY = {"orders": "orders", "orders_per_session": "ratio_orders", "orders
 
 
 def _units_for(metric, independence):
-    # Forecast adjustment needs three treated and three control windows per series.
-    if metric == "orders_adj":
-        return (
-            {"b": B6}
-            if independence == "unit_cycle"
-            else {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
-        )
-    return {"a": A6, "b": B6} if independence == "unit_cycle" else {"a": A6, "b": S6}
+    if independence == "unit_cycle":
+        return {"a": A6, "b": B6}
+    # A shared schedule is one series, and forecast adjustment then needs three windows per arm.
+    return (
+        {"a": B6, "b": (B6[0], (6, 8, 9, 5, 4, 6))}
+        if metric == "orders_adj"
+        else {"a": A6, "b": S6}
+    )
 
 
 def _omitted_row(tmp_path, units, *, independence, metric, columns, missing_roles=()):

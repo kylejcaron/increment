@@ -366,8 +366,10 @@ values.
   declaration. Estimates are per store per window over kept units with at least two windows in
   each arm; `excluded_units` counts the dropped units, and `readouts.switchback.excluded_units`
   warns about them. `readouts.switchback.few_minority_windows` warns below 40 windows in the
-  smaller arm. Forecast-adjusted metrics need at least three windows per arm in every kept unit;
-  a kept unit with exactly two windows makes the metric unavailable (`insufficient_replicates`).
+  smaller arm. Forecast-adjusted metrics fit one forecast slope per arm, shared across units, so
+  adding units shrinks the bias from estimating it. They need no more windows per unit than that,
+  except that a shared schedule or a single kept unit needs three windows in each arm. See
+  [per-window forecast adjustment](reference/switchback-inference.md#per-window-forecast-adjustment).
 - Planning: `SwitchbackWindowBaseline` (with `from_control_windows` for recorded untreated
   history) and `SwitchbackWindowPowerResult`. `switchback_achieved_power`,
   `switchback_minimum_detectable_effect` and `switchback_required_blocks_or_units` accept the

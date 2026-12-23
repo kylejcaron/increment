@@ -773,9 +773,11 @@ adding stores to the same schedule does not add independent draws.
 
 To size a coin-flip test before running it, read [plan from history first](#plan-from-history-first). It builds the window baseline from untreated history with `SwitchbackWindowBaseline.from_control_windows`.
 
-A forecast-adjusted metric needs at least three windows per arm in every kept unit. A
-kept unit with exactly two windows in an arm makes the whole metric unavailable
-(`insufficient_replicates`).
+A forecast-adjusted metric fits one forecast slope per arm, shared across stores. A store
+needs no more than the two windows per arm above. The exception is an estimate with a single
+series, which is one coin for the whole roster or only one kept store: it needs three windows
+per arm, and otherwise the metric is unavailable (`insufficient_replicates`). See
+[how forecast adjustment is computed](../reference/switchback-inference.md#per-window-forecast-adjustment).
 
 The readout warns with `readouts.switchback.few_minority_windows` when the smaller arm has
 fewer than 40 windows. The [measured interval coverage](../reference/switchback-inference.md#per-window-interval-coverage)

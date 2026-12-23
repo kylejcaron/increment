@@ -442,8 +442,8 @@ def test_ratio_and_forecast_metrics_run_under_window_law():
     ratio = _run_window_frame({"a": A6, "b": B6}, metrics=("orders_per_session",))
     assert ratio["orders_per_session"].method == "switchback_window_welch_t"
     assert ratio["orders_per_session"].estimate.value == pytest.approx(5 / 4, rel=1e-12)
-    # Forecast adjustment needs three treated and three control windows per series; B6 has 3/3.
-    forecast = _run_window_frame({"b": B6}, metrics=("orders_adj",))["orders_adj"]
+    # A6 has two treated windows, which is enough when B6 shares the forecast slope.
+    forecast = _run_window_frame({"a": A6, "b": B6}, metrics=("orders_adj",))["orders_adj"]
     assert forecast.method == "switchback_window_welch_t"
     assert forecast.estimate is not None
 

@@ -755,7 +755,7 @@ count. `admission_probability` reports `B`.
 ### Per-window interval coverage
 
 The calibration in `calibration/protocols/switchback_windows.md` simulates the Welch t
-interval and the forecast-adjusted (Lin) interval under per-window coin flips: 2,000
+interval and the forecast-adjusted interval under per-window coin flips: 2,000
 repetitions per cell, Gaussian outcomes, AR(1) correlation `ρ` between windows. Only
 Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
 
@@ -772,12 +772,12 @@ Gaussian outcomes were simulated; skewed or heavy-tailed outcomes were not.
   table, not repeated here.
 - Unit grain with 2 or 4 units, 48 windows, p = .8 (19.2 and 38.4 minority windows):
   Welch coverage .937 to .950. Reported, not gated.
-- The forecast-adjusted interval is available in fewer than 2,000 repetitions in nine
-  cells, because a kept unit with exactly two windows in an arm makes it unavailable.
-  `coverage_forecast_adjusted` is computed on the available repetitions only.
+- The forecast-adjusted interval covers .940 to .961 in the 36 unit-grain cells and is
+  available in every repetition. On a shared schedule it covers .9515 to .959, except at 48
+  windows and p = .8, where it covers .9319 (ρ = 0) and .9242 (ρ = .95) and is unavailable in
+  4 and 7 of 2,000 repetitions. These simulated forecasts are linearly related to the outcome.
 - The extra diagnostic cell (20 units, 14 windows, p = .8, minority count 56) refuses no
-  repetitions under Welch. The forecast-adjusted interval is usable in 11 of 2,000, so its
-  coverage is not an estimate.
+  repetitions. Welch coverage is .9575 and forecast-adjusted coverage is .958.
 - Ratio metrics are not part of this calibration; their interval coverage is not calibrated.
 
 ### Per-window ratios
@@ -805,6 +805,35 @@ denominators:
 Its degrees of freedom are Satterthwaite's over those terms. When
 `t(1 − alpha/2, dof)² · rel ≥ 1`, `weak_denominator` keeps the point only and names the arm.
 A shared schedule counts as one unit.
+
+### Per-window forecast adjustment
+
+Each arm has one forecast slope, shared by all kept units, and the two arms keep separate
+slopes. A slope for each unit would leave a bias of order one over the windows per unit that
+adding units does not shrink. In one arm, for window `j` of unit `s`, with `ȳ_s` and `f̄_s` the
+unit's mean outcome and forecast in the arm, `n_s` its window count there and `F_s` its mean
+forecast over all its windows:
+
+    x = f − f̄_s,    e = y − ȳ_s,    Sxx = Σ x²,    b = Σ x·e / Sxx
+    gap = Σ w_s · (f̄_s − F_s),      level = Σ w_s · ȳ_s − b · gap
+
+The sums for `Sxx` and `b` run over every unit and window in the arm. The point is the treated
+level minus the control level. The variance is HC2, which scales each squared residual up by
+its leverage `h`. Unit `s` contributes, in each arm:
+
+    v_s = Σ_j (w_s / n_s − x · gap / Sxx)² · (e − b·x)² / (1 − h),    h = 1/n_s + x²/Sxx
+
+The degrees of freedom are Satterthwaite's over those terms, each with `n_s − 1 − 1/K` for `K`
+kept units. A shared schedule counts as one unit.
+
+- `insufficient_replicates`: no unit is kept, or the only one has two windows in an arm.
+- `rank_deficient`: the forecast is constant within every unit in an arm. There is no point.
+- `high_leverage`: one window has `h = 1`, so only the point is reported.
+
+The false-positive evidence is a quick simulation, not a calibration. At a nominal 5%, false
+positives were 4.3% to 5.3% over seven designs with 20 to 200 units, 28 to 112 windows and
+50/50 to 80/20 splits, where the forecast-outcome relation was linear or quadratic. Other
+relations, skewed outcomes and fewer units with a curved relation are not covered by it.
 
 ## Response meaning and independent certification
 
