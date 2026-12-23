@@ -505,7 +505,7 @@ def _records_without_wall_seconds(out):
 
 @pytest.mark.integration
 def test_worker_records_match_serial_run_in_cell_order(tmp_path):
-    # the first cell draws 20,000 replicates and the second 5,000, so with two workers
+    # the first cell takes 20,000 Monte Carlo draws and the second 5,000, so with two workers
     # the second finishes first; the output must still lead with the first
     selector = ",".join(
         [
