@@ -189,10 +189,29 @@ def _collect(
     )
 
 
-def _window_law_check(population: Population, stats: Any) -> HealthCheck:
-    """Check the per-window law on the assigned window counts the readout uses."""
+def _window_law_check(binding: SourceBinding, population: Population) -> HealthCheck:
+    """Check the per-window law on the assigned window counts the readout uses.
+
+    A schedule with too few windows per arm in every unit has no counts to test, so the
+    check is unavailable. Any other refusal means the schedule itself is invalid and raises.
+    """
     from increment.estimation.assignment_integrity import window_law_integrity
 
+    try:
+        stats = window_law_counts(binding.source)
+    except InvalidRequestError as refusal:
+        if (
+            refusal.code != "source.frame.switchback.schedule"
+            or refusal.context.get("reason") != "insufficient_windows_per_arm"
+        ):
+            raise
+        return HealthCheck(
+            check="assigned_allocation",
+            analysis_population=population,
+            availability="unavailable",
+            code=refusal.code,
+            context={**dict(refusal.context), "reason": str(refusal)},
+        )
     integrity = window_law_integrity(stats)
     if integrity.status not in {"failed", "not_rejected"}:
         return HealthCheck(
@@ -231,7 +250,7 @@ def _allocation_check(
     check_name = "assigned_allocation" if population == "assigned" else "triggered_balance"
     if population == "assigned" and isinstance(binding.state, ContrastAnalysisState):
         if has_window_assignment_law(binding.state):
-            return _window_law_check(population, window_law_counts(binding.source))
+            return _window_law_check(binding, population)
         return HealthCheck(
             check=check_name,
             analysis_population=population,
