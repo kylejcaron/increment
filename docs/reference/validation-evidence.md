@@ -541,6 +541,24 @@ was 87%. Reports: `helper:calibration/reports/percent_scale_repeat_1.json.gz`
 `uv run python -m calibration.percent_scale --seed 2026122332 --output <path>` and
 `uv run python -m calibration.percent_scale --seed 2026122333 --output <path>`.
 
+**New-effect ranges past 30 experiments:** a second protocol measured the range for
+one new experiment at 30, 100, 300 and 1,000 experiments, for corrected percent
+lifts and for equal-group CUPED on both scales. All 15 checks passed. When effects
+follow a Normal law, `combine`'s new-setting range covered 98.6% to 99.7%, wider
+than it needs to be; with a few very large effects in both directions it covered
+89% to 95%. The track record's next-experiment range covered 95.3% to 96.0% over
+1,280 sets per class when effects followed a Normal law or its model, and
+94% of 1,080 sets under skewed or sparse effects. Those 1,080 sets are recorded,
+not judged. Protocol: `helper:calibration/protocols/percent_new_effect.md`
+(SHA-256 `669d549e78e5b330c346304d5219851f01ec1866267132a1899be1ff5dfaf568`,
+committed at `badc1a8ff`). Report: `helper:calibration/reports/percent_new_effect.json.gz`
+(uncompressed SHA-256
+`4145a68f34e78623c97a60526180871d98258e9a30099aea27270ca39c10317e`), seed
+`2026122340`, 501 seconds. Regenerate it with
+`uv run python -m calibration.percent_new_effect --output <path>`. The rule is
+recomputed by
+`tests/calibration/test_percent_new_effect.py::test_new_effect_ranges_meet_the_rule`.
+
 **Protocol and artifact:** `helper:calibration/protocols/percent_scale.md`
 (SHA-256 `fccad7c78866ae9eeff7df39838d42244572c0bcecc0e472788ef1f65d8794dd`,
 committed at `d503ff3f4`); `helper:calibration/reports/percent_scale.json.gz`
