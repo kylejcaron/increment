@@ -458,9 +458,13 @@ result = run(experiment, reader)
   naming `step`.
 
 In a warehouse declaration, write the same design with `period: null` and `step: null` in
-`columns`. An omitted column still means a column with that name. `health_check` on a window
-schedule that cannot be admitted refuses with `insufficient_windows_per_arm`, as frame
-construction does.
+`columns`. An omitted column still means a column with that name.
+
+If no unit has enough windows in each arm, `run` refuses with
+`source.frame.switchback.schedule` and reason `insufficient_windows_per_arm`. On a warehouse
+schedule `health_check` still returns its report: the `assigned_allocation` check is
+unavailable, with the same code and the window counts of up to 20 units. A dataframe refuses
+earlier, in `from_switchback_frame`.
 
 ### Plan from history first
 
