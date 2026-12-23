@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
@@ -50,7 +51,10 @@ def test_committed_summaries_and_pages_regenerate_from_their_records(kind, tmp_p
         path.name for path in PROTOCOLS.glob(f"{STEM}.{kind}.*")
     }
     for path in written:
-        assert path.read_bytes() == (PROTOCOLS / path.name).read_bytes(), path.name
+        # Compressed bytes depend on the platform's zlib, so the summaries' contents are compared.
+        read = gzip.decompress if path.suffix == ".gz" else bytes
+        unchanged = read(path.read_bytes()) == read((PROTOCOLS / path.name).read_bytes())
+        assert unchanged, path.name
     drawn = {record["cell"] for record in records if not record["cell"].startswith("v3c/")}
     assert drawn == {cell.cell_id for cell in GRID if cell.metric_kind == kind}
 
