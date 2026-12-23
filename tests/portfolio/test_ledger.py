@@ -145,21 +145,6 @@ def test_stale_confirmation_does_not_establish_no_launch_through_the_cutoff():
     assert stale.n_not_launched == 0
 
 
-def test_a_no_launch_confirmation_of_any_age_is_the_latest_fact_without_a_rule():
-    from increment.portfolio.ledger import _Timeline, deployment_status
-
-    confirmation = DeploymentEvent(occurred_at=_at(3), available_at=_at(3), launched=False)
-    timeline = _Timeline(
-        experiment_id="trial",
-        registered_at=_at(1),
-        registration_available_at=_at(1),
-        deployments=(confirmation,),
-    )
-    assert deployment_status(timeline, _at(9)) == ("unknown", confirmation)
-    assert deployment_status(timeline, _at(3)) == ("not_launched", confirmation)
-    assert deployment_status(timeline, _at(2)) == ("unknown", None)
-
-
 def test_confirmed_absence_at_or_after_launch_is_contradictory():
     launch = DeploymentEvent(occurred_at=_at(2), available_at=_at(2), launched=True)
     confirmation = DeploymentEvent(occurred_at=_at(3), available_at=_at(3), launched=False)

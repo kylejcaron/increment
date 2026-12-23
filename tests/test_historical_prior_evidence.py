@@ -7,7 +7,15 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from increment import AnalysisPlan, CupedCovariate, InferenceSpec, Method, from_frame, run
+from increment import (
+    AnalysisPlan,
+    CupedCovariate,
+    InferenceSpec,
+    Method,
+    Winsorization,
+    from_frame,
+    run,
+)
 from increment.errors import CapabilityError, InvalidRequestError
 from increment.frame import MetricSpec
 from increment.historical_prior_evidence import (
@@ -43,6 +51,7 @@ def _terminal(
     sensitivity=(),
     monitored=False,
     kind="mean",
+    winsorization=None,
 ):
     total = sum(counts)
     sequential = (
@@ -79,6 +88,7 @@ def _terminal(
                 type=kind,
                 decision_method=decision,
                 sensitivity_methods=sensitivity,
+                winsorization=winsorization,
             )
         ],
         design=Randomized(
@@ -414,10 +424,14 @@ def test_prior_does_not_admit_a_captured_cuped_record():
 
 @pytest.mark.parametrize(
     ("change", "reason"),
-    [({"monitored": True}, "monitored_run"), ({"kind": "conversion"}, "no_supported_comparison")],
-    ids=["monitored", "conversion"],
+    [
+        ({"monitored": True}, "monitored_run"),
+        ({"kind": "conversion"}, "no_supported_comparison"),
+        ({"winsorization": Winsorization(upper_value=11.0)}, "no_supported_comparison"),
+    ],
+    ids=["monitored", "conversion", "capped"],
 )
-def test_learned_prior_refuses_monitored_runs_and_conversions(change, reason):
+def test_learned_prior_refuses_monitored_runs_conversions_and_capped_means(change, reason):
     terminal = _terminal((200, 200), **change)
     history, member = _history(terminal)
     with pytest.raises(CapabilityError) as error:
