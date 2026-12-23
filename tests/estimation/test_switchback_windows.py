@@ -2,6 +2,7 @@ import math
 from fractions import Fraction
 
 import pytest
+import scipy.stats
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -174,12 +175,22 @@ def test_ratio_rejects_zero_denominator_arm():
     assert fit.arm == "treatment"
 
 
-def test_ratio_rejects_weak_denominator_arm():
-    # Treated denominators (1, 3) have squared CV 1/4 against t_{0.975, 1}² ≈ 161.
-    series = series_moments((True, True, False, False), (4, 6, 2, 2), (1, 3, 2, 2))
-    fit = window_ratio((series,), alpha=0.05)
+@pytest.mark.parametrize(
+    ("denominators", "units", "arm"),
+    [
+        # Squared CV 1/4 against t_{0.975, 1}² ≈ 161.
+        ((1, 3, 2, 2), 1, "treatment"),
+        # Two units at weight 1/2 combine to 1/8 on 2 dof, against t_{0.975, 2}² ≈ 18.5.
+        ((2, 2, 1, 3), 2, "control"),
+    ],
+)
+def test_ratio_rejects_weak_denominator_arm(denominators, units, arm):
+    series = series_moments((True, True, False, False), (4, 6, 2, 3), denominators)
+    fit = window_ratio((series,) * units, alpha=0.05)
+    assert fit.point is not None
+    assert fit.se is None
     assert fit.reason == "weak_denominator"
-    assert fit.arm == "treatment"
+    assert fit.arm == arm
 
 
 def _ratio_reference(series):
@@ -225,6 +236,41 @@ def test_ratio_matches_linearised_reference_across_series():
     assert fit.center == center
     assert fit.se == pytest.approx(math.sqrt(variance), rel=1e-12)
     assert fit.dof == pytest.approx(dof, rel=1e-12)
+
+
+# Control denominators (9, 10, 11): squared CV of the mean 2/(3·2·10²) = 1/300 on 2 dof.
+_STEADY = ((True,) * 3 + (False,) * 3, (21, 19, 23, 14, 18, 16), (10, 10, 10, 9, 10, 11))
+# Exactly two control windows, (8, 12): squared CV of the mean 8/(2·1·10²) = 1/25 on 1 dof.
+_THIN = ((True,) * 4 + (False,) * 2, (21, 19, 23, 20, 13, 18), (10, 10, 10, 10, 8, 12))
+
+
+def test_ratio_is_available_when_one_of_many_units_has_two_dispersed_windows():
+    rows = (_STEADY,) * 9 + (_THIN,)
+    center, variance, dof = _ratio_reference(rows)
+    fit = window_ratio(tuple(series_moments(*row) for row in rows), alpha=0.05)
+    assert fit.reason is None
+    assert fit.center == center
+    assert fit.se == pytest.approx(math.sqrt(variance), rel=1e-12)
+    assert fit.dof == pytest.approx(dof, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("rows", "relative_variance", "dof"),
+    [
+        ((_STEADY,), 1 / 300, 2),
+        ((_THIN,), 1 / 25, 1),
+        # Weights are 1/10 each: (9/300 + 1/25)/100 = 7/10⁴, and
+        # (7/100)² / (9·(1/300)²/2 + (1/25)²/1) = 98/33 dof.
+        ((_STEADY,) * 9 + (_THIN,), 7 / 10**4, 98 / 33),
+    ],
+    ids=["one-steady-unit", "one-thin-unit", "combined"],
+)
+def test_ratio_denominator_turns_weak_at_its_combined_t_threshold(rows, relative_variance, dof):
+    series = tuple(series_moments(*row) for row in rows)
+    threshold = 2 * scipy.stats.t.sf(1 / math.sqrt(relative_variance), dof)
+    assert window_ratio(series, alpha=threshold * (1 + 1e-6)).reason is None
+    weak = window_ratio(series, alpha=threshold * (1 - 1e-6))
+    assert (weak.reason, weak.arm) == ("weak_denominator", "control")
 
 
 def test_ratio_guard_uses_each_arms_own_replicates():

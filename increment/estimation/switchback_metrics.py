@@ -125,18 +125,19 @@ class _RatioArm:
 
 
 def denominator_guard(
-    point: float, arms: Sequence[tuple[Arm, Fraction, int]], alpha: float
+    point: float, arms: Sequence[tuple[Arm, Fraction, float]], alpha: float
 ) -> SwitchbackMetricFit | None:
     """Refuse an arm whose mean denominator is too weak for its own t reference.
 
     Each entry is (arm, squared coefficient of variation of the arm's mean
-    denominator, the arm's replicate count).
+    denominator, its degrees of freedom). The degrees of freedom are not read
+    when the variation is zero.
     """
-    for name, rel_var, n in arms:
+    for name, rel_var, dof in arms:
         if not rel_var:
             continue
         try:
-            critical = student_t_isf(alpha / 2, n - 1)
+            critical = student_t_isf(alpha / 2, dof)
         except ArithmeticError:
             return SwitchbackMetricFit(point, reason="numeric_range", arm=name)
         if not math.isfinite(critical):
@@ -179,7 +180,7 @@ def switchback_ratio(components: _Rows | np.ndarray, *, alpha: float) -> Switchb
     if n == 1:
         return SwitchbackMetricFit(point, reason="insufficient_replicates")
     unavailable = denominator_guard(
-        point, tuple((name, arm.relative_variance(), n) for name, arm in arms), alpha
+        point, tuple((name, arm.relative_variance(), n - 1) for name, arm in arms), alpha
     )
     if unavailable is not None:
         return unavailable

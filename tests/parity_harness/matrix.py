@@ -392,14 +392,14 @@ WINDOW_LAW_SWITCHBACK_INTERACTIONS: Mapping[str, SwitchbackInteraction] = {
         SwitchbackVerdict(
             "supported",
             None,
-            "ratio metrics run under the window law; interval coverage is not simulated",
+            "ratio metrics run under the window law; interval coverage is not calibrated",
             f"{_WINDOW_LAW_WAREHOUSE_TESTS}::test_warehouse_window_metrics_match_frame_route",
             "request",
         ),
         frame=SwitchbackVerdict(
             "supported",
             None,
-            "ratio metrics run under the window law; interval coverage is not simulated",
+            "ratio metrics run under the window law; interval coverage is not calibrated",
             f"{_WINDOW_LAW_FRAME_TESTS}::test_ratio_and_forecast_metrics_run_under_window_law",
             "request",
         ),
