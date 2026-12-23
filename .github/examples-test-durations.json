@@ -32,6 +32,8 @@
     "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[observational.py]@marimo_check": 0.001,
     "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[power.py]": 0.001,
     "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[power.py]@marimo_check": 0.001,
+    "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[replication_synthesis.py]": 0.001,
+    "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[replication_synthesis.py]@marimo_check": 0.001,
     "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[ttest_benchmark.py]": 0.001,
     "tests/acceptance/test_examples.py::test_marimo_check_reports_no_diagnostics[ttest_benchmark.py]@marimo_check": 0.001,
     "tests/acceptance/test_examples.py::test_notebook_subprocess_allows_exact_ibis_warning": 0.321,
@@ -42,6 +44,7 @@
     "tests/acceptance/test_examples.py::test_realistic_data_model_export_renders_expected_figures@realistic_demo_warehouse": 17.515,
     "tests/acceptance/test_examples.py::test_realistic_data_model_regenerates_stale_generator_manifest": 9.947,
     "tests/acceptance/test_examples.py::test_realistic_data_model_regenerates_stale_generator_manifest@realistic_demo_warehouse": 9.947,
+    "tests/acceptance/test_examples.py::test_replication_synthesis_export_renders_withheld_then_full_result": 3.89,
     "tests/acceptance/test_examples.py::test_ttest_benchmark_export_renders_comparison": 70.513,
     "tests/acceptance/test_examples.py::test_ttest_benchmark_preserves_half_point_effects": 0.144
 }
