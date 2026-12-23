@@ -357,7 +357,7 @@ def _(archive_with_five, mo, store):
         "setting_effects_rationale": "similar online markets with no distinct groups of effects",
         "new_setting_independent_draw": True,
     }
-    combined_before = archive_with_five.combine(store, "checkout-v1", **synthesis_choices)
+    combined_before = archive_with_five.combine("checkout-v1", store=store, **synthesis_choices)
     mo.show_code(position="above")
     return combined_before, synthesis_choices
 
@@ -452,7 +452,7 @@ def _(mo):
 
 @app.cell
 def _(archive_with_all, mo, store, synthesis_choices):
-    combined = archive_with_all.combine(store, "checkout-v1", **synthesis_choices)
+    combined = archive_with_all.combine("checkout-v1", store=store, **synthesis_choices)
     mo.show_code(position="above")
     return (combined,)
 
