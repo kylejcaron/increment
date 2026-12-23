@@ -1272,7 +1272,10 @@ is different: it invalidates the whole study
   `definition.assignment.calendar` and reason `naive_start`; event timestamps
   without a zone are read as UTC, so a naive feed can fall outside the
   horizon. A step that is not positive refuses with
-  `definition.assignment.calendar` and reason `nonpositive_step`.
+  `definition.assignment.calendar` and reason `nonpositive_step`. A bare
+  number for `start` or `step` refuses with `numeric_start` or
+  `numeric_step`; write a date and time with a zone, and a duration such as
+  `PT30M`.
 
 `increment.workflows.assignment_diagnostic` reports schedule integrity, not
 a sample-ratio test or proof the scheduler drew uniformly. For exact reasons
