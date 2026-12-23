@@ -1,6 +1,6 @@
 {
  "campaign": "program_track_record_check",
- "git_commit": "9704c5a10ebffc9b75aa533e1983a765e6ff861e",
+ "git_commit": "edc186380b7d85c079cd8a1863ac0be275ec0c4d",
  "git_dirty": false,
  "monitored": {
   "cells": [
@@ -2649,8 +2649,8 @@
    "treatment": 18000
   }
  ],
- "protocol_commit": "4843125b332beae55d2351d74d58afe58b613e4f",
- "protocol_sha256": "0ade0443c15ee8fe38eafb01fc1cdda4d2c9e8c32f8e71f851882de57ce264f2",
+ "protocol_commit": "9704c5a10ebffc9b75aa533e1983a765e6ff861e",
+ "protocol_sha256": "644ec4b2831eccc064ff76914119c486cb4e810430488368aff54dfdf78ec144",
  "seed": 2026122310,
  "versions": {
   "numpy": "2.5.4",
@@ -2658,5 +2658,5 @@
   "python": "3.15.2",
   "scipy": "1.18.1"
  },
- "wall_seconds": 383.1200871670153
+ "wall_seconds": 380.6534357079945
 }
