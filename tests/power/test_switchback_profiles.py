@@ -1,6 +1,7 @@
 """Design-matched power counts a refusal as an attempted, unsuccessful decision."""
 
 import hashlib
+import json
 import math
 import sys
 from collections import Counter
@@ -982,11 +983,13 @@ def test_multi_arm_admission_agrees_with_runtime_pair_support(shared):
         assert ok == runtime
 
 
+# Fingerprints of the plan JSON with numbers at ten significant digits: the last bits of a power
+# bound differ between platforms.
 TWO_ARM_PLAN_DIGESTS = {
-    "trajectory_shared": "a9acaefe6c3b54d3b4f217635b581fc4f2a9a6076fc72f7533558bedb314f52b",
-    "trajectory_unit": "4d25a530e09c609cb955a779849f5986ec8184647387c2e436c600ac4561ed5f",
-    "conversion_shared": "5ab9d0eaec068dac28c38659745eaaff9f2fd0482b829d22688aeeaa44a12f96",
-    "conversion_unit": "d7026cd7ae4f21691e09354f46770a4ab7896f7e53bd5bd0afa566d1369e0b53",
+    "trajectory_shared": "dba14c5c7c2424dd246e501e71707c501c35f3b9dea8c5ade5682020fbcd4be5",
+    "trajectory_unit": "920649045bb78517d11e7dc50c8edb02cce2e77281e4b52de7a358c2f8a827e1",
+    "conversion_shared": "09dcf536e4ed6e54b36cdf4dbf40927efd6bc3f6ca6f1f9b899fac612510945c",
+    "conversion_unit": "7c7811d2ac8c164d5cf101715ce3648da9b7bcc826fb63f783177e358f866a60",
 }
 
 
@@ -1037,9 +1040,19 @@ def two_arm_plans():
     }
 
 
+def _rounded(value):
+    if isinstance(value, float):
+        return float(f"{value:.10g}")
+    if isinstance(value, dict):
+        return {key: _rounded(item) for key, item in value.items()}
+    return [_rounded(item) for item in value] if isinstance(value, list) else value
+
+
 def test_two_arm_profile_plan_json_unchanged():
     digests = {
-        name: hashlib.sha256(plan.model_dump_json().encode()).hexdigest()
+        name: hashlib.sha256(
+            json.dumps(_rounded(json.loads(plan.model_dump_json()))).encode()
+        ).hexdigest()
         for name, plan in two_arm_plans().items()
     }
     assert digests == TWO_ARM_PLAN_DIGESTS
