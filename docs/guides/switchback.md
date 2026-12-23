@@ -123,6 +123,9 @@ Orders 0, 1 and 2 are supported
 when enough steps remain. A mean sums the retained values in each period.
 A conversion is one indicator: did **any** event occur in those steps?
 Lengthen the windows or the washout when carryover outlasts the discarded steps.
+In the several-arm calibration, a washout too short for half of a +10 effect (period SD 10)
+moved that arm's estimate by up to 1.7 on fixed counts and 3.4 on coin flips, and arms with no
+effect called a change up to 6.9% of the time at alpha 0.05. More stores do not remove this bias.
 
 Use `burnout_steps` when an outcome starts in one step and finishes in a later
 one. An order placed at 9:58 is counted in the step that contains 9:58; if its
@@ -307,6 +310,10 @@ For a fixed-count schedule, a reported t-test is approximate: even with
 random assignment it can call a change more often than the chosen alpha.
 The [48-block example](../reference/switchback-inference.md#unadjusted-means-and-conversions)
 shows when that happens. More transactions per block do not fix it.
+The t test already allows for few stores or blocks: its interval widens as they get fewer.
+A very skewed metric, such as revenue, with arms given unequal time can still call a change
+slightly more often than the chosen alpha, even in a long test; for such a metric, give each
+arm equal time.
 
 The reader keeps the pilot values measured at construction. Editing the
 original dataframe later doesn't change planning or the readout; build
@@ -396,8 +403,13 @@ cannot answer, with the same codes as a two-arm design: too few stores, blocks o
 window for the pair, a zero standard error, a weak ratio denominator, or too few windows to
 adjust by a forecast. The other pairs and metrics are still analysed.
 
-Each pair's interval rests on the same large-sample argument as a two-arm one: it is
-approximate, and it becomes more accurate as independent repeats accumulate.
+The [several-arm calibration](https://github.com/kylejcaron/increment/blob/main/calibration/protocols/switchback_multiple_arms.md) found no clear excess of false positives on
+any design it simulated, with two to four treatment arms and at least 14 cycles, when no
+carryover reaches the measured periods (see [Washout and carryover](#washout-and-carryover) for
+what happens when it does). It covers totals, ratios, CUPED and percent lift on fixed-count
+schedules, drawn per store or shared by all stores, and totals only on per-window coin flips.
+Ratios and CUPED on a coin flip with several arms have no simulation of their own yet. They and
+other designs rest on the same large-sample argument as two-arm ones.
 When a comparison has fewer than 14 independent repeats (blocks on a shared schedule,
 store-cycles on a unit schedule, windows on a coin flip), each of its rows says so in
 the message of one of its `advisories` (the `advisories` column of `readout().to_frame()`), and the run's printout
@@ -1906,33 +1918,34 @@ keep the full alpha for each comparison. Any plan alpha and any number of
 primary metrics work as in a two-arm design.
 
 **Which designs run.** Every several-arm design runs on the terms in
-[Check the schedule before launch](#check-the-schedule-before-launch).
+[Check the schedule before launch](#check-the-schedule-before-launch), which also says which
+of them the calibration in `calibration/protocols/switchback_multiple_arms.md` covers.
 
-**Power (planning guidance).** Power for the `B` comparison: two-sided,
+**Power (planning guidance).** Power for the `B` comparison on a total metric: two-sided,
 effect +2, no carryover, sign-aware (a rejection counts only when the estimate
 has the sign of the effect). The table is for `K6_A2_B2_C2`, with two positions
-per arm, at alpha 0.05 and 0.05/6. Power does not refuse a design. The full
-table, for every schedule and alpha level, is in
+per arm, at alpha 0.05 and 0.05/6. Power does not refuse a design. A table for
+every fixed-count schedule at alpha 0.05 is in
 `calibration/protocols/switchback_multiple_arms.md`.
 
 | Grain | Units | Cycles | 0.05, ρ = 0 | 0.05, ρ = 0.5 | 0.05/6, ρ = 0 | 0.05/6, ρ = 0.5 |
 | --- | --- | --- | --- | --- | --- | --- |
-| unit_cycle | 4 | 14 | 0.1886 | 0.2316 | 0.0352 | 0.0494 |
-| unit_cycle | 4 | 28 | 0.3210 | 0.4010 | 0.0750 | 0.1028 |
-| unit_cycle | 4 | 56 | 0.5330 | 0.6486 | 0.1574 | 0.2106 |
-| unit_cycle | 10 | 14 | 0.5578 | 0.7006 | 0.2362 | 0.3544 |
-| unit_cycle | 10 | 28 | 0.8478 | 0.9348 | 0.5172 | 0.6848 |
-| unit_cycle | 10 | 56 | 0.9872 | 0.9988 | 0.8752 | 0.9590 |
-| unit_cycle | 40 | 14 | 0.9976 | 1.0000 | 0.9708 | 0.9970 |
-| unit_cycle | 40 | 28 | 1.0000 | 1.0000 | 0.9998 | 1.0000 |
+| unit_cycle | 4 | 14 | 0.1764 | 0.2340 | 0.0352 | 0.0450 |
+| unit_cycle | 4 | 28 | 0.3094 | 0.4050 | 0.0732 | 0.0954 |
+| unit_cycle | 4 | 56 | 0.5348 | 0.6556 | 0.1490 | 0.1976 |
+| unit_cycle | 10 | 14 | 0.5608 | 0.6878 | 0.2416 | 0.3480 |
+| unit_cycle | 10 | 28 | 0.8418 | 0.9374 | 0.5218 | 0.6974 |
+| unit_cycle | 10 | 56 | 0.9834 | 0.9980 | 0.8714 | 0.9582 |
+| unit_cycle | 40 | 14 | 0.9950 | 0.9996 | 0.9670 | 0.9950 |
+| unit_cycle | 40 | 28 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
 | unit_cycle | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
-| shared_block | 4 | 14 | 0.2748 | 0.3584 | 0.0922 | 0.1324 |
-| shared_block | 4 | 28 | 0.5250 | 0.6594 | 0.2384 | 0.3784 |
-| shared_block | 4 | 56 | 0.8442 | 0.9294 | 0.6092 | 0.7696 |
-| shared_block | 10 | 14 | 0.5980 | 0.7254 | 0.2766 | 0.4100 |
-| shared_block | 10 | 28 | 0.8964 | 0.9632 | 0.6860 | 0.8546 |
-| shared_block | 10 | 56 | 0.9978 | 0.9996 | 0.9736 | 0.9962 |
-| shared_block | 40 | 14 | 0.9920 | 0.9978 | 0.9250 | 0.9816 |
+| shared_block | 4 | 14 | 0.2878 | 0.3784 | 0.0890 | 0.1434 |
+| shared_block | 4 | 28 | 0.5318 | 0.6666 | 0.2538 | 0.3754 |
+| shared_block | 4 | 56 | 0.8434 | 0.9296 | 0.6054 | 0.7734 |
+| shared_block | 10 | 14 | 0.6010 | 0.7206 | 0.2866 | 0.4102 |
+| shared_block | 10 | 28 | 0.8978 | 0.9632 | 0.6894 | 0.8382 |
+| shared_block | 10 | 56 | 0.9952 | 1.0000 | 0.9742 | 0.9970 |
+| shared_block | 40 | 14 | 0.9910 | 0.9986 | 0.9250 | 0.9750 |
 | shared_block | 40 | 28 | 1.0000 | 1.0000 | 0.9996 | 1.0000 |
 | shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
 
