@@ -1901,14 +1901,14 @@ of the effect.
 The exchangeable mean and new-effect intervals were measured up to 1,000
 experiments: on the difference scale without a CUPED estimate
 ([large sets](reference/validation-evidence.md#ev-replication-synthesis-large-k)),
-and the mean on the percent scale and with CUPED estimates at equal groups
+and on the percent scale and with CUPED estimates at equal groups
 ([percent scale](reference/validation-evidence.md#ev-percent-scale),
 [track record](reference/validation-evidence.md#ev-program-track-record)). Larger
 sets keep them, with `synthesis.study_count_beyond_measured`, on an argument
 rather than a measurement: the mean interval's sampling error shrinks as
 experiments are added, but a bias shared by experiments does not, and the
 new-effect interval at many experiments still relies on Normal setting effects.
-A descriptive symmetric-sparse check covered 89.5% to 90.4% at 1,000
+With a few very large effects in both directions it covered 89% to 92% at 1,000
 experiments.
 
 On the percent scale, skewed outcomes leave a bias in each lift after its

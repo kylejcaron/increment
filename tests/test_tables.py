@@ -4698,23 +4698,33 @@ def test_member_check_notes_name_each_failed_check_and_its_experiments(checked_r
     assert not any("checkout-b" in note for note in notes)
     assert not [note for note in notes if _DOTTED_CODE.search(note) or "_not_" in note]
 
-    # A long list names ten experiments and says where every one is listed.
-    from increment.synthesis import SummaryRows, _note_summary_rows
 
-    many = tuple(
-        capture_replication(
+@pytest.mark.integration
+def test_long_member_lists_name_ten_and_say_where_all_are(tmp_path):
+    pytest.importorskip("coeftable")
+    from increment.synthesis import capture
+    from tests.portfolio.test_track_record import _archive, _id, _rows
+    from tests.test_replication_evidence import _member, _terminal
+
+    undeclared = [
+        capture(
             _member(eid).model_copy(update={"finite_variance": None}),
             _terminal(eid, n_control=200, n_treat=200),
             scale="difference",
         )
-        for eid in (f"n-{i:02d}" for i in range(12))
+        for eid in map(_id, range(12))
+    ]
+    from_table = _archive(tmp_path, [_id(i) for i in range(12)]).combine(
+        "checkout-v1", scale="difference", summaries=_rows(range(12))
     )
-    crowded = _synthesis((*checked_runs[1:], *many))
-    _note_summary_rows(crowded, SummaryRows(used=tuple(r.member.experiment_id for r in many)))
-    notes = _source_notes(synthesis_table(crowded).gt().as_raw_html())
-    for where in ("qualifications", "summary_rows"):
-        (note,) = [note for note in notes if f"and 2 more (listed in {where}" in note]
-        assert "n-09" in note and "n-10" not in note
+    for where, result in (
+        ("qualifications", _synthesis(undeclared)),
+        ("summary_rows", from_table),
+    ):
+        notes = _source_notes(synthesis_table(result).gt().as_raw_html())
+        listed = [note for note in notes if f"and 2 more (listed in {where}" in note]
+        assert listed
+        assert all(_id(9) in note and _id(10) not in note for note in listed)
 
 
 @pytest.mark.integration

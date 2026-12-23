@@ -549,7 +549,10 @@ than it needs to be; with a few very large effects in both directions it covered
 89% to 95%. The track record's next-experiment range covered 95.3% to 96.0% over
 1,280 sets per class when effects followed a Normal law or its model, and
 94% of 1,080 sets under skewed or sparse effects. Those 1,080 sets are recorded,
-not judged. Protocol: `helper:calibration/protocols/percent_new_effect.md`
+not judged. Percent sets with unequal groups were scored against the new effect
+plus the bias the correction leaves, at most .16 of one experiment's standard
+error (mostly zero revenue, 200 units, 9 to 1). Scored against the new effect
+alone, pooled coverage moves by at most .03 points. Protocol: `helper:calibration/protocols/percent_new_effect.md`
 (SHA-256 `669d549e78e5b330c346304d5219851f01ec1866267132a1899be1ff5dfaf568`,
 committed at `badc1a8ff`). Report: `helper:calibration/reports/percent_new_effect.json.gz`
 (uncompressed SHA-256
