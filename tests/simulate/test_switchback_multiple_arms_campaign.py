@@ -61,7 +61,7 @@ def _one_seed(*, counts, units, cycles, shared, seed, duplicate_roster=False):
 
 
 def _from_switchback_frame_on_positions(labels, totals, arm, control, alternative, *, shared):
-    """Route one replicate's arm and control positions through the shipped frame route.
+    """Route one Monte Carlo draw's arm and control positions through the shipped frame route.
 
     Positions are relabelled in order within each cycle, so each kept position is one
     period with one step and no washout or carryover.
@@ -118,7 +118,7 @@ def _from_switchback_frame_on_positions(labels, totals, arm, control, alternativ
 
 
 def _shipped_fixed_count_moments(labels, totals, arm, control, *, k, m, shared, alternative):
-    """Exact shipped moments for one replicate with ``k`` subset periods and ``m`` arm periods."""
+    """Exact shipped moments of one Monte Carlo draw: ``k`` subset periods, ``m`` arm periods."""
     lab = labels[0]
     tot = totals[0]
     units, cycles, _ = lab.shape
@@ -398,7 +398,7 @@ def test_zero_standard_error_rep_is_recorded_as_non_rejection():
     labels = np.full((2, 4, 3, 2), "A")
     labels[..., 1] = "B"
     totals = rng.normal(size=(2, 4, 3, 2))
-    totals[0] = 5.0  # constant outcomes: zero standard error in replicate 0
+    totals[0] = 5.0  # constant outcomes: zero standard error in Monte Carlo draw 0
     contrast = arm_contrast(labels, totals, "B", "A", shared=False, alternative="two-sided")
     assert contrast.available.tolist() == [False, True]
     assert contrast.p[0] == 1.0
@@ -480,7 +480,7 @@ def test_pass_rule_rejects_records_from_different_cells():
         passes(records, alpha="0.05")
 
 
-def test_pass_rule_refuses_replicates_without_a_standard_error():
+def test_pass_rule_refuses_draws_without_a_standard_error():
     with pytest.raises(ValueError):
         passes(_records(alpha="0.05", unavailable={"B": 1, "C": 0}), alpha="0.05")
 
@@ -490,6 +490,6 @@ def test_chunk_is_recorded_with_the_record():
 
 
 def test_partial_null_verdicts_resolve_at_alternative_reps():
-    # partial-null verdicts draw ALTERNATIVE_REPS replicates, so they resolve more coarsely
+    # partial-null verdicts use ALTERNATIVE_REPS Monte Carlo draws, so they resolve more coarsely
     coarse = detectable_inflation(level_for("0.05"), reps=ALTERNATIVE_REPS)
     assert coarse > detectable_inflation(level_for("0.05"))
