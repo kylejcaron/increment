@@ -47,6 +47,47 @@ def test_average_effect_matches_brute_force(case):
     assert 0 < got.sd < width
 
 
+@pytest.mark.parametrize("name", ["one", "two", "all"])
+def test_weighted_total_matches_brute_force(name):
+    expected = _ORACLE["mixed_sizes"]["weighted_total"][name]
+    got = _oracle_fit("mixed_sizes").weighted_total(expected["weights"])
+    width = expected["upper"] - expected["lower"]
+    assert got.total == pytest.approx(expected["total"], rel=5e-3)
+    assert (got.lower, got.upper) == pytest.approx(
+        (expected["lower"], expected["upper"]), abs=1e-2 * width
+    )
+
+
+def test_weighted_total_scales_with_units_and_sums_its_effects():
+    fit = _oracle_fit("mixed_sizes")
+    weights = _ORACLE["mixed_sizes"]["weighted_total"]["all"]["weights"]
+    base = fit.weighted_total(weights)
+    assert fit.weighted_total(weights) == base
+    assert sum(w * e for w, e in zip(weights, base.effects, strict=True)) == pytest.approx(
+        base.total, rel=1e-9
+    )
+    # Unit counts up to a billion.
+    factor = 1e9 / max(weights)
+    big = fit.weighted_total([w * factor for w in weights])
+    assert (big.total, big.lower, big.upper) == pytest.approx(
+        (base.total * factor, base.lower * factor, base.upper * factor), rel=1e-9
+    )
+    assert big.effects == pytest.approx(base.effects, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[0.0] * 8, [1.0] * 7, [1.0] * 7 + [-1.0], [1.0] * 7 + [float("inf")], [float("nan")] * 8],
+    ids=["all-zero", "one-short", "negative", "infinite", "missing"],
+)
+def test_weighted_total_refuses_unusable_weights(weights):
+    from increment.errors import CodedError
+
+    with pytest.raises(CodedError) as raised:
+        _oracle_fit("mixed_sizes").weighted_total(weights)
+    assert raised.value.code == "synthesis.invalid_fit_input"
+
+
 def _summary(fit):
     nxt, avg = fit.next_effect(), fit.average_effect()
     return nxt.probability_increase, nxt.lower, nxt.upper, avg.estimate, avg.lower, avg.upper

@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-22",
+ "generated": "2026-12-23",
  "python": "3.15.2",
  "numpy": "2.5.4",
  "scipy": "1.18.1",
@@ -36,8 +36,8 @@
     "upper": 6.056834145293477
    },
    "average_effect": {
-    "estimate": 1.0091974111665274,
-    "lower": 0.3927988957503964,
+    "estimate": 1.0091974111665276,
+    "lower": 0.39279889575039717,
     "upper": 1.6255958393710195
    },
    "grid": {
@@ -65,22 +65,22 @@
      96
     ],
     "average_effect_frequencies": [
-     0.24973327896524147,
+     0.24973327896524178,
      96
     ],
     "seconds": [
-     107.7,
-     1033.0
+     102.1,
+     906.8
     ]
    },
    "largest_change_when_halved": 1.1181094174638576e-06,
    "change_when_halved": {
     "next_effect.lower": 9.410976200071036e-07,
     "next_effect.upper": 1.1181094174638576e-06,
-    "average_effect.lower": 2.0096491458905193e-09,
-    "average_effect.upper": 2.001224110045225e-09,
+    "average_effect.lower": 2.0096489657760206e-09,
+    "average_effect.upper": 2.0012244702742258e-09,
     "next_effect.probability_increase": 3.323161601453961e-08,
-    "average_effect.estimate": 2.0066637480553957e-09
+    "average_effect.estimate": 2.0066637480553965e-09
    }
   },
   "mixed_sizes": {
@@ -111,8 +111,55 @@
    },
    "average_effect": {
     "estimate": 0.1968476112502552,
-    "lower": -0.14862902602249248,
-    "upper": 0.7323222989048672
+    "lower": -0.1486290260224927,
+    "upper": 0.7323222989048669
+   },
+   "weighted_total": {
+    "one": {
+     "weights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      25,
+      0
+     ],
+     "total": 7.4591219432624145,
+     "lower": -18.03257460014242,
+     "upper": 58.26530129130846
+    },
+    "two": {
+     "weights": [
+      0,
+      0,
+      0,
+      60,
+      0,
+      0,
+      0,
+      2
+     ],
+     "total": 13.633930865042128,
+     "lower": -18.385280365577973,
+     "upper": 59.36674144242776
+    },
+    "all": {
+     "weights": [
+      30,
+      3,
+      50,
+      1,
+      20,
+      7,
+      2,
+      100
+     ],
+     "total": 47.24251631771405,
+     "lower": -75.83458248321358,
+     "upper": 304.3803238807059
+    }
    },
    "grid": {
     "mu": [
@@ -143,18 +190,27 @@
      216
     ],
     "seconds": [
-     259.0,
-     3503.0
+     754.7,
+     7744.0
     ]
    },
    "largest_change_when_halved": 3.8238129726770594e-06,
    "change_when_halved": {
     "next_effect.lower": 2.710940142508003e-07,
     "next_effect.upper": 3.8238129726770594e-06,
-    "average_effect.lower": 1.3048905408146911e-08,
-    "average_effect.upper": 7.433174791746167e-07,
+    "average_effect.lower": 1.3048905660197847e-08,
+    "average_effect.upper": 7.433174798047441e-07,
     "next_effect.probability_increase": 2.6069718606080983e-09,
-    "average_effect.estimate": 8.65730773920835e-08
+    "average_effect.estimate": 8.657307739208351e-08,
+    "weighted_total.one.estimate": 4.9463023797508964e-08,
+    "weighted_total.one.lower": 2.2544772707571485e-09,
+    "weighted_total.one.upper": 3.502875251708194e-07,
+    "weighted_total.two.estimate": 1.215031438479993e-10,
+    "weighted_total.two.lower": 3.316466774796564e-08,
+    "weighted_total.two.upper": 5.990331406772832e-08,
+    "weighted_total.all.estimate": 1.293886911741253e-07,
+    "weighted_total.all.lower": 2.4511830793257175e-08,
+    "weighted_total.all.upper": 1.3429047555153265e-06
    }
   },
   "big_winners": {
@@ -229,8 +285,8 @@
    },
    "average_effect": {
     "estimate": 0.11477845575279677,
-    "lower": -0.24240277376803993,
-    "upper": 0.4719596787430208
+    "lower": -0.2424027737680397,
+    "upper": 0.4719596787430203
    },
    "grid": {
     "mu": [
@@ -257,22 +313,22 @@
      104
     ],
     "average_effect_frequencies": [
-     0.43097229109652524,
+     0.4309722910965253,
      96
     ],
     "seconds": [
-     455.7,
-     5745.5
+     411.2,
+     3579.8
     ]
    },
    "largest_change_when_halved": 1.9347317907725235e-06,
    "change_when_halved": {
     "next_effect.lower": 1.9347317907725235e-06,
     "next_effect.upper": 1.6799098246390856e-06,
-    "average_effect.lower": 1.1238838915699908e-08,
-    "average_effect.upper": 1.0824870760019444e-08,
+    "average_effect.lower": 1.123883891569992e-08,
+    "average_effect.upper": 1.0824870060654085e-08,
     "next_effect.probability_increase": 1.1957904565984556e-06,
-    "average_effect.estimate": 1.1032281353601439e-08
+    "average_effect.estimate": 1.103228135360145e-08
    }
   }
  }
