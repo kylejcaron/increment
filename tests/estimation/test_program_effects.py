@@ -52,7 +52,7 @@ def test_weighted_total_matches_brute_force(name):
     expected = _ORACLE["mixed_sizes"]["weighted_total"][name]
     got = _oracle_fit("mixed_sizes").weighted_total(expected["weights"])
     width = expected["upper"] - expected["lower"]
-    assert got.total == pytest.approx(expected["total"], abs=1e-3 * width)
+    assert got.total == pytest.approx(expected["total"], rel=1e-3)
     assert (got.lower, got.upper) == pytest.approx(
         (expected["lower"], expected["upper"]), abs=3e-3 * width
     )
