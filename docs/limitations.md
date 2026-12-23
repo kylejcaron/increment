@@ -1883,7 +1883,7 @@ in named designs, not finite-sample coverage for arbitrary outcomes or a
 guarantee for a specific future market.
 
 The common-effect interval is withheld on both scales. On the mean-difference
-scale it missed its coverage gate. On the log-ratio scale, inverse-variance
+scale it missed its coverage gate. On the percent scale, inverse-variance
 weights computed from estimated standard errors move with the estimates of a
 skewed metric with unequal arms, and the interval
 [covered 60%](reference/validation-evidence.md#ev-replication-synthesis) in
@@ -1907,7 +1907,7 @@ measurement: the mean interval's sampling error shrinks as experiments are
 added, but a bias shared by experiments does not, and the new-effect interval
 at many experiments still relies on Normal setting effects. A descriptive
 symmetric-sparse check covered 89.5% to 90.4% at 1,000 experiments. On the
-log-ratio scale, and for sets with a CUPED estimate, intervals were measured
+percent scale, and for sets with a CUPED estimate, intervals were measured
 only up to 30 experiments and are withheld past that.
 
 ### Combined intervals with CUPED estimates are measured in a narrow range
@@ -1925,7 +1925,7 @@ zero fill and 95.6% under mean fill in a stress check, which does not extend the
 measured range.
 
 The common-effect interval is withheld for these sets on both scales, as for
-any set; on the log-ratio scale it also missed its coverage gate here at 200
+any set; on the percent scale it also missed its coverage gate here at 200
 units per arm, 10 experiments and a covariate correlation of 0.9 in control and
 0.45 in treatment. Its point estimate remains available.
 

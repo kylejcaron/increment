@@ -70,19 +70,19 @@ def test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report(
 @pytest.mark.slow
 @pytest.mark.parametrize("cuped", [False, True])
 @pytest.mark.parametrize("component", ["exchangeable", "prediction"])
-def test_log_ratio_study_count_limit_is_visible_for_each_class(cuped, component):
+def test_percent_study_count_limit_is_visible_for_each_class(cuped, component):
     from increment.synthesis import synthesize
     from tests.test_replication_evidence import _roster
     from tests.test_synthesis import _clones, _revenue_record
 
     base = (
-        _revenue_record("base", scale="log_ratio")
+        _revenue_record("base", scale="percent")
         if cuped
-        else _revenue_record("base", method=None, scale="log_ratio")
+        else _revenue_record("base", method=None, scale="percent")
     )
     records = _clones(base, 31)
     roster = _roster(*(record.member for record in records)).model_copy(
-        update={"model": "exchangeable", "scale": "log_ratio"}
+        update={"model": "exchangeable", "scale": "percent"}
     )
     result = synthesize(roster, records)
     interval = result.mean if component == "exchangeable" else result.prediction

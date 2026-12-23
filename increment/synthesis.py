@@ -30,6 +30,7 @@ from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
 from increment.estimation._tails import resolvable_expm1
 from increment.estimation.meta import ISquared, i_squared
+from increment.estimation.percent_effects import corrected_log_ratio
 from increment.estimation.replication import MeanFit, fit_mean, leave_one_out, study_interval
 from increment.estimation.replication_prediction import predict_new_effect
 
@@ -43,22 +44,23 @@ __all__ = [
     "synthesize",
 ]
 
-_QUALIFICATION_VERSION: Final = "replication_v3"
-_ADJUSTED_VERSION: Final = "replication_v2"
+_QUALIFICATION_VERSION: Final = "replication_v4"
+_ADJUSTED_VERSION: Final = "replication_v5"
+_Version = Literal["replication_v4", "replication_v5"]
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Component = Literal["common", "exchangeable", "prediction"]
 # Classes with a checked interval, with or without a CUPED estimate. Common effects are
-# withheld on both scales: on the log-ratio scale, inverse-variance weights from estimated
+# withheld on both scales: on the percent scale, inverse-variance weights from estimated
 # SEs correlate with skewed estimates (lognormal CV 3, arms 500 and 4,500: 60% coverage).
 _QUALIFIED_INTERVALS: frozenset[tuple[Scale, _Component]] = frozenset(
     {
         ("difference", "exchangeable"),
         ("difference", "prediction"),
-        ("log_ratio", "exchangeable"),
-        ("log_ratio", "prediction"),
+        ("percent", "exchangeable"),
+        ("percent", "prediction"),
     }
 )
-# Study counts each class was measured at. Sets with a CUPED estimate and the log-ratio
+# Study counts each class was measured at. Sets with a CUPED estimate and the percent
 # scale: 2 to 30 (replication_synthesis_v2). Unadjusted difference-scale intervals: 2 to
 # 1,000 (replication_synthesis_large_k), and kept past 1,000 with a caution.
 _STUDY_COUNT_MEASURED: Final = 30
@@ -256,7 +258,7 @@ class SynthesisResult(_WireRecord):
     qualifications: tuple[EvidenceReason, ...]
     method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
-    qualification_version: Literal["replication_v2", "replication_v3"] = _QUALIFICATION_VERSION
+    qualification_version: _Version = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
     # Runtime-only: a private attribute is never dumped, so the wire format is unchanged.
     _summary_rows: SummaryRows = PrivateAttr(default_factory=SummaryRows)
@@ -508,8 +510,8 @@ def _study_count_limit(
     return _STUDY_COUNT_MEASURED, "refuse"
 
 
-def _version(records: Sequence[Replication]) -> Literal["replication_v2", "replication_v3"]:
-    """The qualification a set's intervals follow: v2 with a CUPED estimate, else v3."""
+def _version(records: Sequence[Replication]) -> _Version:
+    """The qualification a set's intervals follow: v5 with a CUPED estimate, else v4."""
     return (
         _ADJUSTED_VERSION
         if any(is_cuped_record(record) for record in records)
@@ -571,7 +573,7 @@ def record_hazards(record: Replication) -> tuple[Hazard, ...]:
         hazards.append(Hazard("smaller_group", min(observed)))
     if member.finite_variance is not True:
         hazards.append(Hazard("finite_variance_not_declared"))
-    if record.scale == "log_ratio" and member.positive_ratio_scale is not True:
+    if record.scale == "percent" and member.positive_ratio_scale is not True:
         hazards.append(Hazard("positive_ratio_scale_not_declared"))
     if not is_cuped_record(record):
         return tuple(hazards)
@@ -1074,6 +1076,15 @@ def _note_summary_rows(result: SynthesisResult, rows: SummaryRows) -> None:
     result._summary_rows = rows
 
 
+def _effect(record: Replication) -> float:
+    """The estimate ``record`` contributes: an unadjusted percent lift less its
+    small-sample bias, else the estimate as recorded."""
+    assert record.y is not None  # only records with an estimate are combined
+    if record.relative_variances is None:
+        return record.y
+    return corrected_log_ratio(record.y, *record.relative_variances)
+
+
 def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
@@ -1089,7 +1100,7 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
             _Study(experiment_id=r.member.experiment_id, omission_reason=blocked) for r in ordered
         )
     else:
-        pairs = [(r.y, r.se) for r in ordered if r.y is not None and r.se is not None]
+        pairs = [(_effect(r), r.se) for r in ordered if r.y is not None and r.se is not None]
         effects, errors = zip(*pairs, strict=True)
         fit = fit_mean(effects, errors, model=roster.model)
         mean = _mean_result(

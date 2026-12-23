@@ -4740,7 +4740,7 @@ def test_assumed_declarations_note_names_only_what_was_assumed():
 
 
 @pytest.mark.integration
-def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
+def test_percent_table_shows_percent_change_and_withholds_overflow():
     pytest.importorskip("coeftable")
     import math
 
@@ -4751,10 +4751,10 @@ def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
 
     members = tuple(_member(f"checkout-{market}") for market in "abc")
     records = tuple(
-        capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="percent")
         for member, effect in zip(members, (0.2, 0.1, -0.3), strict=True)
     )
-    result = _synthesis(records, scale="log_ratio")
+    result = _synthesis(records, scale="percent")
     percent = ct.Percent(scale=100.0, decimals=1)
     frame = {row["experiment_id"]: row for row in result.to_frame(backend="polars").to_dicts()}
     html = synthesis_table(result).gt().as_raw_html()

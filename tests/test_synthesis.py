@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import statistics
 from pathlib import Path
 from typing import Literal, cast
 
@@ -31,8 +33,8 @@ _IMBALANCE = "estimation.cuped.covariate_imbalance"
 _CLASSES = (
     ("difference", "exchangeable"),
     ("difference", "prediction"),
-    ("log_ratio", "exchangeable"),
-    ("log_ratio", "prediction"),
+    ("percent", "exchangeable"),
+    ("percent", "prediction"),
 )
 # Saved results: an unadjusted exchangeable set and the mixed set of ``_mixed_records``.
 _SAVED_RESULTS = Path(__file__).parent / "fixtures" / "synthesis_results.json"
@@ -42,22 +44,12 @@ def _saved_result(kind: Literal["unadjusted", "cuped"]) -> str:
     return json.loads(_SAVED_RESULTS.read_text())[kind]
 
 
-def _revenue_record(
-    experiment_id: str,
-    *,
-    method: Method | None = _CUPED,
-    planned: tuple[int | None, int | None] = (2000, 2000),
-    effect: float = 1.0,
-    pre_shift: float = 0.0,
-    scale: Literal["difference", "log_ratio"] = "difference",
-):
-    """Capture one 200-per-arm run; ``pre_shift`` moves the treatment arm's covariate."""
-    from increment.synthesis import capture
-
+def _revenue_units(effect: float = 1.0, pre_shift: float = 0.0) -> pl.DataFrame:
+    """200 units per arm; ``pre_shift`` moves the treatment arm's covariate."""
     n = 200
     arms = ["control"] * n + ["treatment"] * n
     pre = [i % 7 + (pre_shift if arm == "treatment" else 0.0) for i, arm in enumerate(arms)]
-    frame = pl.DataFrame(
+    return pl.DataFrame(
         {
             "unit": list(range(2 * n)),
             "arm": arms,
@@ -68,6 +60,21 @@ def _revenue_record(
             "pre_revenue": pre,
         }
     )
+
+
+def _revenue_record(
+    experiment_id: str,
+    *,
+    method: Method | None = _CUPED,
+    planned: tuple[int | None, int | None] = (2000, 2000),
+    effect: float = 1.0,
+    pre_shift: float = 0.0,
+    scale: Literal["difference", "percent"] = "difference",
+):
+    """Capture one run of ``_revenue_units``."""
+    from increment.synthesis import capture
+
+    frame = _revenue_units(effect, pre_shift)
     spec = MetricSpec(
         name="revenue",
         type="mean",
@@ -136,6 +143,42 @@ def test_mixed_set_points_match_the_constructions_and_additive_common_stays_unqu
     assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
 
 
+def _corrected_lift(frame: pl.DataFrame) -> float:
+    """The log ratio of the arms' mean revenue less its small-sample bias (Lajeunesse 2015):
+    half the control arm's variance of its mean over its mean squared, less the treatment's."""
+    arms = [
+        frame.filter(pl.col("arm") == arm)["revenue"].to_list() for arm in ("control", "treatment")
+    ]
+    means = [statistics.fmean(values) for values in arms]
+    relative = [
+        statistics.variance(values) / (len(values) * mean**2)
+        for values, mean in zip(arms, means, strict=True)
+    ]
+    return math.log(means[1] / means[0]) - (relative[0] - relative[1]) / 2
+
+
+def test_percent_set_corrects_each_unadjusted_lift_and_keeps_cuped_ones():
+    from increment.errors import WireFormatError
+    from increment.synthesis import SynthesisResult, synthesize
+
+    records = (
+        _revenue_record("checkout-a", scale="percent"),
+        _revenue_record("checkout-b", method=None, scale="percent"),
+        _revenue_record("checkout-c", method=None, effect=-2.0, scale="percent"),
+    )
+    result = synthesize(_exchangeable(records).model_copy(update={"scale": "percent"}), records)
+    effects = [records[0].y, *(_corrected_lift(_revenue_units(e)) for e in (1.0, -2.0))]
+    assert result.mean.point == pytest.approx(statistics.fmean(effects), rel=1e-9)
+    assert result.qualification_version == "replication_v5"
+    # A result saved before the scale was named percent cannot be read.
+    payload = json.loads(result.to_json())
+    for part in (payload["roster"], *payload["records"]):
+        part["scale"] = "log_ratio"
+    with pytest.raises(WireFormatError) as error:
+        SynthesisResult.from_json(json.dumps(payload))
+    assert error.value.code == "synthesis.invalid_wire"
+
+
 @allow_warning_codes(_IMBALANCE)
 def test_cuped_member_checks_report_one_reason_each():
     from increment.synthesis import synthesize
@@ -189,7 +232,7 @@ def _interval(result, component: str):
 def test_cuped_set_gets_a_qualified_interval_under_v2():
     from increment.synthesis import synthesize
 
-    for scale in ("difference", "log_ratio"):
+    for scale in ("difference", "percent"):
         cuped = (
             _revenue_record("checkout-a", scale=scale),
             _revenue_record("checkout-b", effect=0.0, scale=scale),
@@ -198,7 +241,7 @@ def test_cuped_set_gets_a_qualified_interval_under_v2():
         for records in (cuped, mixed):
             for component in ("common", "exchangeable", "prediction"):
                 result = synthesize(_class_set(records, scale, component), records)
-                assert result.qualification_version == "replication_v2"
+                assert result.qualification_version == "replication_v5"
                 interval = _interval(result, component)
                 if (scale, component) in _CLASSES:
                     assert interval.lower is not None and interval.interval_reason is None
@@ -254,7 +297,7 @@ def test_filled_member_without_an_estimate_adds_nothing_to_the_share_caution():
 
 @pytest.mark.parametrize(
     ("kind", "version"),
-    [("unadjusted", "replication_v3"), ("cuped", "replication_v2")],
+    [("unadjusted", "replication_v4"), ("cuped", "replication_v5")],
 )
 def test_saved_result_keeps_its_bytes_and_refuses_another_version(kind, version):
     from increment.errors import WireFormatError
@@ -266,7 +309,7 @@ def test_saved_result_keeps_its_bytes_and_refuses_another_version(kind, version)
     assert result.qualification_version == version
     assert result.mean.lower is not None
     assert result.to_json() == saved
-    for other in {"replication_v1", "replication_v2", "replication_v3"} - {version}:
+    for other in {f"replication_v{n}" for n in range(1, 6)} - {version}:
         payload = json.loads(saved)
         payload["qualification_version"] = other
         with pytest.raises(WireFormatError) as error:
@@ -409,9 +452,9 @@ def test_frame_includes_every_result_caution_only_on_summary_rows(large_sets):
 def test_interval_applicability_is_reported_before_the_study_count_limit():
     from increment.synthesis import synthesize
 
-    records = _clones(_revenue_record("base", method=None, scale="log_ratio"), 31)
+    records = _clones(_revenue_record("base", method=None, scale="percent"), 31)
     members = tuple(record.member for record in records)
-    common = synthesize(_roster(*members).model_copy(update={"scale": "log_ratio"}), records)
+    common = synthesize(_roster(*members).model_copy(update={"scale": "percent"}), records)
     assert common.mean.interval_reason is not None
     assert common.mean.interval_reason.context["reason"] == "estimated_se_not_qualified"
     assert common.prediction.interval_reason is not None
@@ -420,7 +463,7 @@ def test_interval_applicability_is_reported_before_the_study_count_limit():
     no_new_setting = _roster(*members).model_copy(
         update={
             "model": "exchangeable",
-            "scale": "log_ratio",
+            "scale": "percent",
             "new_setting_independent_draw": False,
         }
     )
@@ -527,10 +570,10 @@ def test_unrepresentable_fractional_display_keeps_valid_log_point():
     from increment.synthesis import Replication, capture, synthesize
 
     a, b = _member("checkout-a"), _member("checkout-b")
-    roster = _roster(a, b).model_copy(update={"scale": "log_ratio"})
+    roster = _roster(a, b).model_copy(update={"scale": "percent"})
     records = []
     for member, effect in ((a, 1.0), (b, 2.0)):
-        record = capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        record = capture(member, _terminal(member.experiment_id, effect=effect), scale="percent")
         payload = json.loads(record.to_json())
         payload["y"] = 710.0
         records.append(Replication.from_json(json.dumps(payload)))
@@ -653,7 +696,7 @@ def test_common_effect_interval_is_withheld_on_both_scales():
     a, b = _member("checkout-a"), _member("checkout-b")
     envelopes = [_terminal(m.experiment_id, n_control=200, n_treat=200) for m in (a, b)]
     additive = _roster(a, b)
-    log_scale = additive.model_copy(update={"scale": "log_ratio"})
+    log_scale = additive.model_copy(update={"scale": "percent"})
     add, ratio = (
         synthesize(
             roster,
@@ -665,7 +708,11 @@ def test_common_effect_interval_is_withheld_on_both_scales():
         for roster in (additive, log_scale)
     )
     assert add.mean.point == pytest.approx(1.0)
-    assert ratio.mean.point == pytest.approx(0.09097177820572679)
+    # Each arm's variance of its mean, 250 / 199 / 200, over its mean squared.
+    relative = [250 / 199 / 200 / mean**2 for mean in (10.5, 11.5)]
+    assert ratio.mean.point == pytest.approx(
+        math.log(11.5 / 10.5) - (relative[0] - relative[1]) / 2, rel=1e-9
+    )
     for result in (add, ratio):
         assert result.qualifications == ()
         assert result.mean.lower is None and result.mean.interval_reason is not None
@@ -679,7 +726,7 @@ def large_sets():
     """1,001 unadjusted difference and 31 log-ratio and CUPED records, cloned from one run each."""
     bases = {
         "difference": _revenue_record("base", method=None),
-        "log_ratio": _revenue_record("base", method=None, scale="log_ratio"),
+        "percent": _revenue_record("base", method=None, scale="percent"),
         "cuped": _revenue_record("base"),
     }
     return {
@@ -719,8 +766,8 @@ def _clones(record, count: int):
         ("difference", 31, True, False),
         ("difference", 1000, True, False),
         ("difference", 1001, True, True),
-        ("log_ratio", 30, True, False),
-        ("log_ratio", 31, False, False),
+        ("percent", 30, True, False),
+        ("percent", 31, False, False),
         ("cuped", 31, False, False),
     ],
 )
@@ -728,7 +775,7 @@ def test_study_count_limit_follows_the_measured_range(large_sets, kind, k, inter
     from increment.synthesis import SynthesisResult, synthesize
 
     records = large_sets[kind][:k]
-    scale = "log_ratio" if kind == "log_ratio" else "difference"
+    scale = "percent" if kind == "percent" else "difference"
     roster = _roster(*(r.member for r in records)).model_copy(update={**_QUALIFIED, "scale": scale})
     result = synthesize(roster, records)
     assert result.mean.point is not None and result.prediction.center is not None
@@ -811,7 +858,7 @@ def test_replication_ingress_parity_matches_standalone_replay():
     )
     batches = {}
     for ingress in REPLICATION_INGRESSES:
-        by_scale = {"difference": [], "log_ratio": []}
+        by_scale = {"difference": [], "percent": []}
         for member, shift in zip(members, (2.0, 0.0, -2.0), strict=True):
             bound = build_replication_source(ingress, member.experiment_id, shift=shift)
             try:
@@ -819,12 +866,12 @@ def test_replication_ingress_parity_matches_standalone_replay():
                 by_scale["difference"].append(
                     capture(member, terminal.envelope, scale="difference")
                 )
-                by_scale["log_ratio"].append(capture(member, terminal.envelope, scale="log_ratio"))
+                by_scale["percent"].append(capture(member, terminal.envelope, scale="percent"))
             finally:
                 _close_parity_binding(bound)
         batches[ingress] = by_scale
 
-    for scale in ("difference", "log_ratio"):
+    for scale in ("difference", "percent"):
         roster = template.model_copy(update={"scale": scale})
         baseline = None
         for path, sets in batches.items():
@@ -1373,9 +1420,9 @@ def test_unrepresentable_new_setting_display_keeps_its_estimate():
     from increment.synthesis import capture, synthesize
 
     members = tuple(_member(f"checkout-{market}") for market in "abc")
-    roster = _roster(*members).model_copy(update={"model": "exchangeable", "scale": "log_ratio"})
+    roster = _roster(*members).model_copy(update={"model": "exchangeable", "scale": "percent"})
     records = [
-        capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="percent")
         for member, effect in zip(members, (1.0, 0.5, 2.0), strict=True)
     ]
     result = synthesize(roster, records)
@@ -1477,7 +1524,7 @@ def test_frame_intervals_match_each_runs_readout():
 
 
 @pytest.mark.integration
-def test_log_ratio_display_bounds_match_the_readout_relative_interval():
+def test_percent_display_bounds_match_the_readout_relative_interval():
     from increment import run
     from increment.estimation.results import LiftEstimate
     from increment.synthesis import capture, synthesize
@@ -1487,13 +1534,13 @@ def test_log_ratio_display_bounds_match_the_readout_relative_interval():
     bound = build_replication_source("from_unit_summary", member.experiment_id, shift=2.0)
     try:
         terminal = run(*bound)
-        record = capture(member, terminal.envelope, scale="log_ratio")
+        record = capture(member, terminal.envelope, scale="percent")
         readout = next(row for row in terminal.readout() if row.metric == "revenue")
     finally:
         _close_parity_binding(bound)
     assert isinstance(readout, LiftEstimate) and readout.lift is not None
     lift = readout.lift
-    roster = _roster(member).model_copy(update={"scale": "log_ratio"})
+    roster = _roster(member).model_copy(update={"scale": "percent"})
     row = _polars(synthesize(roster, (record,))).row(0, named=True)
     assert (row["display_lower"], row["display_upper"]) == pytest.approx(
         (lift.lb, lift.ub), rel=1e-9

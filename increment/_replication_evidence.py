@@ -43,6 +43,8 @@ from increment.estimation.diagnostics import (
     null_nonfinite,
 )
 from increment.estimation.engine import fixed_log_lift
+from increment.estimation.percent_effects import corrected_log_ratio
+from increment.estimation.percent_effects import relative_variances as recovered_variances
 from increment.kernel.contracts import (
     CellIdentity,
     contract_hash,
@@ -58,7 +60,7 @@ if TYPE_CHECKING:
     from increment.result_envelope import AnalysisEnvelope, ResultCell
     from increment.sequential_state import SequentialArmState, SequentialCheckpoint
 
-Scale = Literal["difference", "log_ratio"]
+Scale = Literal["difference", "percent"]
 Reference = Literal["normal", "t"]
 Model = Literal["common", "exchangeable"]
 _Text = Annotated[str, Field(min_length=1)]
@@ -473,6 +475,9 @@ class Replication(_WireRecord):
     ``unmeasured_only_while_open`` marks a run whose declaration shows that an assigned
     unit lacks an outcome only while its measurement window is open. ``caps`` holds the
     fixed (lower, upper) values a run's outcome was capped at, ``None`` when uncapped.
+    ``relative_variances`` holds each arm's variance of its mean over its mean squared,
+    (control, treatment), for an unadjusted percent estimate, and only for one; combining
+    corrects that log ratio's small-sample bias with them.
     """
 
     member: Member
@@ -491,6 +496,9 @@ class Replication(_WireRecord):
     monitored: bool = Field(default=False, exclude_if=lambda value: not value)
     unmeasured_only_while_open: bool = Field(default=False, exclude_if=lambda value: not value)
     caps: tuple[float | None, float | None] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    relative_variances: tuple[float, float] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -531,6 +539,17 @@ class Replication(_WireRecord):
                 experiment_id=member.experiment_id,
                 scale=self.scale,
                 reason="unavailable sampling evidence needs a reason and null numbers",
+            )
+        relative = self.relative_variances
+        if (relative is not None) != (
+            self.scale == "percent" and self.status == "available" and member.method is None
+        ) or (relative is not None and not all(isfinite(q) and q >= 0 for q in relative)):
+            refuse(
+                _PAIR,
+                experiment_id=member.experiment_id,
+                scale=self.scale,
+                reason="an unadjusted percent estimate, and only one, needs each group's "
+                "finite, non-negative relative variance",
             )
         if self.binding is None:
             if (
@@ -939,6 +958,7 @@ def _sampling(
     advisories: tuple[ReadoutAdvisory, ...],
     *,
     unfinished: bool,
+    relative: tuple[float, float] | None,
 ) -> dict[str, object]:
     checkpoint = _combinable_checkpoint(row)
     counts = (
@@ -986,12 +1006,17 @@ def _sampling(
             ),
             metric_type=row.metric_type,
             cuped=False,
+            relative=member.method is None,
         )
     else:
         lift = row.lift if row.relative_confidence_set is None and row.scale == "log" else None
         y, se = (lift.log_mean, lift.log_se) if lift is not None else (None, None)
         reference, df = row.reference_kind, row.reference_df
         why = row.relative_unavailable_reason or "log_sampling_not_retained"
+        if relative is None and y is not None and member.method is None:
+            relative = _row_relative_variances(row)
+            if relative is None:
+                y, why = None, "relative_variances_not_retained"
     if y is None or se is None or reference not in {"normal", "t"}:
         return {
             **count_fields,
@@ -1001,7 +1026,7 @@ def _sampling(
                 context=thaw(row.failure_context) if row.failure_context else {"reason": why},
             ),
         }
-    return {
+    fields = {
         **count_fields,
         "status": "available",
         "y": y,
@@ -1009,6 +1034,28 @@ def _sampling(
         "reference": reference,
         "reference_df": df,
     }
+    if scale == "percent" and member.method is None:
+        fields["relative_variances"] = relative
+    return fields
+
+
+def _row_relative_variances(row: LiftEstimate) -> tuple[float, float] | None:
+    """Each arm's relative variance recovered from an unadjusted row, or None when the row
+    keeps no difference standard error, arm means or counts."""
+    lift = row.lift
+    abs_se, n_control, n_treat = row.abs_se, row.n_control, row.n_treat
+    mean_control, mean_treat = row.mean_control, row.mean_treat
+    if (
+        lift is None
+        or lift.log_se is None
+        or abs_se is None
+        or mean_control is None
+        or mean_treat is None
+        or n_control is None
+        or n_treat is None
+    ):
+        return None
+    return recovered_variances(abs_se, lift.log_se, mean_control, mean_treat, n_control, n_treat)
 
 
 # The fixed-horizon estimators' code for an arm too small for a sample variance.
@@ -1053,9 +1100,14 @@ def _last_look(
         kept = tuple(item for item in advisories if item.code != COVARIATE_IMBALANCE.code)
         imbalance = _covariate_imbalance(member, arms, fit.theta)
         advisories = kept if imbalance is None else (*kept, imbalance)
-        if scale == "log_ratio":
+        if scale == "percent":
             return _log_lift(
-                arms[1], arms[0], metric_type=row.metric_type, cuped=True, advisories=advisories
+                arms[1],
+                arms[0],
+                metric_type=row.metric_type,
+                cuped=True,
+                relative=False,
+                advisories=advisories,
             )
         y = adjusted_treatment.mean - adjusted_control.mean
         parts = (
@@ -1063,7 +1115,9 @@ def _last_look(
             adjusted_control.var / control.n,
         )
         se2 = parts[0] + parts[1]
-    elif scale == "log_ratio":
+    elif scale == "percent":
+        # A CUPED run with a coefficient fixed in advance saved its adjusted outcome, which
+        # keeps its CUPED estimate uncorrected.
         return _log_lift(
             *(
                 _outcome_stats(member, arm.group_id, arm.n, _outcome_moments(arm))
@@ -1071,6 +1125,7 @@ def _last_look(
             ),
             metric_type=row.metric_type,
             cuped=False,
+            relative=member.method is None or not adjust,
             advisories=advisories,
         )
     else:
@@ -1137,10 +1192,12 @@ def _log_lift(
     *,
     metric_type: str | None,
     cuped: bool,
+    relative: bool,
     advisories: tuple[ReadoutAdvisory, ...] | None = None,
 ) -> dict[str, object]:
     """The log lift and standard error a fixed-horizon row of these arms keeps, or why it
-    keeps none; ``advisories``, when given, replace the record's."""
+    keeps none; with ``relative``, each arm's relative variance, which these arms give
+    directly. ``advisories``, when given, replace the record's."""
     assert metric_type is not None  # select_declared takes only means and conversions
     try:
         lifted = fixed_log_lift(treatment, control, metric_type=metric_type, cuped=cuped)
@@ -1150,6 +1207,9 @@ def _log_lift(
         return _unavailable("results.component.unavailable", {"reason": lifted})
     y, se, df = lifted
     fields = {"status": "available", "y": y, "se": se, "reference": "t", "reference_df": df}
+    if relative:
+        summaries = (control.to_summary(), treatment.to_summary())
+        fields["relative_variances"] = tuple((sqrt(s.var / s.n) / s.mean) ** 2 for s in summaries)
     return fields if advisories is None else fields | {"advisories": advisories}
 
 
@@ -1234,7 +1294,9 @@ def unadjusted_alternative(
 
     A monitored run gives it from the outcome moments of its last look, and one whose
     coefficient was fixed in advance fitted no slope; a run read at one fixed look gives
-    its unadjusted cell, captured as ``capture_record`` would with the same flags.
+    its unadjusted cell, captured as ``capture_record`` would with the same flags. A
+    percent estimate comes with its small-sample bias corrected, as combining corrects an
+    unadjusted record.
     """
     cell, _ = select_declared(member, envelope)
     row = cell.retained_row()
@@ -1257,12 +1319,17 @@ def unadjusted_alternative(
             if error.code != _TARGET.code:
                 raise
             return True, None
-        fields = record.model_dump(include={"status", "y", "se", "reference_df"})
+        fields = record.model_dump(
+            include={"status", "y", "se", "reference_df", "relative_variances"}
+        )
     if fields["status"] != "available":
         return True, None
+    y = cast(float, fields["y"])
+    if (relative := fields.get("relative_variances")) is not None:
+        y = corrected_log_ratio(y, *cast("tuple[float, float]", relative))
     return True, cast(
         "tuple[float, float, float | None]",
-        (fields["y"], fields["se"], fields["reference_df"]),
+        (y, fields["se"], fields["reference_df"]),
     )
 
 
@@ -1273,12 +1340,16 @@ def capture_record(
     scale: Scale,
     stopped_early: bool,
     open_window_metric_hash: str | None = None,
+    relative_variances: tuple[float, float] | None = None,
 ) -> Replication:
     """``capture``, with a run ``stopped_early`` marked monitored like one checked as it ran:
     its assigned units without an outcome follow the monitored rule. So do those of a cell
     whose metric digest is ``open_window_metric_hash``, that of a registered definition
     whose assigned units lack an outcome only while their measurement window is open. A
-    row observed for only some units has lost outcomes and never follows that rule."""
+    row observed for only some units has lost outcomes and never follows that rule.
+
+    ``relative_variances``, each group's (control, treatment) when the caller holds the
+    groups' variances, replace those an unadjusted percent record recovers from the row."""
     _check_protocol(member)
     cell, decision_estimator_id = select_declared(member, envelope)
     identity, provenance = cell.identity, cell.provenance
@@ -1384,6 +1455,7 @@ def capture_record(
             integrity,
             record.advisories,
             unfinished=(monitored or open_windows) and row.population is None,
+            relative=relative_variances,
         )
         bounds = (row.winsor_lower_bound, row.winsor_upper_bound)
         caps = None if bounds == (None, None) else bounds

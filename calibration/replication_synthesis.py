@@ -28,6 +28,8 @@ from increment.synthesis import _QUALIFIED_INTERVALS
 
 FloatArray = NDArray[np.float64]
 Scale = Literal["difference", "log_ratio"]
+# Synthesis names the log-ratio family's scale percent.
+_SYNTHESIS_SCALES = {"log_ratio": "percent"}
 Bounds = tuple[FloatArray, FloatArray]
 K_GRID = (2, 3, 5, 10, 30)
 TAU_GRID = (0.0, 0.25, 1.0, 3.0)
@@ -1107,7 +1109,9 @@ def qualified(
     classes = frozenset(
         (family, component)
         for (family, component, fill), ok in passed.items()
-        if ok and fill == "refuse" and (family, component) in _QUALIFIED_INTERVALS
+        if ok
+        and fill == "refuse"
+        and (_SYNTHESIS_SCALES.get(family, family), component) in _QUALIFIED_INTERVALS
     )
     policies = {"refuse"}
     if classes:

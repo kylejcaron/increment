@@ -2536,11 +2536,15 @@ _LEAVE_ONE_OUT_TOO_FEW = "Not shown: leaving this experiment out leaves only one
 _RUN_REASON = (
     "This experiment's run gave no estimate for this comparison; its own readout states why."
 )
+_CORRECTED_PERCENT = (
+    "The combined rows use each unadjusted lift less its small-sample bias, which leans "
+    "toward the group whose average is noisier; each experiment's row shows its own estimate."
+)
 _SPREAD_TEXT = {
     "tau_difference": (
         "τ is the estimated spread of the true effects between settings, in the metric's unit."
     ),
-    "tau_log_ratio": (
+    "tau_percent": (
         "τ is the estimated spread of the true effects between settings, on the log-ratio scale."
     ),
     "q": (
@@ -2727,10 +2731,8 @@ def _spread_notes(result: SynthesisResult, unit: str) -> list[str]:
     if spread.tau is None:
         if spread.reason is not None:
             lines.append(f"τ: {_reason_sentence(spread.reason)}")
-    elif result.roster.scale == "log_ratio":
-        lines.append(
-            f"τ = {spread.tau:.3g} on the log-ratio scale. {_SPREAD_TEXT['tau_log_ratio']}"
-        )
+    elif result.roster.scale == "percent":
+        lines.append(f"τ = {spread.tau:.3g} on the log-ratio scale. {_SPREAD_TEXT['tau_percent']}")
     else:
         lines.append(f"τ = {spread.tau:.3g} {unit}. {_SPREAD_TEXT['tau_difference']}")
     return lines
@@ -2763,7 +2765,7 @@ def synthesis_table(
     Rows follow ``result.to_frame()``: each experiment, labelled by its setting, then the
     combined effect and, for an exchangeable set, the range for a new setting. Each
     experiment's interval is its own 95% interval, not adjusted for multiple comparisons.
-    A ``log_ratio`` set shows each effect as a percent change. Wherever a number or
+    A ``percent`` set shows each effect as a percent change. Wherever a number or
     interval is withheld, the Note column says why; the source notes give the spread
     between experiments and how to read it, and which experiments came from a summary
     table. The title and subtitle default to the compared interventions and the metric.
@@ -2776,7 +2778,7 @@ def synthesis_table(
     rows = cast(pd.DataFrame, result.to_frame(backend="pandas")).to_dict("records")
     members = result.roster.members
     unit = members[0].metric_unit if members else ""
-    log_ratio = result.roster.scale == "log_ratio"
+    percent = result.roster.scale == "percent"
 
     def numbers(column: str) -> list[float | None]:
         return [None if _is_missing(row[column]) else float(row[column]) for row in rows]
@@ -2784,17 +2786,17 @@ def synthesis_table(
     lower, upper = numbers("display_lower"), numbers("display_upper")
     fmt = (
         ct.Percent(scale=100.0, decimals=1)
-        if log_ratio
+        if percent
         else ct.Number(decimals=_effect_decimals(zip(lower, upper, strict=True)), signed=True)
     )
-    effect = "Lift (ratio − 1)" if log_ratio else f"Effect ({unit})" if unit else "Effect"
+    effect = "Lift (ratio − 1)" if percent else f"Effect ({unit})" if unit else "Effect"
     labels = _synthesis_labels(rows)
 
     without, weights, notes = [], [], []
     for row in rows:
         sentences = _row_sentences(row, combined=result.mean.point is not None)
         value, weight = row["without_this_experiment_estimate"], row["weight"]
-        shown = None if _is_missing(value) else _ratio_change(value) if log_ratio else value
+        shown = None if _is_missing(value) else _ratio_change(value) if percent else value
         if row["row_kind"] != "experiment":
             without.append("")
             weights.append("")
@@ -2829,6 +2831,8 @@ def synthesis_table(
         else "Descriptive: no combined interval qualified.",
         *_spread_notes(result, unit),
     ]
+    if any(record.relative_variances is not None for record in result.records):
+        source_notes.append(_CORRECTED_PERCENT)
     if any(
         reason is not None
         and reason.code == _NOT_QUALIFIED

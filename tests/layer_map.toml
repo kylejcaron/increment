@@ -25,6 +25,7 @@ core = [
   "increment.estimation._historical_student_t",
   "increment.estimation.historical_effects",
   "increment.estimation.program_effects",
+  "increment.estimation.percent_effects",
   "increment.estimation._tail_inversion",
   "increment.estimation._fit_input",
   "increment.estimation.historical_validation",

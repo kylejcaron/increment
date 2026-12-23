@@ -1220,7 +1220,7 @@ pyarrow they are `String`, `Float64` and `Int64`.
 | `status` | string | `available`; `unavailable`, the run gave no estimate on this scale; or `missing`, no run was added | `available` when `estimate` is present, else `unavailable` | same as `combined` |
 | `estimate` | float | the experiment's estimate | the combined estimate | the center of the new-setting interval |
 | `lower`, `upper` | float | the experiment's own 95% interval | the combined interval | the range for the effect in a new setting |
-| `display_estimate`, `display_lower`, `display_upper` | float | `estimate`, `lower` and `upper` as shown: unchanged on `difference`, a fractional lift on `log_ratio` | same | same |
+| `display_estimate`, `display_lower`, `display_upper` | float | `estimate`, `lower` and `upper` as shown: unchanged on `difference`, a fractional lift on `percent` | same | same |
 | `reason_code`, `reason_context` | string | why `estimate` is null | same | same |
 | `interval_reason_code`, `interval_reason_context` | string | why `lower` and `upper` are null although `estimate` is present | same | same |
 | `display_reason_code`, `display_reason_context` | string | why `display_estimate` is null although `estimate` is present | same | same |
@@ -1282,8 +1282,14 @@ unstated, or `synthesis.study_count_beyond_measured` with `k` experiments past
 the `k_measured` the intervals were checked with; it is derived from the
 result, so a result read back with `from_json` has the same cautions.
 `result.qualification_version` names the qualification the intervals follow:
-`replication_v3` for a set without a CUPED estimate, `replication_v2` for one
-with.
+`replication_v4` for a set without a CUPED estimate, `replication_v5` for one
+with. A saved result recording an earlier version, or naming the percent scale
+`log_ratio`, refuses `synthesis.invalid_wire` on `from_json`.
+
+On the `percent` scale, an experiment row's `estimate` is the run's own log
+ratio. The `combined` and `new_setting` rows, the weights and the leave-one-out
+estimates use each unadjusted lift less its small-sample bias, half the
+difference between its groups' `relative_variances` on the record.
 
 ## Track record
 

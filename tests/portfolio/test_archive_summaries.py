@@ -325,9 +325,9 @@ def _parity(left, right):
     ("variant", "scale", "assigned"),
     [
         pytest.param("continuous", "difference", False, id="continuous-difference"),
-        pytest.param("continuous", "log_ratio", True, id="continuous-log-ratio"),
+        pytest.param("continuous", "percent", True, id="continuous-percent"),
         pytest.param("binary", "difference", False, id="successes-difference"),
-        pytest.param("binary-90-10", "log_ratio", True, id="successes-90-10-log-ratio"),
+        pytest.param("binary-90-10", "percent", True, id="successes-90-10-percent"),
         pytest.param("continuous-90-10", "difference", True, id="continuous-90-10"),
     ],
 )
@@ -343,6 +343,20 @@ def test_rows_match_runs_of_the_same_unit_data(tmp_path, runs, variant, scale, a
     # An arm below 200 units withholds the combined interval on both paths.
     assert (expected.mean.lower is not None) == (variant.n[0] == variant.n[1])
     assert _parity(expected, actual) == []
+    if scale == "percent":
+        # Each log ratio less half its arms' difference in variance of the mean over the
+        # mean squared, from the unit data: runs recover it, rows give it directly.
+        lifts = []
+        for index in range(len(EFFECTS)):
+            arms = variant.values(index)
+            means = [statistics.fmean(values) for values in arms]
+            relative = [
+                statistics.variance(values) / (len(values) * mean**2)
+                for values, mean in zip(arms, means, strict=True)
+            ]
+            lifts.append(math.log(means[1] / means[0]) - (relative[0] - relative[1]) / 2)
+        for result in (expected, actual):
+            assert result.mean.point == pytest.approx(statistics.fmean(lifts), rel=1e-9)
 
 
 @pytest.mark.integration
@@ -558,7 +572,7 @@ def test_one_catalog_combines_each_program_from_runs_and_rows(tmp_path, runs):
         **SETTING_EFFECTS,
     )
     signup = archive.combine(
-        "signup-v1", store=runs, summaries=catalog, scale="log_ratio", **SETTING_EFFECTS
+        "signup-v1", store=runs, summaries=catalog, scale="percent", **SETTING_EFFECTS
     )
 
     by_id = {record.member.experiment_id: record for record in checkout.records}
