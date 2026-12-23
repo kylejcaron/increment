@@ -2602,23 +2602,36 @@ def _reason_sentence(reason: EvidenceReason) -> str:
     return _REASON_TEXT[reason.code]
 
 
+_LISTED = 10  # items a note names; the result's ``cautions`` keep every one
+
+
+def _listed(items: Sequence[str], separator: str = ", ") -> str:
+    """The first ``_LISTED`` items, and how many more ``cautions`` holds."""
+    more = len(items) - _LISTED
+    shown = separator.join(items[:_LISTED])
+    return f"{shown} and {more:,} more (listed in cautions)" if more > 0 else shown
+
+
 def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
     """A caution's sentence, led by the experiments, assumptions or counts it names."""
     sentence = _reason_sentence(caution)
     context = caution.context
     if (lead := _NAMED_EXPERIMENTS.get(caution.code)) is not None:
-        names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
+        names = _listed([by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"])])
         return f"{lead}: {names}. {sentence}"
     if caution.code == _UNFINISHED:
         experiments = cast(Sequence[Mapping[str, Any]], context["experiments"])
-        counts = "; ".join(
-            f"{by_id[item['experiment_id']]} ("
-            + ", ".join(
-                f"{arm} {analyzed:,} of {item['assigned'][arm]:,}"
-                for arm, analyzed in item["analyzed"].items()
-            )
-            + ")"
-            for item in experiments
+        counts = _listed(
+            [
+                f"{by_id[item['experiment_id']]} ("
+                + ", ".join(
+                    f"{arm} {analyzed:,} of {item['assigned'][arm]:,}"
+                    for arm, analyzed in item["analyzed"].items()
+                )
+                + ")"
+                for item in experiments
+            ],
+            "; ",
         )
         return f"Measured of assigned units: {counts}. {sentence}"
     if caution.code == _ASSUMED:
@@ -2966,10 +2979,10 @@ def _track_caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> st
     context = caution.context
     code = caution.code
     if (lead := _TRACK_RECORD_LEADS.get(code)) is not None:
-        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        names = _listed(cast(Sequence[str], context["experiment_ids"]))
         return f"{lead}: {names}. {_TRACK_RECORD_TEXT[code]}"
     if code == "track_record.small_group":
-        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        names = _listed(cast(Sequence[str], context["experiment_ids"]))
         below = cast(int, context["smaller_group_below"])
         return (
             f"Fewer than {below:,} units in the smaller group: {names}. {_TRACK_RECORD_TEXT[code]}"
@@ -3215,7 +3228,7 @@ def _shipped_caution_note(caution: EvidenceReason) -> str:
     """A shipped impact caution's sentence, led by what it names."""
     code, context = caution.code, caution.context
     if (lead := _SHIPPED_LEADS.get(code)) is not None:
-        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        names = _listed(cast(Sequence[str], context["experiment_ids"]))
         return f"{lead[0]}: {names}. {lead[1]}"
     if code == "shipped_impact.range_includes_zero":
         return f"The 95% range includes zero. {_SHIPPED_TOO_EARLY}"

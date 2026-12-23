@@ -504,7 +504,7 @@ drawn from simulated groups: Normal outcomes, lognormal with coefficient of
 variation 1 and 3, 80% zeros with lognormal positives, and conversions at 2% and
 10%; 200, 1,000, 5,000 or 100,000 units in the smaller group; splits 1:1, 1:4, 4:1,
 1:9 and 9:1; true lifts that vary, also with size. 44,400 sets per range and size.
-Three pass rules, all passed:
+Three pass rules, all passed in this run:
 
 - Sets whose range was shown (leftover bias at most .05 of its standard error)
   covered 94.9% to 95.1% for the track record's average and 94.8% to 97.0% for
@@ -522,11 +522,26 @@ average covered 83.8% at 1,000 experiments against 93.4% with it. Of sets whose
 experiments all had 5,000 or more units in the smaller group, at most 6.6% were
 cautioned and at most 0.01% withheld.
 
+**Repeated on fresh groups:** the sets of one cell draw from the same 20,000
+simulated groups, so they are not fully independent at 1,000 experiments and the
+bounds above hold given those groups. Two repeats with new groups (seeds
+`2026122332` and `2026122333`) covered 94.6% to 95.2% in the pooled checks from 100
+experiments up, and more below. The first passed every rule. **The second missed
+one:** `combine`'s mean at 1,000 experiments, lognormal with coefficient of
+variation 3, 1,000 units and a 4 to 1 split, was cautioned in 94.0% of sets
+against the 95% required. Its coverage was 97%, 91% and 85% in the three runs.
+Pooled over the runs, the lowest coverage of a cell's sets shown without a caution
+was 87%. Reports: `helper:calibration/reports/percent_scale_repeat_1.json.gz`
+(uncompressed SHA-256
+`f8da365383e600cd369baaffbc3de4686bb7194d76c66a105e91587f8d631453`) and
+`helper:calibration/reports/percent_scale_repeat_2.json.gz` (uncompressed SHA-256
+`c7c7bdbdf532e8cb7d55f27cf5aaf9747f2ff374da955703cab3e04850b64b42`).
+
 **Protocol and artifact:** `helper:calibration/protocols/percent_scale.md`
 (SHA-256 `fccad7c78866ae9eeff7df39838d42244572c0bcecc0e472788ef1f65d8794dd`,
 committed at `d503ff3f4`); `helper:calibration/reports/percent_scale.json.gz`
 (uncompressed SHA-256
-`c52170fb122c36964319f83d27e06047ba66c5f0ff931b2c82f2439d0e8763be`). Run once in
+`c52170fb122c36964319f83d27e06047ba66c5f0ff931b2c82f2439d0e8763be`). Run in
 555 seconds. Run
 `uv run python -m calibration.percent_scale --output <path>` to regenerate it.
 Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1. Passing is not coverage

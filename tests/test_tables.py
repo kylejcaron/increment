@@ -4920,6 +4920,8 @@ def _track_record(
 @pytest.mark.integration
 def test_track_record_table_shows_each_line_and_every_reason_in_words():
     pytest.importorskip("coeftable")
+    from dataclasses import replace
+
     from increment.tables import track_record_table
 
     def render(record):
@@ -4944,6 +4946,13 @@ def test_track_record_table_shows_each_line_and_every_reason_in_words():
     reasons = [cells[-1] for cells in rows if cells[0].startswith("x-")]
     assert len(reasons) == len(_TRACK_LEFT_OUT) and len(set(reasons)) == len(reasons)
     assert all(reasons)
+
+    # A note names ten experiments and counts the rest.
+    record = _track_record(cautions=("track_record.no_decision_rule",))
+    everyone = tuple(line.experiment_id for line in record.experiments)
+    crowded = record.cautions[0].model_copy(update={"context": {"experiment_ids": everyone}})
+    note = " ".join(render(replace(record, cautions=(crowded,)))[1])
+    assert "t-10 and 18 more" in note and "t-11" not in note
 
     for withheld in (
         ("track_record.too_few", {"experiments": 1}),
