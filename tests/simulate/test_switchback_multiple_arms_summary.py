@@ -287,7 +287,7 @@ def test_group_without_admitted_cell_has_no_frontier_row(summary):
     assert len(result.frontier) == 215
 
 
-EXPECTED_UNBOUNDED = [
+EXPECTED_ANCHOR_FAILED = [
     ("K4_A2_B1_C1", "shared_block", "greater", "0.10"),
     ("K4_A2_B1_C1", "unit_cycle", "greater", "0.10/6"),
     ("K4_A2_B1_C1", "unit_cycle", "less", "0.01/2"),
@@ -302,8 +302,8 @@ EXPECTED_UNBOUNDED = [
 def test_anchor_failed_admitted_groups_are_the_protocol_list(summary):
     result = admission(summary["design_cells"])
     anchors = anchor_pass(summary["design_cells"])
-    unbounded = sorted(group for group in result.frontier if not anchors[group])
-    assert unbounded == sorted(EXPECTED_UNBOUNDED)
+    anchor_failed = sorted(group for group in result.frontier if not anchors[group])
+    assert anchor_failed == sorted(EXPECTED_ANCHOR_FAILED)
 
 
 def test_committed_admission_table_is_the_rendered_one(summary):
