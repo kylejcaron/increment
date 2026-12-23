@@ -47,7 +47,7 @@ REFERENCE = [
         "maximize a rate, at least on a number",
         arms_of(merged=[R(40, 30), R(40, 34)], score=[N(12, 4.6, 0.8), N(12, 4.1, 0.9)]),
         {"maximize": "merged", "require": {"score": {"at_least": 4.0}}},
-        [0.43318, 0.56682],
+        [0.43538, 0.56462],
         [0.98741, 0.64716],
     ),
     (
@@ -71,7 +71,7 @@ REFERENCE = [
         "maximize a rate, no bar",
         arms_of(merged=[R(40, 20), R(40, 28)]),
         {"maximize": "merged"},
-        [0.03342, 0.96658],
+        [0.03356, 0.96644],
         None,
     ),
     (
@@ -159,8 +159,8 @@ def _check(arms, goal, right, clears, tolerance):
                 got is None if expected is None else got == pytest.approx(expected, abs=tolerance)
             )
     weights = [arm["weight_bps"] for arm in update["arms"]]
-    assert sum(weights) == 10_000  # ty: ignore[no-matching-overload]
-    assert min(weights) >= 1000 // len(keys)  # ty: ignore[unsupported-operator]
+    assert sum(weights) == 10_000
+    assert min(weights) >= 1000 // len(keys)
     assert weights == pytest.approx(
         [10_000 * (0.10 / len(keys) + 0.90 * chance) for chance in right], abs=20
     )
@@ -183,6 +183,51 @@ def test_no_evidence_gives_an_equal_split(arms, goal, right, clears):
 def test_leftover_basis_points_go_to_the_earlier_keys():
     update = bandit_weights(arms_of(cost=[N(0, 0.0, None)] * 7), minimize="cost")
     assert [arm["weight_bps"] for arm in update["arms"]] == [1429] * 4 + [1428] * 3
+
+
+def test_arms_with_the_same_results_tie_to_the_earlier_key():
+    # Found by a seeded search: comparing unrounded remainders gave "d" one basis point more than "a".
+    same = {"cost": N(10, 2.07, 1.43), "clean": R(19, 11)}
+    arms = {
+        "a": same,
+        "b": {"cost": N(32, 7.73, 0.87), "clean": R(29, 14)},
+        "c": {"cost": N(18, 7.0, 2.68), "clean": R(14, 13)},
+        "d": same,
+    }
+    weights = {arm["key"]: arm["weight_bps"] for arm in bandit_weights(arms, **CLEAN_90)["arms"]}
+    assert weights["a"] >= weights["d"]
+
+
+# The same results counted as successes or as failures, with the goal reversed, are the same question.
+# Expected chances when maximizing: quadrature for the first row, draws of the failure rate for the second.
+MIRRORED = [
+    ("moderate rates", [R(40, 31), R(40, 36)], [0.06378, 0.93622]),
+    ("every unit succeeded, small arm and large arm", [R(10, 10), R(1000, 1000)], [0.0642, 0.9358]),
+    ("every unit succeeded, 60,000 an arm", [R(60_000, 60_000)] * 2, [0.5, 0.5]),
+]
+
+
+@pytest.mark.parametrize(
+    ("rates", "right"), [c[1:] for c in MIRRORED], ids=[c[0] for c in MIRRORED]
+)
+def test_successes_and_failures_are_mirror_images(rates, right):
+    as_successes = bandit_weights(arms_of(ok=rates), maximize="ok")
+    as_failures = bandit_weights(
+        arms_of(ok=[R(r["n"], r["n"] - r["successes"]) for r in rates]), minimize="ok"
+    )
+    for update in (as_successes, as_failures):
+        assert list(update["chance_right_pick"].values()) == pytest.approx(right, abs=0.002)
+    assert [a["weight_bps"] for a in as_successes["arms"]] == pytest.approx(
+        [a["weight_bps"] for a in as_failures["arms"]], abs=1
+    )
+
+
+def test_a_yes_no_main_metric_where_every_unit_succeeded_still_follows_the_bar():
+    arms = arms_of(ok=[R(200_000, 200_000)] * 2, clean=[R(100, 96), R(100, 99)])
+    update = bandit_weights(arms, minimize="ok", require={"clean": {"at_least": 0.9}})
+    # The main metric is tied, so the chances follow the bar. From 8,000,000 draws of the failure rate.
+    assert list(update["chance_right_pick"].values()) == pytest.approx([0.4955, 0.5045], abs=0.002)
+    assert list(update["chance_clears_bar"].values()) == pytest.approx([0.9911, 1.0], abs=0.002)  # ty: ignore[unresolved-attribute]
 
 
 def test_fifty_arms_are_accepted():
@@ -343,8 +388,8 @@ def _results(draw):
 def test_weights_always_total_ten_thousand_and_keep_the_floor(arms):
     update = bandit_weights(arms, **CLEAN_90)
     weights = [arm["weight_bps"] for arm in update["arms"]]
-    assert sum(weights) == 10_000  # ty: ignore[no-matching-overload]
-    assert min(weights) >= 1000 // len(arms)  # ty: ignore[unsupported-operator]
+    assert sum(weights) == 10_000
+    assert min(weights) >= 1000 // len(arms)
     compile_allocation(
         {
             "protocol": 1,

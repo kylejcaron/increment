@@ -51,12 +51,12 @@ class _TrueAverage:
 def _rate_averages(
     summaries: Sequence[RateSummary], bar_value: float | None, special: ModuleType
 ) -> list[_TrueAverage]:
-    """Beta distributions that start from one imaginary result at ``c``."""
-    if bar_value is None:
-        successes = sum(summary.successes for summary in summaries)
-        c = (successes + 0.5) / (sum(summary.n for summary in summaries) + 1)
-    else:
-        c = bar_value
+    """Beta distributions that start from one imaginary result.
+
+    For the bar's metric it sits at the bar. For the main metric it is half a
+    success and half a failure.
+    """
+    c = 0.5 if bar_value is None else bar_value
 
     def beta(a: float, b: float) -> _TrueAverage:
         return _TrueAverage(
@@ -120,6 +120,23 @@ def _number_averages(
     return [student_t(summary) for summary in summaries]
 
 
+def _counted_from_zero(
+    main: Sequence[NumberSummary] | Sequence[RateSummary], *, lower_is_better: bool
+) -> tuple[Sequence[NumberSummary] | Sequence[RateSummary], bool]:
+    """Count failures instead of successes when successes outnumber them over all arms.
+
+    The answer is the same with the direction reversed, and the averages then
+    pile up near 0, where floats are fine-grained, instead of near 1.
+    """
+    if not isinstance(main[0], RateSummary):
+        return main, lower_is_better
+    rates = cast("Sequence[RateSummary]", main)
+    if 2 * sum(rate.successes for rate in rates) <= sum(rate.n for rate in rates):
+        return main, lower_is_better
+    failures = [RateSummary(n=rate.n, successes=rate.n - rate.successes) for rate in rates]
+    return failures, not lower_is_better
+
+
 def _true_averages(
     summaries: Sequence[NumberSummary] | Sequence[RateSummary],
     bar_value: float | None,
@@ -169,6 +186,7 @@ def bandit_chances(
     from scipy import special
 
     count = len(main)
+    main, lower_is_better = _counted_from_zero(main, lower_is_better=lower_is_better)
     grid = (np.arange(_GRID) + 0.5) / _GRID
     points = np.clip(grid, _LOWEST, _HIGHEST)
     averages = _true_averages(main, None, special)

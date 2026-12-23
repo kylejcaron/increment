@@ -10,7 +10,7 @@ from typing import cast
 from increment._canonical import canonical_json_bytes
 from increment.estimation._bandit_weights import NumberSummary, RateSummary, bandit_chances
 
-from ._types import BanditWeights
+from ._types import BanditWeights, _ArmWeight
 
 _TOTAL_BPS = 10_000
 # One unit in ten goes to an arm picked evenly; the rest follow the chance of being the right pick.
@@ -110,7 +110,8 @@ def _basis_points(chances: Sequence[float]) -> list[int]:
     # A value within 1e-9 below a whole number is that number.
     weights = [math.floor(value + 1e-9) for value in raw]
     # Leftover points go to the largest remainders; the stable sort lets the earlier key win a tie.
-    by_remainder = sorted(range(len(raw)), key=lambda index: weights[index] - raw[index])
+    # Rounding the remainders makes arms with the same results tie exactly.
+    by_remainder = sorted(range(len(raw)), key=lambda index: -round(raw[index] - weights[index], 9))
     for index in by_remainder[: _TOTAL_BPS - sum(weights)]:
         weights[index] += 1
     return weights
@@ -151,7 +152,9 @@ def bandit_weights(
     BanditWeights
         A revision that names the weights, the arms with weights in basis
         points that total 10,000, ready for ``compile_allocation``, and the
-        chances behind them rounded to 4 decimals.
+        chances behind them rounded to 4 decimals. ``chance_clears_bar`` is
+        ``None`` without a bar, and holds ``None`` for an arm with no results
+        on the bar's metric.
     """
     request = _read(arms, minimize, maximize, require)
     right, clears = bandit_chances(
@@ -161,7 +164,7 @@ def bandit_weights(
         bar_value=request.bar_value,
         bar_at_least=request.bar_at_least,
     )
-    weighted: list[dict[str, str | int]] = [
+    weighted: list[_ArmWeight] = [
         {"key": key, "weight_bps": weight}
         for key, weight in zip(request.keys, _basis_points(right), strict=True)
     ]

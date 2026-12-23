@@ -28,10 +28,17 @@ class Decision(TypedDict):
     arm_bps: int | None
 
 
+class _ArmWeight(TypedDict):
+    """One arm's key and weight, as ``compile_allocation`` reads an arm."""
+
+    key: str
+    weight_bps: int
+
+
 class BanditWeights(TypedDict):
     """Arm weights computed from results so far, with the chances behind them."""
 
     revision: str
-    arms: list[dict[str, str | int]]
+    arms: list[_ArmWeight]
     chance_clears_bar: dict[str, float | None] | None
     chance_right_pick: dict[str, float]
