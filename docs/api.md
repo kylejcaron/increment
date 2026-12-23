@@ -152,6 +152,7 @@ values.
 
 ### Current changes
 
+- [A program's track record](guides/track-record.md): `ExperimentArchive.track_record(program, store=...)` returns a `TrackRecord` with the average effect of the program's experiments and its 95% range, the chance that the next similar experiment's true effect is an increase with a range for it, the decision and launch counts, and one line per experiment, included or left out with its reason. `as_of=` gives the record as the archive stood then. `increment.tables.track_record_table` shows it with every reason and caution in words. `ExperimentArchive.combine` now defaults `model="exchangeable"` and `selection="outcome_independent"`.
 - Combined replication results flag differences in saved metric hashes. Matching hashes do not establish that the experiments measured the same outcome.
 - [Reuse saved experiments](guides/reuse-experiment-history.md) for replication estimates, cross-metric relationships and a prior for a new experiment.
 - `ReplicationSet`'s `inclusion_rule`, `independence_basis` and `model_rationale` are optional, and `dependence` defaults to `"independent"`.
@@ -1794,11 +1795,14 @@ does not rerun an experiment or decide whether to launch.
 
 ### Experiment archive
 
-See [results in a store](guides/replication-synthesis.md#results-in-a-store).
+See [results in a store](guides/replication-synthesis.md#results-in-a-store) and
+[a program's track record](guides/track-record.md).
 
 ::: increment.portfolio.ExperimentArchive
 
 ::: increment.portfolio.ArchivedMetric
+
+::: increment.portfolio.TrackRecord
 
 ### Cross-experiment evidence
 
@@ -2156,6 +2160,8 @@ Use `ParquetResultsStore` for the
 ::: increment.tables.trend_table
 
 ::: increment.tables.synthesis_table
+
+::: increment.tables.track_record_table
 
 ## Synthetic data (`increment.simulate`)
 

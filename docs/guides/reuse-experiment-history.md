@@ -502,6 +502,8 @@ phase's runs at its deadline
 
 ## Choose the next question
 
+- [Report a program's track record](track-record.md): its average effect, the
+  next similar experiment and its win count, in one call.
 - [Combine independent replications](replication-synthesis.md) for model assumptions,
   intervals and leave-one-experiment-out estimates.
 - [Learn and update a historical prior](priors-and-decisions.md#historical-evidence-predict-the-next-true-effect).

@@ -26,7 +26,7 @@ For a complete analysis, start with the [quickstart](guides/quickstart.md#build-
 | Multiple comparisons | [Fixed-horizon dependence](#fixed-horizon-fdr-control-assumes-a-dependence-condition-that-is-not-checked); [selected sequential intervals](#sequential-selected-intervals-use-the-same-stopped-likelihood) |
 | CATE and targeting | [Cluster approximation](#clustered-cate-uncertainty-is-cluster-asymptotic), [identification](#targeting-validation-depends-on-identification-and-overlap) and [separate error budgets](#the-targeting-workflow-carries-no-joint-error-control) |
 | Triggered populations | [Whole-site interpretation](#triggered-population-sitewide-impact-needs-an-external-assumption), [monitoring](#triggered-sequential-monitoring-assumes-trigger-invariance-and-trigger-order-stationarity) and [secondary readouts](#triggered-secondary-readouts) |
-| Meta-analysis | [Few segments and prior sensitivity](#meta-analysis-can-be-anticonservative-at-small-k); [combined intervals with CUPED estimates](#combined-intervals-with-cuped-estimates-are-measured-in-a-narrow-range) |
+| Meta-analysis | [Few segments and prior sensitivity](#meta-analysis-can-be-anticonservative-at-small-k); [combined intervals with CUPED estimates](#combined-intervals-with-cuped-estimates-are-measured-in-a-narrow-range); [a program's track record](#a-track-records-ranges-are-measured-not-guaranteed) |
 | Warehouse SQL | [Trusted definitions and read-only credentials](#the-read-only-sql-gate-is-a-screen-not-a-sandbox) |
 
 ## How to read a refusal
@@ -1928,6 +1928,32 @@ The common-effect interval is withheld for these sets on both scales, as for
 any set; on the log-ratio scale it also missed its coverage gate here at 200
 units per arm, 10 experiments and a covariate correlation of 0.9 in control and
 0.45 in treatment. Its point estimate remains available.
+
+### A track record's ranges are measured, not guaranteed
+
+A [track record](guides/track-record.md)'s average and next-experiment ranges were
+[measured](reference/validation-evidence.md#ev-program-track-record) on simulated
+programs, not proven for every program. Where they fall short:
+
+- **Very skewed outcomes in small, unequal groups.** With 2,000 units in the
+  smaller group, a 1:9 split and mostly zero revenue, the average's range covered
+  94.2% at 10 experiments. Below 2,000 units it can cover less, and those
+  experiments are named in a caution.
+- **CUPED with unequal groups.** Kept from 1,000 units in the smaller group while
+  few such experiments are in the set (about 220 of 500). In the hardest case
+  measured, 1,000 units, a 9 to 1 split, very skewed revenue and a pre-period
+  measure correlated .9 with the outcome, the average's range covered about 92%.
+  Past that limit the unadjusted estimate is used.
+- **Experiments checked as they ran.** One stopped on a good day reads high. From
+  10 experiments the average corrects them through a model of the program's
+  effects, which covered 95% on 500 experiments when 10% were checked as they ran,
+  88% when half were and 75% when all were. Below 10 the average is not corrected.
+- **Percentile caps.** Experiments whose outliers are capped at a percentile
+  cannot be combined: the cap's value differs from experiment to experiment.
+
+The average describes these experiments: it is not a forecast, and it is not the
+program's impact, since it does not count how many units received each launched
+change.
 
 ### Meta-analysis can be anticonservative at small K
 

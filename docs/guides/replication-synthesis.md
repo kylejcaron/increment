@@ -13,7 +13,9 @@ Choose the question before combining the results:
 | What is the average effect across comparable settings? | `exchangeable` | The average across settings whose true effects may vary. Each experiment gets equal weight. |
 
 Neither answer is a traffic-weighted rollout effect. A test for differences
-between the studies does not choose the model for you.
+between the studies does not choose the model for you. To summarize a program's
+experiments, with the chance that the next one increases the metric, its win
+count and the experiments left out, use its [track record](track-record.md).
 
 ## Register the comparisons, then save the results
 

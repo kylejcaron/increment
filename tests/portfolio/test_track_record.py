@@ -379,7 +379,8 @@ def test_an_experiment_capped_unlike_most_is_left_out(tmp_path, store, uncapped)
         with pytest.raises(CodedError) as excinfo:
             archive.track_record("checkout-v1", store=store, summaries=summaries)
         assert excinfo.value.code == "synthesis.target_mismatch"
-        assert "experiments=" in str(excinfo.value)
+        caps = excinfo.value.context["caps"]
+        assert isinstance(caps, tuple) and ("capped", None, CAP) in caps
         return
 
     record = archive.track_record("checkout-v1", store=store, summaries=summaries)

@@ -529,6 +529,7 @@ contrast_results_to_readout: Convert switchback contrasts to readout table rows.
 estimates_to_readout: Convert lift estimates to readout table rows.
 readout_table: Render a readout table.
 synthesis_table: Show each experiment's result next to the combined effect, with a forest plot.
+track_record_table: Show a program's track record, with each experiment left out and every caution in words.
 trend_table: Render calendar metric trends as a table.
 
 [increment.workflows]
