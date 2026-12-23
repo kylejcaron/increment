@@ -8073,6 +8073,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** request
 
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events and combines events in one step
+
+**Stage:** request
+
+**Condition:** Discard at the end of each period
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
 <span id="capability-ingresses-switchback-warehouse-interactions-from_definitions"></span>
 
 #### Switchback contrast by method, dataframe and warehouse definitions — Definitions
@@ -8196,6 +8212,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Stage:** declaration
 
 **Tracked issue:** `w4az`
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in steps as the dataframe route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each period
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
 
 **Note:** switchback design declared in warehouse definitions
 
@@ -8360,6 +8392,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Stage:** declaration
 
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in windows as the integer route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
+
 <span id="capability-ingresses-switchback-window-interactions-from_definitions"></span>
 
 #### Per-window coin-flip switchback by method — Definitions
@@ -8479,6 +8527,22 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 **Reason:** the window law has no reference envelope; it keeps the default Student-t reference
 
 **Stage:** declaration
+
+**Condition:** Events placed by clock time
+
+**Status:** supported
+
+**Reason:** a declared calendar places timestamped events in windows as the dataframe route does
+
+**Stage:** request
+
+**Condition:** Discard at the end of each window
+
+**Status:** supported
+
+**Reason:** burn-out steps are validated and never retained
+
+**Stage:** request
 
 **Note:** window schedule declared in warehouse definitions
 
