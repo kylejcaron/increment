@@ -558,7 +558,8 @@ columns as the schedule. Its columns are:
   `assigned_at`, and a NULL in either column also refuses. Increment compares the
   two columns; it cannot check them against the scheduler.
 - the forecast column: the numeric column named in the metric's `covariates`. The
-  example names it `forecast`. It holds a forecast of the metric's total for that step.
+  example names it `forecast`. It holds a forecast of the metric's retained-window
+  total for that store, cycle and period, not of a single step.
 
 The example forecasts each store's orders from its rank in the store list and the
 period of the day, on 27 February, before the study starts. The forecast misses by a
