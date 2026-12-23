@@ -15,6 +15,7 @@ import scipy.stats
 from increment import AnalysisPlan, MetricSpec, SwitchbackObservationSchedule, from_switchback_frame
 from increment.declarations import Method
 from increment.errors import CodedError, IncrementWarning
+from increment.estimation.contrast_results import ContrastResult
 from increment.estimation.multiplicity import row_multiplicity_status
 from increment.estimation.results import contrast_p_value
 from increment.evidence import BreakoutIdentity
@@ -994,6 +995,60 @@ def test_arm_with_one_window_refuses_with_the_schedule_reason_and_keeps_the_othe
     assert unavailable.failure_code == "source.frame.switchback.schedule"
     assert unavailable.failure_context["reason"] == "insufficient_windows_per_arm"
     assert rows[("B", "orders")].estimate is not None
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+def test_pair_no_unit_supports_reports_zero_analysed_units(independence):
+    # Every unit runs C once, so no unit can enter C's pair.
+    arms = ("A", "B", "A", "B", "A", "B", "A", "B", "A", "B", "C", "A")
+    units = {
+        f"u{unit}": (arms, tuple(float(unit + cycle % 3) for cycle in range(12)))
+        for unit in range(3)
+    }
+    rows = _three_arm_rows(units, independence_unit=independence)
+    row = rows[("C", "orders")]
+    assert row.failure_context["reason"] == "insufficient_windows_per_arm"
+    assert (row.n_units, row.n_cycles, row.excluded_units) == (0, 0, 3)
+    assert ContrastResult.model_validate_json(row.model_dump_json()) == row
+    estimated = rows[("B", "orders")]
+    assert estimated.n_units == 3
+    with pytest.raises(CodedError) as caught:
+        ContrastResult.model_validate({**estimated.model_dump(), "n_units": 0, "n_cycles": 0})
+    assert caught.value.code == "estimation.contrast.replication_counts"
+
+
+@pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])
+def test_missing_forecast_in_one_arms_window_leaves_the_other_pair_estimable(independence):
+    units = _shared_units() if independence == "shared_block" else _labelled_units()
+    unit = next(iter(units))
+    gap = units[unit][0].index("C")
+    forecasts = [
+        {**row, "pre": None} if (row["unit"], row["cycle"]) == (unit, gap) else row
+        for row in _pre_rows(
+            (name, cycle, cycle) for name, (arms, _) in units.items() for cycle in range(len(arms))
+        )
+    ]
+    experiment, resolver = _frame_experiment(
+        units,
+        metrics=_PAIR_METRICS,
+        probability=_THREE_ARM_PROBABILITY,
+        control_group="A",
+        forecast_rows=forecasts,
+        independence_unit=independence,
+    )
+    rows = {
+        row.treatment_group: row
+        for row in view_readout(experiment, resolver)
+        if row.metric == "orders_adj"
+    }
+    assert rows["C"].estimate is None
+    context = rows["C"].failure_context
+    assert (context["reason"], context["missing_count"]) == ("missing_forecast", 1)
+    assert tuple(context["first_missing_key"]) == (unit, gap, 0)
+    # B's pair never reads the gap, so it equals its own two-arm analysis.
+    _assert_pair_matches(
+        rows["B"], _pair_rows(units, "B", independence_unit=independence)["orders_adj"]
+    )
 
 
 @pytest.mark.parametrize("independence", ["unit_cycle", "shared_block"])

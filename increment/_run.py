@@ -271,7 +271,7 @@ class RunResult:
         compared = dict.fromkeys(
             f"{row.treatment_group} vs {row.control_group}"
             for row in rows
-            if getattr(row, "reference_qualification", None) == SMALL_DESIGN_NOTE
+            if SMALL_DESIGN_NOTE in (getattr(row, "reference_qualification", None) or "")
         )
         if compared:
             lines.append(f"{', '.join(compared)}: {SMALL_DESIGN_NOTE}")

@@ -302,6 +302,7 @@ See [Reading results](result-fields.md) for contrast rows and
 - **`n_units`, `n_cycles`, `n_blocks`, `dof`:** roster and replicate counts.
   For a shared schedule, `n_units` is the roster size and
   `n_cycles=n_units*n_blocks`; roster size is not the inferential sample size.
+  `n_units` and `n_cycles` are 0 on an unavailable comparison that no unit supports.
 - **`ct_cycles`, `tc_cycles`:** realized order draws: unit-cycle draws under
   `independent_bernoulli_order`, block draws under `shared_schedule`.
 - **`periods_per_cycle`, `treated_periods`, `treatment_probability`:**

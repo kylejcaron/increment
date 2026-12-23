@@ -1219,13 +1219,12 @@ def window_contrast_stats(
     treated = (labels == summaries.treatment_group) & pair
     kept = _window_kept(treated, (labels == summaries.control_group) & pair)
     if not kept.any():
-        # Row fields need at least one unit, so the roster is reported as excluded instead.
         roster = {
             **_unavailable_pair_metadata(
                 metadata, sequence.probability_treated, summaries.treatment_group
             ),
-            "n_units": 1,
-            "n_cycles": n_windows,
+            "n_units": 0,
+            "n_cycles": 0,
             "excluded_units": n_units,
         }
         return {
@@ -1275,21 +1274,25 @@ def window_contrast_stats(
             continue
         forecast = summaries.forecasts[column]
         if isinstance(forecast, MissingForecast):
-            stats[spec.name] = UnavailableContrastStats(
-                metric=spec.name,
-                forecast_column=column,
-                aggregation="sum",
-                failure_code="source.frame.switchback.metric",
-                failure_context={
-                    "metric": spec.name,
-                    "column": column,
-                    "reason": "missing_forecast",
-                    "missing_count": forecast.count,
-                    "first_missing_key": forecast.first_key,
-                },
-                **metadata,
-            )
-            continue
+            # Units hold different numbers of the pair's windows, so the restriction is flat.
+            gap = _pair_forecast(forecast, pair[..., None], summaries.keys, (-1,))
+            if isinstance(gap, MissingForecast):
+                stats[spec.name] = UnavailableContrastStats(
+                    metric=spec.name,
+                    forecast_column=column,
+                    aggregation="sum",
+                    failure_code="source.frame.switchback.metric",
+                    failure_context={
+                        "metric": spec.name,
+                        "column": column,
+                        "reason": "missing_forecast",
+                        "missing_count": gap.count,
+                        "first_missing_key": gap.first_key,
+                    },
+                    **metadata,
+                )
+                continue
+            forecast = forecast.values
         predictors = draws(forecast)
         stats[spec.name] = WindowContrastStats(
             metric=spec.name,
@@ -2486,7 +2489,7 @@ def _pair_forecast(
     forecast: np.ndarray | MissingForecast,
     mask: np.ndarray,
     keys: Sequence[tuple[object, int, int]],
-    shape: tuple[int, int, int],
+    shape: tuple[int, ...],
 ) -> np.ndarray | MissingForecast:
     """Restrict a forecast to a pair's positions; a gap stays a marker only when the pair holds it."""
     if not isinstance(forecast, MissingForecast):

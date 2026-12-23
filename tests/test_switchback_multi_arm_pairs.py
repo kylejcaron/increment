@@ -801,9 +801,11 @@ def test_comparison_with_few_repeats_says_so_once():
     )
     with reader:
         small = run(experiment, reader)
-    assert {row.reference_qualification for row in contrast_rows(small.readout())} == {
-        SMALL_DESIGN_NOTE
-    }
+    # The small-design note comes first and keeps the t-approximation caveat after it.
+    for row in contrast_rows(small.readout()):
+        note = row.reference_qualification
+        assert note is not None and note.startswith(SMALL_DESIGN_NOTE)
+        assert "t approximation" in note.removeprefix(SMALL_DESIGN_NOTE)
     assert repr(small).count(SMALL_DESIGN_NOTE) == 1
     assert f"B vs A, C vs A: {SMALL_DESIGN_NOTE}" in repr(small)
     experiment, reader = _fixed_count_design(
@@ -811,7 +813,7 @@ def test_comparison_with_few_repeats_says_so_once():
     )
     with reader:
         rows = contrast_rows(run(experiment, reader).readout())
-    assert all(row.reference_qualification != SMALL_DESIGN_NOTE for row in rows)
+    assert all(SMALL_DESIGN_NOTE not in (row.reference_qualification or "") for row in rows)
 
 
 def test_several_arm_design_with_too_little_data_refuses_before_any_estimate():

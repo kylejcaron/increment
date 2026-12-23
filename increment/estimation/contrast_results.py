@@ -300,7 +300,7 @@ def _validate_replication_counts(
     n_blocks: int | None,
 ) -> int:
     if grain == "unit_cycle":
-        if n_blocks is None and n_cycles >= n_units:
+        if n_blocks is None and n_cycles >= n_units and (n_units > 0 or n_cycles == 0):
             return n_units
     elif n_blocks is not None and n_cycles == n_units * n_blocks:
         return n_blocks
@@ -469,8 +469,9 @@ class ContrastResult(_FixedCountMetadata):
     preferred_direction: PreferredDirection | None = None
     null_abs: float = Field(allow_inf_nan=False)
     alpha: float = Field(gt=0.0, lt=1.0)
-    n_units: int = Field(ge=1, strict=True)
-    n_cycles: int = Field(ge=1, strict=True)
+    # Zero only on a row with no estimate, when no unit supports the comparison.
+    n_units: int = Field(ge=0, strict=True)
+    n_cycles: int = Field(ge=0, strict=True)
     n_blocks: int | None = Field(default=None, ge=1, strict=True)
     dof: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     assignment: Literal["switchback"] = "switchback"
@@ -587,8 +588,9 @@ class ContrastResult(_FixedCountMetadata):
 
     @property
     def reference_qualification(self) -> str | None:
+        notes = []
         if self.multi_arm_comparison and self.sampling_available and self._small_design:
-            return SMALL_DESIGN_NOTE
+            notes.append(SMALL_DESIGN_NOTE)
         if (
             self.sampling_available
             and self.standard_error
@@ -601,11 +603,11 @@ class ContrastResult(_FixedCountMetadata):
                 "window_welch_t",
             )
         ):
-            return (
+            notes.append(
                 "This switchback test uses a t approximation. Depending on the schedule and "
                 "outcomes, false positives can be more frequent than the chosen test level."
             )
-        return None
+        return " ".join(notes) or None
 
     def _valid_t_residual(self) -> bool:
         p, side = self.residual_p_value, self.residual_side
@@ -855,6 +857,14 @@ class ContrastResult(_FixedCountMetadata):
             self.n_cycles,
             self.n_blocks,
         )
+        if self.n_units == 0 and self.estimate is not None:
+            refuse(
+                _REFUSALS["estimation.contrast.replication_counts"],
+                randomization_law=self.randomization_law,
+                n_units=self.n_units,
+                n_cycles=self.n_cycles,
+                n_blocks=self.n_blocks,
+            )
         _validate_order_counts(
             self.randomization_law, self.n_cycles, self.n_blocks, self.ct_cycles, self.tc_cycles
         )

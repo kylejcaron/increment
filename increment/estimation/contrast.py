@@ -582,8 +582,13 @@ class WindowContrastStats(_MetricDesign):
 
 
 class UnavailableContrastStats(_MetricDesign):
-    """Complete assignment evidence with missing measurements for this metric only."""
+    """Complete assignment evidence with missing measurements for this metric only.
 
+    ``n_units`` and ``n_cycles`` are zero when no unit supports the comparison.
+    """
+
+    n_units: int = Field(ge=0, strict=True)
+    n_cycles: int = Field(ge=0, strict=True)
     failure_code: Literal[
         "source.frame.switchback.response_unobserved",
         "source.frame.switchback.metric",
