@@ -8335,7 +8335,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** forecast adjustment runs under the window law with at least three windows per arm
+**Reason:** forecast adjustment fits one slope per arm, shared across units, and needs no more than the two windows per arm of a kept unit; a single series needs three
 
 **Stage:** request
 
@@ -8467,7 +8467,7 @@ Select a status for its conditions, codes and reason. A conditional cell is not 
 
 **Status:** supported
 
-**Reason:** forecast adjustment runs under the window law with at least three windows per arm
+**Reason:** forecast adjustment fits one slope per arm, shared across units, and needs no more than the two windows per arm of a kept unit; a single series needs three
 
 **Stage:** request
 

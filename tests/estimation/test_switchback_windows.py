@@ -1,6 +1,8 @@
+import itertools
 import math
 from fractions import Fraction
 
+import numpy as np
 import pytest
 import scipy.stats
 from hypothesis import assume, given
@@ -80,6 +82,11 @@ def test_constant_forecast_within_an_arm_is_rank_deficient():
     arms = (True,) * 3 + (False,) * 3
     fit = window_forecast_adjusted((arms,), ((10, 12, 11, 7, 9, 8),), ((1,) * 6,))
     assert fit.reason == "rank_deficient"
+    # A forecast that differs only between units is still constant within each of them.
+    fit = window_forecast_adjusted(
+        (arms,) * 2, ((10, 12, 11, 7, 9, 8),) * 2, ((1,) * 6, (0, 2, 5, 4, 4, 4))
+    )
+    assert fit.reason == "rank_deficient"
 
 
 def test_lin_with_two_windows_in_an_arm_is_insufficient():
@@ -98,7 +105,7 @@ def test_lin_leverage_one_keeps_point_and_reason():
 
 
 def test_lin_two_series_uncorrelated_forecast_matches_difference_center():
-    # Within-arm cov(f, y) = 0 in both series, so each Lin intercept is its arm mean.
+    # Within-arm cov(f, y) = 0 in both series, so both slopes are zero.
     rows = (
         ((True,) * 3 + (False,) * 3, (10, 12, 11, 7, 9, 8), (1, 1, 2, 1, 1, 2)),
         ((True,) * 4 + (False,) * 3, (5, 6, 7, 4, 7, 9, 8), (1, 1, 2, 2, 1, 1, 2)),
@@ -107,22 +114,85 @@ def test_lin_two_series_uncorrelated_forecast_matches_difference_center():
         tuple(r[0] for r in rows), tuple(r[1] for r in rows), tuple(r[2] for r in rows)
     )
     diff = window_difference(tuple(series_moments(arms, y) for arms, y, _ in rows))
-    assert fit.reason == "high_leverage"
+    # Alone, series 1 has a window of leverage 1; the second series shares the slope.
+    assert fit.reason is None
     assert fit.center == diff.center
 
 
 def test_lin_two_series_pools_hc2_variance_and_dof():
-    # Forecasts (0, 1, 2) give max leverage 5/6. Series 1 is the hand case (intercepts
-    # 7/3 and 4/3, HC2 variances 1/18 and 2/9); series 2 treated y=(0, 1, 5) has intercept
-    # 2 and variance 1/2. Weights 1/2 give center 5/6, variance 1/4 and dof 54/19 (df 1 per arm).
+    # Forecast mean 1 in every arm, so the center averages the arm means: (1 + 2/3)/2.
+    # Shared slopes are 2 treated and 1 control, with Sxx = 4: leverages 7/12, 1/3, 7/12.
+    # Treated residuals (2, -1, -1)/3 and (0, -1, 1) give variances 1/24 and 13/120; control
+    # residuals (-1, 2, -1)/3 give 1/30 twice. Total 13/60, on 3 - 1 - 1/2 df per term.
     arms = ((True,) * 3 + (False,) * 3,) * 2
     outcomes = ((1, 2, 4, 0, 2, 2), (0, 1, 5, 0, 2, 2))
     forecasts = ((0, 1, 2, 0, 1, 2),) * 2
     fit = window_forecast_adjusted(arms, outcomes, forecasts)
     assert fit.reason is None
     assert fit.center == Fraction(5, 6)
-    assert fit.se == pytest.approx(0.5, rel=1e-12)
-    assert fit.dof == pytest.approx(54 / 19, rel=1e-12)
+    assert fit.se == pytest.approx(math.sqrt(13 / 60), rel=1e-12)
+    assert fit.dof == pytest.approx(507 / 113, rel=1e-12)
+
+
+def _least_squares_reference(rows):
+    """Point, SE and dof from one regression per arm: y on unit dummies and the forecast."""
+    shares = np.array([len(y) for _, y, _ in rows]) / sum(len(y) for _, y, _ in rows)
+    units = np.repeat(np.arange(len(rows)), [len(y) for _, y, _ in rows])
+    flags, outcomes, forecasts = (np.concatenate([row[i] for row in rows]) for i in range(3))
+    contrast = np.append(shares, shares @ [np.mean(f) for _, _, f in rows])
+    point, variances, dofs = 0.0, [], []
+    for arm, sign in ((True, 1), (False, -1)):
+        of, y, f = units[flags == arm], outcomes[flags == arm], forecasts[flags == arm]
+        design = np.column_stack([of[:, None] == np.arange(len(rows)), f]).astype(float)
+        coef = np.linalg.lstsq(design, y, rcond=None)[0]
+        inverse = np.linalg.pinv(design)
+        slack = 1 - np.diag(design @ inverse)
+        terms = (contrast @ inverse) ** 2 * (y - design @ coef) ** 2 / slack
+        point += sign * (contrast @ coef)
+        variances.extend(np.bincount(of, terms))
+        dofs.extend(np.bincount(of) - 1 - 1 / len(rows))
+    variance = sum(variances)
+    dof = variance**2 / sum(v * v / d for v, d in zip(variances, dofs, strict=True))
+    return point, math.sqrt(variance), dof
+
+
+_LONG = ((True,) * 5 + (False,) * 3, (9, 4, 7, 12, 6, 3, 8, 5), (4, 1, 3, 7, 2, 1, 5, 2))
+_MIDDLE = ((True,) * 4 + (False,) * 3, (21, 15, 18, 17, 11, 16, 12), (9, 5, 8, 6, 4, 8, 3))
+_SHORT = ((True,) * 3 + (False,) * 3, (2, 6, 3, 1, 2, 5), (0, 3, 2, 1, 0, 4))
+
+
+@pytest.mark.parametrize(
+    "third",
+    [
+        _SHORT,
+        # Exactly two treated windows.
+        (_SHORT[0][1:], _SHORT[1][1:], _SHORT[2][1:]),
+        (*_SHORT[:2], (2,) * 6),
+    ],
+    ids=["uneven", "two-window-unit", "constant-forecast-unit"],
+)
+def test_forecast_adjustment_matches_unit_dummy_regression(third):
+    rows = (_LONG, _MIDDLE, third)
+    fit = window_forecast_adjusted(
+        [arms for arms, _, _ in rows], [y for _, y, _ in rows], [f for _, _, f in rows]
+    )
+    assert fit.reason is None
+    assert (fit.point, fit.se, fit.dof) == pytest.approx(_least_squares_reference(rows), rel=1e-9)
+
+
+def test_forecast_adjustment_has_no_bias_that_survives_adding_units():
+    # No effect, and the outcome is the squared forecast. One unit takes each of the 56 ways to
+    # treat 3 of 8 windows, so arm forecast means average out to the units' own. A slope per
+    # unit instead averages 56 separate biases, which copies of these units would not shrink.
+    forecast = tuple(range(8))
+    draws = [
+        tuple(window in treated for window in forecast)
+        for treated in itertools.combinations(forecast, 3)
+    ]
+    outcome = tuple(f * f for f in forecast)
+    fit = window_forecast_adjusted(draws, (outcome,) * len(draws), (forecast,) * len(draws))
+    assert fit.reason is None
+    assert fit.center == 0
 
 
 def test_lin_centers_arm_intercepts_at_pooled_forecast_mean():
