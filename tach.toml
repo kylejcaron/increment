@@ -40,7 +40,7 @@ depends_on = []
 [[modules]]
 path = "increment.assignment"
 layer = "core"
-depends_on = ["increment.errors"]
+depends_on = ["increment.errors", "increment._canonical", "increment.estimation._bandit_weights"]
 
 [[modules]]
 path = "increment._holdout_records"
@@ -739,6 +739,11 @@ depends_on = ["increment._literals", "increment.estimation.armstats"]
 [[modules]]
 path = "increment.estimation._adjust.weight_diagnostics"
 layer = "observational"
+depends_on = []
+
+[[modules]]
+path = "increment.estimation._bandit_weights"
+layer = "core"
 depends_on = []
 
 [[modules]]

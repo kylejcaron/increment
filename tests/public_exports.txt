@@ -96,8 +96,10 @@ publish_unit_day_artifact: Publish a definitions-backed experiment as an immutab
 
 [increment.assignment]
 AllocationEvaluator: Make repeatable decisions using one configuration snapshot.
+BanditWeights: Read arm weights and the chances behind them.
 Decision: Read the assignment outcome and applicable probabilities.
 Membership: Read a unit's holdout group and its probability.
+bandit_weights: Compute arm weights from each arm's results so far.
 compile_allocation: Validate and snapshot experiment allocation rules.
 
 [increment.dashboard]
