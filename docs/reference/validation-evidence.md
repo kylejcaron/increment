@@ -239,8 +239,9 @@ These records compare the named estimator and assumptions, not every use of the 
 
 ### EV-REPLICATION-SYNTHESIS
 
-**Public workflow:** `increment.synthesis.capture` and `synthesize`. The
-separate segment estimator above is unchanged.
+**Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
+`increment.synthesis.capture` and `synthesize`. The separate segment estimator
+above is unchanged.
 
 **Independent arithmetic checks:** R 4.4.2 and metafor 4.8.0 for the common
 mean and Paule–Mandel variance; base R for the equal-experiment mean interval

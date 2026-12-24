@@ -19300,7 +19300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.literal"></span>
 
@@ -19316,7 +19316,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.missing"></span>
 
@@ -19332,7 +19332,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.nonfinite"></span>
 
@@ -19348,7 +19348,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.pattern"></span>
 
@@ -19364,7 +19364,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.range"></span>
 
@@ -19380,7 +19380,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.type"></span>
 
@@ -19396,7 +19396,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.unknown"></span>
 
@@ -19412,7 +19412,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="family-moments"></span>
 
@@ -20178,7 +20178,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `action`, `kind`, `name`
+**Context keys:** `action`, `kind`, `model`, `name`
 
 **Registering modules:** `increment.portfolio.archive`
 
@@ -20188,13 +20188,29 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>Experiments {experiments!r} were excluded after a run was removed, so leaving them out depends on results already seen; pass selection=&quot;outcome_selected&quot;. An exclusion cannot be undone: to add a rerun&#x27;s result, register the rerun under a new experiment ID and add its run; the selection stays outcome_selected.</p>
+<p>Experiments {experiments!r} were excluded after a run was removed, so leaving them out depends on results already seen, and the program each belongs to can no longer be combined. To build the set for inspection, call replication_set with selection=&quot;outcome_selected&quot;; to read them as corpus evidence, call corpus with selection=&quot;outcome_selected&quot; or an as_of no later than their earliest exclusion; to report their intervention class, call program_report with selection=&quot;outcome_selected&quot; or a cutoff no later than their earliest exclusion. An exclusion cannot be undone: to combine again, declare a new program version with add_program and register its experiments before their results.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
 **Context keys:** `experiments`
+
+**Registering modules:** `increment.portfolio.archive`
+
+<span id="portfolio.archive.placeholder_experiment_id"></span>
+
+### `portfolio.archive.placeholder_experiment_id`
+
+**Cause and message:**
+
+<p>{experiment_id!r} is the ID a dataframe or moments builder uses when none is given, so it cannot tell this experiment apart from others in the archive; pass experiment_id= to the builder. A run already saved under this ID can be registered by passing the ID as a string.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiment_id`
 
 **Registering modules:** `increment.portfolio.archive`
 
@@ -20980,7 +20996,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment._pin_refusals`, `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.portfolio.archive`, `increment.portfolio.program_report`
 
 <span id="portfolio.program.duplicate_replication"></span>
 
@@ -27064,7 +27080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L36).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_study.py#L38).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28148,7 +28164,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L103).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L109).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

@@ -76,7 +76,7 @@ factor: Name of a declared adjustment factor.
 finalized: Whether the sequential checkpoint is final.
 fraction: Share of units selected for targeting.
 fractions: Candidate shares of units selected for targeting.
-frame: Eager dataframe supplied as analysis input.
+frame: Eager dataframe supplied as analysis input, or the table of experiments or events an archive records.
 freeze: Metrics to stop monitoring at the current checkpoint.
 grain: Unit at which observations or counts are represented; View derives it from its view when omitted.
 group: Column containing arm labels.
@@ -191,7 +191,7 @@ estimator_id: Registered estimator whose declaration is checked.
 views: Declared experiment views selected for one shared execution.
 capture: Sequential checkpoint captured before a run reads its views.
 execution_context: Open shared evidence capture that a run reuses instead of reading its source again.
-experiment: Experiment declaration to execute.
+experiment: Experiment declaration to execute, or the experiment (or its ID) to register.
 config: Dashboard display configuration supplied with an experiment.
 view: Dashboard Explore view to load from a prepared snapshot.
 discovery: Units used to compare and select a treatment rule.

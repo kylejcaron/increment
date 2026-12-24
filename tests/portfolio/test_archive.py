@@ -1,6 +1,8 @@
 """The experiment archive file: programs, registrations, runs, saving and synthesis."""
 
 import copy
+import hashlib
+import inspect
 import json
 import os
 import pickle
@@ -8,28 +10,67 @@ import shutil
 import stat
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
+import pandas as pd
 import polars as pl
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
-from increment import MetricSpec, Randomized, from_frame, run
+import increment
+import increment.portfolio.archive as archive_module
+from increment import (
+    Experiment,
+    MetricSpec,
+    Randomized,
+    from_definitions,
+    from_frame,
+    from_moments,
+    from_switchback_frame,
+    from_unit_day_artifact,
+    run,
+)
+from increment.decide import Registration, decide
 from increment.errors import CodedError, InvalidRequestError
+from increment.estimation.readout_types import cell_order
+from increment.historical_prior import Baseline, PriorHeader
+from increment.historical_prior import fit_prior as fit_historical_prior
+from increment.historical_prior_evidence import Cohort, History, PinnedRun
 from increment.portfolio import (
     ArchivedMetric,
+    DecisionEvidence,
+    DeploymentEvent,
     EvidenceCorpus,
     ExperimentArchive,
+    ExperimentStop,
+    IntegrityFinding,
     JointCapture,
     JointProtocol,
+    PortfolioExperiment,
+    ReplicationComparison,
+    TerminalDecision,
+    TrialAvailability,
     TrialEvidence,
     TrialRegistration,
     capture_joint,
     estimate_trial_relationship,
+    summarize_decisions,
+    summarize_program,
 )
 from increment.results import AnalysisEnvelope
-from increment.store import ParquetResultsStore, Run
+from increment.semantics.design import (
+    AdjustmentSet,
+    Encouragement,
+    ExclusionRestriction,
+    Observational,
+    UptakeSpec,
+)
+from increment.store import ParquetResultsStore, ResultsStore, Run
 from increment.synthesis import (
     Member,
     Replication,
@@ -38,8 +79,11 @@ from increment.synthesis import (
     capture,
     synthesize,
 )
+from increment.workflows import export_moments
+from tests._unit_boundary import backend_fixture
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
+FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
 MARKETS = ("east", "north", "south", "west")
 REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
 # Runs are saved from SAVED_AT; BASE dates pins and removals after every save, before today.
@@ -48,6 +92,27 @@ BASE = datetime(2026, 2, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
 MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
+# LATER follows every pin and event the tests date, before today: rosters are read and
+# backfilled experiments registered there.
+LATER = BASE + 20 * DAY
+RULE: dict[str, Any] = {
+    "rule_id": "checkout-ship",
+    "rule_version": "1",
+    "rule_available_at": REGISTERED,
+}
+# The version 2 fields every program and experiment written today carries, at their defaults.
+PROGRAM_RULE_DEFAULTS = {"rule_id": None, "rule_version": None, "rule_available_at": None}
+ENTRY_V2_DEFAULTS = {
+    "registration_available_at": None,
+    "rule_id": None,
+    "rule_version": None,
+    "rule_available_at": None,
+    "backfilled": False,
+    "decision": None,
+    "stops": [],
+    "deployments": [],
+    "integrity_findings": [],
+}
 PROGRAM_FILE = {
     "intervention_class": "checkout",
     "intervention": "new checkout",
@@ -68,7 +133,7 @@ PROGRAM_FILE = {
             "positive_ratio_scale": True,
         }
     },
-}
+} | PROGRAM_RULE_DEFAULTS
 
 
 def _canonical(data):
@@ -101,8 +166,8 @@ def _add_program(archive, name="checkout-v1", **changes):
     archive.add_program(name, **(fields | changes))
 
 
-def _register(archive, eid, **changes):
-    fields = {
+def _registration_fields(eid):
+    return {
         "program": "checkout-v1",
         "setting": eid,
         "independence_group": eid,
@@ -111,7 +176,14 @@ def _register(archive, eid, **changes):
         "planned_control": 200,
         "planned_treatment": 200,
     }
-    archive.register(eid, **(fields | changes))
+
+
+def _register(archive, eid, **changes):
+    archive.register(eid, **(_registration_fields(eid) | changes))
+
+
+def _register_experiment(archive, experiment, **changes):
+    archive.register(experiment, **(_registration_fields(experiment.experiment_id) | changes))
 
 
 def _entry_file(eid, **changes):
@@ -129,7 +201,7 @@ def _entry_file(eid, **changes):
         "treatment": None,
         "run": None,
         "removed_runs": [],
-    }
+    } | ENTRY_V2_DEFAULTS
     return entry | changes
 
 
@@ -171,7 +243,7 @@ def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatc
         treatment="fast",
     )
     expected = {
-        "schema_version": 1,
+        "schema_version": 2,
         "programs": {"checkout-v1": PROGRAM_FILE},
         "experiments": {eid: _entry_file(eid) for eid in MARKETS[:3]} | {"west": west},
     }
@@ -197,7 +269,10 @@ def test_open_refuses_a_missing_path(tmp_path):
     path = tmp_path / "archive.json"
     with pytest.raises(CodedError) as excinfo:
         ExperimentArchive.open(path)
-    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        "portfolio.archive.missing_entry",
+        "ExperimentArchive.open",
+    )
     assert not path.exists()
 
 
@@ -206,7 +281,10 @@ def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
     archive = ExperimentArchive.create(path)
     with pytest.raises(CodedError) as excinfo:
         _register(archive, "east", registered_at=datetime(2026, 1, 5), planned_control=-1)
-    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        "portfolio.archive.missing_entry",
+        "ExperimentArchive.register",
+    )
 
     _add_program(archive)
     _register(archive, "east")
@@ -245,12 +323,17 @@ def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_pat
     )
     with pytest.raises(InvalidRequestError) as excinfo:
         _register(archive, name, setting="east", independence_group="east")
-    assert (_code(excinfo), excinfo.value.context["model"]) == (code, "ExperimentArchive.register")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        code,
+        "ExperimentArchive.register",
+        "experiment",
+    )
 
     archive.save()
     assert path.read_text() == _canonical(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "programs": {"checkout-v1": PROGRAM_FILE},
             "experiments": {"east": _entry_file("east")},
         }
@@ -279,6 +362,133 @@ def test_bad_field_refusal_names_the_public_method(tmp_path):
     )
 
 
+def test_rule_is_declared_whole(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    # A minute ahead: any time after the current time refuses.
+    future = datetime.now(UTC) + MINUTE
+    attempts = (
+        (lambda: _add_program(archive, "checkout-v2", rule_id="checkout-ship"), "add_program"),
+        (lambda: _register(archive, "east", rule_version="1"), "register"),
+        (lambda: _add_program(archive, "checkout-v2", rule_available_at=REGISTERED), "add_program"),
+        (
+            lambda: _add_program(archive, "checkout-v2", **RULE | {"rule_available_at": future}),
+            "add_program",
+        ),
+        (lambda: _register(archive, "east", registration_available_at=future), "register"),
+        (lambda: _register(archive, "east", registered_at=future), "register"),
+    )
+    expected = (
+        ("model.field.missing", "rule_version"),
+        ("model.field.missing", "rule_id"),
+        ("model.field.missing", "rule_id"),
+        ("model.field.range", "rule_available_at"),
+        ("model.field.range", "registration_available_at"),
+        ("model.field.range", "registered_at"),
+    )
+    for (attempt, method), (code, field) in zip(attempts, expected, strict=True):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        context = excinfo.value.context
+        assert (_code(excinfo), context["model"], context["field"]) == (
+            code,
+            f"ExperimentArchive.{method}",
+            field,
+        )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pl.DataFrame([_registry_row("east", registered_at=future)]))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register_frame[row 0, 'east']",
+        "registered_at",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_replacement_keeps_omitted_rule_and_availability_with_their_times(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, **RULE)
+    _register(
+        archive,
+        "east",
+        registration_available_at=REGISTERED + DAY,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=REGISTERED + 4 * DAY,
+    )
+
+    def saved_east():
+        archive.save()
+        east = json.loads(path.read_text())["experiments"]["east"]
+        fields = ("registration_available_at", "rule_id", "rule_version", "rule_available_at")
+        return tuple(east[field] for field in fields)
+
+    override_at_9 = ("2026-01-06T00:00:00Z", "checkout-ship", "2", "2026-01-09T00:00:00Z")
+    _register(archive, "east", setting="East", replace=True)
+    assert saved_east() == override_at_9
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2", replace=True)
+    assert saved_east() == override_at_9
+    _register(archive, "east", rule_available_at=REGISTERED + 3 * DAY, replace=True)
+    assert saved_east() == override_at_9[:3] + ("2026-01-08T00:00:00Z",)
+    # The program's rule now equals the kept override; an edit that omits the rule keeps
+    # the override and its time rather than falling back to the program's earlier one.
+    _add_program(archive, replace=True, **RULE | {"rule_version": "2"})
+    _register(archive, "east", setting="East side", replace=True)
+    assert saved_east() == override_at_9[:3] + ("2026-01-08T00:00:00Z",)
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2", replace=True)
+    assert saved_east() == ("2026-01-06T00:00:00Z", None, None, None)
+
+
+def test_register_refuses_dating_the_programs_rule(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, **RULE)
+    _register(archive, "east", rule_id="checkout-ship", rule_version="2")
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", replace=True, **RULE | {"rule_available_at": REGISTERED + DAY})
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register",
+        "rule_available_at",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+# The digest of the canonical JSON of the four markets' set, written before a protocol
+# reference could be omitted.
+FOUR_MARKET_SET_SHA256 = "f2100668df626d4d0155bad6835c0914b9275bae2845cdb20c71feeeb5e414a7"
+
+
+def test_protocol_id_is_optional(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    with_protocols = _replication_set(archive)
+    digest = hashlib.sha256(with_protocols.to_json().encode()).hexdigest()
+    assert digest == FOUR_MARKET_SET_SHA256
+
+    fields = _registration_fields("central")
+    del fields["protocol_id"]
+    archive.register("central", **fields)
+    archive.save()
+    assert json.loads(path.read_text())["experiments"]["central"]["protocol_id"] is None
+    central = _replication_set(archive, experiments=["central"], inclusion_rule="central only")
+    assert central.members[0].protocol_id is None
+    assert ReplicationSet.from_json(central.to_json()) == central
+
+
 def test_equal_arms_refuse_before_recording(tmp_path):
     path = tmp_path / "archive.json"
     archive = ExperimentArchive.create(path)
@@ -298,7 +508,7 @@ def test_equal_arms_refuse_before_recording(tmp_path):
     archive.save()
     assert path.read_text() == _canonical(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "programs": {"checkout-v1": PROGRAM_FILE},
             "experiments": {
                 "east": _entry_file("east"),
@@ -405,29 +615,82 @@ def _excluded_with_run(data):
     return json.dumps(data)
 
 
+def _rule_without_time(data):
+    data["programs"]["checkout-v1"] |= RULE | {"rule_available_at": None}
+    return json.dumps(data)
+
+
+STOP_FILE = {
+    "occurred_at": "2026-01-10T00:00:00Z",
+    "available_at": "2026-01-11T00:00:00Z",
+    "reason": "paused for a pricing incident",
+}
+
+
+def _duplicate_stop(data):
+    data["experiments"]["north"]["stops"] = [STOP_FILE, dict(STOP_FILE)]
+    return json.dumps(data)
+
+
+EVIDENCE_FILE = {
+    "experiment_id": "east",
+    "digest": "sha256:" + "c4" * 32,
+    "family_id": None,
+    "run_id": None,
+    "occurred_at": "2026-01-21T00:00:00Z",
+    "available_at": "2026-01-22T00:00:00Z",
+}
+
+
+def _with_evidence(*evidence):
+    def change(data):
+        data["experiments"]["east"]["decision"] = {
+            "outcome": "win",
+            "rule_id": "checkout-ship",
+            "rule_version": "1",
+            "occurred_at": "2026-01-22T00:00:00Z",
+            "available_at": "2026-01-23T00:00:00Z",
+            "reason": None,
+            "validation_link": None,
+            "evidence": list(evidence),
+        }
+        return json.dumps(data)
+
+    return change
+
+
+@pytest.mark.grid("one file per distinct way a hand-edited archive is unreadable")
 @pytest.mark.parametrize(
     "change",
     [
         _with_version(0),
         _with_version(True),
-        _with_version(2),
+        _with_version(3),
         _extra_key,
         _short_manifest,
         _duplicate_id,
         _duplicate_removal,
         _unknown_program,
         _excluded_with_run,
+        _rule_without_time,
+        _duplicate_stop,
+        _with_evidence(EVIDENCE_FILE, dict(EVIDENCE_FILE)),
+        _with_evidence(EVIDENCE_FILE | {"family_id": "checkout"}),
     ],
     ids=[
         "version-0",
         "version-true",
-        "version-2",
+        "version-3",
         "extra-key",
         "short-manifest",
         "duplicate-id",
         "duplicate-removal",
         "unknown-program",
         "excluded-with-run",
+        "rule-without-time",
+        "duplicate-stop",
+        "duplicate-evidence",
+        "evidence-family-without-run",
     ],
 )
 def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
@@ -438,11 +701,37 @@ def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
     assert _code(excinfo) == "portfolio.archive.unsupported_schema"
 
 
-def test_version_one_fixture_opens(tmp_path):
+def test_version_one_fixture_saves_as_version_two(tmp_path):
+    written = json.loads(FIXTURE.read_text())
+    expected = copy.deepcopy(written)
+    expected["schema_version"] = 2
+    for program in expected["programs"].values():
+        program |= {"rule_id": None, "rule_version": None, "rule_available_at": None}
+    for entry in expected["experiments"].values():
+        entry |= {
+            "registration_available_at": None,
+            "rule_id": None,
+            "rule_version": None,
+            "rule_available_at": None,
+            "backfilled": False,
+            "decision": None,
+            "stops": [],
+            "deployments": [],
+            "integrity_findings": [],
+        }
+    # A version 2 file saved before these fields existed reads them at the same defaults.
+    for version in (1, 2):
+        path = tmp_path / f"archive-{version}.json"
+        path.write_text(_canonical(written | {"schema_version": version}))
+        ExperimentArchive.open(path).save()
+        assert path.read_text() == _canonical(expected)
+
+
+def test_version_two_fixture_opens(tmp_path):
     path = tmp_path / "archive.json"
-    shutil.copyfile(FIXTURE, path)
+    shutil.copyfile(FIXTURE_V2, path)
     ExperimentArchive.open(path).save()
-    assert path.read_bytes() == FIXTURE.read_bytes()
+    assert path.read_bytes() == FIXTURE_V2.read_bytes()
 
 
 def test_save_after_another_save_refuses_and_keeps_theirs(tmp_path):
@@ -478,7 +767,7 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
     stale = ExperimentArchive.create(path)
     archive.save()
     path_bad = tmp_path / "bad.json"
-    path_bad.write_text('{"schema_version": 2, "programs": {}, "experiments": {}}')
+    path_bad.write_text('{"schema_version": 3, "programs": {}, "experiments": {}}')
     attempts = (
         lambda: ExperimentArchive.create(path),
         lambda: _register(archive, "east"),
@@ -515,14 +804,33 @@ def _reordered(value):
 
 
 def test_hand_merged_file_opens_in_any_order(tmp_path):
-    data = json.loads(FIXTURE.read_text())
-    first = data["experiments"]["east"]["removed_runs"][0]
+    data = json.loads(FIXTURE_V2.read_text())
+    east = data["experiments"]["east"]
+    first = east["removed_runs"][0]
     later = "2026-01-22T08:00:00Z"
-    data["experiments"]["east"]["removed_runs"] = [
+    east["removed_runs"] = [
         first,
         dict(first, run_id="run-0", removed_at=later, note="merged from a branch"),
         dict(first, run_id="run-3", removed_at=later, note="merged from main"),
     ]
+    east["stops"].append(
+        {
+            "occurred_at": "2026-01-17T00:00:00Z",
+            "available_at": "2026-01-18T00:00:00Z",
+            "reason": "paused for a data outage",
+        }
+    )
+    east["decision"]["evidence"].insert(
+        0,
+        {
+            "experiment_id": "east",
+            "digest": "sha256:" + "d5" * 32,
+            "family_id": None,
+            "run_id": None,
+            "occurred_at": "2026-01-20T00:00:00Z",
+            "available_at": "2026-01-21T00:00:00Z",
+        },
+    )
     data["experiments"]["south"] = _entry_file("south")
     sorted_path, merged_path = tmp_path / "sorted.json", tmp_path / "merged.json"
     sorted_path.write_text(_canonical(data))
@@ -601,6 +909,10 @@ def market_template(tmp_path_factory):
     for name, (experiment, reader) in unpaired:
         with reader:
             keys[name] = _key(_save_at(store, run(experiment, reader).run, next(saved_at))[0].run)
+    experiment, reader = _market("west", EFFECTS[3])
+    with reader:
+        late = run(experiment, reader, run_id="west-late").run
+    keys["west-late"] = _key(_save_at(store, late, BASE + 12 * DAY)[0].run)
     (root / "keys.json").write_text(json.dumps(keys))
     return root
 
@@ -888,7 +1200,27 @@ def _local(days, seconds=0):
     return lambda _saved: moment
 
 
+def _stop(occurred_at, available_at=None, reason="paused for a pricing incident"):
+    available_at = occurred_at if available_at is None else available_at
+    return ExperimentStop(occurred_at=occurred_at, available_at=available_at, reason=reason)
+
+
+def _decision(occurred_at, outcome="win", rule_id="checkout-ship", rule_version="1"):
+    return TerminalDecision(
+        outcome=outcome,
+        rule_id=rule_id,
+        rule_version=rule_version,
+        occurred_at=occurred_at,
+        available_at=occurred_at,
+    )
+
+
+def _at_time(moment):
+    return lambda _saved: moment
+
+
 @pytest.mark.integration
+@pytest.mark.grid("one case per row of the spec's ordering label table")
 @pytest.mark.parametrize(
     ("act", "event", "eid", "at"),
     [
@@ -968,6 +1300,58 @@ def _local(days, seconds=0):
             "east",
             _local(1, seconds=1),
             id="registration-after-removed-pin",
+        ),
+        pytest.param(
+            lambda a, s: a.record("east", _stop(REGISTERED - DAY)),
+            "stop",
+            "east",
+            _at_time(REGISTERED - DAY),
+            id="stop-before-registration",
+        ),
+        pytest.param(
+            lambda a, s: a.record(
+                "east",
+                IntegrityFinding(
+                    occurred_at=BASE + 2 * DAY, available_at=BASE + DAY, reason="logs missing"
+                ),
+            ),
+            "integrity finding",
+            "east",
+            _at_time(BASE + 2 * DAY),
+            id="finding-available-before-it-occurred",
+        ),
+        pytest.param(
+            lambda a, s: (
+                _register(
+                    a, "east", replace=True, registration_available_at=REGISTERED + 2 * DAY, **RULE
+                ),
+                a.record("east", _decision(REGISTERED + DAY)),
+            ),
+            "decision",
+            "east",
+            _at_time(REGISTERED + DAY),
+            id="decision-before-registration-available",
+        ),
+        pytest.param(
+            # The rule's adoption at registration lifts the effective availability, so
+            # only the declared time shows the error.
+            lambda a, s: _register(
+                a, "east", replace=True, registration_available_at=REGISTERED - DAY, **RULE
+            ),
+            "registration",
+            "east",
+            _at_time(REGISTERED),
+            id="registration-available-before-registered",
+        ),
+        pytest.param(
+            lambda a, s: (
+                a.record("east", _stop(REGISTERED + DAY)),
+                _reregister(a, "east", REGISTERED + 2 * DAY),
+            ),
+            "stop",
+            "east",
+            _at_time(REGISTERED + DAY),
+            id="registration-moved-after-a-stop",
         ),
     ],
 )
@@ -1055,6 +1439,47 @@ def test_dates_in_the_future_refuse(saved):
             f"ExperimentArchive.{method}",
             field,
         )
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_registration_with_a_run_accepts_only_availability_and_rule_changes(saved):
+    path = saved.root / "archive.json"
+    archive = _archive(saved)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
+    archive.save()
+    run_row = _saved_experiments(saved)["east"]["run"]
+
+    _register(
+        archive,
+        "east",
+        replace=True,
+        registration_available_at=REGISTERED + DAY,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=REGISTERED,
+    )
+    archive.save()
+    east = _saved_experiments(saved)["east"]
+    assert east["run"] == run_row
+    fields = ("registration_available_at", "rule_id", "rule_version", "rule_available_at")
+    assert [east[field] for field in fields] == [
+        "2026-01-06T00:00:00Z",
+        "checkout-ship",
+        "2",
+        "2026-01-05T00:00:00Z",
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", setting="East", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    _add_program(archive, replace=True, **RULE)
+    archive.save()
+    written = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, replace=True, comparator="old checkout")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
     archive.save()
     assert path.read_bytes() == written
 
@@ -1423,7 +1848,10 @@ def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
     for request in refused_requests:
         with pytest.raises(CodedError) as excinfo:
             request()
-        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert (_code(excinfo), excinfo.value.context["model"]) == (
+            "portfolio.archive.missing_entry",
+            "ExperimentArchive.replication_set",
+        )
 
 
 def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
@@ -1477,6 +1905,185 @@ def test_overridden_arms_reach_member_and_registration(saved):
     assert replications.members[-1] == west
     records = archive.records(saved.store, replications)
     assert records[-1] == _captured(west, saved.runs["west-arms"])
+
+
+COMBINE_NOTES: dict[str, Any] = {
+    "experiments": MARKETS[:3],
+    "inclusion_rule": "markets with runs",
+    "independence_basis": "disjoint assigned accounts and controls",
+    "model_rationale": "the size of the checkout effect can vary across markets",
+}
+SETTING_EFFECTS: dict[str, Any] = {
+    "setting_effects": "approximately_normal",
+    "setting_effects_rationale": "similar markets with no distinct groups of effects",
+    "new_setting_independent_draw": True,
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(
+            {"model": "exchangeable", **COMBINE_NOTES, **SETTING_EFFECTS}, id="exchangeable"
+        ),
+        pytest.param({"model": "common", **COMBINE_NOTES}, id="common"),
+    ],
+)
+def test_combine_equals_the_three_call_route(saved, arguments):
+    archive = _with_runs(saved)
+    judgments = {"scale": "difference", "selection": "outcome_independent"} | arguments
+    combined = archive.combine(saved.store, "checkout-v1", **judgments)
+    replications = archive.replication_set("checkout-v1", metric="revenue", **judgments)
+    expected = synthesize(replications, archive.records(saved.store, replications))
+    assert combined.to_json() == expected.to_json()
+
+
+@pytest.mark.integration
+def test_metric_defaults_to_the_programs_only_metric(saved):
+    archive = _with_runs(saved)
+    store = saved.store
+    by_default = archive.combine(store, "checkout-v1", **JUDGMENTS)
+    named = archive.combine(store, "checkout-v1", metric="revenue", **JUDGMENTS)
+    assert by_default.to_json() == named.to_json()
+    assert archive.replication_set("checkout-v1", **JUDGMENTS) == archive.replication_set(
+        "checkout-v1", metric="revenue", **JUDGMENTS
+    )
+
+    _add_program(archive, metrics={"revenue": REVENUE, "latency": LATENCY}, replace=True)
+    requests = (
+        ("ExperimentArchive.combine", partial(archive.combine, store)),
+        ("ExperimentArchive.replication_set", archive.replication_set),
+    )
+    for method, request in requests:
+        with pytest.raises(CodedError) as excinfo:
+            request("checkout-v1", **JUDGMENTS)
+        assert (_code(excinfo), dict(excinfo.value.context)) == (
+            "model.field.missing",
+            {"model": method, "field": "metric"},
+        )
+        with pytest.raises(CodedError) as excinfo:
+            request("nope", **JUDGMENTS)
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.integration
+def test_combine_with_a_run_missing_from_the_store_refuses(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine(saved.store, "checkout-v1", **JUDGMENTS)
+    assert _code(excinfo) == "store.run.not_found"
+
+
+@pytest.mark.integration
+def test_combine_refusal_names_combine(saved):
+    archive = _archive(saved)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.combine(saved.store, "checkout-v1", experiments=MARKETS[1:], **JUDGMENTS)
+    assert (_code(excinfo), dict(excinfo.value.context)) == (
+        "model.field.missing",
+        {"model": "ExperimentArchive.combine", "field": "inclusion_rule"},
+    )
+
+
+def _shared_independence_group(saved):
+    archive = _archive(saved)
+    _register(archive, "north", independence_group="east", replace=True)
+    for eid in MARKETS:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    return archive
+
+
+def _program_declares(change):
+    def build(saved):
+        archive = _with_runs(saved)
+        archive.save()
+        path = saved.root / "archive.json"
+        data = json.loads(path.read_text())
+        change(data["programs"]["checkout-v1"])
+        path.write_text(_canonical(data))
+        return ExperimentArchive.open(path)
+
+    return build
+
+
+def _excluded_after_its_run_was_removed(saved):
+    archive = _with_runs(saved, MARKETS[1:])
+    _pin(archive, saved, "east", BASE + DAY)
+    archive.remove_run("east", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("east", reason="window misconfigured; not rerun", at=BASE + 3 * DAY)
+    return archive
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("build", "selection", "code"),
+    [
+        pytest.param(_with_runs, "outcome_selected", "synthesis.outcome_selected", id="selection"),
+        pytest.param(
+            _shared_independence_group,
+            "outcome_independent",
+            "synthesis.dependent",
+            id="shared_independence_group",
+        ),
+        pytest.param(
+            _program_declares(lambda program: program.update(one_fixed_look=False)),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="repeated_looks",
+        ),
+        pytest.param(
+            _program_declares(lambda program: program.update(independent_units=False)),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="dependent_units",
+        ),
+        pytest.param(
+            _program_declares(
+                lambda program: program["metrics"]["revenue"].update(untransformed=False)
+            ),
+            "outcome_independent",
+            "synthesis.unsupported_evidence",
+            id="transformed_metric",
+        ),
+        pytest.param(
+            _excluded_after_its_run_was_removed,
+            "outcome_independent",
+            "portfolio.archive.outcome_dependent_exclusion",
+            id="seen_exclusion",
+        ),
+    ],
+)
+def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, selection, code):
+    archive = build(saved)
+    shutil.rmtree(saved.root / "runs")
+    untyped: Any = selection
+    with pytest.raises(CodedError) as excinfo:
+        archive.combine(
+            saved.store, "checkout-v1", model="exchangeable", scale="difference", selection=untyped
+        )
+    assert _code(excinfo) == code
+    if code == "portfolio.archive.outcome_dependent_exclusion":
+        assert excinfo.value.context["experiments"] == ("east",)
+
+
+@pytest.mark.integration
+def test_combining_a_program_without_experiments_is_too_few(saved):
+    archive = _archive(saved)
+    _add_program(archive, "empty-v1")
+    result = archive.combine(
+        saved.store,
+        "empty-v1",
+        model="exchangeable",
+        scale="difference",
+        selection="outcome_independent",
+    )
+    assert result.records == ()
+    assert result.mean.point is None
+    mean_reason, prediction_reason = result.mean.interval_reason, result.prediction.interval_reason
+    assert mean_reason is not None and prediction_reason is not None
+    assert mean_reason.code == prediction_reason.code == "synthesis.too_few"
 
 
 def _trial_registration(eid, manifest, control="current", treatment="new"):
@@ -1741,3 +2348,3064 @@ def test_corpus_reads_a_run_saved_without_paired_evidence(saved):
     east = _corpus(archive, saved.store).trials[0]
     assert east == _trial("east", rerun)
     assert east.covariance is None
+
+
+ENCOURAGEMENT = Encouragement(
+    control_group="current",
+    uptake=UptakeSpec(fact="clicked"),
+    exclusion_restriction=ExclusionRestriction(justification="assignment moves revenue by uptake"),
+)
+
+
+def _built(experiment_id=None, arms=("current", "new"), *, shape="summary", **builder: Any):
+    """A dataframe experiment over two arms, declaring both in a Randomized allocation by default."""
+    control, treatment = arms
+    units = pl.DataFrame(
+        {
+            "unit": [f"u{i}" for i in range(8)],
+            "arm": [control] * 4 + [treatment] * 4,
+            "revenue": [10.0, 11.0, 12.0, 13.0, 11.0, 12.0, 13.0, 14.0],
+            "clicked": [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+            "day": ["2026-01-01"] * 8,
+        }
+    )
+    if not builder:
+        allocation = {control: 1, treatment: 1}
+        builder["design"] = Randomized(control_group=control, allocation=allocation)
+    if experiment_id is not None:
+        builder["experiment_id"] = experiment_id
+    if shape == "panel":
+        builder["date"] = "day"
+    return from_frame(
+        units, shape=shape, unit="unit", group="arm", metrics={"revenue": "mean"}, **builder
+    )
+
+
+def _experiment(experiment_id=None, arms=("current", "new"), **builder):
+    experiment, reader = _built(experiment_id, arms, **builder)
+    reader.close()
+    return experiment
+
+
+def _moment_rows(directory, experiment_id=None, arms=("current", "new"), **builder):
+    experiment, reader = _built(experiment_id, arms, **builder)
+    path = directory / f"{experiment.experiment_id}.parquet"
+    with reader:
+        export_moments(experiment, reader, path)
+    return pq.read_table(path).to_pylist()
+
+
+def _switchback_experiment(experiment_id=None):
+    from tests.test_readouts_switchback import _assignment, _frame
+
+    frame = _frame().replace({"group": {"control": "off", "treatment": "on"}})
+    named = {} if experiment_id is None else {"experiment_id": experiment_id}
+    experiment, reader = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(control_group="off", allocation={"off": 0.5, "on": 0.5}),
+        assignment=_assignment(),
+        **named,
+    )
+    reader.close()
+    return experiment
+
+
+@backend_fixture(scope="module")
+def published_artifact():
+    from tests.test_unit_day_artifact_facade import _published
+
+    con, native, context, store, ref = _published()
+    yield store, ref, context
+    native[1].close()
+    con.disconnect()
+
+
+def _definitions_experiment(request):
+    experiment, reader = from_definitions(
+        request.getfixturevalue("example_definitions"),
+        request.getfixturevalue("con"),
+        experiment_name="new_onboarding_v2",
+    )
+    reader.close()
+    return experiment
+
+
+def _artifact_experiment(request):
+    store, ref, context = request.getfixturevalue("published_artifact")
+    experiment, reader = from_unit_day_artifact(store, ref, expected_context=context)
+    reader.close()
+    return experiment
+
+
+def _set_members(archive):
+    replications = _replication_set(archive, inclusion_rule=None)
+    return {member.experiment_id: member for member in replications.members}
+
+
+def test_register_reads_arms_from_experiments_not_built_by_a_builder(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    built = _experiment("east")
+    payload = json.loads(built.to_json())
+    payload["experiment_id"] = "saved-earlier"
+    payload["design"]["retired_option"] = True  # a field Randomized forbids
+    _register_experiment(archive, Experiment.from_json(json.dumps(payload)))
+    declared = {
+        "hand-built": {"control_group": "current"},
+        "encouragement": ENCOURAGEMENT.model_dump(mode="json"),
+        "observational": Observational(
+            control_group="current", adjustment=AdjustmentSet(covariates=("x",))
+        ).model_dump(mode="json"),
+        "no-design": {},
+    }
+    for eid, design in declared.items():
+        _register_experiment(archive, replace(built, experiment_id=eid, design=design))
+    arms = {
+        eid: (member.control, member.treatment) for eid, member in _set_members(archive).items()
+    }
+    assert arms == dict.fromkeys(("saved-earlier", *declared), ("current", "new"))
+    archive.save()
+    before = path.read_bytes()
+
+    bandit = replace(
+        built, experiment_id="bandit", design={"mechanism": "bandit", "control_group": "current"}
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, bandit)
+    assert _code(excinfo) == "design.mechanism_unsupported"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "design",
+    [
+        {"control_group": 7},
+        {"control_group": ""},
+        {"control_group": "current", "allocation": ["current", "new"]},
+        {"control_group": "current", "allocation": {1: 0.5, "new": 0.5}},
+        {"kind": "switchback", "identification": "current"},
+        ("current", "new"),
+        None,
+    ],
+    ids=[
+        "integer-control",
+        "empty-control",
+        "list-allocation",
+        "integer-arm",
+        "text-identification",
+        "tuple-design",
+        "no-design",
+    ],
+)
+def test_register_refuses_an_experiment_whose_arms_are_unreadable(tmp_path, design):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, replace(_experiment("east"), design=design))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["field"], context["value"]) == (
+        "model.field.type",
+        "experiment",
+        "east",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_register_checks_the_program_before_reading_arms(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, _experiment("east"), program="nope")
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def _member_by_experiment_and_by_id(tmp_path, experiment):
+    by_experiment = ExperimentArchive.create(tmp_path / "by-experiment.json")
+    by_id = ExperimentArchive.create(tmp_path / "by-id.json")
+    for archive in (by_experiment, by_id):
+        _add_program(archive)
+    _register_experiment(by_experiment, experiment)
+    _register(by_id, experiment.experiment_id)
+    return _set_members(by_experiment), _set_members(by_id)
+
+
+def test_two_arm_experiment_gives_the_same_member_as_its_id(tmp_path):
+    from_experiment, from_id = _member_by_experiment_and_by_id(tmp_path, _experiment("east"))
+    assert from_experiment == from_id
+
+
+def test_experiment_with_only_a_control_takes_the_program_treatment(tmp_path):
+    experiment = _experiment("east", control="current")
+    from_experiment, from_id = _member_by_experiment_and_by_id(tmp_path, experiment)
+    assert from_experiment == from_id
+    assert from_experiment["east"].treatment == "new"
+
+
+def test_experiment_with_its_own_control_overrides_the_program(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _experiment("east", ("legacy", "new")))
+    east = _set_members(archive)["east"]
+    assert (east.control, east.treatment) == ("legacy", "new")
+
+
+def test_experiment_arms_survive_a_program_correction(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _experiment("east"))
+    _register(archive, "west")
+    _add_program(archive, control="legacy", replace=True)
+    members = _set_members(archive)
+    assert (members["east"].control, members["east"].treatment) == ("current", "new")
+    assert members["west"].control == "legacy"
+
+
+def _allocated(*arms):
+    return {
+        "mechanism": "randomized",
+        "control_group": "current",
+        "allocation": dict.fromkeys(arms, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    ("design", "arguments", "code"),
+    [
+        pytest.param(
+            _allocated("current", "new", "other"), {}, None, id="program-treatment-of-several"
+        ),
+        pytest.param(
+            _allocated("current", "a", "b"), {"treatment": "b"}, None, id="chosen-of-several"
+        ),
+        pytest.param(
+            _allocated("current", "a", "b"), {}, "model.field.missing", id="several-unchosen"
+        ),
+        pytest.param(
+            _allocated("current", "new"),
+            {"treatment": "zzz"},
+            "synthesis.target_mismatch",
+            id="treatment-not-allocated",
+        ),
+        pytest.param(
+            _allocated("current", "new"),
+            {"control": "legacy"},
+            "synthesis.target_mismatch",
+            id="control-contradicts-the-experiment",
+        ),
+        pytest.param(
+            {"control_group": "current", "allocation": {"current": 1.0}},
+            {},
+            "synthesis.target_mismatch",
+            id="no-treatment-arm",
+        ),
+        pytest.param(
+            {"mechanism": "randomized", "control_group": "new"},
+            {},
+            "synthesis.target_mismatch",
+            id="control-is-the-program-treatment",
+        ),
+    ],
+)
+def test_register_resolves_or_refuses_the_treatment_arm(tmp_path, design, arguments, code):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    experiment = replace(_experiment("east"), design=design)
+    if code is None:
+        _register_experiment(archive, experiment, **arguments)
+        assert _set_members(archive)["east"].treatment == arguments.get("treatment", "new")
+        return
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, experiment, **arguments)
+    assert _code(excinfo) == code
+    if code == "model.field.missing":
+        assert excinfo.value.context["field"] == "treatment"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.integration
+def test_register_refuses_a_builder_default_id_only_on_an_experiment(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    before = path.read_bytes()
+    store = ParquetResultsStore(tmp_path / "runs")
+    frame_experiment, reader = _built()
+    with reader:
+        saved_run = run(frame_experiment, reader, results_store=store).run
+    rows = _moment_rows(tmp_path)
+    moments_experiment, moments_reader = from_moments(
+        rows, metrics={"revenue": "mean"}, control="current"
+    )
+    moments_reader.close()
+    for experiment, default in ((frame_experiment, "frame"), (moments_experiment, "moments")):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register_experiment(archive, experiment)
+        assert (_code(excinfo), excinfo.value.context["experiment_id"]) == (
+            "portfolio.archive.placeholder_experiment_id",
+            default,
+        )
+    archive.save()
+    assert path.read_bytes() == before
+
+    _register(archive, "frame")
+    archive.add_run(store, saved_run)
+    archive.save()
+    assert json.loads(path.read_text())["experiments"]["frame"]["run"]["run_id"] == saved_run.run_id
+
+
+def _summary_default(request):
+    return _experiment(), None
+
+
+def _panel_default(request):
+    return _experiment(shape="panel"), None
+
+
+def _switchback_default(request):
+    return _switchback_experiment(), None
+
+
+def _moments_default(request):
+    rows = _moment_rows(request.getfixturevalue("tmp_path"))
+    experiment, reader = from_moments(rows, metrics={"revenue": "mean"}, control="current")
+    reader.close()
+    return experiment, None
+
+
+def _moments_rows_without_an_id(request):
+    rows = _moment_rows(
+        request.getfixturevalue("tmp_path"), "east", design=ENCOURAGEMENT, uptake="clicked"
+    )
+    # Without the ID column the rows cannot carry a compliance summary tied to one.
+    stripped = [
+        {
+            key: value
+            for key, value in row.items()
+            if key not in ("experiment_id", "compliance_summary")
+        }
+        for row in rows
+    ]
+    experiment, reader = from_moments(stripped, metrics={"revenue": "mean"}, design=ENCOURAGEMENT)
+    reader.close()
+    return experiment, None
+
+
+def _moments_rows_with_an_id(request):
+    rows = _moment_rows(
+        request.getfixturevalue("tmp_path"), "east", design=ENCOURAGEMENT, uptake="clicked"
+    )
+    experiment, reader = from_moments(rows, metrics={"revenue": "mean"}, design=ENCOURAGEMENT)
+    reader.close()
+    return experiment, "east"
+
+
+def _definitions_default(request):
+    return _definitions_experiment(request), "new_onboarding_v2"
+
+
+def _artifact_default(request):
+    return _artifact_experiment(request), "new_onboarding_v2"
+
+
+DEFAULT_ID_CASES = [
+    pytest.param("from_frame", _summary_default, id="frame-summary"),
+    pytest.param("from_frame", _panel_default, id="frame-panel"),
+    pytest.param("from_switchback_frame", _switchback_default, id="switchback-frame"),
+    pytest.param("from_moments", _moments_default, id="moments"),
+    pytest.param("from_moments", _moments_rows_without_an_id, id="moments-encouragement-no-id"),
+    pytest.param("from_moments", _moments_rows_with_an_id, id="moments-encouragement-rows-id"),
+    pytest.param(
+        "from_definitions",
+        _definitions_default,
+        id="definitions",
+        marks=pytest.mark.integration,
+    ),
+    pytest.param(
+        "from_unit_day_artifact",
+        _artifact_default,
+        id="unit-day-artifact",
+        marks=pytest.mark.integration,
+    ),
+]
+
+
+def test_builder_default_id_cases_cover_every_builder():
+    builders = {name for name in increment.__all__ if name.startswith("from_")}
+    assert builders == {case.values[0] for case in DEFAULT_ID_CASES}
+
+
+@pytest.mark.parametrize(("builder", "build"), DEFAULT_ID_CASES)
+def test_every_builder_default_id_is_known_to_the_archive(request, builder, build):
+    experiment, declared = build(request)
+    identifier = experiment.experiment_id
+    known = identifier in archive_module._DEFAULT_EXPERIMENT_IDS or identifier == declared
+    assert known, (builder, identifier)
+
+
+def test_switchback_experiment_registers_its_envelope_arms(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _register_experiment(archive, _switchback_experiment("east"))
+    east = _set_members(archive)["east"]
+    assert (east.control, east.treatment) == ("off", "on")
+
+
+def _moments_experiment(request):
+    rows = _moment_rows(request.getfixturevalue("tmp_path"), arms=("control", "treatment"))
+    experiment, reader = from_moments(
+        rows, metrics={"revenue": "mean"}, control="control", experiment_id="east"
+    )
+    reader.close()
+    return experiment
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "build",
+    [_definitions_experiment, _artifact_experiment, _moments_experiment],
+    ids=["definitions", "unit-day-artifact", "moments"],
+)
+def test_register_reads_arms_from_definitions_artifact_and_moments_experiments(
+    request, tmp_path, build
+):
+    experiment = build(request)
+    by_experiment = ExperimentArchive.create(tmp_path / "by-experiment.json")
+    by_id = ExperimentArchive.create(tmp_path / "by-id.json")
+    for archive in (by_experiment, by_id):
+        _add_program(archive, control="control", treatment="treatment")
+    _register_experiment(by_experiment, experiment)
+    eid = experiment.experiment_id
+    _register(by_id, eid, control="control", treatment="treatment")
+    assert _set_members(by_experiment) == _set_members(by_id)
+
+
+def test_register_replace_with_an_experiment_rederives_arms(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+    _register(archive, "frame")
+    _register_experiment(archive, _experiment("east", ("legacy", "new")), replace=True)
+    assert _set_members(archive)["east"].control == "legacy"
+    archive.save()
+    before = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, _experiment(arms=("legacy", "new")), replace=True)
+    assert _code(excinfo) == "portfolio.archive.placeholder_experiment_id"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+REGISTER_FRAME = "ExperimentArchive.register_frame"
+
+
+def _registry_row(eid, **changes):
+    row = {
+        "experiment_id": eid,
+        "program": "checkout-v1",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "registered_at": REGISTERED,
+    }
+    return row | changes
+
+
+def _register_row(archive, row):
+    """Register one table row by hand, a null cell left out as its keyword."""
+    fields = {name: value for name, value in row.items() if value is not None}
+    archive.register(fields.pop("experiment_id"), **fields)
+
+
+def _saved_with_south(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "south")
+    archive.save()
+    return archive, path, path.read_bytes()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_register_frame_registers_like_register_per_row(tmp_path, backend):
+    filled = {
+        "planned_control": 200,
+        "planned_treatment": 200,
+        "enrollment_start": REGISTERED + DAY,
+        "control": "current",
+        "treatment": "new",
+    }
+    rows = [_registry_row("east", **filled), _registry_row("west", **dict.fromkeys(filled))]
+    if backend == "pandas":
+        frame = pd.DataFrame(rows)
+        # Counts with a missing value are floats holding NaN; the missing time is NaT.
+        assert frame["planned_control"].dtype == np.float64
+        assert frame["enrollment_start"].iloc[1] is pd.NaT
+    else:
+        frame = pl.DataFrame(rows)
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(frame)
+    for row in rows:
+        _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+NORTH = f"{REGISTER_FRAME}[row 2, 'north']"
+
+
+@pytest.mark.parametrize(
+    ("backend", "north", "code", "context"),
+    [
+        pytest.param(
+            pd.DataFrame,
+            {"registered_at": datetime(2026, 1, 5)},
+            "model.field.type",
+            {"model": NORTH, "field": "registered_at"},
+            id="time-without-zone",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"setting": None},
+            "model.field.missing",
+            {"model": NORTH, "field": "setting"},
+            id="blank-required-cell",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"planned_control": 200.5},
+            "model.field.type",
+            {"model": NORTH, "field": "planned_control"},
+            id="fractional-count",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"experiment_id": "east"},
+            "portfolio.archive.duplicate_entry",
+            {"name": "east", "field": "experiment_id"},
+            id="repeated-id",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"control": "new"},
+            "synthesis.target_mismatch",
+            {"experiment_id": "north", "model": NORTH, "field": "control"},
+            id="control-equals-treatment",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"program": "checkout-v3"},
+            "portfolio.archive.missing_entry",
+            {"model": NORTH, "field": "program", "kind": "program", "name": "checkout-v3"},
+            id="unknown-program",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"experiment_id": None},
+            "model.field.missing",
+            {"model": f"{REGISTER_FRAME}[row 2]", "field": "experiment_id"},
+            id="blank-experiment-id",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"experiment_id": 7},
+            "model.field.type",
+            {"model": f"{REGISTER_FRAME}[row 2]", "field": "experiment_id"},
+            id="integer-experiment-id",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            {"registered_at": pd.Timestamp("2026-01-05T00:00:00.000000001")},
+            "model.field.type",
+            {"model": NORTH, "field": "registered_at"},
+            id="time-without-zone-and-with-nanoseconds",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            {"experiment_id": "south"},
+            "portfolio.archive.duplicate_entry",
+            {"name": "south", "field": "experiment_id"},
+            id="id-already-in-archive",
+        ),
+    ],
+)
+def test_register_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, north, code, context):
+    archive, path, before = _saved_with_south(tmp_path)
+    frame = backend([_registry_row("east"), _registry_row("west"), _registry_row("north", **north)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pd.DataFrame,
+        lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": "timestamp[ns, tz=UTC][pyarrow]"}),
+        lambda rows: pd.DataFrame(rows).astype({"registered_at": object}),
+    ],
+    ids=["pandas", "polars", "pyarrow-backed", "object-column"],
+)
+def test_register_frame_refuses_a_time_finer_than_a_microsecond_on_every_table_library(
+    tmp_path, backend
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = backend(
+        [_registry_row("east"), _registry_row("west"), _registry_row("north", registered_at=fine)]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        NORTH,
+        "registered_at",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "dtype", ["timestamp[us, tz=UTC][pyarrow]", "timestamp[ns, tz=UTC][pyarrow]"]
+)
+def test_register_frame_reads_pyarrow_backed_whole_microsecond_times(tmp_path, dtype):
+    rows = [_registry_row("east"), _registry_row("west", enrollment_start=REGISTERED + DAY)]
+    frame = pd.DataFrame(rows).astype({"registered_at": dtype, "enrollment_start": dtype})
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(frame)
+    for row in rows:
+        _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+@pytest.mark.parametrize("repeated", ["east", "south"])
+def test_register_frame_duplicate_advice_is_something_register_frame_can_do(tmp_path, repeated):
+    archive, _, _ = _saved_with_south(tmp_path)
+    frame = pl.DataFrame([_registry_row("east"), _registry_row("west", experiment_id=repeated)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    # register_frame has no replace argument.
+    assert not str(excinfo.value.context["action"]).startswith("pass replace=True")
+
+
+def test_register_frame_leaves_a_fine_time_in_a_text_column_to_the_type_check(tmp_path):
+    archive, _, _ = _saved_with_south(tmp_path)
+    fine = pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+    frame = pd.DataFrame([_registry_row("east"), _registry_row("west", setting=fine)])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    # setting is not a time, so the cell is the wrong type, not a time to round.
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.type", "setting")
+
+
+@pytest.mark.parametrize(
+    ("rows", "model"),
+    [
+        pytest.param(
+            [
+                _registry_row("east"),
+                _registry_row("west", setting=None),
+                _registry_row("north", program="nope"),
+            ],
+            f"{REGISTER_FRAME}[row 1, 'west']",
+            id="blank-cell-before-unknown-program",
+        ),
+        pytest.param(
+            [
+                _registry_row("east", setting=None),
+                _registry_row("west"),
+                _registry_row(
+                    "north", registered_at=pd.Timestamp("2026-01-05T00:00:00.000000001Z")
+                ),
+            ],
+            f"{REGISTER_FRAME}[row 0, 'east']",
+            id="blank-cell-before-nanoseconds",
+        ),
+    ],
+)
+def test_register_frame_refuses_the_first_failing_row_in_row_order(tmp_path, rows, model):
+    archive, _, _ = _saved_with_south(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pd.DataFrame(rows))
+    assert _code(excinfo) == "model.field.missing"
+    assert excinfo.value.context["model"] == model
+
+
+def test_register_frame_lists_every_refusing_row_and_keeps_the_first_rows_refusal(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    rows = [
+        _registry_row("east"),
+        _registry_row("west", registered_at=datetime(2026, 1, 5)),
+        _registry_row("north", program="nope"),
+        _registry_row("south"),
+        # Repeats a row that itself refused, so only the full check can see it.
+        _registry_row("west"),
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pd.DataFrame(rows))
+    error = excinfo.value
+    assert _code(excinfo) == "model.field.type"
+    assert (error.context["model"], error.context["field"]) == (
+        f"{REGISTER_FRAME}[row 1, 'west']",
+        "registered_at",
+    )
+    duplicate = "portfolio.archive.duplicate_entry"
+    expected = (
+        {
+            "position": 1,
+            "experiment_id": "west",
+            "code": "model.field.type",
+            "field": "registered_at",
+        },
+        {
+            "position": 2,
+            "experiment_id": "north",
+            "code": "portfolio.archive.missing_entry",
+            "field": "program",
+        },
+        {"position": 3, "experiment_id": "south", "code": duplicate, "field": "experiment_id"},
+        {"position": 4, "experiment_id": "west", "code": duplicate, "field": "experiment_id"},
+    )
+    assert error.context["rows"] == expected
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (restored.code, restored.context) == (error.code, error.context)
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def _two_rows(**west):
+    return pl.DataFrame([_registry_row("east"), _registry_row("west", **west)])
+
+
+def _ibis_table():
+    import ibis
+
+    return ibis.memtable(_two_rows().to_arrow())
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        pytest.param(
+            lambda: _two_rows().rename({"registered_at": "registerd_at"}),
+            "model.field.unknown",
+            {"model": REGISTER_FRAME, "field": "registerd_at"},
+            id="unknown-column",
+        ),
+        pytest.param(
+            lambda: _two_rows().drop("setting"),
+            "model.field.missing",
+            {"model": REGISTER_FRAME, "field": "setting"},
+            id="missing-column",
+        ),
+        pytest.param(
+            lambda: _two_rows(program="nope"),
+            "portfolio.archive.missing_entry",
+            {"kind": "program", "name": "nope", "model": f"{REGISTER_FRAME}[row 1, 'west']"},
+            id="unknown-program",
+        ),
+        pytest.param(
+            lambda: _two_rows().to_dicts(),
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME},
+            id="list",
+        ),
+        pytest.param(
+            lambda: _two_rows().lazy(),
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME},
+            id="lazy",
+        ),
+        pytest.param(
+            _ibis_table,
+            "source.frame.input_type",
+            {"constructor": REGISTER_FRAME, "route": "table.to_pyarrow()"},
+            id="ibis-table",
+            marks=pytest.mark.integration,
+        ),
+        pytest.param(
+            lambda: _two_rows().with_columns(control=pl.struct(arm=pl.lit("current"))),
+            "model.field.type",
+            {"model": REGISTER_FRAME, "field": "control"},
+            id="nested-column",
+        ),
+    ],
+)
+def test_register_frame_refuses_an_unusable_frame_before_any_row(tmp_path, build, code, context):
+    archive, path, before = _saved_with_south(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_register_frame_accepts_every_register_keyword(tmp_path):
+    values = {
+        "program": "checkout-v1",
+        "setting": "east",
+        "independence_group": "east",
+        "protocol_id": "registry/east/v1",
+        "registered_at": REGISTERED,
+        "planned_control": 200,
+        "planned_treatment": 210,
+        "enrollment_start": REGISTERED + DAY,
+        "control": "legacy",
+        "treatment": "fast",
+        "registration_available_at": REGISTERED + DAY,
+        "rule_id": "checkout-ship",
+        "rule_version": "2",
+        "rule_available_at": REGISTERED,
+        "backfilled": True,
+    }
+    keywords = [
+        parameter.name
+        for parameter in inspect.signature(ExperimentArchive.register).parameters.values()
+        if parameter.kind is parameter.KEYWORD_ONLY and parameter.name != "replace"
+    ]
+    row = {"experiment_id": "east"} | {name: values[name] for name in keywords}
+    by_frame = ExperimentArchive.create(tmp_path / "by-frame.json")
+    by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
+    for archive in (by_frame, by_hand):
+        _add_program(archive)
+    by_frame.register_frame(pl.DataFrame([row]))
+    _register_row(by_hand, row)
+    by_frame.save()
+    by_hand.save()
+    assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+# Recorded decisions, stops, launches and findings. Expected rows come from the decision
+# guide's hand-built roster and the ledger's ordering rules, not from the archive.
+DECISION_RULE: dict[str, Any] = {"rule_id": "checkout-decision", "rule_version": "1"}
+
+
+def _jan(day):
+    return datetime(2026, 1, day, tzinfo=UTC)
+
+
+GUIDE_REGISTRATION: dict[str, Any] = {
+    "intervention_class": "checkout",
+    "registered_at": _jan(1),
+    "registration_available_at": _jan(1),
+} | DECISION_RULE
+GUIDE_DECIDED: dict[str, Any] = {"occurred_at": _jan(3), "available_at": _jan(3)} | DECISION_RULE
+GUIDE_LAUNCH = DeploymentEvent(occurred_at=_jan(4), available_at=_jan(4), launched=True)
+GUIDE_STOP = ExperimentStop(occurred_at=_jan(2), available_at=_jan(2), reason="cancelled")
+# docs/guides/portfolio-decisions.md, "Build a report".
+GUIDE_ROSTER = (
+    PortfolioExperiment(
+        experiment_id="express-checkout",
+        decisions=(TerminalDecision(outcome="win", **GUIDE_DECIDED),),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="payment-copy",
+        decisions=(TerminalDecision(outcome="loss", **GUIDE_DECIDED),),
+        deployments=(GUIDE_LAUNCH,),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="saved-address",
+        decisions=(TerminalDecision(outcome="inconclusive", **GUIDE_DECIDED),),
+        **GUIDE_REGISTRATION,
+    ),
+    PortfolioExperiment(
+        experiment_id="delivery-preview", stops=(GUIDE_STOP,), **GUIDE_REGISTRATION
+    ),
+    PortfolioExperiment(experiment_id="discount-entry", **GUIDE_REGISTRATION),
+)
+GUIDE_IDS = (
+    "express-checkout",
+    "payment-copy",
+    "saved-address",
+    "delivery-preview",
+    "discount-entry",
+)
+
+
+def _guide_archive(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, **DECISION_RULE, rule_available_at=_jan(1))
+    for eid in GUIDE_IDS:
+        _register(archive, eid, registered_at=_jan(1))
+    for eid, outcome in (
+        ("express-checkout", "win"),
+        ("payment-copy", "loss"),
+        ("saved-address", "inconclusive"),
+    ):
+        archive.record(eid, TerminalDecision(outcome=outcome, **GUIDE_DECIDED))
+    archive.record("payment-copy", GUIDE_LAUNCH)
+    archive.record("delivery-preview", GUIDE_STOP)
+    return archive
+
+
+def _rule_archive(tmp_path, **rule):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, **(rule or RULE))
+    for eid in MARKETS:
+        _register(archive, eid)
+    return archive
+
+
+def _roster_entry(archive, eid):
+    return next(
+        entry
+        for entry in archive.decision_roster(_no_reads(), "checkout")
+        if entry.experiment_id == eid
+    )
+
+
+def _decision_row(archive, eid, as_of):
+    rows = summarize_decisions(archive.decision_roster(_no_reads(), "checkout"), as_of=as_of).rows
+    return next((row for row in rows if row.experiment_id == eid), None)
+
+
+def test_decision_roster_reports_the_decision_guide(tmp_path):
+    archive = _guide_archive(tmp_path)
+    report = summarize_decisions(archive.decision_roster(_no_reads(), "checkout"), as_of=_jan(4))
+    assert report == summarize_decisions(GUIDE_ROSTER, as_of=_jan(4))
+    assert (report.observed_win_fraction, report.n_launched) == (0.2, 1)
+    assert report.completed_win_fraction == pytest.approx(1 / 3)
+    assert [row.experiment_id for row in report.rows] == sorted(GUIDE_IDS)
+
+
+def test_recorded_events_keep_every_field(tmp_path):
+    evidence = DecisionEvidence(
+        experiment_id="east",
+        digest="sha256:" + "c4" * 32,
+        family_id="checkout-family",
+        run_id="run-2",
+        occurred_at=REGISTERED + DAY,
+        available_at=REGISTERED + 2 * DAY,
+    )
+    decision = TerminalDecision(
+        outcome="win",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 4 * DAY,
+        evidence=(evidence,),
+        reason="revenue improved and every guardrail held",
+        validation_link="https://reviews.example.com/checkout/east",
+    )
+    stop = _stop(REGISTERED + DAY, REGISTERED + 2 * DAY)
+    finding = IntegrityFinding(
+        occurred_at=REGISTERED + 2 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        reason="assignment logs missing for one day",
+    )
+    launch = DeploymentEvent(
+        occurred_at=REGISTERED + 5 * DAY, available_at=REGISTERED + 6 * DAY, launched=True
+    )
+    for instance in (evidence, decision, stop, finding, launch):
+        assert instance.model_fields_set == set(type(instance).model_fields)
+    archive = _rule_archive(tmp_path)
+    for event in (launch, finding, stop, decision):
+        archive.record("east", event)
+    archive.save()
+
+    reopened = ExperimentArchive.open(tmp_path / "archive.json")
+    east = _roster_entry(reopened, "east")
+    assert (east.decisions, east.stops, east.integrity_findings, east.deployments) == (
+        (decision,),
+        (stop,),
+        (finding,),
+        (launch,),
+    )
+    assert reopened.recorded_events("east") == (decision, stop, finding, launch)
+
+
+def test_decision_before_registration_is_available_refuses_like_the_ledger(tmp_path):
+    archive = _rule_archive(tmp_path)
+    _register(archive, "east", replace=True, registration_available_at=REGISTERED + 2 * DAY)
+    decision = _decision(REGISTERED + DAY)
+    with pytest.raises(InvalidRequestError) as recorded:
+        archive.record("east", decision)
+    by_hand = PortfolioExperiment.model_validate(
+        dict(_roster_entry(archive, "east")) | {"decisions": (decision,)}
+    )
+    with pytest.raises(InvalidRequestError) as summarized:
+        summarize_decisions((by_hand,), as_of=REGISTERED + 3 * DAY)
+    for excinfo in (recorded, summarized):
+        assert _code(excinfo) == "portfolio.event.invalid_chronology"
+        assert excinfo.value.context["event"] == "decision"
+
+
+def test_rule_declared_after_the_decision_refuses(tmp_path):
+    archive = _rule_archive(tmp_path, **DECISION_RULE, rule_available_at=REGISTERED)
+    decision = TerminalDecision(
+        outcome="win",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        **DECISION_RULE,
+    )
+
+    def redate(at):
+        _add_program(archive, replace=True, **DECISION_RULE, rule_available_at=at)
+
+    def visible_at_day_4():
+        report = summarize_decisions(
+            archive.decision_roster(_no_reads(), "checkout"), as_of=REGISTERED + 4 * DAY
+        )
+        return {row.experiment_id for row in report.rows}
+
+    redate(REGISTERED + 5 * DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("east", decision)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["event"]) == ("portfolio.event.invalid_chronology", "decision")
+    assert (REGISTERED + 5 * DAY).isoformat() in str(context["limit"])
+    assert REGISTERED.isoformat() not in str(context["limit"])
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + 5 * DAY
+    assert "east" not in visible_at_day_4()
+
+    redate(REGISTERED + 2 * DAY)
+    archive.record("east", decision)
+    override = {"rule_id": "checkout-ship", "rule_version": "3"}
+    _register(archive, "south", replace=True, **override, rule_available_at=REGISTERED)
+    archive.record("south", _decision(REGISTERED + 3 * DAY, **override))
+    for attempt, blocked_by in (
+        (lambda: redate(REGISTERED + DAY), "east"),
+        (
+            lambda: _register(
+                archive, "south", replace=True, **override, rule_available_at=REGISTERED + DAY
+            ),
+            "south",
+        ),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert (_code(excinfo), excinfo.value.context["name"]) == (
+            "portfolio.archive.duplicate_entry",
+            blocked_by,
+        )
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + 2 * DAY
+
+    assert "north" in visible_at_day_4()
+    _register(
+        archive,
+        "north",
+        replace=True,
+        rule_id="checkout-decision",
+        rule_version="2",
+        rule_available_at=REGISTERED + 6 * DAY,
+    )
+    assert "north" not in visible_at_day_4()
+
+
+def test_record_refuses_future_times(tmp_path):
+    archive = _rule_archive(tmp_path)
+    now = datetime.now(UTC)
+    future = now + MINUTE
+    for stop, field in (
+        (_stop(future), "occurred_at"),
+        (_stop(now, future), "available_at"),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.record("east", stop)
+        context = excinfo.value.context
+        assert (_code(excinfo), context["model"], context["field"]) == (
+            "model.field.range",
+            "ExperimentArchive.record",
+            field,
+        )
+    assert archive.recorded_events("east") == ()
+
+
+def test_only_decisions_need_a_rule(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    stop = _stop(REGISTERED + DAY)
+    archive.record("east", stop)
+    assert archive.recorded_events("east") == (stop,)
+    archive.remove_event("east", stop)
+    assert archive.recorded_events("east") == ()
+    archive.record("east", stop)
+
+    decision = _decision(REGISTERED + 2 * DAY, **DECISION_RULE)
+    without_rule = (
+        (lambda: archive.decision_roster(_no_reads(), "checkout"), "decision_roster"),
+        (lambda: archive.record("east", decision), "record"),
+    )
+    for attempt, method in without_rule:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert excinfo.value.context["model"] == f"ExperimentArchive.{method}"
+
+    _add_program(archive, replace=True, **DECISION_RULE, rule_available_at=REGISTERED)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("east", decision.model_copy(update={"rule_version": "2"}))
+    assert _code(excinfo) == "portfolio.decision.rule_mismatch"
+    archive.record("east", decision)
+    changed_rule = DECISION_RULE | {"rule_version": "2"}
+    for attempt in (
+        lambda: _add_program(archive, replace=True, **changed_rule),
+        lambda: _register(archive, "east", replace=True, **changed_rule),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.decision.rule_mismatch"
+    for event in (decision.model_copy(update={"outcome": "loss"}), stop):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.record("east", event)
+        assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    for attempt, method in (
+        (lambda: archive.decision_roster(_no_reads(), "payments"), "decision_roster"),
+        (lambda: archive.recorded_events("nowhere"), "recorded_events"),
+    ):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            attempt()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+        assert excinfo.value.context["model"] == f"ExperimentArchive.{method}"
+    assert archive.recorded_events("east") == (decision, stop)
+    assert (
+        _roster_entry(archive, "east").rule_id,
+        _roster_entry(archive, "east").rule_version,
+    ) == (
+        "checkout-decision",
+        "1",
+    )
+
+
+def test_override_rule_applies_to_its_experiment(tmp_path):
+    archive = _rule_archive(tmp_path, **DECISION_RULE, rule_available_at=REGISTERED)
+    _register(
+        archive,
+        "east",
+        replace=True,
+        rule_id="checkout-ship",
+        rule_version="3",
+        rule_available_at=REGISTERED,
+    )
+    rules = {
+        entry.experiment_id: (entry.rule_id, entry.rule_version)
+        for entry in archive.decision_roster(_no_reads(), "checkout")
+    }
+    assert rules == {"east": ("checkout-ship", "3")} | dict.fromkeys(
+        MARKETS[1:], ("checkout-decision", "1")
+    )
+
+
+@pytest.mark.integration
+def test_correcting_a_registration_keeps_recorded_facts(saved):
+    archive = _archive(saved)
+    _add_program(archive, replace=True, **RULE)
+    override = {"rule_id": "checkout-ship", "rule_version": "3", "rule_available_at": REGISTERED}
+    _register(archive, "east", replace=True, **override)
+    _pin(archive, saved, "east", BASE)
+    archive.record("east", _decision(BASE + DAY, rule_version="3"))
+    archive.record("east", _stop(BASE + 2 * DAY))
+    before = _roster_entry(archive, "east")
+
+    _register(archive, "east", replace=True, registration_available_at=REGISTERED + DAY)
+    after = _roster_entry(archive, "east")
+    assert after.registration_available_at == REGISTERED + DAY
+    assert dict(after) | {"registration_available_at": REGISTERED} == dict(before)
+    assert (after.rule_id, after.rule_version) == ("checkout-ship", "3")
+    archive.save()
+    assert _saved_experiments(saved)["east"]["run"]["run_id"] == saved.runs["east"].run_id
+    _register(archive, "east", replace=True)
+    assert _roster_entry(archive, "east").registration_available_at == REGISTERED + DAY
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", replace=True, control="legacy")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    _register(archive, "west", replace=True, **override)
+    _register(archive, "west", replace=True, rule_id="checkout-ship", rule_version="1")
+    _add_program(archive, replace=True, **RULE | {"rule_version": "2"})
+    west = _roster_entry(archive, "west")
+    assert (west.rule_id, west.rule_version) == ("checkout-ship", "2")
+
+
+def test_open_refuses_facts_recording_would_refuse(tmp_path):
+    def stop_before_registration(east):
+        east["stops"][0]["occurred_at"] = "2026-01-04T00:00:00Z"
+
+    def removal_before_pin(east):
+        east["removed_runs"][0]["removed_at"] = "2026-01-13T00:00:00Z"
+
+    def pin_before_registration(east):
+        east["run"]["pinned_at"] = "2026-01-04T00:00:00Z"
+
+    def decision_under_another_rule(east):
+        east["decision"]["rule_version"] = "4"
+
+    edits = (
+        (stop_before_registration, "portfolio.event.invalid_chronology", "stop"),
+        (removal_before_pin, "portfolio.event.invalid_chronology", "run removal"),
+        (pin_before_registration, "portfolio.event.invalid_chronology", "archive pin"),
+        (decision_under_another_rule, "portfolio.decision.rule_mismatch", None),
+    )
+    for edit, code, event in edits:
+        data = json.loads(FIXTURE_V2.read_text())
+        edit(data["experiments"]["east"])
+        path = tmp_path / f"{edit.__name__}.json"
+        path.write_text(_canonical(data))
+        with pytest.raises(InvalidRequestError) as excinfo:
+            ExperimentArchive.open(path)
+        assert _code(excinfo) == code
+        assert excinfo.value.context.get("event") == event
+
+
+def test_remove_event_then_record_moves_a_stop(tmp_path):
+    archive = _rule_archive(tmp_path)
+    archive.record("east", _stop(REGISTERED + DAY))
+    archive.remove_event("east", _stop((REGISTERED + DAY).astimezone(MINUS_FIVE)))
+    moved = _stop(REGISTERED + 2 * DAY)
+    archive.record("east", moved)
+    assert _roster_entry(archive, "east").stops == (moved,)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_event("east", _stop(REGISTERED + DAY))
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+def test_no_launch_confirmed_after_the_first_launch_refuses_like_the_ledger(tmp_path):
+    def deployment(day, *, launched):
+        at = REGISTERED + day * DAY
+        return DeploymentEvent(occurred_at=at, available_at=at, launched=launched)
+
+    archive = _rule_archive(tmp_path)
+    accepted = (deployment(1, launched=False), deployment(2, launched=True))
+    accepted += (deployment(5, launched=True),)
+    for event in accepted:
+        archive.record("east", event)
+    conflicting = deployment(3, launched=False)
+    with pytest.raises(InvalidRequestError) as recorded:
+        archive.record("east", conflicting)
+    by_hand = PortfolioExperiment(
+        experiment_id="east",
+        intervention_class="checkout",
+        registered_at=REGISTERED,
+        registration_available_at=REGISTERED,
+        rule_id="checkout-ship",
+        rule_version="1",
+        deployments=(*accepted, conflicting),
+    )
+    with pytest.raises(InvalidRequestError) as summarized:
+        summarize_decisions((by_hand,), as_of=REGISTERED + 5 * DAY)
+    for excinfo in (recorded, summarized):
+        assert (_code(excinfo), excinfo.value.context["experiment_id"]) == (
+            "portfolio.deployment.conflicting_history",
+            "east",
+        )
+    assert archive.recorded_events("east") == accepted
+
+
+def test_excluded_experiment_is_stopped_from_its_exclusion(tmp_path):
+    reason = "canceled before launch"
+    archive = _rule_archive(tmp_path)
+    archive.exclude("east", reason=reason, at=BASE + 2 * DAY)
+
+    def status(day):
+        row = _decision_row(archive, "east", BASE + day * DAY)
+        return row.status, row.reason
+
+    assert status(1) == ("missing", "decision_not_recorded")
+    assert status(3) == ("stopped", reason)
+    recorded = _stop(BASE + 4 * DAY)
+    archive.record("east", recorded)
+    assert (status(3), status(5)) == (("stopped", reason), ("stopped", reason))
+    assert archive.recorded_events("east") == (recorded,)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_event("east", _stop(BASE + 2 * DAY, reason=reason))
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+@pytest.mark.integration
+def test_backfilled_experiment_holds_its_catalog_facts(saved):
+    archive = _archive(saved)
+    for eid in ("east", "west"):
+        _register(
+            archive, eid, replace=True, registered_at=LATER - DAY, backfilled=eid == "east", **RULE
+        )
+    _pin(archive, saved, "east", BASE + DAY)
+    archive.record("east", _decision(BASE + 2 * DAY))
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _pin(archive, saved, "west", BASE + DAY)
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
+    assert excinfo.value.context["event"] == "archive pin"
+
+    _register(
+        archive,
+        "north",
+        replace=True,
+        registered_at=LATER - DAY,
+        backfilled=True,
+        rule_id="checkout-ship",
+        rule_version="3",
+        rule_available_at=BASE + 3 * DAY,
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record("north", _decision(BASE + 2 * DAY, rule_version="3"))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["event"]) == ("portfolio.event.invalid_chronology", "decision")
+    assert (BASE + 3 * DAY).isoformat() in str(context["limit"])
+
+
+RECORD_FRAME = "ExperimentArchive.record_frame"
+# The columns record_frame takes, as the spec lists them.
+EVENT_COLUMNS = (
+    "experiment_id",
+    "event",
+    "occurred_at",
+    "available_at",
+    "outcome",
+    "rule_id",
+    "rule_version",
+    "reason",
+    "validation_link",
+    "launched",
+)
+WEST_ROW_1 = f"{RECORD_FRAME}[row 1, 'west']"
+WEST_ROW_2 = f"{RECORD_FRAME}[row 2, 'west']"
+# One nanosecond past REGISTERED + DAY, which no datetime can hold.
+FINE = pd.Timestamp(REGISTERED + DAY) + pd.Timedelta(nanoseconds=1)
+FINE_TEXT = "2026-01-06T00:00:00.000000001+00:00"
+
+
+def _event_row(eid, event, occurred_at, available_at=None, **cells):
+    """One row of an events table; ``available_at`` defaults to ``occurred_at``."""
+    available_at = occurred_at if available_at is None else available_at
+    return {
+        "experiment_id": eid,
+        "event": event,
+        "occurred_at": occurred_at,
+        "available_at": available_at,
+    } | cells
+
+
+def _stop_row(eid, occurred_at, available_at=None, **cells):
+    return _event_row(
+        eid,
+        "stop",
+        occurred_at,
+        available_at,
+        **({"reason": "paused for a pricing incident"} | cells),
+    )
+
+
+def _saved_rule_archive(tmp_path):
+    archive = _rule_archive(tmp_path)
+    archive.save()
+    return archive, (tmp_path / "archive.json").read_bytes()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_record_frame_records_like_record_per_row(tmp_path, backend):
+    decision = TerminalDecision(
+        outcome="win",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=REGISTERED + 3 * DAY,
+        available_at=REGISTERED + 3 * DAY,
+        reason="revenue improved and every guardrail held",
+    )
+    launch = DeploymentEvent(
+        occurred_at=REGISTERED + 4 * DAY, available_at=REGISTERED + 4 * DAY, launched=True
+    )
+    stops = (_stop(REGISTERED + 2 * DAY), _stop(REGISTERED + 3 * DAY))
+    finding = IntegrityFinding(
+        occurred_at=REGISTERED + DAY,
+        available_at=REGISTERED + 2 * DAY,
+        reason="assignment logs missing for one day",
+    )
+    events = (
+        ("east", "decision", decision),
+        ("east", "deployment", launch),
+        ("west", "stop", stops[0]),
+        ("west", "stop", stops[1]),
+        ("west", "integrity finding", finding),
+    )
+    rows = [
+        dict.fromkeys(EVENT_COLUMNS)
+        | {"experiment_id": eid, "event": label}
+        | event.model_dump(exclude={"evidence"})
+        for eid, label, event in events
+    ]
+    if backend == "pandas":
+        # A missing launch is NaN beside True; a missing text is None.
+        frame = pd.DataFrame(
+            [row | {"launched": np.nan} if row["launched"] is None else row for row in rows]
+        )
+        assert frame["launched"].dtype == object
+        assert frame["launched"].iloc[0] is not None
+        assert frame["validation_link"].iloc[0] is None
+    else:
+        frame = pl.DataFrame(rows)
+    (tmp_path / "frame").mkdir()
+    (tmp_path / "hand").mkdir()
+    by_frame = _rule_archive(tmp_path / "frame")
+    by_hand = _rule_archive(tmp_path / "hand")
+    by_frame.record_frame(frame)
+    for eid, _, event in events:
+        by_hand.record(eid, event)
+    assert by_frame.recorded_events("east") == (decision, launch)
+    assert by_frame.recorded_events("west") == (*stops, finding)
+    by_frame.save()
+    by_hand.save()
+    saved = [(tmp_path / name / "archive.json").read_bytes() for name in ("frame", "hand")]
+    assert saved[0] == saved[1]
+
+
+@pytest.mark.parametrize(
+    ("backend", "last", "code", "context"),
+    [
+        pytest.param(
+            pl.DataFrame,
+            _event_row(
+                "west",
+                "decision",
+                REGISTERED + 3 * DAY,
+                outcome="win",
+                rule_id="checkout-ship",
+                rule_version="2",
+            ),
+            "portfolio.decision.rule_mismatch",
+            {"experiment_id": "west"},
+            id="decision-under-another-rule",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            # A day ahead of collection, so the row is still in the future when the test runs.
+            _stop_row("west", datetime.now(UTC) + DAY),
+            "model.field.range",
+            {"model": WEST_ROW_2, "field": "occurred_at"},
+            id="future-time",
+        ),
+        pytest.param(
+            pl.DataFrame,
+            _stop_row("west", REGISTERED + 2 * DAY, launched=True),
+            "model.field.unknown",
+            {"model": WEST_ROW_2, "field": "launched"},
+            id="launch-cell-on-a-stop",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            _stop_row("nowhere", REGISTERED + 2 * DAY),
+            "portfolio.archive.missing_entry",
+            {"model": f"{RECORD_FRAME}[row 2, 'nowhere']", "name": "nowhere"},
+            id="unregistered-experiment",
+        ),
+        pytest.param(
+            pd.DataFrame,
+            _stop_row(None, REGISTERED + 2 * DAY),
+            "model.field.missing",
+            {"model": f"{RECORD_FRAME}[row 2]", "field": "experiment_id"},
+            id="blank-experiment-id",
+        ),
+    ],
+)
+def test_record_frame_changes_nothing_when_a_row_refuses(tmp_path, backend, last, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    frame = backend(
+        [_stop_row("east", REGISTERED + DAY), _stop_row("west", REGISTERED + DAY), last]
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def test_record_frame_misspelled_outcome_names_the_allowed_outcomes(tmp_path):
+    archive, _ = _saved_rule_archive(tmp_path)
+    row = _event_row(
+        "west",
+        "decision",
+        REGISTERED + 3 * DAY,
+        outcome="won",
+        rule_id="checkout-ship",
+        rule_version="1",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pl.DataFrame([row]))
+    assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.literal", "outcome")
+    constraint = excinfo.value.context["constraint"]
+    assert isinstance(constraint, str)
+    assert all(value in constraint for value in ("'win'", "'loss'", "'inconclusive'"))
+    assert "Input should" not in constraint
+
+
+def test_record_frame_repeated_row_advice_is_not_records(tmp_path):
+    archive, before = _saved_rule_archive(tmp_path)
+    stop = _stop_row("west", REGISTERED + DAY)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pl.DataFrame([_stop_row("east", REGISTERED + DAY), stop, stop]))
+    assert (_code(excinfo), excinfo.value.context["name"]) == (
+        "portfolio.archive.duplicate_entry",
+        "west",
+    )
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+    # The import kept nothing, so record's advice to remove the event first cannot apply.
+    archive.record("west", _stop(REGISTERED + DAY))
+    with pytest.raises(InvalidRequestError) as repeated:
+        archive.record("west", _stop(REGISTERED + DAY))
+    frame_action = excinfo.value.context["action"]
+    assert isinstance(frame_action, str)
+    assert "remove the repeated row" in frame_action
+    assert frame_action != repeated.value.context["action"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "code", "model"),
+    [
+        pytest.param(
+            [
+                _stop_row("nowhere", REGISTERED + DAY),
+                _stop_row("east", REGISTERED + DAY) | {"available_at": None},
+            ],
+            "portfolio.archive.missing_entry",
+            f"{RECORD_FRAME}[row 0, 'nowhere']",
+            id="unregistered-before-blank-cell",
+        ),
+        pytest.param(
+            [
+                _stop_row("east", REGISTERED + DAY) | {"available_at": None},
+                _stop_row("nowhere", REGISTERED + DAY),
+            ],
+            "model.field.missing",
+            f"{RECORD_FRAME}[row 0, 'east']",
+            id="blank-cell-before-unregistered",
+        ),
+        pytest.param(
+            [
+                _stop_row("east", FINE, REGISTERED + 2 * DAY),
+                _stop_row("nowhere", REGISTERED + DAY),
+            ],
+            "model.field.range",
+            f"{RECORD_FRAME}[row 0, 'east']",
+            id="nanoseconds-before-unregistered",
+        ),
+    ],
+)
+def test_record_frame_refuses_the_first_failing_row_in_row_order(tmp_path, rows, code, model):
+    archive = _rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pd.DataFrame(rows))
+    assert (_code(excinfo), excinfo.value.context["model"]) == (code, model)
+
+
+def test_record_frame_lists_every_refusing_row_and_keeps_the_first_rows_refusal(tmp_path):
+    archive, before = _saved_rule_archive(tmp_path)
+    decision = {"rule_id": "checkout-ship", "rule_version": "1"}
+    rows = [
+        _stop_row("east", REGISTERED + DAY),
+        _event_row("west", "launch", REGISTERED + DAY),
+        _event_row("nowhere", "decision", REGISTERED + 3 * DAY, outcome="win", **decision),
+        _event_row("west", "decision", REGISTERED + 3 * DAY, outcome="won", **decision),
+        _stop_row("east", datetime(2026, 1, 7)),
+        # A second decision after one that itself refused, so only the full check sees it.
+        _event_row("west", "decision", REGISTERED + 3 * DAY, outcome="win", **decision),
+    ]
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(pd.DataFrame(rows))
+    error = excinfo.value
+    assert _code(excinfo) == "model.field.literal"
+    assert (error.context["model"], error.context["field"]) == (WEST_ROW_1, "event")
+    expected = (
+        {"position": 1, "experiment_id": "west", "code": "model.field.literal", "field": "event"},
+        {
+            "position": 2,
+            "experiment_id": "nowhere",
+            "code": "portfolio.archive.missing_entry",
+            "field": None,
+        },
+        {"position": 3, "experiment_id": "west", "code": "model.field.literal", "field": "outcome"},
+        {
+            "position": 4,
+            "experiment_id": "east",
+            "code": "model.field.type",
+            "field": "occurred_at",
+        },
+        {
+            "position": 5,
+            "experiment_id": "west",
+            "code": "portfolio.archive.duplicate_entry",
+            "field": None,
+        },
+    )
+    assert error.context["rows"] == expected
+    for restored in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (restored.code, restored.context) == (error.code, error.context)
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def _fine_rows(column, cell=FINE):
+    """A whole stop for east, then west's stop with ``cell`` in ``column``."""
+    west = {"occurred_at": REGISTERED + DAY, "available_at": REGISTERED + 2 * DAY} | {column: cell}
+    return [_stop_row("east", REGISTERED + DAY), _stop_row("west", **west)]
+
+
+_FINE_BACKENDS = {
+    "pandas": pd.DataFrame,
+    "pandas-object": lambda rows: pd.DataFrame(rows).astype(object),
+    "polars-ns": lambda rows: pl.from_pandas(pd.DataFrame(rows)),
+    "pyarrow-ns": lambda rows: pa.Table.from_pandas(pd.DataFrame(rows), preserve_index=False),
+}
+
+
+def _fine_frame(backend, column):
+    return _FINE_BACKENDS[backend](_fine_rows(column))
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        *(
+            pytest.param(
+                partial(_fine_frame, backend, column),
+                "model.field.range",
+                {"model": WEST_ROW_1, "field": column, "value": FINE_TEXT},
+                id=f"{backend}-{column}",
+            )
+            for backend in _FINE_BACKENDS
+            for column in ("occurred_at", "available_at")
+        ),
+        pytest.param(
+            lambda: pd.DataFrame(_fine_rows("occurred_at", FINE.tz_localize(None))),
+            "model.field.type",
+            {"model": WEST_ROW_1, "field": "occurred_at"},
+            id="nanoseconds-without-zone",
+        ),
+        pytest.param(
+            lambda: pl.DataFrame([_stop_row("west", datetime(2026, 1, 2), REGISTERED + 2 * DAY)]),
+            "model.field.type",
+            {"model": f"{RECORD_FRAME}[row 0, 'west']", "field": "occurred_at"},
+            id="whole-microseconds-without-zone",
+        ),
+        pytest.param(
+            lambda: pd.DataFrame(_fine_rows("reason")),
+            "model.field.type",
+            {"model": WEST_ROW_1, "field": "reason"},
+            id="nanoseconds-in-a-text-column",
+        ),
+    ],
+)
+def test_record_frame_refuses_a_time_finer_than_a_microsecond(tmp_path, build, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+def _two_events(**west):
+    """A stop for east and one for west, with ``west``'s cells replacing that row's."""
+    rows = [_stop_row(eid, REGISTERED + DAY) for eid in ("east", "west")]
+    return pl.DataFrame([rows[0], rows[1] | west])
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "context"),
+    [
+        pytest.param(
+            lambda: _two_events(event="launch"),
+            "model.field.literal",
+            {"model": WEST_ROW_1, "field": "event"},
+            id="unknown-event",
+        ),
+        pytest.param(
+            lambda: _two_events().drop("available_at"),
+            "model.field.missing",
+            {"model": RECORD_FRAME, "field": "available_at"},
+            id="missing-column",
+        ),
+        pytest.param(
+            lambda: _two_events(event=None),
+            "model.field.missing",
+            {"model": WEST_ROW_1, "field": "event"},
+            id="missing-event-cell",
+        ),
+        pytest.param(
+            lambda: _two_events().with_columns(evidence=pl.lit("sha256:" + "c4" * 32)),
+            "model.field.unknown",
+            {"model": RECORD_FRAME, "field": "evidence"},
+            id="evidence-column",
+        ),
+    ],
+)
+def test_record_frame_refuses_an_unusable_frame_before_any_change(tmp_path, build, code, context):
+    archive, before = _saved_rule_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.record_frame(build())
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    if code == "model.field.missing":
+        # A missing value names only its model and field; a row's refusal adds ``rows``.
+        assert excinfo.value.context.keys() - {"rows"} == context.keys()
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+LOSS = ("loss", "A primary metric moved in the harmful direction.")
+INCONCLUSIVE = (
+    "inconclusive",
+    "The run's decision plan did not reach a decision: a primary metric showed no clear effect "
+    "or a guardrail was not cleared.",
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "codes", "outcome"),
+    [
+        ("block", ("decision.primary.direction_not_established",), "inconclusive"),
+        ("block", ("integrity.unknown",), None),
+        ("not_evaluated", ("decision.primary.not_evaluated",), None),
+        ("not_evaluated", ("decision.guardrail.not_evaluated",), None),
+        ("block", ("decision.primary.not_rejected", "decision.future_code"), None),
+    ],
+)
+def test_codes_no_saved_run_gives_today_derive_as_the_spec_table_says(status, codes, outcome):
+    # Private on purpose: no public run yields these verdicts, and an unknown future code
+    # must never become a decision.
+    from increment.decide.evaluator import ProgramVerdict
+    from increment.portfolio._archive_history import _derived_outcome
+
+    derived = _derived_outcome(ProgramVerdict(status, codes))
+    assert (None if derived is None else derived[0]) == outcome
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("run_options", "expected"),
+    [
+        pytest.param({"effects": {"value": -1.0}}, LOSS, id="adverse-primary"),
+        pytest.param(
+            {"effects": {"value": -1.0, "second": 0.0}, "primary": ("value", "second")},
+            LOSS,
+            id="adverse-beside-null-primary",
+        ),
+        pytest.param({"effects": {"value": 0.0}}, INCONCLUSIVE, id="null-primary"),
+        pytest.param({"effects": {"guard": 1.0}}, INCONCLUSIVE, id="guardrail-not-cleared"),
+        pytest.param(
+            {"effects": {"value": -1.0}, "allocation": {"control": 0.99, "treatment": 0.01}},
+            None,
+            id="failed-sample-ratio-check",
+        ),
+        pytest.param({"directions": {"value": None}}, None, id="primary-without-direction"),
+    ],
+)
+def test_decision_roster_derives_the_outcome_the_spec_table_gives(tmp_path, run_options, expected):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, **run_options)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    derived = tuple((decision.outcome, decision.reason) for decision in entry.decisions)
+    assert derived == (() if expected is None else (expected,))
+
+
+class _NoReads:
+    def open_run(self, *args, **kwargs):
+        raise AssertionError("this roster must not read a run")
+
+
+def _no_reads() -> ResultsStore:
+    return cast(ResultsStore, _NoReads())
+
+
+def _planned_run(
+    store,
+    experiment_id="exp",
+    *,
+    effects=None,
+    primary="value",
+    directions=None,
+    allocation=None,
+    third_arm=False,
+    run_id=None,
+):
+    """A saved four-units-per-arm run.
+
+    ``effects`` shifts treatment per metric; ``allocation`` replaces the even split, and
+    ``False`` declares none.
+    """
+    from increment import AnalysisPlan, ExperimentMetric, Randomized
+
+    effects = {"value": 1.0, "guard": 0.0} | (effects or {})
+    directions: dict[str, Any] = {"guard": "decrease"} | (directions or {})
+    noise = [0.0, 0.01, -0.01, 0.0]
+    level = {"guard": 10.0}
+    arms = ["control"] * 4 + ["treatment"] * 4
+    columns = {
+        metric: [level.get(metric, 1.0) + e for e in noise]
+        + [level.get(metric, 1.0) + effect + e for e in noise]
+        for metric, effect in effects.items()
+    }
+    even = {"control": 0.5, "treatment": 0.5}
+    if third_arm:
+        arms += ["other"] * 4
+        for metric, values in columns.items():
+            values += [level.get(metric, 0.0) + e for e in noise]
+        even = {"control": 1 / 3, "treatment": 1 / 3, "other": 1 / 3}
+    allocation = even if allocation is None else allocation
+    design = (
+        Randomized(control_group="control")
+        if allocation is False
+        else Randomized(
+            control_group="control", allocation=allocation, allocation_scheme="independent"
+        )
+    )
+    plan = AnalysisPlan(
+        primary=primary, guardrails=[ExperimentMetric(metric="guard", margin_abs=0.5)]
+    )
+
+    experiment, reader = from_frame(
+        pd.DataFrame(
+            {"unit": [f"{experiment_id}-{i}" for i in range(len(arms))], "arm": arms} | columns
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        design=design,
+        metrics=[
+            MetricSpec(
+                name=metric, type="mean", preferred_direction=directions.get(metric, "increase")
+            )
+            for metric in effects
+        ],
+        plan=plan,
+        experiment_id=experiment_id,
+    )
+    with reader:
+        saved_run = run(experiment, reader, run_id=run_id).run
+    return _save_at(store, saved_run, SAVED_AT)[0].run
+
+
+def _archive_with_run(tmp_path, store, *, experiment_id="exp", backfilled=False, **run_options):
+    archive = _rule_archive(tmp_path)
+    _register(
+        archive,
+        experiment_id,
+        control="control",
+        treatment="treatment",
+        registered_at=LATER - DAY if backfilled else REGISTERED,
+        backfilled=backfilled,
+    )
+    saved_run = _planned_run(store, experiment_id, **run_options)
+    archive.add_run(store, saved_run, pinned_at=BASE + 2 * DAY)
+    return archive, saved_run
+
+
+@pytest.mark.integration
+def test_decision_roster_does_not_derive_from_a_different_control_cell(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="control", treatment="treatment")
+    source_run = _planned_run(store, "exp")
+    original = next(
+        cell
+        for cell in source_run.cells
+        if cell.identity.key.method_role == "decision"
+        and cell.identity.key.metric == "value"
+        and cell.identity.key.group_id == "treatment"
+    )
+    comparison_keys = tuple(
+        original.identity.key.model_copy(
+            update={
+                "kind": "contrast",
+                "group_id": None,
+                "control_group": control,
+                "treatment_group": "treatment",
+                "aggregation": "sum",
+                "value_scale": "absolute",
+            }
+        )
+        for control in ("control", "other")
+    )
+    replacement_run_id = source_run.run_id + "-mismatched-control"
+    cells = tuple(
+        replace(cell, provenance=replace(cell.provenance, run_id=replacement_run_id))
+        for cell in source_run.cells
+    )
+    added_cells = tuple(
+        replace(
+            original,
+            identity=original.identity.model_copy(update={"key": key}),
+            provenance=replace(original.provenance, run_id=replacement_run_id),
+        )
+        for key in comparison_keys
+    )
+    cells = (*cells, *added_cells)
+    metadata = source_run.metadata
+    assert metadata is not None
+    snapshot_id = original.identity.source_snapshot_id
+    assert snapshot_id is not None
+    source_scopes = {
+        snapshot: source.model_copy(
+            update={
+                "cells": tuple(sorted((*source.cells, *comparison_keys), key=cell_order)),
+                "decision_cells": tuple(
+                    sorted((*source.decision_cells, *comparison_keys), key=cell_order)
+                ),
+            }
+        )
+        if snapshot == snapshot_id
+        else source
+        for snapshot, source in metadata.scope.by_source.items()
+    }
+    scope = metadata.scope.model_copy(
+        update={
+            "cells": tuple(sorted((*metadata.scope.cells, *comparison_keys), key=cell_order)),
+            "decision_cells": tuple(
+                sorted((*metadata.scope.decision_cells, *comparison_keys), key=cell_order)
+            ),
+            "families": tuple(
+                family.model_copy(
+                    update={
+                        "members": tuple(
+                            sorted((*family.members, *comparison_keys), key=cell_order)
+                        )
+                    }
+                )
+                if family.source_snapshot_id == snapshot_id
+                and original.identity.key in family.members
+                else family
+                for family in metadata.scope.families
+            ),
+            "by_source": source_scopes,
+        }
+    )
+    source_record = next(
+        record
+        for record in metadata.cells
+        if record.source_snapshot_id == snapshot_id and record.cell == original.identity.key
+    )
+    metadata = metadata.model_copy(
+        update={
+            "cells": tuple(
+                sorted(
+                    (
+                        *metadata.cells,
+                        *(
+                            source_record.model_copy(update={"cell": key})
+                            for key in comparison_keys
+                        ),
+                    ),
+                    key=lambda record: (
+                        0 if record.cell.analysis_population == "assigned" else 1,
+                        record.source_snapshot_id,
+                        cell_order(record.cell),
+                    ),
+                )
+            ),
+            "scope": scope,
+            "run_id": replacement_run_id,
+        }
+    )
+    scope_hashes = dict(source_run.cell_scope_hashes)
+    for cell in added_cells:
+        scope_hashes[cell.identity.hash()] = scope_hashes[original.identity.hash()]
+    changed_run = replace(
+        source_run,
+        run_id=replacement_run_id,
+        cells=cells,
+        expected_roster=tuple(cell.identity for cell in cells),
+        cell_scope_hashes=tuple(
+            (cell.identity.hash(), scope_hashes[cell.identity.hash()]) for cell in cells
+        ),
+        metadata=metadata,
+        _stored_metadata_sha256=None,
+        _normalized_metadata_sha256=None,
+    )
+    store.put(changed_run)
+    archive.add_run(store, changed_run, pinned_at=BASE + 2 * DAY)
+
+    (entry,) = (
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decision_derived_from is None
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
+
+
+@pytest.mark.integration
+def test_decision_roster_evaluates_a_contrast_naming_the_registered_control(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="control", treatment="treatment")
+    source_run = _planned_run(store, "exp")
+    run_id = source_run.run_id + "-explicit-control"
+    # Every decision cell names the registered control; the source roster names another.
+    keys = {
+        cell.identity.key: cell.identity.key.model_copy(
+            update={
+                "kind": "contrast",
+                "group_id": None,
+                "control_group": "control",
+                "treatment_group": "treatment",
+                "aggregation": "sum",
+                "value_scale": "absolute",
+            }
+        )
+        for cell in source_run.cells
+    }
+    cells = tuple(
+        replace(
+            cell,
+            identity=cell.identity.model_copy(update={"key": keys[cell.identity.key]}),
+            provenance=replace(cell.provenance, run_id=run_id),
+        )
+        for cell in source_run.cells
+    )
+    metadata = source_run.metadata
+    assert metadata is not None
+
+    def contrasts(members):
+        return tuple(sorted((keys[key] for key in members), key=cell_order))
+
+    scope = metadata.scope.model_copy(
+        update={
+            "cells": contrasts(metadata.scope.cells),
+            "decision_cells": contrasts(metadata.scope.decision_cells),
+            "families": tuple(
+                family.model_copy(update={"members": contrasts(family.members)})
+                for family in metadata.scope.families
+            ),
+            "by_source": {
+                snapshot: source.model_copy(
+                    update={
+                        "cells": contrasts(source.cells),
+                        "decision_cells": contrasts(source.decision_cells),
+                        "rosters": tuple(
+                            roster.model_copy(update={"control_group": "other"})
+                            for roster in source.rosters
+                        ),
+                    }
+                )
+                for snapshot, source in metadata.scope.by_source.items()
+            },
+        }
+    )
+    metadata = metadata.model_copy(
+        update={
+            "cells": tuple(
+                record.model_copy(update={"cell": keys[record.cell]}) for record in metadata.cells
+            ),
+            "scope": scope,
+            "run_id": run_id,
+        }
+    )
+    scope_hashes = dict(source_run.cell_scope_hashes)
+    changed_run = replace(
+        source_run,
+        run_id=run_id,
+        cells=cells,
+        expected_roster=tuple(cell.identity for cell in cells),
+        cell_scope_hashes=tuple(
+            (changed.identity.hash(), scope_hashes[cell.identity.hash()])
+            for changed, cell in zip(cells, source_run.cells, strict=True)
+        ),
+        metadata=metadata,
+        _stored_metadata_sha256=None,
+        _normalized_metadata_sha256=None,
+    )
+    store.put(changed_run)
+    archive.add_run(store, changed_run, pinned_at=BASE + 2 * DAY)
+
+    # The arms match, so the run's decision plan evaluates the contrasts; a mismatch would
+    # skip derivation silently. These hand-built contrasts carry no result, which it refuses.
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.decision_roster(store, "checkout")
+    assert (_code(excinfo), excinfo.value.context["run_id"]) == (
+        "store.decision.reference_invalid",
+        run_id,
+    )
+
+
+def test_decision_roster_derives_from_the_run_on_record(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, saved_run = _archive_with_run(tmp_path, store)
+
+    (entry,) = (
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    (decision,) = entry.decisions
+    assert (decision.outcome, decision.reason) == (
+        "win",
+        "The run's decision plan passed: the primary metrics improved and every guardrail was cleared.",
+    )
+    assert (decision.rule_id, decision.rule_version) == ("checkout-ship", "1")
+    assert decision.occurred_at == decision.available_at == BASE + 2 * DAY
+    assert decision.evidence[0].digest == "sha256:" + saved_run.decision_plan.registration_hash
+    assert (
+        decision.evidence[0].occurred_at
+        == decision.evidence[0].available_at
+        == saved_run.committed_at
+    )
+    assert entry.decision_derived_from == saved_run.run_id
+    rows = {row.status for row in summarize_decisions((entry,), as_of=BASE + 2 * DAY - SECOND).rows}
+    assert rows == {"missing"}
+    assert summarize_decisions((entry,), as_of=BASE + 2 * DAY).rows[0].status == "win"
+
+
+@pytest.mark.integration
+def test_recorded_decision_overrides_the_derived_one(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store)
+    recorded = TerminalDecision(
+        outcome="loss",
+        rule_id="checkout-ship",
+        rule_version="1",
+        occurred_at=BASE + 3 * DAY,
+        available_at=BASE + 3 * DAY,
+        reason="declared loss",
+    )
+    archive.record("exp", recorded)
+    entry = next(
+        item
+        for item in archive.decision_roster(_no_reads(), "checkout")
+        if item.experiment_id == "exp"
+    )
+    assert entry.decisions == (recorded,)
+    assert entry.decision_derived_from is None
+    archive.remove_event("exp", recorded)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].outcome == "win"
+    assert entry.decision_derived_from is not None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "run_options",
+    [{"allocation": False}, {"third_arm": True}],
+)
+def test_no_decision_is_derived_without_valid_allocated_registered_arms(tmp_path, run_options):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, **run_options)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions == ()
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["rule", "registration", "backfilled"])
+def test_derived_decision_is_dated_when_the_ledger_admits_it(tmp_path, case):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store, backfilled=case == "backfilled")
+    expected = BASE + 2 * DAY
+    if case == "rule":
+        expected = BASE + 3 * DAY
+        _add_program(archive, replace=True, **(RULE | {"rule_available_at": expected}))
+    elif case == "registration":
+        expected = BASE + 4 * DAY
+        _register(
+            archive,
+            "exp",
+            replace=True,
+            control="control",
+            treatment="treatment",
+            registration_available_at=expected,
+        )
+
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].occurred_at == entry.decisions[0].available_at == expected
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "win"
+
+
+@pytest.mark.integration
+def test_recorded_stop_and_integrity_finding_suppress_derivation(tmp_path):
+    for subdir, event, expected in (
+        (
+            "stop",
+            ExperimentStop(
+                reason="cancelled", occurred_at=BASE + 3 * DAY, available_at=BASE + 3 * DAY
+            ),
+            "stopped",
+        ),
+        (
+            "finding",
+            IntegrityFinding(
+                reason="invalid assignment", occurred_at=BASE + 3 * DAY, available_at=BASE + 3 * DAY
+            ),
+            "missing",
+        ),
+    ):
+        case_path = tmp_path / subdir
+        case_path.mkdir()
+        archive, _ = _archive_with_run(case_path, ParquetResultsStore(case_path / "runs"))
+        archive.record("exp", event)
+        entry = next(
+            item
+            for item in archive.decision_roster(_no_reads(), "checkout")
+            if item.experiment_id == "exp"
+        )
+        assert entry.decisions == ()
+        assert summarize_decisions((entry,), as_of=LATER).rows[0].status == expected
+
+
+@pytest.mark.integration
+def test_damaged_run_refuses_derivation_until_a_decision_is_recorded(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive, _ = _archive_with_run(tmp_path, store)
+
+    class _DamagedHandle:
+        def __init__(self, handle):
+            self.run = handle.run
+            self.handle = handle
+
+        def envelope(self):
+            envelope = self.handle.envelope()
+            return replace(envelope, cells=envelope.cells[:-1])
+
+    class _DamagedStore:
+        def open_run(self, *args):
+            return _DamagedHandle(store.open_run(*args))
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.decision_roster(_DamagedStore(), "checkout")
+    assert _code(excinfo) == "store.run.roster_mismatch"
+
+    archive.record(
+        "exp",
+        TerminalDecision(
+            outcome="win",
+            rule_id="checkout-ship",
+            rule_version="1",
+            occurred_at=BASE + 3 * DAY,
+            available_at=BASE + 3 * DAY,
+        ),
+    )
+    entry = next(
+        item
+        for item in archive.decision_roster(_no_reads(), "checkout")
+        if item.experiment_id == "exp"
+    )
+    assert entry.decisions[0].reason is None
+
+
+@pytest.mark.integration
+def test_switchback_run_without_a_decision_plan_stays_missing(tmp_path):
+    from tests.test_readouts_switchback import _assignment, _frame
+
+    frame = _frame().replace({"group": {"control": "off", "treatment": "on"}})
+    store = ParquetResultsStore(tmp_path / "runs")
+    experiment, reader = from_switchback_frame(
+        frame,
+        unit="unit",
+        cycle="cycle",
+        period="period",
+        step="step",
+        group="group",
+        metrics={"value": "mean"},
+        identification=Randomized(control_group="off", allocation={"off": 0.5, "on": 0.5}),
+        assignment=_assignment(),
+        experiment_id="exp",
+    )
+    # A saved switchback run keeps no decision plan; save it once, then again in the past.
+    with reader:
+        record = run(experiment, reader, results_store=ParquetResultsStore(tmp_path / "now")).run
+    saved_run = _save_at(store, record, SAVED_AT)[0].run
+
+    archive = _rule_archive(tmp_path)
+    _register(archive, "exp", control="off", treatment="on")
+    archive.add_run(store, saved_run, pinned_at=BASE + 2 * DAY)
+    entry = next(
+        item for item in archive.decision_roster(store, "checkout") if item.experiment_id == "exp"
+    )
+    assert entry.decisions == ()
+    assert summarize_decisions((entry,), as_of=LATER).rows[0].status == "missing"
+
+
+def _prior_archive(
+    saved,
+    *,
+    training=("east", "north", "south"),
+    holdout=("west",),
+    arms=None,
+    registered=("east", "north", "south", "west", "central"),
+):
+    archive = ExperimentArchive.create(saved.root / "prior-archive.json")
+    _add_program(archive, **RULE)
+    for eid in registered:
+        enrollment = (
+            REGISTERED + DAY
+            if eid in training
+            else BASE + 11 * DAY
+            if eid in holdout
+            else BASE + 20 * DAY
+        )
+        changes = {"enrollment_start": enrollment}
+        if arms and eid in arms:
+            changes.update(control=arms[eid][0], treatment=arms[eid][1])
+        _register(archive, eid, **changes)
+    for index, eid in enumerate(training):
+        if not (arms and eid in arms):
+            _pin(archive, saved, eid, BASE + (index + 1) * DAY)
+    return archive
+
+
+def _history(archive, *, training=("east", "north", "south"), holdout=("west",), cutoff=None):
+    cutoff = BASE + 10 * DAY if cutoff is None else cutoff
+    common = {
+        "metric": "revenue",
+        "model": "exchangeable",
+        "scale": "difference",
+        "selection": "outcome_independent",
+        "inclusion_rule": "pre-registered cohort",
+    }
+    training_roster = archive.replication_set("checkout-v1", experiments=training, **common)
+    holdout_roster = archive.replication_set(
+        "checkout-v1",
+        experiments=holdout,
+        new_setting_independent_draw=True,
+        **common,
+    )
+    target = archive.replication_set("checkout-v1", experiments=("central",), **common).members[0]
+    return History(
+        training=Cohort(training_roster, REGISTERED),
+        holdout=Cohort(holdout_roster, REGISTERED),
+        target=target,
+        cutoff=cutoff,
+        frozen_at=cutoff,
+    )
+
+
+def _header(history):
+    return PriorHeader(history, Baseline(1.0, "pre-registered", REGISTERED), "increase", 0.0)
+
+
+@pytest.mark.integration
+def test_frozen_prior_ignores_later_archive_changes(saved):
+    training = ("east", "north", "west")
+    archive = _prior_archive(
+        saved,
+        training=training,
+        holdout=("south",),
+        arms={"west": ("legacy", "fast")},
+    )
+    archive.add_run(saved.store, saved.runs["west-arms"], pinned_at=BASE + 3 * DAY)
+    history = _history(archive, training=training, holdout=("south",))
+    frozen = archive.fit_prior(saved.store, _header(history))
+    archive.remove_run("west", at=BASE + 12 * DAY, note="wrong arms")
+    _register(archive, "west", replace=True)
+    archive.add_run(
+        saved.store,
+        saved.runs["west"],
+        paired=saved.paired["west"],
+        pinned_at=BASE + 13 * DAY,
+    )
+    archive.remove_run("east", at=BASE + 14 * DAY, note="rerun")
+    archive.exclude("east", reason="retired market", at=BASE + 15 * DAY)
+    archive.save()
+    refit = ExperimentArchive.open(saved.root / "prior-archive.json").fit_prior(
+        saved.store, _header(history)
+    )
+    assert (refit.identity, refit.training_pins) == (frozen.identity, frozen.training_pins)
+
+
+@pytest.mark.integration
+def test_prior_refuses_before_reading(saved):
+    archive = _prior_archive(saved)
+    history = _history(archive)
+    header = _header(history)
+    missing = _prior_archive(
+        saved, training=("east", "north"), registered=("east", "north", "west", "central")
+    )
+    with pytest.raises(CodedError) as error:
+        missing.fit_prior(_no_reads(), header)
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert error.value.context["model"] == "ExperimentArchive.fit_prior"
+
+    east = history.training.roster.members[0]
+    changed = east.model_copy(update={"evidence_available_at": BASE + 5 * DAY})
+    roster = history.training.roster.model_copy(
+        update={"members": (changed, *history.training.roster.members[1:])}
+    )
+    late_history = replace(history, training=replace(history.training, roster=roster))
+    late_header = _header(late_history)
+    with pytest.raises(CodedError) as error:
+        archive.fit_prior(_no_reads(), late_header)
+    assert _code(error) == "portfolio.historical_prior.chronology"
+    with pytest.raises(CodedError) as error:
+        fit_historical_prior(
+            late_header,
+            {
+                east.experiment_id: PinnedRun(
+                    saved.runs[east.experiment_id],
+                    saved.runs[east.experiment_id].manifest_hash,
+                    BASE + DAY,
+                )
+            },
+        )
+    assert _code(error) == "portfolio.historical_prior.chronology"
+
+    frozen = archive.fit_prior(saved.store, header)
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    for evaluated_at, expected in (
+        (BASE + 15 * DAY, "synthesis.identity_conflict"),
+        ((BASE + 15 * DAY).replace(tzinfo=None), "portfolio.historical_prior.chronology"),
+        (BASE + 9 * DAY, "portfolio.historical_prior.chronology"),
+    ):
+        with pytest.raises(CodedError) as error:
+            archive.evaluate_prior(
+                _no_reads(),
+                frozen,
+                expected_identity="sha256:" + "0" * 64
+                if expected == "synthesis.identity_conflict"
+                else frozen.identity,
+                evaluated_at=evaluated_at,
+            )
+        assert _code(error) == expected
+    with pytest.raises(CodedError) as error:
+        archive.update_prior(
+            _no_reads(),
+            evaluation,
+            expected_identity=evaluation.identity,
+            updated_at=BASE + 16 * DAY,
+        )
+    assert _code(error) == "synthesis.unsupported_evidence"
+
+
+@pytest.mark.integration
+def test_update_prior_reads_the_target_at_the_update_time(saved):
+    archive = _prior_archive(saved)
+    frozen = archive.fit_prior(saved.store, _header(_history(archive)))
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    # Only the evaluation time must precede the target's start; the update time, once
+    # the target started, is the deadline for its run.
+    qualified = replace(evaluation, failures=())
+    update = archive.update_prior(
+        _no_reads(), qualified, expected_identity=qualified.identity, updated_at=BASE + 20 * DAY
+    )
+    assert update.target.reason.code == "synthesis.incomplete_roster"
+
+
+@pytest.mark.integration
+def test_holdout_uses_the_evaluation_time(saved):
+    archive = _prior_archive(saved)
+    archive.add_run(saved.store, saved.runs["west-late"], pinned_at=BASE + 12 * DAY)
+    history = _history(archive)
+    frozen = archive.fit_prior(saved.store, _header(history))
+    evaluation = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 15 * DAY
+    )
+    assert evaluation.holdout_pins == (
+        ("west", saved.runs["west-late"].manifest_hash, BASE + 12 * DAY),
+    )
+    early = archive.evaluate_prior(
+        saved.store, frozen, expected_identity=frozen.identity, evaluated_at=BASE + 11 * DAY
+    )
+    assert early.holdout_pins == ()
+    assert "holdout_incomplete" in early.failures
+
+
+def _overlapping_file(saved):
+    """A version 1 file whose east run was removed after its rerun was pinned."""
+    path = saved.root / "overlap.json"
+    data = json.loads(FIXTURE.read_text())
+    data["experiments"]["south"] = {
+        key: value for key, value in _entry_file("south").items() if key not in ENTRY_V2_DEFAULTS
+    }
+    east = data["experiments"]["east"]
+    east["removed_runs"] = [
+        dict(
+            _row(saved.runs["east"]),
+            pinned_at=_utc(BASE),
+            removed_at=_utc(BASE + 5 * DAY),
+            note="rerun",
+        )
+    ]
+    east["run"] = dict(_row(saved.runs["east-rerun"]), pinned_at=_utc(BASE + 2 * DAY))
+    path.write_text(_canonical(data))
+    return path
+
+
+@pytest.mark.integration
+def test_prior_refuses_two_runs_on_record_at_the_deadline(saved):
+    archive = ExperimentArchive.open(_overlapping_file(saved))
+    history = _history(_prior_archive(saved), cutoff=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        archive.fit_prior(_no_reads(), _header(history))
+    assert _code(error) == "portfolio.program.duplicate_archive"
+    assert set(error.value.context) == {"experiment_id", "reason"}
+    earlier = _history(_prior_archive(saved), cutoff=BASE + DAY)
+    frozen = archive.fit_prior(saved.store, _header(earlier))
+    assert frozen.training_pins[0] == ("east", saved.runs["east"].manifest_hash, BASE)
+
+
+# The program report. Expected values follow the report's Building table and the
+# hand-built path of the learn-across guide, never the archive's own output.
+C = BASE + 5 * DAY
+DECIDED = BASE + 3 * DAY
+WEST_STOP = "partner withdrew"
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def _report(archive, store, cutoff=C, **changes):
+    arguments = {"metric": "revenue", "cutoff": cutoff, "selection": "outcome_independent"}
+    return archive.program_report(store, "checkout", **(arguments | changes))
+
+
+def _report_archive(saved, *, pinned=MARKETS, program_of=None, **west):
+    """The four markets under ``RULE``, each in ``pinned`` pinned at BASE + 1 day."""
+    program_of = {} if program_of is None else program_of
+    archive = ExperimentArchive.create(saved.root / "archive.json")
+    for name in sorted({"checkout-v1", *program_of.values()}):
+        _add_program(archive, name, **RULE)
+    for eid in MARKETS:
+        changes = west if eid == "west" else {}
+        _register(archive, eid, program=program_of.get(eid, "checkout-v1"), **changes)
+    for eid in pinned:
+        _pin(archive, saved, eid, BASE + DAY)
+    return archive
+
+
+def _decided_archive(saved, **changes):
+    """East won, north lost, south was inconclusive and west stopped, all at DECIDED."""
+    archive = _report_archive(saved, **changes)
+    for eid, outcome in zip(MARKETS[:3], ("win", "loss", "inconclusive"), strict=True):
+        archive.record(eid, _decision(DECIDED, outcome))
+    archive.record("west", _stop(DECIDED, reason=WEST_STOP))
+    return archive
+
+
+def _hand_entry(eid, **facts):
+    return PortfolioExperiment(
+        experiment_id=eid,
+        intervention_class="checkout",
+        registered_at=REGISTERED,
+        registration_available_at=REGISTERED,
+        rule_id="checkout-ship",
+        rule_version="1",
+        **facts,
+    )
+
+
+HAND_ROSTER = (
+    _hand_entry("east", decisions=(_decision(DECIDED, "win"),)),
+    _hand_entry("north", decisions=(_decision(DECIDED, "loss"),)),
+    _hand_entry("south", decisions=(_decision(DECIDED, "inconclusive"),)),
+    _hand_entry("west", stops=(_stop(DECIDED, reason=WEST_STOP),)),
+)
+
+
+def _available(eid, saved_run, pinned_at=BASE + DAY):
+    return TrialAvailability(
+        experiment_id=eid,
+        available_at=pinned_at,
+        pinned_at=pinned_at,
+        manifest_hash=saved_run.manifest_hash,
+        run=saved_run,
+    )
+
+
+def _file_entries(saved):
+    """The dated entries the guide builds by hand, read from the saved file's run rows."""
+    entries = []
+    for eid, entry in sorted(_saved_experiments(saved).items()):
+        pinned_at = datetime.fromisoformat(entry["run"]["pinned_at"])
+        entries.append(
+            TrialAvailability(
+                experiment_id=eid,
+                available_at=pinned_at,
+                pinned_at=pinned_at,
+                manifest_hash=entry["run"]["manifest_hash"],
+                run=saved.runs[eid],
+            )
+        )
+    return entries
+
+
+def _rows(report):
+    return {row.experiment_id: row for row in report.rows}
+
+
+def _decision_rows(report):
+    return {row.experiment_id: row for row in report.decisions.rows}
+
+
+class _RefusesRun:
+    """A store that fails the test if it opens one run."""
+
+    def __init__(self, store, run_id):
+        self._store, self._run_id = store, run_id
+
+    def open_run(self, experiment_id, analysis_spec_hash, run_id=None):
+        assert run_id != self._run_id, f"run {run_id} must not be read"
+        return self._store.open_run(experiment_id, analysis_spec_hash, run_id)
+
+
+@pytest.mark.integration
+def test_archive_program_report_equals_the_hand_built_report(saved):
+    report = _report(_decided_archive(saved), saved.store)
+    corpus = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        corpus,
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+    )
+    assert report == expected
+    assert report.n_observed == 4
+
+
+@pytest.mark.integration
+def test_program_report_passes_replications_through(saved):
+    archive = _decided_archive(saved)
+    declared = ReplicationComparison(
+        original_experiment_id="east",
+        original_cell_hash="sha256:not-a-cell",
+        replication_experiment_id="north",
+        replication_metric="revenue",
+        replication_control="control",
+        replication_treatment="treatment",
+        expected_sign="positive",
+        available_at=REGISTERED - DAY,
+    )
+    corpus = EvidenceCorpus(
+        trials=tuple(_trial(eid, saved.runs[eid], saved.paired[eid]) for eid in MARKETS),
+        selection="outcome_independent",
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        corpus,
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+        replications=(declared,),
+    )
+    report = _report(archive, saved.store, replications=(declared,))
+    assert report == expected
+    (result,) = report.replications
+    assert result.declaration == declared
+
+
+@pytest.mark.integration
+def test_program_report_resolves_runs_like_corpus(saved):
+    archive = _decided_archive(saved)
+    archive.save()
+    entries = _file_entries(saved)
+    roster = archive.decision_roster(saved.store, "checkout")
+    current = _corpus(archive, saved.store)
+    expected = summarize_program(roster, current, cutoff=C, archives=entries, metric="revenue")
+    assert _report(archive, saved.store) == expected
+
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    as_of = _corpus(archive, saved.store, as_of=C)
+    expected = summarize_program(roster, as_of, cutoff=C, archives=entries, metric="revenue")
+    assert _report(archive, saved.store) == expected
+
+
+@pytest.mark.integration
+def test_program_report_reads_the_archive_as_of_the_cutoff(saved):
+    archive = _decided_archive(saved, pinned=("east", "north", "south"))
+    _register(archive, "central")
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.remove_run("north", at=BASE + 6 * DAY, note="retired")
+    archive.exclude("north", reason="retired market", at=BASE + 7 * DAY)
+    archive.remove_run("south", at=BASE + 4 * DAY, note="wrong window")
+
+    rows = _rows(_report(archive, saved.store))
+    assert rows["east"].pinned_at == BASE + DAY
+    assert rows["east"].captured_at == saved.runs["east"].captured_at
+    assert rows["north"].status == "observed"
+    assert (rows["south"].reason_code, rows["south"].reason) == (
+        "archive_unavailable",
+        "wrong window",
+    )
+    assert rows["west"].reason_code == "archive_not_available"
+    assert rows["central"].reason_code == "archive_not_available"
+    assert all(row.reason_code != "trial_not_in_corpus" for row in rows.values())
+
+    _register(
+        archive,
+        "central",
+        replace=True,
+        rule_id="checkout-ship",
+        rule_version="2",
+        rule_available_at=BASE + 6 * DAY,
+    )
+    assert "central" not in _rows(_report(archive, saved.store))
+
+
+@pytest.mark.integration
+def test_boundary_instants_in_both_builders(saved):
+    archive = _prior_archive(saved)
+    history = _history(archive)
+    c = history.cutoff
+    archive.remove_run("east", at=BASE + 2 * DAY, note="first")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=c)
+    archive.remove_run("north", at=c, note="retired")
+    archive.remove_run("south", at=c, note="retired")
+    archive.exclude("south", reason="retired market", at=c)
+
+    report = _report(archive, _RefusesRun(saved.store, saved.runs["east-rerun"].run_id), c)
+    rows = _rows(report)
+    assert (rows["east"].reason_code, rows["east"].reason) == ("archive_unavailable", "first")
+    assert rows["north"].status == "observed"
+    assert rows["south"].status == "observed"
+    south = _decision_rows(report)["south"]
+    assert (south.status, south.reason) == ("stopped", "retired market")
+
+    frozen = archive.fit_prior(saved.store, _header(history))
+    pins = {eid: (manifest, at) for eid, manifest, at in frozen.training_pins}
+    assert pins["east"] == (saved.runs["east-rerun"].manifest_hash, c)
+    assert "north" not in pins
+    assert "south" not in pins
+
+
+@pytest.mark.integration
+def test_program_report_spans_every_program_of_the_class(saved):
+    program_of = {"south": "checkout-v2", "west": "checkout-v2"}
+    archive = _decided_archive(saved, program_of=program_of)
+    corpora = [
+        archive.corpus(saved.store, name, selection="outcome_independent")
+        for name in ("checkout-v1", "checkout-v2")
+    ]
+    trials = sorted(
+        (trial for corpus in corpora for trial in corpus.trials),
+        key=lambda trial: trial.registration.experiment_id,
+    )
+    expected = summarize_program(
+        HAND_ROSTER,
+        EvidenceCorpus(trials=tuple(trials), selection="outcome_independent"),
+        cutoff=C,
+        archives=[_available(eid, saved.runs[eid]) for eid in MARKETS],
+        metric="revenue",
+    )
+    report = _report(archive, saved.store)
+    assert report == expected
+    assert all(row.reason_code != "trial_not_in_corpus" for row in report.rows)
+
+
+@pytest.mark.integration
+def test_selection_claim_is_checked_at_the_cutoff(saved):
+    archive = _report_archive(saved)
+    archive.remove_run("east", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("east", reason="retired market", at=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads())
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+    assert _rows(_report(archive, saved.store, BASE + 3 * DAY))["east"].reason_code == (
+        "archive_unavailable"
+    )
+    selected = _report(archive, saved.store, selection="outcome_selected")
+    assert {row.reason_code for row in selected.rows} == {"outcome_selected"}
+
+
+@pytest.mark.integration
+def test_corrected_arms_refuse_cutoffs_where_the_removed_run_is_on_record(saved):
+    archive = _report_archive(
+        saved, pinned=("east", "north", "south"), control="legacy", treatment="fast"
+    )
+    _pin(archive, saved, "west-arms", BASE + DAY)
+    archive.remove_run("west", at=BASE + 2 * DAY, note="saved with the old arms")
+    _register(archive, "west", replace=True)
+    _pin(archive, saved, "west", BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _report(archive, saved.store, BASE + 2 * DAY)
+    assert _code(error) == "portfolio.corpus.run_mismatch"
+    assert error.value.context["experiment_id"] == "west"
+    assert (BASE + 2 * DAY).isoformat() in str(error.value.context["reason"])
+    assert _rows(_report(archive, saved.store))["west"].pinned_at == BASE + 3 * DAY
+
+
+@pytest.mark.integration
+def test_program_report_refuses_an_overlap_at_the_cutoff(saved):
+    archive = ExperimentArchive.open(_overlapping_file(saved))
+    _add_program(archive, replace=True, **RULE)
+    for build in (
+        lambda: _report(archive, _no_reads(), BASE + 3 * DAY),
+        lambda: _corpus(archive, _no_reads(), as_of=BASE + 3 * DAY),
+    ):
+        with pytest.raises(CodedError) as error:
+            build()
+        assert _code(error) == "portfolio.program.duplicate_archive"
+        assert error.value.context["experiment_id"] == "east"
+    report = _report(archive, saved.store, BASE + 6 * DAY)
+    assert _rows(report)["east"].pinned_at == BASE + 2 * DAY
+
+
+@pytest.mark.integration
+def test_backfilled_runs_are_on_record_between_their_catalog_dates(saved):
+    archive = _prior_archive(saved)
+    archive.remove_run("east", at=BASE + 3 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 3 * DAY)
+    for cutoff, pinned_at in (
+        (BASE + 2 * DAY, BASE + DAY),
+        (BASE + 3 * DAY, BASE + DAY),
+        (BASE + 4 * DAY, BASE + 3 * DAY),
+    ):
+        assert _rows(_report(archive, saved.store, cutoff))["east"].pinned_at == pinned_at
+    frozen = archive.fit_prior(saved.store, _header(_history(archive, cutoff=BASE + 3 * DAY)))
+    pins = {eid: manifest for eid, manifest, _ in frozen.training_pins}
+    assert pins["east"] == saved.runs["east-rerun"].manifest_hash
+
+
+@pytest.mark.integration
+def test_program_report_refuses_before_reading(saved):
+    method = "ExperimentArchive.program_report"
+    archive = _report_archive(
+        saved, pinned=("east", "north", "south"), registration_available_at=BASE + 6 * DAY
+    )
+    _pin(archive, saved, "west", BASE + DAY)
+    archive.remove_run("west", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("west", reason="retired market", at=BASE + 3 * DAY)
+
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), C.replace(tzinfo=None))
+    assert _code(error) == "portfolio.event.invalid_chronology"
+    assert error.value.context["event"] == "cutoff"
+    with pytest.raises(CodedError) as error:
+        archive.program_report(
+            _no_reads(), "payments", metric="revenue", cutoff=C, selection="outcome_independent"
+        )
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert error.value.context["model"] == method
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), metric="latency")
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert (error.value.context["model"], error.value.context["name"]) == (method, "latency")
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads(), BASE + 7 * DAY)
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+
+    # Neither a program lacking the metric nor an experiment without a rule counts
+    # while its registration is not yet available.
+    _add_program(archive, "checkout-v3", metrics={"latency": LATENCY})
+    _register(archive, "late", program="checkout-v3", registered_at=C + SECOND)
+    assert set(_rows(_report(archive, saved.store))) == {"east", "north", "south"}
+
+    _add_program(archive, "checkout-v4")
+    _register(archive, "edge", program="checkout-v4", registration_available_at=C)
+    with pytest.raises(CodedError) as error:
+        _report(archive, _no_reads())
+    assert _code(error) == "portfolio.archive.missing_entry"
+    assert (error.value.context["model"], error.value.context["name"]) == (method, "edge")
+
+
+@pytest.mark.integration
+def test_local_zone_cutoff_reports_like_utc(saved):
+    archive = _report_archive(saved, pinned=("east", "north", "south"))
+    local = C.astimezone(NEW_YORK)
+    archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"], pinned_at=local)
+    report = _report(archive, saved.store, local)
+    assert report == _report(archive, saved.store)
+    assert _rows(report)["west"].reason_code == "archive_not_available"
+
+
+@pytest.mark.integration
+def test_corpus_as_of_reads_the_runs_on_record_then(saved):
+    archive = _decided_archive(saved)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    _register(archive, "central", registration_available_at=BASE + 6 * DAY)
+
+    then = {
+        trial.registration.experiment_id: trial
+        for trial in _corpus(archive, saved.store, as_of=C).trials
+    }
+    assert tuple(then) == MARKETS
+    assert then["east"].run_id == saved.runs["east"].run_id
+    now = {
+        trial.registration.experiment_id: trial for trial in _corpus(archive, saved.store).trials
+    }
+    assert now["east"].run_id == saved.runs["east-rerun"].run_id
+    assert now["central"].unavailable_reason == "run_not_added"
+
+    archive.remove_run("north", at=BASE + 2 * DAY, note="window misconfigured")
+    archive.exclude("north", reason="retired market", at=BASE + 3 * DAY)
+    with pytest.raises(CodedError) as error:
+        _corpus(archive, _no_reads(), as_of=C)
+    assert _code(error) == "portfolio.archive.outcome_dependent_exclusion"
+    with pytest.raises(CodedError) as error:
+        _corpus(archive, _no_reads(), as_of=C.replace(tzinfo=None))
+    assert _code(error) == "portfolio.event.invalid_chronology"
+    assert error.value.context["event"] == "cutoff"
+    earlier = {
+        trial.registration.experiment_id: trial
+        for trial in _corpus(archive, saved.store, as_of=BASE + 3 * DAY).trials
+    }
+    assert earlier["north"].unavailable_reason == "run_not_added"
+
+
+@pytest.mark.integration
+def test_backfilled_experiment_is_reported_from_its_import(saved):
+    archive = _decided_archive(saved)
+    _register(archive, "central", registered_at=BASE + 8 * DAY, backfilled=True)
+    experiment, reader = _market("central", EFFECTS[0])
+    with reader:
+        central = run(experiment, reader).run
+    central = _save_at(saved.store, central, SAVED_AT)[0].run
+    archive.add_run(saved.store, central, pinned_at=BASE + DAY)
+    archive.record("central", _stop(BASE + 2 * DAY))
+
+    before = _report(archive, saved.store)
+    assert "central" not in _rows(before)
+    assert "central" not in _decision_rows(before)
+    after = _report(archive, saved.store, BASE + 9 * DAY)
+    assert "central" in _rows(after)
+    decision = _decision_rows(after)["central"]
+    assert (decision.status, decision.backfilled) == ("stopped", True)
+
+
+def _pilot_archive(tmp_path, *experiments):
+    archive = ExperimentArchive.create(tmp_path / "pilot.json")
+    archive.add_program(
+        "pilot-v1",
+        intervention_class="pilot",
+        intervention="new pilot",
+        comparator="current pilot",
+        population="pilot accounts",
+        observation_window="whole pilot",
+        randomization_unit="unit",
+        control="control",
+        treatment="treatment",
+        one_fixed_look=True,
+        independent_units=True,
+        metrics={"value": ArchivedMetric("mean value per unit", "value", untransformed=True)},
+        **RULE,
+    )
+    for eid in experiments:
+        archive.register(
+            eid, program="pilot-v1", setting=eid, independence_group=eid, registered_at=REGISTERED
+        )
+    return archive
+
+
+def _pilot_rows(archive, store, cutoff):
+    report = archive.program_report(
+        store, "pilot", metric="value", cutoff=cutoff, selection="outcome_independent"
+    )
+    rows = _decision_rows(report)
+    return report, {eid: (row.status, row.decision_derived_from) for eid, row in rows.items()}
+
+
+def _replaced_after_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    before, rows = _pilot_rows(archive, store, C)
+    assert rows == {"pilot": ("win", "pilot-1")}
+    second = _planned_run(store, "pilot", run_id="pilot-2", effects={"value": -1.0})
+    handle = store.open_run("pilot", second.analysis_spec_hash, second.run_id)
+    verdict = decide(handle, Registration(registration_hash=second.decision_plan.registration_hash))
+    assert "decision.primary.adverse" in verdict.program.reason_codes
+    archive.remove_run("pilot", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(store, second, pinned_at=BASE + 7 * DAY)
+    assert _pilot_rows(archive, store, C)[0] == before
+    assert _pilot_rows(archive, store, BASE + 8 * DAY)[1] == {"pilot": ("loss", "pilot-2")}
+
+
+def _pinned_at_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=C)
+    assert _pilot_rows(archive, _no_reads(), C)[1] == {"pilot": ("missing", None)}
+    assert _pilot_rows(archive, store, C + SECOND)[1] == {"pilot": ("win", "pilot-1")}
+
+
+def _sharing_a_run_id(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot", "pilot-b")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="shared"), pinned_at=BASE + DAY)
+    loss = _planned_run(store, "pilot-b", run_id="shared", effects={"value": -1.0})
+    archive.add_run(store, loss, pinned_at=BASE + DAY)
+    assert _pilot_rows(archive, store, C)[1] == {
+        "pilot": ("win", "shared"),
+        "pilot-b": ("loss", "shared"),
+    }
+
+
+def _excluded_at_the_cutoff(tmp_path, store):
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    archive.remove_run("pilot", at=C, note="rerun")
+    archive.exclude("pilot", reason="retired market", at=C)
+    row = _decision_rows(_pilot_rows(archive, store, C)[0])["pilot"]
+    assert (row.status, row.reason) == ("stopped", "retired market")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "case",
+    [_replaced_after_the_cutoff, _pinned_at_the_cutoff, _sharing_a_run_id, _excluded_at_the_cutoff],
+)
+def test_report_derives_from_the_run_on_record_at_the_cutoff(tmp_path, case):
+    case(tmp_path, ParquetResultsStore(tmp_path / "runs"))
+
+
+def _decision_after():
+    return _decision(BASE + 6 * DAY, "loss")
+
+
+def _stop_after():
+    return _stop(BASE + 6 * DAY)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("later", "status_after"),
+    [(_decision_after, "loss"), (_stop_after, "stopped")],
+    ids=["decision", "stop"],
+)
+def test_report_at_the_cutoff_ignores_facts_recorded_after_it(tmp_path, later, status_after):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _pilot_archive(tmp_path, "pilot")
+    archive.add_run(store, _planned_run(store, "pilot", run_id="pilot-1"), pinned_at=BASE + DAY)
+    before, rows = _pilot_rows(archive, store, C)
+    assert rows == {"pilot": ("win", "pilot-1")}
+
+    archive.record("pilot", later())
+    assert _pilot_rows(archive, store, C) == (before, rows)
+    assert _pilot_rows(archive, store, BASE + 7 * DAY)[1] == {"pilot": (status_after, None)}

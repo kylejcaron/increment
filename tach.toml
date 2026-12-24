@@ -84,10 +84,25 @@ depends_on = [
 path = "increment.portfolio.archive"
 layer = "program"
 depends_on = [
-  "increment._canonical", "increment._pin_refusals", "increment._replication_evidence", "increment.errors",
-  "increment.kernel.ports", "increment.portfolio.corpus", "increment.portfolio.joint",
-  "increment.store", "increment.synthesis",
+  "increment._canonical", "increment._pin_refusals", "increment._replication_evidence", "increment._study",
+  "increment.decide", "increment.errors", "increment.historical_prior", "increment.historical_prior_evidence",
+  "increment.kernel", "increment.kernel.ports", "increment.portfolio._archive_frames",
+  "increment.portfolio._archive_history", "increment.portfolio.corpus", "increment.portfolio.joint",
+  "increment.portfolio.ledger", "increment.portfolio.program_report", "increment.store",
+  "increment.synthesis",
 ]
+
+[[modules]]
+path = "increment.portfolio._archive_history"
+layer = "program"
+depends_on = [
+  "increment.historical_prior_evidence", "increment.portfolio.ledger", "increment.portfolio.program_report",
+]
+
+[[modules]]
+path = "increment.portfolio._archive_frames"
+layer = "program"
+depends_on = ["increment._frame_validation", "increment.errors"]
 
 [[modules]]
 path = "increment.portfolio.corpus"
@@ -310,10 +325,13 @@ depends_on = [
 path = "increment.synthesis"
 layer = "core"
 depends_on = [
+  "increment._canonical",
+  "increment._literals",
   "increment._replication_evidence",
   "increment.declarations",
   "increment.errors",
   "increment.estimation._tails",
+  "increment.estimation.meta",
   "increment.estimation.replication",
   "increment.estimation.replication_prediction",
 ]
@@ -1918,8 +1936,9 @@ path = "increment.tables"
 layer = "core"
 depends_on = [
   "increment._canonical", "increment._display", "increment._readout_html",
+  "increment._replication_evidence",
   "increment._posterior_projection",
-  "increment.breakout.estimates", "increment.errors",
+  "increment.breakout.estimates", "increment.errors", "increment.estimation._tails",
   "increment.estimation.sequential_result", "increment.breakout.projection", "increment._interpretation",
   "increment._optional", "increment.estimation.contrast_results", "increment.estimation.results", "increment.estimation.contrast",
 ]

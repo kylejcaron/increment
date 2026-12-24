@@ -724,3 +724,18 @@ def test_near_float_max_location_preserves_posterior_shrinkage():
     shifted = marginalized_segment_intervals(np.full(5, 1.7e308), variance)
     np.testing.assert_allclose(shifted.theta, np.full(5, 1.7e308), rtol=1e-6)
     np.testing.assert_allclose(shifted.shrink_k, centered.shrink_k, rtol=1e-6, atol=1e-10)
+
+
+def test_i_squared_withholds_the_point_below_five_and_keeps_the_range():
+    from increment.estimation.meta import ISquared, i_squared
+
+    assert i_squared(10.0, 5).point == pytest.approx(0.6, rel=1e-12)
+    assert i_squared(3.0, 5).point == 0.0
+    assert i_squared(0.0, 5).point == 0.0
+    seven = i_squared(41.5, 7)
+    assert seven.point == pytest.approx(0.86, abs=0.005)
+    assert (seven.lower, seven.upper) == pytest.approx((0.72, 0.92), abs=0.005)
+    three = i_squared(130.3, 3)
+    assert three.point is None
+    assert (three.lower, three.upper) == pytest.approx((0.97, 0.99), abs=0.005)
+    assert i_squared(2.0, 2) == ISquared(None, None, None)

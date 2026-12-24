@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC
 from math import isfinite
-from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, cast
 
 from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
 
@@ -104,7 +104,7 @@ class Member(_WireRecord):
     control: _Text
     setting: _Text
     independence_group: _Text
-    protocol_id: _Text
+    protocol_id: _Text | None = None
     intervention: _Text
     comparator: _Text
     metric_definition: _Text
@@ -199,6 +199,25 @@ class _TerminalBinding(_ReadoutModel):
                 refuse(_WIRE, record="terminal identity", reason="noncanonical fields")
             return identity
         return value
+
+
+# A registered experiment with no recorded run; a removed run's date and note ride in context.
+RUN_NOT_ADDED: Final = "run_not_added"
+
+
+def run_not_added_reason(removed_at: str | None = None, note: str | None = None) -> EvidenceReason:
+    """The reason for an experiment without a run, naming the latest removal when there is one."""
+    if removed_at is None:
+        return EvidenceReason(code=RUN_NOT_ADDED)
+    return EvidenceReason(code=RUN_NOT_ADDED, context={"removed_at": removed_at, "note": note})
+
+
+def removed_run_of(reason: EvidenceReason | None) -> tuple[str, str | None] | None:
+    """The removal date and note a ``run_not_added`` reason carries, if any."""
+    if reason is None or reason.code != RUN_NOT_ADDED or "removed_at" not in reason.context:
+        return None
+    note = reason.context.get("note")
+    return str(reason.context["removed_at"]), None if note is None else str(note)
 
 
 class Replication(_WireRecord):
@@ -613,14 +632,19 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
     )
 
 
-def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Replication, ...]:
-    """Validate the complete outcome-blind roster and return records in slot order."""
+def admit_roster(roster: ReplicationSet) -> None:
+    """Refuse a set whose own declarations cannot be pooled, before any record is read."""
     if roster.selection != "outcome_independent":
         refuse(_SELECTION, selection=roster.selection)
     if roster.dependence != "independent":
         refuse(_DEPENDENT, experiment_id="roster", reason=roster.dependence)
-    registered = {member.experiment_id: member for member in roster.members}
     _check_roster_targets(roster)
+
+
+def admit(roster: ReplicationSet, records: Sequence[Replication]) -> tuple[Replication, ...]:
+    """Validate the complete outcome-blind roster and return records in slot order."""
+    admit_roster(roster)
+    registered = {member.experiment_id: member for member in roster.members}
     by_id: dict[str, Replication] = {}
     runs: set[tuple[str, str]] = set()
     cells: set[tuple[str, str, str]] = set()

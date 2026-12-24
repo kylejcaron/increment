@@ -483,6 +483,31 @@ def _score_holdout(
     return holdout_statistics(gains, covered, seed=_BOOTSTRAP_SEED), int(np.count_nonzero(covered))
 
 
+def _require_frozen(frozen: object, expected_identity: str) -> None:
+    if not isinstance(frozen, FrozenPrior):
+        refuse(
+            _UNSUPPORTED, experiment_id="holdout", reason="a frozen historical prior is required"
+        )
+    if frozen.identity != expected_identity:
+        refuse(
+            _IDENTITY,
+            experiment_id=frozen.header.history.target.experiment_id,
+            reason="different frozen prior",
+        )
+
+
+def _require_qualified(evaluation: object, expected_identity: str) -> None:
+    if not isinstance(evaluation, PriorEvaluation):
+        refuse(
+            _UNSUPPORTED, experiment_id="target", reason="an evaluated historical prior is required"
+        )
+    eid = evaluation.frozen.header.history.target.experiment_id
+    if evaluation.identity != expected_identity:
+        refuse(_IDENTITY, experiment_id=eid, reason="different qualification evidence")
+    if not evaluation.qualified:
+        refuse(_UNSUPPORTED, experiment_id=eid, reason="the historical prior did not qualify")
+
+
 def evaluate_prior(
     frozen: FrozenPrior,
     receipts: Mapping[str, PinnedRun],
@@ -491,17 +516,8 @@ def evaluate_prior(
     evaluated_at: datetime,
 ) -> PriorEvaluation:
     """Check the frozen identity before examining the separate holdout."""
-    if not isinstance(frozen, FrozenPrior):
-        refuse(
-            _UNSUPPORTED, experiment_id="holdout", reason="a frozen historical prior is required"
-        )
+    _require_frozen(frozen, expected_identity)
     header = frozen.header
-    if frozen.identity != expected_identity:
-        refuse(
-            _IDENTITY,
-            experiment_id=header.history.target.experiment_id,
-            reason="different frozen prior",
-        )
     receipts = dict(receipts)
     rows = capture_phase(header.history, "holdout", receipts, qualification_at=evaluated_at)
     failures: list[_TrainingFailure | _HoldoutFailure] = []
@@ -549,17 +565,9 @@ def update_prior(
     updated_at: datetime,
 ) -> PriorUpdate:
     """Condition a qualified frozen model on its original target's native readout."""
-    if not isinstance(evaluation, PriorEvaluation):
-        refuse(
-            _UNSUPPORTED, experiment_id="target", reason="an evaluated historical prior is required"
-        )
+    _require_qualified(evaluation, expected_identity)
     identity = evaluation.identity
     header = evaluation.frozen.header
-    eid = header.history.target.experiment_id
-    if identity != expected_identity:
-        refuse(_IDENTITY, experiment_id=eid, reason="different qualification evidence")
-    if not evaluation.qualified:
-        refuse(_UNSUPPORTED, experiment_id=eid, reason="the historical prior did not qualify")
     receipts = dict(receipts)
     (row,) = capture_phase(
         header.history,

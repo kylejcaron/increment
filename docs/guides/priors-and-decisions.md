@@ -166,19 +166,23 @@ Student-t priors above.
 1. Register independent, comparable training and validation cohorts with
    `Cohort` and `History`, and name the eventual target. Use `PriorHeader`
    to declare a zero-centered `Baseline`, the direction of improvement,
-   and the threshold that defines a win.
-2. Before the validation experiments start, call `fit_prior(header, training_runs)`.
-   Save the returned `identity` with the original declarations and run receipts.
-   A `PinnedRun` uses the manifest hash and availability time recorded in your
-   archive, not a hash and timestamp reconstructed now from an unverified run.
+   and the threshold that defines a win. Build each cohort's roster with
+   `archive.replication_set(...)`. Each phase reads the run on record at its
+   deadline: pinned at or before the deadline and not removed by then. The
+   program report's cutoff is strict instead: it reads runs pinned before it.
+   A roster stays as registered: an experiment excluded or left without a run
+   by the deadline leaves its phase incomplete rather than dropping out.
+2. Before the validation experiments start, call `archive.fit_prior(store, header)`.
+   Save the returned `identity` with the original declarations.
+   When records are kept outside an archive, call `fit_prior(header, receipts)`
+   with `PinnedRun` values containing each run, its expected manifest, and availability time.
 3. When the validation results are available, and before the target starts,
-   call `evaluate_prior` with the frozen candidate, the validation receipts,
-   the saved `expected_identity`, and `evaluated_at`.
+   call `archive.evaluate_prior(store, frozen, expected_identity=...,
+   evaluated_at=...)`.
 4. If `qualified` is true, save the evaluation's `identity`. Use it as
-   `expected_identity` in `update_prior`, along with the registered target's
-   final unadjusted run receipt and `updated_at`. Otherwise use
-   `retained_baseline` and read `failures`; results that do not qualify do
-   not become zero probabilities.
+   `expected_identity` in `archive.update_prior(store, evaluation, ...)`,
+   along with `updated_at`. Otherwise use `retained_baseline` and read
+   `failures`; results that do not qualify do not become zero probabilities.
 
 This check currently supports native fixed-horizon, two-arm differences
 in means with independent equal-probability assignment, 400 units total

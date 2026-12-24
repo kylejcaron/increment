@@ -424,9 +424,9 @@ class Experiment:
             _refuse("kernel.request.invalid", field="unsupported experiment format")
         design = payload.get("design")
         if isinstance(design, Mapping):
-            from increment.semantics.design import _refuse_unsupported_design_mechanism
+            from increment.semantics.design import refuse_unsupported_design_mechanism
 
-            _refuse_unsupported_design_mechanism(design.get("mechanism"))
+            refuse_unsupported_design_mechanism(design.get("mechanism"))
         analysis_context = payload.get("analysis_context", {})
         if isinstance(analysis_context, Mapping):
             from increment._runnability import refuse_recorded_margin_less_guardrail

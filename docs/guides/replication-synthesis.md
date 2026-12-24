@@ -139,6 +139,10 @@ mean interval is about `[−$4.13, +$3.46]`; the wider new-effect interval is
 about `[−$25.18, +$24.51]`. Removing the assumption about the new setting
 withholds prediction without changing the mean.
 
+`result.heterogeneity` also reports **I²**; the section
+[See every experiment next to the combined effect](#see-every-experiment-next-to-the-combined-effect)
+says how to read it and when it is withheld.
+
 See [reuse saved experiments](reuse-experiment-history.md) to use the same original runs for other history analyses.
 
 ## Read the reasons before drawing a conclusion
@@ -177,13 +181,19 @@ See [what Increment checks and what you declare](reuse-experiment-history.md#wha
   the mean remains descriptive. The additive common-effect interval is
   withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
   the additive common estimate is still available.
+- A program with more than 30 experiments gets intervals by combining at most
+  30 chosen without looking at their results, such as the 30 most recent:
+  pass their IDs to `combine(..., experiments=[...])` and say how you chose
+  them in `inclusion_rule`, for example
+  `inclusion_rule="The 30 most recent experiments by launch date."`
 
 ## Results in a store
 
 An experiment archive records the facts a program's experiments share once, and
 each experiment once, in one file you commit with your analysis code. It holds
-declarations and run references, not outcomes. Register each experiment before
-reading its results; save each run to a results store and add it to the archive.
+declarations, run references and final decisions, no measured outcomes; final
+decisions are declarations. Register each experiment before reading its results;
+save each run to a results store and add it to the archive.
 
 ```python
 from datetime import UTC, datetime
@@ -249,9 +259,9 @@ for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=T
     archive.add_run(store, result.run)
 archive.save()
 
-replications = archive.replication_set(
+combined = archive.combine(
+    store,
     "checkout-v1",
-    metric="revenue",
     model="exchangeable",
     scale="difference",
     selection="outcome_independent",
@@ -259,8 +269,7 @@ replications = archive.replication_set(
     setting_effects_rationale="similar market conditions with no distinct groups of effects",
     new_setting_independent_draw=True,
 )
-from_store = synthesize(replications, archive.records(store, replications))
-assert from_store.mean.point is not None and abs(from_store.mean.point + 1 / 3) < 1e-12
+assert combined.mean.point is not None and abs(combined.mean.point + 1 / 3) < 1e-12
 ```
 
 Each experiment's arms default to the program's; pass `control=` and `treatment=`
@@ -268,9 +277,94 @@ to `register` when one experiment used other labels. Give experiments that share
 assigned units or controls the same `independence_group`. `registered_at` is the
 date you registered the experiment; the archive never takes it from the clock.
 
-`replication_set` builds one member per registered experiment, and is the same
-before and after runs are added. `records` reads each recorded run from the
-store. An experiment without a run stays in the set as missing, with reason
+An experiment built from definitions exists before any result is read, so you
+can register the experiment itself. Its ID and the arms it declares come from
+the experiment, checked against the program; build it, register it, save the
+archive, then run:
+
+<!-- skip: next "requires a warehouse connection and checkout definitions" -->
+
+```python
+from increment import from_definitions
+
+experiment, reader = from_definitions("definitions", con, experiment_name="checkout-east")
+archive.register(
+    experiment,
+    program="checkout-v1",
+    setting="east",
+    independence_group="east",
+    protocol_id="checkout/east/28-day-v1",
+    registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+)
+archive.save()
+result = run(experiment, reader, results_store=store)
+archive.add_run(store, result.run)
+archive.save()
+```
+
+The dataframe and moments builders take the outcome data itself, so register
+those experiments by ID when you plan them and add each run with `add_run`
+later. A switchback, encouragement or observational experiment registers, but
+synthesis refuses its run; see
+[which entry points synthesis supports](../reference/capabilities-by-entry-point.md#capability-ingresses-independent-replication-synthesis).
+Registering every planned experiment by ID up front is what lets the archive
+notice one that never reports. Arms read from an experiment stay with it, while
+arms an ID registration inherits from the program follow a correction to the
+program. To register many experiments by ID at once, such as a registry's
+catalog of past experiments, pass a table with one row per experiment to
+`register_frame`; see
+[bring existing saved runs into an archive](reuse-experiment-history.md#bring-existing-saved-runs-into-an-archive).
+Include each plan's `planned_control` and `planned_treatment` counts: without
+them every combined interval is withheld, and each arm needs at least 200
+planned units.
+
+**Which path to use.** `combine` is the path for runs in a store. It builds the
+program's set, refuses the set's own hazards before reading any run (a selection
+other than `outcome_independent`, two experiments sharing an
+`independence_group`, a program that is not one final look on independent
+units, a transformed metric, or an experiment excluded after its result was
+seen), then reads the recorded runs and returns the `SynthesisResult`. `metric`
+defaults to the program's only metric;
+pass `metric=` when it declares several. An experiment whose design synthesis
+cannot use, such as a switchback, encouragement or observational experiment, is
+refused only when its run is read, because the archive does not record a design;
+see [which entry points synthesis supports](../reference/capabilities-by-entry-point.md#capability-ingresses-independent-replication-synthesis).
+`replication_set` builds and inspects the set before any run exists, or builds
+the set for records you `capture` in memory; `records` is the lower-level read of
+the archive's runs for a set; `synthesize` combines a set with records from any
+source.
+
+`selection` is written out because it is your claim, which the archive cannot
+check, that the experiments were chosen without looking at results; `combine`
+accepts only `"outcome_independent"`. `dependence` is not: each experiment's
+required `independence_group` states it, and `combine` refuses two experiments
+that share one before reading any run. `replication_set` keeps every value of
+both, for building and inspecting a set.
+
+Choose `scale` before reading results. With `model="common"`,
+`scale="difference"` keeps the estimate but withholds its interval, with reason
+`interval_not_qualified` (`estimated_se_not_qualified`).
+
+To compare a result with another tool, these are the constructions, for k
+experiments. The common effect is the inverse-variance weighted mean with a
+normal 95% interval. The exchangeable mean weights each experiment equally; its
+95% interval is the mean plus or minus the Student-t 0.975 quantile on k − 1
+degrees of freedom times the larger of the mean's empirical standard error (the
+standard deviation of the k estimates divided by √k) and √(Σ se²)/k, so the
+interval is never narrower than sampling noise alone implies. τ² is the
+Paule–Mandel estimate, the τ² at which Cochran's Q equals its degrees of
+freedom. The range for a new setting profiles Q over τ² and splits its error
+between τ² and the mean (Bonferroni). The oracle checks behind
+[EV-REPLICATION-SYNTHESIS](../reference/validation-evidence.md#ev-replication-synthesis)
+compare the common and exchangeable means, intervals and τ² with R.
+
+The lower-level route is three calls: `replication_set` builds one member per
+registered experiment, and is the same before and after runs are added;
+`records(store, replications)` reads each recorded run from the store; and
+`synthesize(replications, records)` combines them. It reads every run before
+`synthesize` refuses a hazard of the set itself.
+
+Either way, an experiment without a run stays in the set as missing, with reason
 `run_not_added`, and the combined estimate is withheld until you add its run
 with `add_run`. For an experiment that will never run (canceled before launch,
 or registered by mistake), record that once and save:
@@ -282,14 +376,15 @@ corpus leaves it out, and each set's `inclusion_rule` ends with
 any rule you pass. An experiment with a recorded run must have it removed first,
 and `at` cannot precede the registration or that removal. If a run was ever
 removed, its result was already seen: the text also names that run and when it
-was removed, and the program's sets and corpus must then declare
-`selection="outcome_selected"`, which `synthesize` refuses. To keep the claim
-that selection did not depend on results, rerun such an experiment and add the
-rerun's run to it instead of excluding it. An exclusion cannot be undone.
+was removed, and the program's experiments can no longer be combined; its sets
+and corpus must declare `selection="outcome_selected"`, which `synthesize`
+refuses. To keep the claim that selection did not depend on results, rerun such
+an experiment and add the rerun's run to it instead of excluding it. An
+exclusion cannot be undone.
 
 To analyze a subset for a stated reason, list its experiments in
-`replication_set(..., experiments=[...])` and say why the others are left out in
-`inclusion_rule`.
+`combine(..., experiments=[...])` or `replication_set(..., experiments=[...])`
+and say why the others are left out in `inclusion_rule`.
 
 The [Combining repeated experiments notebook](../examples/replication_synthesis.md)
 runs this workflow for six countries and plots each country's result next to
@@ -393,6 +488,10 @@ If the archive refuses a request:
   it with `ExperimentArchive.create`. From `save`, the file's directory does not
   exist; create it and save again. Otherwise register the program or experiment, or
   declare the metric by calling `add_program(..., replace=True)` with it added.
+- `portfolio.archive.placeholder_experiment_id` from `register`: the experiment
+  carries `frame` or `moments`, the ID a dataframe or moments builder uses when
+  none is given. Pass `experiment_id=` to the builder; a run already saved under
+  that ID registers when you pass the ID as a string.
 - `portfolio.corpus.run_mismatch` from `add_run`: for a typo in the registration,
   correct it with `register(..., replace=True)`. For a run analyzed with other
   arms, rerun the analysis with the registered arms and add that run; relabeling
@@ -434,32 +533,127 @@ If the archive refuses a request:
   experiment compared, or correct that experiment with `register(..., replace=True)`.
   (A program change while one of its experiments has a recorded run refuses
   `duplicate_entry` first, as above.)
+  From `register(experiment)`, `control=` or `treatment=` contradicts the
+  experiment, the treatment is not an arm its allocation declares, or the
+  allocation declares no arm besides the control. Pass the arm the experiment
+  compared, or leave the argument out.
+- `model.field.missing` from `register` naming `treatment`: the experiment's
+  allocation declares several arms besides the control and none is the program's
+  treatment. Pass `treatment=`.
+- `model.field.type` from `register` naming `experiment`: pass an experiment ID or
+  an `Experiment`. For an `Experiment` whose design does not name its control arm
+  as text or keys its allocation by something other than arm names, rebuild it with
+  a builder, or register it by ID.
+- `design.mechanism_unsupported` from `register`: the experiment's design names a
+  mechanism Increment does not support. Rebuild the experiment with a supported
+  design.
 - `portfolio.event.invalid_chronology` from `register`, `add_run`, `remove_run` or
   `exclude`: two dates are out of order. The refusal's `event` names the date and
-  `limit` the bound it broke. From `add_run`, the pin is
-  earlier than the run's `committed_at`, the experiment's `registered_at` or its
-  latest run removal. From `remove_run`, `at` is earlier than when the run was
-  pinned. From `exclude`, `at` is earlier than the experiment's `registered_at` or
-  its latest run removal. From `register` with `replace=True`, `registered_at` is
-  later than a removed run's pin or the exclusion. Pass the date the event
-  actually happened.
+  `limit` the bound it broke. From `add_run`, the pin is earlier than the run's
+  `committed_at`, the experiment's `registered_at` unless its registration is
+  backfilled, or its latest run removal. From `remove_run`, `at` is earlier than
+  when the run was pinned. From `exclude`, `at` is earlier than the experiment's
+  `registered_at` unless its registration is backfilled, or its latest run removal.
+  From `register` with `replace=True`, `registered_at` is later than a removed run's
+  pin or the exclusion. Pass the date the event actually happened.
 - `model.field.range` from `add_run`, `remove_run` or `exclude`: `pinned_at` or
   `at` is in the future. Date it now or earlier.
 - `model.field.type` or `model.field.length` from `exclude`: pass `at` as a
   timezone-aware datetime and a non-empty `reason`.
-- `portfolio.archive.outcome_dependent_exclusion` from `replication_set` or
-  `corpus` with `selection="outcome_independent"`: the named experiments were
-  excluded after a run was removed, so leaving them out depends on results already
-  seen. Declare `selection="outcome_selected"`; `synthesize` and
-  `estimate_trial_relationship` then refuse the set or corpus and
-  `summarize_program` marks its rows invalid. An exclusion cannot be undone; to
-  add a rerun's result, register the rerun under a new experiment ID and add its
-  run. The selection stays `outcome_selected`.
-- `model.field.missing` from `replication_set` naming `inclusion_rule`: your
-  `experiments=` list leaves out a registered experiment that is not excluded. Say
-  in `inclusion_rule` why it is left out; the reason is saved with the set. For an
-  experiment that never ran, `exclude` it instead.
+- `portfolio.archive.outcome_dependent_exclusion` from `combine`, or from
+  `replication_set`, `records` or `corpus` with
+  `selection="outcome_independent"`: the named experiments were excluded after a
+  run was removed, so leaving them out depends on results already seen, and this
+  program has no combined effect. To inspect the set, call `replication_set` with
+  `selection="outcome_selected"`; for corpus evidence, call `corpus` with
+  `selection="outcome_selected"`. `synthesize` and `estimate_trial_relationship`
+  then refuse the set or corpus and `summarize_program` marks its rows invalid. An
+  exclusion cannot be undone: to combine again, declare a new program version
+  with `add_program` and register its experiments before their results.
+- `model.field.missing` from `combine` or `replication_set` naming `metric`: the
+  program declares more than one metric. Pass `metric=`.
+- `model.field.missing` from `combine` or `replication_set` naming
+  `inclusion_rule`: your `experiments=` list leaves out a registered experiment
+  that is not excluded. Say in `inclusion_rule` why it is left out; the reason is
+  saved with the set. For an experiment that never ran, `exclude` it instead.
+- `synthesis.outcome_selected`, `synthesis.dependent` or
+  `synthesis.unsupported_evidence` from `combine`, before any run is read: the
+  selection is not `"outcome_independent"`; two experiments share an
+  `independence_group`; or the program does not declare one final look on
+  independent units, or the metric is transformed. Experiments that share
+  assigned units or controls cannot be combined as independent replications; if
+  a group was entered by mistake, correct it with `register(..., replace=True)`.
+  While the experiment has a run, call `remove_run` first and `add_run` again
+  after the correction; without its run the experiment is missing and the
+  combined estimate is withheld. A program declared with repeated looks,
+  dependent units or a transformed metric cannot be combined.
 - A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
   with more than two arms: `remove_run` it and add a run analyzed with the
   registered two arms. Excluding it instead makes the program's selection
   `outcome_selected`, as above.
+
+## See every experiment next to the combined effect
+
+`combined.to_frame()` returns one row per experiment, then the combined effect
+and, for an exchangeable set, the range for a new setting. `synthesis_table`
+shows the same rows as a table with a forest plot; it needs the tables extra,
+`pip install "increment[tables]"`.
+
+```python
+from increment.tables import synthesis_table
+
+frame = combined.to_frame(backend="polars")
+launches = pl.DataFrame(
+    {
+        "experiment_id": ["checkout-north", "checkout-south", "checkout-west"],
+        "launched": ["2026-01-12", "2026-01-19", "2026-01-26"],
+    }
+)
+experiments = frame.filter(pl.col("row_kind") == "experiment").join(launches, on="experiment_id")
+assert experiments.height == 3
+table = synthesis_table(combined)
+```
+
+Join other facts about each experiment to the frame on `experiment_id`, not
+`setting`: a setting repeats when a market is tested again or in waves. The
+frame's `se`, `reference` and `reference_df` columns are each experiment's own
+sampling inputs, so you can re-run or check the combination in another tool
+(metafor's `sei`, statsmodels' `sd_eff`). Wherever a number is missing, the
+row's `*_reason_code` and `*_reason_context` columns say why; the table's Note
+column says the same in words.
+
+Each experiment's interval is its own unadjusted 95% interval on the set's
+scale, computed from its saved estimate and standard error. It matches the
+interval in the experiment's readout only when that readout used alpha 0.05
+with no multiple-comparison adjustment; a readout that adjusted across several
+metrics or arms shows a wider one. The note "The combined intervals are
+approximate", or "Descriptive: no combined interval qualified", describes the
+combined rows only.
+
+A combined interval needs, from every experiment, planned and observed arms of
+at least 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on
+the `log_ratio` scale, and an assignment check on its run that found no
+imbalance. When an experiment misses one of these and that is the reason the
+interval is withheld, the combined row's Note says so, and the notes below the
+table give one line per missed check, such as "Experiments planned with fewer
+than 200 units in an arm: north", naming the experiments that missed it.
+
+The notes below the table also report the spread between experiments, one
+statistic at a time, each followed by how to read it:
+
+- **Q** tests whether the true effects differ between settings; a small p-value
+  is evidence they do, and with few experiments a large one does not show they
+  are the same.
+- **I²** is the share of the observed spread between experiments that is not
+  sampling noise; it grows with each experiment's sample size even when the
+  spread of true effects stays the same, and with few experiments it is
+  imprecise. It follows the rule [segment heterogeneity](heterogeneity-and-rollout.md)
+  uses: the point is shown from 5 experiments and its 95% range from 3. The
+  values are on the result as `heterogeneity.i2`, `i2_lb` and `i2_ub`.
+- **τ** is the estimated spread of the true effects between settings, in the
+  metric's unit on the `difference` scale and on the log-ratio scale on
+  `log_ratio`. A common-effect set does not estimate it, because its model
+  assumes the true effects do not differ.
+
+When the combined estimate is withheld, the spread is not estimated either, and
+the note gives the reason.

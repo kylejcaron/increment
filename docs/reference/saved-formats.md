@@ -58,16 +58,21 @@ to paired covariance in the corpus.
 
 ## Experiment archive
 
-**Writes**: `ExperimentArchive.save()` writes `archive.json` with `schema_version` 1.
+**Writes**: `ExperimentArchive.save()` writes `archive.json` with `schema_version` 2.
 
 **Oldest readable**: version 1.
 
 **Support window**: `ExperimentArchive.open()` reads every version from 1 to the
-current one; fields a later version adds read as unset in an earlier file.
-Another version, an unknown or duplicate key, an experiment naming a program not
-in the file, an excluded experiment with a run, or a manifest hash that is not
-`sha256:` and 64 hex digits refuses with `portfolio.archive.unsupported_schema`.
-`save()` writes the current version.
+current one; fields a later version adds read as `null`, `[]` or `false` in an
+earlier file. Another version, an unknown or duplicate key, an experiment naming
+a program not in the file, an excluded experiment with a run, a manifest hash
+that is not `sha256:` and 64 hex digits, a decision rule missing its ID, version
+or adoption time, or the same recorded fact listed twice refuses with
+`portfolio.archive.unsupported_schema`. `save()` writes the current version, so
+the first save of a version 1 file writes version 2 with the version 2 fields at
+those defaults.
+
+**Migration**: Version 1 files open in place and save as version 2.
 
 The file is JSON indented by two spaces, with sorted keys and a trailing
 newline, so each experiment sits on its own lines and a merge conflict is
@@ -79,6 +84,29 @@ archive). `removed_runs` lists each removed run with its `removed_at` and `note`
 sorted by `removed_at`, then `run_id`. `excluded` is `null` or holds `at` and
 `reason` from `exclude`; an excluded experiment has a `null` `run`. `open()`
 accepts any key or list order; `save()` sorts them again.
+
+Version 2 adds the decision rule and the facts recorded about each experiment.
+A program's `rule_id`, `rule_version` and `rule_available_at` (when the rule was
+adopted) are all `null` or all set; an experiment's three are its override of
+the program's rule, `null` when it has none. An experiment's
+`registration_available_at` is when its registration became available, `null`
+when it is `registered_at`. `protocol_id` is `null` when no protocol document was
+named, and `backfilled` is `true` for a registration entered after the
+experiment's results, `false` otherwise. `decision` is `null` or holds `outcome`,
+`rule_id`, `rule_version`, `occurred_at`, `available_at`, `reason`,
+`validation_link` and `evidence`, a list of items with `experiment_id`, `digest`,
+`family_id`, `run_id`, `occurred_at` and `available_at` (`family_id` and `run_id`
+both `null` or both set). `stops` and `integrity_findings` list items with
+`occurred_at`, `available_at` and `reason`; `deployments` lists items with
+`occurred_at`, `available_at` and `launched`.
+Field names are those of `TerminalDecision`, `DecisionEvidence`,
+`ExperimentStop`, `IntegrityFinding` and `DeploymentEvent`. `stops`,
+`deployments` and `integrity_findings` are sorted by `occurred_at`, then
+`available_at`, then the item's canonical JSON; a decision's `evidence` is sorted
+by `occurred_at`, `available_at`, `digest`, `experiment_id`, `family_id` and
+`run_id`, as `TerminalDecision` orders it. Two equal items in one list refuse.
+Derived decisions are computed from the saved run's decision plan when a roster is read;
+they are not stored in the archive file.
 
 An experiment without a run is a missing replication with reason
 `run_not_added`, and a corpus trial with `unavailable_reason` `run_not_added`.
@@ -95,8 +123,9 @@ The archive has one writer at a time. `save()` refuses with
 `portfolio.archive.changed_on_disk` when the file changed after it was opened,
 and leaves the file as it was; teams share the file through version control.
 
-`archive.json` holds declarations and run references, not outcomes, so it can
-be committed. Paired summaries are written to `paired_dir` (`paired/` beside
+`archive.json` holds declarations, run references and final decisions, no
+measured outcomes; final decisions are declarations, so the file can be
+committed. Paired summaries are written to `paired_dir` (`paired/` beside
 the file unless given; the path is not saved), each named `<hex>.json` after
 the hex digits of its run's manifest hash. They hold per-arm outcome summaries,
 and `paired_dir` keeps the only copy of each: the store keeps only its digest.

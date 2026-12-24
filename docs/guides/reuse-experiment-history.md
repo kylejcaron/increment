@@ -200,7 +200,9 @@ paired/
 Teammates who open the committed archive pass `paired_dir=` pointing at the
 team's access-controlled copy, as in
 `ExperimentArchive.open("archive.json", paired_dir=team_copy)`. Synthesis and
-priors never read the paired summaries; the corpus does.
+priors never read the paired summaries; the corpus does. Keep the summaries of
+removed runs too: a program report or `corpus(..., as_of=)` at a cutoff when a
+removed run was on record replays its summary.
 
 The estimated average across these four markets is **$0.10 per account**; this
 roster does not qualify for an interval. With three markets and three metrics,
@@ -223,11 +225,13 @@ If `corpus` or `estimate_trial_relationship` refuses:
   call `remove_run` and `add_run` with the right run.
 - `portfolio.archive.outcome_dependent_exclusion` from `corpus` with
   `selection="outcome_independent"`: the named experiments were excluded after a
-  run was removed, so their results were seen. Pass `selection="outcome_selected"`;
-  `estimate_trial_relationship` then refuses the corpus and `summarize_program`
-  marks its rows invalid. An exclusion cannot be undone; to add a rerun's result,
-  register the rerun under a new experiment ID and add its run, and the selection
-  stays `outcome_selected`.
+  run was removed, so their results were seen. Pass
+  `selection="outcome_selected"`; `estimate_trial_relationship` then refuses the
+  corpus and `summarize_program` marks its rows invalid. A corpus read with
+  `as_of=` no later than the earliest exclusion keeps
+  `selection="outcome_independent"`. An exclusion cannot be undone; to add a
+  rerun's result, register the rerun under a new experiment ID and add its run,
+  and the selection stays `outcome_selected`.
 - `portfolio.relationship.trial_ineligible` from `estimate_trial_relationship`
   with reason `run_not_added`: add the experiment's run with `add_run`, or
   `exclude` it if it never ran.
@@ -280,24 +284,63 @@ did, bring each run into an archive once. First create the `history/` directory
 and the archive in it with `ExperimentArchive.create("history/archive.json")`,
 declare the program with `add_program` as in the first example, and save it; the
 code below opens that file.
-Register each experiment with the `registered_at` recorded where
-it was registered: your protocol registry, or `PortfolioExperiment.registered_at`
-if you follow the [decisions guide](portfolio-decisions.md). Never use the
-migration time. Open each catalogued run and check its manifest hash against the
-one your catalog kept; this is the one moment that manifest is still needed, and
-a mismatch means the store no longer holds the catalogued run. Replay its saved
+
+Register every experiment at once with `register_frame`, from a table with one row per
+experiment: an `experiment_id` column and one column per required `register` keyword
+(`program`, `setting`, `independence_group` and `registered_at`). `protocol_id` is optional;
+without it, no protocol is saved and the set's `Member.protocol_id` is `None`. The
+`backfilled`, `registration_available_at`, `rule_id`, `rule_version` and `rule_available_at`
+columns are optional keywords too. Use the registry's date as `registered_at` when your
+catalog holds it, else the import time. Set `backfilled=True` when you register experiments
+whose results already exist (see [Bring past experiments into an
+archive](portfolio-decisions.md#bring-past-experiments-into-an-archive)). Backfill accepts pins
+and facts dated before registration, but the experiment counts only from its registration.
+A CSV file holds times as text, which `register_frame` does not parse, so convert
+the column to timezone-aware times first, as the code below does with
+`pd.to_datetime(..., utc=True)`. Read the ID and label columns as text, as the
+code below does with `dtype=str`: otherwise pandas reads an ID such as `1042` or
+a setting such as `2024` as a number, and that row refuses `model.field.type`. A
+blank cell is an omitted keyword, so a row without planned counts registers
+without them; a pandas integer column with a missing value, which pandas holds as
+decimals, imports as whole numbers.
+
+Fill `planned_control` and `planned_treatment` with the number of units each
+experiment's plan assigned to each arm: a combined result shows an interval only
+when every experiment has both counts and each is at least 200. When any
+experiment lacks them, every interval is withheld.
+
+`register_frame` checks every row before it keeps any, so when a row refuses,
+nothing is registered. The refusal carries the first refusing row's code, and its
+`field` names the column to correct. Most refusals name the row in `model`, counted
+from 0 with its experiment ID, as in
+`ExperimentArchive.register_frame[row 2, 'north']`. A repeated ID refuses
+`portfolio.archive.duplicate_entry` with `field` set to `experiment_id`, and names the
+experiment ID in `name`, not the row. Every row is checked, so the refusal's
+`context["rows"]` lists each refusing row in table order, with its `position`
+(counted from 0), `experiment_id`, `code` and `field`; correct them all and import
+the table again.
+`register_frame` has no `replace` column, so an import that was accepted but is
+wrong throughout, such as
+times shifted by a time zone or a column read into the wrong keyword, is corrected
+by importing the corrected table into a new archive file started with
+`ExperimentArchive.create`.
+
+Then add the runs, one call per run, because each run is checked and replayed on
+its own. Open each catalogued run and check its manifest hash against the one
+your catalog kept; this is the one moment that manifest is still needed, and a
+mismatch means the store no longer holds the catalogued run. Replay its saved
 paired payload with `JointCapture.replay`, then add the run.
 
 Give each run the dates your catalog recorded. Per experiment, oldest run first,
 add each run with `pinned_at=` set to when the catalog pinned it, and remove every
-run but the last with `remove_run` at the catalog's removal date and note. A pin you
-leave undated is dated today, or at the run's save time if that is a few minutes
-later; it says the result was not known before then, so a report at any earlier
-cutoff would leave it out. A pin falls on
-or after the run's `committed_at`, the experiment's `registered_at` and the
-previous run's removal; a removal falls on or after its pin; no date you give is
-in the future. A date out of order refuses `portfolio.event.invalid_chronology`, whose
-`limit` names the bound it broke; a future date refuses `model.field.range`.
+run but the last with `remove_run` at the catalog's removal date and note. A pin you leave
+undated is dated today, or at the run's save time if that is a few minutes later; it says the
+result was not known before then, so a report at any earlier cutoff would leave it out. A pin
+falls on or after the run's `committed_at`, the experiment's `registered_at` unless its
+registration is backfilled, and the previous run's removal; a removal falls on or after its pin.
+No date you give is in the future. A date out of order refuses
+`portfolio.event.invalid_chronology`, whose `limit` names the bound it broke; a future date
+refuses `model.field.range`.
 
 `saved_runs` finds runs nobody catalogued, and new work pins runs with
 `saved_runs` and `ExperimentArchive`, choosing the run its protocol names. The
@@ -325,11 +368,10 @@ catalog = {
     for eid, row in kept["experiments"].items()
 }
 Path("catalog.json").write_text(json.dumps(catalog))
-registry = {
-    eid: {"protocol_id": f"registry/{eid}/v1", "registered_at": "2026-01-05T00:00:00+00:00"}
-    for eid in markets
-}
-Path("registry.json").write_text(json.dumps(registry))
+registry_csv = "experiment_id,program,setting,independence_group,protocol_id,registered_at,planned_control,planned_treatment\n"
+for eid in markets:
+    registry_csv += f"{eid},checkout-v1,{eid},{eid},registry/{eid}/v1,2026-01-05T00:00:00Z,200,200\n"
+Path("registry.csv").write_text(registry_csv)
 Path("old").mkdir()
 for eid in markets:
     Path(f"old/{eid}.json").write_text(json.dumps(captures[eid].to_payload()))
@@ -341,25 +383,28 @@ Path("history/archive.json").write_text(json.dumps(kept | {"experiments": {}}))
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from increment.portfolio import JointCapture
 
-registry = json.loads(Path("registry.json").read_text())
+text_columns = (
+    "experiment_id",
+    "program",
+    "setting",
+    "independence_group",
+    "protocol_id",
+    "control",
+    "treatment",
+)
+registry = pd.read_csv("registry.csv", dtype=dict.fromkeys(text_columns, str))
+registry["registered_at"] = pd.to_datetime(registry["registered_at"], utc=True)
 # ID: runs oldest first, each [spec hash, run ID, manifest, pinned, removed, note]
 catalog = json.loads(Path("catalog.json").read_text())
 payloads = [json.loads(path.read_text()) for path in Path("old").glob("*.json")]
 by_manifest = {payload["run_manifest_hash"]: payload for payload in payloads}
 migrated = ExperimentArchive.open("history/archive.json")
+migrated.register_frame(registry)
 for eid, runs in catalog.items():
-    migrated.register(
-        eid,
-        program="checkout-v1",
-        setting=eid,
-        independence_group=eid,
-        protocol_id=registry[eid]["protocol_id"],
-        registered_at=datetime.fromisoformat(registry[eid]["registered_at"]),
-        planned_control=200,
-        planned_treatment=200,
-    )
     for spec, run_id, manifest, pinned, removed, note in runs:
         opened = store.open_run(eid, spec, run_id)
         if opened.run.manifest_hash != manifest:
@@ -374,8 +419,42 @@ moved = migrated.corpus(store, "checkout-v1", selection="outcome_independent")
 assert moved.to_json() == corpus.to_json()
 ```
 
-[`summarize_program`](learn-across-experiments.md) takes its dated availability
-and pin records from you, not from the archive, so keep them.
+If `register_frame` refuses:
+
+- `model.field.unknown`: a column is neither `experiment_id` nor a `register`
+  keyword. Rename a misspelled column, or drop a column the archive does not keep.
+- `model.field.missing`: when `model` is `ExperimentArchive.register_frame`, a
+  required column is absent; add it. When `model` names a row, that row's cell in
+  the `field` column is blank; fill it.
+- `model.field.type` naming `registered_at`, `registration_available_at`, `rule_available_at` or
+  `enrollment_start`: the time has no time zone. Convert the column with
+  `pd.to_datetime(column, utc=True)` when the export's times are UTC, and otherwise with
+  `pd.to_datetime(column).dt.tz_localize(zone)`, naming the export's zone. Naming a column that
+  holds several values per cell (a struct, list or array column): give one value per cell.
+  Naming any other column: the cell's value does not fit the keyword, such as a fractional
+  count; correct it.
+- `model.field.range` naming `planned_control` or `planned_treatment`: the planned count is
+  negative; correct it. Naming `registered_at`, `registration_available_at` or
+  `rule_available_at`: the time may be in the future; date it now or earlier, or use the import
+  time when its date is unknown. Naming `enrollment_start`: the time has digits finer than a
+  microsecond; round it, for example with `column.dt.round("us")`.
+- `portfolio.archive.duplicate_entry`: the table repeats an experiment ID or the
+  archive already holds it, and the import never replaces an experiment. Remove the
+  repeated row, or correct the existing experiment with
+  `register(..., replace=True)`.
+- `portfolio.archive.missing_entry` with `field` set to `program`: `model` names the
+  row that uses it. Declare the program with `add_program` first, or correct its name.
+- `synthesis.target_mismatch`: the row's `control` or `treatment`, named in `field`,
+  makes its control and treatment the same arm; correct that cell.
+- Any other code is the refusal `register` gives for that row's values; see
+  [results in a store](replication-synthesis.md#results-in-a-store). Its `model` or
+  `experiment_id` names the row's experiment.
+
+[`ExperimentArchive.program_report`](learn-across-experiments.md) reports an
+intervention class from the runs, removals and exclusions on record at its cutoff,
+and the archive's `fit_prior`, `evaluate_prior` and `update_prior` read each
+phase's runs at its deadline
+([historical prior](priors-and-decisions.md#check-a-frozen-prior-on-later-experiments)).
 
 ## Choose the next question
 
@@ -385,5 +464,5 @@ and pin records from you, not from the archive, so keep them.
   Normal is the default; Student-t is optional. Neither needs a holdout cohort.
 - [Compare effects across experiments](portfolio-tradeoffs.md#compare-effects-across-experiments)
   for multimetric relationships and their covariance requirements.
-- [Join decisions with original estimates](learn-across-experiments.md) using dated
-  archive availability. A corpus note alone does not establish when a result was known.
+- [Join decisions with original estimates](learn-across-experiments.md) at a cutoff
+  with `program_report`, from the runs on record then.
