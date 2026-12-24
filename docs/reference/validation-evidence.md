@@ -17,6 +17,7 @@ mathematical guarantee.
 | Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
 | Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
 | Replication synthesis past 30 experiments | [EV-REPLICATION-SYNTHESIS-LARGE-K](#ev-replication-synthesis-large-k) |
+| Percent changes judged by their own skew | [EV-PERCENT-SCALE](#ev-percent-scale) |
 | A program's track record | [EV-PROGRAM-TRACK-RECORD](#ev-program-track-record) |
 | What launched experiments added up to | [EV-SHIPPED-IMPACT](#ev-shipped-impact) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
@@ -245,8 +246,11 @@ These records compare the named estimator and assumptions, not every use of the 
 
 **Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
 `increment.synthesis.capture` and `synthesize`. Results without a CUPED
-estimate carry `qualification_version="replication_v3"`: these classes without
-the log-ratio common-effect interval. The separate segment estimator above is
+estimate carry `qualification_version="replication_v4"`, without the log-ratio
+common-effect interval. This campaign measured 2 to 30 experiments and each
+log ratio as estimated; percent sets now combine each unadjusted lift less its
+small-sample bias, and their mean intervals rest on
+[EV-PERCENT-SCALE](#ev-percent-scale). The separate segment estimator above is
 unchanged.
 
 **Independent arithmetic checks:** R 4.4.2 and metafor 4.8.0 for the common
@@ -264,7 +268,7 @@ The minimum lower bounds over the estimated-SE designs were:
 | Input scale | Common mean | Exchangeable mean | New true effect |
 |---|---:|---:|---:|
 | Mean difference | 0.939408 (withheld) | 0.941252 | 0.986825 |
-| Log ratio of two means | 0.940251 (withheld from `replication_v3`) | 0.941727 | 0.987052 |
+| Log ratio of two means, uncorrected | 0.940251 (withheld) | 0.941727 | 0.987052 |
 
 The two additive common-effect failures were at zero heterogeneity: 18,917 of
 20,000 covered with 200 units per arm, 30 experiments and one fourfold-more
@@ -273,7 +277,7 @@ precise study. The gate requires 18,929. Neither result was rerun or excluded.
 The shared-effect point estimate remains available.
 
 The log-ratio common-effect interval passed here with equal arms only, and is
-withheld from `replication_v3` on: inverse-variance weights computed from
+withheld: inverse-variance weights computed from
 estimated standard errors move with the estimates when the metric is skewed
 and the arms are unequal. A probe with the production estimator, lognormal
 outcomes with coefficient of variation 3, arms of 500 and 4,500, 30
@@ -313,8 +317,12 @@ and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs.
 
 **Public workflow:** `increment.synthesis.synthesize` on sets that include a
 CUPED estimate, declared with `Member(..., method=...)`. Results carry
-`qualification_version="replication_v2"`. A CUPED experiment's interval needs
-equal registered planned counts, the only allocation measured.
+`qualification_version="replication_v5"`. A CUPED experiment's interval needs
+equal registered planned counts, the only allocation measured. This campaign
+measured 2 to 30 experiments, with its unadjusted members' log ratios as
+estimated; a CUPED percent estimate is still combined as estimated. Larger sets
+rest on [EV-PERCENT-SCALE](#ev-percent-scale) on the percent scale and on
+[EV-PROGRAM-TRACK-RECORD](#ev-program-track-record) on the difference scale.
 
 **First stage:** The batched CUPED estimate, standard error and covariate
 balance test match native `run()` results and `covariate_balance` to relative
@@ -392,8 +400,10 @@ equal planned arms, these outcome laws, and fill shares other than 30%.
 `increment.synthesis.synthesize`, on the difference scale with no CUPED
 estimate. The exchangeable mean and new-effect intervals have no upper limit
 on the number of experiments; a set of more than 1,000 carries the caution
-`synthesis.study_count_beyond_measured`. The log-ratio scale and sets with a
-CUPED estimate keep the 2–30 range of the records above. The limit and this
+`synthesis.study_count_beyond_measured`. The percent scale and sets with a
+CUPED estimate were measured up to 1,000 experiments in
+[EV-PERCENT-SCALE](#ev-percent-scale) and
+[EV-PROGRAM-TRACK-RECORD](#ev-program-track-record). The limit and this
 report are tied by
 `tests/calibration/test_replication_synthesis_large_k.py::test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report`.
 
@@ -476,11 +486,99 @@ counts (2, 10, 30, 100, 300 and 1,000), three tau ratios (1, 3 and 10), four
 setting-effect laws and two intervals. Each cell has 20,000 replicates below
 K=1000 and 4,000 at K=1000.
 
+### EV-PERCENT-SCALE
+
+**Public workflow:** `increment.portfolio.ExperimentArchive.combine` and
+`ExperimentArchive.track_record` with `scale="percent"`: each unadjusted lift less
+its small-sample bias, the bias left after that correction measured against the
+range's standard error, and the track record's widened standard error
+([guide](../guides/track-record.md#percent-changes)). The range is shown up to .05
+of its standard error, shown with `synthesis.percent_skew` to .15 and withheld
+past that. The rule was met up to 1,000 experiments in two of three runs; at
+1,000, with heavy-tailed outcomes and uneven groups, a caution can be missing
+slightly more often than the rule asks (94% flagged against 95%). Sets with CUPED
+estimates at equal groups have no limit on their number. The rules are recomputed
+from the report by
+`tests/calibration/test_percent_scale.py::test_percent_ranges_meet_the_data_based_rule`.
+
+**Coverage:** Seed `2026122330`. Sets of 10, 30, 100, 300 and 1,000 experiments
+drawn from simulated groups: Normal outcomes, lognormal with coefficient of
+variation 1 and 3, 80% zeros with lognormal positives, and conversions at 2% and
+10%; 200, 1,000, 5,000 or 100,000 units in the smaller group; splits 1:1, 1:4, 4:1,
+1:9 and 9:1; true lifts that vary, also with size. 44,400 sets per range and size.
+Three pass rules, all passed in this run:
+
+- Sets whose range was shown (leftover bias at most .05 of its standard error)
+  covered 94.9% to 95.1% for the track record's average and 94.8% to 97.0% for
+  `combine`'s mean, each lower bound above .94.
+- Every cell clearly covering under .90 (14 cells, all mostly zero revenue with 200
+  units and a 9 to 1 split) had its range cautioned or withheld in at least 98.3%
+  of its sets.
+- CUPED at equal groups of 1,000 and 5,000 units, four outcome families and
+  covariate correlations .5 and .9: `combine`'s mean covered 94.6% to 97.4% pooled
+  at each size, each lower bound above .94, up to 1,000 experiments.
+
+Measured, not judged: ranges shown with the caution covered 93.4% to 96.7%, and
+withheld ones 74% to 93%. Without the correction, all sets of the track record's
+average covered 83.8% at 1,000 experiments against 93.4% with it. Of sets whose
+experiments all had 5,000 or more units in the smaller group, at most 6.6% were
+cautioned and at most 0.01% withheld.
+
+**Repeated on fresh groups:** the sets of one cell draw from the same 20,000
+simulated groups, so they are not fully independent at 1,000 experiments and the
+bounds above hold given those groups. Two repeats with new groups (seeds
+`2026122332` and `2026122333`) covered 94.6% to 95.2% in the pooled checks from 100
+experiments up, and more below. The first passed every rule. **The second missed
+one:** `combine`'s mean at 1,000 experiments, lognormal with coefficient of
+variation 3, 1,000 units and a 4 to 1 split, was cautioned in 94.0% of sets
+against the 95% required. Its coverage was 97%, 91% and 85% in the three runs.
+Pooled over the runs, the lowest coverage of a cell's sets shown without a caution
+was 87%. Reports: `helper:calibration/reports/percent_scale_repeat_1.json.gz`
+(uncompressed SHA-256
+`f8da365383e600cd369baaffbc3de4686bb7194d76c66a105e91587f8d631453`) and
+`helper:calibration/reports/percent_scale_repeat_2.json.gz` (uncompressed SHA-256
+`c7c7bdbdf532e8cb7d55f27cf5aaf9747f2ff374da955703cab3e04850b64b42`), from
+`uv run python -m calibration.percent_scale --seed 2026122332 --output <path>` and
+`uv run python -m calibration.percent_scale --seed 2026122333 --output <path>`.
+
+**New-effect ranges past 30 experiments:** a second protocol measured the range for
+one new experiment at 30, 100, 300 and 1,000 experiments, for corrected percent
+lifts and for equal-group CUPED on both scales. All 15 checks passed. When effects
+follow a Normal law, `combine`'s new-setting range covered 98.6% to 99.7%, wider
+than it needs to be; with a few very large effects in both directions it covered
+89% to 95%. The track record's next-experiment range covered 95.3% to 96.0% over
+1,280 sets per class when effects followed a Normal law or its model, and
+94% of 1,080 sets under skewed or sparse effects. Those 1,080 sets are recorded,
+not judged. Percent sets with unequal groups were scored against the new effect
+plus the bias the correction leaves, at most .16 of one experiment's standard
+error (mostly zero revenue, 200 units, 9 to 1). Scored against the new effect
+alone, pooled coverage moves by at most .03 points. Protocol: `helper:calibration/protocols/percent_new_effect.md`
+(SHA-256 `669d549e78e5b330c346304d5219851f01ec1866267132a1899be1ff5dfaf568`,
+committed at `badc1a8ff`). Report: `helper:calibration/reports/percent_new_effect.json.gz`
+(uncompressed SHA-256
+`4145a68f34e78623c97a60526180871d98258e9a30099aea27270ca39c10317e`), seed
+`2026122340`, 501 seconds. Regenerate it with
+`uv run python -m calibration.percent_new_effect --output <path>`. The rule is
+recomputed by
+`tests/calibration/test_percent_new_effect.py::test_new_effect_ranges_meet_the_rule`.
+
+**Protocol and artifact:** `helper:calibration/protocols/percent_scale.md`
+(SHA-256 `fccad7c78866ae9eeff7df39838d42244572c0bcecc0e472788ef1f65d8794dd`,
+committed at `d503ff3f4`); `helper:calibration/reports/percent_scale.json.gz`
+(uncompressed SHA-256
+`c52170fb122c36964319f83d27e06047ba66c5f0ff931b2c82f2439d0e8763be`). Run in
+555 seconds. Run
+`uv run python -m calibration.percent_scale --output <path>` to regenerate it.
+Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1. Passing is not coverage
+outside these designs: other outcome laws, effects that change the covariate
+slope under CUPED, or groups too small or sparse to give a percent change.
+
 ### EV-PROGRAM-TRACK-RECORD
 
 **Public workflow:** `increment.portfolio.ExperimentArchive.track_record` on the
 difference scale: the average of the included experiments and the range for the
-next similar experiment ([guide](../guides/track-record.md)). The small-group
+next similar experiment ([guide](../guides/track-record.md)). On the percent scale
+the average rests on [EV-PERCENT-SCALE](#ev-percent-scale). The small-group
 caution's limit (2,000 units in the smaller group) and the CUPED limit for unequal
 groups (kept from 1,000 units while the number `m` of such experiments in a set of
 `K` keeps `m^2 / K` at or below 100) come from these reports. The reports are tied

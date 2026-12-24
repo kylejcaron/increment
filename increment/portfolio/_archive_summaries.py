@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from math import sqrt
 from numbers import Integral, Real
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -254,7 +255,7 @@ def _moments(
 def summary_record(
     member: Member,
     row: SummaryRow,
-    scale: Literal["difference", "log_ratio"],
+    scale: Literal["difference", "percent"],
     planned_split: tuple[int, int] | None = None,
 ) -> Replication:
     """Compute a member's record from its row as a run of the same moments would.
@@ -280,4 +281,26 @@ def summary_record(
     )
     with reader:
         result = run(experiment, reader)
-    return capture_record(member, result.envelope, scale=scale, stopped_early=row.stopped_early)
+    return capture_record(
+        member,
+        result.envelope,
+        scale=scale,
+        stopped_early=row.stopped_early,
+        relative_variances=_relative_variances(member, row) if scale == "percent" else None,
+    )
+
+
+def _relative_variances(member: Member, row: SummaryRow) -> tuple[float, float] | None:
+    """Each group's variance of its mean over its mean squared, from the row's moments;
+    None when a group's mean is not positive, which leaves no percent estimate."""
+    by_group = {moments["group_id"]: moments for moments in row.moments}
+    relative = []
+    for group in (member.control, member.treatment):
+        moments = by_group[group]
+        n, cy1 = cast(int, moments["n"]), cast(float, moments["cy1"])
+        mean = cast(float, moments["ref_y"]) + cy1 / n
+        if mean <= 0:
+            return None
+        variance = (cast(float, moments["cy2"]) - cy1 * cy1 / n) / (n - 1)
+        relative.append((sqrt(variance / n) / mean) ** 2)
+    return relative[0], relative[1]

@@ -25,12 +25,13 @@ def test_native_mean_synthesis_smoke():
     supports = 10.5 + offsets
     control = np.broadcast_to(supports, (3, 4))
     treatment = supports + treatment_shift[:, None]
-    for scale in ("difference", "log_ratio"):
+    # The campaign names the percent scale by its log ratio.
+    for scale, recorded in (("difference", "difference"), ("log_ratio", "percent")):
         y, se = first_stage(control, treatment, scale=scale)
         for index, effect in enumerate(treatment_shift):
             member = _member(f"market-{index}")
             record = capture(
-                member, _terminal(member.experiment_id, effect=float(effect)), scale=scale
+                member, _terminal(member.experiment_id, effect=float(effect)), scale=recorded
             )
             assert record.y == pytest.approx(y[index], abs=1e-12)
             assert record.se == pytest.approx(se[index], rel=1e-12)
@@ -200,9 +201,9 @@ def test_batched_cuped_first_stage_matches_native_runs():
                 moments = fill_covariate(moments, _arm_moments(x[filled], y[filled]), fill)
             arm_moments.append(moments)
         member = _member(experiment.experiment_id, metric="revenue", method=method)
-        for scale in ("difference", "log_ratio"):
+        for scale, recorded in (("difference", "difference"), ("log_ratio", "percent")):
             y_batch, se_batch = cuped_first_stage(*arm_moments, scale=scale)
-            record = capture(member, envelope, scale=scale)
+            record = capture(member, envelope, scale=recorded)
             case = f"seed={seed} missing={missing} scale={scale}"
             assert record.y == pytest.approx(y_batch[0], rel=1e-12), case
             assert record.se == pytest.approx(se_batch[0], rel=1e-12), case
@@ -358,7 +359,8 @@ def test_compact_report_qualifies_exactly_the_shipped_classes_and_policies():
 
     # The shipped tables, read from which intervals synthesis gives a CUPED set.
     shipped_classes = set()
-    for scale in ("difference", "log_ratio"):
+    # The report names the percent scale by its log ratio.
+    for scale, family in (("difference", "difference"), ("percent", "log_ratio")):
         records = (
             _revenue_record("checkout-a", scale=scale),
             _revenue_record("checkout-b", effect=0.0, scale=scale),
@@ -366,7 +368,7 @@ def test_compact_report_qualifies_exactly_the_shipped_classes_and_policies():
         for component in ("common", "exchangeable", "prediction"):
             result = synthesize(_class_set(records, scale, component), records)
             if _interval(result, component).lower is not None:
-                shipped_classes.add((scale, component))
+                shipped_classes.add((family, component))
     shipped_policies = set()
     for policy in FILLS:
         method = _CUPED if policy == "refuse" else _filled(policy)

@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from numbers import Real
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import increment.synthesis as synthesis
 from increment._canonical import canonical_json_bytes
@@ -20,13 +20,14 @@ from increment._replication_evidence import (
     Member,
     Replication,
     ReplicationSet,
+    Scale,
     admit,
     is_cuped_record,
     recorded_caps,
 )
 from increment.errors import MODEL_FIELD_REFUSALS, refuse
 from increment.estimation.program_effects import ProgramEffects, fit_program_effects
-from increment.estimation.replication import average_of_included
+from increment.estimation.replication import IncludedAverage, average_of_included, widened
 from increment.portfolio._archive_frames import (
     DUPLICATE_ENTRY,
     MISSING_ENTRY,
@@ -35,8 +36,11 @@ from increment.portfolio._archive_frames import (
     frame_rows,
 )
 from increment.synthesis import (
+    _effect,
     _native_frame,
     _unfinished_units,
+    percent_average_excess,
+    percent_range_reason,
     record_hazards,
     track_record_outcome,
     unequal_cuped_kept,
@@ -51,6 +55,8 @@ if TYPE_CHECKING:
 Launch = Literal["launched", "not_launched", "unknown"]
 # An estimate, its standard error and t degrees of freedom (None for a Normal reference).
 _Estimate = tuple[float, float, float | None]
+# A CUPED run's unadjusted estimate, with each group's relative variance on the percent scale.
+_Unadjusted = tuple[float, float, float | None, tuple[float, float] | None]
 # From this many experiments the average corrects the monitored ones; below it, few.
 _ENOUGH = 10
 _NOT_CHECKED = "synthesis.assignment_not_checked"
@@ -62,6 +68,7 @@ _CUPED_UNEQUAL = "track_record.cuped_unequal_groups"
 _CUPED_UNADJUSTED = "track_record.cuped_unadjusted"
 _STOPPED = "track_record.recorded_stop"
 _UNDATED = "track_record.summary_row_undated"
+_PERCENT_CORRECTED = "track_record.percent_corrected"
 # The order experiment cautions are listed in, on a line and on the record.
 _EXPERIMENT_CAUTIONS = (
     _NOT_CHECKED,
@@ -76,6 +83,7 @@ _EXPERIMENT_CAUTIONS = (
 )
 _FRAME_COLUMNS = (
     "row_kind",
+    "scale",
     "experiment_id",
     "status",
     "estimate",
@@ -106,7 +114,8 @@ class AverageLine:
     experiments. From 10 experiments, those checked as they ran or stopped early are
     taken from the model behind ``next_experiment``, which corrects their lean towards
     good results, and ``measured`` keeps the plain average of what was measured. When
-    unavailable, every number is None and ``reason`` says why.
+    unavailable, every number is None and ``reason`` says why; when only the range is
+    withheld, ``lower`` and ``upper`` are None and ``reason`` says why.
     """
 
     estimate: float | None
@@ -160,6 +169,12 @@ class TrackRecord:
     one line per selected experiment; ``decisions`` counts the decisions and launches of
     the selected experiments with a decision rule; ``cautions`` names what the numbers
     assume or could not check. Recomputed from the archive, never saved.
+
+    On the ``percent`` ``scale`` every effect, range and standard error is a log ratio,
+    log(treatment mean / control mean), as in ``SynthesisResult``;
+    ``increment.tables.track_record_table`` shows each as a percent change. The two lines
+    then use each unadjusted lift less its small-sample bias, and each experiment's line
+    keeps its own estimate; the caution ``track_record.percent_corrected`` names them.
     """
 
     average: AverageLine
@@ -168,6 +183,7 @@ class TrackRecord:
     experiments: tuple[ExperimentLine, ...]
     cautions: tuple[EvidenceReason, ...]
     as_of: datetime
+    scale: Scale = "difference"
     # The fitted model of the included experiments, and the program's observation window
     # and randomization unit.
     _fit: ProgramEffects | None = field(default=None, repr=False, compare=False)
@@ -187,8 +203,17 @@ class TrackRecord:
         record are ignored and named in a caution. A repeated ID, negative or infinite
         units, or a table with rows but no experiment of this record refuses, naming every
         refusing row. Reads only what the record holds, so later archive changes do not
-        alter it.
+        alter it. A percent record refuses: units times a percent change do not add up to a
+        total; take the record with ``scale="difference"``.
         """
+        if self.scale != "difference":
+            refuse(
+                MODEL_FIELD_REFUSALS["model.field.literal"],
+                model=_IMPACT,
+                field="scale",
+                value=self.scale,
+                constraint='"difference": take the track record with scale="difference"',
+            )
         selected = {line.experiment_id for line in self.experiments}
         return _shipped(self, _read_exposure(exposure, selected), selected)
 
@@ -199,12 +224,13 @@ class TrackRecord:
         its row, and every caution of the record on the two summary rows. Each
         ``reason_code`` and ``reason_context`` pair explains its row's null numbers.
         """
-        rows = [_experiment_row(line) for line in self.experiments]
+        rows = [_experiment_row(line) | {"scale": self.scale} for line in self.experiments]
         cautions = ";".join(caution.code for caution in self.cautions) or None
         average, upcoming = self.average, self.next_experiment
         rows.append(
-            _summary_row("average", average.reason, cautions)
+            _summary_row("average", average.reason, cautions, available=average.estimate)
             | {
+                "scale": self.scale,
                 "estimate": average.estimate,
                 "lower": average.lower,
                 "upper": average.upper,
@@ -214,8 +240,9 @@ class TrackRecord:
             }
         )
         rows.append(
-            _summary_row("next_experiment", upcoming.reason, cautions)
+            _summary_row("next_experiment", upcoming.reason, cautions, available=upcoming.lower)
             | {
+                "scale": self.scale,
                 "lower": upcoming.lower,
                 "upper": upcoming.upper,
                 "probability_increase": upcoming.probability_increase,
@@ -467,11 +494,11 @@ def _experiment_row(line: ExperimentLine) -> dict[str, object]:
 
 
 def _summary_row(
-    kind: str, reason: EvidenceReason | None, cautions: str | None
+    kind: str, reason: EvidenceReason | None, cautions: str | None, *, available: float | None
 ) -> dict[str, object]:
     return dict.fromkeys(_FRAME_COLUMNS) | {
         "row_kind": kind,
-        "status": "unavailable" if reason is not None else "available",
+        "status": "unavailable" if available is None else "available",
         "cautions": cautions,
         **_reason_pair(reason),
     }
@@ -560,6 +587,8 @@ class _Judged:
     estimate: _Estimate | None
     reason: EvidenceReason | None = None
     cautions: set[str] = field(default_factory=set)
+    # Each group's relative variance, for an unadjusted percent estimate.
+    relative: tuple[float, float] | None = None
 
 
 def _judge(
@@ -572,7 +601,9 @@ def _judge(
     if "left_out" in outcomes:
         return _Judged(record, None, _failed_check(record)), set()
     assert record.y is not None and record.se is not None  # an available record
-    judged = _Judged(record, (record.y, record.se, record.reference_df))
+    judged = _Judged(
+        record, (record.y, record.se, record.reference_df), relative=record.relative_variances
+    )
     named = {
         _NOT_CHECKED: "not_checked" in outcomes,
         _SMALL_GROUP: "small_group" in outcomes,
@@ -589,12 +620,14 @@ def _judge(
 def _apply_cuped_rule(
     judged: Mapping[str, _Judged],
     outcomes: Mapping[str, set[synthesis.TrackOutcome]],
-    alternatives: Mapping[str, tuple[bool, _Estimate | None]],
+    alternatives: Mapping[str, tuple[bool, _Unadjusted | None]],
+    scale: Scale,
 ) -> None:
     """Keep or replace each CUPED estimate fitted to unequal groups, in place.
 
     K counts the experiments included before any estimate is replaced; one replaced
-    without an unadjusted estimate is left out.
+    without an unadjusted estimate is left out. Keeping one was measured on the difference
+    scale only, so on the percent scale each is replaced.
     """
     k = sum(line.estimate is not None for line in judged.values())
     unequal: dict[str, int | None] = {}
@@ -607,7 +640,7 @@ def _apply_cuped_rule(
             record = judged[eid].record
             counts = (record.n_control, record.n_treat)
             unequal[eid] = None if None in counts else min(c for c in counts if c is not None)
-    kept = unequal_cuped_kept(unequal, k)
+    kept = unequal_cuped_kept(unequal, k) if scale == "difference" else frozenset()
     for eid in unequal.keys() & kept:
         judged[eid].cautions.add(_CUPED_UNEQUAL)
     for eid in (unequal.keys() - kept) | forced:
@@ -620,7 +653,7 @@ def _apply_cuped_rule(
             )
             line.cautions.clear()
         else:
-            line.estimate = replacement
+            line.estimate, line.relative = replacement[:3], replacement[3]
             line.cautions.discard(_IMBALANCE)
             line.cautions.add(_CUPED_UNADJUSTED)
 
@@ -655,11 +688,37 @@ def _named_cautions(lines: Sequence[_Judged]) -> list[EvidenceReason]:
     return cautions
 
 
+def _as_used(line: _Judged) -> Replication:
+    """An included line's record, holding the estimate the line uses."""
+    assert line.estimate is not None  # an included line
+    y, se, df = line.estimate
+    return line.record.model_copy(
+        update={"y": y, "se": se, "reference_df": df, "relative_variances": line.relative}
+    )
+
+
+def _percent_range(
+    used: Sequence[Replication], shown: IncludedAverage, cautions: list[EvidenceReason]
+) -> tuple[IncludedAverage, EvidenceReason | None]:
+    """The percent average widened for the extra variance of skewed log ratios, and the
+    reason its range is withheld, if it is; adds the percent cautions in place."""
+    if corrected := tuple(r.member.experiment_id for r in used if r.relative_variances is not None):
+        cautions.append(
+            EvidenceReason(code=_PERCENT_CORRECTED, context={"experiment_ids": corrected})
+        )
+    shown = widened(shown, percent_average_excess(used))
+    skew = percent_range_reason(used, shown.se)
+    if skew is None or skew.code != "synthesis.percent_skew":
+        return shown, skew
+    cautions.append(skew)
+    return shown, None
+
+
 def summarize_track_record(
     roster: ReplicationSet,
     records: Sequence[Replication | CodedError],
     *,
-    alternatives: Mapping[str, tuple[bool, _Estimate | None]],
+    alternatives: Mapping[str, tuple[bool, _Unadjusted | None]],
     decisions: DecisionSummary,
     launches: Mapping[str, tuple[Launch, DeploymentEvent | None]],
     stopped: Sequence[str],
@@ -673,7 +732,8 @@ def summarize_track_record(
 
     ``records`` holds one record per member, or the refusal that replaced it;
     ``alternatives`` holds, for a CUPED record that may give way, whether its slope was
-    fitted and its unadjusted estimate; ``stopped`` names experiments with a recorded
+    fitted and its unadjusted estimate, with each group's relative variance on the percent
+    scale; ``stopped`` names experiments with a recorded
     stop, ``without_rule`` those without a decision rule and ``undated`` those taken from
     an undated summary row. An experiment capped unlike most of those with an estimate is
     left out; other problems of the whole set, and caps with no single most common one,
@@ -693,23 +753,31 @@ def summarize_track_record(
     for record in ordered:
         eid = record.member.experiment_id
         judged[eid], outcomes[eid] = _judge(record, frozenset(stopped), frozenset(undated))
-    _apply_cuped_rule(judged, outcomes, alternatives)
+    _apply_cuped_rule(judged, outcomes, alternatives, roster.scale)
     lines = list(judged.values())
     cautions = _named_cautions(lines)
     included = [line for line in lines if line.estimate is not None]
-    estimates = [line.estimate for line in included if line.estimate is not None]
     k = len(included)
-    metric = roster.members[0].metric if roster.members else None
-    finite_variance = roster.members[0].finite_variance if roster.members else True
+    first = roster.members[0] if roster.members else None
+    metric = None if first is None else first.metric
+    finite_variance = True if first is None else first.finite_variance
+    # Whether the metric is on a ratio scale matters for percent changes only.
+    ratio_scale = True if first is None or roster.scale != "percent" else first.positive_ratio_scale
     reason = None
     if finite_variance is False:
         reason = EvidenceReason(code="track_record.infinite_variance", context={"metric": metric})
+    elif ratio_scale is False:
+        reason = EvidenceReason(
+            code="track_record.not_positive_ratio_scale", context={"metric": metric}
+        )
     elif k < 2:
         reason = EvidenceReason(code="track_record.too_few", context={"experiments": k})
     fit = None
     if reason is None:
-        y, se = [e[0] for e in estimates], [e[1] for e in estimates]
-        df = [e[2] for e in estimates]
+        used = [_as_used(line) for line in included]
+        y = [_effect(record) for record in used]
+        se = [cast(float, record.se) for record in used]
+        df = [record.reference_df for record in used]
         plain = average_of_included(y, se, df)
         fit = fit_program_effects(y, se)
         upcoming = fit.next_effect()
@@ -733,18 +801,22 @@ def summarize_track_record(
                         context={"monitored": m, "experiments": k},
                     )
                 )
-        if finite_variance is None:
-            cautions.append(
-                EvidenceReason(
-                    code="track_record.finite_variance_assumed", context={"metric": metric}
-                )
-            )
+        range_reason = None
+        if roster.scale == "percent":
+            shown, range_reason = _percent_range(used, shown, cautions)
+        for declared, code in (
+            (finite_variance, "track_record.finite_variance_assumed"),
+            (ratio_scale, "track_record.positive_ratio_scale_assumed"),
+        ):
+            if declared is None:
+                cautions.append(EvidenceReason(code=code, context={"metric": metric}))
         if k < _ENOUGH:
             cautions.append(
                 EvidenceReason(code="track_record.few_experiments", context={"experiments": k})
             )
+        lower, upper = (shown.lower, shown.upper) if range_reason is None else (None, None)
         average = AverageLine(
-            shown.estimate, shown.lower, shown.upper, plain.estimate, k, len(lines), None
+            shown.estimate, lower, upper, plain.estimate, k, len(lines), range_reason
         )
         next_line = NextLine(upcoming.probability_increase, upcoming.lower, upcoming.upper, None)
     else:
@@ -781,6 +853,7 @@ def summarize_track_record(
         experiments=tuple(experiment_lines),
         cautions=tuple(cautions),
         as_of=as_of,
+        scale=roster.scale,
         _fit=fit,
         _window=window,
         _unit=unit,

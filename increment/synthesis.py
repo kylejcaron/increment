@@ -30,6 +30,11 @@ from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
 from increment.estimation._tails import resolvable_expm1
 from increment.estimation.meta import ISquared, i_squared
+from increment.estimation.percent_effects import (
+    corrected_log_ratio,
+    leftover_bias_ratio,
+    percent_excess_variance,
+)
 from increment.estimation.replication import MeanFit, fit_mean, leave_one_out, study_interval
 from increment.estimation.replication_prediction import predict_new_effect
 
@@ -43,29 +48,30 @@ __all__ = [
     "synthesize",
 ]
 
-_QUALIFICATION_VERSION: Final = "replication_v3"
-_ADJUSTED_VERSION: Final = "replication_v2"
+_QUALIFICATION_VERSION: Final = "replication_v4"
+_ADJUSTED_VERSION: Final = "replication_v5"
+_Version = Literal["replication_v4", "replication_v5"]
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Component = Literal["common", "exchangeable", "prediction"]
 # Classes with a checked interval, with or without a CUPED estimate. Common effects are
-# withheld on both scales: on the log-ratio scale, inverse-variance weights from estimated
+# withheld on both scales: on the percent scale, inverse-variance weights from estimated
 # SEs correlate with skewed estimates (lognormal CV 3, arms 500 and 4,500: 60% coverage).
 _QUALIFIED_INTERVALS: frozenset[tuple[Scale, _Component]] = frozenset(
     {
         ("difference", "exchangeable"),
         ("difference", "prediction"),
-        ("log_ratio", "exchangeable"),
-        ("log_ratio", "prediction"),
+        ("percent", "exchangeable"),
+        ("percent", "prediction"),
     }
 )
-# Study counts each class was measured at. Sets with a CUPED estimate and the log-ratio
-# scale: 2 to 30 (replication_synthesis_v2). Unadjusted difference-scale intervals: 2 to
-# 1,000 (replication_synthesis_large_k), and kept past 1,000 with a caution.
-_STUDY_COUNT_MEASURED: Final = 30
+# Every checked interval was measured up to 1,000 experiments and is kept past that with a
+# caution: unadjusted difference sets in replication_synthesis_large_k, unadjusted percent
+# sets and CUPED sets with equal groups in program_track_record and percent_scale.
 _LARGE_K_MEASURED: Final = 1000
-_LARGE_K_CLASSES: frozenset[tuple[Scale, _Component]] = frozenset(
-    {("difference", "exchangeable"), ("difference", "prediction")}
-)
+# The bias left in an average of corrected percent lifts, over its range's standard error:
+# shown to .05, shown with a caution to .15, withheld above (percent_scale).
+_PERCENT_SHOWN: Final = 0.05
+_PERCENT_CAUTIONED: Final = 0.15
 _NOT_CHECKED = frozenset({"not_checked_missing_declaration", "not_checked_missing_counts"})
 # Covariate missing policies whose CUPED estimates the campaign measured; the fill
 # policies were measured with 30% of units filled.
@@ -88,13 +94,14 @@ _ReasonLabel = Literal[
     "covariate_fill_share_unmeasured",
     "assumptions_defaulted",
     "study_count_beyond_measured",
+    "percent_skew",
 ]
 _ComponentQualification = Literal[
-    "study_count_outside_qualified_range",
     "setting_effect_distribution_unspecified",
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
+    "percent_skew_too_large",
 ]
 _SYNTHESIS_REASON_CODES = frozenset(
     {f"synthesis.{label}" for label in get_args(_ReasonLabel)} | {_INCOMPLETE_ASSIGNED_OUTCOMES}
@@ -256,7 +263,7 @@ class SynthesisResult(_WireRecord):
     qualifications: tuple[EvidenceReason, ...]
     method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
-    qualification_version: Literal["replication_v2", "replication_v3"] = _QUALIFICATION_VERSION
+    qualification_version: _Version = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
     # Runtime-only: a private attribute is never dumped, so the wire format is unchanged.
     _summary_rows: SummaryRows = PrivateAttr(default_factory=SummaryRows)
@@ -270,7 +277,8 @@ class SynthesisResult(_WireRecord):
     def cautions(self) -> tuple[EvidenceReason, ...]:
         """Name differing metric definitions, unchecked assignments, experiments checked
         repeatedly or stopped early, those with assigned units not analyzed, filled
-        covariates, assumed setting declarations and a study count past the measured range.
+        covariates, assumed setting declarations, a percent mean whose leftover bias needs
+        a caution, and a study count past the measured range.
 
         All but the first four are named only when the result has an interval.
         """
@@ -319,16 +327,18 @@ class SynthesisResult(_WireRecord):
             assumed.append("new_setting_independent_draw")
         if assumed:
             cautions.append(_reason("assumptions_defaulted", assumptions=tuple(assumed)))
+        if (
+            roster.scale == "percent"
+            and roster.model in emitted
+            and self.mean.interval_scale is not None
+            and (skew := percent_range_reason(self.records, self.mean.interval_scale)) is not None
+        ):
+            cautions.append(skew)
         k = len(self.records)
-        beyond = sorted(
-            measured
-            for measured, past in (
-                _study_count_limit(roster, self.records, component) for component in emitted
+        if emitted and k > _LARGE_K_MEASURED:
+            cautions.append(
+                _reason("study_count_beyond_measured", k=k, k_measured=_LARGE_K_MEASURED)
             )
-            if past == "caution" and k > measured
-        )
-        if beyond:
-            cautions.append(_reason("study_count_beyond_measured", k=k, k_measured=beyond[0]))
         return tuple(cautions)
 
     def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
@@ -476,7 +486,10 @@ def _validate_intervals(result: SynthesisResult) -> None:
         return
     checks = _assignment_verdicts(result.records)[0] + _native_interval_reasons(result.records)
     if any(
-        _qualification_reason(result.roster, result.records, checks, component) is not None
+        _qualification_reason(
+            result.roster, result.records, checks, component, result.mean.interval_scale
+        )
+        is not None
         for component in _emitted(result)
     ):
         refuse(
@@ -495,21 +508,8 @@ def _emitted(result: SynthesisResult) -> tuple[_Component, ...]:
     return tuple(component for shown, component in present if shown)
 
 
-def _study_count_limit(
-    roster: ReplicationSet,
-    records: Sequence[Replication],
-    component: _Component,
-) -> tuple[int, Literal["refuse", "caution"]]:
-    """The largest study count a class was measured at, and what a larger set gets."""
-    if (roster.scale, component) in _LARGE_K_CLASSES and not any(
-        is_cuped_record(record) for record in records
-    ):
-        return _LARGE_K_MEASURED, "caution"
-    return _STUDY_COUNT_MEASURED, "refuse"
-
-
-def _version(records: Sequence[Replication]) -> Literal["replication_v2", "replication_v3"]:
-    """The qualification a set's intervals follow: v2 with a CUPED estimate, else v3."""
+def _version(records: Sequence[Replication]) -> _Version:
+    """The qualification a set's intervals follow: v5 with a CUPED estimate, else v4."""
     return (
         _ADJUSTED_VERSION
         if any(is_cuped_record(record) for record in records)
@@ -571,7 +571,7 @@ def record_hazards(record: Replication) -> tuple[Hazard, ...]:
         hazards.append(Hazard("smaller_group", min(observed)))
     if member.finite_variance is not True:
         hazards.append(Hazard("finite_variance_not_declared"))
-    if record.scale == "log_ratio" and member.positive_ratio_scale is not True:
+    if record.scale == "percent" and member.positive_ratio_scale is not True:
         hazards.append(Hazard("positive_ratio_scale_not_declared"))
     if not is_cuped_record(record):
         return tuple(hazards)
@@ -646,7 +646,7 @@ _TRACK_RECORD_OUTCOMES: dict[HazardCode, TrackOutcome | None] = {
     "arm_counts_missing": "small_group",
     "smaller_group": "small_group",
     "finite_variance_not_declared": "finite_variance",
-    # A track record reads the difference scale only.
+    # A metric's declaration, judged once for the whole set.
     "positive_ratio_scale_not_declared": None,
     "covariate_imbalance": "covariate_imbalance",
     "cuped_groups_unequal": "cuped_unequal",
@@ -806,7 +806,10 @@ def _qualification_reason(
     records: Sequence[Replication],
     qualifications: tuple[EvidenceReason, ...],
     component: _Component,
+    mean_scale: float | None,
 ) -> EvidenceReason | None:
+    """Why ``component``'s interval is withheld, if it is; ``mean_scale`` is the standard
+    error of the mean's interval."""
     # Fewer than two experiments never reaches here: the aggregate itself is withheld.
     reason: _ComponentQualification
     # An unstated declaration (None) is assumed and named in ``cautions``.
@@ -816,22 +819,61 @@ def _qualification_reason(
         roster.model != "exchangeable" or roster.new_setting_independent_draw is False
     ):
         return _reason("interval_not_qualified", reason="new_setting_not_an_independent_draw")
-    k = len(roster.members)
-    k_measured, past = _study_count_limit(roster, records, component)
-    if past == "refuse" and k > k_measured and (roster.scale, component) in _QUALIFIED_INTERVALS:
-        return _reason(
-            "interval_not_qualified",
-            reason="study_count_outside_qualified_range",
-            k=k,
-            k_measured=k_measured,
-        )
     if qualifications:
         reason = "member_checks_not_met"
     elif (roster.scale, component) not in _QUALIFIED_INTERVALS:
         reason = "estimated_se_not_qualified"
+    elif (
+        roster.scale == "percent"
+        and component == "exchangeable"
+        and mean_scale is not None
+        and (skew := percent_range_reason(records, mean_scale)) is not None
+        and skew.code == "synthesis.interval_not_qualified"
+    ):
+        return skew
     else:
         return None
     return _reason("interval_not_qualified", reason=reason)
+
+
+def _unadjusted_percent(
+    records: Sequence[Replication],
+) -> tuple[list[float], list[tuple[float, float]]]:
+    """Corrected lifts and relative variances of the unadjusted percent records."""
+    kept = [(r, q) for r in records if (q := r.relative_variances) is not None]
+    return [_effect(record) for record, _ in kept], [q for _, q in kept]
+
+
+def percent_range_reason(records: Sequence[Replication], se: float) -> EvidenceReason | None:
+    """What the bias left in an average of the records' corrected percent lifts does to a
+    range for it with standard error ``se``.
+
+    None while the bias is at most .05 ``se``; the caution ``synthesis.percent_skew`` to
+    .15 ``se``; past that, the reason the range is withheld, ``percent_skew_too_large``.
+    Each carries the ratio as ``leftover_bias``. Only unadjusted records hold the relative
+    variances that measure it, so their bias counts by their share of the set, and a set
+    of CUPED records has none.
+    """
+    lifts, relative = _unadjusted_percent(records)
+    if not lifts:
+        return None
+    ratio = len(lifts) / len(records) * leftover_bias_ratio(lifts, se, relative)
+    if ratio <= _PERCENT_SHOWN:
+        return None
+    if ratio <= _PERCENT_CAUTIONED:
+        return _reason("percent_skew", leftover_bias=ratio)
+    return _reason("interval_not_qualified", reason="percent_skew_too_large", leftover_bias=ratio)
+
+
+def percent_average_excess(records: Sequence[Replication]) -> float:
+    """Variance to add to an equal-weight average of the records' percent lifts: each
+    unadjusted record's log ratio varies more than its standard error says, by
+    ``percent_excess_variance`` on average, and the K records' average by that over K for
+    each one's share of the set."""
+    lifts, relative = _unadjusted_percent(records)
+    if not lifts:
+        return 0.0
+    return len(lifts) * percent_excess_variance(lifts, relative) / len(records) ** 2
 
 
 def _display(
@@ -1074,6 +1116,15 @@ def _note_summary_rows(result: SynthesisResult, rows: SummaryRows) -> None:
     result._summary_rows = rows
 
 
+def _effect(record: Replication) -> float:
+    """The estimate ``record`` contributes: an unadjusted percent lift less its
+    small-sample bias, else the estimate as recorded."""
+    assert record.y is not None  # only records with an estimate are combined
+    if record.relative_variances is None:
+        return record.y
+    return corrected_log_ratio(record.y, *record.relative_variances)
+
+
 def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> SynthesisResult:
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
@@ -1089,18 +1140,24 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
             _Study(experiment_id=r.member.experiment_id, omission_reason=blocked) for r in ordered
         )
     else:
-        pairs = [(r.y, r.se) for r in ordered if r.y is not None and r.se is not None]
+        pairs = [(_effect(r), r.se) for r in ordered if r.y is not None and r.se is not None]
         effects, errors = zip(*pairs, strict=True)
         fit = fit_mean(effects, errors, model=roster.model)
         mean = _mean_result(
-            roster, fit, _qualification_reason(roster, ordered, qualifications, roster.model)
+            roster,
+            fit,
+            _qualification_reason(
+                roster, ordered, qualifications, roster.model, fit.interval_scale
+            ),
         )
         prediction = _prediction(
             roster,
             effects,
             errors,
             fit.estimate,
-            _qualification_reason(roster, ordered, qualifications, "prediction"),
+            _qualification_reason(
+                roster, ordered, qualifications, "prediction", fit.interval_scale
+            ),
         )
         heterogeneity = _Heterogeneity(
             q=fit.q,

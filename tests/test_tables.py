@@ -4278,6 +4278,7 @@ _SYNTHESIS_REASONS = (
     "synthesis.covariate_fill_share_unmeasured",
     "synthesis.assumptions_defaulted",
     "synthesis.study_count_beyond_measured",
+    "synthesis.percent_skew",
     "run_not_added",
     "summary_missing",
     "summary_not_adjusted",
@@ -4285,11 +4286,11 @@ _SYNTHESIS_REASONS = (
     "estimation.tails.unresolvable",
 )
 _QUALIFICATIONS = (
-    "study_count_outside_qualified_range",
     "setting_effect_distribution_unspecified",
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
+    "percent_skew_too_large",
 )
 _NOT_ESTIMATED = "Spread between experiments not estimated: "
 
@@ -4699,6 +4700,34 @@ def test_member_check_notes_name_each_failed_check_and_its_experiments(checked_r
 
 
 @pytest.mark.integration
+def test_long_member_lists_name_ten_and_say_where_all_are(tmp_path):
+    pytest.importorskip("coeftable")
+    from increment.synthesis import capture
+    from tests.portfolio.test_track_record import _archive, _id, _rows
+    from tests.test_replication_evidence import _member, _terminal
+
+    undeclared = [
+        capture(
+            _member(eid).model_copy(update={"finite_variance": None}),
+            _terminal(eid, n_control=200, n_treat=200),
+            scale="difference",
+        )
+        for eid in map(_id, range(12))
+    ]
+    from_table = _archive(tmp_path, [_id(i) for i in range(12)]).combine(
+        "checkout-v1", scale="difference", summaries=_rows(range(12))
+    )
+    for where, result in (
+        ("qualifications", _synthesis(undeclared)),
+        ("summary_rows", from_table),
+    ):
+        notes = _source_notes(synthesis_table(result).gt().as_raw_html())
+        listed = [note for note in notes if f"and 2 more (listed in {where}" in note]
+        assert listed
+        assert all(_id(9) in note and _id(10) not in note for note in listed)
+
+
+@pytest.mark.integration
 def test_filled_covariate_caution_is_a_note_below_the_table():
     pytest.importorskip("coeftable")
     from increment.synthesis import synthesize
@@ -4740,7 +4769,7 @@ def test_assumed_declarations_note_names_only_what_was_assumed():
 
 
 @pytest.mark.integration
-def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
+def test_percent_table_shows_percent_change_and_withholds_overflow():
     pytest.importorskip("coeftable")
     import math
 
@@ -4751,10 +4780,10 @@ def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
 
     members = tuple(_member(f"checkout-{market}") for market in "abc")
     records = tuple(
-        capture(member, _terminal(member.experiment_id, effect=effect), scale="log_ratio")
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="percent")
         for member, effect in zip(members, (0.2, 0.1, -0.3), strict=True)
     )
-    result = _synthesis(records, scale="log_ratio")
+    result = _synthesis(records, scale="percent")
     percent = ct.Percent(scale=100.0, decimals=1)
     frame = {row["experiment_id"]: row for row in result.to_frame(backend="polars").to_dicts()}
     html = synthesis_table(result).gt().as_raw_html()
@@ -4824,8 +4853,11 @@ _TRACK_CAUTIONS = {
     "track_record.average_corrected": {"experiment_ids": ("t-02",)},
     "track_record.many_monitored": {"monitored": 300, "experiments": 500},
     "track_record.finite_variance_assumed": {"metric": "revenue"},
+    "track_record.positive_ratio_scale_assumed": {"metric": "revenue"},
     "track_record.few_experiments": {"experiments": 2},
     "track_record.no_decision_rule": {"experiment_ids": ("t-01", "t-02")},
+    "track_record.percent_corrected": {"experiment_ids": ("t-01", "t-02")},
+    "synthesis.percent_skew": {"leftover_bias": 0.08},
 }
 # Every reason an experiment can be left out for, with a context of its shape.
 _TRACK_LEFT_OUT = {
@@ -4849,7 +4881,9 @@ _TRACK_LEFT_OUT = {
 }
 
 
-def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
+def _track_record(
+    *, cautions=(), withheld=None, left_out=(), scale=1.0, percent=False, range_withheld=None
+):
     from datetime import UTC, datetime
 
     from increment._replication_evidence import EvidenceReason
@@ -4864,6 +4898,9 @@ def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
         else (0.5 * scale, 0.25 * scale, 0.75 * scale, 0.625 * scale)
     )
     upcoming = (None, None, None) if reason else (0.7, -3.0 * scale, 5.0 * scale)
+    if range_withheld is not None:
+        reason = EvidenceReason(code=range_withheld[0], context=range_withheld[1])
+        average = (average[0], None, None, average[3])
     included = [
         ExperimentLine(f"t-{i:02d}", "included", 0.1 * i, 0.3, None, (), "unknown", None)
         for i in range(1, 29)
@@ -4904,12 +4941,15 @@ def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
         experiments=(*included, *dropped),
         cautions=tuple(EvidenceReason(code=c, context=_TRACK_CAUTIONS[c]) for c in cautions),
         as_of=when,
+        scale="percent" if percent else "difference",
     )
 
 
 @pytest.mark.integration
 def test_track_record_table_shows_each_line_and_every_reason_in_words():
     pytest.importorskip("coeftable")
+    from dataclasses import replace
+
     from increment.tables import track_record_table
 
     def render(record):
@@ -4935,14 +4975,34 @@ def test_track_record_table_shows_each_line_and_every_reason_in_words():
     assert len(reasons) == len(_TRACK_LEFT_OUT) and len(set(reasons)) == len(reasons)
     assert all(reasons)
 
+    # A note names ten experiments and counts the rest.
+    record = _track_record(cautions=("track_record.no_decision_rule",))
+    everyone = tuple(line.experiment_id for line in record.experiments)
+    crowded = record.cautions[0].model_copy(update={"context": {"experiment_ids": everyone}})
+    note = " ".join(render(replace(record, cautions=(crowded,)))[1])
+    assert "t-10 and 18 more" in note and "t-11" not in note
+
     for withheld in (
         ("track_record.too_few", {"experiments": 1}),
         ("track_record.infinite_variance", {"metric": "revenue"}),
+        ("track_record.not_positive_ratio_scale", {"metric": "revenue"}),
     ):
         rows, _ = render(_track_record(withheld=withheld))
         (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
         assert not any(re.search(r"\d\.\d\d", cell) for cell in average[1:-1])
         assert average[-1].strip() != "28 of 28 experiments" and len(average[-1]) > 30
+
+    # On the percent scale a log ratio of 0.5 shows as a 64.9% increase.
+    rows, _ = render(_track_record(percent=True))
+    (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
+    assert "64.9%" in average[1] and "28.4%" in average[2] and "111.7%" in average[2]
+    skewed = {"reason": "percent_skew_too_large", "leftover_bias": 0.2}
+    rows, _ = render(
+        _track_record(percent=True, range_withheld=("synthesis.interval_not_qualified", skewed))
+    )
+    (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
+    assert "64.9%" in average[1] and not re.search(r"\d", average[2])
+    assert 'scale="difference"' in average[-1]
 
 
 @pytest.mark.integration

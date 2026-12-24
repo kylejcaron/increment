@@ -182,16 +182,24 @@ def test_cell_selects_scale_specific_unshrunk_pair():
     member = _member("checkout-a")
     absolute_only = _terminal(member.experiment_id, origin=-2.5)
     additive = capture(member, absolute_only, scale="difference")
-    unavailable = capture(member, absolute_only, scale="log_ratio")
+    unavailable = capture(member, absolute_only, scale="percent")
     assert (additive.y, additive.se) == pytest.approx((1.0, sqrt(5 / 6)))
     assert additive.reference_df == pytest.approx(6.0)
     assert unavailable.y is None and unavailable.se is None and unavailable.reason is not None
 
     envelope = _terminal(member.experiment_id, prior=Normal(mu=2.0, sigma=0.001))
-    ratio = capture(member, envelope, scale="log_ratio")
+    ratio = capture(member, envelope, scale="percent")
     expected_se = sqrt((5 / 12) * (1 / 10.5**2 + 1 / 11.5**2))
     assert (ratio.y, ratio.se) == pytest.approx((log(11.5 / 10.5), expected_se))
     assert ratio.reference_df != additive.reference_df
+    # Each arm's variance of its mean, 5/12, over its mean squared.
+    assert ratio.relative_variances == pytest.approx((5 / 12 / 10.5**2, 5 / 12 / 11.5**2))
+    assert additive.relative_variances is None
+    stripped = json.loads(ratio.to_json())
+    del stripped["relative_variances"]
+    with pytest.raises(InvalidRequestError) as error:
+        Replication.from_json(json.dumps(stripped))
+    assert error.value.code == "synthesis.invalid_sampling_pair"
 
 
 def test_terminal_binding_rejects_rerun_or_shared_control():
@@ -488,10 +496,11 @@ def test_declared_cuped_captures_the_cuped_decision_cell():
     row = _role_cell(envelope, "decision").retained_row()
     member = _revenue_member(method=_CUPED)
     additive = capture(member, envelope, scale="difference")
-    ratio = capture(member, envelope, scale="log_ratio")
+    ratio = capture(member, envelope, scale="percent")
     assert (additive.y, additive.se) == (row.abs_diff, row.abs_se)
     assert row.lift is not None
     assert (ratio.y, ratio.se) == (row.lift.log_mean, row.lift.log_se)
+    assert ratio.relative_variances is None
     assert (additive.n_control, additive.n_treat) == (row.n_control, row.n_treat)
     assert additive.binding is not None
     assert additive.binding.identity.estimator_id == "randomized.cuped"
@@ -946,7 +955,7 @@ def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted, off
             Replication.from_json(capture(member, envelope, scale=scale).to_json())
             for envelope in runs
         ]
-        for scale in ("difference", "log_ratio")
+        for scale in ("difference", "percent")
     }
     for pair in records.values():
         assert [record.monitored for record in pair] == [False, True]
@@ -967,7 +976,7 @@ def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted, off
         "difference": _welch(*_arm_values(frame, pl.col("rev")))
         if method is None
         else (fixed_row.abs_diff, fixed_row.abs_se, fixed_row.abs_reference_df),
-        "log_ratio": None
+        "percent": None
         if log_row.lift is None
         else (log_row.lift.log_mean, log_row.lift.log_se, log_row.reference_df),
     }
@@ -981,6 +990,14 @@ def test_monitored_run_gives_the_fixed_run_estimate(kind, method, converted, off
             assert record.reference == "t"
             assert (record.y, record.se, record.reference_df) == pytest.approx(
                 expected[scale], rel=1e-9
+            )
+    # Recovered from the fixed row, and read from the monitored run's saved moments.
+    for record in records["percent"]:
+        if record.status == "available":
+            assert record.relative_variances == (
+                None
+                if method is not None
+                else pytest.approx(_relative(*_arm_values(frame, pl.col("rev"))), rel=1e-9)
             )
     fixed, monitored = records["difference"]
     assert_support(
@@ -1008,10 +1025,11 @@ def test_monitored_cuped_with_a_coefficient_fixed_in_advance_uses_the_saved_adju
         cell.retained_row() for cell in _analyzed(frame.with_columns(rev=adjusted), "mean").cells
     )
     assert fixed.lift is not None
-    record = capture(member, envelope, scale="log_ratio")
+    record = capture(member, envelope, scale="percent")
     assert (record.y, record.se, record.reference_df) == pytest.approx(
         (fixed.lift.log_mean, fixed.lift.log_se, fixed.reference_df), rel=1e-9
     )
+    assert record.relative_variances is None
 
 
 # Half a covariate SD at 200 units per arm: a Welch t near 5, past the 0.001 check.
@@ -1051,14 +1069,22 @@ def _capped(caps: Winsorization | None, method: Method | None = None) -> MetricS
     return MetricSpec(name="rev", type="mean", decision_method=method, winsorization=caps)
 
 
+def _relative(control: pl.Series, treatment: pl.Series) -> tuple[float, float]:
+    """Each arm's variance of its mean over its mean squared."""
+    return cast(
+        "tuple[float, float]",
+        tuple(
+            cast(float, s.var()) / (s.len() * cast(float, s.mean()) ** 2)
+            for s in (control, treatment)
+        ),
+    )
+
+
 def _log_welch(control: pl.Series, treatment: pl.Series) -> tuple[float, float, float]:
     """Log ratio of means, its delta-method standard error and Welch-Satterthwaite df."""
     arms = (control, treatment)
     means = [cast(float, series.mean()) for series in arms]
-    parts = [
-        cast(float, series.var()) / (series.len() * mean**2)
-        for series, mean in zip(arms, means, strict=True)
-    ]
+    parts = _relative(control, treatment)
     df = sum(parts) ** 2 / sum(part**2 / (s.len() - 1) for part, s in zip(parts, arms, strict=True))
     return log(means[1] / means[0]), sqrt(sum(parts)), df
 
@@ -1073,23 +1099,27 @@ def test_capped_run_gives_the_estimate_of_capped_data(method, inference):
     assert clipped["rev"].n_unique() < frame["rev"].n_unique() - 20
     envelope = _analyzed(frame, "mean", method, inference, metric=_capped(_FIXED_CAPS, method))
     member = _member("checkout-a", method=method)
+    arms = _arm_values(clipped, pl.col("rev"))
     if method is None:
-        arms = _arm_values(clipped, pl.col("rev"))
-        expected = {"difference": _welch(*arms), "log_ratio": _log_welch(*arms)}
+        expected = {"difference": _welch(*arms), "percent": _log_welch(*arms)}
     else:
         # CUPED: a fixed run of the capped outcome on the uncapped covariate.
         (row,) = (cell.retained_row() for cell in _analyzed(clipped, "mean", method).cells)
         assert row.lift is not None
         expected = {
             "difference": (row.abs_diff, row.abs_se, row.abs_reference_df),
-            "log_ratio": (row.lift.log_mean, row.lift.log_se, row.reference_df),
+            "percent": (row.lift.log_mean, row.lift.log_se, row.reference_df),
         }
-    for scale in ("difference", "log_ratio"):
+    for scale in ("difference", "percent"):
         record = Replication.from_json(capture(member, envelope, scale=scale).to_json())
         assert (record.caps, record.monitored) == (_CAPS, inference is not None)
         assert (record.y, record.se, record.reference_df) == pytest.approx(
             expected[scale], rel=1e-9
         )
+    # The capped outcome's spread, which the standard errors hold.
+    assert record.relative_variances == (
+        None if method is not None else pytest.approx(_relative(*arms), rel=1e-9)
+    )
     assert_support("capped_replication_synthesis", "from_unit_summary", record, stage="capture")
 
 

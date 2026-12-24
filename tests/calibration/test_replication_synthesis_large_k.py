@@ -65,28 +65,3 @@ def test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report(
     assert result.prediction.lower is not None
     assert result.cautions[-1].code == "synthesis.study_count_beyond_measured"
     assert dict(result.cautions[-1].context) == {"k": 1001, "k_measured": 1000}
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("cuped", [False, True])
-@pytest.mark.parametrize("component", ["exchangeable", "prediction"])
-def test_log_ratio_study_count_limit_is_visible_for_each_class(cuped, component):
-    from increment.synthesis import synthesize
-    from tests.test_replication_evidence import _roster
-    from tests.test_synthesis import _clones, _revenue_record
-
-    base = (
-        _revenue_record("base", scale="log_ratio")
-        if cuped
-        else _revenue_record("base", method=None, scale="log_ratio")
-    )
-    records = _clones(base, 31)
-    roster = _roster(*(record.member for record in records)).model_copy(
-        update={"model": "exchangeable", "scale": "log_ratio"}
-    )
-    result = synthesize(roster, records)
-    interval = result.mean if component == "exchangeable" else result.prediction
-    assert interval.interval_reason is not None
-    assert interval.interval_reason.context["reason"] == "study_count_outside_qualified_range"
-    assert interval.interval_reason.context["k"] == 31
-    assert interval.interval_reason.context["k_measured"] == 30

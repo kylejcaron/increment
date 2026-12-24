@@ -263,6 +263,59 @@ from the date given as `pinned_at` when it was
 give it the original date. Rows of a summary table passed as `summaries=` carry no
 date; with `as_of` they are used as they stand and named in a caution.
 
+## Percent changes
+
+To read each effect as a percent change, pass `scale="percent"`:
+
+```python
+import math
+
+in_percent = archive.track_record("checkout", store=store, scale="percent")
+average = in_percent.average
+print(
+    f"Average: {math.expm1(average.estimate):+.2%}",
+    f"({math.expm1(average.lower):+.2%} to {math.expm1(average.upper):+.2%})",
+)
+```
+
+<!-- output -->
+```text
+Average: +1.80% (+1.33% to +2.28%)
+```
+
+Every number on the record is then the log of the new group's average over the
+current group's; `math.expm1` turns one into a percent change, and
+`track_record_table` shows them that way. Three things differ from the
+difference scale:
+
+- **A small-sample correction.** The log of a noisy average runs low, so a
+  percent change leans toward the group whose average is noisier, most with small
+  or very uneven groups. The average and the next-experiment line use each change
+  less that lean; each experiment's own line keeps its estimate as measured. The
+  caution `track_record.percent_corrected` names them.
+- **Skewed outcomes.** Very skewed outcomes leave a small bias even after the
+  correction, and it does not shrink as experiments are added while the
+  average's range does. The record measures it from its own experiments. Past 5%
+  of the range's standard error, the caution `synthesis.percent_skew` says to
+  read the range as approximate; past 15%, the range is withheld with reason
+  `percent_skew_too_large` and the estimate stays: use `scale="difference"` for
+  a range. The next-experiment range has no such check. The average's range is
+  also widened for the extra spread of percent changes of skewed outcomes.
+- **CUPED with unequal groups** always uses the unadjusted estimate, since keeping
+  CUPED was measured on the difference scale only.
+
+On simulated programs of 10 to 1,000 experiments, from Normal to mostly zero
+revenue and conversions, with 200 to 100,000 units in the smaller group and
+splits up to 9 to 1, the average's range held the true average 94.9% to 95.1% of
+the time when shown, 93.4% to 94.4% when shown with the caution, and only 80% to
+90% in the programs where it was withheld. Of programs whose experiments all had
+at least 5,000 units in the smaller group, at most 7% were cautioned and almost
+none withheld ([validation](../reference/validation-evidence.md#ev-percent-scale)).
+
+A metric not declared with `positive_ratio_scale=True` on its `ArchivedMetric`
+is assumed to suit percent changes, with a caution. Launches do not add up in
+percent changes, so `shipped_impact` needs a record on the difference scale.
+
 ## What the launched experiments added up to
 
 The average is the effect per account in each experiment. It does not count how

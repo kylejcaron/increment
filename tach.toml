@@ -319,6 +319,7 @@ depends_on = [
   "increment.estimation.cuped.scalar",
   "increment.estimation.diagnostics",
   "increment.estimation.engine",
+  "increment.estimation.percent_effects",
   "increment.kernel.contracts",
   "increment.semantics",
 ]
@@ -359,6 +360,7 @@ depends_on = [
   "increment.errors",
   "increment.estimation._tails",
   "increment.estimation.meta",
+  "increment.estimation.percent_effects",
   "increment.estimation.replication",
   "increment.estimation.replication_prediction",
 ]
@@ -1185,6 +1187,11 @@ depends_on = [
   "increment.errors", "increment.estimation._fit_input", "increment.estimation._tail_inversion",
   "increment.estimation.replication",
 ]
+
+[[modules]]
+path = "increment.estimation.percent_effects"
+layer = "core"
+depends_on = []
 
 [[modules]]
 path = "increment.estimation.replication_prediction"

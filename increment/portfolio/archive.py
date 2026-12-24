@@ -1988,7 +1988,7 @@ class ExperimentArchive:
         summaries: IntoDataFrame | None = None,
         metric: str | None = None,
         model: Literal["common", "exchangeable"] = "exchangeable",
-        scale: Literal["difference", "log_ratio"],
+        scale: Literal["difference", "percent"],
         selection: Literal["outcome_independent"] = "outcome_independent",
         experiments: Sequence[str] | None = None,
         inclusion_rule: str | None = None,
@@ -2084,12 +2084,13 @@ class ExperimentArchive:
         inclusion_rule: str | None = None,
         planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
         as_of: datetime | None = None,
+        scale: Literal["difference", "percent"] = "difference",
     ) -> TrackRecord:
         """What a program's experiments achieved, what the next similar one may do, and
         how often they won.
 
         Selects and reads the experiments as ``combine`` does, from ``store``, ``summaries``
-        or both, on the difference scale, and judges each one alone. One that cannot be
+        or both, on ``scale``, and judges each one alone. One that cannot be
         used is left out and named with its reason: no run or row, no estimate, a failed
         assignment check, units lost after assignment, or a run ``combine`` would refuse.
         One whose result is less certain is included and named in a caution: assignment
@@ -2103,6 +2104,16 @@ class ExperimentArchive:
         capped unlike most of those with an estimate, no cap counting as one cap, is left
         out; with no single most common cap the set refuses, and ``experiments`` chooses.
         Other problems of the whole set refuse as in ``combine``.
+
+        ``scale="percent"`` gives each effect as a log ratio of the group means, shown by
+        ``track_record_table`` as a percent change. The two lines then use each unadjusted
+        lift less its small-sample bias, the average's range is widened for skewed
+        outcomes, and it is withheld, keeping the estimate, when the bias left after the
+        correction is too large for it; read it with ``scale="difference"`` then. Every
+        CUPED experiment whose slope was fitted to unequal groups uses its unadjusted
+        estimate. A metric not
+        declared with ``positive_ratio_scale`` is assumed to have it; declared without it,
+        both lines are unavailable. ``shipped_impact`` needs the difference scale.
 
         ``as_of`` gives the record as the archive stood then: the experiments registered
         by then, each with the run on record just before it, and the decisions, launches
@@ -2119,7 +2130,7 @@ class ExperimentArchive:
             program,
             method=method,
             model="exchangeable",
-            scale="difference",
+            scale=scale,
             selection="outcome_independent",
             keep_refusals=True,
             store=store,
@@ -2164,7 +2175,7 @@ class ExperimentArchive:
                 alternatives[eid] = unadjusted_alternative(
                     member,
                     handle.envelope(),
-                    scale="difference",
+                    scale=scale,
                     stopped_early=record.monitored,
                     open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
                 )
@@ -2188,7 +2199,7 @@ class ExperimentArchive:
         *,
         method: str,
         model: Literal["common", "exchangeable"],
-        scale: Literal["difference", "log_ratio"],
+        scale: Literal["difference", "percent"],
         selection: Literal["outcome_independent"],
         keep_refusals: bool,
         store: ResultsStore | None = None,
@@ -2332,7 +2343,7 @@ class ExperimentArchive:
         metric: str | None = None,
         experiments: Sequence[str] | None = None,
         model: Literal["common", "exchangeable"],
-        scale: Literal["difference", "log_ratio"],
+        scale: Literal["difference", "percent"],
         selection: Literal["outcome_independent", "outcome_selected", "unknown"],
         inclusion_rule: str | None = None,
         dependence: Literal["independent", "dependent", "unknown"] = "independent",
@@ -2377,7 +2388,7 @@ class ExperimentArchive:
         metric: str | None,
         experiments: Sequence[str] | None,
         model: Literal["common", "exchangeable"],
-        scale: Literal["difference", "log_ratio"],
+        scale: Literal["difference", "percent"],
         selection: Literal["outcome_independent", "outcome_selected", "unknown"],
         inclusion_rule: str | None,
         dependence: Literal["independent", "dependent", "unknown"],
@@ -2826,7 +2837,7 @@ class ExperimentArchive:
     def _record(
         self,
         member: Member,
-        scale: Literal["difference", "log_ratio"],
+        scale: Literal["difference", "percent"],
         resolved: _OnRecord,
         handle: RunHandle | None,
         *,

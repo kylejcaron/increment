@@ -234,7 +234,7 @@ cuped_records = [
 ]
 cuped_result = synthesize(cuped_roster, cuped_records)
 assert cuped_result.mean.point is not None and abs(cuped_result.mean.point + 1 / 3) < 1e-9
-assert cuped_result.qualification_version == "replication_v2"
+assert cuped_result.qualification_version == "replication_v5"
 assert cuped_result.mean.lower is not None and cuped_result.prediction.lower is not None
 
 try:
@@ -247,7 +247,7 @@ else:
 
 The combined point is the same −$0.33 per account. Both intervals are offered:
 a set with a CUPED estimate is checked against the intervals qualified for
-CUPED estimates, recorded as `qualification_version="replication_v2"` (see the
+CUPED estimates, recorded as `qualification_version="replication_v5"` (see the
 conditions [below](#read-the-reasons-before-drawing-a-conclusion)). The member
 declared unadjusted refuses the CUPED run, because that run has no unadjusted
 estimate; the run would need `Method.unadjusted()` as a sensitivity method.
@@ -282,12 +282,38 @@ experiment whose covariate fills missing pre-period values (`missing="zero"` or
 were checked with 30% of units filled (its `measured_share`), and a saved
 result does not record how many units each experiment filled.
 
-- `difference` combines additive effects in the metric's units. `log_ratio`
+- `difference` combines additive effects in the metric's units. `percent`
   combines log ratios of two positive arm means on an ordinary mean or
   conversion metric.
   Its `display_point` is the resulting ratio minus one, not an arithmetic
   average of experiment-level percentage lifts. A ratio *metric* such as
   revenue per order is a different analysis.
+- A group's average is a noisy estimate, and the log of a noisy average runs
+  low by about half its relative variance: the variance of the average divided
+  by the average squared. A lift therefore leans toward the group with the
+  noisier average, most with small or very uneven groups. Before combining,
+  each unadjusted lift is moved by half the difference between its groups'
+  relative variances (Lajeunesse 2015). A run keeps no group variances, so they
+  are recovered from its saved standard errors and group averages; a summary
+  table row and a run checked as it ran give them directly. The record keeps
+  them as `relative_variances`, and its `y` stays the run's own estimate, so
+  each experiment row matches its readout while the combined rows use the
+  corrected lifts. A CUPED lift is combined as estimated.
+- Very skewed outcomes leave a small bias after that correction, and the bias
+  does not shrink as experiments are added while the combined interval does.
+  The set's own lifts and relative variances measure how large it is against
+  the interval's standard error. Up to 5% of it, the interval is shown. From 5%
+  to 15%, it is shown with the caution `synthesis.percent_skew`
+  (`leftover_bias`, the measured share). Past 15%, `mean.interval_reason` is
+  `synthesis.interval_not_qualified` with reason `percent_skew_too_large` and
+  the combined estimate stays; combine on `scale="difference"` for an
+  interval. CUPED records keep no relative variances, so in a set with CUPED
+  experiments only the unadjusted ones count, by their share of the set. On
+  simulated sets of 10 to 1,000 experiments, shown intervals covered about 95%.
+  The rule was met up to 1,000 experiments in two of three runs; at 1,000, with
+  heavy-tailed outcomes and uneven groups, a caution can be missing slightly
+  more often than the rule asks (94% flagged against 95%)
+  ([validation](../reference/validation-evidence.md#ev-percent-scale)).
 - If a registered experiment has no archived final result, use
   `Replication.missing(member, scale=roster.scale, reason="terminal_not_saved")`.
   The result retains that slot and withholds the combined estimate rather than
@@ -335,7 +361,7 @@ result does not record how many units each experiment filled.
   the units without an outcome could be missing for another reason, so the
   combined estimate is withheld with `synthesis.incomplete_assigned_outcomes`.
 - A conversion contributes its difference in conversion rates with the Welch
-  standard error, as a mean does. On the log-ratio scale, it contributes the log
+  standard error, as a mean does. On the percent scale, it contributes the log
   ratio of its conversion rates and that ratio's standard error, computed from
   its counts as for a mean, whether it was read at one fixed look or checked as
   it ran. A group with no conversions has no log ratio, so the experiment is
@@ -348,23 +374,19 @@ result does not record how many units each experiment filled.
   descriptive.
   The common-effect interval is withheld on both scales: on the difference
   scale it failed [qualification](../reference/validation-evidence.md#ev-replication-synthesis),
-  and on the log-ratio scale it can undercover for skewed metrics with unequal
+  and on the percent scale it can undercover for skewed metrics with unequal
   arms. The common estimate is still available; combine with
   `model="exchangeable"` for an interval.
-- On the difference scale, a set without a CUPED estimate has no limit on the
-  number of experiments: its intervals were
-  [checked up to 1,000](../reference/validation-evidence.md#ev-replication-synthesis-large-k),
-  and a larger set keeps them with the caution
-  `synthesis.study_count_beyond_measured` (`k`, `k_measured`). That evidence
-  stops at 1,000 experiments. The new-setting interval still relies on roughly
-  Normal setting effects, and a bias shared by experiments does not shrink as
-  more experiments are added. On the
-  log-ratio scale, or with a CUPED estimate, intervals are checked up to 30
-  experiments; with more, combine at most 30 chosen without looking at their
-  results, such as the 30 most recent: pass their IDs to
-  `combine(..., experiments=[...])` and say how you chose them in
-  `inclusion_rule`, for example
-  `inclusion_rule="The 30 most recent experiments by launch date."`
+- No set has a limit on the number of experiments. Intervals were checked up to
+  1,000 experiments: on the difference scale without CUPED
+  ([large sets](../reference/validation-evidence.md#ev-replication-synthesis-large-k)),
+  on the percent scale and with CUPED estimates at equal groups
+  ([percent scale](../reference/validation-evidence.md#ev-percent-scale) and
+  [track record](../reference/validation-evidence.md#ev-program-track-record)).
+  A larger set keeps them with the caution
+  `synthesis.study_count_beyond_measured` (`k`, `k_measured`). The new-setting
+  interval still relies on roughly Normal setting effects, and a bias shared by
+  experiments does not shrink as more experiments are added.
 - A set that includes a CUPED estimate keeps its combined point, spread,
   weights and leave-one-out estimates, and gets the exchangeable mean and
   new-effect intervals on both scales, which were
@@ -1153,13 +1175,10 @@ A combined interval needs several conditions; when one fails, the estimate
 stays and `mean.interval_reason` or `prediction.interval_reason` is
 `synthesis.interval_not_qualified` with a `reason`:
 
-- `study_count_outside_qualified_range` (with `k` and `k_measured`): on the
-  log-ratio scale, or with a CUPED estimate, intervals are checked only up to
-  30 experiments; a campaign to check more is tracked as internal issue
-  `7q4h`. Until then, combine at most 30 chosen without looking at their
-  results, such as the 30 most recent: `combine(..., experiments=[...])` with
-  `inclusion_rule=` saying how you chose them. The difference scale without
-  CUPED has no such limit.
+- `percent_skew_too_large` (the mean only, with `leftover_bias`): on the
+  percent scale, the bias skewed outcomes leave after the correction is more
+  than 15% of the interval's standard error. Combine on `scale="difference"`
+  for an interval.
 - `setting_effect_distribution_unspecified`: the set states
   `setting_effects="unspecified"`. Pass `"approximately_normal"`, or leave it
   out to assume it, if true effects vary between settings roughly like a
@@ -1182,7 +1201,7 @@ stays and `mean.interval_reason` or `prediction.interval_reason` is
       that does.
     - `finite_variance_not_declared` or `positive_ratio_scale_not_declared`:
       declare `finite_variance=True`, or `positive_ratio_scale=True` for
-      `log_ratio`, on the program's `ArchivedMetric` with
+      `percent`, on the program's `ArchivedMetric` with
       `add_program(..., replace=True)`, when it holds for the metric.
     - `covariate_imbalance` or `allocation_not_qualified`: a CUPED experiment
       falls short, as
@@ -1237,7 +1256,7 @@ combined rows only.
 
 A combined interval needs, from every experiment, observed arms of at least
 200 units each, `finite_variance=True`, `positive_ratio_scale=True` on the
-`log_ratio` scale, and no assignment check that found an imbalance; a CUPED
+`percent` scale, and no assignment check that found an imbalance; a CUPED
 experiment also needs equal registered planned counts and no covariate
 imbalance warning. When an experiment misses one of these and that is the
 reason the interval is withheld, the combined row's Note says so, and the notes
@@ -1262,7 +1281,7 @@ statistic at a time, each followed by how to read it:
   values are on the result as `heterogeneity.i2`, `i2_lb` and `i2_ub`.
 - **τ** is the estimated spread of the true effects between settings, in the
   metric's unit on the `difference` scale and on the log-ratio scale on
-  `log_ratio`. A common-effect set does not estimate it, because its model
+  `percent`. A common-effect set does not estimate it, because its model
   assumes the true effects do not differ.
 
 When the combined estimate is withheld, the spread is not estimated either, and
