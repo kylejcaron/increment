@@ -72,7 +72,7 @@ Contrasts: absolute `D = L_t − L_c`; relative on the log scale `G = log(L_t / 
 - Tails only through `sf`, `isf`, `cdf`, `logsf`; never `1 − alpha`.
 
 Unavailable (fields `None`, `reason` set; never raise for data found in a cell): either `n_j < 2` → `too_few_units` (levels and `diff` still reported when both arms have at least one unit and the levels are defined); a ratio denominator mean of 0 → `zero_denominator`; adjusted and the `θ` denominator is 0 → `constant_covariate`; `V_D = 0` → `zero_variance` (levels and `diff` still reported); `L_c ≤ 0` or `L_t ≤ 0` → `nonpositive_level` (absolute fields still reported, lift fields `None`); a level or sd outside the range below → `out_of_range`.
-A variance part `V_j = g_jᵀ S_j g_j / n_j` that is not larger than 64 machine epsilons times the sum of the absolute values of its terms `|g_a S_ab g_b| / n_j` is rounding noise and counts as exactly 0 (for example a ratio metric whose units all share one ratio).
+A variance part `V_j = g_jᵀ S_j g_j / n_j` that is not larger than `max(64, n_j)` machine epsilons times the sum of the absolute values of its terms `|g_a S_ab g_b| / n_j` is rounding noise and counts as exactly 0 (for example a ratio metric whose units all share one ratio); sums over `n_j` units can be off by `n_j` rounding steps.
 
 ## Planning (normal reference on the log ratio)
 `Baseline.mean(mean, sd, *, rho=0.0)`, `Baseline.conversion(rate, *, rho=0.0)`, `Baseline.ratio(numerator_mean, denominator_mean, numerator_sd, denominator_sd, correlation, *, rho=0.0)`. `rho` is the correlation between the metric and its covariate.

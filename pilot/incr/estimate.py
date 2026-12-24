@@ -10,7 +10,7 @@ from incr.errors import LARGEST, MAX_UNITS, SMALLEST, InternalError, check_alpha
 from incr.moments import Moments
 
 KINDS = ("mean", "ratio", "conversion")
-NOISE = 64 * np.finfo(float).eps
+EPS = np.finfo(float).eps
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +63,11 @@ def _level(parts: np.ndarray) -> tuple[float, np.ndarray]:
 def _spread(gradients: np.ndarray, covs: tuple, dfs: tuple) -> tuple[float, float | None]:
     """Variance of a contrast from its gradient in each arm's means, and its Satterthwaite df."""
     parts = []
-    for g, cov in zip(gradients, covs, strict=True):
+    for g, cov, df in zip(gradients, covs, dfs, strict=True):
         part, terms = g @ cov @ g, np.abs(g) @ np.abs(cov) @ np.abs(g)
         # A part within rounding of its own terms is an exact zero, as when all units share a ratio.
-        parts.append(0.0 if part <= NOISE * terms < inf else part)
+        # Sums over n units can be off by n rounding steps.
+        parts.append(0.0 if part <= max(64, df + 1) * EPS * terms < inf else part)
     v_c, v_t = parts
     variance = v_c + v_t
     if not 0 < variance < inf:
