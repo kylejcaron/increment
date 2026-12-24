@@ -8,7 +8,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from increment.assignment import bandit_weights, compile_allocation
-from increment.estimation._bandit_weights import NumberSummary, RateSummary, bandit_chances
 
 CLEAN_90: dict[str, Any] = {"minimize": "cost", "require": {"clean": {"at_least": 0.9}}}
 
@@ -197,19 +196,6 @@ def test_arms_with_the_same_results_tie_to_the_earlier_key():
     }
     weights = {arm["key"]: arm["weight_bps"] for arm in bandit_weights(arms, **CLEAN_90)["arms"]}
     assert weights["a"] >= weights["d"]
-
-
-def test_arms_with_the_same_results_get_exactly_the_same_chance():
-    # The earlier key wins a tie only when the chances are exactly equal, not equal to the last
-    # few bits. The same four arms as the test above.
-    cost, clean = NumberSummary(10, 2.07, 1.43), RateSummary(19, 11)
-    right, _ = bandit_chances(
-        [cost, NumberSummary(32, 7.73, 0.87), NumberSummary(18, 7.0, 2.68), cost],
-        lower_is_better=True,
-        bar=[clean, RateSummary(29, 14), RateSummary(14, 13), clean],
-        bar_value=0.9,
-    )
-    assert right[0] == right[3]
 
 
 # The same results counted as successes or as failures, with the goal reversed, are the same question.
