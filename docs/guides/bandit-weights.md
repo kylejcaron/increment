@@ -397,8 +397,10 @@ it. To confirm the difference first, run a fixed split sized with
 - **Groups of units.** Call the function once per group, each with its own
   results.
 - **Logged-policy evaluation.** For now the saved decisions are for your own
-  records: [logged-policy evaluation](logged-policy.md) refuses a log made
-  with weights that change as results arrive.
+  records.
+  [Logged-policy evaluation](logged-policy.md#assumptions-and-guarantee) does
+  not support weights that change as results arrive, and it refuses a log that
+  records each update as its own version.
 
 ## Refusals
 
