@@ -8,6 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from increment.assignment import bandit_weights, compile_allocation
+from increment.errors import InvalidRequestError
 
 CLEAN_90: dict[str, Any] = {"minimize": "cost", "require": {"clean": {"at_least": 0.9}}}
 
@@ -279,6 +280,7 @@ SAME_OUTPUT = [
         OWNER,
     ),
     ("a whole float as a count", _owner(a__cost__n=80.0), OWNER),
+    ("a whole NumPy float32 as a count", _owner(a__cost__n=np.float32(80)), OWNER),
     (
         "a metric the goal does not name",
         {key: {**arm, "minutes": N(5, 3.0, 1.0)} for key, arm in OWNER.items()},
@@ -307,6 +309,100 @@ SAME_OUTPUT = [
 )
 def test_equivalent_inputs_give_the_same_output(arms, same_as):
     assert bandit_weights(arms, **CLEAN_90) == bandit_weights(same_as, **CLEAN_90)
+
+
+BOTH_OPS = {"clean": {"at_least": 0.9, "at_most": 1}}
+TWO_BARS = {"clean": {"at_least": 0.9}, "cost": {"at_most": 5}}
+RATE_AS_NUMBER = arms_of(cost=[N(0, 0.0, None)] * 2, clean=[R(0, 0), N(0, 0.0, None)])
+# arms, goal, code, field
+REFUSALS = [
+    (OWNER, {}, "bandit.invalid_goal", "minimize"),
+    (OWNER, {"minimize": "cost", "maximize": "clean"}, "bandit.invalid_goal", "minimize"),
+    (OWNER, {"maximize": ""}, "bandit.invalid_goal", "maximize"),
+    (OWNER, {"minimize": "tokens"}, "bandit.invalid_goal", "minimize"),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"speed": {"at_least": 1}}},
+        "bandit.invalid_goal",
+        "require",
+    ),
+    (OWNER, {"minimize": "cost", "require": TWO_BARS}, "bandit.invalid_goal", "require"),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"cost": {"at_most": 5}}},
+        "bandit.invalid_goal",
+        "require",
+    ),
+    (OWNER, {"minimize": "cost", "require": BOTH_OPS}, "bandit.invalid_goal", "require.clean"),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"clean": {"above": 0.9}}},
+        "bandit.invalid_goal",
+        "require.clean",
+    ),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"clean": {"at_least": "0.9"}}},
+        "bandit.invalid_goal",
+        "require.clean.at_least",
+    ),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"clean": {"at_least": 1.0}}},
+        "bandit.invalid_goal",
+        "require.clean.at_least",
+    ),
+    (
+        OWNER,
+        {"minimize": "cost", "require": {"clean": {"at_most": 0}}},
+        "bandit.invalid_goal",
+        "require.clean.at_most",
+    ),
+    (
+        OWNER,
+        {"maximize": "clean", "require": {"cost": {"at_most": float("inf")}}},
+        "bandit.invalid_goal",
+        "require.cost.at_most",
+    ),
+    (
+        OWNER,
+        {"maximize": "clean", "require": {"cost": {"at_most": 1e101}}},
+        "bandit.invalid_goal",
+        "require.cost.at_most",
+    ),
+    ([OWNER["a"], OWNER["b"]], CLEAN_90, "bandit.invalid_results", "arms"),
+    ({"a": OWNER["a"]}, CLEAN_90, "bandit.invalid_results", "arms"),
+    ({f"arm{i}": EMPTY["a"] for i in range(51)}, CLEAN_90, "bandit.invalid_results", "arms"),
+    ({"": EMPTY["a"], "b": EMPTY["b"]}, CLEAN_90, "bandit.invalid_results", "arms"),
+    ({"a": 3, "b": EMPTY["b"]}, CLEAN_90, "bandit.invalid_results", "arms.a"),
+    (
+        {"a": EMPTY["a"], "b": {"cost": N(0, 0.0, None)}},
+        CLEAN_90,
+        "bandit.invalid_results",
+        "arms.b",
+    ),
+    (RATE_AS_NUMBER, CLEAN_90, "bandit.invalid_results", "arms.b.clean"),
+    (_owner(a__cost__total=18.4), CLEAN_90, "bandit.invalid_results", "arms.a.cost"),
+    (_owner(a__cost__n=-1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
+    (_owner(a__cost__n=1.5), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
+    (_owner(a__cost__n=True), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
+    (_owner(a__cost__n=2**53), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
+    (_owner(a__clean__successes=81), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
+    (_owner(a__cost__mean=float("inf")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
+    (_owner(a__cost__mean=1e200), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
+    (_owner(a__cost__sd=None), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
+    (_owner(a__cost__sd=-0.1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
+    (_owner(a__cost__sd=NAN), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
+]
+
+
+@pytest.mark.grid("one row for each way an input can be wrong")
+@pytest.mark.parametrize(("arms", "goal", "code", "field"), REFUSALS)
+def test_refusals_name_the_code_and_field(arms, goal, code, field):
+    with pytest.raises(InvalidRequestError) as raised:
+        bandit_weights(arms, **goal)
+    assert raised.value.code == code
+    assert raised.value.context["field"] == field
 
 
 def test_units_and_offsets_do_not_change_the_answer():
