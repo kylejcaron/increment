@@ -25,9 +25,9 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 _MAX_ARMS = 50
 _MAX_COUNT = 2**53 - 1
-# A larger mean, sd or bar overflows inside the rule.
-_LARGEST = 1e100
-_SIZE_REASON = "must be a finite number no larger in size than 1e100"
+# The rule squares a mean, sd or bar: a larger one overflows, a smaller nonzero one becomes 0.
+_SMALLEST, _LARGEST = 1e-100, 1e100
+_SIZE_REASON = "must be 0, or between 1e-100 and 1e100 in size"
 _TOTAL_BPS = 10_000
 # One unit in ten goes to an arm picked evenly; the rest follow the chance of being the right pick.
 _EXPLORING_SHARE = 0.10
@@ -60,7 +60,10 @@ def _mapping(value: object) -> Mapping[str, object] | None:
 
 
 def _real(value: object) -> float | None:
-    """Read a finite real number at most 1e100 in size, such as a NumPy scalar; else ``None``."""
+    """Read a real number, such as a NumPy scalar, that is 0 or of a size the rule can square.
+
+    Anything else is ``None``.
+    """
     if isinstance(value, bool) or not isinstance(value, Real):
         return None
     try:
@@ -68,7 +71,7 @@ def _real(value: object) -> float | None:
     except OverflowError:
         # An integer too large for a float.
         return None
-    return number if abs(number) <= _LARGEST else None
+    return number if number == 0 or _SMALLEST <= abs(number) <= _LARGEST else None
 
 
 def _whole(value: object) -> int | None:
@@ -124,9 +127,7 @@ def _arm_results(arms: object) -> tuple[tuple[str, ...], list[Mapping[str, objec
         )
     for key in by_key:
         if not _is_scalar(key):
-            _invalid_results(
-                "arms", "must have keys that are nonempty strings of Unicode scalar values"
-            )
+            _invalid_results("arms", "must have keys that are nonempty text strings")
         if _hash_bytes(key) is None:
             _invalid_results("arms", "must have keys shorter than 4 GB when encoded as UTF-8")
     keys = tuple(sorted(by_key))
@@ -203,7 +204,7 @@ def _summaries(
             if sd is None or sd < 0:
                 _invalid_results(
                     f"arms.{key}.{metric}.sd",
-                    "must be a finite number from 0 through 1e100 when n is 2 or more",
+                    "must be 0, or from 1e-100 through 1e100, when n is 2 or more",
                 )
         sds.append(sd)
 

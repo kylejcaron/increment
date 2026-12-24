@@ -370,6 +370,12 @@ REFUSALS = [
         "bandit.invalid_goal",
         "require.cost.at_most",
     ),
+    (
+        OWNER,
+        {"maximize": "clean", "require": {"cost": {"at_most": 1e-101}}},
+        "bandit.invalid_goal",
+        "require.cost.at_most",
+    ),
     ([OWNER["a"], OWNER["b"]], CLEAN_90, "bandit.invalid_results", "arms"),
     ({"a": OWNER["a"]}, CLEAN_90, "bandit.invalid_results", "arms"),
     ({f"arm{i}": EMPTY["a"] for i in range(51)}, CLEAN_90, "bandit.invalid_results", "arms"),
@@ -390,9 +396,11 @@ REFUSALS = [
     (_owner(a__clean__successes=81), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
     (_owner(a__cost__mean=float("inf")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=1e200), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
+    (_owner(a__cost__mean=-1e-101), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__sd=None), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
     (_owner(a__cost__sd=-0.1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
     (_owner(a__cost__sd=NAN), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
+    (_owner(a__cost__sd=1e-161), CLEAN_90, "bandit.invalid_results", "arms.a.cost.sd"),
 ]
 
 
@@ -462,6 +470,8 @@ def test_weights_feed_the_allocation_evaluator():
 
 
 _COUNT = st.integers(min_value=0, max_value=60)
+# An sd is 0 or at least 1e-100; a smaller one is refused.
+_SD = st.just(0.0) | st.floats(1e-100, 20.0)
 
 
 @st.composite
@@ -470,9 +480,7 @@ def _results(draw):
     for index in range(draw(st.integers(min_value=2, max_value=4))):
         n, q = draw(_COUNT), draw(_COUNT)
         arms[f"arm{index}"] = {
-            "cost": N(
-                n, draw(st.floats(0.01, 50.0)), draw(st.floats(0.0, 20.0)) if n > 1 else None
-            ),
+            "cost": N(n, draw(st.floats(0.01, 50.0)), draw(_SD) if n > 1 else None),
             "clean": R(q, draw(st.integers(min_value=0, max_value=q))),
         }
     return arms
