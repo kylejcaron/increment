@@ -110,8 +110,7 @@ def _basis_points(chances: Sequence[float]) -> list[int]:
     # A value within 1e-9 below a whole number is that number.
     weights = [math.floor(value + 1e-9) for value in raw]
     # Leftover points go to the largest remainders; the stable sort lets the earlier key win a tie.
-    # Rounding the remainders makes arms with the same results tie exactly.
-    by_remainder = sorted(range(len(raw)), key=lambda index: -round(raw[index] - weights[index], 9))
+    by_remainder = sorted(range(len(raw)), key=lambda index: weights[index] - raw[index])
     for index in by_remainder[: _TOTAL_BPS - sum(weights)]:
         weights[index] += 1
     return weights
