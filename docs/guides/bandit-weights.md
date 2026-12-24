@@ -383,7 +383,8 @@ the goal cannot be used:
 means the results cannot be used:
 
 - fewer than 2 arms, or more than 50;
-- an arm key that is not a nonempty string;
+- an arm key that is not a nonempty string of valid Unicode text, or that is
+  4 GB or more when encoded as UTF-8;
 - an arm that lacks a metric the goal names;
 - a metric that is a number in one arm and yes or no in another;
 - an unknown field in a summary;
