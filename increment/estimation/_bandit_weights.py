@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -74,12 +75,15 @@ def _rate_averages(
 
 def _number_start(
     summaries: Sequence[NumberSummary], bar_value: float | None
-) -> tuple[float, float]:
-    """Return where the imaginary result sits and the spread of all results together."""
+) -> tuple[float, float, Sequence[NumberSummary]]:
+    """Return where the imaginary result sits, the spread of all results together, and the arms.
+
+    The arms come back as the rule reads them: unchanged, unless the metric is flat.
+    """
     observed = [summary for summary in summaries if summary.n]
     total = sum(summary.n for summary in observed)
     if not total:
-        return (0.0 if bar_value is None else bar_value), 1.0
+        return (0.0 if bar_value is None else bar_value), 1.0, summaries
     # Centred on one arm's mean, so a large common offset does not cost precision.
     anchor = observed[0].mean
     average = anchor + sum(s.n * (s.mean - anchor) for s in observed) / total
@@ -88,18 +92,27 @@ def _number_start(
         (0.0 if s.sd is None else (s.n - 1) * s.sd**2) + s.n * (s.mean - average) ** 2
         for s in observed
     )
-    if total >= 2 and squares > 0.0:
-        return c, squares / (total - 1)
-    # The spread cannot be measured, so the distance to the start is the only scale there is.
-    gap = (average - c) ** 2
-    return c, gap if gap > 0.0 else 1.0
+    # A mean of identical values carries rounding error, at most this much for a mean of ``total``
+    # values. Spread within it is not real spread.
+    tolerance = min(total * sys.float_info.epsilon, 1e-6) * max(abs(s.mean) for s in observed)
+    if total >= 2 and squares > (total - 1) * tolerance**2:
+        return c, squares / (total - 1), summaries
+    # The metric is flat: every arm sits at the average, so arms with the same count are equal,
+    # and the distance to the start is the only scale there is.
+    flat = [
+        NumberSummary(n=s.n, mean=average, sd=None if s.sd is None else 0.0) if s.n else s
+        for s in summaries
+    ]
+    gap = average - c
+    v = 0.0 if abs(gap) <= tolerance else gap**2
+    return c, v if v > 0.0 else 1.0, flat
 
 
 def _number_averages(
     summaries: Sequence[NumberSummary], bar_value: float | None, special: ModuleType
-) -> list[_TrueAverage]:
-    """Student-t distributions that start from one imaginary result at ``c``."""
-    c, v = _number_start(summaries, bar_value)
+) -> tuple[list[_TrueAverage], Sequence[NumberSummary]]:
+    """Student-t distributions that start from one imaginary result at ``c``, and the arms as read."""
+    c, v, summaries = _number_start(summaries, bar_value)
 
     def student_t(summary: NumberSummary) -> _TrueAverage:
         n = summary.n
@@ -117,17 +130,21 @@ def _number_averages(
             isf=lambda u: centre - scale * special.stdtrit(df, u),
         )
 
-    return [student_t(summary) for summary in summaries]
+    return [student_t(summary) for summary in summaries], summaries
 
 
 def _true_averages(
     summaries: Sequence[NumberSummary] | Sequence[RateSummary],
     bar_value: float | None,
     special: ModuleType,
-) -> list[_TrueAverage]:
-    """Return each arm's distribution; the start is ``bar_value`` for the bar's metric."""
+) -> tuple[list[_TrueAverage], Sequence[NumberSummary] | Sequence[RateSummary]]:
+    """Return each arm's distribution and its results as the rule reads them.
+
+    The start is ``bar_value`` for the bar's metric.
+    """
     if isinstance(summaries[0], RateSummary):
-        return _rate_averages(cast("Sequence[RateSummary]", summaries), bar_value, special)
+        rates = cast("Sequence[RateSummary]", summaries)
+        return _rate_averages(rates, bar_value, special), rates
     return _number_averages(cast("Sequence[NumberSummary]", summaries), bar_value, special)
 
 
@@ -164,13 +181,15 @@ def bandit_chances(
     from scipy import special
 
     count = len(main)
-    results: Sequence[object] = main if bar is None else list(zip(main, bar, strict=True))
     grid = (np.arange(_GRID) + 0.5) / _GRID
-    averages = _true_averages(main, None, special)
+    # Arms tie on their results as the rule reads them, not as given.
+    averages, main = _true_averages(main, None, special)
+    results: Sequence[object] = main
     play, miss = [1.0] * count, [0.0] * count
     on_bar = None
     if bar is not None and bar_value is not None:
-        on_bar = _true_averages(bar, bar_value, special)
+        on_bar, bar = _true_averages(bar, bar_value, special)
+        results = list(zip(main, bar, strict=True))
         above = [float(arm.sf(bar_value)) for arm in on_bar]
         below = [float(arm.cdf(bar_value)) for arm in on_bar]
         play, miss = (above, below) if bar_at_least else (below, above)

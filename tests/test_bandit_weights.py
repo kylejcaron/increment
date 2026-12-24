@@ -181,6 +181,41 @@ def test_no_evidence_gives_an_equal_split(arms, goal, right, clears):
     _check(arms, goal, right, clears, 1e-4)
 
 
+# What pandas returns for a column where every unit costs the same: the mean and sd carry rounding noise.
+FLAT = [
+    ("$0.10, 20 and 33 units", N(20, 0.10000000000000002, 1.4238309865648918e-17), N(33, 0.1, 0.0)),
+    (
+        "$0.23, 100 and 57 units",
+        N(100, 0.23000000000000004, 2.7895403077993544e-17),
+        N(57, 0.23, 0.0),
+    ),
+    ("$19.99, 7 and 10 units", N(7, 19.99, 0.0), N(10, 19.990000000000002, 3.744889033148481e-15)),
+    ("$0.10, 20 units each", N(20, 0.10000000000000002, 1.4238309865648918e-17), N(20, 0.1, 0.0)),
+]
+
+
+@pytest.mark.parametrize(("first", "second"), [c[1:] for c in FLAT], ids=[c[0] for c in FLAT])
+def test_a_flat_price_does_not_pick_a_side(first, second):
+    update = bandit_weights(arms_of(cost=[first, second]), minimize="cost")
+    assert list(update["chance_right_pick"].values()) == pytest.approx([0.5, 0.5], abs=1e-4)
+    assert [arm["weight_bps"] for arm in update["arms"]] == [5000, 5000]
+
+
+def test_two_flat_prices_still_differ():
+    arms = arms_of(cost=[N(20, 0.10000000000000002, 1.4238309865648918e-17), N(33, 0.2, 0.0)])
+    update = bandit_weights(arms, minimize="cost")
+    assert [arm["weight_bps"] for arm in update["arms"]] == [9500, 500]
+
+
+def test_flat_values_exactly_at_a_number_bar_are_a_coin_flip():
+    arms = arms_of(
+        cost=[N(7, 1.0, 0.1), N(20, 1.2, 0.1)],
+        mins=[N(7, 0.1, 0.0), N(20, 0.10000000000000002, 1.4238309865648918e-17)],
+    )
+    update = bandit_weights(arms, minimize="cost", require={"mins": {"at_most": 0.1}})
+    assert update["chance_clears_bar"] == pytest.approx({"a": 0.5, "b": 0.5}, abs=1e-4)
+
+
 def test_leftover_basis_points_go_to_the_earlier_keys():
     update = bandit_weights(arms_of(cost=[N(0, 0.0, None)] * 7), minimize="cost")
     assert [arm["weight_bps"] for arm in update["arms"]] == [1429] * 4 + [1428] * 3
