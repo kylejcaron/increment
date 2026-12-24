@@ -36,6 +36,7 @@ from increment.power._switchback_guards import (
     _invalid,
     _require_null_reasons,
     _search_sign,
+    planned_treated_probability,
     relative_mde,
 )
 from increment.power._validation import _as_count
@@ -202,6 +203,7 @@ class SwitchbackWindowBaseline(CodedModel, BaseModel):
                 value=sequence.scheme,
                 route="Use SwitchbackBaseline for this schedule.",
             )
+        planned_treated_probability(sequence.probability_treated)
         shared = sequence.independence_unit == "shared_block"
         if shared and self.windows_per_unit is not None:
             _invalid(
@@ -457,7 +459,7 @@ def _series_plan(n: int, baseline: SwitchbackWindowBaseline) -> tuple[float, flo
     windows = n if shared else baseline.windows_per_unit
     assert windows is not None
     series = 1 if shared else n
-    rule = window_admission_rule(windows, sequence.probability_treated)
+    rule = window_admission_rule(windows, planned_treated_probability(sequence.probability_treated))
     admission = -math.expm1(series * rule.log_refusal)
     if not admission > 0:
         _invalid(
@@ -481,7 +483,7 @@ def _closed_form_variance(
     """
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
-    p = sequence.probability_treated
+    p = planned_treated_probability(sequence.probability_treated)
     T = baseline.windows_per_unit if windows is None else windows
     assert T is not None
     a = baseline.sd_treated**2 / (p * T)
@@ -530,7 +532,7 @@ def _relative_bounds(
     _, kept, windows = _series_plan(n, baseline)
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
-    p = sequence.probability_treated
+    p = planned_treated_probability(sequence.probability_treated)
     noncentrality = level * math.sqrt(kept * (1 - p) * windows) / baseline.sd_control
     if not math.isfinite(noncentrality):
         return None, "unrepresentable"
@@ -615,7 +617,7 @@ def _closed(
         return _Closed(admission, None, None, None, "degenerate_zero_variance")
     sequence = baseline.assignment.sequence
     assert isinstance(sequence, BernoulliWindowOrder)
-    p = sequence.probability_treated
+    p = planned_treated_probability(sequence.probability_treated)
     if p * windows < 2 or (1 - p) * windows < 2:
         return _Closed(admission, None, None, None, "insufficient_expected_windows")
     variance, df = _closed_form_variance(kept, baseline, windows)
@@ -823,5 +825,5 @@ def window_schedule_refusal_probability(
     else:
         windows = _check_window_count(cycles_per_unit, minimum=4, field="cycles_per_unit")
         series = _check_window_count(n, minimum=1)
-    rule = window_admission_rule(windows, sequence.probability_treated)
+    rule = window_admission_rule(windows, planned_treated_probability(sequence.probability_treated))
     return math.exp(series * rule.log_refusal)

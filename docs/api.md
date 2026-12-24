@@ -326,6 +326,18 @@ values.
 
 ### Current changes
 
+- Several-arm switchbacks are analysed on the same terms as two-arm ones: any mix of control
+  and treated periods, number of treatment arms, number of primary metrics, plan alpha, size,
+  metric kind and coin-flip probability. Each control–treatment pair is analysed as its own
+  two-arm design on the periods where only those two arms run. A pair or metric is refused or
+  unavailable only when its data cannot answer, with the two-arm codes: too few stores, blocks
+  or windows, no window for the pair, a zero standard error, a weak ratio denominator, or too
+  few windows to adjust by a forecast. When a comparison has fewer than 14 independent repeats
+  (blocks on a shared schedule, store-cycles on a unit schedule, windows on a coin flip), its
+  rows say in an advisory's message, and once in the run's printout naming the comparison, that it rests on few
+  independent repeats, so a few unusual periods can sway it. Each pair's percent lift is shown
+  wherever its own interval can be computed. Experiment JSON is unchanged.
+
 - Switchback results report percent lift for unadjusted means and conversions, on both the
   dataframe and warehouse routes. `ContrastResults.to_frame()` adds `lift`, `lift_lb`,
   `lift_ub`, `mean_control` and `relative_unavailable_reason` and keeps `estimate`, `lb` and
@@ -335,9 +347,8 @@ values.
   nonpositive control or zero denominator) keep `lift` empty and show the additive effect.
   Readout rows carry `coverage_alpha`, the noncoverage budget of the displayed interval (2α for a
   one-sided bounded percent set). When a switchback row has a percent point but no percent bounds, `coverage_alpha` is the budget of the additive interval (`abs_lb`, `abs_ub`), not a percent interval. The dashboard card shows percent lift, or the additive effect
-  when there is no percent point. Ratio and CUPED-adjusted rows, comparisons of several treatment
-  arms, and dataframe rows with a declared variance envelope, carry
-  `estimation.contrast.percent_lift_unavailable`. A warehouse declared
+  when there is no percent point. Ratio and CUPED-adjusted rows, and dataframe rows with a declared
+  variance envelope, carry `estimation.contrast.percent_lift_unavailable`. A warehouse declared
   variance envelope and a relative margin are refused. Saved results read as `not_recorded` until
   they are run again. `source_snapshot_id` is unchanged; result payload digests change for new
   runs. The switchback planner gains `mde_relative` and `relative_bounds_probability` for a
@@ -388,6 +399,23 @@ values.
   [percent of the control level](reference/switchback-inference.md#percent-of-the-control-level)
   reference.
 
+- Several-arm per-window coin-flip switchbacks: `BernoulliWindowOrder(probability_treated={arm: p, ...})`
+  gives each treatment arm its own probability; control takes the rest. Each
+  treatment arm reports its own counts, and each pair
+  is analysed on its own windows, on unit or shared schedules. Planning refuses a several-arm law
+  with `power.switchback.baseline` and reason `per_arm_probabilities`. The
+  warehouse switchback declaration does not yet analyse a per-arm window law; it refuses with
+  `source.frame.switchback.assignment` and reason `per_arm_probabilities`, and its message and
+  route name `from_switchback_frame`.
+- Multi-arm fixed-count schedules: `draw_switchback_schedule` draws one uniform
+  arrangement per independent cycle and redraws until every control–treatment pair has
+  support. Planning refuses per-arm counts with `power.switchback.baseline` and reason
+  `per_arm_counts`.
+
+- Multi-arm switchbacks with three or four treatment arms: `from_switchback_frame` and the
+  warehouse switchback declaration analyse mean, conversion, ratio and forecast-adjusted
+  (CUPED) metrics; see the [switchback guide](guides/switchback.md). Designs with one treatment arm are unchanged.
+
 - Switchback calendars: `SwitchbackCalendar` (from `increment.estimators`) and
   `SwitchbackAssignment(calendar=...)` place timestamped events into steps through
   `from_switchback_frame(..., timestamp=..., schedule=...)` and the warehouse switchback
@@ -403,8 +431,16 @@ values.
   `source.frame.switchback.observation_design` and `source.frame.switchback.columns` gain
   reasons, and so do `source.frame.switchback.schedule` (`no_supported_draw`) and
   `source.frame.switchback.assignment` (`no_schedule_draw`,
-  `fixed_count_orders_exceed_draw_space`). Existing declarations and their hashes are
-  unchanged.
+  `fixed_count_orders_exceed_draw_space`, `control_not_an_arm`,
+  `positions_differ_from_arm_total`). Existing declarations and
+  their hashes are unchanged.
+
+- `from_switchback_frame(..., schedule=...)` with a schedule from `draw_switchback_schedule`
+  takes `unit`, `cycle`, `period` and `group` as optional; omitted ones name the schedule's
+  columns, and a passed name still wins. A per-window coin flip still reads an omitted `period`
+  as one period per window. Without a drawn schedule, omitting `unit`, `cycle` or `group`
+  refuses with `source.frame.switchback.observation_design` naming the field, where it raised
+  `TypeError` before. Existing calls and their hashes are unchanged.
 
 - Switchback refusal order: `overlapping_roles` is now reported after the step-role and
   period refusals, so a declaration with several problems reports the earlier one first.
@@ -448,20 +484,18 @@ values.
   moment-t interpretation. Pilot power does not certify coverage: see the
   [fixed-count calendar](reference/switchback-inference.md#unadjusted-means-and-conversions)
   and [paired measurements](reference/switchback-inference.md#coverage-with-few-units-or-blocks).
-- `from_switchback_frame` and the warehouse switchback declaration analyse two treatment
+- `from_switchback_frame` and the warehouse switchback declaration analyse several treatment
   arms against one control for a fixed-count order with one treated-period count per arm
   (`FixedCountOrder(treated_periods={...})`). Each treatment arm is one comparison against
-  control. A several-arm design runs only with a row in the multi-arm admission table, which
-  fixes its schedule, grain, alternative, plan alpha and smallest units and cycles. Each
-  primary metric's alpha is divided across its two comparisons (Bonferroni); guardrail and
-  unassigned metrics keep the full alpha. The allocation is derived from the per-arm counts
-  when omitted. A written allocation that disagrees with the counts refuses with reason
-  `unequal_allocation`. A design with three or more treatment arms, a design outside the
-  table, and ratio, forecast-adjusted (CUPED) or unit-cycle reference metrics on a
-  several-arm design refuse with `source.frame.switchback.identification` and reason
-  `multi_arm_design_not_evaluated`. On the warehouse route with a calendar, any design now
+  control. Each
+  primary metric's alpha is divided across its comparisons, one per treatment arm
+  (Bonferroni); guardrail and unassigned metrics keep the full alpha. The allocation is
+  derived from the per-arm counts when omitted. A written allocation that disagrees with the
+  counts refuses with reason `unequal_allocation`. On the warehouse route with a calendar, any design now
   reports a schedule defect before an event-horizon defect. No error code is retired. See the
-  [switchback guide](guides/switchback.md#compare-several-treatment-arms).
+  [switchback guide](guides/switchback.md#compare-several-treatment-arms). The default
+  `UnitCycleTApproximation` is accepted on several arms; a declared variance envelope refuses
+  there with `unit_cycle.reference_mismatch` (reason `assignment_or_groups`).
 - `increment.power.switchback_schedule_refusal_probability` checks the chance a drawn schedule is refused before outcomes are read.
 
 - Switchback readouts can compare ratios of retained totals and adjust a

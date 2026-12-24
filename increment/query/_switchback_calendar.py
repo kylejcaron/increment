@@ -22,9 +22,6 @@ if TYPE_CHECKING:
 
     from increment.semantics.assignment import SwitchbackAssignment
 
-OCCURRENCE_COLUMN = "__events"
-"""Value column of a calendar occurrence fact: one per event row."""
-
 _MICROSECOND = timedelta(microseconds=1)
 
 

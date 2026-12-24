@@ -95,16 +95,31 @@ SWITCHBACK_EVENT_COVERAGE = RefusalSpec(
 def _render_contrast_reference(
     *, metrics: tuple[str, ...], field: str | None = None, reason: str | None = None
 ) -> str:
-    if reason == "window_law_reference":
+    if reason in ("window_law_reference", "several_arms", "order_without_envelope"):
         subject, remedy = (
             (f"contrast references requested for {metrics}", " for those metrics")
             if metrics
             else ("contrast references", "")
         )
+    if reason == "window_law_reference":
         return (
             f"{subject} are not available under per-window coin-flip switchbacks: their "
             "estimate is a window-level Welch t-test with no unit-cycle reference. "
             f"Remove contrast_references{remedy}."
+        )
+    if reason == "several_arms":
+        return (
+            "Warehouse switchback experiments with several treatment arms already report the "
+            f"default Student-t interval for each pair; {subject} are not available from "
+            "from_definitions, and a variance envelope needs one treatment arm on "
+            f"from_switchback_frame too. Remove contrast_references{remedy}."
+        )
+    if reason == "order_without_envelope":
+        return (
+            "Warehouse switchback experiments report the default Student-t interval; "
+            f"{subject} are not available from from_definitions, and a variance envelope needs "
+            "an independent coin-flip order on from_switchback_frame too. Remove "
+            f"contrast_references{remedy}."
         )
     requested = (
         f"contrast references requested for {metrics} are"

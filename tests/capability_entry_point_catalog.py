@@ -1980,6 +1980,21 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
     )
 
 
+def _multi_arm_schedule_capability_row() -> EntryRow:
+    return _row(
+        "multi-arm-schedule-capabilities",
+        "Multi-arm schedule capabilities",
+        {ingress: (_unmeasured(),) for ingress in INGRESSES},
+        family=(
+            _consumer(
+                "multi-arm-schedule-capabilities",
+                "schedule-draw-pair-support",
+                "Multi-arm schedule draw with pair support",
+            ),
+        ),
+    )
+
+
 def _switchback_warehouse_row() -> EntryRow:
     from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
 
@@ -2060,8 +2075,11 @@ def _switchback_percent_lift_row() -> EntryRow:
 
 ENTRY_ROWS: tuple[EntryRow, ...] = (
     _INGRESS_ROWS
-    + (_switchback_warehouse_row(), _switchback_window_row(), _switchback_percent_lift_row())
     + (
+        _multi_arm_schedule_capability_row(),
+        _switchback_warehouse_row(),
+        _switchback_window_row(),
+        _switchback_percent_lift_row(),
         EntryRow(
             "custom-comparisons",
             "Custom unit comparisons",

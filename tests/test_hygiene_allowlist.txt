@@ -71,6 +71,8 @@ tests/test_dashboard_overview.py 1
 tests/test_exploratory_metrics.py 1
 tests/test_frame_panel.py 8
 tests/test_frame_switchback.py 3
+# Unsupported schemes must refuse before drawing; the spy observes the private draw procedure because there is no public draw hook.
+tests/test_switchback_draw.py 2
 # The refuse-before-draw check records calls into the versioned draw procedure; no public hook reports a draw.
 tests/test_frame_switchback_schedule.py 1
 tests/test_readout_public_scope.py 1
@@ -95,10 +97,6 @@ tests/test_warehouse_cuped_qr.py 5
 # Warehouse window tests observe that the health check and refusal paths never read outcome
 # tables by patching the source's read methods; the source has no recording seam for those reads.
 tests/test_switchback_warehouse_window.py 5
-# Saved multi-arm registrations must load without re-running admission, including after the
-# admitted table narrows; Experiment.from_json reaches the admission function and table through
-# no injection seam.
-tests/test_switchback_fixed_count.py 2
 # This file's private patches test that built-in view refusal precedes comparison
 # planning, synthesize an empty-control slice, count one loader pass per metric/view,
 # and assert supplied-context refusals precede both unit and day-row reads.
@@ -386,9 +384,9 @@ tests/test_frame_switchback_calendar.py 3
 # The refusal writer's UTC rendering of a non-UTC horizon is checked directly; calendar placement is private.
 tests/semantics/test_assignment.py 1
 # Draw, admission, stand-in, and schedule-constructor helpers behind a drawn schedule have no public export; Monte Carlo and refusal checks drive them directly.
-tests/test_frame_switchback_schedule.py 5
-# The versioned schedule draw procedure (registry, spec word and frame vectors, uniform index) has no public export; its vectors are pinned directly.
-tests/test_switchback_draw.py 7
+tests/test_frame_switchback_schedule.py 8
+# The versioned multi-arm draw law (registry, spec word, frame vectors and uniform index) has no public seam; its vectors are pinned directly.
+tests/test_switchback_draw.py 13
 tests/test_unit_cycle_numerics.py 3
 tests/test_unit_day_artifact_adoption.py 8
 tests/test_unit_day_artifact_digest_v2.py 3
@@ -404,20 +402,19 @@ tests/test_warehouse_cuped_qr_regressions.py 3
 tests/power/test_switchback_windows.py 4
 tests/test_switchback_window_frame.py 1
 tests/test_window_admission_rule.py 1
-# Study binding helpers for the Bernoulli window tests have no public export; the tests
-# construct the switchback study directly.
-tests/test_switchback_bernoulli_window.py 3
+# Window admission helper (`_window_kept`) and study binding helpers for the Bernoulli window
+# tests have no public export; the tests construct the switchback study directly.
+tests/test_switchback_bernoulli_window.py 4
 # The warehouse window tests bind experiments through the internal source binder.
 tests/test_switchback_warehouse_window.py 1
+# Multi-arm switchback tests pin private schedule and fixed-count contracts and the small-design
+# sentence; no public seam exposes the exact refusal oracle or per-arm support check.
+tests/test_switchback_fixed_count.py 8
+tests/test_switchback_multi_arm_pairs.py 5
 # Parity harness compares the internal CONTROL_MOMENT_FIELDS constant; no public export.
 tests/parity_harness/expected_differences.py 1
 # Switchback campaign checks the internal control-state and percent-lift helpers; no public export.
 tests/simulate/test_switchback_windows_campaign.py 2
-# Multi-arm switchback tests of the admission table, the schedule validator, the fixed-count
-# statistic and the decision-scope predicate exercise internal contracts with no public seam.
-tests/test_switchback_fixed_count.py 14
-tests/test_switchback_multi_arm_admission.py 9
-tests/test_switchback_multi_arm_pairs.py 3
 # H5: literal parameter grids over 12 collected cases
 tests/calibration/test_binomial_oracle.py::TestAgainstExactReferences.test_cdf_and_sf_equal_the_decimal_summation 20
 tests/estimation/test_absorption.py::TestAbsorptionIntervalAtExtremeScales.test_bounds_are_finite_or_refused_never_infinite 16

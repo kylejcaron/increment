@@ -9,19 +9,37 @@ three metrics and uses the orders pilot to size a future study.
 ## Supported contract
 
 Declare one control arm and one or more treatment arms, equal-duration periods and a
-fixed analysis horizon. Several treatment arms need a fixed-count order with one
-treated-period count per arm (`FixedCountOrder(treated_periods={...})`); each
-treatment arm is compared with control, and the allocation follows from the counts.
-Several arms refuse ratio metrics, CUPED metrics, unit-cycle contrast references and
-more than three primary metrics. A schedule for several arms cannot be drawn yet, and
-planning for several arms is not supported yet, so pass the realized schedule. A
-several-arm design needs an admission row; the admitted designs have two treatment
-arms and are listed in [Compare several treatment arms](#compare-several-treatment-arms).
-Pass an eager pandas,
-Polars or PyArrow frame to `from_switchback_frame`, or keep the data in the warehouse and
-[declare the switchback in definitions](#analyze-a-switchback-from-warehouse-definitions).
+fixed analysis horizon. Several treatment arms need an order that names each arm: a
+fixed-count order with one treated-period count per arm
+(`FixedCountOrder(treated_periods={...})`), or a per-window coin flip with one probability
+per arm (`BernoulliWindowOrder(probability_treated={...})`; see
+[Several arms in a coin flip](#several-arms-in-a-coin-flip)). Each treatment arm is compared
+with control, and the allocation follows from the counts or probabilities. A coin flip with
+several arms runs on the dataframe route, on unit or shared schedules; the warehouse route
+refuses it before reading any rows. A several-arm design is analysed on the same terms as a
+two-arm one; see [Check the schedule before launch](#check-the-schedule-before-launch).
+Several-arm schedules can be drawn with
+`draw_switchback_schedule`; it draws one uniformly selected arrangement per
+independent cycle for fixed counts, or each window's arm for a coin flip, and redraws until
+every control–treatment pair has support.
+Planning for several arms is not supported yet: `planning_baseline`, the switchback sizing
+functions and `switchback_schedule_refusal_probability` refuse a several-arm design.
+Pass an eager pandas, Polars or PyArrow frame to `from_switchback_frame`, or keep the
+data in the warehouse and [declare the switchback in definitions](#analyze-a-switchback-from-warehouse-definitions).
 The randomization determines both the arm allocation and what counts as
 an independent replicate.
+
+### Several arms: schedule draw
+
+For a fixed-count schedule, each independent cycle receives one uniform
+arrangement of the declared arm counts. When the draws cannot yet represent
+every position in every control–treatment comparison, `draw_switchback_schedule`
+redraws the complete schedule, up to its attempt limit. A shared schedule has
+one draw per block, regardless of how many units share that block. Add blocks
+when redraws are frequent; do not count units sharing a block as additional
+independent draws. A pair lacks support only at a position where one of its two
+arms ran in some draw and the other never did; a position where neither arm ran,
+because other arms always held it, is not a gap.
 
 ### Choose the order law
 
@@ -200,16 +218,15 @@ observations = pl.DataFrame(records)
 
 ### 3. Read the three decisions and keep the orders pilot
 
+`unit`, `cycle`, `period` and `group` default to the column names the schedule was
+drawn with, so the call names only `step`, which the schedule does not have.
+
 ```python
 import json
 
 experiment, reader = from_switchback_frame(
     observations,
-    unit="store",
-    cycle="block",
-    period="position",
     step="step",
-    group="arm",
     metrics=metrics,
     identification=design,
     assignment=assignment,
@@ -267,12 +284,11 @@ A one-sided test still shows both percent bounds, at coverage 1 − 2α, because
 
 Percent lift is reported for unadjusted means and conversions, on both the dataframe and
 warehouse routes, for paired, fixed-count and per-window designs. Ratio metrics and
-CUPED-adjusted rows report no percent lift yet, on any design. With several treatment arms no
-comparison reports percent lift, because its interval was not evaluated there; the additive
-effect is unchanged. On the dataframe route a declared variance envelope gives a row with no
-percent lift; the warehouse route refuses a declared variance envelope when the design loads.
-A margin stated as a percent of control is refused when the design is declared. On a row
-without percent lift `lift` is empty and `relative_unavailable_reason` names the cause.
+CUPED-adjusted rows report no percent lift yet, on any design. With several treatment arms each pair is compared with control, and its percent is computed with that pair's own control mean. A pair's percent lift is shown wherever its own interval can be computed, as with two arms. On the
+dataframe route a declared variance envelope gives a row with no percent lift; the warehouse
+route refuses a declared variance envelope when the design loads. A margin stated as a percent
+of control is refused when the design is declared. On a row without percent lift `lift` is
+empty and `relative_unavailable_reason` names the cause.
 
 When `lift` is empty or has no bounds, read `relative_unavailable_reason`:
 
@@ -323,24 +339,39 @@ print(schedule.assignments.columns)
 ```
 
 The log gains `draw_seed` and `draw_procedure` columns. The procedure is
-versioned: the same seed gives the same log in every later release of
-`increment.switchback.schedule.v1`, and a different procedure gets a new
+versioned: a design with one treatment arm is drawn by
+`increment.switchback.schedule.v1`, a per-window coin flip with several treatment
+arms by `increment.switchback.multi_arm_window.v1`, and any other design with several
+treatment arms by `increment.switchback.multi_arm_schedule.v1`. The same seed gives the same log
+in every later release of a procedure, and a different procedure gets a new
 name. The draw is not an assignment service. It does not randomize live
 traffic or certify that production used this log.
 
 ### Check the schedule before launch
 
-Several treatment arms with declared units run the multi-arm admission at
-registration, before any frame is read. A design outside the admission table
-refuses with `source.frame.switchback.identification` and reason
-`multi_arm_design_not_evaluated`. The refusal's context names the nearest admitted design
-when one exists for the same schedule, grain, alternative and alpha level; otherwise it is
-empty. Without declared units only the plan-level limits are
-checked: at most three primary metrics, and a plan alpha of 0.01, 0.05 or 0.10.
+A several-arm design is accepted on the same terms as a two-arm one: any schedule, number
+of treatment arms, number of primary metrics, plan alpha, size and metric kind. Each
+control–treatment pair is analysed as its own two-arm design on the periods where only those
+two arms run. A pair, or one metric, is refused or reported unavailable only when its data
+cannot answer, with the same codes as a two-arm design: too few stores, blocks or windows, no
+window for the pair, a zero standard error, a weak ratio denominator, or too few windows to
+adjust by a forecast. The other pairs and metrics are still analysed.
 
-Every position must appear in both arms across the independent draws.
-For a shared schedule those draws are blocks, not stores. Before drawing,
-check the chance of a refusal under the declared order:
+Each pair's interval rests on the same large-sample argument as a two-arm one: it is
+approximate, and it becomes more accurate as independent repeats accumulate.
+When a comparison has fewer than 14 independent repeats (blocks on a shared schedule,
+store-cycles on a unit schedule, windows on a coin flip), each of its rows says so in
+the message of one of its `advisories` (the `advisories` column of `readout().to_frame()`), and the run's printout
+says it once, naming the comparison: "This comparison rests on fewer
+than 14 independent repeats, so a few unusual periods can sway it. Read results near the decision
+line with care."
+
+Each control–treatment pair needs both of its arms, across the independent
+draws, at every position where either of them runs. A position where neither
+arm of the pair runs is not a gap for that pair. Every position holds some arm
+in each draw, so a schedule where every pair has support has every arm at every
+position. For a shared schedule those draws are blocks, not stores. Before drawing
+a design with one treatment arm, check the chance of a refusal under the declared order:
 
 ```python
 from increment.power import switchback_schedule_refusal_probability
@@ -844,6 +875,82 @@ If no unit has enough windows in each arm, `run` refuses with
 schedule `health_check` still returns its report: the `assigned_allocation` check is
 unavailable, with the same code and the window counts of up to 20 units. A dataframe refuses
 earlier, in `from_switchback_frame`.
+
+### Several arms in a coin flip
+
+`probability_treated` also takes a mapping from each treatment arm to its probability.
+Control takes the rest, so the treatment probabilities must total less than one. A mapping
+with one arm is refused; pass a number for a single treatment arm.
+
+```python
+from increment.estimators import BernoulliWindowOrder, SwitchbackAssignment, SwitchbackWindow
+
+coin_assignment = SwitchbackAssignment(
+    sequence=BernoulliWindowOrder(
+        probability_treated={"B": 0.2, "C": 0.2},  # control keeps 0.6
+        independence_unit="unit_cycle",
+    ),
+    window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+)
+```
+
+Each treatment arm is compared with control on its own windows, so one arm's estimate and
+interval do not borrow from another's.
+
+A shared-roster coin flip with several treatment arms runs too, and each pair gives the same
+result as its two-arm analysis on that pair's windows. The warehouse route refuses a per-arm
+window law before it reads any rows; run such a design on the dataframe route.
+
+The example below has four stores, 112 windows each, with B and C at 0.20.
+
+```python
+import polars as pl
+
+from increment import AnalysisPlan, MetricSpec, Randomized, from_switchback_frame, run
+from increment.estimators import BernoulliWindowOrder, SwitchbackAssignment, SwitchbackWindow
+
+# Four stores by 112 windows. The arms follow a fixed five-window pattern: B and C each take
+# one window in five, and control takes the other three.
+PATTERN = ("A", "B", "A", "C", "A")
+LIFT = {"A": 0.0, "B": 1.5, "C": -0.8}
+several_rows = []
+for store in range(4):
+    for step in range(112):
+        several_arm = PATTERN[(store + step) % len(PATTERN)]
+        several_rows.append(
+            {
+                "store": f"store_{store}",
+                "window": step,
+                "arm": several_arm,
+                "orders": 10.0 + store + LIFT[several_arm] + 0.25 * (step % 4),
+            }
+        )
+several_window_rows = pl.DataFrame(several_rows)
+
+several_assignment = SwitchbackAssignment(
+    sequence=BernoulliWindowOrder(
+        probability_treated={"B": 0.2, "C": 0.2},  # control keeps 0.6
+        independence_unit="unit_cycle",
+    ),
+    window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+)
+several_experiment, several_reader = from_switchback_frame(
+    several_window_rows,
+    unit="store",
+    cycle="window",
+    group="arm",
+    metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+    identification=Randomized(control_group="A"),
+    assignment=several_assignment,
+    plan=AnalysisPlan(primary="orders"),
+)
+with several_reader:
+    several_results = run(several_experiment, several_reader).readout().to_frame(backend="polars")
+for entry in several_results.select("treatment_group", "estimate", "standard_error").to_dicts():
+    print(entry["treatment_group"], round(entry["estimate"], 3), round(entry["standard_error"], 3))
+```
+
+It prints one line per treatment arm, B and C, with the estimate against control and its standard error. The rows were built with effects of 1.5 and -0.8, so the output is about `B 1.494 0.035` and `C -0.794 0.035`.
 
 ### Plan from history first
 
@@ -1383,8 +1490,9 @@ is different: it invalidates the whole study
 
 ### Compare several treatment arms
 
-A fixed-count switchback can compare one control with two treatment arms in one
-design. Give each arm's count per cycle in `treated_periods` and
+A fixed-count switchback can compare one control with two, three or four treatment arms in
+one design; so can a per-window coin flip, described in
+[Several arms in a coin flip](#several-arms-in-a-coin-flip). Give each arm's count per cycle in `treated_periods` and
 leave out `allocation`: Increment derives it as each arm's count divided by the
 positions per cycle. Here `B` and `C` each take 2 of the 6 positions, and the
 control `A` takes the other 2, so each arm has allocation 1/3.
@@ -1552,42 +1660,11 @@ alpha 0.05 gives 0.025 per comparison, the `alpha` in the readout above. Two
 primaries with two arms give 0.0125. A switchback contrast splits a primary's
 alpha across its arm comparisons, as a randomized experiment does, and
 supplies no plan-level family correction. Guardrail and unassigned metrics
-keep the full alpha for each comparison. The plan alpha must be 0.01, 0.05, or
-0.10; the comparisons then use the matching divided level from the admission
-table.
-Up to three primary metrics are supported; a fourth refuses.
+keep the full alpha for each comparison. Any plan alpha and any number of
+primary metrics work as in a two-arm design.
 
-**Admission.** A several-arm design runs only when its schedule, grain, alternative and
-plan alpha (0.01, 0.05 or 0.10) have an admission row. The row sets the smallest units
-and cycles it admits; a smaller design refuses. Shared-block designs admit at most 40
-units. The full table is `calibration/protocols/switchback_multiple_arms.admission.md`,
-which lists each row's bounds. Three schedules are admitted, each at both grains and at
-all twelve evaluated alpha levels:
-
-| Schedule (positions per cycle; positions per arm) | Grains | Alpha levels |
-| --- | --- | --- |
-| `K6_A2_B2_C2` (6; A 2, B 2, C 2) | `unit_cycle`, `shared_block` | all 12 |
-| `K4_A2_B1_C1` (4; A 2, B 1, C 1) | `unit_cycle`, `shared_block` | all 12 |
-| `K3_A1_B1_C1` (3; A 1, B 1, C 1) | `unit_cycle`, `shared_block` | all 12 |
-
-Of the 1,944 grid rows, 1,689 are admitted. A row that passes without being
-upward-closed is not admitted, and the admission file lists it with its bounds.
-Above the grid, admission rests on
-an anchor of 60 units and 112 cycles, which is 16 weeks of daily cycles; for
-shared-block designs only cycles extend above the grid. Eight admitted groups
-failed their anchor, so for them error at the anchor scale is not shown to be
-controlled: `K6_A2_B2_C2` `shared_block` less at 0.01 and 0.05/6;
-`K4_A2_B1_C1` `unit_cycle` greater at 0.10/6; `K4_A2_B1_C1` `unit_cycle` less
-at 0.01/2, 0.05/2, 0.05/6 and 0.10/4; and `K4_A2_B1_C1` `shared_block` greater
-at 0.10.
-
-Sizes between the tested sizes (4, 10 and 40 units; 14, 28 and 56 cycles) are
-admitted on the assumption that the false-positive rate does not rise between
-grid points, and so are sizes above them where the anchor passed. The tested
-sizes support that assumption but do not prove it. The partial-null checks,
-where B has an effect and C has none, used a +2 effect with no carryover, or a
-+10 effect with half carried into the next period, at period SD 10 and
-ρ of 0 or 0.5. They hold only at those settings.
+**Which designs run.** Every several-arm design runs on the terms in
+[Check the schedule before launch](#check-the-schedule-before-launch).
 
 **Power (planning guidance).** Power for the `B` comparison: two-sided,
 effect +2, no carryover, sign-aware (a rejection counts only when the estimate
@@ -1617,34 +1694,100 @@ table, for every schedule and alpha level, is in
 | shared_block | 40 | 28 | 1.0000 | 1.0000 | 0.9996 | 1.0000 |
 | shared_block | 40 | 56 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
 
+**Three and four treatment arms.** A design with three or more treatment arms runs the same
+way, for every metric kind. A ratio pair whose denominator is too variable keeps its point
+estimate only, with no interval or test, and reports reason `weak_denominator`; the other pairs
+still report.
+
+Here three treatment arms `B`, `C` and `D` each take one of four positions and the control
+`A` the fourth, at `unit_cycle` grain with 4 stores and 14 cycles.
+
+```python
+import polars as pl
+
+from increment import AnalysisPlan, MetricSpec, Randomized, from_switchback_frame, run
+from increment.estimators import FixedCountOrder, SwitchbackAssignment, SwitchbackWindow
+
+ARMS = ("A", "B", "C", "D")
+EFFECT = {"A": 0.0, "B": 2.0, "C": 4.0, "D": -1.0}
+rows = []
+for store in range(4):
+    for block in range(14):
+        for position in range(4):
+            arm = ARMS[(position + block + store) % 4]
+            for step in range(2):
+                rows.append(
+                    {
+                        "store": f"store_{store}",
+                        "block": block,
+                        "position": position,
+                        "step": step,
+                        "arm": arm,
+                        "orders": 10.0 + position + block + store + EFFECT[arm] + step,
+                    }
+                )
+observations = pl.DataFrame(rows)
+
+assignment = SwitchbackAssignment(
+    periods_per_cycle=4,
+    sequence=FixedCountOrder(
+        treated_periods={"B": 1, "C": 1, "D": 1}, independence_unit="unit_cycle"
+    ),
+    window=SwitchbackWindow(washout_steps=1, observation_steps=1),
+)
+experiment, reader = from_switchback_frame(
+    observations,
+    unit="store",
+    cycle="block",
+    period="position",
+    step="step",
+    group="arm",
+    metrics=[MetricSpec(name="orders")],
+    identification=Randomized(control_group="A"),
+    assignment=assignment,
+    plan=AnalysisPlan(primary=["orders"], alpha=0.05),
+)
+with reader:
+    results = run(experiment, reader).readout().to_frame(backend="polars")
+for row in results.select("treatment_group", "estimate", "standard_error", "alpha").to_dicts():
+    print(row)
+```
+
+<!-- output -->
+```text
+{'treatment_group': 'B', 'estimate': 2.0, 'standard_error': 0.08247860988423225, 'alpha': 0.016666666666666666}
+{'treatment_group': 'C', 'estimate': 4.0, 'standard_error': 0.11664236870396086, 'alpha': 0.016666666666666666}
+{'treatment_group': 'D', 'estimate': -1.0, 'standard_error': 0.08247860988423225, 'alpha': 0.016666666666666666}
+```
+
+Each treatment arm has one row against the control, at alpha 0.05/3.
+
 **Refusals.** Each refusal below is a coded error; the code and reason are the
-contract, not the message text.
+contract, not the message text. Data that cannot answer a pair leaves that pair or metric
+unavailable with the two-arm codes, as described in
+[Check the schedule before launch](#check-the-schedule-before-launch).
 
 | Request with several arms | Code | Reason |
 | --- | --- | --- |
-| Ratio metric, or a forecast-adjusted (CUPED) metric | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Unit-cycle contrast reference | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| More than three primary metrics | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Plan alpha outside 0.01, 0.05, 0.10 | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Design or size without an admission row | `source.frame.switchback.identification` | `multi_arm_design_not_evaluated` |
-| Scheme other than fixed count | `source.frame.switchback.identification` | `invalid_allocation` |
-| Sizing a several-arm design for planning | `power.switchback.baseline` | `per_arm_counts` |
-| Drawing a schedule with per-arm counts | `source.frame.switchback.assignment` | `no_schedule_draw` |
+| Order without a count or probability per arm (`FixedCountOrder(treated_periods={...})` or `BernoulliWindowOrder(probability_treated={...})`) | `source.frame.switchback.identification` | `invalid_allocation` |
+| Per-window coin flip on the warehouse route, at any grain | `source.frame.switchback.assignment` | `per_arm_probabilities`, before any read; its route names `from_switchback_frame` |
+| Sizing a fixed-count design with several arms | `power.switchback.baseline` | `per_arm_counts` |
+| Sizing a per-window coin flip with several arms | `power.switchback.baseline` | `per_arm_probabilities` |
 
-Drawing a schedule for several arms is not yet supported. Supply the arm of
-each unit, cycle and period in the schedule table instead.
+Several-arm schedules draw every treatment arm and redraw until every pair (control against
+each arm) has support at each position it occupies. When no draw in 100 attempts qualifies,
+the draw refuses with `source.frame.switchback.schedule` and `no_supported_draw`. Supply the
+arm of each unit, cycle and period in the schedule table to use a realized schedule instead.
 
 A timestamped calendar works with several arms on the frame route, including a
-burn-out step, and reports the same pair estimates as the integer-column frame. On the
-warehouse route the multi-arm admission runs before the check that events fall inside the
-declared horizon, so a design outside the table refuses first. With a declared allocation, a
-scheme other than fixed count refuses on the warehouse route with
+burn-out step, and reports the same pair estimates as the integer-column frame. A per-window coin flip with one
+probability per arm refuses on the warehouse route before any read, as the table above says.
+With a declared allocation of several treatment arms, an order without per-arm counts or
+probabilities refuses on the warehouse route with
 `facade.study.switchback_study.identification_exactly_one`. Without one, a per-window coin
-(`bernoulli_window`) refuses with `source.frame.switchback.identification` and `invalid_allocation`
-unless the schedule logs exactly one treatment arm; a scheme without per-arm counts refuses with
-`facade.study.switchback_study.identification_allocation_exactly`. For a refused
-design, either choose an admitted design from the table above, or analyse each treatment
-arm against control as its own two-arm study.
+with a single probability (`bernoulli_window`) refuses with `source.frame.switchback.identification` and `invalid_allocation`
+unless the schedule logs exactly one treatment arm; another order without per-arm counts refuses with
+`facade.study.switchback_study.identification_allocation_exactly`.
 
 **Availability per pair.** Each control-versus-arm pair is estimated from the
 positions where only those two arms run. A position where a third arm runs is
@@ -1652,6 +1795,15 @@ not a gap for the pair. A pair whose positions are unsupported, because a
 response is unobserved or the schedule has a gap, is reported unavailable with
 `source.frame.switchback.response_unobserved` or
 `source.frame.switchback.schedule`. The other pairs keep their estimates.
+
+**Unit-cycle references per pair.** Each control-versus-arm pair uses the default Student-t
+interval of its two-arm analysis on the positions where only its two arms run. Declaring
+`UnitCycleTApproximation` gives the same results as omitting it. Given which periods hold the
+other arms, a pair's periods are arranged as its two-arm design would arrange them, so that
+interval applies unchanged. A declared variance envelope refuses on several arms with
+`unit_cycle.reference_mismatch` (reason `assignment_or_groups`): envelopes apply only to
+independent coin-flip orders, which have one treatment arm. On the warehouse route every
+contrast reference refuses before any read, for every number of arms.
 
 ### Limits of the warehouse route
 
@@ -1664,9 +1816,14 @@ response is unobserved or the schedule has a gap, is reported unavailable with
   `from_switchback_frame` computes it.
 - **Default interval only.** A `contrast_references` field in the design,
   or a saved experiment carrying an envelope, refuses before any read with
-  `source.switchback.contrast_reference`. To use an
-  [envelope](#optional-finite-sample-references-and-research-laws), pass a
-  consistent extract to `from_switchback_frame(..., contrast_references=...)`.
+  `source.switchback.contrast_reference`. The warehouse route already reports
+  the default Student-t interval, so a declared t-approximation adds nothing.
+  An [envelope](#optional-finite-sample-references-and-research-laws) needs a
+  one-period-per-arm order (`scheme: independent_bernoulli_order`), which has
+  one treatment arm: pass a consistent extract to
+  `from_switchback_frame(..., contrast_references=...)`. Fixed-count orders,
+  with one treatment arm or several, and shared schedules have no envelope on
+  either route, so omit `contrast_references`.
 - **Other methods.** Clustering, sequential monitoring, winsorization,
   breakouts and an explicit multiplicity policy refuse before any read.
   Forecast adjustment (CUPED) needs a `forecasts` relation; without one it
@@ -1688,8 +1845,10 @@ response is unobserved or the schedule has a gap, is reported unavailable with
   definitions, listing the metric in the design's `complete_event_metrics`
   is enough. A null in a recorded row, an absent denominator or a missing
   forecast is never filled with zero.
-- **No support at a position?** Fixed-count analysis requires each position
-  to appear in both arms across the independent draws. Shared paired
+- **No support at a position?** Fixed-count analysis requires both arms of
+  each control–treatment pair, across the independent draws, at every
+  position where either of them runs; a position where neither arm of the
+  pair runs is not a gap. Shared paired
   schedules need both CT and TC. More roster members cannot repair either:
   [check the schedule before launch](#check-the-schedule-before-launch).
 - **Event times that cannot be placed?** A timestamp column that is not a
@@ -1704,11 +1863,6 @@ response is unobserved or the schedule has a gap, is reported unavailable with
   number for `start` or `step` refuses with `numeric_start` or
   `numeric_step`; write a date and time with a zone, and a duration such as
   `PT30M`.
-- **Several arms outside the admission table?** A design, size or alpha level
-  with no admission row refuses with `source.frame.switchback.identification`
-  and reason `multi_arm_design_not_evaluated`. Use an admitted design from the
-  table in [Compare several treatment arms](#compare-several-treatment-arms),
-  or analyse each treatment arm against control as a separate two-arm study.
 - **Several arms with an allocation that disagrees?** A written allocation
   that differs from the arms' counts refuses with `unequal_allocation`. Its
   `expected_weights` gives the exact weights to copy; omitting the allocation

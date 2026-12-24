@@ -582,8 +582,13 @@ class WindowContrastStats(_MetricDesign):
 
 
 class UnavailableContrastStats(_MetricDesign):
-    """Complete assignment evidence with missing measurements for this metric only."""
+    """Complete assignment evidence with missing measurements for this metric only.
 
+    ``n_units`` and ``n_cycles`` are zero when no unit supports the comparison.
+    """
+
+    n_units: int = Field(ge=0, strict=True)
+    n_cycles: int = Field(ge=0, strict=True)
     failure_code: Literal[
         "source.frame.switchback.response_unobserved",
         "source.frame.switchback.metric",
@@ -607,7 +612,8 @@ class UnavailableContrastStats(_MetricDesign):
                 self.multi_arm_comparison
                 and self.failure_context.get("metric") == self.metric
                 and self.failure_context.get("treatment_group") == self.treatment_group
-                and self.failure_context.get("reason") == "missing_position_support"
+                and self.failure_context.get("reason")
+                in ("missing_position_support", "insufficient_windows_per_arm")
             )
         if not valid:
             _raise("estimation.contrast.metric_components", metric=self.metric)
@@ -629,7 +635,7 @@ class SwitchbackArmComparisons(CodedModel, BaseModel):
     treated_periods: Mapping[str, int]
     independence_grain: IndependenceGrain
     draws: int = Field(ge=1, strict=True)
-    comparisons: tuple[ContrastStats | UnavailableContrastStats, ...]
+    comparisons: tuple[ContrastStats | SwitchbackMetricStats | UnavailableContrastStats, ...]
 
     @field_validator("treated_periods")
     @classmethod
@@ -670,10 +676,49 @@ class SwitchbackArmComparisons(CodedModel, BaseModel):
         return thaw(value)
 
 
+class WindowArmComparisons(CodedModel, BaseModel):
+    """Per-window contrasts of one window-law metric: each treatment arm against control."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
+    metric: str = Field(min_length=1)
+    control_group: str = Field(min_length=1)
+    independence_grain: IndependenceGrain
+    treatment_probabilities: Mapping[str, float]
+    comparisons: tuple[WindowContrastStats | UnavailableContrastStats, ...]
+
+    @field_validator("treatment_probabilities")
+    @classmethod
+    def _freeze_probabilities(cls, value):
+        return freeze(value)
+
+    @model_validator(mode="after")
+    def _valid_comparisons(self):
+        arms = tuple(sorted(self.treatment_probabilities))
+        rows = tuple(row.treatment_group for row in self.comparisons)
+        if (
+            not arms
+            or rows != arms
+            or any(
+                row.metric != self.metric
+                or row.control_group != self.control_group
+                or row.independence_grain != self.independence_grain
+                for row in self.comparisons
+            )
+        ):
+            _raise("estimation.contrast.metric_components", metric=self.metric)
+        return self
+
+    @field_serializer("treatment_probabilities")
+    def _dump_treatment_probabilities(self, value):
+        return thaw(value)
+
+
 type SingleContrastEvidenceStats = (
     ContrastStats | SwitchbackMetricStats | WindowContrastStats | UnavailableContrastStats
 )
-type ContrastEvidenceStats = SingleContrastEvidenceStats | SwitchbackArmComparisons
+type ContrastEvidenceStats = (
+    SingleContrastEvidenceStats | SwitchbackArmComparisons | WindowArmComparisons
+)
 
 
 def _unit_centered_moments(values: Any) -> tuple[Any, Any, Any]:
@@ -1173,7 +1218,8 @@ def _validated_inputs(
         )
     if forecast != procedure.forecast_column:
         _unit_refuse("unit_cycle.reference_mismatch", metric=stats.metric, reason="forecast_column")
-    if not shared and not fitted and not window and procedure.reference is None:
+    unavailable = isinstance(stats, UnavailableContrastStats)
+    if not shared and not fitted and not window and not unavailable and procedure.reference is None:
         _unit_refuse(
             "unit_cycle.envelope_required",
             reason="unit_cycle_reference_required",
@@ -1306,7 +1352,6 @@ def _t_reference_result(
             alternative=procedure.alternative,
             alpha=procedure.alpha,
             point=point,
-            construction=_row_construction(stats),
             control=_control_state(stats, replicates),
             no_test_reason="zero_standard_error" if standard_error == 0.0 else None,
         ),
@@ -1387,12 +1432,7 @@ def _control_state(stats: ContrastStats, replicates: int) -> _ControlState | Non
     )
 
 
-def _row_construction(stats: ContrastStats | _MetricDesign) -> PercentLiftConstruction | None:
-    # Several arms run only on evaluated designs, and percent lift was not evaluated on them.
-    if stats.multi_arm_comparison:
-        return "several_arms"
-    if isinstance(stats, ContrastStats):
-        return None
+def _row_construction(stats: _MetricDesign) -> PercentLiftConstruction | None:
     if stats.aggregation == "ratio":
         return "ratio"
     if stats.forecast_column is not None:
@@ -1693,7 +1733,7 @@ def estimate_contrast(
     from scipy.stats import t as _t
 
     stats, procedure = _validated_inputs(stats, procedure)
-    assert not isinstance(stats, SwitchbackArmComparisons)
+    assert not isinstance(stats, (SwitchbackArmComparisons, WindowArmComparisons))
     if not isinstance(stats, ContrastStats):
         return _metric_computation(stats, procedure)
     if isinstance(procedure.reference, UnitCycleVarianceEnvelope):

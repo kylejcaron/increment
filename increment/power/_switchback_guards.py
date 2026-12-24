@@ -82,6 +82,18 @@ def planned_treated_count(treated_periods: int | dict[str, int]) -> int:
     return treated_periods
 
 
+def planned_treated_probability(probability_treated: float | dict[str, float]) -> float:
+    """Treated window probability for planning; per-arm mappings have no planner yet."""
+    if isinstance(probability_treated, dict):
+        _invalid(
+            "baseline",
+            "Planning covers one treatment arm; per-arm treated probabilities have no planner yet.",
+            field="assignment",
+            reason="per_arm_probabilities",
+        )
+    return probability_treated
+
+
 def _require_null_reasons(model: BaseModel, fields: Mapping[str, str]) -> None:
     """Each field is null exactly when its paired reason is set."""
     for field, reason in fields.items():

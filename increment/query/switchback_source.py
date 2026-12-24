@@ -6,6 +6,7 @@ import math
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from numbers import Integral
 from typing import Any, NoReturn, cast
 
@@ -37,7 +38,6 @@ from increment.errors import CodedError, refuse
 from increment.estimation.contrast import UnavailableContrastStats
 from increment.query._relation_resolver import resolve_relation_table
 from increment.query._switchback_calendar import (
-    OCCURRENCE_COLUMN,
     calendar_steps,
     horizon_counts,
     horizon_filter,
@@ -51,7 +51,6 @@ from increment.switchback import (
     MissingSwitchbackResponse,
     RetainedPeriodSummaries,
     SwitchbackAssignmentDiagnostic,
-    _admit_frame_arms,
     _frame_groups,
     _reduce_switchback_assignment_schedule,
     admit_switchback_assignment,
@@ -223,26 +222,48 @@ class SwitchbackWarehouseSource:
         fact = self._fact(fact_name)
         if fact.column is not None:
             return fact.column
-        return OCCURRENCE_COLUMN if self._calendar_declared() else fact_name
+        return self._occurrence_column if self._calendar_declared() else fact_name
 
-    def _reserved_column_names(self) -> frozenset[str]:
-        """Names a stand-in column must avoid: declared roles, metric fact and forecast columns."""
+    @cached_property
+    def _occurrence_column(self) -> str:
+        """Value column of a calendar occurrence fact, equal to one on every event row.
+
+        Warehouses may ignore case in names, so a declared name is avoided in any case.
+        """
+        declared = frozenset(name.casefold() for name in self._declared_column_names())
+        return _stand_in_column("__events", declared)
+
+    def _declared_column_names(self) -> set[str]:
+        """Declared roles, metric fact columns and forecast columns."""
         columns = self._declaration.columns
         roles = (
             ()
             if columns is None
-            else (columns.unit, columns.cycle, columns.period, columns.step, columns.group)
-        )
-        names = {name for name in roles if name is not None}
-        for metric in self.context.metrics:
-            facts = (
-                (metric.numerator.fact, metric.denominator.fact)
-                if metric.type == "ratio"
-                else (metric.fact,)
+            else (
+                columns.unit,
+                columns.cycle,
+                columns.period,
+                columns.step,
+                columns.group,
+                columns.timestamp,
             )
-            names.update(self._fact_column(fact) for fact in facts)
+        )
+        facts = (
+            self._fact(fact).column
+            for metric in self.context.metrics
+            for fact in _fact_names(metric)
+        )
+        names = {name for name in (*roles, *facts) if name is not None}
         names.update(self._forecast_columns(tuple(self.context.metrics)).values())
-        return frozenset(names)
+        return names
+
+    def _reserved_column_names(self) -> frozenset[str]:
+        """Names a stand-in column must avoid: declared columns and those read for each fact."""
+        return frozenset(self._declared_column_names()).union(
+            self._fact_column(fact)
+            for metric in self.context.metrics
+            for fact in _fact_names(metric)
+        )
 
     @property
     def evidence(self) -> EvidenceCapabilities:
@@ -445,11 +466,10 @@ class SwitchbackWarehouseSource:
         ) = schedule_values
         per_arm = assignment.per_arm_fixed_count
         treatment = None if per_arm else treatments[0]
+        design_metadata = self._design_metadata(control, treatment)
         roster = roster.select(unit)
         schedule = schedule.select(unit, cycle, period, group)
         observations = observations.select(unit, cycle, period, step, *measure_columns)
-
-        design_metadata = self._design_metadata(control, treatment)
 
         (
             step_totals,
@@ -535,7 +555,6 @@ class SwitchbackWarehouseSource:
             sequence,
             assignment,
             summaries,
-            (unit, cycle, period),
             design_metadata,
             forecast_columns=forecast_columns,
         )
@@ -843,8 +862,9 @@ class SwitchbackWarehouseSource:
         buckets: dict[str, np.ndarray | list[Any]] = (
             {column: [] for column in measure_columns} if ratio else {metric.name: []}
         )
+        missing_value: Any = (0, 0) if ratio else 0
         for key in expected_keys:
-            raw_value = observed.get(key, (0, 0, 0))[0]
+            raw_value = observed[key][0] if key in observed else missing_value
             period_values = raw_value if ratio else (raw_value,)
             for column, value in zip(
                 measure_columns if ratio else (metric.name,),
@@ -893,7 +913,13 @@ class SwitchbackWarehouseSource:
         return summaries, spec
 
     def _validate_schedule(
-        self, roster: Any, schedule: Any, unit: str, cycle: str, period: str, group: str
+        self,
+        roster: Any,
+        schedule: Any,
+        unit: str,
+        cycle: str,
+        period: str,
+        group: str,
     ) -> tuple[Any, ...]:
         roster_rows = roster.select(unit).execute().to_dict("records")
         roster_values = [row[unit] for row in roster_rows]
@@ -1031,15 +1057,6 @@ class SwitchbackWarehouseSource:
             periods=periods,
             period=period,
         )
-        if assignment.per_arm_fixed_count:
-            _admit_frame_arms(
-                assignment,
-                control=control,
-                arms=treatments,
-                units=len(units),
-                cycles=len(cycles),
-                procedures=self.context.procedures,
-            )
         treatment = None if assignment.per_arm_fixed_count else treatments[0]
         self._diagnostics = admit_switchback_assignment(
             schedule_state, assignment, cycles, control, treatment
@@ -1351,7 +1368,7 @@ class SwitchbackWarehouseSource:
             timestamp=self._timestamp_column(),
             assignment=self._declaration.assignment,
             roles=(unit, cycle, period, step),
-            occurrence=OCCURRENCE_COLUMN if occurrence else None,
+            occurrence=self._occurrence_column if occurrence else None,
         )
         return replace(relations, observations=stepped)
 
@@ -1534,7 +1551,7 @@ def resolve_window_identification(
         key=repr,
     )
     allocation = derive_window_allocation(
-        sequence.probability_treated, control_group=design.control_group, realized_labels=labels
+        sequence.two_arm_probability(), control_group=design.control_group, realized_labels=labels
     )
     if allocation is None:
         expected_control_weight, expected_treatment_weight = declaration.assignment.exposure

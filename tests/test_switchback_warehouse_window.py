@@ -21,6 +21,7 @@ from tests.test_switchback_window_frame import (
     B6,
     B_ONE,
     S6,
+    _covariate,
     _frame_experiment,
     _run_window_frame,
     _window_rows,
@@ -78,7 +79,7 @@ def _window_declaration(
     *,
     independence: str,
     cycles: int,
-    probability: float = 0.5,
+    probability: float | dict[str, float] = 0.5,
     forecasts: bool = False,
     columns: dict[str, object] = _COLUMNS,
     window: SwitchbackWindow = _WINDOW,
@@ -154,7 +155,7 @@ def _load_forecasts(con, units: dict[str, Any]) -> None:
     con.raw_sql(
         "INSERT INTO analytics.forecasts VALUES "
         + ", ".join(
-            f"('{unit}', {cycle}, 0, DATE '2026-01-01', DATE '2026-01-02', {float(cycle % 3)})"
+            f"('{unit}', {cycle}, 0, DATE '2026-01-01', DATE '2026-01-02', {_covariate(unit, cycle)})"
             for unit, (arms, _) in units.items()
             for cycle in range(len(arms))
         )
@@ -165,7 +166,7 @@ def _window_definitions(
     units: dict[str, Any],
     *,
     independence: str,
-    probability: float = 0.5,
+    probability: float | dict[str, float] = 0.5,
     allocation: dict[str, float] | None = None,
     omit_allocation: bool = False,
     metrics: list[dict[str, Any]] | None = None,
@@ -219,7 +220,7 @@ def _warehouse_rows(  # noqa: PLR0913
     units: dict[str, Any],
     *,
     independence: str,
-    probability: float = 0.5,
+    probability: float | dict[str, float] = 0.5,
     allocation: dict[str, float] | None = None,
     omit_allocation: bool = False,
     metrics: list[dict[str, Any]] | None = None,
@@ -600,33 +601,55 @@ def test_warehouse_window_two_primaries_one_failing_keeps_each_decision(tmp_path
         assert row_multiplicity_status(failing[name]) == "declared_plan"
 
 
-# Interaction -> the one warehouse field that requests it. Codes come from the matrix record.
-_WINDOW_LAW_REQUESTS = {
-    "cuped_without_forecasts": ("primary", _ADJUSTED_PRIMARY),
-    "clustering": ("cluster", "randomization_id"),
-    "sequential": ("inference", {"kind": "always_valid"}),
-    "winsorization": ("winsorization", {"upper_value": 10}),
-    "breakouts": ("breakouts", [{"property": "region"}]),
-    "multiplicity_policy": ("q", 0.05),
-    "contrast_references": (
-        "contrast_references",
-        {"orders": {"kind": "unit_cycle_residual_variance_v1"}},
-    ),
+_SEVERAL_ARM_LAW = {"probability_treated": {"B": 0.2, "C": 0.3}}
+
+# Interaction -> the warehouse fields that request it. Codes come from the matrix record.
+_WINDOW_LAW_REQUESTS: dict[str, dict[str, Any]] = {
+    "cuped_without_forecasts": {"primary": _ADJUSTED_PRIMARY},
+    "clustering": {"cluster": "randomization_id"},
+    "sequential": {"inference": {"kind": "always_valid"}},
+    "winsorization": {"winsorization": {"upper_value": 10}},
+    "breakouts": {"breakouts": [{"property": "region"}]},
+    "multiplicity_policy": {"q": 0.05},
+    "contrast_references": {
+        "contrast_references": {"orders": {"kind": "unit_cycle_residual_variance_v1"}}
+    },
+    "several_arms_per_arm_law": {"sequence": _SEVERAL_ARM_LAW},
+    "several_arms_ratio": {
+        "sequence": _SEVERAL_ARM_LAW,
+        "metrics": [_RATIO],
+        "primary": "ratio_orders",
+    },
+    "several_arms_forecast_adjusted": {
+        "sequence": _SEVERAL_ARM_LAW,
+        "forecasts": "analytics.forecasts",
+        "primary": _ADJUSTED_PRIMARY,
+    },
+    "several_arms_shared_block": {
+        "sequence": {
+            "probability_treated": {"B": 0.2, "C": 0.2},
+            "independence_unit": "shared_block",
+        }
+    },
 }
 
 
 def _request_window_law_interaction(definitions: Any, interaction: str) -> None:
-    """Add the one warehouse field that requests *interaction* to the window-law declaration."""
-    field, value = _WINDOW_LAW_REQUESTS[interaction]
+    """Add the warehouse fields that request *interaction* to the window-law declaration."""
     experiment = definitions["experiments"][0]
-    if field == "winsorization":
-        definitions["metrics"][0][field] = value
-    elif field in ("inference", "q", "primary"):
-        experiment["plan"][field] = value
-    elif field == "contrast_references":
-        experiment["design"][field] = value
-    else:
-        experiment[field] = value
+    for field, value in _WINDOW_LAW_REQUESTS[interaction].items():
+        if field == "winsorization":
+            definitions["metrics"][0][field] = value
+        elif field == "metrics":
+            definitions[field] = value
+        elif field in ("inference", "q", "primary"):
+            experiment["plan"][field] = value
+        elif field in ("contrast_references", "forecasts"):
+            experiment["design"][field] = value
+        elif field == "sequence":
+            experiment["design"]["assignment"]["sequence"].update(value)
+        else:
+            experiment[field] = value
 
 
 def test_warehouse_window_law_refusal_requests_match_the_record():
@@ -951,3 +974,65 @@ def test_null_period_does_not_stand_in_for_a_forecast_column(tmp_path):
         "source.frame.switchback.metric",
         "forecast_columns",
     )
+
+
+def test_warehouse_several_arm_window_law_refuses_before_reading(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        definitions: Any = _window_definitions({"a": A6, "b": B6}, independence="unit_cycle")
+        sequence = definitions["experiments"][0]["design"]["assignment"]["sequence"]
+        sequence["probability_treated"] = {"B": 0.2, "C": 0.3}
+        path = _write_definitions(tmp_path, definitions)
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+        assert con.raw_sql("SELECT table_name FROM duckdb_tables()").fetchall() == []
+    finally:
+        con.disconnect()
+    assert raised.value.code == "source.frame.switchback.assignment"
+    assert raised.value.context["reason"] == "per_arm_probabilities"
+    assert "from_switchback_frame" in str(raised.value.context["route"])
+
+
+def test_warehouse_several_arm_shared_block_refuses_before_reading(tmp_path):
+    ibis = pytest.importorskip("ibis")
+    con = ibis.duckdb.connect()
+    try:
+        definitions: Any = _window_definitions({"a": A6, "b": B6}, independence="shared_block")
+        sequence = definitions["experiments"][0]["design"]["assignment"]["sequence"]
+        sequence["probability_treated"] = {"B": 0.2, "C": 0.2}
+        path = _write_definitions(tmp_path, definitions)
+        with pytest.raises(CodedError) as raised:
+            _load(path, con)
+    finally:
+        con.disconnect()
+    assert raised.value.code == "source.frame.switchback.assignment"
+    assert raised.value.context["reason"] == "per_arm_probabilities"
+
+
+def test_runnable_reports_several_arm_window_law_like_the_build(tmp_path):
+    import json
+
+    ibis = pytest.importorskip("ibis")
+    from increment import Experiment
+    from increment.kernel.resolver import runnable
+
+    per_arm = {"B": 0.2, "C": 0.3}
+    con = ibis.duckdb.connect()
+    try:
+        definitions = _window_definitions({"a": A6, "b": B6}, independence="unit_cycle")
+        experiment, reader = _load(_write_definitions(tmp_path, definitions), con)
+        reader.close()
+        saved = json.loads(experiment.to_json())
+        saved["design"]["assignment"]["sequence"]["probability_treated"] = per_arm
+        saved["analysis_context"]["context"]["study"]["assignment"]["sequence"][
+            "probability_treated"
+        ] = per_arm
+        edited = Experiment.from_json(json.dumps(saved))
+        preflight = runnable(edited, "orders")["switchback.contrast"].static_refusals
+    finally:
+        con.disconnect()
+    assert [(refusal.code, refusal.context["reason"]) for refusal in preflight] == [
+        ("source.frame.switchback.assignment", "per_arm_probabilities")
+    ]
+    assert preflight[0].context["probability_treated"] == per_arm

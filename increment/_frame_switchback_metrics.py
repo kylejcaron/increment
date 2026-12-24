@@ -30,13 +30,13 @@ from increment.estimation.contrast import (
 from increment.semantics.assignment import (
     BernoulliWindowOrder,
     FixedCountOrder,
-    SwitchbackAssignment,
 )
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
 
     from increment._metric_specs import MetricSpec
+    from increment.semantics.assignment import AssignmentSequence
 
 
 type _Reject = Callable[..., NoReturn]
@@ -237,11 +237,10 @@ def forecast_data(
 
 
 def _arm_averages(
-    values: np.ndarray, treated: np.ndarray, assignment: SwitchbackAssignment
+    values: np.ndarray, treated: np.ndarray, sequence: AssignmentSequence
 ) -> list[tuple[Fraction, Fraction]]:
     """Exact treated and control levels per unit (averaged cycles) or block (averaged roster)."""
     units, cycles, k = treated.shape
-    sequence = assignment.sequence
     shared = sequence.independence_unit == "shared_block"
     divisor = units if shared else cycles
     totals = [[Fraction(0), Fraction(0)] for _ in range(cycles if shared else units)]
@@ -279,7 +278,7 @@ def _arm_averages(
 def reduce_joint_metrics(
     specs: Sequence[MetricSpec],
     *,
-    assignment: SwitchbackAssignment,
+    sequence: AssignmentSequence,
     totals: Mapping[str, np.ndarray],
     treated: np.ndarray,
     forecast_columns: Mapping[str, str],
@@ -289,14 +288,14 @@ def reduce_joint_metrics(
 
     @cache
     def arm_levels(column: str) -> list[tuple[Fraction, Fraction]]:
-        return _arm_averages(totals[column].reshape(treated.shape), treated, assignment)
+        return _arm_averages(totals[column].reshape(treated.shape), treated, sequence)
 
     @cache
     def signed_forecast(column: str) -> tuple[Fraction, ...] | MissingForecast:
         data = forecasts[column]
         if isinstance(data, MissingForecast):
             return data
-        return tuple(t - c for t, c in _arm_averages(data, treated, assignment))
+        return tuple(t - c for t, c in _arm_averages(data, treated, sequence))
 
     results: dict[str, SwitchbackMetricStats | UnavailableContrastStats] = {}
     for spec in specs:

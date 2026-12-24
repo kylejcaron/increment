@@ -21,6 +21,7 @@ from increment._literals import (
     Role,
     default_frame_backend,
 )
+from increment._switchback_small_design import SMALL_DESIGN_NOTE, SMALL_DESIGN_REPEATS
 from increment._unit_cycle import unit_cycle_envelope_cutoff
 from increment.declarations import freeze, thaw
 from increment.errors import CodedModel, InvalidRequestError, RefusalSpec, refuse
@@ -134,7 +135,7 @@ def _contrast_identity(
 # Percent lift is the additive point over the control level. Its reason names why the
 # ratio cannot be kept as an interval or a point.
 PERCENT_LIFT_UNAVAILABLE: Final = "estimation.contrast.percent_lift_unavailable"
-PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope", "several_arms"]
+PercentLiftConstruction = Literal["ratio", "forecast_adjusted", "variance_envelope"]
 ContrastRelativeReason = Literal[
     "unsupported_construction",
     "control_level_unrecorded",
@@ -299,7 +300,7 @@ def _validate_replication_counts(
     n_blocks: int | None,
 ) -> int:
     if grain == "unit_cycle":
-        if n_blocks is None and n_cycles >= n_units:
+        if n_blocks is None and n_cycles >= n_units and (n_units > 0 or n_cycles == 0):
             return n_units
     elif n_blocks is not None and n_cycles == n_units * n_blocks:
         return n_blocks
@@ -367,6 +368,7 @@ class _FixedCountMetadata(CodedModel, BaseModel):
         *,
         multi_arm_comparison: bool = False,
         per_arm_treated_periods: dict[str, int] | None = None,
+        per_arm_treatment_probability: dict[str, float] | None = None,
     ) -> None:
         k, m, p = self.periods_per_cycle, self.treated_periods, self.treatment_probability
         no_window_counts = all(
@@ -403,6 +405,16 @@ class _FixedCountMetadata(CodedModel, BaseModel):
                 return
         elif law == "bernoulli_window":
             if k == 1 and m is None and p is not None and 0 < p < 1 and probability_ct is None:
+                return
+            if (
+                k == 1
+                and m is None
+                and p is None
+                and probability_ct is None
+                and per_arm_treatment_probability is not None
+                and all(0 < value < 1 for value in per_arm_treatment_probability.values())
+                and sum(per_arm_treatment_probability.values()) < 1
+            ):
                 return
         elif (
             k is None
@@ -457,8 +469,9 @@ class ContrastResult(_FixedCountMetadata):
     preferred_direction: PreferredDirection | None = None
     null_abs: float = Field(allow_inf_nan=False)
     alpha: float = Field(gt=0.0, lt=1.0)
-    n_units: int = Field(ge=1, strict=True)
-    n_cycles: int = Field(ge=1, strict=True)
+    # Zero only on a row with no estimate, when no unit supports the comparison.
+    n_units: int = Field(ge=0, strict=True)
+    n_cycles: int = Field(ge=0, strict=True)
     n_blocks: int | None = Field(default=None, ge=1, strict=True)
     dof: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     assignment: Literal["switchback"] = "switchback"
@@ -567,7 +580,17 @@ class ContrastResult(_FixedCountMetadata):
         return None if self.reference in _ENVELOPE_REFERENCES else "t"
 
     @property
+    def _small_design(self) -> bool:
+        """Fewer independent repeats than ``SMALL_DESIGN_REPEATS``: shared blocks, otherwise
+        unit-cycles (windows on a per-window design)."""
+        repeats = self.n_blocks if self.n_blocks is not None else self.n_cycles
+        return repeats < SMALL_DESIGN_REPEATS
+
+    @property
     def reference_qualification(self) -> str | None:
+        notes = []
+        if self.multi_arm_comparison and self.sampling_available and self._small_design:
+            notes.append(SMALL_DESIGN_NOTE)
         if (
             self.sampling_available
             and self.standard_error
@@ -580,11 +603,11 @@ class ContrastResult(_FixedCountMetadata):
                 "window_welch_t",
             )
         ):
-            return (
+            notes.append(
                 "This switchback test uses a t approximation. Depending on the schedule and "
                 "outcomes, false positives can be more frequent than the chosen test level."
             )
-        return None
+        return " ".join(notes) or None
 
     def _valid_t_residual(self) -> bool:
         p, side = self.residual_p_value, self.residual_side
@@ -692,7 +715,7 @@ class ContrastResult(_FixedCountMetadata):
             or (estimate is not None and (estimate.lb is not None or estimate.ub is not None))
         ):
             return False
-        if reason == "missing_position_support":
+        if reason in ("missing_position_support", "insufficient_windows_per_arm"):
             return (
                 self.multi_arm_comparison
                 and self.failure_code == "source.frame.switchback.schedule"
@@ -834,6 +857,14 @@ class ContrastResult(_FixedCountMetadata):
             self.n_cycles,
             self.n_blocks,
         )
+        if self.n_units == 0 and self.estimate is not None:
+            refuse(
+                _REFUSALS["estimation.contrast.replication_counts"],
+                randomization_law=self.randomization_law,
+                n_units=self.n_units,
+                n_cycles=self.n_cycles,
+                n_blocks=self.n_blocks,
+            )
         _validate_order_counts(
             self.randomization_law, self.n_cycles, self.n_blocks, self.ct_cycles, self.tc_cycles
         )
