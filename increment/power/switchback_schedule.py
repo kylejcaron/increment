@@ -340,6 +340,10 @@ def _per_arm_refusal(k: int, treated: dict[str, int], arm: str | None, draws: in
         _invalid("n", "The draw count cannot be represented by this calculation.", value=draws)
 
 
+def _unnamed_arms(arm: str) -> NoReturn:
+    _invalid("baseline", "Name an arm only for a per-arm schedule.", field="arm", value=arm)
+
+
 def _fixed_count_refusal(
     k: int, treated: int | dict[str, int], arm: str | None, draws: int
 ) -> float:
@@ -352,7 +356,7 @@ def _fixed_count_refusal(
     if isinstance(treated, dict):
         return _per_arm_refusal(k, treated, arm, draws)
     if arm is not None:
-        _invalid("baseline", "Name an arm only for a per-arm schedule.", field="arm", value=arm)
+        _unnamed_arms(arm)
     m = planned_treated_count(treated)
     if not 3 <= k <= 512 or not 0 < m < k:
         _invalid(
@@ -389,6 +393,8 @@ def switchback_schedule_refusal_probability(
     if not isinstance(assignment, SwitchbackAssignment):
         _invalid("baseline", "Provide a switchback assignment with its window.", field="assignment")
     if isinstance(assignment.sequence, BernoulliWindowOrder):
+        if arm is not None and not isinstance(assignment.sequence.probability_treated, dict):
+            _unnamed_arms(arm)
         return window_schedule_refusal_probability(assignment.sequence, n, cycles_per_unit, arm)
     n = _check_n(n)
     cycles = _as_count(cycles_per_unit)
@@ -408,6 +414,8 @@ def switchback_schedule_refusal_probability(
         )
     if isinstance(sequence, BernoulliWindowOrder):
         _window_law_refusal()
+    if arm is not None:
+        _unnamed_arms(arm)
     try:
         rule = unit_cycle_admission_rule(draws, sequence.probability_ct)
         minimum = max(rule.minimum_ct, 1) if shared else rule.minimum_ct

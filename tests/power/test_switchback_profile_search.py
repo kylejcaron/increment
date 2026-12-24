@@ -348,6 +348,14 @@ def test_profile_plan_to_frame_rows():
     assert set(frame["units"]) == {2, 4, 8}
 
 
+def test_effects_given_per_arm_are_not_reported_as_unrequested():
+    pilot = _pilot(treated={"T1": 1, "T2": 1})
+    result = switchback_required_blocks_or_units({"T1": 20.0, "T2": 25.0}, pilot, PLAN)
+    assert (result.delta, result.delta_unavailable_reason) == (None, "given_per_arm")
+    assert result.points is not None
+    assert {(point.arm, point.delta) for point in result.points} == {("T1", 20.0), ("T2", 25.0)}
+
+
 def test_search_result_repr_names_the_answer_and_power_not_the_pilot():
     result = switchback_required_blocks_or_units(20.0, _pilot(treated={"T1": 1, "T2": 1}), PLAN)
     text = _printed(result)

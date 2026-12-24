@@ -1212,6 +1212,7 @@ plan, also that the effect search would have stored more cells than the
 replay bound allows). `degenerate_zero_variance` identifies deterministic
 effects, and `non_favorable_effect` refuses required-N queries at or
 inside the null. `search_budget_exhausted` means the shared-block required-size scan checked its 4096 candidates without reaching the target; a larger size may still reach it.
+`given_per_arm` marks an empty `delta` when each arm was given its own effect; `points` lists them.
 
 For calibrated unit-cycle inference, a prospective `UnitCycleVarianceEnvelope`
 supplies a certified power lower bound, and `UnitCycleJointLaw` adds a
