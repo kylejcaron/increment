@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     _Curve = Callable[[_Array | float], _Array]
 
 _GRID = 4000
-# Quantile calls stay inside the open unit interval.
-_LOWEST, _HIGHEST = 1e-300, 1.0 - 1e-16
+# Quantile calls stay above 0; the grid itself stays below 1.
+_LOWEST = 1e-300
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +104,7 @@ def _number_averages(
     def student_t(summary: NumberSummary) -> _TrueAverage:
         n = summary.n
         df = n + 2
-        offset = summary.mean - c if n else 0.0
+        offset = summary.mean - c
         own_spread = 0.0 if summary.sd is None else (n - 1) * summary.sd**2 / 2.0
         centre = c + n * offset / (n + 1)
         scale = math.sqrt(
@@ -118,23 +118,6 @@ def _number_averages(
         )
 
     return [student_t(summary) for summary in summaries]
-
-
-def _counted_from_zero(
-    main: Sequence[NumberSummary] | Sequence[RateSummary], *, lower_is_better: bool
-) -> tuple[Sequence[NumberSummary] | Sequence[RateSummary], bool]:
-    """Count failures instead of successes when successes outnumber them over all arms.
-
-    The answer is the same with the direction reversed, and the averages then
-    pile up near 0, where floats are fine-grained, instead of near 1.
-    """
-    if not isinstance(main[0], RateSummary):
-        return main, lower_is_better
-    rates = cast("Sequence[RateSummary]", main)
-    if 2 * sum(rate.successes for rate in rates) <= sum(rate.n for rate in rates):
-        return main, lower_is_better
-    failures = [RateSummary(n=rate.n, successes=rate.n - rate.successes) for rate in rates]
-    return failures, not lower_is_better
 
 
 def _true_averages(
@@ -173,34 +156,16 @@ def bandit_chances(
     average clears the bar, or the best on the bar's metric when none does.
     The integrals use a fixed grid, so equal inputs give equal chances.
 
-    Parameters
-    ----------
-    main : Sequence[NumberSummary] | Sequence[RateSummary]
-        Each arm's results on the main metric, two or more arms of one type.
-    lower_is_better : bool
-        Whether the best arm has the lowest average on the main metric.
-    bar : Sequence[NumberSummary] | Sequence[RateSummary] | None
-        Each arm's results on the bar's metric, in the same order as ``main``.
-    bar_value : float | None
-        The bar the true average must meet. Given exactly when ``bar`` is.
-    bar_at_least : bool
-        Whether an arm clears the bar from above rather than from below.
-        Defaults to from above.
-
-    Returns
-    -------
-    tuple[tuple[float, ...], tuple[float, ...] | None]
-        Chances of being the right pick, which total 1, then chances of
-        clearing the bar or ``None`` without one. Neither is rounded.
+    ``main`` and ``bar`` hold two or more arms in the same order, each of one
+    type, and ``bar_value`` is given exactly when ``bar`` is. The chances of
+    being the right pick total 1; neither result is rounded.
     """
     import numpy as np
     from scipy import special
 
     count = len(main)
-    main, lower_is_better = _counted_from_zero(main, lower_is_better=lower_is_better)
     results: Sequence[object] = main if bar is None else list(zip(main, bar, strict=True))
     grid = (np.arange(_GRID) + 0.5) / _GRID
-    points = np.clip(grid, _LOWEST, _HIGHEST)
     averages = _true_averages(main, None, special)
     play, miss = [1.0] * count, [0.0] * count
     on_bar = None
@@ -213,7 +178,7 @@ def bandit_chances(
     # In play and best on the main metric.
     right = np.zeros(count)
     for k, own in enumerate(averages):
-        x = own.ppf(points)
+        x = own.ppf(grid)
         product = np.ones(_GRID)
         for j, other in enumerate(averages):
             if j != k:
@@ -227,14 +192,13 @@ def bandit_chances(
     # Nobody in play: the arm closest to clearing, over the side of the bar that misses.
     fallback = np.zeros(count)
     for k, own in enumerate(on_bar):
-        if miss[k] > 0.0:
-            inside = np.clip(grid * miss[k], _LOWEST, _HIGHEST)
-            q = own.ppf(inside) if bar_at_least else own.isf(inside)
-            product = np.ones(_GRID)
-            for j, other in enumerate(on_bar):
-                if j != k:
-                    product *= other.cdf(q) if bar_at_least else other.sf(q)
-            fallback[k] = miss[k] * product.mean()
+        inside = np.maximum(grid * miss[k], _LOWEST)
+        q = own.ppf(inside) if bar_at_least else own.isf(inside)
+        product = np.ones(_GRID)
+        for j, other in enumerate(on_bar):
+            if j != k:
+                product *= other.cdf(q) if bar_at_least else other.sf(q)
+        fallback[k] = miss[k] * product.mean()
     if fallback.sum() > 0.0:
         right += math.prod(miss) * fallback / fallback.sum()
     return _shares(right, results), tuple(play)

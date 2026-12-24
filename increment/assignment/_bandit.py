@@ -2,9 +2,8 @@
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from hashlib import sha256
-from numbers import Integral, Real
+from numbers import Real
 from typing import NoReturn, cast
 
 from increment._canonical import canonical_json_bytes
@@ -12,7 +11,6 @@ from increment.errors import InvalidRequestError, raiser, refusals
 from increment.estimation._bandit_weights import NumberSummary, RateSummary, bandit_chances
 
 from ._config import _is_scalar
-from ._hash import _hash_bytes
 from ._types import BanditWeights, _ArmWeight
 
 _REFUSALS = refusals(
@@ -24,7 +22,7 @@ _REFUSALS = refusals(
 )
 _raise = raiser(_REFUSALS)
 _MAX_ARMS = 50
-_MAX_COUNT = 2**53 - 1
+_MAX_COUNT = 10**12
 # The rule squares a mean, sd or bar: a larger one overflows, a smaller nonzero one becomes 0.
 _SMALLEST, _LARGEST = 1e-100, 1e100
 _SIZE_REASON = "must be 0, or between 1e-100 and 1e100 in size"
@@ -32,18 +30,6 @@ _TOTAL_BPS = 10_000
 # One unit in ten goes to an arm picked evenly; the rest follow the chance of being the right pick.
 _EXPLORING_SHARE = 0.10
 _FOLLOWING_SHARE = 0.90
-
-
-@dataclass(frozen=True, slots=True)
-class _Request:
-    """A goal and each arm's results on the metrics it names, in arm key order."""
-
-    keys: tuple[str, ...]
-    main: list[NumberSummary] | list[RateSummary]
-    lower_is_better: bool
-    bar: list[NumberSummary] | list[RateSummary] | None
-    bar_value: float | None
-    bar_at_least: bool
 
 
 def _invalid_goal(field: str, reason: str) -> NoReturn:
@@ -75,9 +61,7 @@ def _real(value: object) -> float | None:
 
 
 def _whole(value: object) -> int | None:
-    """Read an integer or a real number with a whole value; else ``None``."""
-    if isinstance(value, Integral) and not isinstance(value, bool):
-        return int(value)
+    """Read a real number, such as an integer, with a whole value; else ``None``."""
     number = _real(value)
     return int(number) if number is not None and number.is_integer() else None
 
@@ -130,8 +114,6 @@ def _arm_results(arms: object) -> tuple[tuple[str, ...], list[Mapping[str, objec
             _invalid_results(
                 "arms", "must have keys that are nonempty strings of valid Unicode text"
             )
-        if _hash_bytes(key) is None:
-            _invalid_results("arms", "must have keys shorter than 4 GB when encoded as UTF-8")
     keys = tuple(sorted(by_key))
     results: list[Mapping[str, object]] = []
     for key in keys:
@@ -158,10 +140,39 @@ def _cell(key: str, metric: str, raw: object) -> tuple[str, str, Mapping[str, ob
     )
 
 
+def _values(cell: tuple[str, str, Mapping[str, object], bool]) -> NumberSummary | RateSummary:
+    """Check and read one summary. A mean with no results and an sd with fewer than two are not read."""
+    key, metric, summary, rate = cell
+    n = _whole(summary["n"])
+    if n is None or not 0 <= n <= _MAX_COUNT:
+        _invalid_results(
+            f"arms.{key}.{metric}.n", f"must be a whole number from 0 through {_MAX_COUNT:,}"
+        )
+    if rate:
+        count = _whole(summary["successes"])
+        if count is None or not 0 <= count <= n:
+            _invalid_results(
+                f"arms.{key}.{metric}.successes", "must be a whole number from 0 through n"
+            )
+        return RateSummary(n=n, successes=count)
+    mean = 0.0 if n == 0 else _real(summary["mean"])
+    if mean is None:
+        _invalid_results(f"arms.{key}.{metric}.mean", _SIZE_REASON)
+    sd = None
+    if n >= 2:
+        sd = _real(summary.get("sd"))
+        if sd is None or sd < 0:
+            _invalid_results(
+                f"arms.{key}.{metric}.sd",
+                "must be 0, or from 1e-100 through 1e100, when n is 2 or more",
+            )
+    return NumberSummary(n=n, mean=mean, sd=sd)
+
+
 def _summaries(
     results: Sequence[Mapping[str, object]], keys: Sequence[str], metrics: Sequence[str]
 ) -> list[list[NumberSummary] | list[RateSummary]]:
-    """Check and read each metric from every arm, finishing one check on all before the next."""
+    """Check each summary's fields, then its kind, then read each metric from every arm."""
     cells = [
         _cell(key, metric, arm[metric])
         for metric in metrics
@@ -174,89 +185,11 @@ def _summaries(
                 f"arms.{key}.{metric}",
                 f"must be {'a number' if rate else 'yes or no'} per unit, as in arm {keys[0]}",
             )
-
-    counts: list[int] = []
-    for key, metric, summary, _ in cells:
-        n = _whole(summary["n"])
-        if n is None or not 0 <= n <= _MAX_COUNT:
-            _invalid_results(
-                f"arms.{key}.{metric}.n", f"must be a whole number from 0 through {_MAX_COUNT}"
-            )
-        counts.append(n)
-    successes: list[int] = []
-    for (key, metric, summary, rate), n in zip(cells, counts, strict=True):
-        count = _whole(summary["successes"]) if rate else 0
-        if count is None or not 0 <= count <= n:
-            _invalid_results(
-                f"arms.{key}.{metric}.successes", "must be a whole number from 0 through n"
-            )
-        successes.append(count)
-    # A mean with no results and an sd with fewer than two are not read.
-    means: list[float] = []
-    for (key, metric, summary, rate), n in zip(cells, counts, strict=True):
-        mean = 0.0 if rate or n == 0 else _real(summary["mean"])
-        if mean is None:
-            _invalid_results(f"arms.{key}.{metric}.mean", _SIZE_REASON)
-        means.append(mean)
-    sds: list[float | None] = []
-    for (key, metric, summary, rate), n in zip(cells, counts, strict=True):
-        sd = None
-        if not rate and n >= 2:
-            sd = _real(summary.get("sd"))
-            if sd is None or sd < 0:
-                _invalid_results(
-                    f"arms.{key}.{metric}.sd",
-                    "must be 0, or from 1e-100 through 1e100, when n is 2 or more",
-                )
-        sds.append(sd)
-
-    read: list[list[NumberSummary] | list[RateSummary]] = []
-    for start in range(0, len(cells), len(keys)):
-        span = slice(start, start + len(keys))
-        read.append(
-            [
-                RateSummary(n=n, successes=count)
-                for n, count in zip(counts[span], successes[span], strict=True)
-            ]
-            if cells[start][3]
-            else [
-                NumberSummary(n=n, mean=mean, sd=sd)
-                for n, mean, sd in zip(counts[span], means[span], sds[span], strict=True)
-            ]
-        )
-    return read
-
-
-def _read(arms: object, minimize: object, maximize: object, require: object) -> _Request:
-    """Check every input, then read the goal and, from each arm, only the metrics it names."""
-    main, direction, bar = _goal(minimize, maximize, require)
-    keys, results = _arm_results(arms)
-    named = [(main, direction)] if bar is None else [(main, direction), (bar[0], "require")]
-    for metric, argument in named:
-        if not any(metric in arm for arm in results):
-            _invalid_goal(argument, f"must name a metric the arms report; none reports {metric}")
-    for metric, _ in named:
-        for key, arm in zip(keys, results, strict=True):
-            if metric not in arm:
-                _invalid_results(f"arms.{key}", f"must report {metric}, which the goal names")
-    read = _summaries(results, keys, [metric for metric, _ in named])
-    bar_value, bar_at_least = None, True
-    if bar is not None:
-        metric, side, bar_value = bar
-        bar_at_least = side == "at_least"
-        if isinstance(read[1][0], RateSummary) and not 0 < bar_value < 1:
-            # No arm could ever be shown to clear a rate bar of exactly 0 or 1.
-            _invalid_goal(
-                f"require.{metric}.{side}", "must be above 0 and below 1 for a yes or no metric"
-            )
-    return _Request(
-        keys=keys,
-        main=read[0],
-        lower_is_better=minimize is not None,
-        bar=None if bar is None else read[1],
-        bar_value=bar_value,
-        bar_at_least=bar_at_least,
-    )
+    read = [_values(cell) for cell in cells]
+    return [
+        cast("list[NumberSummary] | list[RateSummary]", read[start : start + len(keys)])
+        for start in range(0, len(cells), len(keys))
+    ]
 
 
 def _basis_points(chances: Sequence[float]) -> list[int]:
@@ -265,8 +198,7 @@ def _basis_points(chances: Sequence[float]) -> list[int]:
         _TOTAL_BPS * (_EXPLORING_SHARE / len(chances) + _FOLLOWING_SHARE * chance)
         for chance in chances
     ]
-    # A value within 1e-9 below a whole number is that number.
-    weights = [math.floor(value + 1e-9) for value in raw]
+    weights = [math.floor(value) for value in raw]
     # Leftover points go to the largest remainders; the stable sort lets the earlier key win a tie.
     by_remainder = sorted(range(len(raw)), key=lambda index: weights[index] - raw[index])
     for index in by_remainder[: _TOTAL_BPS - sum(weights)]:
@@ -313,30 +245,51 @@ def bandit_weights(
         ``None`` without a bar, and holds ``None`` for an arm with no results
         on the bar's metric.
     """
-    request = _read(arms, minimize, maximize, require)
+    # Every input is checked before anything is calculated; only the goal's metrics are read.
+    main, direction, bar = _goal(minimize, maximize, require)
+    keys, results = _arm_results(arms)
+    named = [(main, direction)] if bar is None else [(main, direction), (bar[0], "require")]
+    for metric, argument in named:
+        if not any(metric in arm for arm in results):
+            _invalid_goal(argument, f"must name a metric the arms report; none reports {metric}")
+    for metric, _ in named:
+        for key, arm in zip(keys, results, strict=True):
+            if metric not in arm:
+                _invalid_results(f"arms.{key}", f"must report {metric}, which the goal names")
+    read = _summaries(results, keys, [metric for metric, _ in named])
+    on_bar, bar_value, bar_at_least = None, None, True
+    if bar is not None:
+        on_bar = read[1]
+        metric, side, bar_value = bar
+        bar_at_least = side == "at_least"
+        if isinstance(on_bar[0], RateSummary) and not 0 < bar_value < 1:
+            # No arm could ever be shown to clear a rate bar of exactly 0 or 1.
+            _invalid_goal(
+                f"require.{metric}.{side}", "must be above 0 and below 1 for a yes or no metric"
+            )
     right, clears = bandit_chances(
-        request.main,
-        lower_is_better=request.lower_is_better,
-        bar=request.bar,
-        bar_value=request.bar_value,
-        bar_at_least=request.bar_at_least,
+        read[0],
+        lower_is_better=minimize is not None,
+        bar=on_bar,
+        bar_value=bar_value,
+        bar_at_least=bar_at_least,
     )
     weighted: list[_ArmWeight] = [
         {"key": key, "weight_bps": weight}
-        for key, weight in zip(request.keys, _basis_points(right), strict=True)
+        for key, weight in zip(keys, _basis_points(right), strict=True)
     ]
     chance_clears_bar: dict[str, float | None] | None = None
-    if request.bar is not None and clears is not None:
+    if on_bar is not None and clears is not None:
         # With no results the chance would only show the starting point.
         chance_clears_bar = {
             key: round(chance, 4) if summary.n else None
-            for key, summary, chance in zip(request.keys, request.bar, clears, strict=True)
+            for key, summary, chance in zip(keys, on_bar, clears, strict=True)
         }
     return {
         "revision": "bandit-" + sha256(canonical_json_bytes(weighted)).hexdigest()[:16],
         "arms": weighted,
         "chance_clears_bar": chance_clears_bar,
         "chance_right_pick": {
-            key: round(chance, 4) for key, chance in zip(request.keys, right, strict=True)
+            key: round(chance, 4) for key, chance in zip(keys, right, strict=True)
         },
     }

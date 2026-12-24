@@ -205,6 +205,12 @@ MIRRORED = [
     ("moderate rates", [R(40, 31), R(40, 36)], [0.06378, 0.93622]),
     ("every unit succeeded, small arm and large arm", [R(10, 10), R(1000, 1000)], [0.0642, 0.9358]),
     ("every unit succeeded, 60,000 an arm", [R(60_000, 60_000)] * 2, [0.5, 0.5]),
+    ("every unit succeeded, a trillion an arm", [R(10**12, 10**12)] * 2, [0.5, 0.5]),
+    (
+        "ten and twenty failures in a trillion",
+        [R(10**12, 10**12 - 10), R(10**12, 10**12 - 20)],
+        [0.96696, 0.03304],
+    ),
 ]
 
 
@@ -392,7 +398,7 @@ REFUSALS = [
     (_owner(a__cost__n=-1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
     (_owner(a__cost__n=1.5), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
     (_owner(a__cost__n=True), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
-    (_owner(a__cost__n=2**53), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
+    (_owner(a__cost__n=10**12 + 1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
     (_owner(a__clean__successes=81), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
     (_owner(a__cost__mean=float("inf")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=1e200), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),

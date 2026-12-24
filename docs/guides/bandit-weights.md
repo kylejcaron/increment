@@ -390,7 +390,7 @@ means the results cannot be used:
 - an arm that lacks a metric the goal names;
 - a metric that is a number in one arm and yes or no in another;
 - a missing or unknown field in a summary;
-- a count that is negative, not whole, or above `2**53 - 1`;
+- a count that is negative, not whole, or above `10**12`;
 - more `successes` than `n`;
 - a mean outside the size limit, when the arm has results;
 - an `sd` that is missing, negative or outside the size limit, when the arm
