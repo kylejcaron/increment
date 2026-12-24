@@ -279,6 +279,23 @@ def test_large_flat_values_at_a_number_bar_are_a_coin_flip():
     assert update["chance_clears_bar"] == pytest.approx({"a": 0.5, "b": 0.5}, abs=1e-4)
 
 
+def test_rounding_in_a_flat_arms_mean_does_not_decide_whether_it_clears_a_bar():
+    # Two arms always at 0.1, their means off by rounding as a plain running sum leaves them.
+    arms = arms_of(
+        cost=[N(1000, 1.0, 0.1)] * 3,
+        mins=[
+            N(1_000_000, 0.1000000000013, 0.0),
+            N(500_000, 0.09999999999911, 0.0),
+            N(1000, 0.09, 0.03),
+        ],
+    )
+    clears = bandit_weights(arms, minimize="cost", require={"mins": {"at_most": 0.1}})[
+        "chance_clears_bar"
+    ]
+    assert clears["a"] == pytest.approx(0.5, abs=0.05)  # ty: ignore[not-subscriptable]
+    assert clears["b"] == pytest.approx(0.5, abs=0.05)  # ty: ignore[not-subscriptable]
+
+
 def test_leftover_basis_points_go_to_the_earlier_keys():
     update = bandit_weights(arms_of(cost=[N(0, 0.0, None)] * 7), minimize="cost")
     assert [arm["weight_bps"] for arm in update["arms"]] == [1429] * 4 + [1428] * 3

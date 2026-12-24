@@ -340,6 +340,10 @@ exact values.
   `haiku` with 80 results (mean 0.23, `sd` 0.20), `opus` with 33 (mean 8.93,
   `sd` 9.5) and a new arm `mini` at mean 0.10, `sd` 0.08. With 9 results,
   `mini` has a chance of 0.448 of being the right pick. With 10, it has 0.999.
+  Ten or more identical results are read as certain. So on a metric that is
+  mostly zero, such as revenue per unit, an arm whose first ten results are
+  all 0 is treated as never clearing a bar above 0 until a different value
+  arrives.
 - **Exploring has its own cost.** With the first example's averages, the
   lowest reachable cost is $0.67 a unit, against $0.23 for Haiku alone. The
   exploring share is fixed at 10%, and it ends only when you

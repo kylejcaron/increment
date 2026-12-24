@@ -75,6 +75,11 @@ def _rate_averages(
     ]
 
 
+def _rounding(n: int, size: float) -> float:
+    """Return the worst rounding error a mean of ``n`` values of this size can carry."""
+    return min(n * sys.float_info.epsilon, 1e-6) * size
+
+
 def _number_start(
     summaries: Sequence[NumberSummary], bar_value: float | None
 ) -> tuple[float, float, Sequence[NumberSummary]]:
@@ -94,9 +99,8 @@ def _number_start(
         (0.0 if s.sd is None else (s.n - 1) * s.sd**2) + s.n * (s.mean - average) ** 2
         for s in observed
     )
-    # A mean of identical values carries rounding error, at most this much for a mean of ``total``
-    # values. Spread within it is not real spread.
-    tolerance = min(total * sys.float_info.epsilon, 1e-6) * max(abs(s.mean) for s in observed)
+    # A mean of identical values carries rounding error. Spread within it is not real spread.
+    tolerance = _rounding(total, max(abs(s.mean) for s in observed))
     if total >= 2 and squares > (total - 1) * tolerance**2:
         return c, squares / (total - 1), summaries
     # The metric is flat: every arm sits at one level, so arms with the same count are equal, and
@@ -130,6 +134,8 @@ def _number_averages(
             centre = summary.mean
             # The floor keeps an arm whose results are all equal from having no width at all.
             scale = max(summary.sd or 0.0, 1e-6 * math.sqrt(v)) / math.sqrt(n)
+            # A mean of ``n`` values is only known to within its rounding error.
+            scale = max(scale, _rounding(n, abs(centre)))
         else:
             df = n + 2
             offset = summary.mean - c
