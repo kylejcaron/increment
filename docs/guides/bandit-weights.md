@@ -270,7 +270,7 @@ different record for the cheap arm.
 | Cheap arm so far | Chance it clears 90% | Its share |
 |---|---|---|
 | 5 of 5 clean | 95% | 88% |
-| 9 of 10 | 61% | 60% |
+| 9 of 10 | 61% | 59% |
 | 27 of 30 | 56% | 56% |
 | 17 of 20 | 30% | 32% |
 | 16 of 20 | 12% | 16% |
@@ -279,7 +279,7 @@ different record for the cheap arm.
 <!-- invisible-code-block: python
 table = {
     (5, 5): (95, 88),
-    (9, 10): (61, 60),
+    (9, 10): (61, 59),
     (27, 30): (56, 56),
     (17, 20): (30, 32),
     (16, 20): (12, 16),
@@ -333,15 +333,13 @@ exact values.
 - **Many arms need many units.** Eight arms were all 95% clean. One cost $0.23
   and the others from about $3.64 to $18.21. The cheapest got 19% of the first
   20 units and 51% of units 41 to 60.
-- **A much more expensive arm blurs the difference between cheap ones.** Every
-  arm starts from the average and spread of all arms together, so one very
-  expensive arm makes the cheap ones look less certain. Take `haiku` with 80
-  results (mean 0.23, `sd` 0.20) and `mini` with 40 (mean 0.10, `sd` 0.08).
-  With `minimize="cost"`, `mini` has a chance of 1.0 of being the right pick.
-  Add `opus` with 33 results (mean 8.93, `sd` 9.5) and that chance drops to
-  0.678. So a new cheap arm can look worse than an established one at first:
-  here `mini` trails `haiku` until it has about 15 results. The effect fades
-  as results arrive.
+- **An arm with fewer than 10 results borrows from the others.** On a number
+  metric, an arm is judged on its own results once it has 10. Before that it
+  starts from the average and spread of all arms together, so beside a much
+  more expensive arm it looks less certain than its own results say. Take
+  `haiku` with 80 results (mean 0.23, `sd` 0.20), `opus` with 33 (mean 8.93,
+  `sd` 9.5) and a new arm `mini` at mean 0.10, `sd` 0.08. With 9 results,
+  `mini` has a chance of 0.448 of being the right pick. With 10, it has 0.999.
 - **Exploring has its own cost.** With the first example's averages, the
   lowest reachable cost is $0.67 a unit, against $0.23 for Haiku alone. The
   exploring share is fixed at 10%, and it ends only when you
@@ -360,20 +358,16 @@ exact values.
   to `1e100` in size. A count can be at most `10**12`, a trillion.
 
 <!-- invisible-code-block: python
-cheap = {
-    "haiku": {"cost": {"n": 80, "mean": 0.23, "sd": 0.20}},
-    "mini": {"cost": {"n": 40, "mean": 0.10, "sd": 0.08}},
-}
-opus = {"cost": {"n": 33, "mean": 8.93, "sd": 9.5}}
-assert round(bandit_weights(cheap, minimize="cost")["chance_right_pick"]["mini"], 3) == 1.0
-with_opus = bandit_weights({**cheap, "opus": opus}, minimize="cost")["chance_right_pick"]
-assert round(with_opus["mini"], 3) == 0.678
-for n, ahead in ((10, False), (20, True)):
-    new = {"cost": {"n": n, "mean": 0.10, "sd": 0.08}}
-    chance = bandit_weights(
-        {"haiku": cheap["haiku"], "mini": new, "opus": opus}, minimize="cost"
-    )["chance_right_pick"]
-    assert (chance["mini"] > chance["haiku"]) is ahead
+for n, chance in ((9, 0.448), (10, 0.999)):
+    update = bandit_weights(
+        {
+            "haiku": {"cost": {"n": 80, "mean": 0.23, "sd": 0.20}},
+            "mini": {"cost": {"n": n, "mean": 0.10, "sd": 0.08}},
+            "opus": {"cost": {"n": 33, "mean": 8.93, "sd": 9.5}},
+        },
+        minimize="cost",
+    )
+    assert round(update["chance_right_pick"]["mini"], 3) == chance
 -->
 
 ## Stopping
