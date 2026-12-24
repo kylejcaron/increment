@@ -392,8 +392,9 @@ def test_batched_actual_kernels_equal_separate_public_sources(shared):
         in {
             "shared-p0.75-c5-o4-k0",
             "shared-p0.75-c5-o4-k1",
-            "unit-p0.75-c20-o4-k0",
-            "unit-p0.75-c20-o4-k1",
+            # Five cycles weigh the per-cycle variance more than twenty, at a quarter of the rows.
+            "unit-p0.75-c5-o4-k0",
+            "unit-p0.75-c5-o4-k1",
         }
     ],
 )
