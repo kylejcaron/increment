@@ -18,11 +18,12 @@ class Moments:
     @classmethod
     @np.errstate(over="ignore", invalid="ignore")
     def from_values(cls, values: ArrayLike, pivot: ArrayLike | None = None) -> "Moments":
-        """Summarize an (n, k) array; without a pivot, centre on the first row."""
+        """Summarize an (n, k) array; without a pivot, centre on the middle row."""
         values = np.asarray(values, dtype=float)
         if pivot is None:
-            # A row of the data keeps the sums small at any offset, and a constant column's at zero.
-            pivot = values[0] if len(values) else np.zeros(values.shape[1])
+            # A row of the data keeps the sums small at any offset and a constant column's at zero;
+            # the middle one is not an extreme when the rows arrive sorted.
+            pivot = values[len(values) // 2] if len(values) else np.zeros(values.shape[1])
         centred = values - np.asarray(pivot, dtype=float)
         return _moments(len(values), pivot, centred.sum(axis=0), centred.T @ centred)
 

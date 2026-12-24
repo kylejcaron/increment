@@ -34,6 +34,15 @@ def _read(data: object) -> tuple[nw.DataFrame, str]:
         backend = str(frame.implementation)
     except TypeError:
         backend = None
+    except nw.exceptions.DuplicateError as repeated:
+        raise InvalidArgument(
+            "invalid_option",
+            field="data",
+            value=type(data).__name__,
+            allowed="a table in which every column has a different name",
+            route="incr.summarize(<the table with its duplicate columns renamed or dropped>, ...)",
+            reason=str(repeated),
+        ) from None
     if backend not in BACKENDS:
         raise Unsupported(
             "unsupported",

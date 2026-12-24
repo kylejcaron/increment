@@ -85,6 +85,12 @@ REFUSALS = [
     ("invalid_option", Argument, "metrics", lambda: analyze(metrics=incr.mean("revenue"))),
     ("invalid_option", Argument, "metrics", lambda: analyze(metrics=["revenue"])),
     ("invalid_option", Argument, "by", lambda: analyze(by="arm")),
+    (
+        "invalid_option",
+        Argument,
+        "data",
+        lambda: analyze(pd.concat([pd.DataFrame(DATA)] * 2, axis=1)),
+    ),
     ("invalid_option", Argument, "summary", lambda: incr.estimate(MISSPELT, control="a")),
     ("invalid_option", Argument, "summary", lambda: incr.estimate(DATA, control="a")),
     ("invalid_option", Argument, "detail", lambda: analyze().to_dicts(detail="all")),

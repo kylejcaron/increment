@@ -1,5 +1,6 @@
 """Sample size, power and minimum detectable lift, under a normal reference on the log ratio."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import ceil, log1p, sqrt
 from numbers import Real
@@ -20,30 +21,36 @@ from incr.errors import (
 MIN_LIFT, MAX_LIFT = 1e-6, 100.0
 
 
-def _check(field: str, value: object, allowed: str, route: str | None = None, *, ok: bool) -> None:
-    """Refuse a declared value outside its operating range."""
-    if not ok:
+def _check(
+    field: str, value: object, allowed: str, route: str | None = None, *, ok: Callable[..., bool]
+) -> None:
+    """Refuse a declared value that is not a number, or that its range test does not pass."""
+    if not isinstance(value, Real):
+        route = f"pass {field} as a number"
+        raise InvalidArgument("invalid_option", field=field, value=value, route=route)
+    if not ok(value):
         route = route or f"pass {allowed}"
         raise OutOfRange("out_of_range", field=field, value=value, allowed=allowed, route=route)
 
 
 @dataclass(frozen=True, slots=True)
 class Baseline:
-    """A metric before the experiment: its level, sd (None for a conversion) and covariate rho."""
+    """A metric before the experiment: its level, sd and covariate rho; a binary one has no sd."""
 
     level: float
     sd: float | None
     rho: float
+    binary: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a level or sd outside the operating range, or a rho that leaves no variance."""
-        level, sd = self.level, self.sd
-        if sd is None:
-            _check("rate", level, "1e-30 <= rate < 1", ok=SMALLEST <= level < 1)
+        if self.binary:
+            _check("rate", self.level, "1e-30 <= rate < 1", ok=lambda v: SMALLEST <= v < 1)
         else:
-            _check("mean", level, "1e-30 <= mean <= 1e30", ok=SMALLEST <= level <= LARGEST)
-            _check("sd", sd, "1e-30 <= sd <= 1e30", ok=SMALLEST <= sd <= LARGEST)
-        _check("rho", self.rho, "-1 < rho < 1", ok=-1 < self.rho < 1)
+            for field, value in {"mean": self.level, "sd": self.sd}.items():
+                allowed = f"1e-30 <= {field} <= 1e30"
+                _check(field, value, allowed, ok=lambda v: SMALLEST <= v <= LARGEST)
+        _check("rho", self.rho, "-1 < rho < 1", ok=lambda v: -1 < v < 1)
 
     @classmethod
     def mean(cls, mean: float, sd: float, *, rho: float = 0.0) -> "Baseline":
@@ -53,7 +60,7 @@ class Baseline:
     @classmethod
     def conversion(cls, rate: float, *, rho: float = 0.0) -> "Baseline":
         """A conversion metric, whose spread follows from its rate."""
-        return cls(rate, None, rho)
+        return cls(rate, None, rho, binary=True)
 
     @classmethod
     def ratio(
@@ -69,12 +76,13 @@ class Baseline:
         """A ratio-of-means metric, planned as the mean of its linearized ratio."""
         means = {"numerator_mean": numerator_mean, "denominator_mean": denominator_mean}
         for field, value in means.items():
-            _check(field, value, f"1e-30 <= {field} <= 1e30", ok=SMALLEST <= value <= LARGEST)
+            allowed = f"1e-30 <= {field} <= 1e30"
+            _check(field, value, allowed, ok=lambda v: SMALLEST <= v <= LARGEST)
         sds = {"numerator_sd": numerator_sd, "denominator_sd": denominator_sd}
         for field, value in sds.items():
             allowed = f"{field} = 0 or 1e-30 <= {field} <= 1e30"
-            _check(field, value, allowed, ok=value == 0 or SMALLEST <= value <= LARGEST)
-        _check("correlation", correlation, "-1 <= correlation <= 1", ok=-1 <= correlation <= 1)
+            _check(field, value, allowed, ok=lambda v: v == 0 or SMALLEST <= v <= LARGEST)
+        _check("correlation", correlation, "-1 <= correlation <= 1", ok=lambda v: -1 <= v <= 1)
         level = numerator_mean / denominator_mean
         # σ_y² − 2Rρσ_yσ_w + R²σ_w² with the square completed, so rounding cannot make it negative.
         across = numerator_sd - correlation * level * denominator_sd
@@ -97,7 +105,7 @@ class Plan:
 def _cv2(baseline: Baseline, scale: float) -> float:
     """Squared coefficient of variation of an arm whose mean is the baseline's times scale."""
     mean = baseline.level * scale
-    return (1 - mean) / mean if baseline.sd is None else (baseline.sd / mean) ** 2
+    return (1 - mean) / mean if baseline.binary else (baseline.sd / mean) ** 2
 
 
 def _power(
@@ -120,25 +128,25 @@ def _critical(alpha: float, alternative: str) -> float:
 
 def _check_target(power: float) -> None:
     """Refuse a power target outside the operating range."""
-    _check("power", power, "0.01 <= power <= 0.9999", ok=0.01 <= power <= 0.9999)
+    _check("power", power, "0.01 <= power <= 0.9999", ok=lambda v: 0.01 <= v <= 0.9999)
 
 
 def _check_lift(baseline: Baseline, lift: float) -> None:
     """Refuse a lift outside the operating range, or one that takes a rate above 1."""
     allowed = "lift > -1 and 1e-6 <= |lift| <= 100"
-    _check("lift", lift, allowed, ok=lift > -1 and MIN_LIFT <= abs(lift) <= MAX_LIFT)
-    if baseline.sd is None:
-        _check("lift", lift, "rate * (1 + lift) <= 1", ok=baseline.level * (1 + lift) <= 1)
+    _check("lift", lift, allowed, ok=lambda v: v > -1 and MIN_LIFT <= abs(v) <= MAX_LIFT)
+    if baseline.binary:
+        _check("lift", lift, "rate * (1 + lift) <= 1", ok=lambda v: baseline.level * (1 + v) <= 1)
 
 
 def _check_arms(n_control: float, n_treatment: float | None) -> tuple[int, int]:
     """Both arm sizes, treatment's being control's unless given, after refusing unusable ones."""
     n_treatment = n_control if n_treatment is None else n_treatment
     for field, n in {"n_control": n_control, "n_treatment": n_treatment}.items():
-        if not isinstance(n, Real) or n % 1:
+        _check(field, n, f"1 <= {field} <= 1e9", ok=lambda v: 1 <= v <= MAX_UNITS)
+        if n % 1:
             route = f"pass {field} as a whole number of units"
             raise InvalidArgument("invalid_option", field=field, value=n, route=route)
-        _check(field, n, f"1 <= {field} <= 1e9", ok=1 <= n <= MAX_UNITS)
     return int(n_control), int(n_treatment)
 
 
@@ -156,9 +164,10 @@ def sample_size(
     _check_lift(baseline, lift)
     _check_target(power)
     allowed = "0.01 <= allocation <= 0.99"
-    _check("allocation", allocation, allowed, ok=0.01 <= allocation <= 0.99)
+    _check("allocation", allocation, allowed, ok=lambda v: 0.01 <= v <= 0.99)
+    allowed = f"a lift on the side of alternative={alternative!r}"
     toward = alternative == "two-sided" or (lift > 0) == (alternative == "greater")
-    _check("lift", lift, f"a lift on the side of alternative={alternative!r}", ok=toward)
+    _check("lift", lift, allowed, ok=lambda _: toward)
 
     # The effect in standard errors that reaches the target: closed form one-sided, a root two-sided.
     reach = z - float(norm.isf(power)) if power > alpha else 0.0
@@ -185,7 +194,7 @@ def sample_size(
         n -= 1
     allowed = "a lift that at most 1e9 units per arm can detect"
     route = "pass a larger lift, a lower power or a more even allocation"
-    _check("lift", lift, allowed, route, ok=max(arms(n)) <= MAX_UNITS)
+    _check("lift", lift, allowed, route, ok=lambda _: max(arms(n)) <= MAX_UNITS)
     achieved = _power(baseline, lift, *arms(n), z, alternative)
     return Plan(*arms(n), lift, achieved, alpha, alternative)
 
@@ -231,10 +240,11 @@ def mde(
         far = minimize_scalar(lambda lift: -excess(lift), bounds=(-1.0, near), method="bounded").x
     else:
         near, far = MIN_LIFT, MAX_LIFT
-        if baseline.sd is None:
+        if baseline.binary:
             far = min(far, 1 / baseline.level - 1)
     allowed, route = "a power these arms can reach", "pass larger arms or a lower power"
-    _check("power", power, allowed, route, ok=abs(far) >= MIN_LIFT and excess(far) >= 0)
+    reachable = abs(far) >= MIN_LIFT and excess(far) >= 0
+    _check("power", power, allowed, route, ok=lambda _: reachable)
     lift = near if excess(near) >= 0 else brentq(excess, near, far, xtol=1e-14, rtol=1e-10)
     achieved = _power(baseline, lift, n_control, n_treatment, z, alternative)
     return Plan(n_control, n_treatment, lift, achieved, alpha, alternative)

@@ -155,11 +155,20 @@ def test_adjusted_mean_is_the_welch_test_on_fixed_slope_residuals():
     assert total == approx(control[:, 0].sum() + treatment[:, 0].sum())
 
 
-def test_more_than_1e9_units_in_an_arm_is_out_of_range():
-    huge, settings = 2 * 10**9, {"kind": "mean", "adjusted": False, "alpha": 0.05}
-    control = Moments(huge, (1.0,), (0.0,), ((float(huge),),))
-    est = estimate_pair(control, Moments.from_values(PAIR), alternative="two-sided", **settings)
-    assert (est.reason, est.n_control, est.diff, est.p_value) == ("out_of_range", huge, None, None)
+@pytest.mark.parametrize(
+    "control",
+    [Moments(2 * 10**9, (1.0,), (0.0,), ((2e9,),)), Moments.from_values([[0.0], [1e-31]])],
+    ids=["more than 1e9 units", "sd under 1e-30"],
+)
+def test_an_arm_outside_the_operating_range_is_out_of_range(control):
+    settings = {"kind": "mean", "adjusted": False, "alpha": 0.05, "alternative": "two-sided"}
+    est = estimate_pair(control, Moments.from_values(PAIR), **settings)
+    assert (est.reason, est.n_control, est.diff, est.p_value) == (
+        "out_of_range",
+        control.n,
+        None,
+        None,
+    )
 
 
 BASELINES = {
@@ -225,6 +234,8 @@ def test_mde_returns_the_target_power(baseline, alternative, n_control, n_treatm
         (lambda b: mde(Baseline.conversion(0.9), n_control=5), OutOfRange, "power"),
         (lambda b: power(b, lift=0.1, n_control=100.5), InvalidArgument, "n_control"),
         (lambda b: power(b, lift=0.1, n_control=100, alpha="0.05"), InvalidArgument, "alpha"),
+        (lambda b: sample_size(b, lift="5%"), InvalidArgument, "lift"),
+        (lambda b: Baseline.mean(0.5, None), InvalidArgument, "sd"),
         (lambda b: Baseline(-10.0, 4.0, 0.0), OutOfRange, "mean"),
         (lambda b: Baseline.mean(1.0, 0.0), OutOfRange, "sd"),
         (lambda b: Baseline.mean(1.0, 1.0, rho=1.0), OutOfRange, "rho"),
