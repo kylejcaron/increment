@@ -914,11 +914,53 @@ the model for a switchback pilot. Use absolute effects on the scale of one
 retained window. `n` counts units for independent unit-cycle draws or
 blocks for a schedule shared across a fixed roster.
 
+### Size by stores or duration from a pilot
+
+`switchback_required_blocks_or_units(delta, baseline, plan=None, *, metrics=None,
+target_power=0.8, arm=None, units=None, cycles=None)` and
+`switchback_minimum_detectable_effect(n, baseline, plan=None, *, metrics=None,
+target_power=0.8, arm=None, cycles=None)` accept the two pilot baselines below and answer by
+simulation. On an independent unit-cycle schedule, `units=` fixes the units and the answer is
+cycles per unit, `cycles=` fixes the cycles and the answer is units, and neither keeps the
+pilot's cycles. A shared schedule is answered in blocks. For the smallest effect, `n` is units
+(blocks on a shared schedule) and `cycles=` defaults to the pilot's. With `arm=None` every
+treatment arm must reach the target, so the hardest arm decides; `delta` may be one effect or a
+mapping from arm to effect. See the [guide](../guides/switchback.md#size-by-stores-or-duration).
+
+The search has two stages. The first is never reported: 256 simulated studies at each rung of
+a doubling ladder, from two units, cycles or blocks up to the search's limit, find the
+last size below the target and the first at or above it. Bisection at 1,024 studies per size
+then narrows that range until its top is at most the larger of one size above its bottom and
+ten percent above it (ten percent of the effect for the smallest effect, whose ladder starts
+from a value read off the pilot's spread). `bracket` holds the narrowed range. The second stage
+simulates 4,096 studies, on a random stream separate from the first, at no more than three
+sizes: the top of the range and the first sizes at least five and fifteen percent
+above it. Their Clopper–Pearson bounds are simultaneous over those sizes and the judged arms
+at a total error of 0.05. The answer is the smallest of them every judged arm attains: its
+`power_lower` reaches the target. With none attained, `n` (or `mde_abs`) is empty and `status`
+is the best point's. The search relies on power rising with size.
+
+Units and cycles beyond the pilot's are resampled: units whole, and each unit's cycles whole,
+with replacement, from that unit's own pilot cycles. This assumes a unit's cycles are
+interchangeable; `assumption` is `pilot_cycles`, `resampled_cycles` or, for conversion
+baselines, whose windows are independent at any length, `independent_windows`.
+The search stops at 1,000 units, eight times the pilot's cycles (or blocks), or the window
+budget below, whichever is smaller; it then reports `ceiling_reached`, the size in `limit`,
+what set it in `limit_kind` (`search_bound`, `window_budget`, or `effect_domain` when a
+conversion effect would leave [0, 1]) and a `route`. These limits bound the search, not what
+the analysis accepts. Both `units=` and `cycles=`, either one on a shared schedule, or either one
+with a `SwitchbackBaseline` or `SwitchbackWindowBaseline` refuse with `power.switchback.size`
+(reason `size_axis_unsupported`). Repetitions, seed and Monte Carlo error are fixed by the
+library.
+
 ### Profile grid for fixed-count means and bounded conversions
 
-`increment.power.switchback_profile_plan(baseline, procedure, *, sizes,
-effects, target_power=0.8, repetitions=4096, seed=0, mc_error=0.05)` returns
-a `SwitchbackProfilePlan`. Two baseline types are accepted:
+`increment.power.switchback_profile_plan(baseline, plan=None, *, metrics=None,
+sizes, effects, target_power=0.8, repetitions=4096, seed=0, mc_error=0.05, cycles=None)`
+returns a `SwitchbackProfilePlan`. `cycles=` gives every unit that many cycles on an
+independent schedule, resampled as above; a shared schedule refuses it with
+`power.switchback.size`. `to_frame(backend=None)` returns one row per arm, units, cycles and
+effect with `power`, `power_lower`, `power_upper` and `status`. Two baseline types are accepted:
 
 - **`SwitchbackTrajectoryBaseline`:** for an unadjusted fixed-count mean.
   Subtract the fitted reference effect from the treated pilot totals to
@@ -927,7 +969,9 @@ a `SwitchbackProfilePlan`. Two baseline types are accepted:
   with replacement, redraws the uniform subsets and adds the specified
   effect to treated totals. This assumes a constant additive shift and a
   pilot representative of the replicates to come; it does not sample
-  positions, cycles within a unit or stores within a shared block independently.
+  positions or stores within a shared block independently. At the pilot's
+  cycle count a unit keeps its own cycles; at any other count its cycles are
+  drawn whole, with replacement, from its own pilot cycles.
 - **`SwitchbackConversionBaseline`:** for an unadjusted conversion under
   a paired or fixed-count schedule. Estimate `untreated_risk` from the
   retained control indicators, weighting each window by the inverse of its
@@ -948,20 +992,30 @@ not raw steps; `treated` marks the realized assignment. A pilot missing a
 required measurement for the selected metric refuses. Neither ratio nor
 forecast-adjusted mean has a matching sizing model here.
 
-Use `increment.power.ContrastDecisionProcedure` for the *prospective*
-metric, role, additive null (`null_abs`), alternative, preferred direction
-and allocated `alpha`. For unadjusted unit inference set
-`reference=UnitCycleTApproximation()` (`increment.estimators`); for shared
-block inference use `reference=None`. A variance envelope is not the same
-test. Changing the order law, window, roster or effect model requires a
-matching baseline, not a renamed one.
+Pass the future study's `AnalysisPlan` as `plan` and its metric declarations as
+`metrics`. The planned metric is the one the baseline names, and it must be among
+`metrics`. The planner compiles that metric's decision rule with the analysis's own
+code: role, additive null, alternative, preferred direction, the plan's `alpha`
+split across the primary metrics and the treatment arms, and the reference (the
+unit-t approximation for independent units, the block t for shared blocks). The
+plan describes the metric as the pilot measured it: a CUPED adjustment the plan
+declares for the planned metric is not modeled. `plan=None` plans as an analysis
+without a plan, and `metrics=None` declares the baseline's metric alone. A plan
+the pilot's model cannot follow refuses with `power.switchback.plan`: an object
+that is not an `AnalysisPlan`, or a planned metric declared as a ratio over a pilot
+that measured totals, or the reverse. A two-arm window pilot does not record which it
+measured, and its planning model is the same for both. The compiled rule is kept as the result's `procedure`.
+Changing the order law, window, roster or effect model requires a matching
+baseline, not a renamed one.
 
 Use distinct integer sizes of at least two replicates, and distinct
-finite signed effects. The grid is limited to 4,096 size/effect pairs and
-262,144 retained windows per simulated experiment: `n × K × cycles_per_unit`
-for independent units, `n × K × roster size` for shared-block conversion
-baselines, and `n × K` for shared-block trajectory baselines, which average
-the roster within each block.
+finite signed effects. Treatment arms count toward both caps. The grid is limited to 4,096 cells:
+sizes × effects × treatment arms, where a two-arm design counts as one arm. A simulated experiment
+is limited to 262,144 retained windows: `n × K × W`, where `K` is the number of treatment arms (one
+for two arms) and `W` is the windows per replicate. `W` is `cycles_per_unit × positions per cycle`
+for independent units, `roster size × positions per cycle` for shared-block conversion baselines,
+and `positions per cycle` for shared-block trajectory baselines, which average the roster within
+each block.
 
 For each `(n, delta)`, `points` records `attempts`, `admission_failures`,
 `zero_se`, other `decision_failures`, `rejected`, `power`, `power_lower` and
@@ -988,16 +1042,49 @@ increasing sizes at the chosen effect. Both return `status` and `value`:
 There is no interpolation, monotonicity assumption, or minimum outside
 the declared grid. See the [worked example](../guides/switchback.md#analyze-an-80-treatment-schedule).
 
+With several treatment arms, `grid_points(arm)` returns one arm's per-size rows (`GridPoint`:
+`arm`, `n`, `delta`, `attempts`, `admission_failures`, `zero_se`, `decision_failures`,
+`rejected`, `power`, `power_lower`, `power_upper`, `status`, `units`, `cycles`). `arm=` is required there and in
+`grid_size(delta, *, arm=None)` and `grid_mde(n, *, arm=None)` unless you want the combined
+result. With `arm=None`, a size where any arm is `not_attained` is passed over; otherwise the
+result is `undecided` if any arm is undecided and `attained` only when every arm attains.
+`grid_mde` takes the per-arm MDE farthest from the null on the alternative's side, and `delta` must
+lie on every arm's grid. `effects` is one sequence applied to every arm, or a mapping from arm name
+to that arm's sequence.
+
+The result's `procedure.alpha` is the level each arm is judged at: the plan's alpha split across
+the primary metrics and the treatment arms, as the analysis compiles it.
+`not_attained` means the size was simulated and fell short. Each draw is redrawn until every
+control–arm pair has support, up to 100 attempts. The whole schedule is redrawn each time; a
+design with no supported draw counts as a failure and stays in the power denominator. Caps count
+arms as above. A refusal carries `cap` and `requested`.
+
+Each pair's schedule draw has a refusal probability: the chance that the control–arm pair has no
+support at that size. Pass `cycles_per_unit`: the pilot's value for unit-grain pilots, and `1` for
+shared-block pilots, whose schedules refuse any other value. Then `n` stores count their blocks.
+Read one pair with
+`switchback_schedule_refusal_probability(assignment, n, cycles_per_unit=..., arm=...)`; `arm=None`
+gives the design-level chance. In the guide's example the chance is 1.7e-09 per pair at four stores
+and 4.3e-39 at sixteen. The paired-mean `SwitchbackBaseline` solvers stay two-arm and refuse every
+fixed-count schedule; `switchback_profile_plan` is their route forward. The warehouse planning
+baseline refuses several arms; build the pilot with `from_switchback_frame`.
+
 ### Paired unadjusted mean: moment-t solvers
 
 For this metric and law the pilot returns a `SwitchbackBaseline`. The three
 approximate solvers are in `increment.power`:
 
 ```text
-switchback_achieved_power(n, delta, baseline, procedure)
-switchback_minimum_detectable_effect(n, baseline, procedure, *, target_power)
-switchback_required_blocks_or_units(delta, baseline, procedure, *, target_power)
+switchback_achieved_power(n, delta, baseline, plan=None, *, metrics=None, arm=None)
+switchback_minimum_detectable_effect(n, baseline, plan=None, *, metrics=None, target_power=0.8, arm=None)
+switchback_required_blocks_or_units(delta, baseline, plan=None, *, metrics=None, target_power=0.8, arm=None)
 ```
+
+`plan` and `metrics` are read as for the profile grid above: the solvers judge the
+baseline's metric under the rule the analysis compiles for it from the plan. `arm=`
+names one treated arm of a several-arm window baseline. These baselines are sized in
+units or blocks by their closed form: `units=` and `cycles=` refuse with
+`power.switchback.size`.
 
 `n` counts independent **units** for independent Bernoulli orders and
 independent **blocks** for shared schedules, with `df = n - 1` and
@@ -1016,7 +1103,7 @@ reports or targets *available* power. The independent-order model sets this
 factor to `1.0`. Unlike a profile simulation, this calculation does not replay
 every order split or failed fit.
 
-All three planners refuse any declared contrast reference (a `UnitCycleTApproximation` or a variance envelope) on a shared schedule with `unit_cycle.reference_mismatch` (`reason="unit_reference_on_shared_schedule"`) before any numerical work. A shared schedule is always planned at block grain with `df = n - 1`; omit the reference to use it.
+A shared schedule is always planned at block grain with `df = n - 1`. The rule is compiled from the plan, so there is no contrast reference to pass; the analysis refuses one on a shared schedule with `unit_cycle.reference_mismatch` (`reason="unit_reference_on_shared_schedule"`).
 
 A shared-block required-size search checks at most 4096 candidates past a joint lower bound, the first size where conditional power times the probability of realizing both orders reaches the target; when none reaches the target, the result is `search_budget_exhausted`, which does not prove the target is unattainable.
 
@@ -1030,8 +1117,8 @@ A shared-block required-size search checks at most 4096 candidates past a joint 
     The scalar solvers still refuse conversion aggregation (`"any"`) with
     `power.switchback.bounded_model_required`; use the bounded grid model above.
 
-For a two-sided MDE query, `procedure.preferred_direction="decrease"`
-searches below the null, including decrease-only `effect_bounds`;
+For a two-sided MDE query, a planned metric declared with
+`preferred_direction="decrease"` searches below the null, including decrease-only `effect_bounds`;
 `"increase"`, `"neutral"`, or an unspecified direction searches above it.
 This does not change two-sided alpha; one-sided queries follow their declared
 `alternative`.
@@ -1046,9 +1133,8 @@ and the identifying assumption
 `no_residual_carryover_after_discarded_steps`. Independent orders require
 positive integer `cycles_per_unit` and no roster; shared schedules
 require a nonempty, duplicate-free `shared_roster: tuple[str, ...]` and
-no cycle count. The metric must match the decision procedure. The
-procedure has no group label fields; the producer must preserve the
-control-to-treatment orientation.
+no cycle count. The plan has no group label fields; the producer must
+preserve the control-to-treatment orientation.
 
 The variance-model fields are `delta_ref`, `sd_a`, `sd_g`, and `rho`. They
 encode centered `VarA = sd_a²`, `VarG = sd_g²`, `CovAG = rho*sd_a*sd_g`
@@ -1089,24 +1175,29 @@ additive total-effect domain and must contain `delta_ref`.
 
 ### `SwitchbackPowerResult` and MDE inversion
 
-`SwitchbackPowerResult` retains `baseline`, `procedure`, `n`, `df`,
+`SwitchbackPowerResult` retains `baseline`, `procedure` (the compiled rule), `n`, `df`,
 `delta`, `standard_error`, `power`, `mde_abs`, `admission_probability`,
-`mde_relative`, and `relative_bounds_probability`. Every missing number has its own
+`mde_relative` and `relative_bounds_probability`. Every missing number has its own
 `*_unavailable_reason` (the MDE reason is `mde_unavailable_reason`).
 Achieved-power and required-N queries leave `mde_abs=None` with reason
-`not_requested`; neither uses an implicit target power. An MDE query
-reports the first representable favorable absolute effect, including the
-null itself when its variance is positive and its power meets the
-explicit target. The result and its nested metadata are immutable and
-serialize to JSON with numeric nulls.
+`not_requested`. A pilot baseline's answer reads `power_kind=
+"model_based_joint_admission_and_rejection"` and adds `status`, `power_lower`, `power_upper`,
+`bracket`, `points`, `size_axis` (`units`, `cycles` or `blocks`; empty for the smallest effect),
+`assumption`, and, at the search's limit, `route`, `limit` and `limit_kind`; with
+`size_axis="cycles"`, `df` is the fixed units minus one. It prints in plain words: the answer
+with its unit (a smallest effect names its metric, to three significant digits), the power with
+its simulation error, what the simulation assumed and, when there is no answer, why and what to try. An MDE query reports the first representable favorable
+absolute effect, including the null itself when its variance is positive
+and its power meets the target. Both inverse queries default
+`target_power` to 0.8. The result and its nested metadata are immutable
+and serialize to JSON with numeric nulls.
 
 `relative_bounds_probability` is the chance that the percent-lift bounds are finite:
 `P(sqrt(n) * mean_control / sd_control > t_crit)` times `admission_probability`, where
 `t_crit` is the Student-t critical value on `n-1` df at `alpha/2` (two-sided) or `alpha`
 (one-sided), and the probability is the noncentral-t upper tail. Zero control spread
 reports `0`. When the additive variance at the requested effect is zero, the relative
-bounds probability is null with reason `degenerate_zero_variance`, and null with reason
-`metadata_mismatch` when the procedure's metric differs from the baseline's. Both relative fields
+bounds probability is null with reason `degenerate_zero_variance`. Both relative fields
 are numeric nulls with reasons, and both are `not_requested` without control inputs.
 
 MDE inversion classifies the variance quadratic analytically and solves
@@ -1121,6 +1212,7 @@ plan, also that the effect search would have stored more cells than the
 replay bound allows). `degenerate_zero_variance` identifies deterministic
 effects, and `non_favorable_effect` refuses required-N queries at or
 inside the null. `search_budget_exhausted` means the shared-block required-size scan checked its 4096 candidates without reaching the target; a larger size may still reach it.
+`given_per_arm` marks an empty `delta` when each arm was given its own effect; `points` lists them.
 
 For calibrated unit-cycle inference, a prospective `UnitCycleVarianceEnvelope`
 supplies a certified power lower bound, and `UnitCycleJointLaw` adds a

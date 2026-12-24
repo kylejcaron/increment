@@ -1079,12 +1079,41 @@ def test_several_arm_window_law_is_runnable_and_estimates_on_the_frame_route():
     assert all(effect is not None for effect in result.effects)
 
 
-def test_planning_baseline_refuses_a_several_arm_window_pilot():
-    experiment, resolver = _three_arm_experiment(_labelled_units())
-    with pytest.raises(CodedError) as caught:
-        planning_baseline(experiment, resolver, "orders")
-    assert caught.value.code == "power.switchback.baseline"
-    assert caught.value.context["reason"] == "per_arm_probabilities"
+@pytest.mark.parametrize("independence_unit", ["unit_cycle", "shared_block"])
+def test_several_arm_window_planning_plans_each_arm_from_its_own_pair(independence_unit):
+    units = _shared_units() if independence_unit == "shared_block" else _labelled_units()
+    forecasts = _pre_rows(
+        (unit, cycle, cycle) for unit, (arms, _) in units.items() for cycle in range(len(arms))
+    )
+    experiment, resolver = _frame_experiment(
+        units,
+        independence_unit=independence_unit,
+        metrics=_PAIR_METRICS,
+        probability=_THREE_ARM_PROBABILITY,
+        control_group="A",
+        forecast_rows=forecasts,
+    )
+    baseline = planning_baseline(experiment, resolver, "orders")
+    assert isinstance(baseline, SwitchbackWindowBaseline)
+    assert baseline.windows_per_unit == (None if independence_unit == "shared_block" else 12)
+    for arm in ("B", "C"):
+        pair, pair_forecasts = _pair_units(units, arm)
+        pair_experiment, pair_resolver = _frame_experiment(
+            pair,
+            independence_unit=independence_unit,
+            metrics=("orders",),
+            probability=_pair_probability(arm),
+            control_group="A",
+            forecast_rows=pair_forecasts,
+        )
+        pair_baseline = planning_baseline(pair_experiment, pair_resolver, "orders")
+        assert isinstance(pair_baseline, SwitchbackWindowBaseline)
+        assert isinstance(baseline.sd_treated, dict)
+        assert isinstance(baseline.sd_control, dict)
+        assert isinstance(baseline.mean_control, dict)
+        assert baseline.sd_treated[arm] == pytest.approx(pair_baseline.sd_treated, rel=1e-12)
+        assert baseline.sd_control[arm] == pytest.approx(pair_baseline.sd_control, rel=1e-12)
+        assert baseline.mean_control[arm] == pytest.approx(pair_baseline.mean_control, rel=1e-12)
 
 
 def test_window_probabilities_exist_only_for_a_per_arm_window_law():

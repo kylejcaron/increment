@@ -179,7 +179,7 @@ transformations: Declared transformations applied to the source.
 treatments: Treatment arms to compare against the control.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
-units: Roster of units a switchback schedule covers.
+units: Roster of units a switchback schedule covers, or the number of units a switchback pilot plan holds fixed.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.

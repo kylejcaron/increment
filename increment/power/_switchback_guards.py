@@ -22,12 +22,14 @@ _REFUSALS = {
     for name in (
         "baseline",
         "roster",
-        "procedure",
+        "plan",
         "n",
         "target_power",
         "delta",
         "result",
         "bounded_model_required",
+        "arm",
+        "size",
     )
 }
 
@@ -35,12 +37,14 @@ _REFUSALS = {
 _ROUTES = {
     "baseline": "Correct the switchback baseline declaration.",
     "roster": "Correct the shared roster declaration.",
-    "procedure": "Use a procedure compatible with the switchback baseline.",
+    "plan": "Declare the baseline's metric in the plan as the pilot measured it, unadjusted.",
     "n": "Provide a valid independent unit or block count.",
     "target_power": "Provide a finite target power strictly between zero and one.",
     "delta": "Provide a finite effect value within the declared effect domain.",
     "result": "Construct or serialize a result satisfying its declared invariants.",
     "bounded_model_required": "Use aggregation='sum' with the additive contribution model.",
+    "arm": "Name one treated arm of the switchback baseline with arm=.",
+    "size": "Use a pilot baseline on an independent schedule and specify at most one size axis.",
 }
 
 
@@ -53,8 +57,9 @@ def _invalid(
     constraint: str | None = None,
     route: str | None = None,
     reason: str | None = None,
+    **details: object,
 ) -> NoReturn:
-    context = {} if reason is None else {"reason": reason}
+    context = {**({} if reason is None else {"reason": reason}), **details}
     refuse(
         _REFUSALS[f"power.switchback.{name}"],
         message=message,
@@ -71,27 +76,16 @@ def _invalid(
 
 
 def planned_treated_count(treated_periods: int | dict[str, int]) -> int:
-    """Treated positions per cycle for planning; per-arm mappings have no planner yet."""
+    """Treated positions per cycle for planning; a per-arm mapping is refused."""
     if isinstance(treated_periods, dict):
         _invalid(
             "baseline",
-            "Planning covers one treatment arm; per-arm treated counts have no planner yet.",
+            "Planning covers one treatment arm; give the treated count as an integer.",
             field="assignment",
+            route="Pass the treated periods per cycle as an integer.",
             reason="per_arm_counts",
         )
     return treated_periods
-
-
-def planned_treated_probability(probability_treated: float | dict[str, float]) -> float:
-    """Treated window probability for planning; per-arm mappings have no planner yet."""
-    if isinstance(probability_treated, dict):
-        _invalid(
-            "baseline",
-            "Planning covers one treatment arm; per-arm treated probabilities have no planner yet.",
-            field="assignment",
-            reason="per_arm_probabilities",
-        )
-    return probability_treated
 
 
 def _require_null_reasons(model: BaseModel, fields: Mapping[str, str]) -> None:

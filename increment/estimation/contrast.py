@@ -685,6 +685,8 @@ class WindowArmComparisons(CodedModel, BaseModel):
     independence_grain: IndependenceGrain
     treatment_probabilities: Mapping[str, float]
     comparisons: tuple[WindowContrastStats | UnavailableContrastStats, ...]
+    # The pilot's window count: every unit carries all ``windows`` windows of the schedule.
+    windows: int = Field(ge=1, strict=True)
 
     @field_validator("treatment_probabilities")
     @classmethod

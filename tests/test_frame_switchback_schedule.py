@@ -446,7 +446,7 @@ def test_draw_and_planner_realize_the_same_law():
     def planner(assignment, *, grain="unit", draws=n, batch=1):
         baseline = SimpleNamespace(assignment=assignment, cycles_per_unit=1, planning_grain=grain)
         # batch x draws x 1 x K
-        return baseline, _assignments(cast(Any, baseline), rng, batch, draws)
+        return baseline, _assignments(cast(Any, baseline), rng, batch, draws, 1)
 
     def admitted(treated, assignment):
         try:

@@ -631,6 +631,7 @@ _WINDOW_LAW_REQUESTS: dict[str, dict[str, Any]] = {
             "independence_unit": "shared_block",
         }
     },
+    "several_arms_planning": {"sequence": _SEVERAL_ARM_LAW},
 }
 
 

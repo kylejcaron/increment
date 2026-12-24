@@ -38,7 +38,9 @@ if TYPE_CHECKING:
         SwitchbackConversionBaseline,
         SwitchbackTrajectoryBaseline,
     )
-    from increment.power.switchback_windows import SwitchbackWindowBaseline
+    from increment.power.switchback_windows import (
+        SwitchbackWindowBaseline,
+    )
     from increment.sources import _BuiltinMomentSource
     from increment.switchback import SwitchbackAssignmentDiagnostic
 
@@ -314,6 +316,9 @@ def planning_baseline(
     ``switchback_achieved_power``, ``switchback_minimum_detectable_effect`` and
     ``switchback_required_blocks_or_units``. Its SDs are 80% upper bounds on the
     pooled window spread.
+
+    A several-arm window pilot returns a ``SwitchbackWindowBaseline`` with a value per
+    treated arm; name the treated arm with ``arm=``.
 
     A paired switchback mean returns a ``SwitchbackBaseline`` for the moment-based
     solvers. A fixed-count mean returns whole pilot trajectories. A conversion

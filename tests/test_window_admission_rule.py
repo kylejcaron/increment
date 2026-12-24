@@ -1,9 +1,10 @@
+import itertools
 import math
 from fractions import Fraction
 
 import pytest
 
-from increment._unit_cycle import window_admission_rule
+from increment._unit_cycle import pair_window_admission_rule, window_admission_rule
 
 
 @pytest.mark.parametrize(
@@ -76,3 +77,75 @@ def test_refused_tail_past_float_underflow_keeps_its_log():
     expected = math.log(2 * 1201) - 1200 * math.log(2)
     assert rule.log_refusal == pytest.approx(expected, rel=1e-12, abs=0.0)
     assert rule.refusal_probability == 0.0
+
+
+@pytest.mark.parametrize(
+    ("windows", "p_arm", "p_control"),
+    [(4, 0.3, 0.3), (6, 0.2, 0.5), (8, 0.25, 0.1), (7, 0.5, 0.4)],
+)
+def test_pair_admission_matches_enumeration(windows, p_arm, p_control):
+    # Every label sequence over the arm, the control and a third arm. A unit is
+    # admitted for the pair when its arm and control windows each number at least two.
+    law = {"arm": p_arm, "control": p_control, "other": 1 - p_arm - p_control}
+    admitted = 0.0
+    for labels in itertools.product(law, repeat=windows):
+        if labels.count("arm") >= 2 and labels.count("control") >= 2:
+            admitted += math.prod(law[label] for label in labels)
+    rule = pair_window_admission_rule(windows, p_arm, p_control)
+    assert rule.probability == pytest.approx(admitted, abs=1e-12)
+    assert rule.refusal_probability == pytest.approx(1 - admitted, abs=1e-12)
+
+
+def test_pair_admission_reduces_to_the_two_arm_rule_without_a_third_arm():
+    pair = pair_window_admission_rule(7, 0.35, 0.65)
+    two_arm = window_admission_rule(7, 0.35)
+    assert pair.probability == pytest.approx(two_arm.probability, abs=1e-12)
+
+
+def test_pair_admission_at_a_billion_windows_matches_the_poisson_limit():
+    # With n*p = 1 the arm count tends to Poisson(1); the control count is ~0 at p = 0.5.
+    # Refused = P(arm <= 1) = 2/e. Evaluated in constant time, not over the 1e9 windows.
+    rule = pair_window_admission_rule(10**9, 1e-9, 0.5)
+    assert rule.refusal_probability == pytest.approx(2 / math.e, abs=1e-7)
+    assert rule.probability == pytest.approx(1 - 2 / math.e, abs=1e-7)
+
+
+def test_pair_refusal_log_stays_finite_where_the_refused_mass_underflows():
+    # At 10_000 windows every refused term is below float resolution; the log must stay finite
+    # and agree with the two-arm rule at the same arm probability.
+    pair = pair_window_admission_rule(10_000, 0.3, 0.7)
+    two_arm = window_admission_rule(10_000, 0.3)
+    assert math.isfinite(pair.log_refusal)
+    assert pair.log_refusal == pytest.approx(two_arm.log_refusal, rel=1e-9)
+
+
+def _exact_pair_admission(windows, p_arm, p_control):
+    """P(arm holds >= 2 and control holds >= 2), summed over count pairs in exact rationals."""
+    arm, control = Fraction(p_arm), Fraction(p_control)
+    other = 1 - arm - control
+    total = Fraction(0)
+    for control_count in range(2, windows + 1):
+        for arm_count in range(2, windows - control_count + 1):
+            rest = windows - control_count - arm_count
+            ways = math.factorial(windows) // (
+                math.factorial(control_count) * math.factorial(arm_count) * math.factorial(rest)
+            )
+            total += ways * control**control_count * arm**arm_count * other**rest
+    return total
+
+
+@pytest.mark.parametrize(("windows", "p_arm"), [(60, 1e-9), (112, 1e-6)])
+def test_pair_admission_keeps_relative_precision_for_tiny_arm_probability(windows, p_arm):
+    # The admitted mass is ~1.8e-15 at (60, 1e-9) and ~6.2e-9 at (112, 1e-6). Even with the
+    # exact refused mass rounded once to float, 1 - refused misses it by a relative ~4e-3 and
+    # ~2e-9, both outside the 1e-9 tolerance.
+    expected = _exact_pair_admission(windows, p_arm, 0.5)
+    got = pair_window_admission_rule(windows, p_arm, 0.5).probability
+    assert got == pytest.approx(float(expected), rel=1e-9, abs=0.0)
+
+
+def test_pair_refusal_log_is_never_positive():
+    # A refusal probability of 1 - 6e-18 has a log of -6e-18, not a positive number.
+    rule = pair_window_admission_rule(4, 1e-9, 0.5)
+    assert rule.log_refusal <= 0.0
+    assert rule.refusal_probability <= 1.0

@@ -123,10 +123,6 @@ from increment.estimation.contrast_results import (
     _validate_retained_window,
 )
 from increment.estimation.switchback_windows import series_moments, zero_denominator
-from increment.power._switchback_guards import (
-    planned_treated_count,
-    planned_treated_probability,
-)
 from increment.power.switchback_profiles import (
     SwitchbackConversionBaseline,
     SwitchbackTrajectoryBaseline,
@@ -376,7 +372,7 @@ class FrameSwitchbackSource:
         missing: Mapping[str, MissingSwitchbackResponse],
         planning: Mapping[str, _PlanningMoments | None],
         profiles: Mapping[str, np.ndarray],
-        treated: np.ndarray | None,
+        treated: np.ndarray | Mapping[str, np.ndarray] | None,
         roster: Sequence[str],
         assignment_evidence: Any,
         order_cycles: Sequence[tuple[str, str, str]],
@@ -486,6 +482,94 @@ class FrameSwitchbackSource:
                 reason="undeclared_metric",
             )
 
+    def _several_arm_planning_baseline(
+        self, metric: Metric, stats: SwitchbackArmComparisons, delta_ref: float | None
+    ) -> SwitchbackTrajectoryBaseline | SwitchbackConversionBaseline:
+        """Each treatment arm's fitted shift removed from that arm's own pilot profiles.
+
+        A scalar ``delta_ref`` replaces every arm's fitted shift.
+        """
+        arms = tuple(sorted(stats.treated_periods))
+        rows = {row.treatment_group: row for row in stats.comparisons}
+        shifts: dict[str, float] = {}
+        for arm in arms:
+            row = rows[arm]
+            if isinstance(row, UnavailableContrastStats):
+                if row.failure_code == "source.frame.switchback.response_unobserved":
+                    self._missing[metric.name].refuse_planning()
+                _reject_metric(
+                    message=(
+                        f"Metric {metric.name!r} has no estimable contrast for arm {arm!r} "
+                        "in the pilot, so its planning baseline cannot be built."
+                    ),
+                    **row.failure_context,
+                )
+            if isinstance(row, SwitchbackMetricStats):
+                _reject_metric(
+                    message=(
+                        "Sizing this metric needs a model for its joint measurements; "
+                        "use a design-matched simulation."
+                    ),
+                    metric=metric.name,
+                    reason="planning_requires_outcome_model",
+                    arm=arm,
+                )
+            aggregation = row.aggregation
+            shift = (
+                float(math.fsum((row.reference_delta, row.mean_residual)))
+                if delta_ref is None
+                else delta_ref
+            )
+            if not math.isfinite(shift):
+                _reject_numeric(
+                    message="switchback pilot reference effect must be finite",
+                    metric=metric.name,
+                    arm=arm,
+                    reason="nonfinite_reference_effect",
+                )
+            shifts[arm] = shift
+        assert metric.name in self._profiles and isinstance(self._treated, dict)
+        model = (
+            SwitchbackConversionBaseline if aggregation == "any" else SwitchbackTrajectoryBaseline
+        )
+        # A several-arm baseline reads its arms from the assignment; this label names the first.
+        return model.from_pilot(
+            assignment=self.context.study.assignment,
+            metric=stats.metric,
+            control_group=stats.control_group,
+            treatment_group=arms[0],
+            roster=self._roster,
+            observed=self._profiles[metric.name],
+            treated=self._treated,
+            delta_ref=shifts,
+        )
+
+    def _check_window_arm_pilots(self, metric: Metric, stats: WindowArmComparisons) -> None:
+        """Each treatment arm's window pilot against the shared control, refusing unusable rows."""
+        for row in stats.comparisons:
+            if isinstance(row, UnavailableContrastStats):
+                if row.failure_code == "source.frame.switchback.response_unobserved":
+                    self._missing[metric.name].refuse_planning()
+                _reject_metric(
+                    message=(
+                        f"Metric {metric.name!r} has no estimable contrast for arm "
+                        f"{row.treatment_group!r} in the pilot, so its planning baseline cannot be built."
+                    ),
+                    **row.failure_context,
+                )
+            if row.aggregation == "ratio":
+                zero = zero_denominator(row.series)
+                if zero is not None:
+                    _reject_metric(
+                        message=(
+                            f"Metric {metric.name!r} has a zero mean denominator across the "
+                            f"pilot's units ({zero.arm} arm); a ratio has no planning spread."
+                        ),
+                        metric=metric.name,
+                        reason=zero.reason,
+                        arm=zero.arm,
+                    )
+
     def planning_baseline(
         self, metric: Metric, *, delta_ref: float | None = None
     ) -> (
@@ -529,15 +613,10 @@ class FrameSwitchbackSource:
                 reason="planning_requires_outcome_model",
             )
         if isinstance(stats, WindowArmComparisons):
-            sequence = self.context.study.assignment.sequence
-            assert isinstance(sequence, BernoulliWindowOrder)
-            planned_treated_probability(sequence.probability_treated)
-            raise AssertionError("multi-arm comparisons carry per-arm treated probabilities")
+            self._check_window_arm_pilots(metric, stats)
+            return SwitchbackWindowBaseline.from_pilot(stats, self.context.study.assignment)
         if isinstance(stats, SwitchbackArmComparisons):
-            sequence = self.context.study.assignment.sequence
-            assert isinstance(sequence, FixedCountOrder)
-            planned_treated_count(sequence.treated_periods)
-            raise AssertionError("multi-arm comparisons carry per-arm treated counts")
+            return self._several_arm_planning_baseline(metric, stats, delta_ref)
         shared = stats.independence_grain == "shared_block"
         moments = self._planning.get(metric.name)
         if metric.name not in self._profiles and moments is None:
@@ -1347,6 +1426,7 @@ def _multi_arm_window_stats(
             control_group=summaries.control_group,
             independence_grain=sequence.independence_unit,
             treatment_probabilities=probabilities,
+            windows=len(summaries.cycles),
             comparisons=tuple(pairs[arm][spec.name] for arm in sorted(probabilities)),
         )
         for spec in specs
@@ -2278,7 +2358,7 @@ def _pilot_profiles(
     specs: Sequence[MetricSpec],
     *,
     fixed_count: bool,
-) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
+) -> tuple[dict[str, np.ndarray], np.ndarray | dict[str, np.ndarray] | None]:
     selected = [spec for spec in specs if fixed_count or spec.type == "conversion"]
     if not selected:
         return {}, None
@@ -2302,8 +2382,9 @@ def _pilot_profiles(
         observed[spec.name] = align(
             totals.reshape(shape), order, borrowed=totals is blocks.values[spec.name]
         )
-    single = len(schedule.treated_by_arm) == 1
-    return observed, align(schedule.treated, draw_order) if single else None
+    if len(schedule.treated_by_arm) == 1:
+        return observed, align(schedule.treated, draw_order)
+    return observed, {arm: align(mask, draw_order) for arm, mask in schedule.treated_by_arm.items()}
 
 
 def _representable_control_levels(
