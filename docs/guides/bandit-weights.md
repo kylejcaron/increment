@@ -68,9 +68,9 @@ chance_right_pick: {'haiku': 0.9049, 'opus': 0.0951}
 haiku 8644
 ```
 
-Weights are in basis points: 10,000 means 100%. Haiku gets 86.44% of new units
-and Opus gets 13.56%. `decide` gave `task-118` to Haiku. Its `arm_bps` is the
-weight Haiku had when the unit was decided.
+Weights are in basis points: 10,000 means 100%, so Haiku gets 86.44% of new
+units. `decide` gave `task-118` to Haiku, and `arm_bps` is the weight Haiku had
+then.
 
 | Output | What it is |
 |---|---|
@@ -80,7 +80,7 @@ weight Haiku had when the unit was decided.
 | `chance_right_pick` | The chance that each arm is the one the goal asks for. |
 
 The two chances are rounded to 4 decimals. They come from a simple model and
-are there to display. They are not a basis for a launch decision.
+are for display, not a basis for a launch decision.
 
 The weights follow two rules:
 
@@ -91,9 +91,7 @@ The weights follow two rules:
 - **The other nine follow `chance_right_pick`.** Haiku's weight is 500 plus
   90% of its chance of being the right pick.
 
-The function keeps no state and draws no random numbers. Arms with the same
-results get the same chance, and a leftover basis point goes to the earlier
-key.
+The same results always give the same weights.
 
 ## Summarize your results
 
@@ -166,15 +164,13 @@ assert shares["sonnet"] > 0
 - **Each metric is averaged over the units that have it.** Haiku's cost covers
   three tasks and its clean rate covers two. The two averages can describe
   different units.
-- **Only the metrics the goal names are read.** Other metrics in the summary
-  are ignored.
+- **Only the metrics the goal names are read.**
 
 ## Update as results arrive
 
-Weights are only as fresh as the results behind them. This loop decides five
-units, records their results, and computes the weights again. To stay short it
-uses a simpler goal, the arm that is clean most often, and it learns each
-result at once. In real use, results arrive later.
+This loop decides five units, records their results, and computes the weights
+again. To stay short it uses a simpler goal, the arm that is clean most often,
+and it learns each result at once. In real use, results arrive later.
 
 ```python
 import random
@@ -231,10 +227,11 @@ after 25 units: {'haiku': 556, 'opus': 9444}
 With no results the split is even. Haiku's share falls after unit 15, when
 three of its next four tasks are not clean.
 
-Four rules keep a running bandit correct:
+Four rules:
 
-1. **Call again whenever new results are in.** There is no schedule to follow.
-   The simulations behind this page updated every 5 units.
+1. **Call again whenever new results are in.** No schedule is required. The
+   simulations under [Limits](#limits) updated after every unit, with results
+   arriving 3 units late.
 2. **Decide each unit once.** Save the decision with the unit ID, its `arm_bps`
    and the `revision`, and serve the saved arm from then on. The weights change
    at every update, so asking again later can give a different arm. See
@@ -249,14 +246,14 @@ Four rules keep a running bandit correct:
 
 | Choice | What you write | What it means |
 |---|---|---|
-| Smaller or larger | `minimize="cost"` or `maximize="clean"` | Give exactly one. It names the metric to make as small, or as large, as possible. |
-| A bar, or none | `require={...}`, or leave it out | With a bar, an arm with a 60% chance of clearing it counts 60% of the time. Without one, every arm always counts. |
+| Smaller or larger | `minimize="cost"` or `maximize="clean"` | Give exactly one: the metric to make as small, or as large, as possible. |
+| A bar, or none | `require={...}`, or leave it out | With a bar, an arm with a 60% chance of clearing it is treated as a candidate 60% of the time. Without one, every arm is always a candidate. |
 | Which side of the bar | `{"clean": {"at_least": 0.90}}` or `{"minutes": {"at_most": 10}}` | The bar applies to the arm's average. For a yes or no metric, that is its rate. |
 | No arm clears the bar | Nothing | The work goes to the arm that does best on the bar's metric: the cleanest arm in the first example. |
 
-Every arm must report the metrics the goal names. You can set one bar, on a
-metric other than the goal's. To hold two limits at once, combine them into
-one yes or no metric, such as "clean and under 10 minutes".
+Every arm must report the metrics the goal names. Only one bar is allowed. To
+hold two limits at once, combine them into one yes or no metric, such as
+"clean and under 10 minutes".
 
 ## How the share follows the evidence
 
@@ -301,20 +298,20 @@ for (successes, n), (chance, share) in table.items():
     assert (row["arms"][0]["weight_bps"] + 50) // 100 == share
 -->
 
-The share is 5% plus 90% of the chance of being the right pick. That chance
-also depends on the other arm, so the share is close to, but not exactly, 5%
-plus 90% of the chance shown.
+The share follows the chance of being the right pick, which also depends on
+the other arm. So it is close to, but not exactly, 5% plus 90% of the chance
+shown.
 
-Every arm starts as if it had one result sitting exactly on the bar. With only
-a few results, a chance mostly shows that starting point: 5 clean results out
-of 5 already show 95%. An arm with no results on the bar's metric shows `None`
-instead of a chance. Its weight is not affected.
+Five results are too few to trust the 95% in the first row. An arm with no
+results on the bar's metric shows `None` instead of a chance. Its weight is not
+affected.
 
 ## Limits
 
-The dollar figures come from simulated runs of 200 units with a 90% bar and two
-arms. The cheap arm cost $0.23 a unit. The expensive arm cost $12.14 a unit and
-cleared the bar.
+The first three limits were measured in simulated runs of 200 units with a 90%
+bar. 60% of units returned a clean or not-clean result, results arrived 3 units
+late, and each figure averages 400 runs. The first two had two arms: a cheap
+one at $0.23 a unit, and one at $12.14 that cleared the bar.
 
 - **A good arm close to the bar is slow to win.** The expensive arm always
   keeps 5% of the units, so the lowest possible cost was $0.83 a unit. A cheap
@@ -324,38 +321,40 @@ cleared the bar.
   bar, so the expensive arm keeps a share.
 - **An arm just under the bar is slow to lose.** At 88%, the cheap arm still
   got about 40% of the work after 100 units.
-- **Many arms need many units.** With eight arms, the right one got 19% of the
-  first 20 units and 51% of units 41 to 60.
-- **Exploring has its own cost.** With two arms, 5% of units on an arm that
-  costs about $9 adds about $0.45 to every unit. With the first example's
-  averages, the lowest reachable cost is $0.67 a unit, about three times the
-  cost of Haiku alone. The exploring share is fixed at 10%, and it ends only
-  when you [stop the bandit](#stopping).
+- **Many arms need many units.** Eight arms were all 95% clean. One cost $0.23
+  and the others from about $3.64 to $18.21. The cheapest got 19% of the first
+  20 units and 51% of units 41 to 60.
+- **Exploring has its own cost.** With the first example's averages, the
+  lowest reachable cost is $0.67 a unit, against $0.23 for Haiku alone. The
+  exploring share is fixed at 10%, and it ends only when you
+  [stop the bandit](#stopping).
 - **Work that changes over time can mislead.** Each arm's units come from
   different periods, so plain averages can compare unlike work. Summarize only
   recent results before you call, and treat a new model version as a new arm.
-- **An arm's two metrics are treated as unrelated.** The chance that an arm
-  clears the bar and the chance that it is best on the goal's metric are worked
-  out separately and multiplied. If an arm's cheap units are also its less
-  clean ones, the chances are a little off. This has not been measured.
+- **An arm's two metrics are treated as unrelated.** The chance of clearing
+  the bar and the chance of being best on the goal's metric are worked out
+  separately and multiplied. If an arm's cheap units are also its less clean
+  ones, the chances are a little off. This has not been measured.
 - **At most 50 arms.** Time grows with the square of the number of arms. A call
-  took about 0.1 s for 2 arms, 0.2 s for 10, 0.7 s for 20 and 4 s for 50.
-- **Very large and very small values are refused.** A mean, an `sd` and a bar
-  must each be 0, or from `1e-100` to `1e100` in size.
+  took about 0.1 s for the first call with 2 arms and 0.01 s after that, 0.2 s
+  for 10 arms, 0.7 s for 20 and 4 s for 50.
+- **Size limit.** A mean, an `sd` and a bar must each be 0, or from `1e-100`
+  to `1e100` in size.
 
 ## Stopping
 
 Exploring never ends by itself. To stop, stop calling the function and send
-every unit to one arm. That decision is yours, and the chances do not back it.
-To confirm the difference first, run a fixed split sized with
+every new unit to one arm. That decision is yours, and the chances do not back
+it. To confirm the difference first, run a fixed split sized with
 [`increment.power`](power-analysis.md).
 
 ## With other features
 
 - **Reports from `run()`.** Each unit's odds depended on earlier results, so
-  set `allocation_scheme="adaptive"` on the design. The usual ranges around a
-  difference do not hold for these units. Use a fixed split when the size of
-  the difference matters.
+  set `allocation_scheme="adaptive"` on the design. This records how units
+  were assigned. It does not correct the ranges around a difference, which do
+  not hold for these units. Use a fixed split when the size of the difference
+  matters.
 - **What a unit is.** Give one value per assigned unit. If you assign tasks,
   summarize one value per task, not one per commit.
 - **Extreme values.** You may cap values before you summarize them. Fix the
@@ -376,22 +375,22 @@ the goal cannot be used:
 - more than one bar;
 - a metric that no arm reports;
 - a bar on the goal's own metric;
-- a bar that is not a number of an [allowed size](#limits);
+- a bar not written as `at_least` or `at_most`;
+- a bar that is not a number within the [size limit](#limits);
 - a bar for a yes or no metric that is not above 0 and below 1.
 
 [`bandit.invalid_results`](../reference/error-codes.md#bandit.invalid_results)
 means the results cannot be used:
 
 - fewer than 2 arms, or more than 50;
-- an arm key that is not a nonempty string of valid Unicode text, or that is
-  4 GB or more when encoded as UTF-8;
+- an arm key that is not a nonempty string of valid text;
 - an arm that lacks a metric the goal names;
 - a metric that is a number in one arm and yes or no in another;
-- an unknown field in a summary;
+- a missing or unknown field in a summary;
 - a count that is negative, not whole, or above `2**53 - 1`;
 - more `successes` than `n`;
-- a mean that is not a number of an allowed size, when the arm has results;
-- an `sd` that is missing, negative, or not of an allowed size, when the arm
+- a mean outside the size limit, when the arm has results;
+- an `sd` that is missing, negative or outside the size limit, when the arm
   has two or more results.
 
 This call puts the bar on the goal's own metric:
