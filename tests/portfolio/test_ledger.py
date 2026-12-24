@@ -182,11 +182,46 @@ def test_terminal_claims_refuse_conflicting_rules_or_unusable_evidence(decisions
     assert error.value.code == code
 
 
-def test_registration_cannot_be_backdated_to_justify_a_decision():
-    entry = _experiment("trial", posted_on=4, decisions=(_decision(),))
+@pytest.mark.parametrize(
+    ("entry", "as_of", "event"),
+    [
+        (
+            _experiment(
+                "t",
+                registered_on=2,
+                posted_on=2,
+                stops=(
+                    ExperimentStop(
+                        occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
+                        available_at=_at(2),
+                        reason="halted",
+                    ),
+                ),
+            ),
+            _at(5),
+            "stop",
+        ),
+        (
+            _experiment(
+                "t",
+                integrity_findings=(
+                    IntegrityFinding(occurred_at=_at(3), available_at=_at(2), reason="ratio"),
+                ),
+            ),
+            _at(5),
+            "integrity finding",
+        ),
+        (_experiment("t", posted_on=4, decisions=(_decision(),)), _at(5), "decision"),
+        (_experiment("t", registered_on=3, posted_on=2), _at(5), "registration"),
+        (_experiment("t"), datetime(2026, 1, 5), "cutoff"),
+    ],
+)
+def test_ordering_refusals_name_the_bound_they_broke(entry, as_of, event):
     with pytest.raises(InvalidRequestError) as error:
-        summarize_decisions((entry,), as_of=_at(5))
+        summarize_decisions((entry,), as_of=as_of)
     assert error.value.code == "portfolio.event.invalid_chronology"
+    assert set(error.value.context) == {"event", "occurred_at", "experiment_id", "limit"}
+    assert error.value.context["event"] == event
 
 
 def test_evidence_order_exact_duplicates_and_equivalent_cutoffs_are_stable():

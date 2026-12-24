@@ -8,9 +8,16 @@ from datetime import UTC, datetime
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from increment._pin_refusals import (
+    DUPLICATE_ARCHIVE,
+    INVALID_CHRONOLOGY,
+    NEEDS_TIME_ZONE,
+    RUN_MISMATCH,
+    on_or_after,
+    utc_iso,
+)
 from increment.errors import InvalidRequestError, raiser, refusals
-from increment.portfolio.corpus import _RUN, _is_paired_cell, _matches_comparison
-from increment.portfolio.ledger import _REFUSALS as _LEDGER_REFUSALS
+from increment.portfolio.corpus import _is_paired_cell, _matches_comparison
 from increment.portfolio.ledger import summarize_decisions
 from increment.store import Run
 
@@ -27,17 +34,12 @@ if TYPE_CHECKING:
 _REFUSALS = refusals(
     InvalidRequestError,
     {
-        _RUN.code: _RUN,
-        "portfolio.event.invalid_chronology": _LEDGER_REFUSALS[
-            "portfolio.event.invalid_chronology"
-        ],
+        RUN_MISMATCH.code: RUN_MISMATCH,
+        INVALID_CHRONOLOGY.code: INVALID_CHRONOLOGY,
+        DUPLICATE_ARCHIVE.code: DUPLICATE_ARCHIVE,
         "portfolio.program.invalid_archive": (
             "The archive entry for {experiment_id!r} needs a saved run, expected manifest,"
             " and pin time, or a reason the run is missing."
-        ),
-        "portfolio.program.duplicate_archive": (
-            "More than one archive entry for {experiment_id!r} is visible at the cutoff."
-            " Supply the designated historical entry."
         ),
         "portfolio.program.ambiguous_cell": (
             "Experiment {experiment_id!r} has multiple assigned results for {metric!r}."
@@ -208,10 +210,11 @@ class ProgramReport:
 def _checked_time(value: datetime, eid: str, event: str) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         _raise(
-            "portfolio.event.invalid_chronology",
+            INVALID_CHRONOLOGY.code,
             event=event,
             occurred_at=value.isoformat(),
             experiment_id=eid,
+            limit=NEEDS_TIME_ZONE,
         )
     return value.astimezone(UTC)
 
@@ -230,7 +233,11 @@ def _visible_archives(
         if pin is not None and _checked_time(pin, eid, "archive pin") >= cutoff:
             continue
         if eid in visible:
-            _raise("portfolio.program.duplicate_archive", experiment_id=eid)
+            _raise(
+                DUPLICATE_ARCHIVE.code,
+                experiment_id=eid,
+                reason="supply the designated historical entry",
+            )
         if archive.run is None:
             if (
                 not archive.unavailable_reason
@@ -255,7 +262,9 @@ def _verify_run(trial: TrialEvidence, archive: TrialAvailability, run: Run) -> N
     manifest = registration.expected_manifest
     if manifest is None or archive.manifest_hash != manifest or run.manifest_hash != manifest:
         _raise(
-            _RUN.code, experiment_id=eid, reason="supply the run with the expected manifest hash"
+            RUN_MISMATCH.code,
+            experiment_id=eid,
+            reason="supply the run with the expected manifest hash",
         )
     if (
         run.experiment_id != eid
@@ -265,7 +274,7 @@ def _verify_run(trial: TrialEvidence, archive: TrialAvailability, run: Run) -> N
         or not _matches_comparison(registration, run)
     ):
         _raise(
-            _RUN.code,
+            RUN_MISMATCH.code,
             experiment_id=eid,
             reason="the saved run does not match the registered result",
         )
@@ -273,10 +282,11 @@ def _verify_run(trial: TrialEvidence, archive: TrialAvailability, run: Run) -> N
     for value, event in times:
         if value is not None and _checked_time(value, eid, event) < run.committed_at:
             _raise(
-                "portfolio.event.invalid_chronology",
+                INVALID_CHRONOLOGY.code,
                 event=event,
-                occurred_at=value.isoformat(),
+                occurred_at=utc_iso(value),
                 experiment_id=eid,
+                limit=on_or_after(run.committed_at, "when the run was saved"),
             )
 
 
@@ -309,7 +319,7 @@ def _original_cell(trial: TrialEvidence, run: Run, metric: str) -> ResultCell | 
         _raise("portfolio.program.ambiguous_cell", experiment_id=run.experiment_id, metric=metric)
     if len(retained) != len(native) or (native and native[0].identity != retained[0]):
         _raise(
-            _RUN.code,
+            RUN_MISMATCH.code,
             experiment_id=run.experiment_id,
             reason="the original result cell does not match",
         )

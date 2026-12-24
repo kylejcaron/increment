@@ -20260,7 +20260,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.portfolio.archive`, `increment.portfolio.corpus`, `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.historical_prior_evidence`, `increment.portfolio.archive`, `increment.portfolio.corpus`, `increment.portfolio.program_report`
 
 <span id="portfolio.decision.conflicting_terminal"></span>
 
@@ -20276,7 +20276,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="portfolio.decision.evidence_experiment_mismatch"></span>
 
@@ -20292,7 +20292,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `evidence_experiment_id`, `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="portfolio.decision.evidence_unavailable_at_decision"></span>
 
@@ -20308,7 +20308,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `digest`, `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="portfolio.decision.rule_mismatch"></span>
 
@@ -20324,7 +20324,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `actual_rule`, `experiment_id`, `registered_rule`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="portfolio.deployment.conflicting_history"></span>
 
@@ -20340,7 +20340,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="portfolio.event.invalid_chronology"></span>
 
@@ -20348,15 +20348,15 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>The {event} time {occurred_at} for {experiment_id!r} must include a time zone and respect registration and availability times.</p>
+<p>The {event} time {occurred_at} for {experiment_id!r} must {limit}.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `event`, `experiment_id`, `occurred_at`
+**Context keys:** `event`, `experiment_id`, `limit`, `occurred_at`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.historical_prior_evidence`, `increment.portfolio.archive`, `increment.portfolio.ledger`, `increment.portfolio.program_report`
 
 <span id="portfolio.frontier.cells_unmatched"></span>
 
@@ -20972,15 +20972,15 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>More than one archive entry for {experiment_id!r} is visible at the cutoff. Supply the designated historical entry.</p>
+<p>More than one archive entry for {experiment_id!r} is visible at the cutoff: {reason}.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `experiment_id`
+**Context keys:** `experiment_id`, `reason`
 
-**Registering modules:** `increment.portfolio.program_report`
+**Registering modules:** `increment._pin_refusals`, `increment.portfolio.program_report`
 
 <span id="portfolio.program.duplicate_replication"></span>
 
@@ -21204,7 +21204,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `experiment_id`
 
-**Registering modules:** `increment.portfolio.ledger`, `increment.portfolio.program_report`
+**Registering modules:** `increment.portfolio.ledger`
 
 <span id="family-power"></span>
 

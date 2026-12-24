@@ -8,9 +8,9 @@ import os
 import secrets
 import stat
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal, Self, cast
+from typing import Annotated, Literal, NoReturn, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -25,6 +25,13 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from increment._canonical import canonical_json_loads
+from increment._pin_refusals import (
+    INVALID_CHRONOLOGY,
+    RUN_MISMATCH,
+    on_or_after,
+    on_or_before,
+    utc_iso,
+)
 from increment._replication_evidence import _TARGET
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -36,9 +43,9 @@ from increment.errors import (
     refuse,
 )
 from increment.kernel.ports import RunRecord
-from increment.portfolio.corpus import _RUN, EvidenceCorpus, TrialEvidence, TrialRegistration
+from increment.portfolio.corpus import EvidenceCorpus, TrialEvidence, TrialRegistration
 from increment.portfolio.joint import _REPLAY, JointCapture
-from increment.store import ResultsStore, RunHandle
+from increment.store import ResultsStore, RunHandle, SavedRun
 from increment.synthesis import Member, Replication, ReplicationSet, capture
 
 _VERSION = 1
@@ -93,6 +100,7 @@ _SEEN_EXCLUSION = RefusalSpec(
     ),
 )
 _REPLACE_WITH_RUN = "it has a recorded run; remove the run with remove_run first"
+_CLOCK_SKEW = timedelta(minutes=5)  # tolerated lead of a run's save time over this clock
 _EXCLUDED = "excluded experiment"
 _SAME_ARMS = "same treatment and control"
 _OWNER_ONLY = 0o600
@@ -264,6 +272,33 @@ def _require_aware(model: str, field: str, value: object) -> None:
         )
 
 
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _require_past(model: str, field: str, value: datetime) -> None:
+    """Refuse a time later than now: a pin, removal or exclusion states what has happened."""
+    now = _now()
+    if value > now:
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.range"],
+            model=model,
+            field=field,
+            value=value,
+            constraint=f"on or before {utc_iso(now)}, the current time",
+        )
+
+
+def _out_of_order(experiment_id: str, event: str, occurred_at: datetime, limit: str) -> NoReturn:
+    refuse(
+        INVALID_CHRONOLOGY,
+        event=event,
+        occurred_at=utc_iso(occurred_at),
+        experiment_id=experiment_id,
+        limit=limit,
+    )
+
+
 class ExperimentArchive:
     """Programs and experiments recorded once, saved as deterministic JSON.
 
@@ -421,7 +456,8 @@ class ExperimentArchive:
         """Record one experiment of a program, without a run.
 
         Arms default to the program's. ``replace=True`` corrects an experiment that has
-        no recorded run and keeps its removed runs and exclusion.
+        no recorded run and keeps its removed runs and exclusion; ``registered_at`` then
+        cannot fall after a removed run's pin or the exclusion.
         """
         _require_name("ExperimentArchive.register", "program", program)
         if program not in self._programs:
@@ -462,6 +498,7 @@ class ExperimentArchive:
                     name=experiment_id,
                     action="pass replace=True to correct its declared fields",
                 )
+            self._check_entry_order(experiment_id, entry, registration_moved=True)
             if current.run is not None:
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
             if program != current.program and (current.excluded or current.removed_runs):
@@ -472,24 +509,37 @@ class ExperimentArchive:
                     name=experiment_id,
                     action="its history stays with its program; register it under a new ID",
                 )
-            if current.excluded is not None and registered_at > current.excluded.at:
-                refuse(
-                    MODEL_FIELD_REFUSALS["model.field.range"],
-                    model="ExperimentArchive.register",
-                    field="registered_at",
-                    value=registered_at,
-                    constraint=f"on or before its exclusion at {current.excluded.at.isoformat()}",
-                )
         self._entries[experiment_id] = entry
 
     def add_run(
-        self, store: ResultsStore, run: RunRecord, *, paired: JointCapture | None = None
+        self,
+        store: ResultsStore,
+        run: RunRecord | SavedRun,
+        *,
+        paired: JointCapture | None = None,
+        pinned_at: datetime | None = None,
     ) -> None:
-        """Check a saved run against its experiment and record it, pinned now.
+        """Check a saved run against its experiment and record it, pinned now or at ``pinned_at``.
 
-        The run is reopened from ``store`` by its key, so it must be saved there; the
-        reopened run is the one checked and recorded. Pass ``paired`` exactly when the
-        run was saved from a ``JointCapture``; its summary is written to ``paired_dir``.
+        ``run`` is a run record or an item from ``store.saved_runs``. The run is
+        reopened from ``store`` by its key, so it must be saved there; the reopened run
+        is the one checked and recorded. A listed item whose stored run changed since it
+        was listed is refused; list the store's runs again.
+
+        Pass ``paired`` exactly when the run was saved with paired outcomes: the
+        ``JointCapture`` it was saved from, or one replayed from the payload that
+        ``capture.to_payload()`` exported when it was saved. Its summary is written to
+        ``paired_dir``.
+
+        ``pinned_at`` declares when the run's result became available to decisions, as
+        an existing catalog recorded it; leave it unset to pin the run now, or at its
+        ``committed_at`` if the saving machine's clock ran slightly ahead (a run saved
+        more than a few minutes ahead of the current time is refused). A run from a
+        catalog takes the catalog's pin, never the run's ``committed_at``, which is only
+        when the run was saved. The pin must have a time zone and fall on or after the
+        run's ``committed_at``, the experiment's ``registered_at`` and its latest run
+        removal, and not in the future (an undated pin set to ``committed_at`` may sit
+        up to a few minutes ahead).
         """
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)
@@ -509,38 +559,75 @@ class ExperimentArchive:
                 name=experiment_id,
                 action="remove it with remove_run before adding another",
             )
+        if pinned_at is not None:
+            _require_aware("ExperimentArchive.add_run", "pinned_at", pinned_at)
+            _require_past("ExperimentArchive.add_run", "pinned_at", pinned_at)
+        pin = _now() if pinned_at is None else pinned_at
+        if entry.removed_runs and pin < entry.removed_runs[-1].removed_at:
+            latest = entry.removed_runs[-1]
+            when = f"when run {latest.run_id} was removed"
+            _out_of_order(experiment_id, "archive pin", pin, on_or_after(latest.removed_at, when))
         handle = store.open_run(experiment_id, run.analysis_spec_hash, run.run_id)
         reopened = handle.run
+        if isinstance(run, SavedRun) and reopened.manifest_hash != run.manifest_hash:
+            refuse(
+                RUN_MISMATCH,
+                experiment_id=experiment_id,
+                reason=(
+                    f"the run stored at this key has manifest hash {reopened.manifest_hash}, "
+                    f"not the listed {run.manifest_hash}; list the store's runs again"
+                ),
+            )
+        if pinned_at is None:
+            now = _now()
+            if reopened.committed_at - now > _CLOCK_SKEW:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model="ExperimentArchive.add_run",
+                    field="pinned_at",
+                    value=reopened.committed_at,
+                    constraint=(
+                        f"on or before {utc_iso(now + _CLOCK_SKEW)}, the current time "
+                        "plus the clock difference allowed; the run was saved later than that"
+                    ),
+                )
+            pin = max(pin, reopened.committed_at)
+        elif pin < reopened.committed_at:
+            saved = on_or_after(reopened.committed_at, "when the run was saved")
+            _out_of_order(experiment_id, "archive pin", pin, saved)
         if (paired is None) != (reopened.joint_evidence_sha256 is None):
             reason = (
                 "the run was saved with paired outcomes; pass the JointCapture it was saved "
-                "from as paired="
+                "from, or one replayed from the payload it exported, as paired="
                 if paired is None
                 else "the run was saved without paired outcomes; omit paired="
             )
-            refuse(_RUN, experiment_id=experiment_id, reason=reason)
+            refuse(RUN_MISMATCH, experiment_id=experiment_id, reason=reason)
         payload = None if paired is None else paired.to_payload()
         joint = None if payload is None else JointCapture.replay(payload, run=handle)
         registration = self._registration(experiment_id, reopened.manifest_hash)
         TrialEvidence.capture(registration, reopened, joint=joint)
-        if payload is not None:
-            self._write_paired(payload, reopened.manifest_hash)
         row = _RunRow(
             analysis_spec_hash=reopened.analysis_spec_hash,
             run_id=reopened.run_id,
             manifest_hash=reopened.manifest_hash,
-            pinned_at=datetime.now(UTC),
+            pinned_at=pin,
         )
-        self._entries[experiment_id] = entry.model_copy(update={"run": row})
+        candidate = entry.model_copy(update={"run": row})
+        self._check_entry_order(experiment_id, candidate)
+        if payload is not None:
+            self._write_paired(payload, reopened.manifest_hash)
+        self._entries[experiment_id] = candidate
 
     def remove_run(self, experiment_id: str, *, at: datetime, note: str) -> None:
         """Move an experiment's run to its removed runs; the experiment stays, without a run.
 
         ``at`` and ``note`` record when and why; ``at`` cannot precede the time the run
-        was pinned. A run removed by mistake can be added again and removed later; the
-        same run cannot be removed twice at one ``at``.
+        was pinned or be in the future. A run removed by mistake can be added again and
+        removed later; the same run cannot be removed twice at one ``at``.
         """
         _require_aware("ExperimentArchive.remove_run", "at", at)
+        _require_past("ExperimentArchive.remove_run", "at", at)
         _require_name("ExperimentArchive.remove_run", "note", note)
         entry = self._entries.get(experiment_id)
         if entry is None:
@@ -551,14 +638,6 @@ class ExperimentArchive:
                 kind="run for experiment",
                 name=experiment_id,
                 action="add it with add_run first",
-            )
-        if at < entry.run.pinned_at:
-            refuse(
-                MODEL_FIELD_REFUSALS["model.field.range"],
-                model="ExperimentArchive.remove_run",
-                field="at",
-                value=at,
-                constraint=f"on or after {entry.run.pinned_at.isoformat()}, when the run was added",
             )
         removed = _RemovedRun(**dict(entry.run), removed_at=at, note=note)
         if any(
@@ -571,20 +650,23 @@ class ExperimentArchive:
                 name=removed.run_id,
                 action="it was already removed at that time; pass a different at=",
             )
-        self._entries[experiment_id] = _Entry.model_validate(
+        candidate = _Entry.model_validate(
             dict(entry) | {"run": None, "removed_runs": (*entry.removed_runs, removed)}
         )
+        self._check_entry_order(experiment_id, candidate)
+        self._entries[experiment_id] = candidate
 
     def exclude(self, experiment_id: str, *, reason: str, at: datetime) -> None:
         """Leave an experiment out of every replication set and corpus.
 
         ``reason`` and ``at`` record why and when; each set states them in its
         ``inclusion_rule``. ``at`` cannot precede the registration or the latest run
-        removal. A recorded run must be removed first; once a removed run exists its
-        result was seen, so the program's sets and corpus can no longer claim
-        ``selection="outcome_independent"``. An exclusion cannot be undone.
+        removal, or be in the future. A recorded run must be removed first; once a
+        removed run exists its result was seen, so the program's sets and corpus can no
+        longer claim ``selection="outcome_independent"``. An exclusion cannot be undone.
         """
         _require_aware("ExperimentArchive.exclude", "at", at)
+        _require_past("ExperimentArchive.exclude", "at", at)
         _require_name("ExperimentArchive.exclude", "reason", reason)
         entry = self._entries.get(experiment_id)
         if entry is None:
@@ -603,20 +685,47 @@ class ExperimentArchive:
                 name=experiment_id,
                 action=f"it was excluded on {entry.excluded.at.date().isoformat()}",
             )
-        earliest, when = entry.registered_at, "when the experiment was registered"
-        if entry.removed_runs and entry.removed_runs[-1].removed_at > earliest:
-            removed = entry.removed_runs[-1]
-            earliest, when = removed.removed_at, f"when its run {removed.run_id} was removed"
-        if at < earliest:
-            refuse(
-                MODEL_FIELD_REFUSALS["model.field.range"],
-                model="ExperimentArchive.exclude",
-                field="at",
-                value=at,
-                constraint=f"on or after {earliest.isoformat()}, {when}",
-            )
-        exclusion = _Exclusion(at=at, reason=reason)
-        self._entries[experiment_id] = entry.model_copy(update={"excluded": exclusion})
+        candidate = entry.model_copy(update={"excluded": _Exclusion(at=at, reason=reason)})
+        self._check_entry_order(experiment_id, candidate)
+        self._entries[experiment_id] = candidate
+
+    @staticmethod
+    def _check_entry_order(
+        experiment_id: str, entry: _Entry, *, registration_moved: bool = False
+    ) -> None:
+        """Refuse an entry whose pins, removals and exclusion are out of order.
+
+        Reads no store, so a pin before its run was saved is left to ``add_run``, as is
+        a pin before the previous removal, which files from earlier versions can hold.
+        ``registration_moved`` names a corrected ``registered_at`` as the late fact.
+        """
+        registered_at = entry.registered_at
+        registration = "when the experiment was registered"
+        current = () if entry.run is None else (entry.run,)
+        for row in (*entry.removed_runs, *current):
+            if row.pinned_at < registered_at:
+                if registration_moved:
+                    added = on_or_before(row.pinned_at, f"when run {row.run_id} was pinned")
+                    _out_of_order(experiment_id, "registration", registered_at, added)
+                limit = on_or_after(registered_at, registration)
+                _out_of_order(experiment_id, "archive pin", row.pinned_at, limit)
+        for row in entry.removed_runs:
+            if row.removed_at < row.pinned_at:
+                added = on_or_after(row.pinned_at, f"when run {row.run_id} was pinned")
+                _out_of_order(experiment_id, "run removal", row.removed_at, added)
+        excluded = entry.excluded
+        if excluded is None:
+            return
+        if excluded.at < registered_at:
+            if registration_moved:
+                recorded = on_or_before(excluded.at, "when its exclusion was recorded")
+                _out_of_order(experiment_id, "registration", registered_at, recorded)
+            limit = on_or_after(registered_at, registration)
+            _out_of_order(experiment_id, "exclusion", excluded.at, limit)
+        if entry.removed_runs and excluded.at < entry.removed_runs[-1].removed_at:
+            latest = entry.removed_runs[-1]
+            removed = on_or_after(latest.removed_at, f"when run {latest.run_id} was removed")
+            _out_of_order(experiment_id, "exclusion", excluded.at, removed)
 
     def replication_set(  # noqa: PLR0913
         self,
@@ -942,7 +1051,7 @@ class ExperimentArchive:
         handle = store.open_run(experiment_id, row.analysis_spec_hash, row.run_id)
         if handle.run.manifest_hash != row.manifest_hash:
             refuse(
-                _RUN,
+                RUN_MISMATCH,
                 experiment_id=experiment_id,
                 reason=(
                     "the stored run no longer has the manifest hash the archive recorded; "

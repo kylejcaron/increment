@@ -516,9 +516,10 @@ DecisionLog: Record and replay fixed-family decisions after a run.
 DecisionReference: Read the result cell a logged decision cites.
 HistorySelector: Select saved cells across runs.
 ParquetResultsStore: Save and reopen runs in a local directory.
-ResultsStore: Type a store that saves and reopens runs.
+ResultsStore: Type a store that saves, lists and reopens runs.
 Run: Read a saved run's identity and registration.
 RunHandle: Read a saved run's cells.
+SavedRun: Find a saved run's key, save time, metrics and methods.
 WarehouseResultsStore: Save and reopen runs in a warehouse.
 
 [increment.tables]

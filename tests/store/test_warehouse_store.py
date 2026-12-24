@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -6,13 +7,14 @@ from typing import Any
 import ibis
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from increment import from_frame, run
 from increment.errors import CapabilityError, CodedError, InvalidRequestError
 from increment.kernel.contracts import View
 from increment.query.session import WarehouseArtifactStore
-from increment.store import HistorySelector, Run, WarehouseResultsStore
+from increment.store import HistorySelector, ParquetResultsStore, Run, WarehouseResultsStore
 from increment.store.types import run_record_key
 from tests.analysis_factory import view_readout
 
@@ -411,6 +413,7 @@ def test_missing_schema_run_lookup_is_not_found_and_history_is_empty(lists_schem
             store.open_run("exp", "spec-hash", run_id)
         assert missing.value.code == "store.run.not_found"
     assert store.history("exp", _history_selector()).num_rows == 0
+    assert store.saved_runs("exp") == ()
 
 
 @pytest.mark.parametrize(
@@ -435,6 +438,9 @@ def test_unrelated_table_listing_errors_propagate(message, lists_schemas):
     assert raised.value is error
     with pytest.raises(_SchemaLookupError) as raised:
         store.history("exp", _history_selector())
+    assert raised.value is error
+    with pytest.raises(_SchemaLookupError) as raised:
+        store.saved_runs("exp")
     assert raised.value is error
 
 
@@ -611,10 +617,6 @@ def _analysis(*, control="control", treatment="treatment"):
 
 
 def _payloads_by_run_id(backend):
-    import json
-
-    import pyarrow.parquet as pq
-
     result = {}
     for name in backend.list_tables(database="analytics"):
         if not name.startswith("increment_run_"):
@@ -673,8 +675,6 @@ def test_reopen_rejects_a_foreign_run_behind_a_short_name(reopen):
 
 @pytest.mark.integration
 def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
-    import pyarrow.parquet as pq
-
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
     experiment, resolver = _analysis()
@@ -720,13 +720,39 @@ def test_warehouse_discovery_ignores_corrupt_payloads_for_other_experiments():
             ),
         )
         assert history.num_rows == 1
+        assert [item.run_id for item in store.saved_runs("exp-a")] == ["one"]
     finally:
         resolver.close()
         backend.disconnect()
 
 
+def _payload_with_manifest(payload: bytes, **changes) -> bytes:
+    table = pq.read_table(pa.BufferReader(payload))
+    metadata = dict(table.schema.metadata or {})
+    manifest = json.loads(metadata.pop(b"increment.run_manifest.v2"))
+    manifest.update(changes)
+    key = (
+        b"increment.run_manifest.v4"
+        if manifest["manifest_version"] == 4
+        else b"increment.run_manifest.v2"
+    )
+    metadata[key] = json.dumps(manifest).encode()
+    sink = pa.BufferOutputStream()
+    pq.write_table(table.replace_schema_metadata(metadata), sink)
+    return sink.getvalue().to_pybytes()
+
+
+def _replace_payload(backend, table_name: str, payload: bytes) -> None:
+    backend.drop_table(table_name, database="analytics")
+    backend.create_table(
+        table_name,
+        obj=pa.table({"payload": pa.array([payload], type=pa.binary())}),
+        database="analytics",
+    )
+
+
 @pytest.mark.integration
-def test_warehouse_latest_and_history_reject_unreadable_committed_records():
+def test_warehouse_latest_history_and_listing_reject_unreadable_committed_records():
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
     experiment, resolver = _analysis()
@@ -737,30 +763,168 @@ def test_warehouse_latest_and_history_reject_unreadable_committed_records():
         store = WarehouseResultsStore(backend, schema="analytics")
         store.put(older)
         store.put(newer)
-        table_name, _ = _payloads_by_run_id(backend)["newer"]
-        backend.drop_table(table_name, database="analytics")
-        backend.create_table(
-            table_name,
-            obj=pa.table({"payload": pa.array([b"unreadable"], type=pa.binary())}),
-            database="analytics",
+        table_name, original = _payloads_by_run_id(backend)["newer"]
+        variants = {
+            "whole file": lambda: b"unreadable",
+            "naive time": lambda: _payload_with_manifest(
+                original, committed_at="2026-01-03T00:00:00"
+            ),
+            "null digest": lambda: _payload_with_manifest(
+                original, manifest_version=4, joint_evidence_sha256=None
+            ),
+            "malformed digest": lambda: _payload_with_manifest(
+                original, manifest_version=4, joint_evidence_sha256="sha256:abc"
+            ),
+            "malformed manifest hash": lambda: _payload_with_manifest(
+                original, manifest_hash="sha256:abc"
+            ),
+        }
+        selector = HistorySelector(
+            metric_hash="metric",
+            estimator_id="t",
+            method_config_hash="config",
+            method_instance_id="instance",
+            scope_hash=older.expected_roster[0].scope.hash(),
         )
 
-        for operation in (
-            lambda: store.open_run("exp", "spec"),
-            lambda: store.history(
-                "exp",
-                HistorySelector(
-                    metric_hash="metric",
-                    estimator_id="t",
-                    method_config_hash="config",
-                    method_instance_id="instance",
-                    scope_hash=older.expected_roster[0].scope.hash(),
-                ),
-            ),
-        ):
-            with pytest.raises(CodedError) as error:
-                operation()
-            assert error.value.code == "store.run.corrupt"
+        for name, damaged in variants.items():
+            _replace_payload(backend, table_name, damaged())
+            for operation in (
+                lambda: store.open_run("exp", "spec"),
+                lambda: store.history("exp", selector),
+                lambda: store.saved_runs("exp"),
+            ):
+                with pytest.raises(CodedError) as error:
+                    operation()
+                assert error.value.code == "store.run.corrupt", name
+                assert error.value.context["table"] == table_name, name
+            if name == "whole file":
+                with pytest.raises(CodedError) as other:
+                    store.saved_runs("another")
+                assert other.value.code == "store.run.corrupt"
+            else:
+                assert store.saved_runs("another") == (), name
+
+        _replace_payload(backend, table_name, b"unreadable")
+        with pytest.raises(CodedError) as error:
+            store.saved_runs("exp")
+        backend.drop_table(str(error.value.context["table"]), database="analytics")
+        assert [item.run_id for item in store.saved_runs("exp")] == ["older"]
+    finally:
+        resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("operation", "reads_before_failure"),
+    [("saved_runs", 0), ("open_run_by_id", 0), ("open_run_latest", 1), ("history", 1)],
+)
+def test_warehouse_read_errors_propagate_unchanged(operation, reads_before_failure):
+    class _FailingTable:
+        def to_pyarrow(self):
+            raise error
+
+    class _FlakyBackend:
+        def __init__(self, backend, failing, reads_before_failure):
+            self._backend = backend
+            self._failing = failing
+            self._remaining = reads_before_failure
+
+        def table(self, name, *args, **kwargs):
+            if name == self._failing:
+                if self._remaining == 0:
+                    return _FailingTable()
+                self._remaining -= 1
+            return self._backend.table(name, *args, **kwargs)
+
+        def __getattr__(self, attribute):
+            return getattr(self._backend, attribute)
+
+    operations = {
+        "saved_runs": lambda store: store.saved_runs("exp"),
+        "open_run_by_id": lambda store: store.open_run("exp", "spec", "one"),
+        "open_run_latest": lambda store: store.open_run("exp", "spec"),
+        "history": lambda store: store.history("exp", _history_selector()),
+    }
+    error = ConnectionError("warehouse unreachable")
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        WarehouseResultsStore(backend, schema="analytics").put(_warehouse_run(rows, run_id="one"))
+        table_name, _ = _payloads_by_run_id(backend)["one"]
+        flaky = _FlakyBackend(backend, table_name, reads_before_failure)
+        store = WarehouseResultsStore(flaky, schema="analytics")
+
+        with pytest.raises(ConnectionError) as raised:
+            operations[operation](store)
+        assert raised.value is error
+    finally:
+        resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
+def test_warehouse_saved_runs_break_save_time_ties_by_run_id():
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = WarehouseResultsStore(backend, schema="analytics")
+        for run_id in ("one", "two"):
+            store.put(_warehouse_run(rows, run_id=run_id, committed_day=2))
+        assert _committed_name("exp", "spec", "one") > _committed_name("exp", "spec", "two")
+
+        assert [item.run_id for item in store.saved_runs("exp")] == ["one", "two"]
+    finally:
+        resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
+def test_warehouse_latest_run_breaks_save_time_ties_by_run_id():
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        store = WarehouseResultsStore(backend, schema="analytics")
+        for run_id in ("run-1", "run-2"):
+            store.put(_warehouse_run(rows, run_id=run_id, committed_day=2))
+        assert _committed_name("exp", "spec", "run-1") < _committed_name("exp", "spec", "run-2")
+
+        assert store.open_run("exp", "spec").run.run_id == "run-2"
+    finally:
+        resolver.close()
+        backend.disconnect()
+
+
+@pytest.mark.integration
+def test_parquet_and_warehouse_list_equal_runs(tmp_path):
+    backend = ibis.duckdb.connect()
+    backend.create_database("analytics")
+    experiment, resolver = _analysis()
+    try:
+        rows = view_readout(experiment, resolver)
+        runs = (
+            _warehouse_run(rows, run_id="one", committed_day=2),
+            _warehouse_run(rows, run_id="two", committed_day=3),
+            _warehouse_run(rows, run_id="other", experiment_id="exp-b", committed_day=2),
+        )
+        warehouse = WarehouseResultsStore(backend, schema="analytics")
+        parquet = ParquetResultsStore(tmp_path)
+        for saved in runs:
+            warehouse.put(saved)
+            parquet.put(saved)
+        backend.create_table("orders", obj=pa.table({"x": [1]}), database="analytics")
+
+        listed = warehouse.saved_runs("exp")
+
+        assert [item.run_id for item in listed] == ["one", "two"]
+        assert parquet.saved_runs("exp") == listed
     finally:
         resolver.close()
         backend.disconnect()
@@ -768,8 +932,6 @@ def test_warehouse_latest_and_history_reject_unreadable_committed_records():
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_an_unknown_manifest_version_refuses_with_code():
-    import pyarrow.parquet as pq
-
     backend = ibis.duckdb.connect()
     backend.create_database("analytics")
     experiment, resolver = _analysis()
@@ -828,10 +990,6 @@ def test_warehouse_reopens_joint_manifest_with_same_commitment():
 
 @pytest.mark.integration
 def test_warehouse_reopen_of_a_legacy_envelope_refuses_with_the_contrast_code():
-    import json
-
-    import pyarrow.parquet as pq
-
     from tests.estimation.test_unit_cycle_envelope import envelope
     from tests.test_readouts_switchback import _assignment, _switchback_analysis
 

@@ -1,7 +1,7 @@
 from increment.store.base import ResultsStore
 from increment.store.decision_log import DecisionEvent, DecisionLog, DecisionReference
 from increment.store.parquet import ParquetResultsStore
-from increment.store.types import HistorySelector, Run, RunHandle
+from increment.store.types import HistorySelector, Run, RunHandle, SavedRun
 from increment.store.warehouse import WarehouseResultsStore
 
 __all__ = [
@@ -13,6 +13,7 @@ __all__ = [
     "ResultsStore",
     "Run",
     "RunHandle",
+    "SavedRun",
     "WarehouseResultsStore",
 ]
 

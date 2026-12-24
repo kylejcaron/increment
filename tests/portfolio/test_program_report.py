@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
@@ -459,6 +459,33 @@ def test_archive_in_second_repeated_hour_is_hidden_from_first_hour_cutoff() -> N
 
 
 @pytest.mark.integration
+def test_archive_times_out_of_order_name_their_bound(tmp_path: Path) -> None:
+    opened = _saved(ParquetResultsStore(tmp_path), "early", 2, 0.1)
+    archive = _archive(opened)
+    corpus = EvidenceCorpus(trials=(_trial("early", opened),), selection="outcome_independent")
+    minus_five = timezone(timedelta(hours=-5))
+    before_saved = (opened.committed_at - timedelta(seconds=1)).astimezone(minus_five)
+    naive = archive.available_at.replace(tzinfo=None)
+    for available, occurred_at in (
+        (before_saved, before_saved.astimezone(UTC).isoformat()),
+        (naive, naive.isoformat()),
+    ):
+        with pytest.raises(CodedError) as error:
+            summarize_program(
+                [_experiment("early", outcome="win")],
+                corpus,
+                cutoff=archive.available_at + _DAY,
+                archives=[replace(archive, available_at=available)],
+                metric="orders",
+            )
+        assert error.value.code == "portfolio.event.invalid_chronology"
+        assert set(error.value.context) == {"event", "occurred_at", "experiment_id", "limit"}
+        assert error.value.context["event"] == "archive availability"
+        assert error.value.context["occurred_at"] == occurred_at
+        assert error.value.context["experiment_id"] == "early"
+
+
+@pytest.mark.integration
 def test_duplicate_visible_archives_and_substituted_manifests_refuse(tmp_path: Path) -> None:
     opened = _saved(ParquetResultsStore(tmp_path), "duplicate", 2, 0.1)
     archive = _archive(opened)
@@ -477,6 +504,7 @@ def test_duplicate_visible_archives_and_substituted_manifests_refuse(tmp_path: P
     with pytest.raises(CodedError) as duplicate:
         summarize(archive, archive)
     assert duplicate.value.code == "portfolio.program.duplicate_archive"
+    assert set(duplicate.value.context) == {"experiment_id", "reason"}
     with pytest.raises(CodedError) as stale:
         summarize(replace(archive, manifest_hash="sha256:" + "0" * 64))
     assert stale.value.code == "portfolio.corpus.run_mismatch"

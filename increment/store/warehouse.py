@@ -20,13 +20,18 @@ from increment.store.parquet import (
     _decode_manifest,
     _encode_manifest,
     _raise_unsupported_format,
+    _saved_run,
 )
 from increment.store.types import (
     HistorySelector,
     Run,
     RunHandle,
+    SavedRun,
+    _listing_key,
     _matches_contrast,
+    _require_identity,
     history_table,
+    latest_run,
     pinned_run,
     run_record_key,
 )
@@ -135,30 +140,21 @@ class WarehouseResultsStore:
                 )
             raise
 
-    def _load_name(self, name: str) -> Run:
-        payloads = (
-            self.backend.table(name, database=self.schema).to_pyarrow()["payload"].to_pylist()
-        )
+    @staticmethod
+    def _decode_run(name: str, table: pa.Table) -> Run:
+        payloads = table["payload"].to_pylist()
         if len(payloads) != 1:
             refuse_store("store.run.corrupt", "Warehouse run record is corrupt", table=name)
-        fd, temporary = tempfile.mkstemp(suffix=".parquet")
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(payloads[0])
-            return ParquetResultsStore(Path(temporary).parent)._load(Path(temporary))
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        return ParquetResultsStore._load(pq.read_table(pa.BufferReader(payloads[0])), run_id=name)
 
     @staticmethod
     def _is_committed_name(name: str) -> bool:
         return _RUN_TABLE_NAME.fullmatch(name) is not None
 
     def _read_manifest_name(self, name: str) -> dict[str, object]:
+        table = self.backend.table(name, database=self.schema).to_pyarrow()
         try:
-            payloads = (
-                self.backend.table(name, database=self.schema).to_pyarrow()["payload"].to_pylist()
-            )
+            payloads = table["payload"].to_pylist()
         except Exception as exc:
             refuse_store(
                 "store.run.corrupt",
@@ -215,8 +211,9 @@ class WarehouseResultsStore:
         return manifest
 
     def _load_committed_name(self, name: str) -> Run:
+        table = self.backend.table(name, database=self.schema).to_pyarrow()
         try:
-            return self._load_name(name)
+            return self._decode_run(name, table)
         except Exception as exc:
             _raise_unsupported_format(exc)
             refuse_store(
@@ -239,6 +236,22 @@ class WarehouseResultsStore:
             if location is not None and _reports_missing_schema(error, location[1]):
                 return []
             raise
+
+    def saved_runs(self, experiment_id: str) -> tuple[SavedRun, ...]:
+        """List an experiment's saved runs, oldest first, from their manifests alone.
+
+        Each saved run in the schema is read in full, one query per run.
+        """
+        _require_identity({"experiment_id": experiment_id})
+        listed = []
+        for name in self._table_names():
+            if not self._is_committed_name(name):
+                continue
+            manifest = self._read_manifest_name(name)
+            if manifest["experiment_id"] != experiment_id:
+                continue
+            listed.append(_saved_run(manifest, record={"table": name}))
+        return tuple(sorted(listed, key=_listing_key))
 
     def open_run(
         self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None
@@ -291,7 +304,7 @@ class WarehouseResultsStore:
                 analysis_spec_hash=analysis_spec_hash,
                 run_id=run_id,
             )
-        return pinned_run(max(matches, key=lambda run: run.committed_at))
+        return pinned_run(latest_run(matches))
 
     def query(self, experiment_id: str, analysis_spec_hash: str, run_id: str | None = None):
         return self.open_run(experiment_id, analysis_spec_hash, run_id).envelope().to_arrow()

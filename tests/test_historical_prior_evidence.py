@@ -1,7 +1,7 @@
 """Original manifests and phase-specific dates govern historical admission."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -207,7 +207,20 @@ def test_independently_opened_archived_run_matches_original(terminal, tmp_path):
     retimed = replace(stored, committed_at=stored.committed_at + timedelta(microseconds=1))
     with pytest.raises(InvalidRequestError) as error:
         capture_phase(history, "training", {member.experiment_id: replace(original, run=retimed)})
-    assert error.value.code == "synthesis.identity_conflict"
+    assert error.value.code == "portfolio.corpus.run_mismatch"
+
+
+def test_receipt_available_before_its_run_was_saved_is_out_of_order(terminal):
+    history, member = _history(terminal)
+    minus_five = timezone(timedelta(hours=-5))
+    before_saved = (terminal.run.committed_at - timedelta(seconds=1)).astimezone(minus_five)
+    pin = PinnedRun(terminal.run, terminal.run.manifest_hash, before_saved)
+    with pytest.raises(InvalidRequestError) as error:
+        capture_phase(history, "training", {member.experiment_id: pin})
+    assert error.value.code == "portfolio.event.invalid_chronology"
+    assert error.value.context["event"] == "archive availability"
+    assert error.value.context["experiment_id"] == member.experiment_id
+    assert error.value.context["occurred_at"] == before_saved.astimezone(UTC).isoformat()
 
 
 def test_declared_overlap_is_refused_before_opening_future_evidence(terminal):
