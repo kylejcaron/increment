@@ -349,9 +349,11 @@ class ReplicationSet(_WireRecord):
     dependence: Literal["independent", "dependent", "unknown"] = "independent"
     independence_basis: _Text | None = None
     model_rationale: _Text | None = None
-    setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified"
+    # ``None``: not stated. An exchangeable set's intervals then assume roughly Normal
+    # setting effects and a new setting drawn like these, and name the assumption.
+    setting_effects: Literal["approximately_normal", "unspecified"] | None = None
     setting_effects_rationale: _Text | None = None
-    new_setting_independent_draw: bool = False
+    new_setting_independent_draw: bool | None = None
 
     @model_validator(mode="after")
     def _validate_roster(self) -> Self:
@@ -363,11 +365,8 @@ class ReplicationSet(_WireRecord):
                     _IDENTITY, experiment_id=member.experiment_id, reason="duplicate roster slot"
                 )
             seen.add(member.experiment_id)
-        if (
-            self.model == "common"
-            and (self.setting_effects != "unspecified" or self.new_setting_independent_draw)
-        ) or (
-            self.setting_effects == "approximately_normal" and not self.setting_effects_rationale
+        if self.model == "common" and (
+            self.setting_effects == "approximately_normal" or self.new_setting_independent_draw
         ):
             refuse(_TARGET, experiment_id="roster", reason="incompatible setting assumptions")
         object.__setattr__(self, "members", members)
@@ -409,6 +408,10 @@ class _TerminalBinding(_ReadoutModel):
 
 # A registered experiment with no recorded run; a removed run's date and note ride in context.
 RUN_NOT_ADDED: Final = "run_not_added"
+# With a summary table: no run read and no row given; a CUPED experiment's row, which
+# holds no covariate.
+SUMMARY_MISSING: Final = "summary_missing"
+SUMMARY_NOT_ADJUSTED: Final = "summary_not_adjusted"
 
 
 def run_not_added_reason(removed_at: str | None = None, note: str | None = None) -> EvidenceReason:

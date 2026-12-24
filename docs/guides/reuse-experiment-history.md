@@ -139,7 +139,8 @@ records = archive.records(store, replications)
 corpus = archive.corpus(store, "checkout-v1", selection="outcome_independent")
 pooled = synthesize(replications, records)
 assert pooled.method == "exchangeable_equal_weight" and abs(pooled.mean.point - 0.1) < 1e-10
-assert pooled.mean.lower is None and pooled.cautions == ()
+assert pooled.mean.lower is not None and pooled.mean.lower < 0 < pooled.mean.upper
+assert [caution.code for caution in pooled.cautions] == ["synthesis.assumptions_defaulted"]
 corpus = EvidenceCorpus.from_json(corpus.to_json())
 relationship = estimate_trial_relationship(corpus, metrics=metrics)
 assert relationship.experiment_ids == markets and relationship.unavailable_reason is None
@@ -204,8 +205,10 @@ priors never read the paired summaries; the corpus does. Keep the summaries of
 removed runs too: a program report or `corpus(..., as_of=)` at a cutoff when a
 removed run was on record replays its summary.
 
-The estimated average across these four markets is **$0.10 per account**; this
-roster does not qualify for an interval. With three markets and three metrics,
+The estimated average across these four markets is **$0.10 per account**, with
+a 95% interval of about −$0.73 to +$0.93. The set does not state how effects
+vary between markets, so the interval assumes roughly Normal setting effects
+and `pooled.cautions` says so. With three markets and three metrics,
 the corrected covariance is unavailable: add comparable experiments or request
 fewer metrics. The observed correlation is not the corrected correlation.
 Neither establishes that one metric is a valid surrogate for another. A pooled
@@ -305,9 +308,13 @@ without them; a pandas integer column with a missing value, which pandas holds a
 decimals, imports as whole numbers.
 
 Fill `planned_control` and `planned_treatment` with the number of units each
-experiment's plan assigned to each arm: a combined result shows an interval only
-when every experiment has both counts and each is at least 200. When any
-experiment lacks them, every interval is withheld.
+experiment's plan assigned to each arm when the catalog has them: a summary-table
+row's assignment is checked against them, and an experiment contributing a CUPED
+estimate needs them equal for a combined interval. A row without them is not
+checked unless
+[`combine(..., planned_split=...)`](replication-synthesis.md#combine-from-a-summary-table)
+gives the planned ratio: the combined result keeps its intervals and names the
+experiment in `result.cautions`.
 
 A `methods` column declares the estimate each experiment contributes to replication
 synthesis. Each cell holds one mapping of metric name to `Method`, as
@@ -338,11 +345,26 @@ experiment ID in `name`, not the row. Every row is checked, so the refusal's
 `context["rows"]` lists each refusing row in table order, with its `position`
 (counted from 0), `experiment_id`, `code` and `field`; correct them all and import
 the table again.
-`register_frame` has no `replace` column, so an import that was accepted but is
-wrong throughout, such as
-times shifted by a time zone or a column read into the wrong keyword, is corrected
-by importing the corrected table into a new archive file started with
-`ExperimentArchive.create`.
+To correct experiments already registered, such as adding planned counts the first
+import lacked, import a table of their corrected rows with
+`register_frame(frame, replace=True)`. Each row restates its experiment's
+registration as `register(..., replace=True)` does: a blank cell clears that field,
+except that blank `registration_available_at`, rule and `methods` cells keep their
+current values. Every row's experiment must already be registered, and a row that
+changes more than the availability or rule of an experiment with a recorded run
+refuses `portfolio.archive.duplicate_entry` until the run is removed. An import wrong
+throughout, such as times shifted by a time zone or a column read into the wrong
+keyword, can also be corrected by importing the corrected table into a new archive
+file started with `ExperimentArchive.create`.
+
+A catalog that kept each arm's count, mean and standard deviation, or count and
+successes for a 0/1 metric, instead of a saved run can be combined without runs:
+pass it to `combine(..., summaries=catalog)`, alone or with `store=`, and each
+experiment's run is used where it has one. See
+[combine from a summary table](replication-synthesis.md#combine-from-a-summary-table)
+for the columns and assumptions, and
+[why no interval?](replication-synthesis.md#why-no-interval) when the combined
+result has none.
 
 Then add the runs, one call per run, because each run is checked and replayed on
 its own. Open each catalogued run and check its manifest hash against the one

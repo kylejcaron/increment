@@ -1231,6 +1231,8 @@ pyarrow they are `String`, `Float64` and `Int64`.
 | `n_control`, `n_treat` | integer | the run's arm counts | null | null |
 | `se` | float | the experiment's standard error on the set's scale | null | null |
 | `reference`, `reference_df` | string, float | the distribution the experiment's interval uses (`normal` or `t`) and, for `t`, its degrees of freedom | null | null |
+| `summary_row` | string | from `ExperimentArchive.combine` with a summary table: `used`, the estimate was computed from the experiment's row; `used_without_assigned_counts`, the same, with every assigned unit assumed analyzed; `ignored_for_run`, the row was ignored because the experiment has a run; else null | null | null |
+| `cautions` | string | null | every code in `result.cautions`, joined with semicolons, or null when there are none | same as `combined` |
 
 - **One reason per null.** Each reason pair is filled only when its own value
   is null and the value it derives from is present, so one row can explain a
@@ -1253,6 +1255,12 @@ pyarrow they are `String`, `Float64` and `Int64`.
   tool. They are null when `estimate` is, `reference_df` is also null for a
   `normal` reference, and all three are null on the `combined` and
   `new_setting` rows, whose uncertainty is in `lower` and `upper`.
+- **Summary table rows.** `summary_row` shows `result.summary_rows`, which
+  lasts only for the session: `to_json` leaves it out, so a result read back
+  with `SynthesisResult.from_json` has `summary_row` null on every row.
+- **Cautions.** `cautions` carries the codes needed to keep a frame export from
+  losing the result's assumption, assignment and measured-range cautions. Use
+  `result.cautions` for their structured context.
 
 The spread between experiments is reported once for the result, not per row,
 in `result.heterogeneity`. `i2`, `i2_lb` and `i2_ub` are Higgins and
@@ -1262,6 +1270,20 @@ the point is null below five experiments and the range is null with two.
 When the combined estimate is present, `heterogeneity.reason` explains only a
 null `tau` and `tau2`, and a null `q` means Q was outside the representable
 numeric range.
+
+`result.qualifications` names each experiment that keeps the combined
+intervals null, with its `reason`, such as `assignment_check_failed` for an
+assignment check that found an imbalance; the combined estimate, weights and
+leave-one-out estimates stay. `result.cautions` names what an interval rests on
+without being checked, such as `synthesis.assignment_not_checked` with the
+`experiment_ids` whose assignment was not checked,
+`synthesis.assumptions_defaulted` with the setting `assumptions` the set left
+unstated, or `synthesis.study_count_beyond_measured` with `k` experiments past
+the `k_measured` the intervals were checked with; it is derived from the
+result, so a result read back with `from_json` has the same cautions.
+`result.qualification_version` names the qualification the intervals follow:
+`replication_v3` for a set without a CUPED estimate, `replication_v2` for one
+with.
 
 ## Report a guardrail that cannot be checked
 

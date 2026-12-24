@@ -42,7 +42,10 @@ from increment._replication_evidence import (
     _TARGET,
     _UNSUPPORTED,
     RUN_NOT_ADDED,
+    SUMMARY_MISSING,
+    SUMMARY_NOT_ADJUSTED,
     DeclaredMethod,
+    EvidenceReason,
     _method_label,
     admit_roster,
     classify_declaration,
@@ -105,6 +108,7 @@ from increment.portfolio._archive_history import (
     _timeline,
     _trial_availability,
 )
+from increment.portfolio._archive_summaries import SummaryRow, read_summaries, summary_record
 from increment.portfolio.corpus import (
     EvidenceCorpus,
     TrialEvidence,
@@ -129,7 +133,9 @@ from increment.synthesis import (
     Member,
     Replication,
     ReplicationSet,
+    SummaryRows,
     SynthesisResult,
+    _note_summary_rows,
     capture,
     synthesize,
 )
@@ -165,7 +171,7 @@ _MISSING = RefusalSpec(
 _DUPLICATE = RefusalSpec(
     "portfolio.archive.duplicate_entry",
     InvalidRequestError,
-    template="The experiment archive already has {kind} {name!r}; {action}.",
+    template="Found an existing {kind} {name!r}; {action}.",
 )
 _REGISTER_DUPLICATE = "pass replace=True to correct its declared fields"
 _FRAME_DUPLICATE = (
@@ -594,6 +600,12 @@ def _aware_cutoff(cutoff: datetime, subject: str) -> datetime:
     return cutoff.astimezone(UTC)
 
 
+def _run_not_added(removal: _RemovedRun) -> EvidenceReason:
+    """The reason for an experiment whose latest run was removed, with its date and note."""
+    removed_at = removal.removed_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return run_not_added_reason(removed_at, removal.note)
+
+
 def _require_past(model: str, field: str, value: datetime) -> None:
     """Refuse a time later than now: a pin, removal or exclusion states what has happened."""
     now = _now()
@@ -690,7 +702,7 @@ def _refuse_redating(
     if before != after and before[:2] == after[:2]:
         refuse(
             _DUPLICATE,
-            kind=f"a decision recorded under rule {after[0]!r} for experiment",
+            kind=f"decision recorded under rule {after[0]!r} for experiment",
             name=experiment_id,
             action=("remove that decision with remove_event, or keep the rule's rule_available_at"),
         )
@@ -1000,19 +1012,22 @@ class ExperimentArchive:
             replace=replace,
         )
 
-    def register_frame(self, frame: IntoDataFrame) -> None:
+    def register_frame(self, frame: IntoDataFrame, *, replace: bool = False) -> None:
         """Register every experiment in a table, one row per experiment, or none when a row refuses.
 
         Columns are ``experiment_id`` and ``register``'s keywords but ``replace``; a null
         cell is an omitted keyword. A row registers as ``register`` would register it by ID.
-        Every row is checked: the refusal is the first refusing row's, and its context's
-        ``rows`` lists each refusing row's ``position``, ``experiment_id``, ``code`` and
-        ``field``.
+        With ``replace=True``, every row's experiment must already be registered, once per
+        table, and each row replaces its registration as ``register(..., replace=True)``
+        does, with the same refusals. Every row is checked: the refusal is the first
+        refusing row's, and its context's ``rows`` lists each refusing row's ``position``,
+        ``experiment_id``, ``code`` and ``field``.
         """
         method = "ExperimentArchive.register_frame"
         rows = frame_rows(
             frame, method=method, columns=_REGISTER_COLUMNS, required=_REGISTER_REQUIRED
         )
+        replaced: set[object] = set()
 
         def register_row(model: str, row: FrameRow, refused: Collection[str]) -> None:
             fields = dict(row.cells)
@@ -1022,6 +1037,25 @@ class ExperimentArchive:
                 )
             experiment_id = fields.pop("experiment_id")
             _require_name(model, "experiment_id", experiment_id)
+            if replace:
+                if experiment_id in replaced:
+                    refuse(
+                        _DUPLICATE,
+                        kind="experiment",
+                        name=experiment_id,
+                        field="experiment_id",
+                        action="remove the repeated row",
+                    )
+                replaced.add(experiment_id)
+                if experiment_id not in self._entries:
+                    refuse(
+                        _MISSING,
+                        model=model,
+                        field="experiment_id",
+                        kind="experiment",
+                        name=experiment_id,
+                        action="register it with register_frame without replace=True first",
+                    )
             for name in _REGISTER_REQUIRED:
                 if name != "experiment_id" and name not in fields:
                     refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=model, field=name)
@@ -1029,6 +1063,7 @@ class ExperimentArchive:
             self._register(
                 cast(str, experiment_id),
                 method=model,
+                replace=replace,
                 table_row=True,
                 **cast(dict[str, Any], fields),
             )
@@ -1289,7 +1324,7 @@ class ExperimentArchive:
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
-                kind="a run for experiment",
+                kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run before adding another",
             )
@@ -1443,7 +1478,7 @@ class ExperimentArchive:
         if entry.run is not None:
             refuse(
                 _DUPLICATE,
-                kind="a run for experiment",
+                kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run first, which records when and why",
             )
@@ -1919,9 +1954,10 @@ class ExperimentArchive:
 
     def combine(  # noqa: PLR0913
         self,
-        store: ResultsStore,
         program: str,
         *,
+        store: ResultsStore | None = None,
+        summaries: IntoDataFrame | None = None,
         metric: str | None = None,
         model: Literal["common", "exchangeable"],
         scale: Literal["difference", "log_ratio"],
@@ -1930,22 +1966,64 @@ class ExperimentArchive:
         inclusion_rule: str | None = None,
         independence_basis: str | None = None,
         model_rationale: str | None = None,
-        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects: Literal["approximately_normal", "unspecified"] | None = None,
         setting_effects_rationale: str | None = None,
-        new_setting_independent_draw: bool = False,
+        new_setting_independent_draw: bool | None = None,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
     ) -> SynthesisResult:
-        """Combine a program's recorded runs from ``store`` into one ``SynthesisResult``.
+        """Combine a program's recorded runs, summary table rows, or both into one result.
 
         Builds the set ``replication_set`` builds, with ``dependence="independent"``
         because each experiment's ``independence_group`` states it, and refuses the
-        set's own hazards before reading any run. ``metric`` defaults to the program's
-        only metric. ``selection`` is your claim that the experiments were chosen
-        without using results. ``result.roster`` and ``result.records`` hold the set and
-        the records read.
+        set's own hazards before reading any run or row. ``metric`` defaults to the
+        program's only metric. ``selection`` is your claim that the experiments were
+        chosen without using results. ``result.roster`` and ``result.records`` hold the
+        set and the records read. Pass ``store``, ``summaries`` or both.
+
+        ``summaries`` is a table with one row per experiment: ``experiment_id``,
+        ``n_control`` and ``n_treatment`` (units analyzed per arm, at least 2), then
+        either ``mean_*`` and ``sd_*`` (sample SD, n - 1) or, for a metric whose values
+        are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
+        given together and at least the analyzed counts, are the units assigned; without
+        them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
+        rows for the combined metric. Rows for experiments outside the set are ignored.
+        Every kept row is checked before any run is read: the refusal is the first
+        refusing row's, with every refusing row in its context's ``rows``. Every
+        experiment's evidence is then chosen before any run is read or row computed.
+
+        An experiment's record is its run when ``store`` is given and a run is recorded;
+        its row is then ignored. Without ``store``, rows are used and recorded runs are
+        not read. Otherwise its row is computed as a run of the same moments would be,
+        allocated by the registered planned counts when both are set; an experiment
+        declaring CUPED is unavailable with reason ``summary_not_adjusted``, since a row
+        holds no covariate. Without a run or row it is missing: with reason
+        ``run_not_added`` and the removal's date and note when its run was removed, else
+        ``summary_missing`` when ``summaries`` is given, whose context's
+        ``table_metrics`` lists the metrics of the table's rows for it, else
+        ``run_not_added``. The result notes, for this session only, the experiments
+        computed from rows, those without assigned counts, the rows ignored for a run
+        and how many rows matched no experiment; ``to_json`` leaves the notes out and
+        ``from_json`` returns none.
+
+        ``planned_split`` is the planned (control, treatment) ratio of units, such as
+        ``(1, 9)``, that a row's assignment is checked against when its experiment has
+        no registered planned counts; a mapping gives one per experiment ID. Registered
+        planned counts take precedence, and a run is checked against its own design.
+        Without either, the row's assignment is not checked and ``result.cautions``
+        names the experiment.
+
+        For ``model="exchangeable"``, leaving ``setting_effects`` or
+        ``new_setting_independent_draw`` unset assumes roughly Normal setting effects
+        and a new setting like a random draw from these; ``result.cautions`` names each
+        assumption an interval relies on. Pass ``"unspecified"`` or ``False`` to
+        withhold the intervals that need it.
         """
+        method = "ExperimentArchive.combine"
+        if store is None and summaries is None:
+            refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="store")
         roster = self._replication_set(
             program,
-            method="ExperimentArchive.combine",
+            method=method,
             metric=metric,
             experiments=experiments,
             model=model,
@@ -1959,8 +2037,73 @@ class ExperimentArchive:
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
         )
+        splits = self._planned_splits(program, planned_split, roster.members, method)
         admit_roster(roster)
-        return synthesize(roster, self._records(store, roster, method="ExperimentArchive.combine"))
+        if summaries is None:
+            assert store is not None
+            return synthesize(roster, self._records(store, roster, method=method))
+        table = read_summaries(
+            summaries, method=method, members=roster.members, duplicate=_DUPLICATE
+        )
+        # Every experiment's evidence is chosen before any run is read or row computed:
+        # a record decided here, its row, or None for its run.
+        chosen: list[Replication | SummaryRow | None] = []
+        from_table: list[str] = []
+        without_assigned: list[str] = []
+        superseded: list[str] = []
+        for member in roster.members:
+            experiment_id = member.experiment_id
+            row = table.rows.get(experiment_id)
+            resolved = _on_record(self._entries[experiment_id], None, inclusive=False)
+            if store is not None and resolved.rows:
+                chosen.append(None)
+                if row is not None:
+                    superseded.append(experiment_id)
+            elif row is None:
+                # A removed run's date and note say more than that no row was given.
+                reason = (
+                    EvidenceReason(
+                        code=SUMMARY_MISSING,
+                        context={"table_metrics": table.other_metrics.get(experiment_id, ())},
+                    )
+                    if resolved.removal is None
+                    else _run_not_added(resolved.removal)
+                )
+                chosen.append(
+                    Replication(member=member, scale=roster.scale, status="missing", reason=reason)
+                )
+            elif member.method is not None:
+                chosen.append(
+                    Replication(
+                        member=member,
+                        scale=roster.scale,
+                        status="unavailable",
+                        reason=EvidenceReason(code=SUMMARY_NOT_ADJUSTED),
+                    )
+                )
+            else:
+                chosen.append(row)
+                from_table.append(experiment_id)
+                if not row.assigned:
+                    without_assigned.append(experiment_id)
+        records: list[Replication] = []
+        for member, source in zip(roster.members, chosen, strict=True):
+            if source is None:
+                assert store is not None  # a run is chosen only with a store
+                records.append(self._record(store, member, roster.scale, method=method))
+            elif isinstance(source, SummaryRow):
+                split = splits.get(member.experiment_id)
+                records.append(summary_record(member, source, roster.scale, split))
+            else:
+                records.append(source)
+        result = synthesize(roster, records)
+        _note_summary_rows(
+            result,
+            SummaryRows(
+                tuple(from_table), tuple(without_assigned), tuple(superseded), table.unmatched
+            ),
+        )
+        return result
 
     def replication_set(  # noqa: PLR0913
         self,
@@ -1975,9 +2118,9 @@ class ExperimentArchive:
         dependence: Literal["independent", "dependent", "unknown"] = "independent",
         independence_basis: str | None = None,
         model_rationale: str | None = None,
-        setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified",
+        setting_effects: Literal["approximately_normal", "unspecified"] | None = None,
         setting_effects_rationale: str | None = None,
-        new_setting_independent_draw: bool = False,
+        new_setting_independent_draw: bool | None = None,
     ) -> ReplicationSet:
         """Build the ``ReplicationSet`` that ``synthesize`` takes, one member per experiment.
 
@@ -2020,9 +2163,9 @@ class ExperimentArchive:
         dependence: Literal["independent", "dependent", "unknown"],
         independence_basis: str | None,
         model_rationale: str | None,
-        setting_effects: Literal["approximately_normal", "unspecified"],
+        setting_effects: Literal["approximately_normal", "unspecified"] | None,
         setting_effects_rationale: str | None,
-        new_setting_independent_draw: bool,
+        new_setting_independent_draw: bool | None,
     ) -> ReplicationSet:
         """Build a program's set; ``method`` is the public method its refusals name."""
         declared, entries = self._select(program, experiments, method)
@@ -2069,6 +2212,57 @@ class ExperimentArchive:
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
         )
+
+    def _planned_splits(
+        self,
+        program: str,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None,
+        members: Sequence[Member],
+        method: str,
+    ) -> dict[str, tuple[int, int]]:
+        """Each member's checked ``planned_split``; a mapping names only program experiments."""
+        if planned_split is None:
+            return {}
+        given: list[tuple[str, str, tuple[int, int]]]
+        if isinstance(planned_split, Mapping):
+            by_id = cast("Mapping[str, tuple[int, int]]", planned_split)
+            for experiment_id in by_id:
+                entry = self._entries.get(experiment_id)
+                if entry is None or entry.program != program:
+                    refuse(
+                        _MISSING,
+                        model=method,
+                        kind=f"experiment in program {program!r} named",
+                        name=experiment_id,
+                        action="register it in that program, or leave it out of planned_split=",
+                    )
+            given = [(eid, f"planned_split[{eid!r}]", split) for eid, split in by_id.items()]
+        else:
+            given = [(member.experiment_id, "planned_split", planned_split) for member in members]
+        splits: dict[str, tuple[int, int]] = {}
+        for experiment_id, field, split in given:
+            if not (
+                isinstance(split, tuple)
+                and len(split) == 2
+                and all(isinstance(n, int) and not isinstance(n, bool) for n in split)
+            ):
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.type"],
+                    model=method,
+                    field=field,
+                    value=split,
+                    constraint="a (control, treatment) pair of whole numbers",
+                )
+            if min(split) <= 0:
+                refuse(
+                    MODEL_FIELD_REFUSALS["model.field.range"],
+                    model=method,
+                    field=field,
+                    value=split,
+                    constraint="a positive number of units in each arm",
+                )
+            splits[experiment_id] = split
+        return splits
 
     def _program_metric(self, program: str, metric: str | None, method: str) -> str:
         """``metric``, or the program's only metric when it is ``None``."""
@@ -2408,14 +2602,10 @@ class ExperimentArchive:
         entry = self._entries[member.experiment_id]
         resolved = _on_record(entry, None, inclusive=False)
         if not resolved.rows:
-            removal = resolved.removal
             reason = (
                 run_not_added_reason()
-                if removal is None
-                else run_not_added_reason(
-                    removal.removed_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-                    removal.note,
-                )
+                if resolved.removal is None
+                else _run_not_added(resolved.removal)
             )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
         handle, _ = self._open_checked(

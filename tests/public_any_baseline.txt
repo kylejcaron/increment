@@ -489,6 +489,7 @@
   "increment.synthesis.Member": {},
   "increment.synthesis.Replication": {},
   "increment.synthesis.ReplicationSet": {},
+  "increment.synthesis.SummaryRows": {},
   "increment.synthesis.SynthesisResult": {},
   "increment.synthesis.capture": {},
   "increment.synthesis.synthesize": {},

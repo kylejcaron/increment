@@ -487,8 +487,8 @@ def test_register_refuses_dating_the_programs_rule(tmp_path):
 
 
 # The digest of the canonical JSON of the four markets' set, written before a protocol
-# reference could be omitted.
-FOUR_MARKET_SET_SHA256 = "f2100668df626d4d0155bad6835c0914b9275bae2845cdb20c71feeeb5e414a7"
+# reference could be omitted; the set leaves both setting declarations unstated (null).
+FOUR_MARKET_SET_SHA256 = "b851be4a8fe7f58a2867c6f61f06c2cf9eeaba1e8b9b02e51d09d6581b99cdfe"
 
 
 def test_protocol_id_is_optional(tmp_path):
@@ -2147,7 +2147,7 @@ SETTING_EFFECTS: dict[str, Any] = {
 def test_combine_equals_the_three_call_route(saved, arguments):
     archive = _with_runs(saved)
     judgments = {"scale": "difference", "selection": "outcome_independent"} | arguments
-    combined = archive.combine(saved.store, "checkout-v1", **judgments)
+    combined = archive.combine("checkout-v1", store=saved.store, **judgments)
     replications = archive.replication_set("checkout-v1", metric="revenue", **judgments)
     expected = synthesize(replications, archive.records(saved.store, replications))
     assert combined.to_json() == expected.to_json()
@@ -2157,8 +2157,8 @@ def test_combine_equals_the_three_call_route(saved, arguments):
 def test_metric_defaults_to_the_programs_only_metric(saved):
     archive = _with_runs(saved)
     store = saved.store
-    by_default = archive.combine(store, "checkout-v1", **JUDGMENTS)
-    named = archive.combine(store, "checkout-v1", metric="revenue", **JUDGMENTS)
+    by_default = archive.combine("checkout-v1", store=store, **JUDGMENTS)
+    named = archive.combine("checkout-v1", store=store, metric="revenue", **JUDGMENTS)
     assert by_default.to_json() == named.to_json()
     assert archive.replication_set("checkout-v1", **JUDGMENTS) == archive.replication_set(
         "checkout-v1", metric="revenue", **JUDGMENTS
@@ -2166,7 +2166,7 @@ def test_metric_defaults_to_the_programs_only_metric(saved):
 
     _add_program(archive, metrics={"revenue": REVENUE, "latency": LATENCY}, replace=True)
     requests = (
-        ("ExperimentArchive.combine", partial(archive.combine, store)),
+        ("ExperimentArchive.combine", partial(archive.combine, store=store)),
         ("ExperimentArchive.replication_set", archive.replication_set),
     )
     for method, request in requests:
@@ -2186,7 +2186,7 @@ def test_combine_with_a_run_missing_from_the_store_refuses(saved):
     archive = _with_runs(saved)
     shutil.rmtree(saved.root / "runs")
     with pytest.raises(CodedError) as excinfo:
-        archive.combine(saved.store, "checkout-v1", **JUDGMENTS)
+        archive.combine("checkout-v1", store=saved.store, **JUDGMENTS)
     assert _code(excinfo) == "store.run.not_found"
 
 
@@ -2194,7 +2194,7 @@ def test_combine_with_a_run_missing_from_the_store_refuses(saved):
 def test_combine_refusal_names_combine(saved):
     archive = _archive(saved)
     with pytest.raises(InvalidRequestError) as excinfo:
-        archive.combine(saved.store, "checkout-v1", experiments=MARKETS[1:], **JUDGMENTS)
+        archive.combine("checkout-v1", store=saved.store, experiments=MARKETS[1:], **JUDGMENTS)
     assert (_code(excinfo), dict(excinfo.value.context)) == (
         "model.field.missing",
         {"model": "ExperimentArchive.combine", "field": "inclusion_rule"},
@@ -2275,7 +2275,11 @@ def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, select
     untyped: Any = selection
     with pytest.raises(CodedError) as excinfo:
         archive.combine(
-            saved.store, "checkout-v1", model="exchangeable", scale="difference", selection=untyped
+            "checkout-v1",
+            store=saved.store,
+            model="exchangeable",
+            scale="difference",
+            selection=untyped,
         )
     assert _code(excinfo) == code
     if code == "portfolio.archive.outcome_dependent_exclusion":
@@ -2287,8 +2291,8 @@ def test_combining_a_program_without_experiments_is_too_few(saved):
     archive = _archive(saved)
     _add_program(archive, "empty-v1")
     result = archive.combine(
-        saved.store,
         "empty-v1",
+        store=saved.store,
         model="exchangeable",
         scale="difference",
         selection="outcome_independent",
@@ -3487,6 +3491,75 @@ def test_register_frame_methods_refusals_name_the_experiment(
     assert _code(excinfo) == code
     assert {key: excinfo.value.context[key] for key in context} == context
     assert "'north'" in repr(excinfo.value.context[named_in])
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_register_frame_with_replace_adds_planned_counts_to_registered_experiments(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in ("east", "west"):
+        _register(archive, eid, planned_control=None, planned_treatment=None)
+    counts = {"planned_control": 900, "planned_treatment": 100}
+    archive.register_frame(
+        pl.DataFrame([_registry_row(eid, **counts) for eid in ("east", "west")]), replace=True
+    )
+    roster = _replication_set(archive)
+    assert {m.experiment_id: (m.planned_n_control, m.planned_n_treat) for m in roster.members} == {
+        "east": (900, 100),
+        "west": (900, 100),
+    }
+
+
+@pytest.mark.parametrize(
+    ("rows", "code", "refusing"),
+    [
+        pytest.param(
+            [_registry_row("south"), _registry_row("west"), _registry_row("north")],
+            "portfolio.archive.missing_entry",
+            [(1, "west"), (2, "north")],
+            id="not-registered",
+        ),
+        pytest.param(
+            [_registry_row("south"), _registry_row("south", setting="South")],
+            "portfolio.archive.duplicate_entry",
+            [(1, "south")],
+            id="repeated-row",
+        ),
+    ],
+)
+def test_register_frame_with_replace_lists_every_refusing_row_and_changes_nothing(
+    tmp_path, rows, code, refusing
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(pd.DataFrame(rows), replace=True)
+    assert _code(excinfo) == code
+    assert excinfo.value.context["rows"] == tuple(
+        {"position": position, "experiment_id": eid, "code": code, "field": "experiment_id"}
+        for position, eid in refusing
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.integration
+def test_register_frame_with_replace_refuses_like_register_while_a_run_is_recorded(saved):
+    archive = _archive(saved)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"], pinned_at=BASE)
+    archive.save()
+    path = saved.root / "archive.json"
+    before = path.read_bytes()
+    with pytest.raises(CodedError) as by_register:
+        _register(archive, "east", planned_control=900, replace=True)
+    rows = [_registry_row(eid, planned_control=900, planned_treatment=200) for eid in MARKETS]
+    with pytest.raises(CodedError) as by_frame:
+        archive.register_frame(pl.DataFrame(rows), replace=True)
+    assert _code(by_frame) == _code(by_register) == "portfolio.archive.duplicate_entry"
+    listed = cast(list[dict[str, object]], by_frame.value.context["rows"])
+    assert [(row["position"], row["experiment_id"], row["code"]) for row in listed] == [
+        (0, "east", "portfolio.archive.duplicate_entry")
+    ]
     archive.save()
     assert path.read_bytes() == before
 

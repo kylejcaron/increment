@@ -16,6 +16,7 @@ mathematical guarantee.
 | Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](#ev-meta-dl-hksj-ht) |
 | Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
 | Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
+| Replication synthesis past 30 experiments | [EV-REPLICATION-SYNTHESIS-LARGE-K](#ev-replication-synthesis-large-k) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -241,8 +242,10 @@ These records compare the named estimator and assumptions, not every use of the 
 ### EV-REPLICATION-SYNTHESIS
 
 **Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
-`increment.synthesis.capture` and `synthesize`. The separate segment estimator
-above is unchanged.
+`increment.synthesis.capture` and `synthesize`. Results without a CUPED
+estimate carry `qualification_version="replication_v3"`: these classes without
+the log-ratio common-effect interval. The separate segment estimator above is
+unchanged.
 
 **Independent arithmetic checks:** R 4.4.2 and metafor 4.8.0 for the common
 mean and Paule–Mandel variance; base R for the equal-experiment mean interval
@@ -259,13 +262,22 @@ The minimum lower bounds over the estimated-SE designs were:
 | Input scale | Common mean | Exchangeable mean | New true effect |
 |---|---:|---:|---:|
 | Mean difference | 0.939408 (withheld) | 0.941252 | 0.986825 |
-| Log ratio of two means | 0.940251 | 0.941727 | 0.987052 |
+| Log ratio of two means | 0.940251 (withheld from `replication_v3`) | 0.941727 | 0.987052 |
 
 The two additive common-effect failures were at zero heterogeneity: 18,917 of
 20,000 covered with 200 units per arm, 30 experiments and one fourfold-more
 precise study; 18,922 with 1,000 per arm, 10 experiments and one tenfold-more
 precise study. The gate requires 18,929. Neither result was rerun or excluded.
 The shared-effect point estimate remains available.
+
+The log-ratio common-effect interval passed here with equal arms only, and is
+withheld from `replication_v3` on: inverse-variance weights computed from
+estimated standard errors move with the estimates when the metric is skewed
+and the arms are unequal. A probe with the production estimator, lognormal
+outcomes with coefficient of variation 3, arms of 500 and 4,500, 30
+experiments and no heterogeneity, covered 60% at nominal 95%; the exchangeable
+mean covered 94.6% in the same design. The probe is not a pre-registered
+campaign. The common point estimate remains available.
 
 **Scope and widths:** Known-variance Normal designs were also measured.
 Estimated-SE designs used additive Gaussian and positive lognormal outcomes,
@@ -299,7 +311,8 @@ and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs.
 
 **Public workflow:** `increment.synthesis.synthesize` on sets that include a
 CUPED estimate, declared with `Member(..., method=...)`. Results carry
-`qualification_version="replication_v2"`.
+`qualification_version="replication_v2"`. A CUPED experiment's interval needs
+equal registered planned counts, the only allocation measured.
 
 **First stage:** The batched CUPED estimate, standard error and covariate
 balance test match native `run()` results and `covariate_balance` to relative
@@ -369,6 +382,97 @@ Campaign code at `355078f1`, run once in 3,899 seconds. Run
 to regenerate the measured cells. Environment: Python 3.15.2, NumPy 2.5.4
 and SciPy 1.18.1. Passing the gate is not exact coverage outside these designs:
 equal planned arms, these outcome laws, and fill shares other than 30%.
+
+
+### EV-REPLICATION-SYNTHESIS-LARGE-K
+
+**Public workflow:** `increment.portfolio.ExperimentArchive.combine`, or
+`increment.synthesis.synthesize`, on the difference scale with no CUPED
+estimate. The exchangeable mean and new-effect intervals have no upper limit
+on the number of experiments; a set of more than 1,000 carries the caution
+`synthesis.study_count_beyond_measured`. The log-ratio scale and sets with a
+CUPED estimate keep the 2–30 range of the records above. The limit and this
+report are tied by
+`tests/calibration/test_replication_synthesis_large_k.py::test_study_count_limit_is_the_protocol_rule_applied_to_the_committed_report`.
+
+**Coverage:** Frozen seed `2026122001`; 224 primary checks (four outcome
+families, seven study counts, four heterogeneity levels, two intervals), each
+with 20,000 replications and a one-sided exact lower bound at family error 5%
+against threshold 0.94 for nominal 95% intervals. Each family has one pool of
+100,000 studies simulated from unit outcomes, mixing 200/200, 2,000/2,000,
+200/1,800 and 2,000/18,000 control/treatment units; a replicate draws K
+studies from the pool and adds Normal setting effects with SD 0, 0.25, 1 or 3
+times the pool's median standard error. Families: Normal; lognormal with
+coefficient of variation 1 and 3; 80% zeros with lognormal (coefficient of
+variation 3) positives. Every check passed. Minimum lower bounds:
+
+| Experiments | Exchangeable mean | New true effect |
+|---:|---:|---:|
+| 2 | 0.996320 | 0.988018 |
+| 10 | 0.943372 | 0.994603 |
+| 30 | 0.940224 | 0.992768 |
+| 50 | 0.942374 | 0.990000 |
+| 100 | 0.942742 | 0.986449 |
+| 300 | 0.943634 | 0.981854 |
+| 1,000 | 0.944317 | 0.976506 |
+
+**Descriptive cells** (recorded, never used to set the limit): with skewed
+(shifted lognormal) or heavy-tailed (Student t, 3 df) setting effects instead
+of Normal ones, the new-effect interval covered at least 96.7% and 96.9% over
+every family and study count. The log-ratio common-effect interval, at
+lognormal coefficient of variation 3, 500 and 4,500 units and 30 experiments
+with no heterogeneity, covered 60.0% of the true effect while the log-ratio
+exchangeable mean covered 94.7% of that same true effect. Against the pool
+mean, the common and exchangeable intervals covered 72.2% and 96.4%,
+supporting the common-effect withdrawal [above](#ev-replication-synthesis).
+
+**Descriptive setting-effect addendum** (not a gate and not a general
+guarantee): both the exchangeable mean and new-effect intervals rely on
+roughly Normal setting effects. The mean can cover well under 95% at small or
+moderate K when a few settings account for most of the effect: with
+sparse-positive setting effects at tau 3 times the median standard error, the
+exchangeable mean covered 73.4% at K=10 and 79.3% at K=30 in the Normal
+outcome family. At K=1000 and tau 10 times the median standard error, the
+new-effect interval covered 90.3% under symmetric sparse setting effects
+(89.5% to 90.4% across outcome families); large-K new-effect coverage depends
+on the setting-effect tail shape. In the same Normal family, it covered 96.9%
+under skewed lognormal and 97.1% under Student t (3 df) effects, and the
+exchangeable mean covered 94.3% under sparse-positive effects. For skewed
+lognormal setting effects at tau 3, the exchangeable mean covered 88.4% at
+K=10 and 90.4% at K=30.
+
+**Past 1,000 experiments:** an argument, not a measurement. The evidence stops
+at K=1000. The difference estimates are unbiased and the setting effects have
+mean zero, so the mean interval's sampling error shrinks as K grows, but a
+bias shared by experiments would not shrink with K. The new-effect interval's
+coverage at large K also relies on Normal setting effects.
+
+**Protocol and artifact:** `helper:calibration/protocols/replication_synthesis_large_k.md`
+(committed at `b8b8759c3` before any outcome was generated);
+`helper:calibration/reports/replication_synthesis_large_k.json.gz` (uncompressed SHA-256
+`0271457f006904da0f7697322df3cdd2a24f278e35ad043cc7fce0e6483704c2`). Every
+production bound matched the batched campaign bound within `1e-9` relative in
+904 comparisons before outcomes were computed. One deviation from the protocol:
+the self-check seeded stream 3 directly from `[seed, 3, family, K index]` rather
+than spawning one child per batch; it changes only which replicates were
+compared, not any coverage count. Run once in 489 seconds. Run
+`uv run python -m calibration.replication_synthesis_large_k --output <path>` to
+regenerate it. Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
+Passing the gate is not exact coverage outside these designs: other outcome
+laws, arms below 200 units, allocations more unequal than 1:9, or study
+selection that changes with K.
+
+**Addendum protocol and artifact:**
+`helper:calibration/protocols/replication_synthesis_large_k_addendum.md`
+(SHA-256 `7801d0be87b7f4673a2d36f4a2e244c713a4007a2567e13b3990880dba54d647`);
+`helper:calibration/reports/replication_synthesis_large_k_addendum.json`
+(SHA-256 `fdb81bee0253fc22b98952db260fbf7768301251ff72c3edc5e1dda887e58c27`).
+The first descriptive run was withdrawn after its pool and replicate random
+streams were found to collide; these values are from the amended rerun.
+Seed `2026122005`; 576 descriptive cells: four outcome families, six study
+counts (2, 10, 30, 100, 300 and 1,000), three tau ratios (1, 3 and 10), four
+setting-effect laws and two intervals. Each cell has 20,000 replicates below
+K=1000 and 4,000 at K=1000.
 
 
 ### EV-QUANTILE-QBINOM

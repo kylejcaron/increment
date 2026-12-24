@@ -19300,7 +19300,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.literal"></span>
 
@@ -19316,7 +19316,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.missing"></span>
 
@@ -19332,7 +19332,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.nonfinite"></span>
 
@@ -19348,7 +19348,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.pattern"></span>
 
@@ -19364,7 +19364,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.range"></span>
 
@@ -19380,7 +19380,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.type"></span>
 
@@ -19396,7 +19396,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `constraint`, `field`, `model`, `value`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="model.field.unknown"></span>
 
@@ -19412,7 +19412,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Context keys:** `field`, `model`
 
-**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
+**Registering modules:** `increment.errors`, `increment.portfolio._archive_frames`, `increment.portfolio._archive_summaries`, `increment.portfolio.archive`, `increment.semantics.models`, `increment.winsor`
 
 <span id="family-moments"></span>
 
@@ -20156,7 +20156,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>The experiment archive already has {kind} {name!r}; {action}.</p>
+<p>Found an existing {kind} {name!r}; {action}.</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28180,7 +28180,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L109).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L115).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

@@ -39,7 +39,13 @@ from increment._interpretation import (
 from increment._optional import require_tables
 from increment._posterior_projection import _PosteriorQueryProjection, _project_posterior_query
 from increment._readout_html import _evidence_label, _metadata_context, readout_header
-from increment._replication_evidence import RUN_NOT_ADDED, EvidenceReason, removed_run_of
+from increment._replication_evidence import (
+    RUN_NOT_ADDED,
+    SUMMARY_MISSING,
+    SUMMARY_NOT_ADJUSTED,
+    EvidenceReason,
+    removed_run_of,
+)
 from increment.breakout.estimates import BreakoutEstimate, DailyLiftEstimate, DailyMetricValue
 from increment.breakout.projection import to_frame
 from increment.errors import InvalidRequestError, RefusalSpec, raiser, refusals
@@ -2415,10 +2421,13 @@ def trend_table[V](
 
 
 _REASON_TEXT: dict[str, str] = {
-    "synthesis.assignment_integrity_failed": (
-        "An experiment failed its assignment check, so the experiments are not combined."
-    ),
     "synthesis.assignment_integrity_missing": "This experiment's run has no assignment check.",
+    "synthesis.assignment_not_checked": (
+        "Without an assignment check, an imbalance between arms would go unnoticed. For an "
+        "experiment from a summary table, register its planned counts or pass "
+        "planned_split= to combine; for a saved run, declare the design's allocation and "
+        "run it again."
+    ),
     "synthesis.incomplete_assigned_outcomes": (
         "An experiment is missing outcomes for some assigned units, "
         "so the experiments are not combined."
@@ -2438,62 +2447,79 @@ _REASON_TEXT: dict[str, str] = {
         "with only part of each experiment's units filled, and how many units each one filled "
         "is not recorded."
     ),
+    "synthesis.assumptions_defaulted": (
+        "The set does not state these assumptions. Both the combined-effect and "
+        "new-setting intervals rely on roughly Normal setting effects; the combined-effect "
+        "interval can cover well under 95% at small or moderate numbers of experiments "
+        "when a few settings account for most of the effect. In descriptive checks, "
+        "sparse-positive effects gave 73.4% at 10 experiments and 79.3% at 30; "
+        "symmetric sparse effects gave 90.3% for the new-setting interval at 1,000. "
+        "These are not general guarantees. To state your own, pass setting_effects= and "
+        "new_setting_independent_draw= to combine."
+    ),
+    "synthesis.study_count_beyond_measured": (
+        "The evidence stops at 1,000 experiments, so coverage at this size is not measured. "
+        "The new-setting interval also relies on roughly Normal setting effects, and a "
+        "bias shared by experiments does not shrink as more experiments are added."
+    ),
     RUN_NOT_ADDED: "No run has been added for this experiment yet.",
+    SUMMARY_MISSING: "This experiment has no run and no row in the summary table.",
+    SUMMARY_NOT_ADJUSTED: (
+        "This experiment declares CUPED, which a summary table row cannot adjust for; "
+        "add its run to combine it."
+    ),
     "results.component.unavailable": "This experiment's run has no estimate on this scale.",
     "estimation.tails.unresolvable": "This experiment's interval is too wide to compute.",
 }
 _QUALIFICATION_TEXT: dict[_ComponentQualification, str] = {
-    "study_count_outside_2_to_30": (
-        "No interval: intervals are checked only for 2 to 30 experiments. With more than "
-        "30, combine at most 30 chosen without looking at their results, such as the 30 "
-        "most recent: pass their IDs as experiments= and say how you chose them in "
-        "inclusion_rule=."
+    "study_count_outside_qualified_range": (
+        "No interval: intervals for more than 30 experiments are not checked yet on the "
+        "log-ratio scale or with a CUPED estimate. Combine at most 30 chosen without looking "
+        "at their results, such as the 30 most recent: pass their IDs as experiments= and say "
+        "how you chose them in inclusion_rule=."
     ),
     "setting_effect_distribution_unspecified": (
-        "No interval: state how effects vary between settings with "
-        'setting_effects="approximately_normal" and a rationale.'
+        'No interval: setting_effects="unspecified" withholds it. Pass '
+        'setting_effects="approximately_normal" if true effects vary between settings '
+        "roughly like a Normal distribution."
     ),
     "new_setting_not_an_independent_draw": (
-        "No interval: declare new_setting_independent_draw=True only if a new setting is "
-        "like a random draw from these."
+        "No interval: new_setting_independent_draw=False withholds it. Pass True only if a "
+        "new setting is like a random draw from these."
     ),
     "member_checks_not_met": (
         "No interval: the experiments named in the notes below do not meet the checks "
         "an interval needs."
     ),
     "estimated_se_not_qualified": (
-        "No interval: a common effect on the difference scale has no checked interval, "
-        "so only the estimate is shown."
-    ),
-    "adjusted_estimate_not_qualified": (
-        "No interval: this interval is not checked for a set that includes a CUPED estimate, "
-        "so only the estimate is shown."
+        "No interval: a common effect has no checked interval, so only the estimate is "
+        'shown. Combine with model="exchangeable" for an interval.'
     ),
 }
 # Each experiment check an interval needs, completing "Experiments ...: <names>.".
 _MEMBER_CHECK_TEXT: dict[str, str] = {
-    "synthesis.assignment_integrity_missing": "whose run has no assignment check",
-    "failed": "whose assignment check failed",
-    "not_checked_missing_declaration": (
-        "whose assignment was not checked because its assignment declaration is incomplete"
-    ),
-    "not_checked_missing_counts": (
-        "whose assignment was not checked because its assignment counts are missing"
-    ),
+    "assignment_check_failed": "whose assignment check failed",
     "unsupported_assignment": "whose assignment design has no assignment check",
     "not_applicable": "whose assignment check does not apply to the analyzed population",
-    "planned_arm_counts_missing": "without a planned size for each arm",
-    "planned_arm_below_200": "planned with fewer than 200 units in an arm",
     "observed_arm_counts_missing": "whose run has no unit count for each arm",
     "observed_arm_below_200": "with fewer than 200 units observed in an arm",
     "finite_variance_not_declared": "not declared with finite_variance=True",
     "positive_ratio_scale_not_declared": "not declared with positive_ratio_scale=True",
     "covariate_imbalance": "adjusted with CUPED whose covariate differs between arms",
-    "allocation_not_qualified": "adjusted with CUPED with unequal planned arms",
+    "allocation_not_qualified": "adjusted with CUPED without equal planned arms",
     "covariate_missing_not_qualified": (
         "adjusted with CUPED whose rule for a missing covariate has no checked interval"
     ),
 }
+# Each list of ``SynthesisResult.summary_rows``, completing "<text>: <names>.".
+_SUMMARY_ROW_TEXT = (
+    ("used", "From the summary table"),
+    (
+        "without_assigned_counts",
+        "Assigned counts not supplied; every assigned unit is assumed analyzed",
+    ),
+    ("ignored_for_runs", "Summary table rows ignored because the experiment has a run"),
+)
 _NO_RESULT = "No result is recorded for this experiment."
 _LEAVE_ONE_OUT_TOO_FEW = "Not shown: leaving this experiment out leaves only one."
 _RUN_REASON = (
@@ -2521,6 +2547,19 @@ _SPREAD_TEXT = {
         "effects do not differ, so it is not shown."
     ),
 }
+_FAILED_CHECK_ROUTE = (
+    "To combine without an experiment whose assignment check failed, leave it out with "
+    "experiments= and say why in inclusion_rule=, or, if it has no run on record, exclude "
+    "it with ExperimentArchive.exclude."
+)
+_NOT_CHECKED = "synthesis.assignment_not_checked"
+_ASSUMED = "synthesis.assumptions_defaulted"
+_BEYOND_MEASURED = "synthesis.study_count_beyond_measured"
+# Each assumption ``synthesis.assumptions_defaulted`` names, completing "Assumed: <texts>.".
+_ASSUMPTION_TEXT = {
+    "setting_effects": "true effects vary between settings roughly like a Normal distribution",
+    "new_setting_independent_draw": "a new setting is like a random draw from these",
+}
 _NOT_QUALIFIED = "synthesis.interval_not_qualified"
 _NOTE_REASONS = (
     "reason",
@@ -2537,6 +2576,25 @@ def _reason_sentence(reason: EvidenceReason) -> str:
     if reason.code == _NOT_QUALIFIED:
         return _QUALIFICATION_TEXT[cast("_ComponentQualification", reason.context["reason"])]
     return _REASON_TEXT[reason.code]
+
+
+def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
+    """A caution's sentence, led by the experiments, assumptions or counts it names."""
+    sentence = _reason_sentence(caution)
+    context = caution.context
+    if caution.code == _NOT_CHECKED:
+        names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
+        return f"Experiments whose assignment was not checked: {names}. {sentence}"
+    if caution.code == _ASSUMED:
+        assumed = cast(Sequence[str], context["assumptions"])
+        return f"Assumed: {'; '.join(_ASSUMPTION_TEXT[a] for a in assumed)}. {sentence}"
+    if caution.code == _BEYOND_MEASURED:
+        k, measured = context["k"], context["k_measured"]
+        return (
+            f"This set has {k:,} experiments; the intervals were checked with up to "
+            f"{measured:,}. {sentence}"
+        )
+    return sentence
 
 
 def _member_check_text(reason: EvidenceReason) -> str:
@@ -2556,6 +2614,12 @@ def _experiment_reason_sentence(reason: EvidenceReason, status: str) -> str:
             return f"Run removed on {day}."
         stop = "" if note.endswith((".", "?", "!")) else "."
         return f"Run removed on {day}: {note}{stop}"
+    if reason.code == SUMMARY_MISSING and (metrics := reason.context.get("table_metrics")):
+        listed = ", ".join(str(metric) for metric in cast(Sequence[object], metrics))
+        return (
+            "This experiment has no run, and the summary table has rows for it only "
+            f"under other metric names: {listed}."
+        )
     if reason.code in _REASON_TEXT:
         return _REASON_TEXT[reason.code]
     return _NO_RESULT if status == "missing" else _RUN_REASON
@@ -2662,8 +2726,8 @@ def synthesis_table(
     experiment's interval is its own 95% interval, not adjusted for multiple comparisons.
     A ``log_ratio`` set shows each effect as a percent change. Wherever a number or
     interval is withheld, the Note column says why; the source notes give the spread
-    between experiments and how to read it. The title and subtitle default to the
-    compared interventions and the metric.
+    between experiments and how to read it, and which experiments came from a summary
+    table. The title and subtitle default to the compared interventions and the metric.
     """
     require_tables("synthesis_table")
     import coeftable as ct
@@ -2734,7 +2798,18 @@ def synthesis_table(
         source_notes.extend(
             f"Experiments {check}: {', '.join(names)}." for check, names in failed.items()
         )
-    source_notes.extend(_reason_sentence(caution) for caution in result.cautions)
+        if _MEMBER_CHECK_TEXT["assignment_check_failed"] in failed:
+            source_notes.append(_FAILED_CHECK_ROUTE)
+    for field, text in _SUMMARY_ROW_TEXT:
+        if ids := getattr(result.summary_rows, field):
+            source_notes.append(f"{text}: {', '.join(by_id[eid] for eid in ids)}.")
+    if unmatched := result.summary_rows.unmatched_rows:
+        source_notes.append(
+            f"Summary table rows that matched no experiment and metric here: {unmatched}. "
+            "Expected for rows of other programs or metrics; otherwise check how experiment "
+            "IDs and metric names are spelled."
+        )
+    source_notes.extend(_caution_note(caution, by_id) for caution in result.cautions)
 
     table = _readout_coef_table_type(ct.CoefTable)(
         frame,

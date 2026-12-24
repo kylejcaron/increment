@@ -109,6 +109,7 @@ payload: Serialized data or request payload.
 period: Column identifying switchback periods.
 plan: Declared analysis and decision policy.
 planned_looks: Number or schedule of planned analysis looks.
+planned_split: Planned control-to-treatment ratio of units for summary rows without planned counts.
 pooling: How factor-adjusted observations are pooled.
 population: Population to which the analysis applies.
 posterior_queries: Immutable recorded posterior query values and query-specific refusal contexts.
@@ -155,6 +156,7 @@ stacklevel: Warning call-site stack depth.
 step: Column identifying steps within a switchback period.
 store: Policy for materializing warehouse reductions.
 study_id: Stable identifier for the study.
+summaries: Table of per-arm summaries, one row per experiment.
 summary: Per-arm summary statistics.
 target: Policy or target population to evaluate.
 withheld: Arm-specific adjustment evidence omitted with its refusal.
