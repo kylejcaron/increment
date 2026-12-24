@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from hashlib import sha256
 from numbers import Real
 from typing import NoReturn, cast
@@ -23,9 +24,9 @@ _REFUSALS = refusals(
 _raise = raiser(_REFUSALS)
 _MAX_ARMS = 50
 _MAX_COUNT = 10**12
-# The rule squares a mean, sd or bar: a larger one overflows, a smaller nonzero one becomes 0.
+# Round limits, well inside the sizes at which the square of a mean, sd or bar overflows or becomes 0.
 _SMALLEST, _LARGEST = 1e-100, 1e100
-_SIZE_REASON = "must be 0, or between 1e-100 and 1e100 in size"
+_SIZE_REASON = "must be a finite number that is 0, or between 1e-100 and 1e100 in size"
 _TOTAL_BPS = 10_000
 # One unit in ten goes to an arm picked evenly; the rest follow the chance of being the right pick.
 _EXPLORING_SHARE = 0.10
@@ -46,22 +47,22 @@ def _mapping(value: object) -> Mapping[str, object] | None:
 
 
 def _real(value: object) -> float | None:
-    """Read a real number, such as a NumPy scalar, that is 0 or of a size the rule can square.
+    """Read a real number or ``Decimal`` that is 0 or of a size the rule can square.
 
-    Anything else is ``None``.
+    A NumPy scalar is a real number. Anything else is ``None``.
     """
-    if isinstance(value, bool) or not isinstance(value, Real):
+    if isinstance(value, bool) or not isinstance(value, Real | Decimal):
         return None
     try:
         number = float(value)
-    except OverflowError:
-        # An integer too large for a float.
+    except (OverflowError, ValueError):
+        # An integer too large for a float, or a signaling ``Decimal`` NaN.
         return None
     return number if number == 0 or _SMALLEST <= abs(number) <= _LARGEST else None
 
 
 def _whole(value: object) -> int | None:
-    """Read a real number, such as an integer, with a whole value; else ``None``."""
+    """Read a real number or ``Decimal`` with a whole value, such as an integer; else ``None``."""
     number = _real(value)
     return int(number) if number is not None and number.is_integer() else None
 
@@ -74,7 +75,7 @@ def _goal(
     The bar is its metric, ``"at_least"`` or ``"at_most"``, and its value.
     """
     if (minimize is None) == (maximize is None):
-        _invalid_goal("minimize", "must be given, or maximize instead, and not both")
+        _invalid_goal("minimize", "or maximize: give exactly one of minimize and maximize")
     main, direction = (minimize, "minimize") if maximize is None else (maximize, "maximize")
     if not isinstance(main, str) or not main:
         _invalid_goal(direction, "must be the name of a metric, as a nonempty string")
@@ -160,11 +161,14 @@ def _values(cell: tuple[str, str, Mapping[str, object], bool]) -> NumberSummary 
         _invalid_results(f"arms.{key}.{metric}.mean", _SIZE_REASON)
     sd = None
     if n >= 2:
-        sd = _real(summary.get("sd"))
+        raw_sd = summary.get("sd")
+        if raw_sd is None:
+            _invalid_results(f"arms.{key}.{metric}.sd", "is required when n is 2 or more")
+        sd = _real(raw_sd)
         if sd is None or sd < 0:
             _invalid_results(
                 f"arms.{key}.{metric}.sd",
-                "must be 0, or from 1e-100 through 1e100, when n is 2 or more",
+                "must be a finite number that is 0, or from 1e-100 through 1e100",
             )
     return NumberSummary(n=n, mean=mean, sd=sd)
 
@@ -228,6 +232,7 @@ def bandit_weights(
         ``{"n": count, "mean": average, "sd": standard deviation}``, with
         ``sd`` ``None`` below two results. Yes or no per unit is
         ``{"n": count, "successes": count}``. An arm with no results is valid.
+        A value may be a ``Decimal``.
     minimize : str | None
         Metric to make as small as possible. Give this or ``maximize``.
     maximize : str | None

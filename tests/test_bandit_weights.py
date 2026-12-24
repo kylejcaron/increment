@@ -1,5 +1,6 @@
 """Bandit arm weights from results so far."""
 
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -320,6 +321,11 @@ SAME_OUTPUT = [
         ),
         OWNER,
     ),
+    (
+        "Decimal values, as a warehouse returns them",
+        _owner(a__cost__mean=Decimal("0.23"), a__cost__sd=Decimal("0.2")),
+        OWNER,
+    ),
     ("a whole float as a count", _owner(a__cost__n=80.0), OWNER),
     ("a whole NumPy float32 as a count", _owner(a__cost__n=np.float32(80)), OWNER),
     (
@@ -435,6 +441,9 @@ REFUSALS = [
     (_owner(a__cost__n=True), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
     (_owner(a__cost__n=10**12 + 1), CLEAN_90, "bandit.invalid_results", "arms.a.cost.n"),
     (_owner(a__clean__successes=81), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
+    (_owner(a__clean__successes=-1), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
+    (_owner(a__clean__successes=1.5), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
+    (_owner(a__cost__mean="0.23"), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=float("inf")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=1e200), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=-1e-101), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),

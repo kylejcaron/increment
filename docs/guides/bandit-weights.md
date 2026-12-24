@@ -105,7 +105,8 @@ one of two kinds:
 
 `sd` is the standard deviation, a number that says how spread out the values
 are. In `pandas`, `.std()` computes it. Use `None` when the arm has fewer than
-two results. Counts are whole numbers.
+two results. Counts are whole numbers. A value may be a `Decimal`, as a
+warehouse often returns for money.
 
 If you keep a table with one row per unit, the block below builds the
 summaries. A metric stays empty until its result is known. Three arms are
