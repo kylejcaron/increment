@@ -9,15 +9,15 @@ Mechanism
     late. Cost is known for every finished unit; 60% of units return a quality result.
     Weights are recomputed every 5 units from the results that have arrived.
 Goal
-    Minimize cost, provided the clean rate is at least 90%. The last case has no bar and
-    maximizes the clean rate.
+    Minimize cost, provided the clean rate is at least 90%. The last two cases have no bar:
+    one maximizes the clean rate and one minimizes cost.
 Counts
-    200 units a run; 100 runs a case (50 with four arms). 40 calls a run. Five cases.
+    200 units a run; 100 runs a case (50 with four arms). 40 calls a run. Six cases.
 Seeds
     numpy.random.default_rng([7, run]).
 Statistic
     Share of units, in a window, that went to the right arm. Seen when the thresholds were
-    fixed: 0.724, 0.876, 0.900, 0.751 and 0.900, in the order of CASES.
+    fixed: 0.724, 0.876, 0.900, 0.748, 0.900 and 0.911, in the order of CASES.
 """
 
 from collections import deque
@@ -111,6 +111,16 @@ CASES = [
         100,
         slice(180, 200),
         0.80,
+    ),
+    (
+        "two cheap arms beside a dear one",
+        (0.97, 0.97, 0.97),
+        (0.10, 0.23, 8.93),
+        {"minimize": "cost"},
+        0,
+        100,
+        slice(180, 200),
+        0.87,
     ),
 ]
 
