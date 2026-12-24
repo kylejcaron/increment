@@ -444,6 +444,8 @@ REFUSALS = [
     (_owner(a__clean__successes=-1), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
     (_owner(a__clean__successes=1.5), CLEAN_90, "bandit.invalid_results", "arms.a.clean.successes"),
     (_owner(a__cost__mean="0.23"), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
+    # float() raises on a signaling NaN instead of returning one.
+    (_owner(a__cost__mean=Decimal("sNaN")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=float("inf")), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=1e200), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
     (_owner(a__cost__mean=-1e-101), CLEAN_90, "bandit.invalid_results", "arms.a.cost.mean"),
