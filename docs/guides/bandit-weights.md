@@ -311,7 +311,10 @@ affected.
 The first three limits were measured in simulated runs of 200 units with a 90%
 bar. 60% of units returned a clean or not-clean result, results arrived 3 units
 late, and each figure averages 400 runs. The first two had two arms: a cheap
-one at $0.23 a unit, and one at $12.14 that cleared the bar.
+one at $0.23 a unit, and one at $12.14 that cleared the bar. These simulations
+were run while the function was designed, and the package's tests do not
+reproduce them. Read the figures as the size of each effect, not as exact
+values.
 
 - **A good arm close to the bar is slow to win.** The expensive arm always
   keeps 5% of the units, so the lowest possible cost was $0.83 a unit. A cheap
