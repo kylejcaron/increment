@@ -67,6 +67,7 @@ UnavailableReason = Literal[
     "unrepresentable",
     "numerical_resolution",
     "search_budget_exhausted",
+    "given_per_arm",
 ]
 
 

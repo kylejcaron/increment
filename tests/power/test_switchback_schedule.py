@@ -14,6 +14,7 @@ from increment._switchback_draw import draw_treated_by_arm
 from increment.errors import InvalidRequestError
 from increment.power import switchback_schedule
 from increment.semantics.assignment import (
+    BernoulliWindowOrder,
     FixedCountOrder,
     IndependentBernoulliOrder,
     SharedScheduleOrder,
@@ -370,6 +371,31 @@ def test_pair_refusal_with_one_control_period_refuses_before_computing():
     with pytest.raises(InvalidRequestError) as caught:
         power.switchback_schedule_refusal_probability(_fixed(213, {"B": 1, "C": 211}), 3, arm="B")
     assert caught.value.context["reason"] == "pair_refusal_too_costly"
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        FixedCountOrder(treated_periods=1, independence_unit="unit_cycle"),
+        BernoulliWindowOrder(probability_treated=0.5, independence_unit="unit_cycle"),
+        IndependentBernoulliOrder(probability_ct=0.5),
+    ],
+    ids=lambda sequence: type(sequence).__name__,
+)
+def test_an_arm_name_refuses_on_a_schedule_without_named_arms(sequence):
+    periods = {"FixedCountOrder": 4, "BernoulliWindowOrder": 1}.get(type(sequence).__name__, 2)
+    assignment = SwitchbackAssignment(
+        periods_per_cycle=periods,
+        sequence=sequence,
+        window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+    )
+    assert power.switchback_schedule_refusal_probability(assignment, 8, cycles_per_unit=8) < 1
+    with pytest.raises(InvalidRequestError) as caught:
+        power.switchback_schedule_refusal_probability(assignment, 8, cycles_per_unit=8, arm="B")
+    assert (caught.value.code, caught.value.context["field"]) == (
+        "power.switchback.baseline",
+        "arm",
+    )
 
 
 def test_design_work_is_independent_of_label_order():

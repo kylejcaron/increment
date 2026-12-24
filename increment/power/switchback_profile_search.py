@@ -388,7 +388,7 @@ def search_required_size(
             outcome,
             n=n,
             df=df,
-            delta=(reported_delta, "not_requested"),
+            delta=(reported_delta, "given_per_arm"),
             mde=(None, "not_requested"),
             size_axis=axis,
             cycles=cycles,
