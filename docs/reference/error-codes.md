@@ -28070,7 +28070,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `covariate`, `declared`, `experiment_id`, `metric`, `reason`, `run_method`
+**Context keys:** `covariate`, `declared`, `experiment_id`, `field`, `metric`, `model`, `reason`, `run_method`
 
 **Registering modules:** `increment._replication_evidence`, `increment.historical_prior`, `increment.historical_prior_evidence`, `increment.portfolio.archive`
 
@@ -28080,7 +28080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L162).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_replication_evidence.py#L165).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -28180,7 +28180,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L108).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/tables.py#L109).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
