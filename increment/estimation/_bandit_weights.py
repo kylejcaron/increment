@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 _GRID = 4000
 # Quantile calls stay above 0; the grid itself stays below 1.
 _LOWEST = 1e-300
+# The results an arm needs on a number metric before it is judged on its own results alone.
+_OWN_RESULTS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,32 +99,45 @@ def _number_start(
     tolerance = min(total * sys.float_info.epsilon, 1e-6) * max(abs(s.mean) for s in observed)
     if total >= 2 and squares > (total - 1) * tolerance**2:
         return c, squares / (total - 1), summaries
-    # The metric is flat: every arm sits at the average, so arms with the same count are equal,
-    # and the distance to the start is the only scale there is.
+    # The metric is flat: every arm sits at one level, so arms with the same count are equal, and
+    # the distance to the start is the only scale there is. The level is the average, or the start
+    # itself when the two differ only by rounding.
+    gap = average - c
+    at_start = abs(gap) <= tolerance
+    level = c if at_start else average
     flat = [
-        NumberSummary(n=s.n, mean=average, sd=None if s.sd is None else 0.0) if s.n else s
+        NumberSummary(n=s.n, mean=level, sd=None if s.sd is None else 0.0) if s.n else s
         for s in summaries
     ]
-    gap = average - c
-    v = 0.0 if abs(gap) <= tolerance else gap**2
-    return c, v if v > 0.0 else 1.0, flat
+    return c, 1.0 if at_start else gap**2, flat
 
 
 def _number_averages(
     summaries: Sequence[NumberSummary], bar_value: float | None, special: ModuleType
 ) -> tuple[list[_TrueAverage], Sequence[NumberSummary]]:
-    """Student-t distributions that start from one imaginary result at ``c``, and the arms as read."""
+    """Student-t distributions, and the arms as read.
+
+    An arm with ``_OWN_RESULTS`` results or more is judged on its own mean and
+    sd. One with fewer starts from one imaginary result at ``c`` with the
+    spread of all results together.
+    """
     c, v, summaries = _number_start(summaries, bar_value)
 
     def student_t(summary: NumberSummary) -> _TrueAverage:
         n = summary.n
-        df = n + 2
-        offset = summary.mean - c
-        own_spread = 0.0 if summary.sd is None else (n - 1) * summary.sd**2 / 2.0
-        centre = c + n * offset / (n + 1)
-        scale = math.sqrt(
-            (v + own_spread + n * offset**2 / (2.0 * (n + 1))) / ((1.0 + n / 2.0) * (n + 1))
-        )
+        if n >= _OWN_RESULTS:
+            df = n - 1
+            centre = summary.mean
+            # The floor keeps an arm whose results are all equal from having no width at all.
+            scale = max(summary.sd or 0.0, 1e-6 * math.sqrt(v)) / math.sqrt(n)
+        else:
+            df = n + 2
+            offset = summary.mean - c
+            own_spread = 0.0 if summary.sd is None else (n - 1) * summary.sd**2 / 2.0
+            centre = c + n * offset / (n + 1)
+            scale = math.sqrt(
+                (v + own_spread + n * offset**2 / (2.0 * (n + 1))) / ((1.0 + n / 2.0) * (n + 1))
+            )
         return _TrueAverage(
             cdf=lambda x: special.stdtr(df, (x - centre) / scale),
             sf=lambda x: special.stdtr(df, -(x - centre) / scale),

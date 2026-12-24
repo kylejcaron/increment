@@ -42,15 +42,15 @@ REFERENCE = [
         "cheap arm 9 of 10",
         arms_of(cost=[N(10, 0.23, 0.2), N(10, 12.0, 11.0)], clean=[R(10, 9), R(10, 10)]),
         CLEAN_90,
-        [0.60828, 0.39172],
+        [0.60812, 0.39188],
         [0.60742, 0.97946],
     ),
     (
         "maximize a rate, at least on a number",
         arms_of(merged=[R(40, 30), R(40, 34)], score=[N(12, 4.6, 0.8), N(12, 4.1, 0.9)]),
         {"maximize": "merged", "require": {"score": {"at_least": 4.0}}},
-        [0.43538, 0.56462],
-        [0.98741, 0.64716],
+        [0.43622, 0.56378],
+        [0.98761, 0.64618],
     ),
     (
         "no arm clears",
@@ -66,8 +66,8 @@ REFERENCE = [
             cost=[N(30, 0.3, 0.2), N(30, 1.2, 0.9), N(30, 9.0, 7.0)],
         ),
         {"maximize": "score", "require": {"cost": {"at_most": 2.0}}},
-        [0.03792, 0.96208, 0.0],
-        [1.0, 0.99313, 0.0],
+        [0.03113, 0.96887, 0.0],
+        [1.0, 0.99998, 0.0],
     ),
     (
         "maximize a rate, no bar",
@@ -80,7 +80,7 @@ REFERENCE = [
         "minimize a number, no bar",
         arms_of(cost=[N(12, 5.0, 2.0), N(12, 6.0, 2.0)]),
         {"minimize": "cost"},
-        [0.87443, 0.12557],
+        [0.87222, 0.12778],
         None,
     ),
     (
@@ -105,7 +105,7 @@ REFERENCE = [
         "more costs than quality results",
         arms_of(cost=[N(40, 5.0, 2.0), N(40, 5.6, 2.0)], clean=[R(8, 8), R(8, 8)]),
         CLEAN_90,
-        [0.88248, 0.11752],
+        [0.88233, 0.11767],
         [0.97119, 0.97119],
     ),
     # The spread is measured around the average, not the bar: measuring it around the bar gives 0.945 and 0.933.
@@ -214,6 +214,68 @@ def test_flat_values_exactly_at_a_number_bar_are_a_coin_flip():
         mins=[N(7, 0.1, 0.0), N(20, 0.10000000000000002, 1.4238309865648918e-17)],
     )
     update = bandit_weights(arms, minimize="cost", require={"mins": {"at_most": 0.1}})
+    assert update["chance_clears_bar"] == pytest.approx({"a": 0.5, "b": 0.5}, abs=1e-4)
+
+
+# An arm with ten results or more is judged on its own results alone, so a third arm on a very
+# different scale does not change how two arms compare. Expected chances: quadrature and draws.
+BESIDE = [
+    ("a clear difference", [N(80, 0.23, 0.20), N(40, 0.10, 0.08)], N(33, 8.93, 9.5), [0.0, 1.0]),
+    ("a close call", [N(80, 0.23, 0.20), N(40, 0.26, 0.22)], N(33, 8.93, 9.5), [0.76299, 0.23701]),
+    (
+        "fewer results on the cheaper arm",
+        [N(200, 1.0, 0.3), N(20, 0.5, 0.15)],
+        N(100, 100.0, 30.0),
+        [0.0, 1.0],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("pair", "third", "right"), [c[1:] for c in BESIDE], ids=[c[0] for c in BESIDE]
+)
+def test_a_much_dearer_arm_does_not_change_how_two_arms_compare(pair, third, right):
+    alone = bandit_weights(arms_of(cost=pair), minimize="cost")
+    beside = bandit_weights(arms_of(cost=[*pair, third]), minimize="cost")
+    assert list(alone["chance_right_pick"].values()) == pytest.approx(right, abs=0.002)
+    assert list(beside["chance_right_pick"].values()) == pytest.approx([*right, 0.0], abs=0.002)
+
+
+def test_an_arm_is_judged_on_its_own_results_from_ten():
+    def newer_arm(n):
+        arms = arms_of(cost=[N(80, 0.23, 0.20), N(n, 0.10, 0.08), N(33, 8.93, 9.5)])
+        return bandit_weights(arms, minimize="cost")["chance_right_pick"]["b"]
+
+    assert newer_arm(9) == pytest.approx(0.44767, abs=0.002)
+    assert newer_arm(10) == pytest.approx(0.99925, abs=0.002)
+
+
+def test_arms_on_very_different_scales_are_each_judged_against_a_number_bar():
+    arms = arms_of(
+        cost=[N(40, 1.0, 0.3), N(40, 2.0, 0.3)], mins=[N(40, 4.0, 1.0), N(40, 400.0, 100.0)]
+    )
+    update = bandit_weights(arms, minimize="cost", require={"mins": {"at_most": 10.0}})
+    assert list(update["chance_clears_bar"].values()) == pytest.approx([1.0, 0.0], abs=0.002)  # ty: ignore[unresolved-attribute]
+
+
+def test_a_flat_fee_arm_is_exact_beside_arms_that_vary():
+    free = bandit_weights(
+        arms_of(cost=[N(50, 0.0, 0.0), N(80, 0.23, 0.20), N(33, 8.93, 9.5)]), minimize="cost"
+    )
+    assert list(free["chance_right_pick"].values()) == pytest.approx([1.0, 0.0, 0.0], abs=0.002)
+    # Two arms at the same flat price, as pandas summarizes them, beside one that varies.
+    same = [N(20, 0.10000000000000002, 1.4238309865648918e-17), N(33, 0.1, 0.0), N(30, 0.3, 0.2)]
+    tied = bandit_weights(arms_of(cost=same), minimize="cost")
+    assert list(tied["chance_right_pick"].values()) == pytest.approx([0.5, 0.5, 0.0], abs=0.002)
+
+
+def test_large_flat_values_at_a_number_bar_are_a_coin_flip():
+    # The second mean is one float above the bar: rounding, not a real miss.
+    arms = arms_of(
+        cost=[N(100_000, 1.0, 0.1), N(100_000, 1.2, 0.1)],
+        mins=[N(100_000, 1000000000000.1, 0.0), N(100_000, 1000000000000.1001, 0.0)],
+    )
+    update = bandit_weights(arms, minimize="cost", require={"mins": {"at_most": 1000000000000.1}})
     assert update["chance_clears_bar"] == pytest.approx({"a": 0.5, "b": 0.5}, abs=1e-4)
 
 
