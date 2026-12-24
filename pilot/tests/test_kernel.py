@@ -13,9 +13,6 @@ from scipy import stats
 
 SHAPES = [("mean", False), ("mean", True), ("ratio", False), ("ratio", True)]
 shapes = pytest.mark.parametrize(("kind", "adjusted"), SHAPES)
-LEVELS = {"control_level", "treatment_level", "diff"}
-ABSOLUTE = LEVELS | {"diff_se", "diff_df", "diff_interval", "p_value"}
-FIELDS = ABSOLUTE | {"lift", "lift_interval"}
 PAIR = [[1.0], [2.0]]
 
 
@@ -158,23 +155,11 @@ def test_adjusted_mean_is_the_welch_test_on_fixed_slope_residuals():
     assert total == approx(control[:, 0].sum() + treatment[:, 0].sum())
 
 
-@pytest.mark.parametrize(
-    ("reason", "kind", "adjusted", "control", "treatment", "present"),
-    [
-        ("too_few_units", "mean", False, [[1.0]], PAIR, set()),
-        ("zero_denominator", "ratio", False, [[1, -1], [2, 1]], [[1, 1], [2, 3]], set()),
-        ("constant_covariate", "mean", True, [[1, 5], [2, 5]], [[1, 6], [3, 6]], set()),
-        ("zero_variance", "mean", False, [[0.1]] * 3, [[0.3]] * 3, LEVELS),
-        ("nonpositive_level", "mean", False, [[-1.0], [-2.0]], PAIR, ABSOLUTE),
-        ("out_of_range", "mean", False, [[1e31], [3e31]], PAIR, set()),
-        ("out_of_range", "mean", False, [[0.0], [1e-31]], PAIR, set()),
-    ],
-)
-def test_unavailable_rows_carry_a_reason(reason, kind, adjusted, control, treatment, present):
-    est = run(control, treatment, kind, adjusted)
-    assert est.reason == reason
-    assert (est.n_control, est.n_treatment) == (len(control), len(treatment))
-    assert {field for field in FIELDS if getattr(est, field) is not None} == present
+def test_more_than_1e9_units_in_an_arm_is_out_of_range():
+    huge, settings = 2 * 10**9, {"kind": "mean", "adjusted": False, "alpha": 0.05}
+    control = Moments(huge, (1.0,), (0.0,), ((float(huge),),))
+    est = estimate_pair(control, Moments.from_values(PAIR), alternative="two-sided", **settings)
+    assert (est.reason, est.n_control, est.diff, est.p_value) == ("out_of_range", huge, None, None)
 
 
 BASELINES = {
@@ -183,19 +168,6 @@ BASELINES = {
     "conversion": lambda: Baseline.conversion(0.1),
     "ratio": lambda: Baseline.ratio(6.0, 3.0, 4.0, 1.5, 0.4),
 }
-
-
-def test_sample_size_matches_the_hand_derived_rows():
-    assert sample_size(Baseline.mean(1.0, 2**0.5), lift=0.20).n_control == 801
-    assert sample_size(Baseline.conversion(0.1), lift=0.05).n_control == 57780
-
-
-def test_ratio_baseline_is_the_mean_baseline_of_the_linearized_ratio():
-    sd = (4.0**2 - 2 * 2.0 * 0.4 * 4.0 * 1.5 + 2.0**2 * 1.5**2) ** 0.5 / 3.0
-    bases = BASELINES["ratio"](), Baseline.mean(2.0, sd)
-    plans = [sample_size(base, lift=0.05) for base in bases]
-    assert plans[0].n_control == plans[1].n_control
-    assert plans[0].power == approx(plans[1].power)
 
 
 @pytest.mark.parametrize(
@@ -250,7 +222,10 @@ def test_mde_returns_the_target_power(baseline, alternative, n_control, n_treatm
         (lambda b: power(Baseline.conversion(0.6), lift=1.0, n_control=100), OutOfRange, "lift"),
         (lambda b: power(b, lift=0.1, n_control=10, n_treatment=2e9), OutOfRange, "n_treatment"),
         (lambda b: mde(Baseline.mean(1.0, 1e6), n_control=2), OutOfRange, "power"),
-        (lambda b: Baseline.mean(0.0, 1.0), OutOfRange, "mean"),
+        (lambda b: mde(Baseline.conversion(0.9), n_control=5), OutOfRange, "power"),
+        (lambda b: power(b, lift=0.1, n_control=100.5), InvalidArgument, "n_control"),
+        (lambda b: power(b, lift=0.1, n_control=100, alpha="0.05"), InvalidArgument, "alpha"),
+        (lambda b: Baseline(-10.0, 4.0, 0.0), OutOfRange, "mean"),
         (lambda b: Baseline.mean(1.0, 0.0), OutOfRange, "sd"),
         (lambda b: Baseline.mean(1.0, 1.0, rho=1.0), OutOfRange, "rho"),
         (lambda b: Baseline.conversion(1.0), OutOfRange, "rate"),

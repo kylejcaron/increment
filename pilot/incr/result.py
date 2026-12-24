@@ -88,6 +88,9 @@ class Result:
         backend = backend or self.backend or next(filter(find_spec, BACKENDS), None)
         _check_option("backend", backend, BACKENDS)
         columns = {name: [row[name] for row in rows] for name in COLUMNS[detail]}
+        # A column holds one type, so labels of several types are written as text.
+        mixed = [name for name in LABELS if len({type(v) for v in columns.get(name, ())}) > 1]
+        columns |= {name: list(map(str, columns[name])) for name in mixed}
         frame = nw.from_dict(columns, backend=backend)
         typed = [nw.col(name).cast(TYPES[name]) for name in columns if name not in LABELS]
         return frame.with_columns(typed).to_native()

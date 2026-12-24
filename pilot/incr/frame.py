@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import accumulate
+from numbers import Number
 
 import narwhals as nw
 import numpy as np
@@ -46,17 +47,18 @@ def _read(data: object) -> tuple[nw.DataFrame, str]:
 
 
 def _check_arguments(
-    present: list[str], arm: str, metrics: tuple[Metric, ...], by: str | None, unit: str | None
+    present: list[str], arm: str, metrics: object, by: str | None, unit: str | None
 ) -> None:
-    """Refuse no metrics, two metrics of one name, or a column the table does not have."""
-    if not metrics:
+    """Refuse metrics that are not Metrics of different names, by equal to arm, or an absent column."""
+    listed = isinstance(metrics, tuple) and all(isinstance(metric, Metric) for metric in metrics)
+    if not (listed and metrics):
         raise InvalidArgument(
             "invalid_option",
             field="metrics",
             value=metrics,
-            allowed="one or more metrics",
+            allowed="a non-empty sequence of Metric",
             route="incr.summarize(..., metrics=[incr.mean('<column>')])",
-            reason="there is nothing to summarize without a metric",
+            reason="each metric is built by incr.mean, incr.ratio or incr.conversion",
         )
     names = [metric.name for metric in metrics]
     for name in names:
@@ -69,8 +71,16 @@ def _check_arguments(
                 route=f"incr.mean(..., name='<another name>') for all but one metric named {name!r}",
                 reason="a result row is identified by its metric's name",
             )
-    named = [("arm", arm), ("by", by), ("unit", unit)]
-    named = [(field, column) for field, column in named if column is not None]
+    if by is not None and by == arm:
+        raise InvalidArgument(
+            "invalid_option",
+            field="by",
+            value=by,
+            allowed="a column other than the arm column, or None",
+            route=f"incr.summarize(..., arm={arm!r}) without by, or with by naming another column",
+            reason="a segment holding one arm has nothing to compare",
+        )
+    named = [("arm", arm), *[pair for pair in (("by", by), ("unit", unit)) if pair[1] is not None]]
     named += [("metrics", column) for metric in metrics for column in metric.columns]
     for field, column in named:
         if column not in present:
@@ -84,23 +94,22 @@ def _check_arguments(
             )
 
 
-def _values(table: nw.DataFrame, keys: list[str], columns: list[str]) -> np.ndarray:
-    """The metric columns as one float64 array, a column each; refuse missing values."""
-    values = table.select(nw.col(columns).cast(nw.Float64)).to_numpy()
-    missing = table.select(nw.col(keys).null_count()).row(0) + tuple(
-        (~np.isfinite(values)).sum(axis=0).tolist()
-    )
-    for column, count in zip(keys + columns, missing, strict=True):
-        if count:
-            raise InvalidData(
-                "missing_values",
-                field=column,
-                value=count,
-                allowed="no null, NaN or infinite value",
-                route=f"incr.summarize(...) after dropping or filling the {count} such rows",
-                reason=f"{count} rows of {column!r} hold a null, NaN or infinite value",
-            )
-    return values
+def _check_missing(column: str, count: int) -> None:
+    """Refuse a column in which some rows hold no usable value."""
+    if count:
+        raise InvalidData(
+            "missing_values",
+            field=column,
+            value=count,
+            allowed="no null, NaN or infinite value",
+            route=f"incr.summarize(...) after dropping or filling the {count} such rows",
+            reason=f"{count} rows of {column!r} hold a null, NaN or infinite value",
+        )
+
+
+def _rank(label: object) -> tuple:
+    """A sort key: labels of one type in their own order; of several types, numbers then each type."""
+    return "" if isinstance(label, Number) else type(label).__name__, label
 
 
 def summarize(
@@ -113,7 +122,7 @@ def summarize(
 ) -> Summary:
     """Reduce a table with one row per unit to each metric's moments in every segment and arm."""
     frame, backend = _read(data)
-    metrics = tuple(metrics)
+    metrics = tuple(metrics) if isinstance(metrics, Iterable) else metrics
     _check_arguments(frame.columns, arm, metrics, by, unit)
     schema = frame.schema
     columns = list(dict.fromkeys(column for metric in metrics for column in metric.columns))
@@ -127,10 +136,37 @@ def summarize(
                 route=f"incr.summarize(...) after casting {column!r} to a number",
                 reason="a metric is computed from numbers",
             )
-    # Sorted by segment and arm, each cell is a run of rows whose length is the cell's unit count.
     keys = [arm] if by is None else [by, arm]
-    table = frame.select(list(dict.fromkeys(keys + columns))).sort(keys)
-    values = _values(table, keys, columns)
+    absent = [
+        nw.col(key).is_null() | nw.col(key).is_nan()
+        if schema[key].is_float()
+        else nw.col(key).is_null()
+        for key in keys
+    ]
+    for key, count in zip(keys, frame.select(rows.sum() for rows in absent).row(0), strict=True):
+        _check_missing(key, count)
+    labels = [sorted(frame[key].unique().to_list(), key=_rank) for key in keys]
+    arms, segments = tuple(labels[-1]), (None,) if by is None else tuple(labels[0])
+    if len(arms) < 2:
+        raise InvalidData(
+            "too_few_arms",
+            field=arm,
+            value=arms,
+            allowed="two or more arms",
+            route="incr.summarize(...) on a table holding the control arm and another arm",
+            reason="an estimate compares an arm with control",
+        )
+    # Each row's cell is numbered by segment, then arm; sorted by it, a cell is one run of rows.
+    codes = [
+        nw.col(key).replace_strict(found, list(range(len(found))), return_dtype=nw.Int64)
+        for key, found in zip(keys, labels, strict=True)
+    ]
+    code = codes[0] if by is None else codes[0] * len(arms) + codes[1]
+    cell = "cell of " + " ".join(map(str, columns))  # longer than a metric column's name
+    table = frame.select(code.alias(cell), nw.col(columns)).sort(cell)
+    values = table.select(nw.col(columns).cast(nw.Float64)).to_numpy()
+    for column, count in zip(columns, (~np.isfinite(values)).sum(axis=0).tolist(), strict=True):
+        _check_missing(column, count)
     for metric in metrics:
         outcome = values[:, columns.index(metric.columns[0])]
         if metric.kind == "conversion" and not np.isin(outcome, (0, 1)).all():
@@ -152,27 +188,16 @@ def summarize(
             route="incr.summarize(...) after aggregating the table to one row per unit",
             reason=f"{repeats} rows repeat a unit that an earlier row holds",
         )
-    count = "units in " + " ".join(keys)  # longer than a key, so not the name of one
-    cells = table.group_by(keys).agg(nw.len().alias(count)).sort(keys).rows()
-    arms = tuple(sorted({cell[-2] for cell in cells}))
-    if len(arms) < 2:
-        raise InvalidData(
-            "too_few_arms",
-            field=arm,
-            value=arms,
-            allowed="two or more arms",
-            route="incr.summarize(...) on a table holding the control arm and another arm",
-            reason="an estimate compares an arm with control",
-        )
-    stops = list(accumulate(cell[-1] for cell in cells))
+    cells = [(segment, label) for segment in segments for label in arms]
+    counts = np.bincount(table[cell].to_numpy(), minlength=len(cells)).tolist()
+    stops = list(accumulate(counts))
     moments = {}
     for metric in metrics:
         block = values[:, [columns.index(column) for column in metric.columns]]
-        for cell, stop in zip(cells, stops, strict=True):
-            segment = None if by is None else cell[0]
-            cell_values = block[stop - cell[-1] : stop]
-            moments[metric.name, segment, cell[-2]] = Moments.from_values(cell_values)
-    segments = (None,) if by is None else tuple(sorted({cell[0] for cell in cells}))
+        for (segment, label), count, stop in zip(cells, counts, stops, strict=True):
+            if count:
+                units = block[stop - count : stop]
+                moments[metric.name, segment, label] = Moments.from_values(units)
     return Summary(metrics, by, arms, segments, moments, backend)
 
 
@@ -182,6 +207,19 @@ def estimate(
     """Compare every other arm with control, on each metric in each segment."""
     check_alpha(alpha)
     check_alternative(alternative)
+    bare = type(summary).__name__
+    if isinstance(summary, Summary):
+        held = {key[0] for key in summary.moments}
+        bare = [metric.name for metric in summary.metrics if metric.name not in held]
+    if bare:
+        raise InvalidArgument(
+            "invalid_option",
+            field="summary",
+            value=bare,
+            allowed="a Summary holding moments for each of its metrics",
+            route="incr.estimate(incr.summarize(data, arm=..., metrics=...), control=...)",
+            reason="moments are keyed by (metric name, segment, arm)",
+        )
     if control not in summary.arms:
         raise InvalidArgument(
             "unknown_control",

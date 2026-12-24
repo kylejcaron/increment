@@ -124,6 +124,7 @@ def main():
         case("size_ratio", "sample_size", RATIO, lift=0.1),
         case("size_negative_lift", "sample_size", MEAN, lift=-0.05),
         case("size_greater", "sample_size", MEAN, lift=0.05, alternative="greater"),
+        case("size_less", "sample_size", MEAN, lift=-0.05, alternative="less"),
         case("size_power_0.9", "sample_size", MEAN, lift=0.05, power=0.9),
         case("size_alpha_0.01", "sample_size", MEAN, lift=0.05, alpha=0.01),
         case("size_allocation_0.2", "sample_size", MEAN, lift=0.05, allocation=0.2),
@@ -134,6 +135,7 @@ def main():
         case("power_ratio", "power", RATIO, lift=0.1, n_control=100),
         case("mde_mean", "mde", MEAN, n_control=5000),
         case("mde_less", "mde", MEAN, n_control=5000, alternative="less"),
+        case("mde_unequal_n", "mde", MEAN, n_control=6000, n_treatment=2000),
         case("mde_conversion", "mde", RATE, n_control=20000),
         case("mde_ratio", "mde", RATIO, n_control=100),
     ]

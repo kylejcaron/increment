@@ -16,7 +16,7 @@ class Metric:
 def _metric(kind: str, columns: tuple[str, ...], covariate: str | None, name: str | None) -> Metric:
     """A metric named after its columns unless a name is given, adjusted if it has a covariate."""
     adjusted = covariate is not None
-    name = "/".join(columns) if name is None else name
+    name = "/".join(map(str, columns)) if name is None else name
     return Metric(name, kind, (*columns, covariate) if adjusted else columns, adjusted)
 
 

@@ -64,6 +64,9 @@ def test_default_names():
 
 
 Argument, Data, NAN, INF = incr.InvalidArgument, incr.InvalidData, math.nan, math.inf
+FIVE = incr.Moments(5, (0.0,), (5.0,), ((9.0,),))
+MISSPELT = {("Revenue", None, "a"): FIVE, ("Revenue", None, "b"): FIVE}
+MISSPELT = incr.Summary((incr.mean("revenue"),), None, ("a", "b"), (None,), MISSPELT)
 REFUSALS = [
     # code, class, field, call
     ("unknown_column", Argument, "arm", lambda: analyze(arm="group")),
@@ -77,7 +80,13 @@ REFUSALS = [
     ),
     ("unknown_control", Argument, "control", lambda: analyze(control="z")),
     ("invalid_option", Argument, "alternative", lambda: analyze(alternative="both")),
+    ("invalid_option", Argument, "alpha", lambda: analyze(alpha="0.05")),
     ("invalid_option", Argument, "metrics", lambda: analyze(metrics=[])),
+    ("invalid_option", Argument, "metrics", lambda: analyze(metrics=incr.mean("revenue"))),
+    ("invalid_option", Argument, "metrics", lambda: analyze(metrics=["revenue"])),
+    ("invalid_option", Argument, "by", lambda: analyze(by="arm")),
+    ("invalid_option", Argument, "summary", lambda: incr.estimate(MISSPELT, control="a")),
+    ("invalid_option", Argument, "summary", lambda: incr.estimate(DATA, control="a")),
     ("invalid_option", Argument, "detail", lambda: analyze().to_dicts(detail="all")),
     ("invalid_option", Argument, "detail", lambda: analyze().to_frame(detail="all")),
     ("invalid_option", Argument, "backend", lambda: analyze().to_frame(backend="r")),
@@ -86,6 +95,9 @@ REFUSALS = [
     ("missing_values", Data, "revenue", lambda: analyze(changed("revenue", NAN))),
     ("missing_values", Data, "revenue", lambda: analyze(changed("revenue", INF))),
     ("missing_values", Data, "visits", lambda: analyze(changed("visits", None), METRICS[1])),
+    ("missing_values", Data, "before", lambda: analyze(changed("before", None), METRICS[0])),
+    ("missing_values", Data, "visits", lambda: analyze(changed("visits", NAN), arm="visits")),
+    ("missing_values", Data, "visits", lambda: analyze(changed("visits", NAN), by="visits")),
     ("missing_values", Data, "arm", lambda: analyze(changed("arm", None))),
     ("missing_values", Data, "country", lambda: analyze(changed("country", None), by="country")),
     ("not_numeric", Data, "country", lambda: analyze(None, incr.mean("country"))),
@@ -192,6 +204,19 @@ def test_arm_with_one_unit_is_unavailable(backend):
     lifts = nw.from_native(frame)["lift"].to_list()
     assert isinstance(frame, type(table)) and len(lifts) == 6
     assert [lift is None or math.isnan(lift) for lift in lifts] == [True, False] * 3
+
+
+def test_arm_labels_of_several_types_are_ordered():
+    labels = {"a": 2.5, "b": "b", "c": 1}
+    table = pd.DataFrame(DATA | {"arm": [labels[arm] for arm in DATA["arm"]]})
+    result, same = analyze(table, control="b"), analyze(control="b")
+    assert [row.arm for row in result] == [1, 2.5]
+    assert [row.lift for row in result] == pytest.approx([row.lift for row in same][::-1])
+    for backend in LIBRARIES:
+        frame = nw.from_native(result.to_frame("full", backend=backend))
+        assert (
+            frame["arm"].to_list() == ["1", "2.5"] and frame["control_arm"].to_list() == ["b"] * 2
+        )
 
 
 def test_segment_without_an_arm_is_unavailable():

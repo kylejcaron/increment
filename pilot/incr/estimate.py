@@ -10,6 +10,7 @@ from incr.errors import LARGEST, MAX_UNITS, SMALLEST, InternalError, check_alpha
 from incr.moments import Moments
 
 KINDS = ("mean", "ratio", "conversion")
+NOISE = 64 * np.finfo(float).eps
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +62,22 @@ def _level(parts: np.ndarray) -> tuple[float, np.ndarray]:
 
 def _spread(gradients: np.ndarray, covs: tuple, dfs: tuple) -> tuple[float, float | None]:
     """Variance of a contrast from its gradient in each arm's means, and its Satterthwaite df."""
-    v_c, v_t = (g @ cov @ g for g, cov in zip(gradients, covs, strict=True))
+    parts = []
+    for g, cov in zip(gradients, covs, strict=True):
+        part, terms = g @ cov @ g, np.abs(g) @ np.abs(cov) @ np.abs(g)
+        # A part within rounding of its own terms is an exact zero, as when all units share a ratio.
+        parts.append(0.0 if part <= NOISE * terms < inf else part)
+    v_c, v_t = parts
     variance = v_c + v_t
     if not 0 < variance < inf:
         return variance, None
     return variance, float(1 / ((v_c / variance) ** 2 / dfs[0] + (v_t / variance) ** 2 / dfs[1]))
+
+
+def _known(row: Estimate, level_c: float, level_t: float) -> Estimate:
+    """The row with both levels and their difference."""
+    levels = {"control_level": float(level_c), "treatment_level": float(level_t)}
+    return replace(row, **levels, diff=float(level_t - level_c))
 
 
 def _p_value(statistic: float, df: float, alternative: str) -> float:
@@ -85,7 +97,7 @@ def _interval(value: float, se: float, df: float, alpha: float, alternative: str
     return Interval(lower, upper, 1 - alpha)
 
 
-@np.errstate(over="ignore", invalid="ignore")
+@np.errstate(over="ignore", invalid="ignore", divide="ignore")
 def estimate_pair(
     control: Moments,
     treatment: Moments,
@@ -105,7 +117,13 @@ def estimate_pair(
     n_c, n_t = control.n, treatment.n
     row = Estimate(n_control=n_c, n_treatment=n_t)
     if min(n_c, n_t) < 2:
-        return replace(row, reason="too_few_units")
+        # One unit still has a level, unless the level needs a slope, which needs a covariance.
+        row = replace(row, reason="too_few_units")
+        if adjusted or min(n_c, n_t) < 1:
+            return row
+        level_c, level_t = _level(control.mean)[0], _level(treatment.mean)[0]
+        defined = abs(level_c) <= LARGEST and abs(level_t) <= LARGEST
+        return _known(row, level_c, level_t) if defined else row
     if not (_in_range(control) and _in_range(treatment)):
         return replace(row, reason="out_of_range")
     m_c, m_t = control.mean, treatment.mean
@@ -140,8 +158,7 @@ def estimate_pair(
     variance, df = _spread(grad_t - grad_c, covs, dfs)
     if not variance < inf:
         return replace(row, reason="out_of_range")
-    levels = {"control_level": float(level_c), "treatment_level": float(level_t)}
-    row = replace(row, **levels, diff=float(diff))
+    row = _known(row, level_c, level_t)
     if variance <= 0:
         return replace(row, reason="zero_variance")
     se = np.sqrt(variance)

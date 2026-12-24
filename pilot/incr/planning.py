@@ -2,11 +2,20 @@
 
 from dataclasses import dataclass
 from math import ceil, log1p, sqrt
+from numbers import Real
 
 from scipy.optimize import brentq, minimize_scalar
 from scipy.stats import norm
 
-from incr.errors import LARGEST, MAX_UNITS, SMALLEST, OutOfRange, check_alpha, check_alternative
+from incr.errors import (
+    LARGEST,
+    MAX_UNITS,
+    SMALLEST,
+    InvalidArgument,
+    OutOfRange,
+    check_alpha,
+    check_alternative,
+)
 
 MIN_LIFT, MAX_LIFT = 1e-6, 100.0
 
@@ -27,20 +36,23 @@ class Baseline:
     rho: float
 
     def __post_init__(self) -> None:
-        """Refuse a covariate correlation that leaves no variance."""
+        """Refuse a level or sd outside the operating range, or a rho that leaves no variance."""
+        level, sd = self.level, self.sd
+        if sd is None:
+            _check("rate", level, "1e-30 <= rate < 1", ok=SMALLEST <= level < 1)
+        else:
+            _check("mean", level, "1e-30 <= mean <= 1e30", ok=SMALLEST <= level <= LARGEST)
+            _check("sd", sd, "1e-30 <= sd <= 1e30", ok=SMALLEST <= sd <= LARGEST)
         _check("rho", self.rho, "-1 < rho < 1", ok=-1 < self.rho < 1)
 
     @classmethod
     def mean(cls, mean: float, sd: float, *, rho: float = 0.0) -> "Baseline":
         """A mean metric."""
-        _check("mean", mean, "1e-30 <= mean <= 1e30", ok=SMALLEST <= mean <= LARGEST)
-        _check("sd", sd, "1e-30 <= sd <= 1e30", ok=SMALLEST <= sd <= LARGEST)
         return cls(mean, sd, rho)
 
     @classmethod
     def conversion(cls, rate: float, *, rho: float = 0.0) -> "Baseline":
         """A conversion metric, whose spread follows from its rate."""
-        _check("rate", rate, "1e-30 <= rate < 1", ok=SMALLEST <= rate < 1)
         return cls(rate, None, rho)
 
     @classmethod
@@ -119,12 +131,15 @@ def _check_lift(baseline: Baseline, lift: float) -> None:
         _check("lift", lift, "rate * (1 + lift) <= 1", ok=baseline.level * (1 + lift) <= 1)
 
 
-def _check_arms(n_control: float, n_treatment: float | None) -> float:
-    """The treatment arm's size, control's unless given, after refusing sizes out of range."""
+def _check_arms(n_control: float, n_treatment: float | None) -> tuple[int, int]:
+    """Both arm sizes, treatment's being control's unless given, after refusing unusable ones."""
     n_treatment = n_control if n_treatment is None else n_treatment
     for field, n in {"n_control": n_control, "n_treatment": n_treatment}.items():
+        if not isinstance(n, Real) or n % 1:
+            route = f"pass {field} as a whole number of units"
+            raise InvalidArgument("invalid_option", field=field, value=n, route=route)
         _check(field, n, f"1 <= {field} <= 1e9", ok=1 <= n <= MAX_UNITS)
-    return n_treatment
+    return int(n_control), int(n_treatment)
 
 
 def sample_size(
@@ -187,7 +202,7 @@ def power(
     """The power with which arms of the given sizes detect the lift."""
     z = _critical(alpha, alternative)
     _check_lift(baseline, lift)
-    n_treatment = _check_arms(n_control, n_treatment)
+    n_control, n_treatment = _check_arms(n_control, n_treatment)
     achieved = _power(baseline, lift, n_control, n_treatment, z, alternative)
     return Plan(n_control, n_treatment, lift, achieved, alpha, alternative)
 
@@ -203,7 +218,7 @@ def mde(
 ) -> Plan:
     """The lift of smallest magnitude that arms of the given sizes detect with the target power."""
     z = _critical(alpha, alternative)
-    n_treatment = _check_arms(n_control, n_treatment)
+    n_control, n_treatment = _check_arms(n_control, n_treatment)
     _check_target(power)
 
     def excess(lift: float) -> float:

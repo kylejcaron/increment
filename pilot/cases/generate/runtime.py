@@ -32,18 +32,19 @@ SOURCE = (
     "50 digits, Student-t quantiles and tails from R; infinite bounds are 'inf' and '-inf'"
 )
 TOLERANCE = {"rel": 1e-9}
+LIMIT = Fraction(10**30)
 
 
 def moments(arm, columns):
-    """Exact n, mean vector and ddof-1 covariance matrix of one arm's columns."""
+    """Exact n, mean vector and ddof-1 covariance matrix (None for one unit) of an arm."""
     z = [[exact(v) for v in arm[c]] for c in columns]
     n = len(z[0])
     m = [sum(col) / n for col in z]
     k = range(len(columns))
-    s = [
+    s = n > 1 and [
         [sum((z[a][i] - m[a]) * (z[b][i] - m[b]) for i in range(n)) / (n - 1) for b in k] for a in k
     ]
-    return n, m, s
+    return n, m, s or None
 
 
 def student(f, parts, n, alpha, alternative):
@@ -76,7 +77,11 @@ def pair(control, treatment, kind, adjusted, alpha, alternative):
     parts = (0, 1) if kind == "ratio" else (0,)
     arms, columns = (0, 1), range(len(m[0]))
     x = columns[-1]
-    if kind == "ratio" and 0 in (m[0][1], m[1][1]):
+    few = min(n) < 2
+    zero = kind == "ratio" and 0 in (m[0][1], m[1][1])
+    if few and (adjusted or zero):
+        return out | {"reason": "too_few_units"}
+    if zero:
         return out | {"reason": "zero_denominator"}
     theta = dict.fromkeys(parts, Fraction(0))
     if adjusted:
@@ -112,7 +117,15 @@ def pair(control, treatment, kind, adjusted, alpha, alternative):
 
     (lc, dlc), (lt, dlt) = level(0), level(1)
     d = lt - lc
-    out |= {"control_level": float(lc), "treatment_level": float(lt), "diff": float(d)}
+    levels = {"control_level": float(lc), "treatment_level": float(lt), "diff": float(d)}
+    if few:
+        return out | levels | {"reason": "too_few_units"}
+    spreads = [s[k][c][c] for k in arms for c in columns]
+    if max(abs(lc), abs(lt)) > LIMIT or any(
+        v and not 1 / LIMIT**2 <= v <= LIMIT**2 for v in spreads
+    ):
+        return out | {"reason": "out_of_range"}
+    out |= levels
     d_parts = variances(lambda k, c: dlt[k][c] - dlc[k][c])
     if sum(d_parts) == 0:
         return out | {"reason": "zero_variance"}
@@ -212,6 +225,7 @@ def ones(successes, n):
 SMALL_C = {"y": [5.2, 6.1, 4.8, 5.9, 5.5]}
 SMALL_T = {"y": [6.0, 6.9, 5.4, 6.6, 6.3, 5.8]}
 SMALL_U = {"y": [6.89, 9.18, 10.44, 7.34, 11.36, 10.49, 8.8, 9.31, 11.0]}
+SMALL_V = {"y": [6.4, 5.1, 6.8, 5.7, 6.2, 5.6, 7.0]}
 OFFSET_C = {
     "y": [
         999983133,
@@ -265,6 +279,12 @@ RATIO_V = {
     "w": [2, 4, 1, 5, 5, 4, 7, 5, 5],
 }
 RATIO_ZERO = {"y": [0.5, 1.25, 0.0, 2.0, 0.75, 1.5], "w": [0, 0, 0, 0, 0, 0]}
+RATIO_X = {
+    "y": [5.71, 13.02, 8.64, 15.33, 3.12, 10.05, 19.46, 7.58],
+    "w": [2, 5, 3, 6, 1, 4, 7, 3],
+}
+PRICE_C = {"y": [9.99, 19.98, 29.97, 39.96, 49.95], "w": [1, 2, 3, 4, 5]}
+PRICE_T = {"y": [17.98, 8.99, 35.96, 26.97, 53.94], "w": [2, 1, 4, 3, 6]}
 
 WEAK_C = {
     "y": [12.35, 13.06, 7.61, 19.58, 12.1, 8.06, 13.03, 18.17, 11.58, 18.85, 17.33, 11.13],
@@ -292,6 +312,10 @@ STRONG_V = {
     "y": [15.07, 9.66, 15.12, 14.84, 19.31, 7.33, 9.18, 23.91, 9.74, 8.58],
     "x": [10.3, 7.1, 14.0, 13.5, 13.6, 7.4, 12.1, 22.3, 9.8, 6.2],
 }
+STRONG_W = {
+    "y": [11.62, 15.4, 9.31, 13.05, 8.1, 18.2, 10.74, 14.33, 12.0, 9.95, 15.48],
+    "x": [9.1, 14.2, 6.3, 11.8, 4.9, 17.5, 8.0, 12.4, 10.6, 7.2, 15.1],
+}
 BINARY_C = {
     "y": [0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1],
     "x": [2, 4, 1, 0, 5, 2, 2, 1, 3, 1, 3, 2, 2, 1, 6, 3, 2, 2, 2, 4],
@@ -311,21 +335,30 @@ def main():
     """Write the four runtime families."""
     oracle = Path(__file__).parents[3] / "tests/oracles/fixtures/welch_t.json"
     small = {"C": SMALL_C, "T": SMALL_T}
+    negative = {"C": NEGATIVE_C, "T": NEGATIVE_T}
+    huge = {"y": [2e30, 2.5e30, 3e30]}
     mean = [reused(welch) for welch in json.loads(oracle.read_text())["cases"]] + [
         case("offset_1e9", {"C": OFFSET_C, "T": OFFSET_T}),
-        case("three_arms", {"A": SMALL_T, "B": SMALL_C, "D": SMALL_U}, control="B"),
+        case("three_arms", {"A": SMALL_V, "B": SMALL_C, "D": SMALL_U}, control="B"),
         case("greater", small, alternative="greater"),
         case("less", small, alternative="less"),
         case("alpha_0.01", small, alpha=0.01),
+        case(
+            "constant_control", {"C": {"y": [4.0] * 5}, "T": {"y": [4.6, 5.3, 3.9, 5.0, 4.4, 5.8]}}
+        ),
         case("zero_variance", {"C": {"y": [3.0] * 4}, "T": {"y": [3.5] * 5}}),
-        case("nonpositive_level", {"C": NEGATIVE_C, "T": NEGATIVE_T}),
+        case("nonpositive_level", negative),
+        case("nonpositive_level_less", negative, alternative="less"),
+        case("too_few_units", {"C": {"y": [1.0, 2.0, 3.0]}, "T": {"y": [4.0]}}),
+        case("out_of_range", {"C": SMALL_C, "T": huge}),
     ]
     typical = {"C": RATIO_C, "T": RATIO_T}
     ratio = [
         case("typical", typical, "ratio"),
         case("unequal_n", {"C": RATIO_C, "T": RATIO_U}, "ratio"),
-        case("three_arms", typical | {"V": RATIO_V}, "ratio"),
+        case("three_arms", {"C": RATIO_C, "V": RATIO_V, "X": RATIO_X}, "ratio"),
         case("greater", typical, "ratio", alternative="greater"),
+        case("one_ratio_per_arm", {"C": PRICE_C, "T": PRICE_T}, "ratio"),
         case("zero_denominator", {"C": RATIO_C, "T": RATIO_ZERO}, "ratio"),
     ]
     tenth = {"C": ones(12, 120), "T": ones(18, 120)}
@@ -334,6 +367,8 @@ def main():
         case("rate_50", {"C": ones(30, 60), "T": ones(36, 60)}, "conversion"),
         case("unequal_n", {"C": ones(20, 200), "T": ones(9, 60)}, "conversion"),
         case("no_successes", {"C": ones(6, 50), "T": ones(0, 40)}, "conversion"),
+        case("all_successes", {"C": ones(30, 50), "T": ones(50, 50)}, "conversion"),
+        case("sparse", {"C": ones(3, 100), "T": ones(5, 100)}, "conversion"),
         case("less", tenth, "conversion", alternative="less"),
     ]
     strong = {"C": STRONG_C, "T": STRONG_T}
@@ -342,7 +377,8 @@ def main():
         case("weak_covariate", {"C": WEAK_C, "T": WEAK_T}, covariate=True),
         case("strong_covariate", strong, covariate=True),
         case("unequal_n", {"C": STRONG_C, "T": STRONG_U}, covariate=True),
-        case("three_arms", strong | {"V": STRONG_V}, covariate=True),
+        case("three_arms", {"C": STRONG_C, "V": STRONG_V, "W": STRONG_W}, covariate=True),
+        case("greater", strong, covariate=True, alternative="greater"),
         case("ratio", typical, "ratio", covariate=True),
         case("conversion", {"C": BINARY_C, "T": BINARY_T}, "conversion", covariate=True),
         case("constant_covariate", flat, covariate=True),

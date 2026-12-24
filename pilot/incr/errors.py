@@ -1,6 +1,7 @@
 """Refusals, the operating range, and the argument checks shared by estimation and planning."""
 
 from functools import partial
+from numbers import Real
 
 ALTERNATIVES = ("two-sided", "greater", "less")
 MAX_UNITS = 10**9
@@ -54,7 +55,10 @@ class InternalError(Exception):
 
 
 def check_alpha(alpha: float) -> None:
-    """Refuse a significance level outside the operating range."""
+    """Refuse a significance level that is not a number in the operating range."""
+    if not isinstance(alpha, Real):
+        route = "pass alpha as a number, such as 0.05"
+        raise InvalidArgument("invalid_option", field="alpha", value=alpha, route=route)
     if not 1e-6 <= alpha <= 0.5:
         allowed = "1e-6 <= alpha <= 0.5"
         raise OutOfRange(
