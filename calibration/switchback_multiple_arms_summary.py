@@ -338,9 +338,10 @@ def design_cells(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Each design cell's verdict per level key, with its largest judged lower bound and rate.
 
     A level key whose original records' largest judged bound exceeds ``CANDIDATE_FACTOR`` times
-    the level is listed in ``candidates`` and graded from the cell's confirmation records alone. A
-    candidate without them raises ValueError, as do confirmation records of a cell with no
-    candidate and a cell with a missing record.
+    the level is listed in ``candidates``; its rates and bounds come from the cell's confirmation
+    records alone, but it stays ``unsound`` if its original records were. A candidate without
+    confirmation records raises ValueError, as do confirmation records of a cell with no candidate
+    and a cell with a missing record.
     """
     cells = []
     for design, members in _by_design(records).items():
