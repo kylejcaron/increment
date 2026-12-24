@@ -127,7 +127,9 @@ def _arm_results(arms: object) -> tuple[tuple[str, ...], list[Mapping[str, objec
         )
     for key in by_key:
         if not _is_scalar(key):
-            _invalid_results("arms", "must have keys that are nonempty text strings")
+            _invalid_results(
+                "arms", "must have keys that are nonempty strings of valid Unicode text"
+            )
         if _hash_bytes(key) is None:
             _invalid_results("arms", "must have keys shorter than 4 GB when encoded as UTF-8")
     keys = tuple(sorted(by_key))
