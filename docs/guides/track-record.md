@@ -2,7 +2,7 @@
 
 One call summarizes what a program's experiments achieved: their average effect,
 what the next similar experiment may do, how often they won, and which experiments
-were left out and why.
+were left out and why. A second call adds up what the launched ones achieved.
 
 <!-- invisible-code-block: python
 from datetime import UTC, datetime
@@ -263,12 +263,104 @@ from the date given as `pinned_at` when it was
 give it the original date. Rows of a summary table passed as `summaries=` carry no
 date; with `as_of` they are used as they stand and named in a caution.
 
-## The average is not the program's impact
+## What the launched experiments added up to
 
-The average is the effect per account in each experiment's own population and
-window. It does not count how many accounts got each launched change, or for how
-long, so it is not what the program added to the business. To measure that
-directly, compare the program's changes with a [holdout](program-impact.md).
+The average is the effect per account in each experiment. It does not count how
+many accounts got each launched change, so it is not what the program added. For
+that, give the number of accounts that got each launched change:
+
+```python
+import polars as pl
+
+exposure = pl.DataFrame(
+    {
+        "experiment_id": ["checkout-01", "checkout-03", "checkout-06", "checkout-09"],
+        "units": [42_000, 18_500, 61_000, 9_000],
+    }
+)
+impact = record.shipped_impact(exposure)
+print(f"95% range: {impact.lower:+,.0f} to {impact.upper:+,.0f} USD, {impact.label}")
+print(f"Best guess: {impact.total:+,.0f} USD")
+print(f"Measured effects added up: {impact.unadjusted_total:+,.0f} USD")
+```
+
+<!-- output -->
+```text
+95% range: +196,976 to +310,247 USD, over each account's first 28 days after assignment
+Best guess: +253,478 USD
+Measured effects added up: +272,243 USD
+```
+
+`exposure` has one row per launched experiment: its `experiment_id`, and `units`,
+how many accounts got its change in the period you report. Other columns are
+ignored, so a table from your warehouse works as it is. Listing an experiment says
+it launched: `checkout-09` has no launch recorded, so it counts and a caution
+names it.
+
+The total multiplies each experiment's true effect per account by its accounts and
+adds them up. An effect is what an experiment measured over each account's first
+28 days after assignment, so the total covers those 28 days once per account. It
+is not extended to later months. Read the range first: the true total of these
+launches should lie in it. The best guess is the model's estimate of that total.
+
+**Why the total is corrected.** Experiments are launched because their results
+looked good, and part of a good result is luck, so launched experiments read high.
+Adding up their measured effects, `impact.unadjusted_total`, keeps all that luck.
+The total instead takes each launched experiment's effect from the model behind
+the next-experiment line, fitted to every included experiment, wins and losses
+alike, which takes most of the luck back out. The average corrects only
+experiments checked as they ran because it includes every experiment, so lucky
+highs and lows cancel; a total of launches includes only the highs.
+`impact.rows` lists each experiment's units and its measured and corrected effect
+per account.
+
+**Which launched experiments count:**
+
+- **Counted:** each experiment listed in `exposure` with its units. Zero units add
+  zero.
+- **Left out, named on its row:** an experiment the track record left out, one
+  recorded as not launched (however long ago), and one listed without units. A
+  launch recorded in the archive but missing from `exposure` is left out too, and
+  a caution counts them: add its units to count it.
+- **Ignored, named in a caution:** IDs that are not experiments of this record,
+  such as another program's or one registered after the record's date.
+- **Refused:** a repeated ID, negative or infinite units, or a table with rows but
+  none of this record's experiments. The error lists every row to correct.
+
+The total uses only what the record holds, so a launch recorded after the record
+was taken does not change it. To report a past period, take the record with
+`as_of=`.
+
+**When there is no total.** With fewer than two usable experiments, or when no
+listed experiment counts with units above zero, `total`, `lower`, `upper` and
+`unadjusted_total` are `None` and `impact.reason` says why. `impact.rows` still
+lists each experiment.
+
+**What it assumes.** Launched changes add up without overlapping: two changes to
+the same checkout page may not. When the range includes zero, a caution reads "Too
+early to say these launches added up to a gain." Below 10 experiments a caution
+says the range leans on the model's assumptions. If you held out a group from the
+program's changes, [measure that holdout](program-impact.md): it measures what the
+program changed directly and is stronger evidence.
+
+**How often the range holds.** On simulated programs whose effects followed the
+model, the range held the true total 95% of the time with 500 experiments (547 of
+576 programs), 94% with 30 (449 of 478) and 96% with 10 (363 of 379). Programs
+whose effects were mostly small with a few very large winners, or very lopsided,
+held it less often with 500 experiments: as low as 81% (80 programs each), and
+there the total mostly read low. Adding up the measured effects of the launched
+experiments held the true total only 17% of the time with 500 experiments, even
+when effects followed the model. See the
+[validation record](../reference/validation-evidence.md#ev-shipped-impact).
+
+To see the total and each launched experiment, with every reason and caution in
+words, make a table:
+
+```python
+from increment.tables import shipped_impact_table
+
+table = shipped_impact_table(impact)
+```
 
 ## When to use something else
 

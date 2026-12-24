@@ -74,6 +74,22 @@ the same measured difference and interval. `not_rejected` means the check
 found no mismatch, not that assignment was proved valid. `None` means no
 check was recorded, as when missing outcomes prevent the analysis from running.
 
+## A holdout or a total of launched experiments
+
+A holdout measures what the program's changes did. The comparison was randomized,
+so nothing is assumed about how the changes were chosen or whether they overlap.
+Use it when you held out a group.
+
+Without a holdout, a program's
+[track record](track-record.md#what-the-launched-experiments-added-up-to) can add
+up its launched experiments: `record.shipped_impact(exposure)` multiplies each
+launched experiment's effect by the units that got its change, over the
+experiments' own measurement window, and corrects for launching experiments with
+good results. It assumes the launched changes add up without overlapping. On
+simulated programs whose effects followed its model, its 95% range held the true
+total 94% to 96% of the time; with 500 experiments and a few very large winners or
+very lopsided effects, as little as 81%.
+
 ## Compare decision policies
 
 If you assigned markets to policies, use `estimand="decision_policy_itt"`, `assignment_unit="market"` and two distinct `ImpactCondition(kind="ship_policy", ...)` versions. Supply one outcome per original market for the same window. For example, using orders per market gives every assigned market equal weight. It does not estimate the effect per user. If rollout in one market can change another market's outcome, this independent-unit analysis doesn't apply.

@@ -90,6 +90,8 @@ from increment.kernel.contracts import contract_hash, method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
+    DUPLICATE_ENTRY,
+    MISSING_ENTRY,
     FrameRow,
     check_rows,
     frame_rows,
@@ -169,18 +171,6 @@ _Hash = Annotated[str, StringConstraints(strict=True, pattern=r"^sha256:[0-9a-f]
 _Count = Annotated[int, Field(strict=True, ge=0)]
 _Time = Annotated[AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
-_MISSING = RefusalSpec(
-    "portfolio.archive.missing_entry",
-    InvalidRequestError,
-    template="The experiment archive has no {kind} {name!r}; {action}.",
-    # The public method refused; from register_frame, the table row.
-    keys=frozenset({"model"}),
-)
-_DUPLICATE = RefusalSpec(
-    "portfolio.archive.duplicate_entry",
-    InvalidRequestError,
-    template="Found an existing {kind} {name!r}; {action}.",
-)
 _REGISTER_DUPLICATE = "pass replace=True to correct its declared fields"
 _FRAME_DUPLICATE = (
     "remove the repeated row, or correct that experiment with register(..., replace=True)"
@@ -702,7 +692,7 @@ def _required_rule(
     rule = _effective_rule(entry, program)
     if rule is None:
         refuse(
-            _MISSING,
+            MISSING_ENTRY,
             model=method,
             kind="decision rule for experiment",
             name=experiment_id,
@@ -727,7 +717,7 @@ def _refuse_redating(
         return
     if before != after and before[:2] == after[:2]:
         refuse(
-            _DUPLICATE,
+            DUPLICATE_ENTRY,
             kind=f"decision recorded under rule {after[0]!r} for experiment",
             name=experiment_id,
             action=("remove that decision with remove_event, or keep the rule's rule_available_at"),
@@ -787,7 +777,7 @@ class ExperimentArchive:
         resolved, paired = cls._paths(path, paired_dir)
         if resolved.exists():
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind="file",
                 name=str(resolved),
                 action="open it with ExperimentArchive.open",
@@ -806,7 +796,7 @@ class ExperimentArchive:
             archive, digest = _read(resolved)
         except FileNotFoundError:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.open",
                 kind="file",
                 name=str(resolved),
@@ -899,7 +889,7 @@ class ExperimentArchive:
         if current is not None:
             if not replace:
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind="program",
                     name=name,
                     action="pass replace=True to correct its declared fields",
@@ -909,7 +899,7 @@ class ExperimentArchive:
                 declared_dropped = sorted(dropped & entry.methods.keys())
                 if entry.program == name and declared_dropped:
                     refuse(
-                        _DUPLICATE,
+                        DUPLICATE_ENTRY,
                         kind="program",
                         name=name,
                         action=_dropped_declaration(experiment_id, entry, declared_dropped[0]),
@@ -919,7 +909,7 @@ class ExperimentArchive:
             )
             if has_run and not _only_adds_metrics_or_rule(current, program):
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind="program",
                     name=name,
                     action=(
@@ -1067,7 +1057,7 @@ class ExperimentArchive:
             if replace:
                 if experiment_id in replaced:
                     refuse(
-                        _DUPLICATE,
+                        DUPLICATE_ENTRY,
                         kind="experiment",
                         name=experiment_id,
                         field="experiment_id",
@@ -1076,7 +1066,7 @@ class ExperimentArchive:
                 replaced.add(experiment_id)
                 if experiment_id not in self._entries:
                     refuse(
-                        _MISSING,
+                        MISSING_ENTRY,
                         model=model,
                         field="experiment_id",
                         kind="experiment",
@@ -1097,7 +1087,7 @@ class ExperimentArchive:
             if experiment_id in refused:
                 # An earlier row with this ID refused, so its repeat is caught here.
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind="experiment",
                     name=experiment_id,
                     field="experiment_id",
@@ -1116,7 +1106,7 @@ class ExperimentArchive:
         _require_name(model, "program", program)
         if program not in self._programs:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=model,
                 field="program",
                 kind="program",
@@ -1196,7 +1186,7 @@ class ExperimentArchive:
         current = self._entries.get(experiment_id)
         if current is not None and not replace:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind="experiment",
                 name=experiment_id,
                 field="experiment_id" if table_row else "experiment",
@@ -1285,11 +1275,13 @@ class ExperimentArchive:
             if seen and entry.methods != current.methods:
                 refuse(_METHOD_FIXED, name=experiment_id, action=_METHOD_FIXED_ROUTE)
             if current.run is not None and not _only_corrects_availability_or_rule(current, entry):
-                refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
+                refuse(
+                    DUPLICATE_ENTRY, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN
+                )
             if program != current.program and (current.excluded or current.removed_runs):
                 # Its exclusion or removed runs belong to the original program's record.
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind="experiment",
                     name=experiment_id,
                     action="its history stays with its program; register it under a new ID",
@@ -1338,7 +1330,7 @@ class ExperimentArchive:
         entry = self._entries.get(experiment_id)
         if entry is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.add_run",
                 kind="experiment",
                 name=experiment_id,
@@ -1346,14 +1338,14 @@ class ExperimentArchive:
             )
         if entry.excluded is not None:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind=_EXCLUDED,
                 name=experiment_id,
                 action="it is excluded, so a run cannot be added to it",
             )
         if entry.run is not None:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run before adding another",
@@ -1445,7 +1437,7 @@ class ExperimentArchive:
         entry = self._entries.get(experiment_id)
         if entry is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.remove_run",
                 kind="experiment",
                 name=experiment_id,
@@ -1453,7 +1445,7 @@ class ExperimentArchive:
             )
         if entry.run is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.remove_run",
                 kind="run for experiment",
                 name=experiment_id,
@@ -1465,7 +1457,7 @@ class ExperimentArchive:
             for row in entry.removed_runs
         ):
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind="removed run",
                 name=removed.run_id,
                 action="it was already removed at that time; pass a different at=",
@@ -1499,7 +1491,7 @@ class ExperimentArchive:
         entry = self._entries.get(experiment_id)
         if entry is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.exclude",
                 kind="experiment",
                 name=experiment_id,
@@ -1507,14 +1499,14 @@ class ExperimentArchive:
             )
         if entry.run is not None:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind="run for experiment",
                 name=experiment_id,
                 action="remove it with remove_run first, which records when and why",
             )
         if entry.excluded is not None:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind=_EXCLUDED,
                 name=experiment_id,
                 action=f"it was excluded on {entry.excluded.at.date().isoformat()}",
@@ -1615,7 +1607,7 @@ class ExperimentArchive:
         entry = self._entries.get(experiment_id)
         if entry is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=method,
                 kind="experiment",
                 name=experiment_id,
@@ -1696,7 +1688,7 @@ class ExperimentArchive:
             if repeated and experiment_id in refused:
                 # An earlier row of this event refused, so its repeat is caught here.
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind=f"{label} recorded for experiment",
                     name=experiment_id,
                     action=_EVENT_FRAME_DUPLICATE,
@@ -1730,7 +1722,7 @@ class ExperimentArchive:
             repeated, kept = row in recorded, (*recorded, row)
         if repeated:
             refuse(
-                _DUPLICATE,
+                DUPLICATE_ENTRY,
                 kind=f"{label} recorded for experiment",
                 name=experiment_id,
                 action=_EVENT_FRAME_DUPLICATE if table_row else _RECORD_DUPLICATE,
@@ -1761,7 +1753,7 @@ class ExperimentArchive:
             found, kept = row in recorded, tuple(item for item in recorded if item != row)
         if not found:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=method,
                 kind=f"recorded {label} equal to the one given for experiment",
                 name=experiment_id,
@@ -1872,7 +1864,7 @@ class ExperimentArchive:
         }
         if not programs:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=method,
                 kind="intervention class",
                 name=intervention_class,
@@ -2186,6 +2178,7 @@ class ExperimentArchive:
             without_rule=without_rule,
             undated=() if as_of is None else read.summary_rows.used,
             window=self._programs[program].observation_window,
+            unit=self._programs[program].randomization_unit,
             as_of=cutoff,
         )
 
@@ -2247,7 +2240,7 @@ class ExperimentArchive:
             None
             if summaries is None
             else read_summaries(
-                summaries, method=method, members=roster.members, duplicate=_DUPLICATE
+                summaries, method=method, members=roster.members, duplicate=DUPLICATE_ENTRY
             )
         )
         # Every experiment's evidence is chosen before any run is read or row computed:
@@ -2407,7 +2400,7 @@ class ExperimentArchive:
         for experiment_id, entry in entries:
             if _excluded(entry, at):
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind=_EXCLUDED,
                     name=experiment_id,
                     action="leave it out of experiments=; the set records its exclusion",
@@ -2455,7 +2448,7 @@ class ExperimentArchive:
                 entry = self._entries.get(experiment_id)
                 if entry is None or entry.program != program:
                     refuse(
-                        _MISSING,
+                        MISSING_ENTRY,
                         model=method,
                         kind=f"experiment in program {program!r} named",
                         name=experiment_id,
@@ -2517,7 +2510,7 @@ class ExperimentArchive:
             entry = self._entries.get(member.experiment_id)
             if entry is None:
                 refuse(
-                    _MISSING,
+                    MISSING_ENTRY,
                     model=method,
                     kind="experiment",
                     name=member.experiment_id,
@@ -2611,7 +2604,7 @@ class ExperimentArchive:
             entry = self._entries.get(experiment_id)
             if entry is None:
                 refuse(
-                    _MISSING,
+                    MISSING_ENTRY,
                     model=method,
                     kind="experiment",
                     name=experiment_id,
@@ -2887,7 +2880,7 @@ class ExperimentArchive:
         declared = self._programs.get(program)
         if declared is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=method,
                 kind="program",
                 name=program,
@@ -2912,7 +2905,7 @@ class ExperimentArchive:
             entry = self._entries.get(experiment_id)
             if entry is None or entry.program != program:
                 refuse(
-                    _MISSING,
+                    MISSING_ENTRY,
                     model=method,
                     kind=f"experiment in program {program!r} named",
                     name=experiment_id,
@@ -2920,7 +2913,7 @@ class ExperimentArchive:
                 )
             if at is not None and not _registered_by(_timeline(experiment_id, entry, declared), at):
                 refuse(
-                    _MISSING,
+                    MISSING_ENTRY,
                     model=method,
                     kind=f"experiment registered by {utc_iso(at)} named",
                     name=experiment_id,
@@ -2928,7 +2921,7 @@ class ExperimentArchive:
                 )
             if experiment_id in selected:
                 refuse(
-                    _DUPLICATE,
+                    DUPLICATE_ENTRY,
                     kind="selected experiment",
                     name=experiment_id,
                     action="list each experiment once in experiments=",
@@ -2977,7 +2970,7 @@ class ExperimentArchive:
         measure = self._programs[program].metrics.get(metric)
         if measure is None:
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=method,
                 kind=f"metric in program {program!r} named",
                 name=metric,
@@ -3052,7 +3045,7 @@ class ExperimentArchive:
                 payload = canonical_json_loads(path.read_bytes().decode("utf-8"))
             except FileNotFoundError:
                 refuse(
-                    _MISSING,
+                    MISSING_ENTRY,
                     model=method,
                     kind="paired summary for experiment",
                     name=experiment_id,
@@ -3088,7 +3081,7 @@ class ExperimentArchive:
             refuse(_CHANGED, path=str(self._path))
         if not self._path.parent.is_dir():
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model="ExperimentArchive.save",
                 kind="directory",
                 name=str(self._path.parent),
@@ -3170,7 +3163,7 @@ def _stored_methods(
                 else "keeps its declared method for it; clear it with methods={}"
             )
             refuse(
-                _MISSING,
+                MISSING_ENTRY,
                 model=model,
                 kind="metric",
                 name=metric,

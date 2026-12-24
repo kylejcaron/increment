@@ -18,6 +18,7 @@ mathematical guarantee.
 | Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
 | Replication synthesis past 30 experiments | [EV-REPLICATION-SYNTHESIS-LARGE-K](#ev-replication-synthesis-large-k) |
 | A program's track record | [EV-PROGRAM-TRACK-RECORD](#ev-program-track-record) |
+| What launched experiments added up to | [EV-SHIPPED-IMPACT](#ev-shipped-impact) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -533,6 +534,33 @@ the plain average. The caution `track_record.many_monitored` marks sets past
 `m^2 / K = 50`. Report: `helper:calibration/reports/program_track_record_share.json`;
 regenerate it with
 `uv run python -m calibration.program_track_record_share --output <path>`.
+
+### EV-SHIPPED-IMPACT
+
+**Public workflow:** `increment.portfolio.TrackRecord.shipped_impact`: the 95% range
+for the sum over launched experiments of units times true effect, from the model of
+every included experiment ([guide](../guides/track-record.md#what-the-launched-experiments-added-up-to)).
+The rule below is checked against the committed report by
+`tests/calibration/test_shipped_impact.py::test_model_drawn_programs_cover_the_shipped_total`.
+
+**Coverage:** Seed `2026122320`. Programs of 10, 30 and 500 experiments, 10% or 30%
+of them checked as they ran, standard errors varying tenfold and units a hundredfold,
+launching every significant win or each with chance .7. Pass rule: with effects drawn
+from the model, the exact two-sided 95% interval on pooled coverage lies above .90 at
+each size. It passed: 547 of 576 programs that launched something at 500
+experiments, 449 of 478 at 30 and 363 of 379 at 10. Other effect laws were measured,
+40 programs per cell; pooled over the two launch rules (80 programs each), coverage
+at 500 experiments ranged from 81% (skewed lognormal effects, 30% checked as they
+ran) to 99%, with the total reading low in 13 of 14 such groups. No cell fell below
+.75. Adding up the measured effects of the launched experiments covered 17% at 500
+experiments with effects drawn from the model.
+
+**Protocol and artifacts:** `helper:calibration/protocols/shipped_impact.md`
+(SHA-256 `f0cc85ab8016ef7d12bd59622ede26d16367ae44538ededd9caa86a813205780`,
+committed at `00519c923`); `helper:calibration/reports/shipped_impact.json`
+(SHA-256 `0fad405fd4059673225bc19dfc3f4c1ab43296c275c6196662cf321e19b428e1`). Run
+`uv run python -m calibration.shipped_impact --output <path>` to regenerate it.
+Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
 
 
 ### EV-QUANTILE-QBINOM

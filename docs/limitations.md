@@ -1955,6 +1955,13 @@ The average describes these experiments: it is not a forecast, and it is not the
 program's impact, since it does not count how many units received each launched
 change.
 
+The total of launched experiments (`shipped_impact`) adds each launched change's
+effect over one observation window, assuming the changes do not overlap. Its range
+held the true total 94% to 96% of the time on simulated programs whose effects
+followed its model, and as little as 81% with 500 experiments and a few very large
+winners or very lopsided effects, where the total mostly read low
+([measured](reference/validation-evidence.md#ev-shipped-impact)).
+
 ### Meta-analysis can be anticonservative at small K
 
 Pooled intervals for segments use a DerSimonian–Laird heterogeneity estimate with an unmodified

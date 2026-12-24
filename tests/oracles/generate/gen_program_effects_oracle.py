@@ -12,10 +12,10 @@ Gauss-Legendre panels in ``s`` and ``d``, and one Gauss-Legendre rule in ``p``, 
 exact because every integrand is a polynomial of degree at most ``K + 1`` in ``p``.
 
 The next experiment's true effect is the mixture of Normals averaged over the grid. The
-mean true effect of the rows is read from its characteristic function: given the
-hyperparameters each true effect is a two-part Normal mixture, so the conditional
-characteristic function is a product over rows. Gil-Pelaez inversion with midpoint
-frequencies gives its distribution function.
+mean true effect of the rows, and a weighted total of them, are read from their
+characteristic function: given the hyperparameters each true effect is a two-part Normal
+mixture, so the conditional characteristic function is a product over rows. Gil-Pelaez
+inversion with midpoint frequencies gives its distribution function.
 
 Every stored value is computed twice, the second time with every step halved; the
 fixture records the largest change. Uses no increment code.
@@ -62,6 +62,16 @@ def cases():
         ),
         "big_winners": ([round(float(v), 6) for v in winners], [1.0] * 30),
     }
+
+
+# Weighted totals: units of one, two and every experiment.
+WEIGHTS = {
+    "mixed_sizes": {
+        "one": [0, 0, 0, 0, 0, 0, 25, 0],
+        "two": [0, 0, 0, 60, 0, 0, 0, 2],
+        "all": [30, 3, 50, 1, 20, 7, 2, 100],
+    }
+}
 
 
 def panels(lo, hi, count, *, graded=False):
@@ -254,16 +264,24 @@ def row_parts(y, se, t, sl):
     return r1, mu + c0 * r, mu + c1 * r, c0 * v, c1 * v
 
 
-def average_effect(y, se, t, *, frequencies):
+def average_effect(y, se, t, *, frequencies, weights=None):
+    """Posterior of ``sum_i weights[i] theta_i``, by default the mean of every row.
+
+    It is solved for weights summing to one, the scale the frequency grid is set for,
+    and scaled back."""
     y, se = np.asarray(y), np.asarray(se)
     k = len(y)
+    weights = np.full(k, 1 / k) if weights is None else np.asarray(weights, dtype=float)
+    used = weights > 0
+    mass = float(weights.sum())
+    y, se, weights = y[used], se[used], weights[used] / mass
     first = second = 0.0
     for start in range(0, len(t["w"]), 4096):
         sl = slice(start, start + 4096)
         r1, m0, m1, v0, v1 = row_parts(y, se, t, sl)
-        mean = ((1 - r1) * m0 + r1 * m1).sum(axis=1) / k
-        var = ((1 - r1) * (v0 + m0**2) + r1 * (v1 + m1**2)).sum(axis=1)
-        var = (var - (((1 - r1) * m0 + r1 * m1) ** 2).sum(axis=1)) / k**2
+        mean = (((1 - r1) * m0 + r1 * m1) * weights).sum(axis=1)
+        var = (1 - r1) * (v0 + m0**2) + r1 * (v1 + m1**2) - ((1 - r1) * m0 + r1 * m1) ** 2
+        var = (var * weights**2).sum(axis=1)
         first += t["w"][sl] @ mean
         second += t["w"][sl] @ (var + mean**2)
     center = float(first)
@@ -274,10 +292,11 @@ def average_effect(y, se, t, *, frequencies):
         for start in range(0, len(t["w"]), 512):
             sl = slice(start, start + 512)
             r1, m0, m1, v0, v1 = row_parts(y, se, t, sl)
-            uk = u[None, None, :] / k
+            uk = u[None, None, :] * weights[None, :, None]
             base = (
-                1j * uk[0] * (m0 - center).sum(axis=1)[:, None]
-                - 0.5 * uk[0] ** 2 * v0.sum(axis=1)[:, None]
+                1j * u * (m0 * weights).sum(axis=1)[:, None]
+                - 1j * u * center
+                - 0.5 * u**2 * (v0 * weights**2).sum(axis=1)[:, None]
             )
             step = np.exp(1j * uk * (m1 - m0)[:, :, None] - 0.5 * uk**2 * (v1 - v0)[:, :, None])
             factor = np.prod(1 - r1[:, :, None] + r1[:, :, None] * step, axis=1)
@@ -289,15 +308,17 @@ def average_effect(y, se, t, *, frequencies):
         cf, mass=1.0, center=0.0, sd=sd, period=period, nyquist=nyquist
     )
     span = 12 * sd
+    lower = center + brentq(lambda x: lower_tail(x) - 0.025, -span, span, xtol=1e-13)
+    upper = center + brentq(lambda x: upper_tail(x) - 0.025, -span, span, xtol=1e-13)
     return {
-        "estimate": center,
-        "lower": center + brentq(lambda x: lower_tail(x) - 0.025, -span, span, xtol=1e-13),
-        "upper": center + brentq(lambda x: upper_tail(x) - 0.025, -span, span, xtol=1e-13),
+        "estimate": mass * center,
+        "lower": mass * lower,
+        "upper": mass * upper,
         "frequencies": used,
     }
 
 
-def solve(y, se, *, refine):
+def solve(name, y, se, *, refine):
     y, se = np.asarray(y, dtype=float), np.asarray(se, dtype=float)
     a = 3 * float(np.median(se))
     p_rule = leggauss(len(y) // 2 + 3)
@@ -316,6 +337,10 @@ def solve(y, se, *, refine):
     return {
         "next_effect": next_effect(table, step=step, frequencies=frequencies),
         "average_effect": average_effect(y, se, table, frequencies=frequencies),
+        "weighted_total": {
+            label: average_effect(y, se, table, frequencies=frequencies, weights=weights)
+            for label, weights in WEIGHTS.get(name, {}).items()
+        },
         "grid": {
             "mu": [*mu_box, mu_steps],
             "s": [*s_box, 8 * refine * ORDER],
@@ -331,7 +356,7 @@ def run(job):
     name, refine = job
     y, se = cases()[name]
     start = time.perf_counter()
-    result = solve(y, se, refine=refine)
+    result = solve(name, y, se, refine=refine)
     result["seconds"] = round(time.perf_counter() - start, 1)
     return result
 
@@ -362,12 +387,22 @@ def main():
         change["average_effect.estimate"] = abs(
             fine["average_effect"]["estimate"] - base["average_effect"]["estimate"]
         ) / (fine["average_effect"]["upper"] - fine["average_effect"]["lower"])
+        totals = {}
+        for label, weights in WEIGHTS.get(name, {}).items():
+            got, rough = fine["weighted_total"][label], base["weighted_total"][label]
+            width = got["upper"] - got["lower"]
+            for key in ("estimate", "lower", "upper"):
+                change[f"weighted_total.{label}.{key}"] = abs(got[key] - rough[key]) / width
+            totals[label] = {"weights": weights, "total": got["estimate"]} | {
+                key: got[key] for key in ("lower", "upper")
+            }
         stored = ("probability_increase", "estimate", "lower", "upper")
         fixture["cases"][name] = {
             "y": list(y),
             "se": list(se),
             "next_effect": {k: v for k, v in fine["next_effect"].items() if k in stored},
             "average_effect": {k: v for k, v in fine["average_effect"].items() if k in stored},
+            **({"weighted_total": totals} if totals else {}),
             "grid": {
                 **fine["grid"],
                 "next_effect_narrow_mass": fine["next_effect"]["narrow_mass"],

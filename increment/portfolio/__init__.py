@@ -57,7 +57,7 @@ from increment.portfolio.program_report import (
     summarize_program,
 )
 from increment.portfolio.relationships import TrialRelationship, estimate_trial_relationship
-from increment.portfolio.track_record import TrackRecord
+from increment.portfolio.track_record import ShippedImpact, TrackRecord
 
 __all__ = [
     "ArchivedMetric",
@@ -96,6 +96,7 @@ __all__ = [
     "ReplicationResult",
     "ShipEvidence",
     "ShipRule",
+    "ShippedImpact",
     "TerminalDecision",
     "TerminalEValue",
     "TrackRecord",

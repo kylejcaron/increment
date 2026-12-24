@@ -70,6 +70,7 @@ expected_context: Expected context to validate against.
 experiment_id: Stable identifier for the analyzed experiment.
 experiment_name: Name of the experiment definition.
 exploratory_metrics: Metrics included in an exploratory family.
+exposure: Table of launched experiments and how many units got each change.
 exposure_date: Column recording exposure timing.
 extensions: Optional artifact evidence extensions.
 factor: Name of a declared adjustment factor.

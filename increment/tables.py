@@ -79,7 +79,7 @@ if TYPE_CHECKING:
         DeltaConversionEvidence,
         RelativeConfidenceSet,
     )
-    from increment.portfolio.track_record import TrackRecord
+    from increment.portfolio.track_record import ShippedImpact, TrackRecord
     from increment.result_envelope import AnalysisEnvelope
     from increment.synthesis import SynthesisResult, _ComponentQualification
     from increment.winsor import WinsorConfidenceSet
@@ -2740,15 +2740,15 @@ def _neutral_role(*_: object) -> Literal["neutral"]:
     return "neutral"
 
 
-def _effect_decimals(ranges: Iterable[tuple[float | None, float | None]]) -> int:
-    """Decimals, at least 2, that show the narrowest range's width to two digits."""
+def _effect_decimals(ranges: Iterable[tuple[float | None, float | None]], least: int = 2) -> int:
+    """Decimals, at least ``least``, that show the narrowest range's width to two digits."""
     widths = [
         upper - lower
         for lower, upper in ranges
         if lower is not None and upper is not None and math.isfinite(upper - lower)
     ]
     narrowest = min((width for width in widths if width > 0), default=1.0)
-    return max(2, 1 - math.floor(math.log10(narrowest)))
+    return max(least, 1 - math.floor(math.log10(narrowest)))
 
 
 def synthesis_table(
@@ -3144,10 +3144,154 @@ def track_record_table(
     )
 
 
+# Shipped impact cautions that name experiments, completing "<lead>: <names>. <sentence>".
+_SHIPPED_LEADS = {
+    "shipped_impact.launch_from_exposure": (
+        "Counted from the exposure table alone",
+        "No launch is recorded for them; listing an experiment in the table says it launched.",
+    ),
+    "shipped_impact.launches_not_in_exposure": (
+        "Launched but not in the exposure table, so left out",
+        "Add a row with each one's units to count it.",
+    ),
+    "shipped_impact.not_in_record": (
+        "Ignored",
+        "They are not experiments of this track record: another program's, registered after "
+        "the record's date, or not selected.",
+    ),
+}
+_SHIPPED_TOO_EARLY = "Too early to say these launches added up to a gain."
+_SHIPPED_ADDITIVE = (
+    "The total assumes launched changes add up without overlapping. A holdout measured with "
+    "measure_impact is stronger evidence of what the program changed."
+)
+
+
+def _shipped_caution_note(caution: EvidenceReason) -> str:
+    """A shipped impact caution's sentence, led by what it names."""
+    code, context = caution.code, caution.context
+    if (lead := _SHIPPED_LEADS.get(code)) is not None:
+        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        return f"{lead[0]}: {names}. {lead[1]}"
+    if code == "shipped_impact.range_includes_zero":
+        return f"The 95% range includes zero. {_SHIPPED_TOO_EARLY}"
+    k = cast(int, context["experiments"])
+    return (
+        f"Only {k:,} experiments. Below 10, the range leans on the model's assumptions about "
+        "how effects vary between experiments."
+    )
+
+
+def _shipped_left_out_reason(reason: EvidenceReason) -> str:
+    """Why one launched experiment does not count in the total."""
+    code, context = reason.code, reason.context
+    if code == "shipped_impact.not_in_exposure":
+        return "Launched, but not in the exposure table, so how many units got it is unknown."
+    if code == "shipped_impact.not_launched":
+        day = datetime.fromisoformat(cast(str, context["confirmed_at"])).date().isoformat()
+        return f"Recorded as not launched on {day}."
+    if code == "shipped_impact.units_missing":
+        return "Its units are missing from the exposure table."
+    return f"Left out of the track record. {_track_left_out_reason(reason)}"
+
+
+def _shipped_total_reason(reason: EvidenceReason) -> str:
+    """Why the total is not shown."""
+    if reason.code == "shipped_impact.no_units":
+        return (
+            "Not shown: no experiment in the exposure table could be counted with units above zero."
+        )
+    return _track_line_reason(reason)
+
+
+def _unit_count(units: float) -> str:
+    return f"{units:,.0f}" if units.is_integer() else f"{units:,}"
+
+
+def shipped_impact_table(
+    impact: ShippedImpact,
+    *,
+    title: str | None = None,
+    subtitle: str | None = None,
+    theme: Theme | None = None,
+) -> CoefTable:
+    """Show what a program's launched experiments added up to: the total's 95% range and
+    best guess, then each launched experiment, counted or left out with why.
+
+    Each experiment's line is its part of the total: its units times its effect per unit.
+    Notes below the table name each experiment a caution covers and what it means. The
+    subtitle defaults to the record's date.
+    """
+    require_tables("shipped_impact_table")
+    import coeftable as ct
+    import pandas as pd
+    from coeftable.theme import DEFAULT
+
+    decimals = _effect_decimals([(impact.lower, impact.upper)], least=0)
+    fmt = ct.Number(decimals=decimals, signed=True)
+    if impact.reason is None:
+        assert impact.total is not None and impact.unadjusted_total is not None
+        assert impact.lower is not None and impact.upper is not None
+        total_range = f"{fmt(impact.lower)} to {fmt(impact.upper)}"
+        total_guess = fmt(impact.total)
+        total_note = (
+            f"Each counted experiment's units times its true effect, {impact.label}. Corrected "
+            "for launching experiments with good results; their measured effects add up to "
+            f"{fmt(impact.unadjusted_total)}."
+        )
+    else:
+        total_range = total_guess = _WITHHELD
+        total_note = _shipped_total_reason(impact.reason)
+    rows: list[tuple[str, str, str, str, str]] = [
+        ("Launched experiments", "Total", total_range, total_guess, total_note)
+    ]
+    for row in impact.rows:
+        if row.reason is not None:
+            guess, note = "Left out", _shipped_left_out_reason(row.reason)
+        else:
+            assert row.units is not None and row.measured is not None
+            guess = _WITHHELD if row.corrected is None else fmt(row.units * row.corrected)
+            note = f"Units: {_unit_count(row.units)}. As measured: {fmt(row.units * row.measured)}."
+        rows.append(("Each launched experiment", row.experiment_id, "", guess, note))
+
+    groups, labels, ranges, guesses, notes = zip(*rows, strict=True)
+    frame = pd.DataFrame(
+        {
+            "__group": groups,
+            "Line": [_markdown_literal(label) for label in labels],
+            **{
+                f"__{name}": [escape_html(_markdown_literal(text), quote=True) for text in texts]
+                for name, texts in (("range", ranges), ("guess", guesses), ("note", notes))
+            },
+        }
+    )
+    source_notes = [_shipped_caution_note(caution) for caution in impact.cautions]
+    table = (
+        _readout_coef_table_type(ct.CoefTable)(
+            frame,
+            rows="Line",
+            groups="__group",
+            source_notes=[escape_html(note) for note in (*source_notes, _SHIPPED_ADDITIVE)],
+            theme=theme if theme is not None else replace(DEFAULT, neutral="#386ba8"),
+            color_rule=_neutral_role,
+        )
+        .passthrough("95% range", "__range")
+        .passthrough("Best guess", "__guess")
+        .passthrough("Note", "__note")
+    )
+    return table.header(
+        "Shipped impact" if title is None else title,
+        f"As of {impact.as_of.astimezone(UTC).date().isoformat()}"
+        if subtitle is None
+        else subtitle,
+    )
+
+
 __all__ = [
     "contrast_results_to_readout",
     "estimates_to_readout",
     "readout_table",
+    "shipped_impact_table",
     "synthesis_table",
     "track_record_table",
     "trend_table",

@@ -93,6 +93,17 @@ class PosteriorAverage:
     upper: float
 
 
+@dataclass(frozen=True, slots=True)
+class WeightedTotal:
+    """Posterior mean and central 95% range of a weighted sum of true effects under the
+    fitted model, and each fitted experiment's posterior mean true effect."""
+
+    total: float
+    lower: float
+    upper: float
+    effects: tuple[float, ...]
+
+
 def _group_logs(q: _Array) -> tuple[_Array, _Array]:
     """``log p`` and ``log(1 - p)`` for ``p = expit(q) / 2``."""
     return log_expit(q) + _LOG_HALF, np.log1p(expit(-q)) + _LOG_HALF
@@ -447,6 +458,42 @@ class ProgramEffects:
         se = sqrt(variance)
         half = _NORMAL_975 * se
         return IncludedAverage(point, se, None, point - half, point + half)
+
+    def weighted_total(self, weights: Sequence[float]) -> WeightedTotal:
+        """Posterior of ``sum_i weights[i] theta_i``, with one finite nonnegative weight
+        per fitted experiment in the order given and at least one above zero."""
+        w = np.asarray(weights, dtype=float)
+        if w.shape != self._y.shape or not (np.isfinite(w).all() and (w >= 0).all() and w.any()):
+            refuse(
+                INVALID_FIT_INPUT,
+                reason="give each fitted experiment a finite nonnegative weight, not all zero",
+            )
+        # Solved for weights summing to one, so the result scales exactly with them.
+        mass = float(w.sum())
+        part = self._weighted_average(w / mass)
+        return WeightedTotal(
+            mass * part.estimate, mass * part.lower, mass * part.upper, self._effects()
+        )
+
+    def _effects(self) -> tuple[float, ...]:
+        """Each fitted experiment's posterior mean true effect, in the order given."""
+        k = len(self._y)
+        # Narrow group: mu + c0 (y - mu), c0 = s^2 / (se2 + s^2), summed by column.
+        s2 = self._s[:, None] ** 2
+        c0 = s2 / (self._se2 + s2)
+        columns = len(self._s)
+        mass = np.bincount(self._column, self._weight, minlength=columns)
+        moment = np.bincount(self._column, self._weight * self._mu, minlength=columns)
+        mean = moment @ (1 - c0) + self._y * (mass @ c0)
+        rows, ones = np.arange(k), np.ones(k)
+        per = max(1, _ELEMENTS // k)
+        for start in range(0, len(self._mu), per):
+            nodes = slice(start, start + per)
+            r1, jump, _, _ = self._rows(nodes, rows, ones)
+            mean += self._weight[nodes] @ (r1 * jump)
+        out = np.empty(k)
+        out[self._order] = mean * self._scale
+        return tuple(out.tolist())
 
     def _weighted_average(self, weights: _Array) -> PosteriorAverage:
         """Posterior mean and central 95% range of ``sum_i weights[i] theta_i``, for

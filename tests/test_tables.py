@@ -4943,3 +4943,68 @@ def test_track_record_table_shows_each_line_and_every_reason_in_words():
         (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
         assert not any(re.search(r"\d\.\d\d", cell) for cell in average[1:-1])
         assert average[-1].strip() != "28 of 28 experiments" and len(average[-1]) > 30
+
+
+@pytest.mark.integration
+def test_shipped_impact_table_leads_with_the_range_and_says_every_reason_in_words(tmp_path):
+    pytest.importorskip("coeftable")
+    from datetime import timedelta
+
+    import polars as pl
+
+    from increment.tables import shipped_impact_table
+    from tests.portfolio.test_track_record import (
+        AS_OF,
+        REGISTERED,
+        _archive,
+        _exposure,
+        _id,
+        _launch,
+        _row,
+        _rows,
+    )
+
+    def render(impact):
+        html = shipped_impact_table(impact).gt().as_raw_html()
+        assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
+        assert html.index("95% range") < html.index("Best guess")
+        return {label: cells for label, (_, cells) in _body_rows(html).items()}, _source_notes(html)
+
+    def program(name, ids):
+        (tmp_path / name).mkdir()
+        return _archive(tmp_path / name, ids)
+
+    ids = [_id(i) for i in range(6)]
+    archive = program("launches", ids)
+    for eid in (ids[0], ids[2], ids[5]):
+        _launch(archive, eid)
+    _launch(archive, ids[1], REGISTERED + timedelta(days=3), launched=False)
+    record = archive.track_record("checkout-v1", summaries=_rows([0, 1, 2, 4, 5]), as_of=AS_OF)
+    units = {ids[0]: 100_000, ids[1]: 500, ids[3]: 700, ids[4]: 30_000, ids[5]: None}
+    impact = record.shipped_impact(_exposure(units | {"elsewhere": 80}))
+    rows, notes = render(impact)
+    total = rows["Total"]
+    assert re.fullmatch(r"\+\d{1,3}(,\d{3})+ to \+\d{1,3}(,\d{3})+", total[1])
+    assert re.fullmatch(r"\+\d{1,3}(,\d{3})+", total[2])
+    assert "first seven days after assignment" in total[-1]
+    reasons = [rows[eid][-1] for eid in (ids[1], ids[2], ids[3], ids[5])]
+    assert all(reasons) and len(set(reasons)) == len(reasons)
+    # Every caution has its own sentence, beside the one on how effects add up.
+    assert len(impact.cautions) == 4 and len(set(notes)) == len(impact.cautions) + 1
+
+    zero = program("zero", ids[:4])
+    flat = pl.DataFrame([_row(i, mean_treatment=_row(i)["mean_control"]) for i in range(4)])
+    flat_record = zero.track_record("checkout-v1", summaries=flat)
+    early = flat_record.shipped_impact(_exposure({ids[0]: 1000}))
+    assert "shipped_impact.range_includes_zero" in {c.code for c in early.cautions}
+    _, early_notes = render(early)
+    assert len(set(early_notes)) == len(early.cautions) + 1
+
+    single = program("single", ids[:1]).track_record("checkout-v1", summaries=_rows([0]))
+    for withheld in (
+        flat_record.shipped_impact(_exposure({})),
+        single.shipped_impact(_exposure({ids[0]: 1000})),
+    ):
+        rows, _ = render(withheld)
+        assert rows["Total"][1:3] == ["\u2014", "\u2014"]
+        assert len(rows["Total"][-1]) > 30
