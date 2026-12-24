@@ -187,7 +187,7 @@ def test_leftover_basis_points_go_to_the_earlier_keys():
 
 
 def test_arms_with_the_same_results_tie_to_the_earlier_key():
-    # Found by a seeded search: comparing unrounded remainders gave "d" one basis point more than "a".
+    # Found by a seeded search: before equal arms shared one chance, "d" got one basis point more than "a".
     same = {"cost": N(10, 2.07, 1.43), "clean": R(19, 11)}
     arms = {
         "a": same,
@@ -200,8 +200,8 @@ def test_arms_with_the_same_results_tie_to_the_earlier_key():
 
 
 def test_arms_with_the_same_results_get_exactly_the_same_chance():
-    # Rounded remainders can still fall on either side of a rounding boundary, so the tie rule
-    # needs the chances themselves to be equal. The same four arms as the test above.
+    # The earlier key wins a tie only when the chances are exactly equal, not equal to the last
+    # few bits. The same four arms as the test above.
     cost, clean = NumberSummary(10, 2.07, 1.43), RateSummary(19, 11)
     right, _ = bandit_chances(
         [cost, NumberSummary(32, 7.73, 0.87), NumberSummary(18, 7.0, 2.68), cost],
