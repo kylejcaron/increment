@@ -3,6 +3,7 @@
     "east": {
       "control": null,
       "enrollment_start": "2026-01-06T00:00:00Z",
+      "excluded": null,
       "independence_group": "east",
       "planned_control": 200,
       "planned_treatment": 200,
@@ -31,6 +32,7 @@
     "north": {
       "control": "legacy",
       "enrollment_start": null,
+      "excluded": null,
       "independence_group": "north",
       "planned_control": null,
       "planned_treatment": null,
@@ -41,6 +43,24 @@
       "run": null,
       "setting": "north",
       "treatment": "new"
+    },
+    "west": {
+      "control": null,
+      "enrollment_start": null,
+      "excluded": {
+        "at": "2026-01-09T15:00:00Z",
+        "reason": "canceled before launch"
+      },
+      "independence_group": "west",
+      "planned_control": 200,
+      "planned_treatment": 200,
+      "program": "checkout-v1",
+      "protocol_id": "registry/west/v1",
+      "registered_at": "2026-01-05T00:00:00Z",
+      "removed_runs": [],
+      "run": null,
+      "setting": "west",
+      "treatment": null
     }
   },
   "programs": {

@@ -20182,6 +20182,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.portfolio.archive`
 
+<span id="portfolio.archive.outcome_dependent_exclusion"></span>
+
+### `portfolio.archive.outcome_dependent_exclusion`
+
+**Cause and message:**
+
+<p>Experiments {experiments!r} were excluded after a run was removed, so leaving them out depends on results already seen; pass selection=&quot;outcome_selected&quot;. An exclusion cannot be undone: to add a rerun&#x27;s result, register the rerun under a new experiment ID and add its run; the selection stays outcome_selected.</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** `experiments`
+
+**Registering modules:** `increment.portfolio.archive`
+
 <span id="portfolio.archive.replication_set_mismatch"></span>
 
 ### `portfolio.archive.replication_set_mismatch`
