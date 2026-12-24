@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Literal
 
@@ -90,6 +90,54 @@ class InterpretedGroup:
     partial: bool
     advisories: tuple[Any, ...]
     visible_rows: tuple[Any, ...]
+    _json_columns: dict[str, str | None] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _cells_by_key: dict[CellKey, list[InterpretedCell]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def cells_for(self, key: CellKey) -> Sequence[InterpretedCell]:
+        """The source cells with this key, indexed on first use."""
+        if not self._cells_by_key:
+            for cell in self.source_cells:
+                self._cells_by_key.setdefault(cell.key, []).append(cell)
+        return self._cells_by_key.get(key, ())
+
+    def json_columns(self) -> Mapping[str, str | None]:
+        """The JSON columns every row of this group shares, serialized once per group."""
+        if not self._json_columns:
+            self._json_columns.update(
+                integrity_context=_json(self.integrity_context),
+                unavailable_cells=_json(
+                    [
+                        _cell_summary(entry, hidden=False)
+                        for entry in self.unavailable_cells
+                        if entry.visible
+                    ]
+                ),
+                hidden_cells=_json(
+                    [_cell_summary(entry, hidden=True) for entry in self.hidden_cells]
+                ),
+                advisories=_json(
+                    [advisory.model_dump(mode="json") for advisory in self.advisories]
+                ),
+                retained_family=_json(
+                    [family.model_dump(mode="json") for family in self.retained_families]
+                ),
+            )
+        return self._json_columns
+
+
+def _cell_summary(entry: InterpretedCell, *, hidden: bool) -> dict[str, Any]:
+    return {
+        "cell": entry.key.model_dump(mode="json"),
+        "code": entry.failure_code,
+        "context": _jsonable(entry.failure_context),
+        "message": entry.failure_message,
+        "available": entry.available,
+        "hidden_by_filter": hidden,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,8 +494,7 @@ def readout_evidence_columns(
         (group, item)
         for group in interpretation.groups
         if source_snapshot_id is None or group.source_snapshot_id == source_snapshot_id
-        for item in group.source_cells
-        if item.key == cell
+        for item in group.cells_for(cell)
     ]
     if source_snapshot_id is None and len(matches) != 1:
         matches = []
@@ -467,6 +514,7 @@ def readout_evidence_columns(
                 None,
             )
         status = getattr(row, "multiplicity_status", None)
+        shared = group.json_columns()
         return {
             "coherence": interpretation.coherence,
             "effective_modes": _json(dict(interpretation.effective_modes or {})),
@@ -484,7 +532,7 @@ def readout_evidence_columns(
             ),
             "integrity_status": group.integrity_status,
             "integrity_code": group.integrity_code,
-            "integrity_context": _json(group.integrity_context),
+            "integrity_context": shared["integrity_context"],
             "required_cell_count": len(group.required_cells),
             "available_cell_count": sum(entry.available for entry in group.required_cells),
             "source_cell_count": len(group.source_cells),
@@ -501,36 +549,9 @@ def readout_evidence_columns(
             "failure_code": item.failure_code,
             "failure_context": _json(item.failure_context),
             "failure_message": item.failure_message,
-            "unavailable_cells": _json(
-                [
-                    {
-                        "cell": entry.key.model_dump(mode="json"),
-                        "code": entry.failure_code,
-                        "context": _jsonable(entry.failure_context),
-                        "message": entry.failure_message,
-                        "available": entry.available,
-                        "hidden_by_filter": False,
-                    }
-                    for entry in group.unavailable_cells
-                    if entry.visible
-                ]
-            ),
-            "hidden_cells": _json(
-                [
-                    {
-                        "cell": entry.key.model_dump(mode="json"),
-                        "code": entry.failure_code,
-                        "context": _jsonable(entry.failure_context),
-                        "message": entry.failure_message,
-                        "available": entry.available,
-                        "hidden_by_filter": True,
-                    }
-                    for entry in group.hidden_cells
-                ]
-            ),
-            "advisories": _json(
-                [advisory.model_dump(mode="json") for advisory in group.advisories]
-            ),
+            "unavailable_cells": shared["unavailable_cells"],
+            "hidden_cells": shared["hidden_cells"],
+            "advisories": shared["advisories"],
             "view_partial": group.partial,
             "multiplicity_status": status
             or (
@@ -540,9 +561,7 @@ def readout_evidence_columns(
                 if any(family.family is not None for family in group.retained_families)
                 else "exploratory_unadjusted"
             ),
-            "retained_family": _json(
-                [family.model_dump(mode="json") for family in group.retained_families]
-            ),
+            "retained_family": shared["retained_family"],
         }
     return {
         "coherence": interpretation.coherence,
