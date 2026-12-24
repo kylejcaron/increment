@@ -10,6 +10,15 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Bandit arm weights
+
+- `increment.assignment.bandit_weights` turns each arm's results so far and a goal into
+  arm weights. It returns `BanditWeights`: a `revision` that names the weights, `arms`
+  ready for `compile_allocation`, and each arm's chance of clearing the bar and of being
+  the right pick. See [Steer traffic with a bandit](../guides/bandit-weights.md).
+- Bad input raises `InvalidRequestError` with `bandit.invalid_goal` or
+  `bandit.invalid_results`. Each carries `field` and `reason` in its context.
+
 ## Switchback planning in percent of the control level
 
 - `SwitchbackBaseline` accepts optional `mean_control` and `sd_control`, the pilot

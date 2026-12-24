@@ -68,6 +68,11 @@ a local allocation configuration. Its `AllocationEvaluator` returns a
 and omit the unit ID. See the [examples and deployment guide](guides/assign-experiments.md)
 and the [exact configuration and record fields](reference/assignment-protocol-v1.md).
 
+`increment.assignment.bandit_weights(arms, minimize=..., require=...)` turns
+each arm's results so far and a goal into arm weights. It returns
+`BanditWeights`, whose `arms` and `revision` go into `compile_allocation`. See
+[Steer traffic with a bandit](guides/bandit-weights.md).
+
 ## Overlapping experiments
 
 Use [`increment.overlap`](guides/overlapping-experiments.md) to explore effects

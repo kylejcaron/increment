@@ -69,6 +69,7 @@ nav:
   - Guides:
       - Quickstart: guides/quickstart.md
       - Assign Units to Experiments: guides/assign-experiments.md
+      - Steer Traffic with a Bandit: guides/bandit-weights.md
       - Reading Results: guides/reading-results.md
       - Which Method Should I Use?: guides/choose-a-method.md
       - Refusal Navigation: guides/refusals.md
