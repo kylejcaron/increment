@@ -17,6 +17,7 @@ mathematical guarantee.
 | Independent replication synthesis | [EV-REPLICATION-SYNTHESIS](#ev-replication-synthesis) |
 | Replication synthesis with CUPED estimates | [EV-REPLICATION-SYNTHESIS-CUPED](#ev-replication-synthesis-cuped) |
 | Replication synthesis past 30 experiments | [EV-REPLICATION-SYNTHESIS-LARGE-K](#ev-replication-synthesis-large-k) |
+| A program's track record | [EV-PROGRAM-TRACK-RECORD](#ev-program-track-record) |
 | Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](#ev-quantile-qbinom) |
 | DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](#ev-adj-dml-aipw-iptw) |
 | Marginal confounding bound | [EV-CONFOUNDING-MARGINAL](#ev-confounding-marginal) |
@@ -473,6 +474,65 @@ Seed `2026122005`; 576 descriptive cells: four outcome families, six study
 counts (2, 10, 30, 100, 300 and 1,000), three tau ratios (1, 3 and 10), four
 setting-effect laws and two intervals. Each cell has 20,000 replicates below
 K=1000 and 4,000 at K=1000.
+
+### EV-PROGRAM-TRACK-RECORD
+
+**Public workflow:** `increment.portfolio.ExperimentArchive.track_record` on the
+difference scale: the average of the included experiments and the range for the
+next similar experiment ([guide](../guides/track-record.md)). The small-group
+caution's limit (2,000 units in the smaller group) and the CUPED limit for unequal
+groups (kept from 1,000 units while the number `m` of such experiments in a set of
+`K` keeps `m^2 / K` at or below 100) come from these reports. The reports are tied
+to the accepted misses below by
+`tests/calibration/test_program_track_record.py::test_only_the_accepted_gate_check_fails_in_the_committed_report`
+and
+`tests/calibration/test_program_track_record.py::test_only_the_accepted_unequal_cuped_checks_fail_in_the_short_report`.
+
+**Coverage:** Seed `2026122210`. 252 pass/fail checks, each a one-sided
+Clopper–Pearson lower bound above 0.94 for a nominal 95% range, with the family
+error split equally across checks. The average: four outcome families (Normal,
+lognormal with coefficient of variation 1 and 3, and 80% zeros with lognormal
+positives of coefficient of variation 3), 10 to 1,000 experiments, allocations
+1:1, 1:4, 4:1 and 1:9, 2,000 or 20,000 units in the smaller group, unadjusted and
+CUPED at equal groups, 200,000 replicates per check. The next-experiment range,
+with effects drawn from the model: 2 to 1,000 experiments, 16,000 replicates per
+check. 251 of 252 passed. The miss, accepted by the owner: the average covered
+94.16% (lower bound 0.9395) for 10 experiments of very skewed, mostly zero
+outcomes at 1:9 with 2,000 units in the smaller group. Lowest next-experiment
+coverage: 94.81%.
+
+**Short check of three rules:** Seed `2026122310`, fresh draws.
+
+- Correcting only the experiments checked as they ran, in programs of 30% such
+  experiments with sizes varying tenfold: 742 of 800 ranges covered at 500
+  experiments, against 609 for the plain average, and 748 of 800 at 30.
+- 2,000 units in the smaller group: all 32 checks passed.
+- CUPED with unequal groups: 94 of 96 checks passed. Two missed against 0.92:
+  coverage 92.16% and 91.93% for 300 and 1,000 experiments with 1,000 units in the
+  smaller group, a 1:9 split, very skewed revenue and a pre-period correlation of
+  0.9. Without CUPED those ranges are about 1.7 times as wide; the owner accepted
+  the misses.
+
+**Protocols and artifacts:** `helper:calibration/protocols/program_track_record.md`
+(SHA-256 `0ade0443c15ee8fe38eafb01fc1cdda4d2c9e8c32f8e71f851882de57ce264f2`,
+committed at `4843125b3`);
+`helper:calibration/reports/program_track_record.json.gz` (uncompressed SHA-256
+`a48235cd2d0fc865d59925717ed92b3e9a76e7a930c00b1ea6e0df86d970053b`);
+`helper:calibration/protocols/program_track_record_check.md` (SHA-256
+`644ec4b2831eccc064ff76914119c486cb4e810430488368aff54dfdf78ec144`, committed at
+`9704c5a10`); `helper:calibration/reports/program_track_record_check.json` (SHA-256
+`f920ff5c894bd21e809412249db64c4a88d612f7c48e94fc09b18b21db7ca3b6`). Run
+`uv run python -m calibration.program_track_record --output <path> --work-dir <dir>`
+and `uv run python -m calibration.program_track_record_check --output <path>` to
+regenerate them. Environment: Python 3.15.2, NumPy 2.5.4 and SciPy 1.18.1.
+
+**Many experiments checked as they ran** (measured, not a gate): on 500
+experiments, the corrected average's range covered 95% when 10% were checked as
+they ran, 88% when half were and 75% when all were, against 94%, 60% and 27% for
+the plain average. The caution `track_record.many_monitored` marks sets past
+`m^2 / K = 50`. Report: `helper:calibration/reports/program_track_record_share.json`;
+regenerate it with
+`uv run python -m calibration.program_track_record_share --output <path>`.
 
 
 ### EV-QUANTILE-QBINOM

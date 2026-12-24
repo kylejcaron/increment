@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal, Self, get_args
 
@@ -76,6 +76,8 @@ _COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 _ReasonLabel = Literal[
     "assignment_integrity_missing",
     "assignment_not_checked",
+    "monitored",
+    "unfinished_units",
     "incomplete_roster",
     "too_few",
     "interval_not_qualified",
@@ -266,10 +268,11 @@ class SynthesisResult(_WireRecord):
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Name differing metric definitions, unchecked assignments, filled covariates,
-        assumed setting declarations and a study count past the measured range.
+        """Name differing metric definitions, unchecked assignments, experiments checked
+        repeatedly or stopped early, those with assigned units not analyzed, filled
+        covariates, assumed setting declarations and a study count past the measured range.
 
-        All but the first two are named only when the result has an interval.
+        All but the first four are named only when the result has an interval.
         """
         cautions = []
         groups: dict[str, list[str]] = {}
@@ -286,6 +289,11 @@ class SynthesisResult(_WireRecord):
             )
         if unchecked := _assignment_verdicts(self.records)[1]:
             cautions.append(_reason("assignment_not_checked", experiment_ids=unchecked))
+        # One stopped after a good result overstates its effect, so the average leans high.
+        if monitored := tuple(r.member.experiment_id for r in self.records if r.monitored):
+            cautions.append(_reason("monitored", experiment_ids=monitored))
+        if unfinished := tuple(filter(None, map(_unfinished_units, self.records))):
+            cautions.append(_reason("unfinished_units", experiments=unfinished))
         # A record keeps no count of filled units; the campaign measured one share.
         filled = tuple(
             record.member.experiment_id
@@ -509,6 +517,175 @@ def _version(records: Sequence[Replication]) -> Literal["replication_v2", "repli
     )
 
 
+HazardCode = Literal[
+    "assignment_not_checked",
+    "assignment_check_failed",
+    "arm_counts_missing",
+    "smaller_group",
+    "finite_variance_not_declared",
+    "positive_ratio_scale_not_declared",
+    "covariate_imbalance",
+    "cuped_groups_unequal",
+    "cuped_groups_unregistered",
+    "covariate_missing_not_qualified",
+]
+_ASSIGNMENT_HAZARDS: frozenset[HazardCode] = frozenset(
+    {"assignment_not_checked", "assignment_check_failed"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Hazard:
+    """A property of one record that can limit what its estimate supports.
+
+    ``measured`` is the smaller group's analyzed units for ``smaller_group``, the planned
+    (control, treatment) units for ``cuped_groups_unequal`` and the analyzed ones, when
+    both are known, for ``cuped_groups_unregistered``.
+    """
+
+    code: HazardCode
+    measured: int | tuple[int, int] | None = None
+
+
+def record_hazards(record: Replication) -> tuple[Hazard, ...]:
+    """Each hazard of ``record``: its assignment check, then those of its estimate.
+
+    ``smaller_group`` is listed for every estimate with both counts, so each caller
+    applies its own size rule.
+    """
+    hazards: list[Hazard] = []
+    if record.binding is not None:
+        check = record.integrity
+        if check is None or check.status in _NOT_CHECKED:
+            hazards.append(Hazard("assignment_not_checked"))
+        elif check.status == "failed":
+            hazards.append(Hazard("assignment_check_failed"))
+    if record.y is None:
+        return tuple(hazards)
+    member, counts = record.member, (record.n_control, record.n_treat)
+    if counts[0] is None or counts[1] is None:
+        hazards.append(Hazard("arm_counts_missing"))
+        observed = None
+    else:
+        observed = (counts[0], counts[1])
+        hazards.append(Hazard("smaller_group", min(observed)))
+    if member.finite_variance is not True:
+        hazards.append(Hazard("finite_variance_not_declared"))
+    if record.scale == "log_ratio" and member.positive_ratio_scale is not True:
+        hazards.append(Hazard("positive_ratio_scale_not_declared"))
+    if not is_cuped_record(record):
+        return tuple(hazards)
+    if any(item.code == _COVARIATE_IMBALANCE for item in record.advisories):
+        hazards.append(Hazard("covariate_imbalance"))
+    planned = (member.planned_n_control, member.planned_n_treat)
+    if planned[0] is None or planned[1] is None:
+        hazards.append(Hazard("cuped_groups_unregistered", observed))
+    elif planned[0] != planned[1]:
+        hazards.append(Hazard("cuped_groups_unequal", (planned[0], planned[1])))
+    missing = None if member.method is None else member.method.covariate.missing
+    # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
+    if missing not in _QUALIFIED_MISSING_POLICIES:
+        hazards.append(Hazard("covariate_missing_not_qualified"))
+    return tuple(hazards)
+
+
+# What ``combine`` does with each hazard: name the experiment in a caution, or withhold
+# its intervals for the reason given. The campaign measured equal arms of at least 200
+# units; only equal planned counts make equal arms known.
+_COMBINE_SMALL_GROUP: Final = 200
+_COMBINE_OUTCOMES: dict[HazardCode, str] = {
+    "assignment_not_checked": "caution",
+    "assignment_check_failed": "assignment_check_failed",
+    "arm_counts_missing": "observed_arm_counts_missing",
+    "smaller_group": "observed_arm_below_200",
+    "finite_variance_not_declared": "finite_variance_not_declared",
+    "positive_ratio_scale_not_declared": "positive_ratio_scale_not_declared",
+    "covariate_imbalance": "covariate_imbalance",
+    "cuped_groups_unequal": "allocation_not_qualified",
+    "cuped_groups_unregistered": "allocation_not_qualified",
+    "covariate_missing_not_qualified": "covariate_missing_not_qualified",
+}
+
+
+def _combine_outcome(hazard: Hazard) -> str | None:
+    """``combine``'s outcome for ``hazard``; None for a group of at least 200 units."""
+    if (
+        hazard.code == "smaller_group"
+        and isinstance(hazard.measured, int)
+        and hazard.measured >= _COMBINE_SMALL_GROUP
+    ):
+        return None
+    return _COMBINE_OUTCOMES[hazard.code]
+
+
+# What a track record does with each hazard. Simulated averages kept their coverage from
+# 2,000 units in the smaller group; a CUPED slope fitted to unequal groups biases it more as
+# such experiments are added, and m of them with 1,000 units in a set of K kept coverage
+# while m * m <= 100 * K.
+SMALL_GROUP: Final = 2000
+CUPED_UNEQUAL_MIN_GROUP: Final = 1000
+CUPED_UNEQUAL_LOAD: Final = 100
+# m monitored experiments in K included, with the average corrected for them, covered
+# about .93 at m * m / K = 25 to 45, .90 at 100, .88 at 125 and .75 at 500 (8 simulated
+# programs, calibration/program_track_record_share.py); a caution names them past 50.
+MANY_MONITORED_LOAD: Final = 50
+# Without registered planned counts, groups are unequal past this observed ratio.
+_UNEQUAL_RATIO: Final = 1.25
+TrackOutcome = Literal[
+    "left_out",
+    "not_checked",
+    "small_group",
+    "finite_variance",
+    "covariate_imbalance",
+    "cuped_unequal",
+    "unadjusted",
+]
+_TRACK_RECORD_OUTCOMES: dict[HazardCode, TrackOutcome | None] = {
+    "assignment_not_checked": "not_checked",
+    "assignment_check_failed": "left_out",
+    "arm_counts_missing": "small_group",
+    "smaller_group": "small_group",
+    "finite_variance_not_declared": "finite_variance",
+    # A track record reads the difference scale only.
+    "positive_ratio_scale_not_declared": None,
+    "covariate_imbalance": "covariate_imbalance",
+    "cuped_groups_unequal": "cuped_unequal",
+    "cuped_groups_unregistered": "cuped_unequal",
+    # Fail-closed guard, as in ``record_hazards``: an unchecked missing-covariate rule
+    # gives up its CUPED estimate.
+    "covariate_missing_not_qualified": "unadjusted",
+}
+
+
+def track_record_outcome(hazard: Hazard) -> TrackOutcome | None:
+    """A track record's outcome for ``hazard``; None for a group of at least
+    ``SMALL_GROUP`` units or observed groups within 1.25 to 1."""
+    measured = hazard.measured
+    if hazard.code == "smaller_group" and isinstance(measured, int) and measured >= SMALL_GROUP:
+        return None
+    if (
+        hazard.code == "cuped_groups_unregistered"
+        and isinstance(measured, tuple)
+        and min(measured) > 0
+        and max(measured) <= _UNEQUAL_RATIO * min(measured)
+    ):
+        return None
+    return _TRACK_RECORD_OUTCOMES[hazard.code]
+
+
+def unequal_cuped_kept(smaller_groups: Mapping[str, int | None], k: int) -> frozenset[str]:
+    """Which CUPED experiments with unequal groups keep CUPED in a set of ``k``.
+
+    Each needs at least ``CUPED_UNEQUAL_MIN_GROUP`` units in its smaller group; while the
+    number m of those has ``m * m <= CUPED_UNEQUAL_LOAD * k`` they all keep it, and past
+    that none does.
+    """
+    large = frozenset(
+        eid for eid, n in smaller_groups.items() if n is not None and n >= CUPED_UNEQUAL_MIN_GROUP
+    )
+    return large if len(large) ** 2 <= CUPED_UNEQUAL_LOAD * k else frozenset()
+
+
 def _assignment_verdicts(
     records: Sequence[Replication],
 ) -> tuple[tuple[EvidenceReason, ...], tuple[str, ...]]:
@@ -521,19 +698,17 @@ def _assignment_verdicts(
     qualifications: list[EvidenceReason] = []
     unchecked: list[str] = []
     for record in records:
-        if record.binding is None:
-            continue
-        eid, check = record.member.experiment_id, record.integrity
-        if check is None or check.status in _NOT_CHECKED:
-            unchecked.append(eid)
-        elif check.status == "failed":
-            qualifications.append(
-                _reason(
-                    "interval_not_qualified", reason="assignment_check_failed", experiment_id=eid
+        eid = record.member.experiment_id
+        for hazard in record_hazards(record):
+            if hazard.code not in _ASSIGNMENT_HAZARDS:
+                continue
+            outcome = _combine_outcome(hazard)
+            if outcome == "caution":
+                unchecked.append(eid)
+            elif outcome is not None:
+                qualifications.append(
+                    _reason("interval_not_qualified", reason=outcome, experiment_id=eid)
                 )
-            )
-        elif check.status != "not_rejected":
-            qualifications.extend(_integrity_qualifications((record,)))
     return tuple(qualifications), tuple(unchecked)
 
 
@@ -565,8 +740,30 @@ def _incomplete_outcomes(record: Replication) -> bool:
     return (
         record.reason is not None and record.reason.code == _INCOMPLETE_ASSIGNED_OUTCOMES
     ) or _has_incomplete_outcomes(
-        record.member, (record.n_control, record.n_treat), record.integrity
+        record.member,
+        (record.n_control, record.n_treat),
+        record.integrity,
+        unfinished=_unfinished(record),
     )
+
+
+def _unfinished(record: Replication) -> bool:
+    return record.monitored or record.unmeasured_only_while_open
+
+
+def _unfinished_units(record: Replication) -> dict[str, object] | None:
+    """Each arm's assigned and analyzed counts of an estimate that left some assigned units
+    unanalyzed: a monitored one, whose window was still open or whose outcome is missing,
+    or one whose declaration shows that their window was still open."""
+    check, member = record.integrity, record.member
+    if not _unfinished(record) or record.y is None or check is None or check.observed is None:
+        return None
+    arms = (member.control, member.treatment)
+    analyzed = dict(zip(arms, (record.n_control, record.n_treat), strict=True))
+    assigned = {arm: check.observed.get(arm) for arm in arms}
+    if None in assigned.values() or assigned == analyzed:
+        return None
+    return {"experiment_id": member.experiment_id, "assigned": assigned, "analyzed": analyzed}
 
 
 def _aggregate_reason(records: Sequence[Replication]) -> EvidenceReason | None:
@@ -585,43 +782,21 @@ def _aggregate_reason(records: Sequence[Replication]) -> EvidenceReason | None:
 
 
 def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceReason, ...]:
+    """The first reason, if any, each estimate's own hazards withhold the intervals."""
     reasons = []
     for record in records:
-        if record.y is None:
-            continue
-        member = record.member
-        cuped = is_cuped_record(record)
-        missing = None if member.method is None else member.method.covariate.missing
-        tests = (
-            (None in (record.n_control, record.n_treat), "observed_arm_counts_missing"),
-            (min(record.n_control or 0, record.n_treat or 0) < 200, "observed_arm_below_200"),
-            (member.finite_variance is not True, "finite_variance_not_declared"),
-            (
-                record.scale == "log_ratio" and member.positive_ratio_scale is not True,
-                "positive_ratio_scale_not_declared",
-            ),
-            (
-                cuped and any(item.code == _COVARIATE_IMBALANCE for item in record.advisories),
-                "covariate_imbalance",
-            ),
-            # The campaign measured equal arms; only equal planned counts make that known.
-            (
-                cuped
-                and (
-                    member.planned_n_control is None
-                    or member.planned_n_control != member.planned_n_treat
-                ),
-                "allocation_not_qualified",
-            ),
-            # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
-            (
-                cuped and missing not in _QUALIFIED_MISSING_POLICIES,
-                "covariate_missing_not_qualified",
-            ),
+        outcomes = (
+            _combine_outcome(hazard)
+            for hazard in record_hazards(record)
+            if hazard.code not in _ASSIGNMENT_HAZARDS
         )
-        if reason := next((label for failed, label in tests if failed), None):
+        if reason := next((outcome for outcome in outcomes if outcome is not None), None):
             reasons.append(
-                _reason("interval_not_qualified", reason=reason, experiment_id=member.experiment_id)
+                _reason(
+                    "interval_not_qualified",
+                    reason=reason,
+                    experiment_id=record.member.experiment_id,
+                )
             )
     return tuple(reasons)
 
@@ -810,11 +985,19 @@ def _summary_row(
     }
 
 
-def _native_frame(rows: Sequence[dict[str, object]], backend: Backend) -> IntoDataFrame:
-    data = {name: [row[name] for row in rows] for name in _FRAME_COLUMNS}
+def _native_frame(
+    rows: Sequence[dict[str, object]],
+    backend: Backend,
+    columns: Sequence[str] = _FRAME_COLUMNS,
+    floats: Collection[str] = _FLOAT_COLUMNS,
+    counts: Collection[str] = _COUNT_COLUMNS,
+) -> IntoDataFrame:
+    """``columns`` of ``rows``: ``floats`` as nullable floats, ``counts`` as nullable
+    integers and the rest as strings."""
+    data = {name: [row[name] for row in rows] for name in columns}
     kinds = {
-        name: "float" if name in _FLOAT_COLUMNS else "count" if name in _COUNT_COLUMNS else "string"
-        for name in _FRAME_COLUMNS
+        name: "float" if name in floats else "count" if name in counts else "string"
+        for name in columns
     }
     if backend == "pandas":
         import pandas as pd

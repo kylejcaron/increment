@@ -470,6 +470,59 @@ def test_saved_record_with_an_unsupported_assignment_refuses():
     assert error.value.code == "synthesis.unsupported_evidence"
 
 
+def test_combine_qualifications_are_unchanged():
+    from increment.synthesis import capture, synthesize
+
+    members = tuple(_member(f"checkout-{market}") for market in "abcde")
+    # Smaller group 200, 199, 200 with a failed check, 200, 199 with a failed check.
+    counts = ((200, 200), (199, 199), (200, 300), (200, 200), (199, 300))
+    unadjusted = [
+        capture(member, _terminal(member.experiment_id, n_control=c, n_treat=t), scale="difference")
+        for member, (c, t) in zip(members, counts, strict=True)
+    ]
+    unadjusted[0] = _unchecked(unadjusted[0], None)
+    cuped = (
+        _revenue_record("checkout-a"),
+        _revenue_record("checkout-b", planned=(3000, 1000)),
+        _revenue_record("checkout-c", planned=(None, None)),
+        _revenue_record("checkout-d", method=None, planned=(3000, 1000)),
+    )
+    results = (
+        synthesize(_roster(*members).model_copy(update=_QUALIFIED), unadjusted),
+        synthesize(_exchangeable(cuped), cuped),
+    )
+    expected = (
+        (
+            (
+                ("assignment_check_failed", "checkout-c"),
+                ("assignment_check_failed", "checkout-e"),
+                ("observed_arm_below_200", "checkout-b"),
+                ("observed_arm_below_200", "checkout-e"),
+            ),
+            [("synthesis.assignment_not_checked", {"experiment_ids": ("checkout-a",)})],
+        ),
+        (
+            (
+                ("allocation_not_qualified", "checkout-b"),
+                ("allocation_not_qualified", "checkout-c"),
+            ),
+            [],
+        ),
+    )
+    for result, (qualifications, cautions) in zip(results, expected, strict=True):
+        assert [(item.code, dict(item.context)) for item in result.qualifications] == [
+            ("synthesis.interval_not_qualified", {"reason": reason, "experiment_id": eid})
+            for reason, eid in qualifications
+        ]
+        assert [(item.code, dict(item.context)) for item in result.cautions] == cautions
+        for interval in (result.mean, result.prediction):
+            assert interval.lower is None and interval.interval_reason is not None
+            assert (interval.interval_reason.code, dict(interval.interval_reason.context)) == (
+                "synthesis.interval_not_qualified",
+                {"reason": "member_checks_not_met"},
+            )
+
+
 def test_unrepresentable_fractional_display_keeps_valid_log_point():
     from increment.synthesis import Replication, capture, synthesize
 
@@ -1445,3 +1498,37 @@ def test_log_ratio_display_bounds_match_the_readout_relative_interval():
     assert (row["display_lower"], row["display_upper"]) == pytest.approx(
         (lift.lb, lift.ub), rel=1e-9
     )
+
+
+def _one_monitored_result():
+    """Two experiments combined: checkout-a at one fixed look, checkout-b monitored."""
+    from increment.synthesis import capture, synthesize
+    from tests.test_replication_evidence import _analyzed, _units
+
+    members = (_member("checkout-a"), _member("checkout-b"))
+    monitored = _analyzed(
+        _units("mean"), "mean", inference="asymptotic_mean", experiment_id="checkout-b"
+    )
+    records = (
+        capture(members[0], _terminal("checkout-a"), scale="difference"),
+        capture(members[1], monitored, scale="difference"),
+    )
+    return synthesize(_roster(*members), records)
+
+
+def test_monitored_experiments_are_named_in_a_caution():
+    result = _one_monitored_result()
+    named = [caution for caution in result.cautions if caution.code == "synthesis.monitored"]
+    assert [caution.context["experiment_ids"] for caution in named] == [("checkout-b",)]
+
+
+def test_a_saved_result_with_a_monitored_record_round_trips():
+    from increment.synthesis import SynthesisResult
+
+    result = _one_monitored_result()
+    saved = result.to_json()
+    records = json.loads(saved)["records"]
+    assert [record.get("monitored") for record in records] == [None, True]
+    reopened = SynthesisResult.from_json(saved)
+    assert reopened == result
+    assert reopened.to_json() == saved

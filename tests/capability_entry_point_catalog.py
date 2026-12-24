@@ -580,6 +580,10 @@ def _cuped_replication(ingress: str, *variants: str) -> tuple[CellClause, ...]:
     )
 
 
+_MONITORED_UNMEASURED = "no test combines a monitored run read from this entry point"
+_CAPPED_UNMEASURED = "no test combines a capped run read from this entry point"
+
+
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
         "independent-replication-synthesis",
@@ -590,6 +594,7 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
                     "replication_synthesis",
                     "switchback_refused" if ingress == SB else ingress,
                 ),
+                *((_consumer("replication_synthesis", f"{S}_conversion"),) if ingress == S else ()),
             )
             for ingress in INGRESSES
         },
@@ -605,6 +610,37 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             D: _cuped_replication(D, "alias", "alias_bare", "alias_override", "unnamed_covariate"),
             A: _cuped_replication(A, "alias", "alias_bare", "alias_override"),
             M: _cuped_replication(M, "unnamed_covariate"),
+        },
+    ),
+    _row(
+        "monitored-replication-synthesis",
+        "Synthesis of experiments checked as they ran or stopped early",
+        {
+            S: (
+                _consumer("monitored_replication_synthesis", S),
+                _consumer("monitored_replication_synthesis", f"{S}_ratio"),
+                _consumer("monitored_replication_synthesis", f"{S}_uptake"),
+            ),
+            P: (_consumer("monitored_replication_synthesis", P),),
+            SB: (_consumer("replication_synthesis", "switchback_refused"),),
+            D: (
+                _unmeasured(_MONITORED_UNMEASURED),
+                _consumer("monitored_replication_synthesis", f"{D}_triggered"),
+            ),
+            A: (_unmeasured(_MONITORED_UNMEASURED),),
+            M: (_unmeasured(_MONITORED_UNMEASURED),),
+        },
+    ),
+    _row(
+        "capped-replication-synthesis",
+        "Synthesis of means capped at fixed values",
+        {
+            S: tuple(
+                _consumer("capped_replication_synthesis", outcome)
+                for outcome in (S, f"{S}_different_caps", f"{S}_percentile")
+            ),
+            SB: (_consumer("replication_synthesis", "switchback_refused"),),
+            **{ingress: (_unmeasured(_CAPPED_UNMEASURED),) for ingress in (P, D, A, M)},
         },
     ),
     _row(

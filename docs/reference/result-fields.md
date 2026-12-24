@@ -1285,6 +1285,37 @@ result, so a result read back with `from_json` has the same cautions.
 `replication_v3` for a set without a CUPED estimate, `replication_v2` for one
 with.
 
+## Track record
+
+`ExperimentArchive.track_record` returns a `TrackRecord`; the
+[track record guide](../guides/track-record.md) says what each line answers.
+
+| Field | Meaning |
+|---|---|
+| `average` | `estimate`, `lower`, `upper`: the average effect of the included experiments and its 95% range. `measured`: the plain average of what was measured, equal to `estimate` unless experiments checked as they ran were corrected. `n_included` of `n_selected` experiments were used. |
+| `next_experiment` | `probability_increase`: the chance that the next similar experiment's true effect is an increase. `lower`, `upper`: a central 95% range for that effect. |
+| `decisions` | The decision and launch counts of the experiments with a decision rule, as in a [decision summary](../guides/portfolio-decisions.md). |
+| `experiments` | One line per selected experiment: `status` `included` with `estimate` and `se`, or `left_out` with `reason`; `cautions`, the codes naming it; `launch` and `launch_date`. |
+| `cautions` | What the numbers rest on without being checked, each with the experiments or counts it names. |
+| `as_of` | The time the record describes: the `as_of` given, or the time of the call. |
+
+When `average` or `next_experiment` is unavailable, every number on it is `None`
+and `reason` holds the code and context: `track_record.too_few` with the
+`experiments` that could be used, or `track_record.infinite_variance` with the
+`metric`. A left-out experiment's `reason` is its own: a refusal keeps its code,
+its context and, in `message`, its text.
+
+`record.to_frame(backend=...)` returns one row per experiment, then an `average`
+and a `next_experiment` row (`row_kind`). Its columns are `experiment_id`,
+`status` (`included` or `left_out`; `available` or `unavailable` on the two
+summary rows), `estimate`, `se`, `lower`, `upper`, `measured`,
+`probability_increase`, `n_included`, `n_selected`, `reason_code`,
+`reason_context` (JSON text), `cautions` (codes joined with semicolons: those
+naming the experiment on its row, every caution on the summary rows),
+`launch_status` and `launch_date` (ISO text in UTC). A column a row does not use
+is null. `increment.tables.track_record_table(record)` shows the record as a
+table, with each reason and caution in words.
+
 ## Report a guardrail that cannot be checked
 
 This example samples assignment independently with probability 0.5, then

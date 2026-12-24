@@ -13,15 +13,18 @@ from increment._replication_evidence import (
     _IDENTITY,
     _SELECTION,
     _TARGET,
+    _UNSUPPORTED,
     EvidenceReason,
     Member,
     Replication,
     ReplicationSet,
     Scale,
     _check_protocol,
+    _declaration_context,
     _method_label,
     capture,
     is_unadjusted_decision,
+    select_declared,
 )
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 from increment.result_envelope import AnalysisEnvelope
@@ -63,6 +66,13 @@ _WORKING_LIKELIHOOD = RefusalSpec(
     render=_render_working_likelihood,
 )
 _PROFILE = "historical_independent_difference_400_v1"
+
+
+def _check_one_look(member: Member) -> None:
+    """A learned prior takes only experiments read once, at their planned end."""
+    _check_protocol(member)
+    if not member.fixed_terminal:
+        refuse(_UNSUPPORTED, experiment_id=member.experiment_id, reason="requires one fixed look")
 
 
 def _aware(value: datetime | None, experiment_id: str) -> datetime:
@@ -111,7 +121,7 @@ class History:
 
     def __post_init__(self) -> None:
         target = self.target
-        _check_protocol(target)
+        _check_one_look(target)
         if not target.intervention_class:
             refuse(
                 _TARGET, experiment_id=target.experiment_id, reason="no intervention class declared"
@@ -145,7 +155,7 @@ class History:
             registered = _aware(cohort.registered_at, phase)
             for member in roster.members:
                 eid = member.experiment_id
-                _check_protocol(member)
+                _check_one_look(member)
                 if eid in experiments:
                     refuse(_IDENTITY, experiment_id=eid, reason="experiment appears more than once")
                 if member.independence_group in groups:
@@ -288,7 +298,12 @@ def _admit_record(
     member: Member, receipt: PinnedRun, scale: Scale, basis: SamplingBasis | None
 ) -> _Admission:
     run = receipt.run
-    record = capture(member, AnalysisEnvelope(run.cells, run.metadata), scale=scale)
+    envelope = AnalysisEnvelope(run.cells, run.metadata)
+    # A learned prior takes only means.
+    select_declared(member, envelope, means_only=True)
+    record = capture(member, envelope, scale=scale)
+    if record.monitored:
+        refuse(_UNSUPPORTED, **_declaration_context(member, "monitored_run", None))
     if receipt.replay is not None and receipt.replay.to_json() != record.to_json():
         refuse(
             _IDENTITY,

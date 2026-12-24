@@ -5035,12 +5035,16 @@ def test_frozen_sequential_and_contrast_consumers_match_old_rows():
     from fractions import Fraction
 
     from increment.estimation.decision_types import ContrastDecisionProcedure
+    from increment.semantics.models import MeanMetric
     from tests.evidence_fixtures.method_replay import ReadoutDeclaration
     from tests.evidence_fixtures.temporal import (
         assert_switchback_unit_t_reference,
         scope_contrast_records,
     )
-    from tests.parity_harness.expected_differences import without_stamped_sequential_direction
+    from tests.parity_harness.expected_differences import (
+        without_recorded_fixed_caps,
+        without_stamped_sequential_direction,
+    )
 
     for entry in scenario_roster():
         if entry.disposition != "source":
@@ -5055,6 +5059,7 @@ def test_frozen_sequential_and_contrast_consumers_match_old_rows():
             continue
         configuration = transcript.provenance["consumer_configuration"]
         declared: dict[str, str | None] = {}
+        caps: dict[str, tuple[float | None, float | None]] = {}
         if records[0]["request_type"] == "ContrastStatsRequest":
             procedures = {
                 name: ContrastDecisionProcedure.model_validate(procedure)
@@ -5102,6 +5107,12 @@ def test_frozen_sequential_and_contrast_consumers_match_old_rows():
             declared = {
                 config.metric.name: config.metric.declared_preferred_direction for config in configs
             }
+            caps = {
+                config.metric.name: (bounds.lower_value, bounds.upper_value)
+                for config in configs
+                if isinstance(config.metric, MeanMetric)
+                and (bounds := config.metric.winsorization) is not None
+            }
             results, assembly_inputs = _consume_once(
                 "sequential_readout",
                 record["answer"],
@@ -5144,8 +5155,12 @@ def test_frozen_sequential_and_contrast_consumers_match_old_rows():
             captured = expected_by_key[key]
             _assert_old_readout_rows(
                 (
-                    without_stamped_sequential_direction(
-                        captured, result.model_dump(mode="json"), declared
+                    without_recorded_fixed_caps(
+                        captured,
+                        without_stamped_sequential_direction(
+                            captured, result.model_dump(mode="json"), declared
+                        ),
+                        caps,
                     ),
                 ),
                 (captured,),

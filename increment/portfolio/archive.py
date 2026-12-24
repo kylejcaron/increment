@@ -11,7 +11,7 @@ import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, NoReturn, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -48,16 +48,18 @@ from increment._replication_evidence import (
     EvidenceReason,
     _method_label,
     admit_roster,
+    capture_record,
     classify_declaration,
     declare_method,
     declared_ordinary_mean,
     run_not_added_reason,
     select_declared,
+    unadjusted_alternative,
 )
 from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
 from increment.decide import Registration, decide
-from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan, FixedInference
+from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan
 from increment.declarations import Method
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
@@ -84,7 +86,7 @@ from increment.historical_prior_evidence import (
     check_receipt_time,
     phase_roster,
 )
-from increment.kernel.contracts import method_estimator_id
+from increment.kernel.contracts import contract_hash, method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -126,8 +128,15 @@ from increment.portfolio.ledger import (
     _check_registration,
     _check_timeline,
     _registered_by,
+    deployment_status,
+    summarize_decisions,
 )
-from increment.portfolio.program_report import summarize_program
+from increment.portfolio.program_report import _summarize_program
+from increment.portfolio.track_record import (
+    TrackRecord,
+    needs_unadjusted,
+    summarize_track_record,
+)
 from increment.store import SavedRun
 from increment.synthesis import (
     Member,
@@ -136,7 +145,6 @@ from increment.synthesis import (
     SummaryRows,
     SynthesisResult,
     _note_summary_rows,
-    capture,
     synthesize,
 )
 
@@ -488,6 +496,9 @@ class _Entry(_Record):
     backfilled: bool = False
     # Scalar CUPED declarations by metric; a metric left out is unadjusted.
     methods: dict[_Name, DeclaredMethod] = {}
+    # Metrics whose assigned units lack an outcome only while their window is open, each
+    # with the definition digest a run's cell of that metric keeps.
+    unmeasured_only_while_open: dict[_Name, _Name] = {}
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
@@ -598,6 +609,21 @@ def _aware_cutoff(cutoff: datetime, subject: str) -> datetime:
             limit=NEEDS_TIME_ZONE,
         )
     return cutoff.astimezone(UTC)
+
+
+def _excluded(entry: _Entry, at: datetime | None) -> bool:
+    """Whether ``entry`` was excluded before ``at``, or at all when it is None."""
+    return entry.excluded is not None and (at is None or entry.excluded.at < at)
+
+
+class _ReadSet(NamedTuple):
+    """A program's set and one record, or the refusal that replaced it, per member."""
+
+    roster: ReplicationSet
+    records: tuple[Replication | CodedError, ...]
+    # The runs opened, by experiment ID, so none is opened again.
+    handles: Mapping[str, RunHandle]
+    summary_rows: SummaryRows
 
 
 def _run_not_added(removal: _RemovedRun) -> EvidenceReason:
@@ -983,10 +1009,11 @@ class ExperimentArchive:
         declarations, a mapping replaces them and ``{}`` clears them; once the experiment
         has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
         program metric's method is read from its decision plan: scalar CUPED with a named
-        covariate on an unwinsorized mean, analyzed without clustering at one fixed look, is
-        declared, and any other method or analysis leaves the metric unadjusted. A
-        ``methods`` entry that differs refuses with the code ``records`` would give its run:
-        ``synthesis.target_mismatch`` for another method than the experiment decides with,
+        covariate on a mean or conversion, analyzed without clustering and uncapped or
+        capped at fixed values, is declared, and any other method or analysis leaves the
+        metric unadjusted. A ``methods`` entry that differs refuses with the code
+        ``records`` would give its run: ``synthesis.target_mismatch`` for another method
+        than the experiment decides with,
         ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
         ``synthesis.identity_conflict`` for a metric the experiment does not analyze.
         """
@@ -1183,8 +1210,10 @@ class ExperimentArchive:
             methods,
             {} if current is None or isinstance(experiment, Experiment) else current.methods,
         )
+        open_only = {} if current is None else current.unmeasured_only_while_open
         if isinstance(experiment, Experiment):
             stored_methods = _experiment_methods(experiment, declared, methods)
+            open_only = _unmeasured_only_while_open(experiment, declared)
         override = _declared_rule(
             method,
             _NO_RULE if current is None else _rule_of(current),
@@ -1233,6 +1262,7 @@ class ExperimentArchive:
             rule_available_at=override[2],
             backfilled=backfilled,
             methods=stored_methods,
+            unmeasured_only_while_open=open_only,
             **recorded,
         )
         if len(set(_arms(declared, entry))) == 1:
@@ -1901,13 +1931,18 @@ class ExperimentArchive:
                 trials.append(trial)
             if availability is not None:
                 archives.append(availability)
-        return summarize_program(
+        return _summarize_program(
             roster,
             EvidenceCorpus(trials=tuple(trials), selection=selection),
             cutoff=cutoff,
             archives=archives,
             metric=metric,
             replications=replications,
+            open_windows={
+                eid: digest
+                for eid in visible
+                if (digest := self._entries[eid].unmeasured_only_while_open.get(metric))
+            },
         )
 
     def _visible_at(self, experiment_ids: Sequence[str], cutoff: datetime) -> tuple[str, ...]:
@@ -1920,9 +1955,10 @@ class ExperimentArchive:
         return tuple(sorted(visible))
 
     def _resolved_at(
-        self, experiment_ids: Sequence[str], cutoff: datetime
+        self, experiment_ids: Sequence[str], cutoff: datetime | None
     ) -> tuple[tuple[str, _OnRecord], ...]:
-        """What is on record just before ``cutoff``; refuses two runs at once, reads no store."""
+        """What is on record just before ``cutoff``, or now when it is None; refuses two runs
+        at once, reads no store."""
         resolved = []
         for eid in experiment_ids:
             on_record = _on_record(self._entries[eid], cutoff, inclusive=False)
@@ -1959,9 +1995,9 @@ class ExperimentArchive:
         store: ResultsStore | None = None,
         summaries: IntoDataFrame | None = None,
         metric: str | None = None,
-        model: Literal["common", "exchangeable"],
+        model: Literal["common", "exchangeable"] = "exchangeable",
         scale: Literal["difference", "log_ratio"],
-        selection: Literal["outcome_independent"],
+        selection: Literal["outcome_independent"] = "outcome_independent",
         experiments: Sequence[str] | None = None,
         inclusion_rule: str | None = None,
         independence_basis: str | None = None,
@@ -1985,7 +2021,10 @@ class ExperimentArchive:
         either ``mean_*`` and ``sd_*`` (sample SD, n - 1) or, for a metric whose values
         are 0 or 1, ``successes_*``. ``assigned_control`` and ``assigned_treatment``,
         given together and at least the analyzed counts, are the units assigned; without
-        them every assigned unit is taken to be analyzed. A ``metric`` column keeps only
+        them every assigned unit is taken to be analyzed. ``stopped_early=True`` names the
+        experiment in the caution ``synthesis.monitored``, also when its run is used in
+        place of the row, and treats its assigned units without an outcome as those of an
+        experiment checked as it ran. A ``metric`` column keeps only
         rows for the combined metric. Rows for experiments outside the set are ignored.
         Every kept row is checked before any run is read: the refusal is the first
         refusing row's, with every refusing row in its context's ``rows``. Every
@@ -2018,9 +2057,172 @@ class ExperimentArchive:
         assumption an interval relies on. Pass ``"unspecified"`` or ``False`` to
         withhold the intervals that need it.
         """
-        method = "ExperimentArchive.combine"
+        read = self._read_set(
+            program,
+            method="ExperimentArchive.combine",
+            model=model,
+            scale=scale,
+            selection=selection,
+            keep_refusals=False,
+            store=store,
+            summaries=summaries,
+            metric=metric,
+            experiments=experiments,
+            inclusion_rule=inclusion_rule,
+            independence_basis=independence_basis,
+            model_rationale=model_rationale,
+            setting_effects=setting_effects,
+            setting_effects_rationale=setting_effects_rationale,
+            new_setting_independent_draw=new_setting_independent_draw,
+            planned_split=planned_split,
+        )
+        # Without kept refusals, every member has its record.
+        result = synthesize(read.roster, cast("tuple[Replication, ...]", read.records))
+        _note_summary_rows(result, read.summary_rows)
+        return result
+
+    def track_record(
+        self,
+        program: str,
+        *,
+        store: ResultsStore | None = None,
+        summaries: IntoDataFrame | None = None,
+        metric: str | None = None,
+        experiments: Sequence[str] | None = None,
+        inclusion_rule: str | None = None,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
+        as_of: datetime | None = None,
+    ) -> TrackRecord:
+        """What a program's experiments achieved, what the next similar one may do, and
+        how often they won.
+
+        Selects and reads the experiments as ``combine`` does, from ``store``, ``summaries``
+        or both, on the difference scale, and judges each one alone. One that cannot be
+        used is left out and named with its reason: no run or row, no estimate, a failed
+        assignment check, units lost after assignment, or a run ``combine`` would refuse.
+        One whose result is less certain is included and named in a caution: assignment
+        not checked, fewer than 2,000 units in the smaller group, a covariate that differs
+        between groups under CUPED, CUPED with unequal groups, checked as it ran or
+        stopped early, or a recorded stop. A CUPED experiment with unequal groups uses its
+        unadjusted estimate when the smaller group has fewer than 1,000 units, or when too
+        many such experiments would bias the average; one without that estimate is left
+        out. A metric not declared with ``finite_variance`` is assumed to have it;
+        declared infinite, both lines are unavailable. An experiment whose outcome is
+        capped unlike most of those with an estimate, no cap counting as one cap, is left
+        out; with no single most common cap the set refuses, and ``experiments`` chooses.
+        Other problems of the whole set refuse as in ``combine``.
+
+        ``as_of`` gives the record as the archive stood then: the experiments registered
+        by then, each with the run on record just before it, and the decisions, launches
+        and stops available by then. An imported run counts from its ``pinned_at``.
+        Summary rows carry no date and are named in a caution. Without ``as_of`` the
+        record is taken now, and ``as_of`` holds that time. Decisions derived from saved
+        runs need ``store``; experiments without a decision rule are left out of
+        ``decisions`` and named in a caution.
+        """
+        method = "ExperimentArchive.track_record"
+        cutoff = _now() if as_of is None else _aware_cutoff(as_of, "the track record")
+        at = None if as_of is None else cutoff
+        read = self._read_set(
+            program,
+            method=method,
+            model="exchangeable",
+            scale="difference",
+            selection="outcome_independent",
+            keep_refusals=True,
+            store=store,
+            summaries=summaries,
+            metric=metric,
+            experiments=experiments,
+            inclusion_rule=inclusion_rule,
+            planned_split=planned_split,
+            at=at,
+        )
+        members = read.roster.members
+        resolved = dict(self._resolved_at([member.experiment_id for member in members], at))
+        roster: list[PortfolioExperiment] = []
+        without_rule: list[str] = []
+        launches = {}
+        stopped = []
+        alternatives = {}
+        for member, record in zip(members, read.records, strict=True):
+            eid = member.experiment_id
+            entry = self._entries[eid]
+            declared = self._programs[entry.program]
+            handle = read.handles.get(eid)
+            if _effective_rule(entry, declared) is None:
+                without_rule.append(eid)
+            else:
+                # Only a run already opened derives a decision, so none is opened twice.
+                row = None if handle is None else resolved[eid].rows[0]
+                roster.append(
+                    self._with_derived(
+                        cast("ResultsStore", store),
+                        eid,
+                        row=row,
+                        handle=handle,
+                        method=method,
+                        at=cutoff,
+                    )
+                )
+            launches[eid] = deployment_status(_timeline(eid, entry, declared), cutoff)
+            if any(stop.available_at <= cutoff for stop in entry.stops):
+                stopped.append(eid)
+            if handle is not None and isinstance(record, Replication) and needs_unadjusted(record):
+                alternatives[eid] = unadjusted_alternative(
+                    member,
+                    handle.envelope(),
+                    scale="difference",
+                    stopped_early=record.monitored,
+                    open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
+                )
+        return summarize_track_record(
+            read.roster,
+            read.records,
+            alternatives=alternatives,
+            decisions=summarize_decisions(roster, as_of=cutoff),
+            launches=launches,
+            stopped=stopped,
+            without_rule=without_rule,
+            undated=() if as_of is None else read.summary_rows.used,
+            window=self._programs[program].observation_window,
+            as_of=cutoff,
+        )
+
+    def _read_set(  # noqa: PLR0913
+        self,
+        program: str,
+        *,
+        method: str,
+        model: Literal["common", "exchangeable"],
+        scale: Literal["difference", "log_ratio"],
+        selection: Literal["outcome_independent"],
+        keep_refusals: bool,
+        store: ResultsStore | None = None,
+        summaries: IntoDataFrame | None = None,
+        metric: str | None = None,
+        experiments: Sequence[str] | None = None,
+        inclusion_rule: str | None = None,
+        independence_basis: str | None = None,
+        model_rationale: str | None = None,
+        setting_effects: Literal["approximately_normal", "unspecified"] | None = None,
+        setting_effects_rationale: str | None = None,
+        new_setting_independent_draw: bool | None = None,
+        planned_split: tuple[int, int] | Mapping[str, tuple[int, int]] | None = None,
+        at: datetime | None = None,
+    ) -> _ReadSet:
+        """Build ``program``'s set and read one record per member, as ``combine`` does.
+
+        The set's own hazards refuse before any run or row is read. A member whose run
+        or row refuses raises that refusal, or with ``keep_refusals`` has it in place of
+        its record. ``at`` reads the archive as it stood then: the experiments registered
+        and not excluded by then, each with the run on record just before it. Each run is
+        opened once.
+        """
         if store is None and summaries is None:
             refuse(MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="store")
+        if at is not None:
+            at = _aware_cutoff(at, "the set")
         roster = self._replication_set(
             program,
             method=method,
@@ -2036,14 +2238,17 @@ class ExperimentArchive:
             setting_effects=setting_effects,
             setting_effects_rationale=setting_effects_rationale,
             new_setting_independent_draw=new_setting_independent_draw,
+            at=at,
         )
         splits = self._planned_splits(program, planned_split, roster.members, method)
         admit_roster(roster)
-        if summaries is None:
-            assert store is not None
-            return synthesize(roster, self._records(store, roster, method=method))
-        table = read_summaries(
-            summaries, method=method, members=roster.members, duplicate=_DUPLICATE
+        resolved = dict(self._resolved_at([member.experiment_id for member in roster.members], at))
+        table = (
+            None
+            if summaries is None
+            else read_summaries(
+                summaries, method=method, members=roster.members, duplicate=_DUPLICATE
+            )
         )
         # Every experiment's evidence is chosen before any run is read or row computed:
         # a record decided here, its row, or None for its run.
@@ -2053,21 +2258,23 @@ class ExperimentArchive:
         superseded: list[str] = []
         for member in roster.members:
             experiment_id = member.experiment_id
-            row = table.rows.get(experiment_id)
-            resolved = _on_record(self._entries[experiment_id], None, inclusive=False)
-            if store is not None and resolved.rows:
+            on_record = resolved[experiment_id]
+            row = None if table is None else table.rows.get(experiment_id)
+            if store is not None and (table is None or on_record.rows):
                 chosen.append(None)
                 if row is not None:
                     superseded.append(experiment_id)
-            elif row is None:
+                continue
+            assert table is not None  # without a store, a table is given
+            if row is None:
                 # A removed run's date and note say more than that no row was given.
                 reason = (
                     EvidenceReason(
                         code=SUMMARY_MISSING,
                         context={"table_metrics": table.other_metrics.get(experiment_id, ())},
                     )
-                    if resolved.removal is None
-                    else _run_not_added(resolved.removal)
+                    if on_record.removal is None
+                    else _run_not_added(on_record.removal)
                 )
                 chosen.append(
                     Replication(member=member, scale=roster.scale, status="missing", reason=reason)
@@ -2086,24 +2293,44 @@ class ExperimentArchive:
                 from_table.append(experiment_id)
                 if not row.assigned:
                     without_assigned.append(experiment_id)
-        records: list[Replication] = []
+        records: list[Replication | CodedError] = []
+        handles: dict[str, RunHandle] = {}
         for member, source in zip(roster.members, chosen, strict=True):
-            if source is None:
-                assert store is not None  # a run is chosen only with a store
-                records.append(self._record(store, member, roster.scale, method=method))
-            elif isinstance(source, SummaryRow):
-                split = splits.get(member.experiment_id)
-                records.append(summary_record(member, source, roster.scale, split))
+            experiment_id = member.experiment_id
+            try:
+                if source is None:
+                    assert store is not None  # a run is chosen only with a store
+                    row = None if table is None else table.rows.get(experiment_id)
+                    on_record = resolved[experiment_id]
+                    handle = self._open_on_record(store, experiment_id, on_record, method)
+                    if handle is not None:
+                        handles[experiment_id] = handle
+                    source = self._record(
+                        member,
+                        roster.scale,
+                        on_record,
+                        handle,
+                        stopped_early=row is not None and row.stopped_early,
+                    )
+                elif isinstance(source, SummaryRow):
+                    split = splits.get(experiment_id)
+                    source = summary_record(member, source, roster.scale, split)
+            except CodedError as error:
+                if not keep_refusals:
+                    raise
+                records.append(error)
             else:
                 records.append(source)
-        result = synthesize(roster, records)
-        _note_summary_rows(
-            result,
-            SummaryRows(
+        return _ReadSet(
+            roster,
+            tuple(records),
+            handles,
+            SummaryRows()
+            if table is None
+            else SummaryRows(
                 tuple(from_table), tuple(without_assigned), tuple(superseded), table.unmatched
             ),
         )
-        return result
 
     def replication_set(  # noqa: PLR0913
         self,
@@ -2166,35 +2393,33 @@ class ExperimentArchive:
         setting_effects: Literal["approximately_normal", "unspecified"] | None,
         setting_effects_rationale: str | None,
         new_setting_independent_draw: bool | None,
+        at: datetime | None = None,
     ) -> ReplicationSet:
-        """Build a program's set; ``method`` is the public method its refusals name."""
-        declared, entries = self._select(program, experiments, method)
+        """Build a program's set; ``method`` is the public method its refusals name.
+
+        ``at`` builds it from the experiments registered by then and their exclusions
+        before it.
+        """
+        declared, entries = self._select(program, experiments, method, at)
         metric = self._program_metric(program, metric, method)
         if selection == "outcome_independent":
-            experiment_ids = tuple(
-                sorted(
-                    experiment_id
-                    for experiment_id, entry in self._entries.items()
-                    if entry.program == program
-                )
-            )
-            self._refuse_seen_exclusions(experiment_ids, at=None)
+            self._refuse_seen_exclusions(self._program_ids(program, at), at)
         for experiment_id, entry in entries:
-            if entry.excluded is not None:
+            if _excluded(entry, at):
                 refuse(
                     _DUPLICATE,
                     kind=_EXCLUDED,
                     name=experiment_id,
                     action="leave it out of experiments=; the set records its exclusion",
                 )
-        if self._leaves_out_registered(program, {eid for eid, _ in entries}) and (
+        if self._leaves_out_registered(program, {eid for eid, _ in entries}, at) and (
             inclusion_rule is None
         ):
             # A registered experiment left out of the set must be accounted for in writing.
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.missing"], model=method, field="inclusion_rule"
             )
-        exclusions = self._exclusions(program)
+        exclusions = self._exclusions(program, at)
         if exclusions:
             stated = "" if inclusion_rule is None else f"{inclusion_rule}; "
             inclusion_rule = stated + exclusions
@@ -2333,16 +2558,19 @@ class ExperimentArchive:
             if member != built:
                 reason = f"member {member.experiment_id!r} differs from its registration"
                 refuse(_SET_MISMATCH, reason=reason)
-        return tuple(
-            self._record(store, member, replications.scale, method=method) for member in members
-        )
+        records = []
+        for member in members:
+            resolved = _on_record(self._entries[member.experiment_id], None, inclusive=False)
+            handle = self._open_on_record(store, member.experiment_id, resolved, method)
+            records.append(self._record(member, replications.scale, resolved, handle))
+        return tuple(records)
 
-    def _exclusions(self, program: str) -> str:
-        """The text each set of ``program`` appends for its excluded experiments."""
+    def _exclusions(self, program: str, at: datetime | None = None) -> str:
+        """The text each set of ``program`` appends for its experiments excluded before ``at``."""
         return "; ".join(
             _exclusion_text(experiment_id, entry)
             for experiment_id, entry in sorted(self._entries.items())
-            if entry.program == program and entry.excluded is not None
+            if entry.program == program and _excluded(entry, at)
         )
 
     def _stated_rule(self, program: str, inclusion_rule: str | None) -> str | None:
@@ -2591,47 +2819,70 @@ class ExperimentArchive:
         if seen:
             refuse(_SEEN_EXCLUSION, experiments=seen)
 
+    def _open_on_record(
+        self, store: ResultsStore, experiment_id: str, resolved: _OnRecord, method: str
+    ) -> RunHandle | None:
+        """The run on record, opened and checked against its pin; None without one."""
+        if not resolved.rows:
+            return None
+        handle, _ = self._open_checked(
+            store, experiment_id, row=resolved.rows[0], arms=None, paired=False, method=method
+        )
+        return handle
+
     def _record(
         self,
-        store: ResultsStore,
         member: Member,
         scale: Literal["difference", "log_ratio"],
+        resolved: _OnRecord,
+        handle: RunHandle | None,
         *,
-        method: str,
+        stopped_early: bool = False,
     ) -> Replication:
-        entry = self._entries[member.experiment_id]
-        resolved = _on_record(entry, None, inclusive=False)
-        if not resolved.rows:
+        """The member's record from its opened run, else missing with the latest removal."""
+        if handle is None:
             reason = (
                 run_not_added_reason()
                 if resolved.removal is None
                 else _run_not_added(resolved.removal)
             )
             return Replication(member=member, scale=scale, status="missing", reason=reason)
-        handle, _ = self._open_checked(
-            store,
-            member.experiment_id,
-            row=resolved.rows[0],
-            arms=None,
-            paired=False,
-            method=method,
+        entry = self._entries[member.experiment_id]
+        return capture_record(
+            member,
+            handle.envelope(),
+            scale=scale,
+            stopped_early=stopped_early,
+            open_window_metric_hash=entry.unmeasured_only_while_open.get(member.metric),
         )
-        return capture(member, handle.envelope(), scale=scale)
 
-    def _leaves_out_registered(self, program: str, included: set[str]) -> bool:
-        """Whether a registered, non-excluded experiment of ``program`` is not ``included``."""
+    def _program_ids(self, program: str, at: datetime | None) -> tuple[str, ...]:
+        """The program's experiments by ID; with ``at``, those registered by then."""
+        owned = [eid for eid, entry in self._entries.items() if entry.program == program]
+        return tuple(sorted(owned)) if at is None else self._visible_at(owned, at)
+
+    def _leaves_out_registered(
+        self, program: str, included: set[str], at: datetime | None = None
+    ) -> bool:
+        """Whether an experiment of ``program`` registered and not excluded by ``at`` (or now)
+        is not ``included``."""
         return any(
-            entry.program == program and entry.excluded is None and experiment_id not in included
-            for experiment_id, entry in self._entries.items()
+            eid not in included and not _excluded(self._entries[eid], at)
+            for eid in self._program_ids(program, at)
         )
 
     def _select(
-        self, program: str, experiments: Sequence[str] | None, method: str
+        self,
+        program: str,
+        experiments: Sequence[str] | None,
+        method: str,
+        at: datetime | None = None,
     ) -> tuple[_Program, tuple[tuple[str, _Entry], ...]]:
         """Return a program and its experiments, or the listed ones, refusing any it lacks.
 
         Without a list, excluded experiments are left out. ``experiments`` must list each
-        ID once, as a sequence rather than one string.
+        ID once, as a sequence rather than one string. With ``at``, the experiments are
+        those registered by then, and exclusions count from before it.
         """
         declared = self._programs.get(program)
         if declared is None:
@@ -2643,12 +2894,11 @@ class ExperimentArchive:
                 action="add it with add_program first",
             )
         if experiments is None:
-            owned = (
-                item
-                for item in self._entries.items()
-                if item[1].program == program and item[1].excluded is None
+            return declared, tuple(
+                (eid, entry)
+                for eid in self._program_ids(program, at)
+                if not _excluded(entry := self._entries[eid], at)
             )
-            return declared, tuple(sorted(owned, key=lambda item: item[0]))
         if isinstance(experiments, str):
             refuse(
                 MODEL_FIELD_REFUSALS["model.field.type"],
@@ -2667,6 +2917,14 @@ class ExperimentArchive:
                     kind=f"experiment in program {program!r} named",
                     name=experiment_id,
                     action="register it in that program, or leave it out of experiments=",
+                )
+            if at is not None and not _registered_by(_timeline(experiment_id, entry, declared), at):
+                refuse(
+                    _MISSING,
+                    model=method,
+                    kind=f"experiment registered by {utc_iso(at)} named",
+                    name=experiment_id,
+                    action="leave it out of experiments=, or read the archive at a later time",
                 )
             if experiment_id in selected:
                 refuse(
@@ -2964,7 +3222,7 @@ def _experiment_methods(
 
     Each metric's decision method is read from the recorded decision plan. A metric
     stores nothing without an arm procedure, when synthesis cannot combine its method,
-    or when its declared type or plan cannot give the ordinary fixed-horizon mean
+    or when its declared type or plan cannot give the ordinary mean or conversion
     synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
     same covariate bindings, must equal what its metric stores; one that differs refuses
     with the code and reason ``records`` would give its run under that declaration.
@@ -3005,7 +3263,6 @@ def _experiment_methods(
             ordinary = declared_ordinary_mean(
                 cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
                 clustered=context.get("cluster") is not None,
-                fixed=isinstance(procedure.inference, FixedInference),
             )
             if stored is not None and ordinary:
                 declared[metric] = stored
@@ -3031,6 +3288,32 @@ def _experiment_methods(
             run_method=run_method,
         )
     return declared
+
+
+# Aggregations that give every unit whose window ended a value: a unit with no event sums
+# and counts to 0, and its min, max and distinct count are 0. ``avg_event`` drops it.
+_VALUED_AGGREGATIONS = frozenset(
+    {"sum", "count", "count_distinct", "min", "max", "avg_calendar_day"}
+)
+
+
+def _unmeasured_only_while_open(experiment: Experiment, program: _Program) -> dict[str, str]:
+    """The program metrics of ``experiment`` whose assigned units lack an outcome only while
+    their measurement window is open, each with its definition digest.
+
+    Such a metric has a window and is a conversion or uses an aggregation in
+    ``_VALUED_AGGREGATIONS``; skipping a missing value then leaves the unit in place. The
+    digest, the one a run's cell keeps as ``metric_hash``, changes with the window and the
+    aggregation.
+    """
+    found = {}
+    for name in program.metrics:
+        metric = cast("Mapping[str, object]", experiment.metrics.get(name, {}))
+        if isinstance(metric.get("window_days"), int) and (
+            metric.get("type") == "conversion" or metric.get("aggregation") in _VALUED_AGGREGATIONS
+        ):
+            found[name] = contract_hash("metric", metric)
+    return found
 
 
 def _declared_mismatches(

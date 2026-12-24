@@ -24,6 +24,9 @@ core = [
   "increment.estimation.trial_relationship",
   "increment.estimation._historical_student_t",
   "increment.estimation.historical_effects",
+  "increment.estimation.program_effects",
+  "increment.estimation._tail_inversion",
+  "increment.estimation._fit_input",
   "increment.estimation.historical_validation",
   "increment.estimation._relative_conjugate",
   "increment.estimation._relative_posterior",
@@ -117,6 +120,7 @@ program = [
   "increment.portfolio.online_testing",
   "increment.portfolio.program_report",
   "increment.portfolio.relationships",
+  "increment.portfolio.track_record",
   "increment.store*",
 ]
 

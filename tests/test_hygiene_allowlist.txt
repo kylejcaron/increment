@@ -289,7 +289,8 @@ tests/test_sequential_public_sources.py 3
 tests/test_source_capabilities.py 10
 tests/test_sources.py 3
 # +2: synthesis publishes no list of its reason labels; the table's sentence coverage reads them.
-tests/test_tables.py 8
+# +1: a track record's reasons are EvidenceReason, which has no public import path.
+tests/test_tables.py 9
 tests/test_unit_cycle_numerics.py 3
 tests/test_unit_day_artifact_adoption.py 8
 tests/test_unit_day_artifact_digest_v2.py 3

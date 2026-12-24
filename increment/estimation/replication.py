@@ -19,15 +19,11 @@ from typing import Literal
 from scipy.special import gammaincc, ndtri
 
 from increment.errors import InvalidRequestError, RefusalSpec, refuse
+from increment.estimation._fit_input import INVALID_FIT_INPUT, validate_estimates
 from increment.estimation._tails import student_t_isf, two_sided_critical_value, wald_bounds
 
 _Model = Literal["common", "exchangeable"]
 _Reference = Literal["normal", "t"]
-_INVALID_FIT_INPUT = RefusalSpec(
-    "synthesis.invalid_fit_input",
-    InvalidRequestError,
-    template="Invalid replication fit input: {reason}.",
-)
 _NUMERIC_RANGE = RefusalSpec(
     "synthesis.numeric_range",
     InvalidRequestError,
@@ -57,6 +53,15 @@ class MeanFit:
 
 
 @dataclass(frozen=True, slots=True)
+class IncludedAverage:
+    estimate: float
+    se: float
+    df: float | None
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True, slots=True)
 class StudyInterval:
     lower: float | None
     upper: float | None
@@ -76,9 +81,9 @@ def study_interval(
     used the same alpha with no multiple-comparison adjustment."""
     what = "experiment interval"
     if not 0.0 < alpha < 1.0:
-        refuse(_INVALID_FIT_INPUT, reason="alpha must lie strictly between 0 and 1")
+        refuse(INVALID_FIT_INPUT, reason="alpha must lie strictly between 0 and 1")
     if reference == "t" and reference_df is None:
-        refuse(_INVALID_FIT_INPUT, reason="a t reference requires its degrees of freedom")
+        refuse(INVALID_FIT_INPUT, reason="a t reference requires its degrees of freedom")
     try:
         if reference_df is not None and reference == "t":
             critical = two_sided_critical_value(student_t_isf, alpha, reference_df, what=what)
@@ -92,21 +97,6 @@ def study_interval(
             raise
         return StudyInterval(None, None, "estimation.tails.unresolvable")
     return StudyInterval(lower, upper, None)
-
-
-def _validate(y: Sequence[float], se: Sequence[float]) -> None:
-    if len(y) != len(se) or len(y) < 2:
-        refuse(
-            _INVALID_FIT_INPUT,
-            reason="at least two paired estimates and standard errors are required",
-        )
-    if any(not isfinite(value) for value in y) or any(
-        not isfinite(error) or error <= 0.0 for error in se
-    ):
-        refuse(
-            _INVALID_FIT_INPUT,
-            reason="estimates must be finite and standard errors finite and positive",
-        )
 
 
 def _center(y: Sequence[float]) -> tuple[float, ...]:
@@ -231,9 +221,9 @@ def _variance_upper(
 
 def q_upper(y: Sequence[float], se: Sequence[float], *, critical: float) -> float:
     """Return a nonnegative upper bracket for the crossing of Q in variance units."""
-    _validate(y, se)
+    validate_estimates(y, se)
     if not isfinite(critical) or critical <= 0.0:
-        refuse(_INVALID_FIT_INPUT, reason="the Q threshold must be finite and positive")
+        refuse(INVALID_FIT_INPUT, reason="the Q threshold must be finite and positive")
     shifted = _precision_center(y, se)
     offset, _, _ = _weighted(shifted, se)
     return _variance_upper(shifted, se, critical, _q(shifted, se, offset))
@@ -257,7 +247,7 @@ def _bounds(point: float, scale: float, critical: float) -> tuple[float | None, 
 
 def fit_mean(y: Sequence[float], se: Sequence[float], *, model: _Model) -> MeanFit:
     """Fit the requested mean; estimate between-experiment spread separately."""
-    _validate(y, se)
+    validate_estimates(y, se)
     k = len(y)
     df = k - 1
     shifted = _precision_center(y, se)
@@ -307,6 +297,34 @@ def fit_mean(y: Sequence[float], se: Sequence[float], *, model: _Model) -> MeanF
     )
 
 
+def average_of_included(
+    y: Sequence[float], se: Sequence[float], df: Sequence[float | None]
+) -> IncludedAverage:
+    """Equal-weight mean of the experiments with a 95% interval for their mean true effect.
+
+    No assumption is made about how effects vary. Student-t degrees of freedom are
+    Satterthwaite's ``(sum se^2)^2 / sum(se^4 / df)``; a Normal reference (``None``)
+    adds nothing to the denominator, and all-Normal experiments give a Normal interval.
+    """
+    validate_estimates(y, se)
+    if len(df) != len(y) or any(dof is not None and not dof > 0.0 for dof in df):
+        refuse(
+            INVALID_FIT_INPUT,
+            reason="each experiment needs positive degrees of freedom, or None for a Normal reference",
+        )
+    largest = max(se)
+    shares = [(error / largest) ** 2 for error in se]
+    spread = fsum(
+        share * share / dof for share, dof in zip(shares, df, strict=True) if dof is not None
+    )
+    dof = fsum(shares) ** 2 / spread if spread else None
+    point = _average(y)
+    mean_se = hypot(*se) / len(se)
+    critical = _NORMAL_975 if dof is None else student_t_isf(0.025, dof)
+    lower, upper = wald_bounds(point, critical, mean_se, what="average of included experiments")
+    return IncludedAverage(point, mean_se, dof, lower, upper)
+
+
 def leave_one_out(
     y: Sequence[float],
     se: Sequence[float],
@@ -314,7 +332,7 @@ def leave_one_out(
     model: _Model,
 ) -> tuple[float | None, ...]:
     """Refit only the requested mean with each experiment omitted."""
-    _validate(y, se)
+    validate_estimates(y, se)
     if len(y) == 2:
         return (None, None)
     values = tuple(y)

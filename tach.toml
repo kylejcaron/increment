@@ -78,6 +78,7 @@ depends_on = [
   "increment.portfolio.online_testing",
   "increment.portfolio.program_report",
   "increment.portfolio.relationships",
+  "increment.portfolio.track_record",
 ]
 
 [[modules]]
@@ -92,8 +93,8 @@ depends_on = [
   "increment.kernel", "increment.kernel.contracts", "increment.kernel.ports",
   "increment.portfolio._archive_frames", "increment.portfolio._archive_summaries",
   "increment.portfolio._archive_history", "increment.portfolio.corpus", "increment.portfolio.joint",
-  "increment.portfolio.ledger", "increment.portfolio.program_report", "increment.store",
-  "increment.synthesis",
+  "increment.portfolio.ledger", "increment.portfolio.program_report",
+  "increment.portfolio.track_record", "increment.store", "increment.synthesis",
 ]
 
 [[modules]]
@@ -112,8 +113,8 @@ depends_on = ["increment._frame_validation", "increment.errors"]
 path = "increment.portfolio._archive_summaries"
 layer = "program"
 depends_on = [
-  "increment", "increment.errors", "increment.estimators", "increment.portfolio._archive_frames",
-  "increment.synthesis",
+  "increment", "increment._replication_evidence", "increment.errors", "increment.estimators",
+  "increment.portfolio._archive_frames", "increment.synthesis",
 ]
 
 [[modules]]
@@ -137,7 +138,16 @@ depends_on = ["increment._pin_refusals", "increment.errors"]
 [[modules]]
 path = "increment.portfolio.program_report"
 layer = "program"
-depends_on = ["increment._pin_refusals", "increment.errors", "increment.portfolio.corpus", "increment.portfolio.ledger", "increment.store"]
+depends_on = ["increment._pin_refusals", "increment._replication_evidence", "increment.errors", "increment.portfolio.corpus", "increment.portfolio.ledger", "increment.store"]
+
+[[modules]]
+path = "increment.portfolio.track_record"
+layer = "program"
+depends_on = [
+  "increment._canonical", "increment._literals", "increment._replication_evidence",
+  "increment.estimation.program_effects", "increment.estimation.replication",
+  "increment.synthesis",
+]
 
 [[modules]]
 path = "increment.portfolio.relationships"
@@ -305,6 +315,10 @@ depends_on = [
   "increment.declarations",
   "increment.errors",
   "increment.estimation.advisory",
+  "increment.estimation.armstats",
+  "increment.estimation.cuped.scalar",
+  "increment.estimation.diagnostics",
+  "increment.estimation.engine",
   "increment.kernel.contracts",
   "increment.semantics",
 ]
@@ -404,7 +418,12 @@ depends_on = [
 [[modules]]
 path = "increment.estimation.historical_effects"
 layer = "core"
-depends_on = ["increment.errors"]
+depends_on = ["increment.errors", "increment.estimation._tail_inversion"]
+
+[[modules]]
+path = "increment.estimation._tail_inversion"
+layer = "core"
+depends_on = []
 
 [[modules]]
 path = "increment.estimation._historical_student_t"
@@ -1152,7 +1171,20 @@ depends_on = ["increment.errors", "increment.estimation._tails"]
 [[modules]]
 path = "increment.estimation.replication"
 layer = "core"
-depends_on = ["increment.errors", "increment.estimation._tails"]
+depends_on = ["increment.errors", "increment.estimation._fit_input", "increment.estimation._tails"]
+
+[[modules]]
+path = "increment.estimation._fit_input"
+layer = "core"
+depends_on = ["increment.errors"]
+
+[[modules]]
+path = "increment.estimation.program_effects"
+layer = "core"
+depends_on = [
+  "increment.errors", "increment.estimation._fit_input", "increment.estimation._tail_inversion",
+  "increment.estimation.replication",
+]
 
 [[modules]]
 path = "increment.estimation.replication_prediction"

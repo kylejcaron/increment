@@ -86,6 +86,7 @@ from increment.synthesis import (
 from increment.workflows import export_moments
 from tests._unit_boundary import backend_fixture
 from tests.covariate_cases import allow_tenure_imbalance
+from tests.warning_codes import allow_warning_codes
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
@@ -114,6 +115,7 @@ ENTRY_V2_DEFAULTS = {
     "rule_available_at": None,
     "backfilled": False,
     "methods": {},
+    "unmeasured_only_while_open": {},
     "decision": None,
     "stops": [],
     "deployments": [],
@@ -741,6 +743,7 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
             "deployments": [],
             "integrity_findings": [],
             "methods": {},
+            "unmeasured_only_while_open": {},
         }
     # A version 2 file saved before these fields existed reads them at the same defaults.
     for version in (1, 2):
@@ -2242,12 +2245,6 @@ def _excluded_after_its_run_was_removed(saved):
             id="shared_independence_group",
         ),
         pytest.param(
-            _program_declares(lambda program: program.update(one_fixed_look=False)),
-            "outcome_independent",
-            "synthesis.unsupported_evidence",
-            id="repeated_looks",
-        ),
-        pytest.param(
             _program_declares(lambda program: program.update(independent_units=False)),
             "outcome_independent",
             "synthesis.unsupported_evidence",
@@ -2269,7 +2266,7 @@ def _excluded_after_its_run_was_removed(saved):
         ),
     ],
 )
-def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, selection, code):
+def test_set_hazards_refuse_before_reading_any_run(saved, build, selection, code):
     archive = build(saved)
     shutil.rmtree(saved.root / "runs")
     untyped: Any = selection
@@ -2284,6 +2281,11 @@ def test_combine_refuses_set_hazards_before_reading_any_run(saved, build, select
     assert _code(excinfo) == code
     if code == "portfolio.archive.outcome_dependent_exclusion":
         assert excinfo.value.context["experiments"] == ("east",)
+    if selection == "outcome_independent":
+        # A track record takes no selection claim and refuses the same hazards of the set.
+        with pytest.raises(CodedError) as excinfo:
+            archive.track_record("checkout-v1", store=saved.store)
+        assert _code(excinfo) == code
 
 
 @pytest.mark.integration
@@ -2302,6 +2304,53 @@ def test_combining_a_program_without_experiments_is_too_few(saved):
     mean_reason, prediction_reason = result.mean.interval_reason, result.prediction.interval_reason
     assert mean_reason is not None and prediction_reason is not None
     assert mean_reason.code == prediction_reason.code == "synthesis.too_few"
+
+
+def _read(archive, saved, **changes):
+    arguments = {"method": "ExperimentArchive.combine", "store": saved.store} | JUDGMENTS
+    return archive._read_set("checkout-v1", **(arguments | changes))
+
+
+@pytest.mark.integration
+def test_a_kept_refusal_replaces_only_its_experiments_record(saved):
+    with pytest.raises(CodedError) as excinfo:
+        _read(_shared_independence_group(saved), saved, keep_refusals=True)
+    assert _code(excinfo) == "synthesis.dependent"
+
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    rewritten = ExperimentArchive.open(path)
+
+    read = _read(rewritten, saved, keep_refusals=True)
+    east, *others = read.records
+    assert isinstance(east, CodedError) and east.code == "portfolio.corpus.run_mismatch"
+    assert tuple(others) == _expected(saved, read.roster)[1:]
+    assert sorted(read.handles) == ["north", "south", "west"]
+    with pytest.raises(CodedError) as excinfo:
+        _read(rewritten, saved, keep_refusals=False)
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+
+@pytest.mark.integration
+def test_a_set_read_at_a_time_ignores_runs_pinned_after_it(saved):
+    archive = _with_runs(saved, MARKETS[:3], pinned_at=BASE)
+    _pin(archive, saved, "west", BASE + 2 * DAY)
+    then = _read(archive, saved, keep_refusals=False, at=BASE + DAY)
+    now = _read(archive, saved, keep_refusals=False)
+    assert then.roster == now.roster
+    assert then.records[:3] == now.records[:3]
+    west_then, west_now = then.records[3], now.records[3]
+    assert isinstance(west_then, Replication) and isinstance(west_now, Replication)
+    assert (west_then.status, west_now.status) == ("missing", "available")
+    assert sorted(then.handles) == ["east", "north", "south"]
+
+    with pytest.raises(CodedError) as excinfo:
+        _read(archive, saved, keep_refusals=False, at=(BASE + DAY).replace(tzinfo=None))
+    assert _code(excinfo) == "portfolio.event.invalid_chronology"
 
 
 def _trial_registration(eid, manifest, control="current", treatment="new"):
@@ -5458,6 +5507,65 @@ def test_boundary_instants_in_both_builders(saved):
     assert "south" not in pins
 
 
+def _track(archive, saved, **changes):
+    return archive.track_record("checkout-v1", store=saved.store, **changes)
+
+
+def _included(record):
+    return {
+        line.experiment_id: line.estimate
+        for line in record.experiments
+        if line.status == "included"
+    }
+
+
+@pytest.mark.integration
+def test_a_past_record_does_not_change_when_later_facts_arrive(saved):
+    archive = _decided_archive(saved)
+    _register(archive, "central", registration_available_at=BASE + 6 * DAY)
+    before = _track(archive, saved, as_of=C)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.record("central", _decision(BASE + 6 * DAY + MINUTE, "loss"))
+    launch = BASE + 6 * DAY
+    archive.record("north", DeploymentEvent(occurred_at=launch, available_at=launch, launched=True))
+    archive.remove_run("south", at=BASE + 6 * DAY, note="wrong window")
+    archive.exclude("central", reason="canceled before launch", at=BASE + 7 * DAY)
+
+    assert _track(archive, saved, as_of=C) == before
+    now = _track(archive, saved)
+    assert now != before
+    assert sorted(_included(now)) == ["east", "north", "west"]
+    assert (before.decisions.n_launched, now.decisions.n_launched) == (0, 1)
+    lines = {line.experiment_id: line for line in now.experiments}
+    assert (lines["north"].launch, lines["north"].launch_date) == ("launched", launch)
+
+
+@pytest.mark.integration
+def test_a_past_record_uses_a_backfilled_run_from_its_pinned_date(saved):
+    archive = _report_archive(saved, pinned=("east",))
+    archive.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
+    lines = {line.experiment_id: line for line in _track(archive, saved, as_of=C).experiments}
+    assert lines["east"].status == "included"
+    north = lines["north"]
+    assert north.status == "left_out" and north.reason is not None
+    assert north.reason.code == "run_not_added"
+
+
+@pytest.mark.integration
+def test_a_past_record_agrees_with_program_report_at_the_same_cutoff(saved):
+    archive = _decided_archive(saved)
+    archive.remove_run("east", at=BASE + 6 * DAY, note="rerun")
+    archive.add_run(saved.store, saved.runs["east-rerun"], pinned_at=BASE + 7 * DAY)
+    archive.remove_run("south", at=BASE + 4 * DAY, note="wrong window")
+    report = _report(archive, saved.store)
+    record = _track(archive, saved, as_of=C)
+    assert record.decisions == report.decisions
+    observed = {row.experiment_id: row.estimate for row in report.rows if row.status == "observed"}
+    assert sorted(observed) == ["east", "north", "west"]
+    assert _included(record) == pytest.approx(observed, rel=1e-12)
+
+
 @pytest.mark.integration
 def test_program_report_spans_every_program_of_the_class(saved):
     program_of = {"south": "checkout-v2", "west": "checkout-v2"}
@@ -6032,23 +6140,30 @@ def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("metric", "options"),
-    [
-        ("conversion_per_session", {}),
-        ("revenue", {"sequential": True}),
-        ("revenue", {"winsorized": True}),
-    ],
-    ids=["ratio", "sequential", "winsorized"],
-)
-def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
+def test_experiment_form_leaves_a_ratio_metric_unadjusted(tmp_path):
+    metric = "conversion_per_session"
     store = ParquetResultsStore(tmp_path / "runs")
     archive = ExperimentArchive.create(tmp_path / "archive.json")
     _add_program(archive, metrics=CHECKOUT_METRICS)
-    experiment, reader = _checkout_build("R", (metric,), **options, **{metric: (CUPED,)})
+    experiment, reader = _checkout_build("R", (metric,), **{metric: (CUPED,)})
     _register_experiment(archive, experiment)
     (member,) = _replication_set(archive, metric=metric).members
     assert member.method is None
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    assert _recorded_run(tmp_path, archive, "R") is not None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("option", ["sequential", "winsorized"], ids=["monitored", "capped"])
+def test_experiment_form_declares_cuped_on_a_monitored_or_capped_mean(tmp_path, option):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    experiment, reader = _checkout_build("R", ("revenue",), **{option: True}, revenue=(CUPED,))
+    _register_experiment(archive, experiment)
+    (member,) = _replication_set(archive, metric="revenue").members
+    assert member.method == DECLARED_CUPED
     with reader:
         archive.add_run(store, run(experiment, reader, results_store=store).run)
     assert _recorded_run(tmp_path, archive, "R") is not None
@@ -6115,6 +6230,137 @@ def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
     )
     archive.save()
     assert path.read_bytes() == before
+
+
+@pytest.mark.integration
+@allow_warning_codes("frame.censoring.dropped_units")
+def test_a_fixed_run_with_open_windows_combines_the_units_it_measured(tmp_path):
+    from tests.test_replication_evidence import (
+        _LAST_DAY,
+        _WINDOW_DAYS,
+        _arm_values,
+        _daily_build,
+        _exposed_units,
+        _welch,
+    )
+
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(
+        archive, control="control", treatment="treatment", metrics={"rev": CONVERTED}, **RULE
+    )
+    units = {eid: _exposed_units() for eid in ("checkout-a", "checkout-b")}
+    units["checkout-a"] = units["checkout-a"].with_columns(pl.col("unit") + 1000)
+    for eid, frame in units.items():
+        experiment, reader = _daily_build(frame, monitored=False, experiment_id=eid)
+        _register_experiment(archive, experiment)
+        with reader:
+            archive.add_run(store, run(experiment, reader, results_store=store).run)
+    archive.save()
+
+    reopened = ExperimentArchive.open(tmp_path / "archive.json")
+    result = reopened.combine(
+        "checkout-v1",
+        store=store,
+        model="common",
+        scale="difference",
+        selection="outcome_independent",
+    )
+    assert result.mean.point is not None
+    closed = units["checkout-b"].filter(
+        pl.col("exposed_on") <= _LAST_DAY - timedelta(days=_WINDOW_DAYS - 1)
+    )
+    expected = _welch(*_arm_values(closed, pl.col("converted")))
+    for record in result.records:
+        assert not record.monitored
+        assert (record.y, record.se, record.reference_df) == pytest.approx(expected, rel=1e-9)
+    (named,) = [c.context for c in result.cautions if c.code == "synthesis.unfinished_units"]
+    unfinished = cast("tuple[dict[str, Any], ...]", named["experiments"])
+    assert [entry["experiment_id"] for entry in unfinished] == ["checkout-a", "checkout-b"]
+    for entry in unfinished:
+        for counts, frame in (
+            (entry["assigned"], units["checkout-b"]),
+            (entry["analyzed"], closed),
+        ):
+            assert dict(counts) == {
+                arm: frame.filter(pl.col("arm") == arm).height for arm in ("control", "treatment")
+            }
+    # The program report reads the same runs by the same rule.
+    report = reopened.program_report(
+        store, "checkout", metric="rev", cutoff=datetime.now(UTC), selection="outcome_independent"
+    )
+    assert len(report.rows) == 2
+    for row in report.rows:
+        assert (row.status, row.reason_code) == ("observed", None)
+        assert row.estimate == pytest.approx(expected[0], rel=1e-9)
+
+
+@pytest.mark.integration
+@allow_warning_codes("frame.censoring.dropped_units")
+@pytest.mark.parametrize(
+    ("registered", "ran", "options", "status"),
+    [
+        ({}, {}, {}, "available"),
+        # Skipping a missing value leaves the unit in a sum.
+        ({"missing": "skip"}, {"missing": "skip"}, {}, "available"),
+        ({}, {"missing": "skip"}, {}, "available"),
+        ({"aggregation": "avg_event"}, {"aggregation": "avg_event"}, {}, "unavailable"),
+        # The run, not the registration, decides whether only open windows leave a gap.
+        ({}, {"aggregation": "avg_event"}, {}, "unavailable"),
+        ({}, {"window_days": 4}, {}, "unavailable"),
+        # A readout option set at the call leaves the metric as registered.
+        ({}, {}, {"metrics": ["purchase_rate", "revenue"]}, "available"),
+    ],
+)
+def test_open_windows_are_admitted_only_when_no_other_gap_is_possible(
+    tmp_path, registered, ran, options, status
+):
+    import yaml
+
+    from increment.semantics.models import AnalysisPlan, Definitions
+    from tests.parity_harness import dataset as ds
+
+    rows = ds.event_rows()
+    late = datetime(2025, 1, 19, 9)
+    for row in rows:
+        # A quarter of the units enroll the day before the end, so their window stays open.
+        if row["event"] == "exposure" and int(row["user_id"][1:]) % 4 == 0:
+            row["event_at"] = late
+    con = ds.duckdb_connection(rows)
+
+    def build(name, changes):
+        definitions = ds.definitions_dict(
+            plan=AnalysisPlan(primary="revenue", secondaries=["purchase_rate"]),
+            allocation={"control": 0.5, "treatment": 0.5},
+        )
+        metric = {"aggregation": "sum", "window_days": 3} | changes
+        definitions["fact_sources"][0]["facts"][1]["missing"] = metric.pop("missing", "error")
+        revenue, purchase_rate = definitions["metrics"][:2]
+        definitions["metrics"] = [revenue | metric, purchase_rate | {"window_days": 3}]
+        del definitions["experiments"][0]["n_pre_periods"]
+        declared = Definitions.model_validate(definitions)
+        path = tmp_path / name / "definitions.yaml"
+        path.parent.mkdir()
+        path.write_text(yaml.safe_dump(declared.model_dump(mode="json", exclude_unset=True)))
+        return from_definitions(path, cast("Any", con), experiment_name="exp")
+
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _definitions_archive(tmp_path)
+    experiment, reader = build("registered", registered)
+    reader.close()
+    _register_experiment(archive, experiment, planned_control=None, planned_treatment=None)
+    experiment, reader = build("ran", ran)
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store, **options).run)
+
+    (record,) = _records(archive, store, "revenue").values()
+    assert record.integrity is not None and record.integrity.observed is not None
+    assert record.n_control is not None
+    assert record.n_control < record.integrity.observed["control"]
+    assert record.status == status
+    if status == "unavailable":
+        assert record.reason is not None
+        assert record.reason.code == "synthesis.incomplete_assigned_outcomes"
 
 
 def _ratio_registration(tmp_path):

@@ -16,9 +16,9 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from html import escape as escape_html
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -44,6 +44,7 @@ from increment._replication_evidence import (
     SUMMARY_MISSING,
     SUMMARY_NOT_ADJUSTED,
     EvidenceReason,
+    _held,
     removed_run_of,
 )
 from increment.breakout.estimates import BreakoutEstimate, DailyLiftEstimate, DailyMetricValue
@@ -78,6 +79,7 @@ if TYPE_CHECKING:
         DeltaConversionEvidence,
         RelativeConfidenceSet,
     )
+    from increment.portfolio.track_record import TrackRecord
     from increment.result_envelope import AnalysisEnvelope
     from increment.synthesis import SynthesisResult, _ComponentQualification
     from increment.winsor import WinsorConfidenceSet
@@ -2425,8 +2427,17 @@ _REASON_TEXT: dict[str, str] = {
     "synthesis.assignment_not_checked": (
         "Without an assignment check, an imbalance between arms would go unnoticed. For an "
         "experiment from a summary table, register its planned counts or pass "
-        "planned_split= to combine; for a saved run, declare the design's allocation and "
-        "run it again."
+        "planned_split= when reading the archive; for a saved run, declare the design's "
+        "allocation and run it again."
+    ),
+    "synthesis.monitored": (
+        "An experiment stopped after a good result reads higher than its true effect, so "
+        "the combined estimate may lean high."
+    ),
+    "synthesis.unfinished_units": (
+        "Some assigned units were not measured, because their measurement window had not "
+        "ended when the experiment stopped or their data is missing; the estimate uses the "
+        "measured units."
     ),
     "synthesis.incomplete_assigned_outcomes": (
         "An experiment is missing outcomes for some assigned units, "
@@ -2552,7 +2563,12 @@ _FAILED_CHECK_ROUTE = (
     "experiments= and say why in inclusion_rule=, or, if it has no run on record, exclude "
     "it with ExperimentArchive.exclude."
 )
-_NOT_CHECKED = "synthesis.assignment_not_checked"
+# Cautions led by the experiments they name.
+_NAMED_EXPERIMENTS = {
+    "synthesis.assignment_not_checked": "Experiments whose assignment was not checked",
+    "synthesis.monitored": "Experiments checked as they ran or stopped early",
+}
+_UNFINISHED = "synthesis.unfinished_units"
 _ASSUMED = "synthesis.assumptions_defaulted"
 _BEYOND_MEASURED = "synthesis.study_count_beyond_measured"
 # Each assumption ``synthesis.assumptions_defaulted`` names, completing "Assumed: <texts>.".
@@ -2582,9 +2598,21 @@ def _caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
     """A caution's sentence, led by the experiments, assumptions or counts it names."""
     sentence = _reason_sentence(caution)
     context = caution.context
-    if caution.code == _NOT_CHECKED:
+    if (lead := _NAMED_EXPERIMENTS.get(caution.code)) is not None:
         names = ", ".join(by_id[eid] for eid in cast(Sequence[str], context["experiment_ids"]))
-        return f"Experiments whose assignment was not checked: {names}. {sentence}"
+        return f"{lead}: {names}. {sentence}"
+    if caution.code == _UNFINISHED:
+        experiments = cast(Sequence[Mapping[str, Any]], context["experiments"])
+        counts = "; ".join(
+            f"{by_id[item['experiment_id']]} ("
+            + ", ".join(
+                f"{arm} {analyzed:,} of {item['assigned'][arm]:,}"
+                for arm, analyzed in item["analyzed"].items()
+            )
+            + ")"
+            for item in experiments
+        )
+        return f"Measured of assigned units: {counts}. {sentence}"
     if caution.code == _ASSUMED:
         assumed = cast(Sequence[str], context["assumptions"])
         return f"Assumed: {'; '.join(_ASSUMPTION_TEXT[a] for a in assumed)}. {sentence}"
@@ -2712,6 +2740,17 @@ def _neutral_role(*_: object) -> Literal["neutral"]:
     return "neutral"
 
 
+def _effect_decimals(ranges: Iterable[tuple[float | None, float | None]]) -> int:
+    """Decimals, at least 2, that show the narrowest range's width to two digits."""
+    widths = [
+        upper - lower
+        for lower, upper in ranges
+        if lower is not None and upper is not None and math.isfinite(upper - lower)
+    ]
+    narrowest = min((width for width in widths if width > 0), default=1.0)
+    return max(2, 1 - math.floor(math.log10(narrowest)))
+
+
 def synthesis_table(
     result: SynthesisResult,
     *,
@@ -2738,7 +2777,16 @@ def synthesis_table(
     members = result.roster.members
     unit = members[0].metric_unit if members else ""
     log_ratio = result.roster.scale == "log_ratio"
-    fmt = ct.Percent(scale=100.0, decimals=1) if log_ratio else ct.Number(decimals=2, signed=True)
+
+    def numbers(column: str) -> list[float | None]:
+        return [None if _is_missing(row[column]) else float(row[column]) for row in rows]
+
+    lower, upper = numbers("display_lower"), numbers("display_upper")
+    fmt = (
+        ct.Percent(scale=100.0, decimals=1)
+        if log_ratio
+        else ct.Number(decimals=_effect_decimals(zip(lower, upper, strict=True)), signed=True)
+    )
     effect = "Lift (ratio − 1)" if log_ratio else f"Effect ({unit})" if unit else "Effect"
     labels = _synthesis_labels(rows)
 
@@ -2757,10 +2805,6 @@ def synthesis_table(
             weights.append(_WITHHELD if _is_missing(weight) else f"{weight:.1%}")
         notes.append(" ".join(dict.fromkeys(sentences)))
 
-    def numbers(column: str) -> list[float | None]:
-        return [None if _is_missing(row[column]) else float(row[column]) for row in rows]
-
-    lower, upper = numbers("display_lower"), numbers("display_upper")
     frame = pd.DataFrame(
         {
             "__group": [
@@ -2842,10 +2886,269 @@ def synthesis_table(
     )
 
 
+# Track record cautions that name experiments, completing "<lead>: <names>. <sentence>".
+_TRACK_RECORD_LEADS = {
+    "synthesis.monitored": "Experiments checked as they ran or stopped early",
+    "track_record.covariate_imbalance": (
+        "CUPED experiments whose pre-period measure differs between groups"
+    ),
+    "track_record.cuped_unequal_groups": "CUPED experiments with unequal groups",
+    "track_record.cuped_unadjusted": "Shown without CUPED",
+    "track_record.recorded_stop": "Experiments with a recorded stop",
+    "track_record.summary_row_undated": "From the summary table",
+    "track_record.average_corrected": "Corrected in the average",
+    "track_record.no_decision_rule": "Experiments without a decision rule",
+}
+_TRACK_RECORD_TEXT = {
+    "synthesis.monitored": (
+        "One stopped after a good result reads higher than its true effect, on its own line "
+        "and in the measured average."
+    ),
+    "track_record.small_group": (
+        "With skewed outcomes, groups this small can make the average's 95% range too narrow."
+    ),
+    "track_record.covariate_imbalance": (
+        "Their CUPED estimates are used; a difference before the test can still move an "
+        "estimate, so compare it with the experiment's unadjusted result."
+    ),
+    "track_record.cuped_unequal_groups": (
+        "Their CUPED estimates are used. With unequal groups CUPED can pull an average "
+        "slightly; in the hardest case measured (1,000 units in the smaller group, a 9 to 1 "
+        "split and very skewed revenue) the average's 95% range covered about 92% of the time."
+    ),
+    "track_record.cuped_unadjusted": (
+        "These CUPED experiments had unequal groups and either fewer than 1,000 units in the "
+        "smaller group or too many such experiments in the set, so their unadjusted "
+        "estimates are used."
+    ),
+    "track_record.recorded_stop": (
+        "A stop may have had nothing to do with the result; one stopped because it looked "
+        "good or bad pulls the average that way."
+    ),
+    "track_record.summary_row_undated": (
+        "Summary table rows carry no date, so these are used as the table stands now."
+    ),
+    "track_record.average_corrected": (
+        "These were checked as they ran or stopped early. The average takes their effects "
+        "from a model of all these experiments' effects, which removes most of their lean "
+        "towards good results; the measured average is shown on its line."
+    ),
+    "track_record.no_decision_rule": (
+        "They count in the average and the next-experiment line, not in the decision counts. "
+        "Give their program a decision rule to count them."
+    ),
+    "track_record.no_unadjusted_estimate": (
+        "Its CUPED estimate is not used because of its unequal groups, and its run has no "
+        "unadjusted estimate."
+    ),
+    "synthesis.incomplete_assigned_outcomes": "Some of its assigned units have no outcome.",
+}
+_TRACK_AVERAGE_NOTE = "including losses. Not a forecast."
+_TRACK_NEXT_NOTE = "The range is for the next similar experiment's true effect."
+
+
+def _track_caution_note(caution: EvidenceReason, by_id: Mapping[str, str]) -> str:
+    """A track record caution's sentence, led by what it names."""
+    context = caution.context
+    code = caution.code
+    if (lead := _TRACK_RECORD_LEADS.get(code)) is not None:
+        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        return f"{lead}: {names}. {_TRACK_RECORD_TEXT[code]}"
+    if code == "track_record.small_group":
+        names = ", ".join(cast(Sequence[str], context["experiment_ids"]))
+        below = cast(int, context["smaller_group_below"])
+        return (
+            f"Fewer than {below:,} units in the smaller group: {names}. {_TRACK_RECORD_TEXT[code]}"
+        )
+    if code == "track_record.many_monitored":
+        m, k = cast(int, context["monitored"]), cast(int, context["experiments"])
+        return (
+            f"{m:,} of {k:,} experiments were checked as they ran or stopped early. With this "
+            "many, the corrected average's 95% range can be too narrow: on 500 experiments it "
+            "covered 95% of the time when 10% were checked as they ran, 88% when half were and "
+            "75% when all were, against 94%, 60% and 27% for the measured average."
+        )
+    if code == "track_record.finite_variance_assumed":
+        return (
+            f"The metric {context['metric']} does not state whether its outcomes have a "
+            "finite variance, so they are assumed to: no outcome so extreme that it rules an "
+            "average. Declare finite_variance on the program's metric."
+        )
+    if code == "track_record.few_experiments":
+        k = cast(int, context["experiments"])
+        return (
+            f"Only {k:,} experiments. Below 10, the next-experiment line leans on its model's "
+            "assumptions, and experiments checked as they ran are not corrected in the average."
+        )
+    return _caution_note(caution, by_id)
+
+
+def _track_line_reason(reason: EvidenceReason) -> str:
+    """Why the average and next-experiment lines are not shown."""
+    if reason.code == "track_record.too_few":
+        return (
+            f"Not shown: {reason.context['experiments']} experiments could be used, and at "
+            "least 2 are needed."
+        )
+    return (
+        f"Not shown: the metric {reason.context['metric']} is declared without a finite "
+        "variance, so an average of its effects has no reliable range."
+    )
+
+
+def _track_left_out_reason(reason: EvidenceReason) -> str:
+    """Why one experiment is left out of the track record."""
+    context = reason.context
+    if (message := context.get("message")) is not None:
+        return str(message)
+    if reason.code == "track_record.different_cap":
+        caps, used = (
+            cast(tuple[float | None, float | None], context[k]) for k in ("caps", "caps_used")
+        )
+        return (
+            f"Its outcome {_held(*caps)}, unlike most of these experiments, whose outcome "
+            f"{_held(*used)}."
+        )
+    if reason.code == "synthesis.assignment_integrity_failed":
+        observed = cast(Mapping[str, int], context["observed"])
+        counts = ", ".join(f"{arm} {count:,}" for arm, count in observed.items())
+        return (
+            f"Its assignment check failed, so its groups may not be comparable (units: {counts})."
+        )
+    if (text := _TRACK_RECORD_TEXT.get(reason.code)) is not None:
+        return text
+    return _experiment_reason_sentence(reason, "missing")
+
+
+def _chance(probability: float) -> str:
+    """A probability as a whole percent that never rounds to a certainty."""
+    if 0 < probability < 0.005:
+        return "under 1%"
+    if 0.995 < probability < 1:
+        return "over 99%"
+    return f"{probability:.0%}"
+
+
+def track_record_table(
+    record: TrackRecord,
+    *,
+    title: str | None = None,
+    subtitle: str | None = None,
+    theme: Theme | None = None,
+) -> CoefTable:
+    """Show a program's track record: the average, the next similar experiment, the
+    decisions, and each experiment, included or left out with why.
+
+    Effects are in the metric's units. Notes below the table name each experiment a
+    caution covers and what it means. The subtitle defaults to the record's date.
+    """
+    require_tables("track_record_table")
+    import coeftable as ct
+    import pandas as pd
+    from coeftable.theme import DEFAULT
+
+    average, upcoming, decisions = record.average, record.next_experiment, record.decisions
+    ranges = ((average.lower, average.upper), (upcoming.lower, upcoming.upper))
+    fmt = ct.Number(decimals=_effect_decimals(ranges), signed=True)
+    count = f"{average.n_included:,} of {average.n_selected:,} experiments"
+    if average.reason is None:
+        assert average.estimate is not None and average.lower is not None
+        assert average.upper is not None and average.measured is not None
+        average_result = fmt(average.estimate)
+        average_range = f"{fmt(average.lower)} to {fmt(average.upper)}"
+        average_note = f"{count}, {_TRACK_AVERAGE_NOTE}"
+        if average.measured != average.estimate:
+            average_note += f" Measured average: {fmt(average.measured)}."
+    else:
+        average_result = average_range = _WITHHELD
+        average_note = f"{count}. {_track_line_reason(average.reason)}"
+    if upcoming.reason is None:
+        assert upcoming.probability_increase is not None
+        assert upcoming.lower is not None and upcoming.upper is not None
+        next_result = f"{_chance(upcoming.probability_increase)} chance of an increase"
+        next_range = f"{fmt(upcoming.lower)} to {fmt(upcoming.upper)}"
+        next_note = _TRACK_NEXT_NOTE
+    else:
+        next_result = next_range = _WITHHELD
+        next_note = _track_line_reason(upcoming.reason)
+    if decisions.n_completed:
+        decided = f"{decisions.n_win:,} of {decisions.n_completed:,} decided experiments won"
+    else:
+        decided = "No decisions recorded"
+    decision_note = " ".join(
+        text
+        for n, text in (
+            (decisions.n_launched, f"{decisions.n_launched:,} launched."),
+            (decisions.n_stopped, f"{decisions.n_stopped:,} stopped."),
+            (decisions.n_missing, f"{decisions.n_missing:,} without a decision yet."),
+        )
+        if n
+    )
+    rows: list[tuple[str, str, str, str, str]] = [
+        (
+            "This program",
+            "Average of these experiments",
+            average_result,
+            average_range,
+            average_note,
+        ),
+        ("This program", "Next similar experiment", next_result, next_range, next_note),
+        ("This program", "Decisions", decided, "", decision_note),
+    ]
+    for line in record.experiments:
+        if line.estimate is None:
+            assert line.reason is not None
+            result, note = "Left out", _track_left_out_reason(line.reason)
+        else:
+            result, note = fmt(line.estimate), ""
+        if line.launch == "launched":
+            day = (
+                ""
+                if line.launch_date is None
+                else f" on {line.launch_date.astimezone(UTC).date().isoformat()}"
+            )
+            note = f"{note} Launched{day}.".strip()
+        rows.append(("Each experiment", line.experiment_id, result, "", note))
+
+    groups, labels, results, ranges, notes = zip(*rows, strict=True)
+    frame = pd.DataFrame(
+        {
+            "__group": groups,
+            "Line": [_markdown_literal(label) for label in labels],
+            **{
+                f"__{name}": [escape_html(_markdown_literal(text), quote=True) for text in texts]
+                for name, texts in (("result", results), ("range", ranges), ("note", notes))
+            },
+        }
+    )
+    by_id = {line.experiment_id: line.experiment_id for line in record.experiments}
+    source_notes = [_track_caution_note(caution, by_id) for caution in record.cautions]
+    table = (
+        _readout_coef_table_type(ct.CoefTable)(
+            frame,
+            rows="Line",
+            groups="__group",
+            source_notes=[escape_html(note) for note in source_notes],
+            theme=theme if theme is not None else replace(DEFAULT, neutral="#386ba8"),
+            color_rule=_neutral_role,
+        )
+        .passthrough("Result", "__result")
+        .passthrough("95% range", "__range")
+        .passthrough("Note", "__note")
+    )
+    return table.header(
+        "Track record" if title is None else title,
+        f"As of {record.as_of.astimezone(UTC).date().isoformat()}"
+        if subtitle is None
+        else subtitle,
+    )
+
+
 __all__ = [
     "contrast_results_to_readout",
     "estimates_to_readout",
     "readout_table",
     "synthesis_table",
+    "track_record_table",
     "trend_table",
 ]

@@ -1729,6 +1729,17 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 stage="capture",
             ),
             _expectation(
+                "from_unit_summary_conversion",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a conversion read at one fixed look, unadjusted or with scalar CUPED",
+                "supported",
+                "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
+                reason="An unadjusted conversion contributes its difference with the Welch "
+                "standard error and degrees of freedom, and its log ratio from its counts.",
+                stage="capture",
+            ),
+            _expectation(
                 "record_replay",
                 "Replication.from_json() → synthesize()",
                 "standalone",
@@ -1736,6 +1747,110 @@ CONSUMER_CONTRACTS: tuple[ConsumerContract, ...] = (
                 "supported",
                 "tests.test_synthesis::test_replication_ingress_parity_matches_standalone_replay",
                 stage="replay",
+            ),
+        ),
+    ),
+    ConsumerContract(
+        "monitored_replication_synthesis",
+        (
+            _expectation(
+                "from_unit_summary",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a mean or conversion checked as it ran, unadjusted or with scalar CUPED",
+                "supported",
+                "tests.test_replication_evidence::test_monitored_run_gives_the_fixed_run_estimate",
+                reason="The record holds the fixed-horizon estimate at the last look on either "
+                "scale, from the run's saved arm moments, and is named in the caution "
+                "synthesis.monitored.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_panel",
+                "capture() → synthesize()",
+                "from_unit_panel",
+                "a conversion checked as it ran and stopped while some units' measurement "
+                "windows were still open",
+                "supported",
+                "tests.test_replication_evidence::test_a_run_stopped_with_open_windows_combines_the_units_it_measured",
+                reason="The record combines the units whose window ended, and the caution "
+                "synthesis.unfinished_units gives each arm's assigned and analyzed counts.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_ratio",
+                "capture()",
+                "from_unit_summary",
+                "a ratio metric checked as it ran",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="A ratio metric cannot be combined, monitored or not.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_uptake",
+                "capture()",
+                "from_unit_summary",
+                "the monitored uptake of an encouragement design",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="Uptake is not an outcome comparison of the assigned arms.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_definitions_triggered",
+                "capture()",
+                "from_definitions",
+                "a triggered population checked as it ran",
+                "refused",
+                "tests.test_replication_evidence::test_other_monitored_runs_still_refuse",
+                codes=("synthesis.unsupported_evidence",),
+                reason="Only the assigned population is combined.",
+                stage="capture",
+            ),
+        ),
+    ),
+    ConsumerContract(
+        "capped_replication_synthesis",
+        (
+            _expectation(
+                "from_unit_summary",
+                "capture() → synthesize()",
+                "from_unit_summary",
+                "a mean capped at fixed values, unadjusted or with scalar CUPED, read once or "
+                "checked as it ran",
+                "supported",
+                "tests.test_replication_evidence::test_capped_run_gives_the_estimate_of_capped_data",
+                reason="The record holds the estimate of the capped outcome on either scale and "
+                "the caps it was computed with.",
+                stage="capture",
+            ),
+            _expectation(
+                "from_unit_summary_different_caps",
+                "synthesize()",
+                "from_unit_summary",
+                "experiments whose metric is capped at different values, or capped in one and "
+                "not in another",
+                "refused",
+                "tests.test_replication_evidence::test_only_experiments_capped_alike_combine",
+                codes=("synthesis.target_mismatch",),
+                reason="The caps are part of what is averaged; the refusal names each "
+                "experiment's caps.",
+                stage="admission",
+            ),
+            _expectation(
+                "from_unit_summary_percentile",
+                "capture()",
+                "from_unit_summary",
+                "a cap at a percentile, computed from the run's own data",
+                "refused",
+                "tests.test_replication_evidence::test_only_experiments_capped_alike_combine",
+                codes=("synthesis.unsupported_evidence",),
+                reason="A cap computed from the data leaves no estimate synthesis can combine; "
+                "cap at a fixed value instead.",
+                stage="capture",
             ),
         ),
     ),

@@ -4266,6 +4266,8 @@ _DOTTED_CODE = re.compile(r"\b[a-z_]+\.[a-z_.]+\b")
 _SYNTHESIS_REASONS = (
     "synthesis.assignment_integrity_missing",
     "synthesis.assignment_not_checked",
+    "synthesis.monitored",
+    "synthesis.unfinished_units",
     "synthesis.incomplete_assigned_outcomes",
     "synthesis.incomplete_roster",
     "synthesis.too_few",
@@ -4777,3 +4779,167 @@ def test_log_ratio_table_shows_percent_change_and_withholds_overflow():
         cells = rows[member.setting][1]
         assert cells[-3] == "\u2014"
         assert _reason_text("synthesis.transformation_range") in cells[-1]
+
+
+@pytest.mark.integration
+def test_small_differences_keep_their_digits():
+    pytest.importorskip("coeftable")
+    from increment.synthesis import capture
+    from tests.test_replication_evidence import _member, _terminal
+
+    records = [
+        capture(_member(eid), _terminal(eid, effect=0.1), scale="difference")
+        for eid in ("checkout-a", "checkout-b")
+    ]
+    small = []
+    for record in records:
+        assert record.y is not None and record.se is not None
+        small.append(record.model_copy(update={"y": record.y * 1e-3, "se": record.se * 1e-3}))
+    result = _synthesis(small, model="exchangeable")
+    assert result.mean.point == pytest.approx(1e-4)
+    rows = _body_rows(synthesis_table(result).gt().as_raw_html())
+    assert rows["Combined"][1][1].startswith("+0.0001")
+
+
+# Every caution a track record can carry, with a context of its shape.
+_TRACK_CAUTIONS = {
+    "synthesis.metric_definitions_differ": {"experiment_groups": (("t-01",), ("t-02",))},
+    "synthesis.assignment_not_checked": {"experiment_ids": ("t-01",)},
+    "synthesis.monitored": {"experiment_ids": ("t-02",)},
+    "synthesis.unfinished_units": {
+        "experiments": (
+            {
+                "experiment_id": "t-02",
+                "assigned": {"control": 2000, "treatment": 2000},
+                "analyzed": {"control": 1900, "treatment": 1950},
+            },
+        )
+    },
+    "track_record.small_group": {"experiment_ids": ("t-01",), "smaller_group_below": 2000},
+    "track_record.covariate_imbalance": {"experiment_ids": ("t-01",)},
+    "track_record.cuped_unequal_groups": {"experiment_ids": ("t-01",)},
+    "track_record.cuped_unadjusted": {"experiment_ids": ("t-02",)},
+    "track_record.recorded_stop": {"experiment_ids": ("t-02",)},
+    "track_record.summary_row_undated": {"experiment_ids": ("t-01",)},
+    "track_record.average_corrected": {"experiment_ids": ("t-02",)},
+    "track_record.many_monitored": {"monitored": 300, "experiments": 500},
+    "track_record.finite_variance_assumed": {"metric": "revenue"},
+    "track_record.few_experiments": {"experiments": 2},
+    "track_record.no_decision_rule": {"experiment_ids": ("t-01", "t-02")},
+}
+# Every reason an experiment can be left out for, with a context of its shape.
+_TRACK_LEFT_OUT = {
+    "track_record.no_unadjusted_estimate": {"experiment_id": "x"},
+    "track_record.different_cap": {
+        "experiment_id": "x",
+        "caps": (None, 12.0),
+        "caps_used": (None, None),
+    },
+    "synthesis.assignment_integrity_failed": {
+        "experiment_id": "x",
+        "observed": {"current": 2000, "new": 1600},
+        "expected": {"current": 1800.0, "new": 1800.0},
+    },
+    "synthesis.incomplete_assigned_outcomes": {"experiment_id": "x", "assigned": {"current": 2000}},
+    "portfolio.corpus.run_mismatch": {
+        "message": "The run changed after it was added; add it again."
+    },
+    "run_not_added": {},
+    "summary_missing": {},
+}
+
+
+def _track_record(*, cautions=(), withheld=None, left_out=(), scale=1.0):
+    from datetime import UTC, datetime
+
+    from increment._replication_evidence import EvidenceReason
+    from increment.portfolio.ledger import DecisionSummary
+    from increment.portfolio.track_record import AverageLine, ExperimentLine, NextLine, TrackRecord
+
+    when = datetime(2026, 3, 1, tzinfo=UTC)
+    reason = None if withheld is None else EvidenceReason(code=withheld[0], context=withheld[1])
+    average = (
+        (None, None, None, None)
+        if reason
+        else (0.5 * scale, 0.25 * scale, 0.75 * scale, 0.625 * scale)
+    )
+    upcoming = (None, None, None) if reason else (0.7, -3.0 * scale, 5.0 * scale)
+    included = [
+        ExperimentLine(f"t-{i:02d}", "included", 0.1 * i, 0.3, None, (), "unknown", None)
+        for i in range(1, 29)
+    ]
+    dropped = [
+        ExperimentLine(
+            f"x-{i:02d}",
+            "left_out",
+            None,
+            None,
+            EvidenceReason(code=code, context=context),
+            (),
+            "unknown",
+            None,
+        )
+        for i, (code, context) in enumerate(left_out)
+    ]
+    decisions = DecisionSummary(
+        as_of=when,
+        rows=(),
+        n_win=4,
+        n_loss=5,
+        n_inconclusive=1,
+        n_stopped=0,
+        n_missing=0,
+        n_launched=3,
+        n_not_launched=7,
+        n_launch_unknown=0,
+        observed_win_fraction=0.4,
+        observed_win_fraction_reason=None,
+        completed_win_fraction=0.4,
+        completed_win_fraction_reason=None,
+    )
+    return TrackRecord(
+        average=AverageLine(*average, n_included=28, n_selected=28 + len(dropped), reason=reason),
+        next_experiment=NextLine(*upcoming, reason=reason),
+        decisions=decisions,
+        experiments=(*included, *dropped),
+        cautions=tuple(EvidenceReason(code=c, context=_TRACK_CAUTIONS[c]) for c in cautions),
+        as_of=when,
+    )
+
+
+@pytest.mark.integration
+def test_track_record_table_shows_each_line_and_every_reason_in_words():
+    pytest.importorskip("coeftable")
+    from increment.tables import track_record_table
+
+    def render(record):
+        html = track_record_table(record).gt().as_raw_html()
+        assert not _DOTTED_CODE.findall(" ".join(_Dom(html)._text))
+        return [cells for _, cells in _body_rows(html).values()], _source_notes(html)
+
+    left_out = tuple(_TRACK_LEFT_OUT.items())
+    rows, plain_notes = render(_track_record(left_out=left_out[:2]))
+    texts = [" ".join(cells) for cells in rows]
+    assert any("+0.50" in t and "+0.25" in t and "+0.75" in t and "28 of 30" in t for t in texts)
+    assert any("70%" in t and "-3.00" in t and "+5.00" in t for t in texts)
+    assert any("4 of 10" in t and re.search(r"\b3\b", t) for t in texts)
+
+    # A half-point conversion effect keeps its digits.
+    rows, _ = render(_track_record(scale=0.01))
+    assert any("+0.0050" in " ".join(cells) and "+0.0025" in " ".join(cells) for cells in rows)
+
+    rows, notes = render(_track_record(cautions=tuple(_TRACK_CAUTIONS), left_out=left_out))
+    added = [note for note in notes if note not in plain_notes]
+    assert len(set(added)) == len(_TRACK_CAUTIONS)
+    reasons = [cells[-1] for cells in rows if cells[0].startswith("x-")]
+    assert len(reasons) == len(_TRACK_LEFT_OUT) and len(set(reasons)) == len(reasons)
+    assert all(reasons)
+
+    for withheld in (
+        ("track_record.too_few", {"experiments": 1}),
+        ("track_record.infinite_variance", {"metric": "revenue"}),
+    ):
+        rows, _ = render(_track_record(withheld=withheld))
+        (average,) = [cells for cells in rows if any("28 of 28" in c for c in cells)]
+        assert not any(re.search(r"\d\.\d\d", cell) for cell in average[1:-1])
+        assert average[-1].strip() != "28 of 28 experiments" and len(average[-1]) > 30
