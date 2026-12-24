@@ -16,8 +16,10 @@ Counts
 Seeds
     numpy.random.default_rng([7, run]).
 Statistic
-    Share of units, in a window, that went to the right arm. Seen when the thresholds were
-    fixed: 0.724, 0.876, 0.900, 0.748, 0.900 and 0.911, in the order of CASES.
+    Share of units, in a window, that went to the right arm. Each threshold was fixed on a
+    prototype before the rule it checks was run. The last case checks that an arm with ten
+    results is judged on its own results alone; a prototype of that rule gave 0.724, 0.876,
+    0.900, 0.748, 0.900 and 0.911, in the order of CASES.
 """
 
 from collections import deque
