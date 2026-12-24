@@ -63,14 +63,15 @@ to paired covariance in the corpus.
 **Oldest readable**: version 1.
 
 **Support window**: `ExperimentArchive.open()` reads every version from 1 to the
-current one; fields a later version adds read as `null`, `[]` or `false` in an
-earlier file. Another version, an unknown or duplicate key, an experiment naming
+current one; fields a later version adds read as `null`, `[]`, `{}` or `false` in
+an earlier file. Another version, an unknown or duplicate key, an experiment naming
 a program not in the file, an excluded experiment with a run, a manifest hash
 that is not `sha256:` and 64 hex digits, a decision rule missing its ID, version
-or adoption time, or the same recorded fact listed twice refuses with
-`portfolio.archive.unsupported_schema`. `save()` writes the current version, so
-the first save of a version 1 file writes version 2 with the version 2 fields at
-those defaults.
+or adoption time, the same recorded fact listed twice, or a declared method for
+a metric its program does not measure or that is not a valid declaration refuses
+with `portfolio.archive.unsupported_schema`. `save()` writes the current version,
+so the first save of a version 1 file writes version 2 with the version 2 fields
+at those defaults.
 
 **Migration**: Version 1 files open in place and save as version 2.
 
@@ -98,7 +99,11 @@ experiment's results, `false` otherwise. `decision` is `null` or holds `outcome`
 `family_id`, `run_id`, `occurred_at` and `available_at` (`family_id` and `run_id`
 both `null` or both set). `stops` and `integrity_findings` list items with
 `occurred_at`, `available_at` and `reason`; `deployments` lists items with
-`occurred_at`, `available_at` and `launched`.
+`occurred_at`, `available_at` and `launched`. `methods` maps a metric of the
+experiment's program to the CUPED method it declares for replication synthesis,
+as `variance_reduction` (`"cuped"`) and `covariate` (the covariate's fields, as
+`CupedCovariate` names them, and for a definition binding its `property`, `source`
+and `measure`); `{}` declares none, and a metric left out is unadjusted.
 Field names are those of `TerminalDecision`, `DecisionEvidence`,
 `ExperimentStop`, `IntegrityFinding` and `DeploymentEvent`. `stops`,
 `deployments` and `integrity_findings` are sorted by `occurred_at`, then

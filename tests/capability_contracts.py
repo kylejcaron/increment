@@ -24,6 +24,7 @@ class ConsumerOutcome:
     codes: tuple[str, ...] = ()
     reason: str = ""
     stage: str = "read"
+    tracker: str = ""
 
     def __post_init__(self) -> None:
         if self.kind in {"refused", "unavailable"} and len(self.codes) != 1:
@@ -36,6 +37,8 @@ class ConsumerOutcome:
             raise ValueError("consumer outcomes require their evaluation stage")
         if len(self.codes) != len(set(self.codes)):
             raise ValueError("consumer outcome codes must be unique")
+        if (self.kind == "unfinished") != bool(self.tracker):
+            raise ValueError("an unfinished consumer outcome, and only one, names its tracker")
 
 
 @dataclass(frozen=True)

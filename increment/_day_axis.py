@@ -30,7 +30,7 @@ from increment._exploratory import (
     stamp_exploratory,
 )
 from increment._frame_panel import _day_axis_label_order, _resolve_window_days
-from increment._lift_options import LiftOptions
+from increment._lift_options import LiftOptions, cell_methods
 from increment._readout_request import ReadoutRequest
 from increment._readout_request import _raise as _raise_readout
 from increment._source_admission import _arm_experiment, _require_arm_binding
@@ -2254,6 +2254,12 @@ def run_daily_lift(
         coherence=coherence,
     )
     rows._default_backend = binding.input_backend
+    rows._cell_methods = cell_methods(
+        [(binding, selected)],
+        decision_method=decision_method,
+        sensitivity_methods=sensitivity_methods,
+        prior=prior,
+    )
     rows._envelope_view = "daily"
     return rows
 
@@ -2340,6 +2346,12 @@ def run_asof_lift(
         lift_rows, added, correction=normalize_display_correction(asof_policy.correction)
     )
     rows._default_backend = binding.input_backend
+    rows._cell_methods = cell_methods(
+        [(binding, selected)],
+        decision_method=decision_method,
+        sensitivity_methods=sensitivity_methods,
+        prior=prior,
+    )
     rows._envelope_completion_policy = completed_windows_only
     rows._envelope_view = "asof"
     return rows

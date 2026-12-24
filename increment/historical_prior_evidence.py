@@ -19,7 +19,9 @@ from increment._replication_evidence import (
     ReplicationSet,
     Scale,
     _check_protocol,
+    _method_label,
     capture,
+    is_unadjusted_decision,
 )
 from increment.errors import CapabilityError, InvalidRequestError, RefusalSpec, refuse
 from increment.result_envelope import AnalysisEnvelope
@@ -34,10 +36,31 @@ _CHRONOLOGY = RefusalSpec(
     InvalidRequestError,
     template="Historical evidence for {experiment_id} violates the declared timing: {reason}.",
 )
+_ROLE_LABELS = {"decision": "decision", "sensitivity": "sensitivity analysis"}
+
+
+def _render_working_likelihood(
+    *,
+    experiment_id: str,
+    run_method: str,
+    method_role: str,
+    profile: str | None = None,
+    scale: str | None = None,
+    n_control: int | None = None,
+    n_treat: int | None = None,
+    sampling_basis_declared: bool | None = None,
+) -> str:
+    role = _ROLE_LABELS.get(method_role, method_role)
+    return (
+        f"The reported effect for {experiment_id} does not match a checked sampling design"
+        f" (its estimator is {_method_label(run_method)}, used as a {role})."
+    )
+
+
 _WORKING_LIKELIHOOD = RefusalSpec(
     "portfolio.historical_prior.sampling_profile_unsupported",
     CapabilityError,
-    template="The reported effect for {experiment_id} does not match a checked sampling design.",
+    render=_render_working_likelihood,
 )
 _PROFILE = "historical_independent_difference_400_v1"
 
@@ -243,8 +266,11 @@ def _matches_sampling_profile(record: Replication, basis: SamplingBasis | None) 
     member = record.member
     nc, nt = record.n_control, record.n_treat
     check = record.integrity
+    binding = record.binding
     return (
-        basis is not None
+        binding is not None
+        and is_unadjusted_decision(binding.identity)
+        and basis is not None
         and bool(basis.rationale.strip())
         and record.scale == "difference"
         and member.finite_variance is True
@@ -317,6 +343,8 @@ def _admit_record(
                 code=_WORKING_LIKELIHOOD.code,
                 context={
                     "experiment_id": member.experiment_id,
+                    "run_method": binding.identity.estimator_id,
+                    "method_role": binding.identity.key.method_role,
                     "profile": _PROFILE,
                     "scale": record.scale,
                     "n_control": record.n_control,

@@ -39,6 +39,7 @@
           "reason": "assignment logs missing for one day"
         }
       ],
+      "methods": {},
       "planned_control": 200,
       "planned_treatment": 200,
       "program": "checkout-v1",
@@ -88,6 +89,7 @@
       "excluded": null,
       "independence_group": "north",
       "integrity_findings": [],
+      "methods": {},
       "planned_control": null,
       "planned_treatment": null,
       "program": "checkout-v1",
@@ -115,6 +117,7 @@
       },
       "independence_group": "west",
       "integrity_findings": [],
+      "methods": {},
       "planned_control": 200,
       "planned_treatment": 200,
       "program": "checkout-v1",

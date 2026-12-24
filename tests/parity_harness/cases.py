@@ -423,8 +423,24 @@ def _definitions_file_binding(con: Any, filename: str, text: str, experiment_nam
     return _track_cleanup(bound, directory.cleanup)
 
 
-def build_replication_source(path: str, experiment_id: str, *, shift: float) -> Bound:
-    """Build the ordinary mean on matched unit totals and independently named cohorts."""
+def build_replication_source(
+    path: str,
+    experiment_id: str,
+    *,
+    shift: float,
+    method: Method | None = None,
+    pre_shift: float = 0.0,
+    anonymous_moments: bool = False,
+) -> Bound:
+    """Build the ordinary mean on matched unit totals and independently named cohorts.
+
+    ``method`` is revenue's decision method on every ingress. Each unit's pre-period
+    purchase is the frames' ``pre_revenue`` column and the fact source's ``pre_revenue``
+    property; ``pre_shift`` moves it in the treatment arm. Implicit ``Method.cuped()`` reads
+    the same purchase through a seven-day ``n_pre_periods`` lookback. A moments export
+    records a covariate's name only with per-method CUPED evidence, which a second CUPED
+    method on the exporting summary produces; ``anonymous_moments`` exports without it.
+    """
     import yaml
 
     allocation = {"control": 0.5, "treatment": 0.5}
@@ -436,21 +452,36 @@ def build_replication_source(path: str, experiment_id: str, *, shift: float) -> 
     plan = AnalysisPlan(primary="revenue")
     rows = ds.event_rows(n_per_arm=200)
     for row in rows:
+        treated = row["user_id"].startswith("t")
         row["user_id"] = f"{experiment_id}-{row['user_id']}"
         if row["event"] == "exposure":
             row["experiment_id"] = experiment_id
-        if row["event"] == "purchase" and row["user_id"].rsplit("-", 1)[1].startswith("t"):
-            row["revenue"] += shift
+        pre_period = row["event"] == "purchase" and row["event_at"] == ds._PRE_PURCHASE_AT
+        if row["event"] == "purchase" and treated:
+            row["revenue"] += pre_shift if pre_period else shift
+        row["baseline"] = row["revenue"] if pre_period else None
 
     con = ds.duckdb_connection(rows)
     if path in {"from_definitions", "from_unit_day_artifact"}:
         definitions = ds.definitions_dict(plan=plan, allocation=allocation)
         definitions["metrics"] = definitions["metrics"][:1]
-        definitions["experiments"][0].update(
+        definitions["fact_sources"][0]["properties"].append(
+            {"name": "pre_revenue", "column": "baseline", "dtype": "float", "as_of": "pre_exposure"}
+        )
+        declared = definitions["experiments"][0]
+        implicit = (
+            method is not None and method.variance_reduction == "cuped" and not method.covariates
+        )
+        declared.update(
             name=experiment_id,
             allocation_scheme="independent",
-            n_pre_periods=0,
+            n_pre_periods=7 if implicit else 0,
         )
+        if method is not None:
+            declared["plan"]["primary"] = {
+                "metric": "revenue",
+                "decision_method": method.model_dump(mode="json", exclude_none=True),
+            }
         try:
             native = _definitions_file_binding(
                 con,
@@ -469,7 +500,13 @@ def build_replication_source(path: str, experiment_id: str, *, shift: float) -> 
         summary = ds.unit_summary_frame(con)
     finally:
         con.disconnect()
-    spec = MetricSpec(name="revenue", type="mean", preferred_direction="increase", missing="zero")
+    spec = MetricSpec(
+        name="revenue",
+        type="mean",
+        preferred_direction="increase",
+        missing="zero",
+        decision_method=method,
+    )
     if path == "from_unit_panel":
         return builders.from_frame(
             ds.unit_panel_frame(summary),
@@ -481,6 +518,12 @@ def build_replication_source(path: str, experiment_id: str, *, shift: float) -> 
             design=design,
             metrics=[spec],
             plan=plan,
+        )
+    covariates = () if method is None else method.covariates or ()
+    if path == "from_moments" and covariates and not anonymous_moments:
+        named = CupedCovariate(name=covariates[0].name, kind="continuous", missing="impute")
+        spec = spec.model_copy(
+            update={"sensitivity_methods": (Method.cuped(name="cuped_impute", covariates=named),)}
         )
     native = builders.from_frame(
         summary,
@@ -501,7 +544,9 @@ def build_replication_source(path: str, experiment_id: str, *, shift: float) -> 
             saved = Path(td) / "replication.parquet"
             workflows.export_moments(*native, saved)
             moments = pq.read_table(saved).to_pylist()
-        metric = MetricSpec(name="revenue", type="mean", preferred_direction="increase")
+        metric = MetricSpec(
+            name="revenue", type="mean", preferred_direction="increase", decision_method=method
+        )
         return builders.from_moments(
             moments,
             experiment_id=experiment_id,

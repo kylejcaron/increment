@@ -185,7 +185,9 @@ class EvidenceCapabilities:
 
     ``grain_route`` names how to obtain an undeclared day axis (a daily or
     as-of grain, or as-of compliance) from this kind of source, when one
-    exists; ``None`` keeps the generic route.
+    exists; ``None`` keeps the generic route. ``merges_alias_overrides`` says
+    a bare CUPED covariate is read through the metric's declared binding of
+    the same name.
     """
 
     kind: Literal[
@@ -214,6 +216,7 @@ class EvidenceCapabilities:
     temporal_quantiles: bool | None = None
     temporal_clusters: bool | None = None
     dimensioned_daily_metrics: Literal["declared", "any"] | None = None
+    merges_alias_overrides: bool | None = None
     # Optional runtime method, not part of the experiment's statistical identity.
     joint_moments: bool = field(default=False, compare=False)
 
@@ -255,6 +258,11 @@ def effective_capabilities(value: EvidenceCapabilities) -> EvidenceCapabilities:
             else "declared"
             if dimensioned_daily_declared
             else "any"
+        ),
+        merges_alias_overrides=(
+            value.merges_alias_overrides
+            if value.merges_alias_overrides is not None
+            else definition_source
         ),
     )
 
@@ -346,6 +354,19 @@ def declared_evidence(source: object) -> EvidenceCapabilities:
     if not isinstance(declaration, EvidenceCapabilities):
         refuse_provider_unavailable(source)
     return declaration
+
+
+def merges_alias_overrides(capabilities: EvidenceCapabilities) -> bool:
+    """Whether a bare covariate takes the declared alias binding of its name.
+
+    Read from the declaration; a record without the field takes its kind's default.
+    """
+    return effective_capabilities(capabilities).merges_alias_overrides is True
+
+
+def scalar_input_anonymous(capabilities: EvidenceCapabilities, metric: str) -> bool:
+    """Whether the source holds *metric*'s scalar covariate without its name."""
+    return capabilities.scalar is not None and metric in capabilities.scalar.anonymous_metrics
 
 
 def source_class_name(source: object) -> str:

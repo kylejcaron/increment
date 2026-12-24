@@ -189,6 +189,7 @@ def resolve_binding(binding: Binding) -> CellDisplay:
             expectation.condition,
             outcome.stage,
             _MATRIX_CLASSIFICATION.get(outcome.kind, ""),
+            outcome.tracker,
         )
     if isinstance(binding, MatrixBinding):
         return _display_matrix_leg(binding)
@@ -566,6 +567,19 @@ _RETENTION_CATALOG_READS = {
     for ingress in (D, A, M)
 }
 
+
+def _cuped_replication(ingress: str, *variants: str) -> tuple[CellClause, ...]:
+    """The named-covariate and imbalance outcomes on *ingress*, then its own variants."""
+    return tuple(
+        _consumer("cuped_replication_synthesis", outcome)
+        for outcome in (
+            ingress,
+            f"{ingress}_imbalance",
+            *(f"{ingress}_{variant}" for variant in variants),
+        )
+    )
+
+
 _INGRESS_ROWS: tuple[EntryRow, ...] = (
     _row(
         "independent-replication-synthesis",
@@ -580,6 +594,18 @@ _INGRESS_ROWS: tuple[EntryRow, ...] = (
             for ingress in INGRESSES
         },
         family=(_consumer("replication_synthesis", "record_replay"),),
+    ),
+    _row(
+        "cuped-replication-synthesis",
+        "Synthesis of CUPED estimates across independent experiment replications",
+        {
+            S: _cuped_replication(S),
+            P: _cuped_replication(P),
+            SB: (_consumer("replication_synthesis", "switchback_refused"),),
+            D: _cuped_replication(D, "alias", "alias_bare", "alias_override", "unnamed_covariate"),
+            A: _cuped_replication(A, "alias", "alias_bare", "alias_override"),
+            M: _cuped_replication(M, "unnamed_covariate"),
+        },
     ),
     _row(
         "paired-effect-capture",

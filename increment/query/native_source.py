@@ -27,6 +27,7 @@ from increment._analysis_config import (
     ensure_covariate_binding_compatible,
     overlay_configs,
     resolve_configs,
+    resolve_covariate_binding,
 )
 from increment._compile_gaps import load_dialect_compiler, translating_compile_gaps
 from increment._cuped_evidence import (
@@ -335,6 +336,7 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             temporal_quantiles=False,
             temporal_clusters=False,
             dimensioned_daily_metrics="declared",
+            merges_alias_overrides=True,
             joint_moments=True,
         )
 
@@ -1847,22 +1849,15 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
     def _resolve_covariate_binding(
         self, covariate: CupedCovariate, metric: Metric
     ) -> CupedCovariate:
-        if isinstance(covariate, CupedCovariateBinding):
-            return covariate
-        binding = self._experiment.bindings.get(metric.name)
-        if binding is not None:
-            methods = (
-                () if binding.decision_method is None else (binding.decision_method,)
-            ) + binding.sensitivity_methods
-            for method in methods:
-                for declared in method.covariates or ():
-                    if declared.name == covariate.name and isinstance(
-                        declared, CupedCovariateBinding
-                    ):
-                        return declared.model_copy(
-                            update={"kind": covariate.kind, "missing": covariate.missing}
-                        )
-        return covariate
+        retained = next(
+            (
+                config.source_methods
+                for config in self.context.configs
+                if config.metric.name == metric.name
+            ),
+            (),
+        )
+        return resolve_covariate_binding(covariate, retained)
 
     def _declared_covariate_rows(
         self, covariate: Any, metric: Metric, exposures: Table

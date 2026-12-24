@@ -8,7 +8,7 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Self, cast
@@ -25,6 +25,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from increment._analysis_config import identity_method
 from increment._canonical import canonical_json_bytes, canonical_json_loads
 from increment._pin_refusals import (
     DUPLICATE_ARCHIVE,
@@ -36,21 +37,37 @@ from increment._pin_refusals import (
     utc_iso,
 )
 from increment._replication_evidence import (
+    _DECLARATION_REASONS,
+    _IDENTITY,
     _TARGET,
+    _UNSUPPORTED,
     RUN_NOT_ADDED,
+    DeclaredMethod,
+    _method_label,
     admit_roster,
+    classify_declaration,
+    declare_method,
+    declared_ordinary_mean,
     run_not_added_reason,
+    select_declared,
 )
+from increment._source_types import merges_alias_overrides, scalar_input_anonymous
 from increment._study import DeclaredArms, declared_arms
 from increment.decide import Registration, decide
+from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan, FixedInference
+from increment.declarations import Method
 from increment.errors import (
     MODEL_FIELD_REFUSALS,
+    PACKAGE_FRAMES,
     CodedError,
     CodedModel,
+    IncrementWarning,
     InvalidRequestError,
     RefusalSpec,
+    WarningSpec,
     WireFormatError,
     refuse,
+    warn,
 )
 from increment.historical_prior import (
     _require_frozen,
@@ -64,6 +81,7 @@ from increment.historical_prior_evidence import (
     check_receipt_time,
     phase_roster,
 )
+from increment.kernel.contracts import method_estimator_id
 from increment.kernel.experiment import Experiment
 from increment.kernel.ports import RunRecord
 from increment.portfolio._archive_frames import (
@@ -127,6 +145,7 @@ if TYPE_CHECKING:
         ReplicationComparison,
         TrialAvailability,
     )
+    from increment.result_envelope import AnalysisEnvelope
     from increment.store import ResultsStore, RunHandle
 
 _VERSION = 2
@@ -203,6 +222,40 @@ _PLACEHOLDER = RefusalSpec(
         "experiment_id= to the builder. A run already saved under this ID can be registered "
         "by passing the ID as a string."
     ),
+)
+_METHOD_FIXED = RefusalSpec(
+    "portfolio.archive.method_fixed",
+    InvalidRequestError,
+    template=(
+        "Experiment {name!r} has had a run, so the methods it declares cannot change; {action}."
+    ),
+)
+_METHOD_FIXED_ROUTE = (
+    "register the rerun under a new experiment ID with the method wanted, and leave this ID "
+    "out of sets with experiments= and an inclusion_rule"
+)
+
+
+def _render_run_method_mismatch(
+    *,
+    experiment_id: str,
+    metric: str,
+    declared: str,
+    run_method: str | None,
+    code: str,
+    reason: str,
+) -> str:
+    phrase, route = _DECLARATION_REASONS[reason]
+    ran = "" if run_method is None else f"; the run decided with {_method_label(run_method)}"
+    return (
+        f"Sets of metric {metric!r} will refuse the run added for experiment "
+        f"{experiment_id!r} with {code}: {phrase} (declared {_method_label(declared)}{ran}). "
+        f"{route}"
+    )
+
+
+_RUN_METHOD_MISMATCH = WarningSpec(
+    "portfolio.archive.run_method_mismatch", IncrementWarning, _render_run_method_mismatch
 )
 # The IDs dataframe and moments builders assign when given none.
 _DEFAULT_EXPERIMENT_IDS = frozenset({"frame", "moments"})
@@ -427,6 +480,8 @@ class _Entry(_Record):
     rule_version: _Name | None = None
     rule_available_at: _Time | None = None
     backfilled: bool = False
+    # Scalar CUPED declarations by metric; a metric left out is unadjusted.
+    methods: dict[_Name, DeclaredMethod] = {}
     run: _RunRow | None = None
     removed_runs: tuple[_RemovedRun, ...] = ()
     excluded: _Exclusion | None = None
@@ -481,6 +536,13 @@ def _read(path: Path) -> tuple[_File, str]:
     for experiment_id, entry in archive.experiments.items():
         if entry.program not in archive.programs:
             reason = f"experiment {experiment_id!r} names program {entry.program!r}, which is not in the file"
+            refuse(_SCHEMA, path=str(path), reason=reason)
+        undeclared = sorted(entry.methods.keys() - archive.programs[entry.program].metrics.keys())
+        if undeclared:
+            reason = (
+                f"experiment {experiment_id!r} declares a method for metric {undeclared[0]!r}, "
+                f"which program {entry.program!r} does not measure"
+            )
             refuse(_SCHEMA, path=str(path), reason=reason)
     return archive, _digest(payload)
 
@@ -759,7 +821,8 @@ class ExperimentArchive:
         keep the current rule and its adoption time, and ``rule_available_at`` given
         alone re-dates that rule, as does restating the same rule with a different
         ``rule_available_at``. Every other argument restates the program. A rule an
-        experiment's recorded decision was made under cannot be re-dated or changed.
+        experiment's recorded decision was made under cannot be re-dated or changed. A
+        metric an experiment declares a method for cannot be dropped.
         """
         method = "ExperimentArchive.add_program"
         _require_name(method, "name", name)
@@ -803,6 +866,16 @@ class ExperimentArchive:
                     name=name,
                     action="pass replace=True to correct its declared fields",
                 )
+            dropped = current.metrics.keys() - program.metrics.keys()
+            for experiment_id, entry in sorted(self._entries.items()):
+                declared_dropped = sorted(dropped & entry.methods.keys())
+                if entry.program == name and declared_dropped:
+                    refuse(
+                        _DUPLICATE,
+                        kind="program",
+                        name=name,
+                        action=_dropped_declaration(experiment_id, entry, declared_dropped[0]),
+                    )
             has_run = any(
                 entry.run is not None for entry in self._entries.values() if entry.program == name
             )
@@ -856,6 +929,7 @@ class ExperimentArchive:
         rule_version: str | None = None,
         rule_available_at: datetime | None = None,
         backfilled: bool = False,
+        methods: Mapping[str, Method] | None = None,
         replace: bool = False,
     ) -> None:
         """Record one experiment of a program, without a run.
@@ -889,6 +963,20 @@ class ExperimentArchive:
         ``registration_available_at=registered_at`` or the program's rule to return to the
         default); every other argument restates the registration. With a run recorded,
         only ``registration_available_at`` and the rule can change.
+
+        ``methods`` declares, by metric, the estimate an experiment registered before it
+        exists contributes to replication synthesis, or confirms what an ``Experiment``'s
+        decision plan gives: ``Method.unadjusted()``, or CUPED with one named covariate. A
+        metric left out is unadjusted. With ``replace=True``, omitted ``methods`` keeps the
+        declarations, a mapping replaces them and ``{}`` clears them; once the experiment
+        has had a run, recorded or removed, they cannot change. From an ``Experiment``, each
+        program metric's method is read from its decision plan: scalar CUPED with a named
+        covariate on an unwinsorized mean, analyzed without clustering at one fixed look, is
+        declared, and any other method or analysis leaves the metric unadjusted. A
+        ``methods`` entry that differs refuses with the code ``records`` would give its run:
+        ``synthesis.target_mismatch`` for another method than the experiment decides with,
+        ``synthesis.unsupported_evidence`` for an analysis synthesis cannot combine, and
+        ``synthesis.identity_conflict`` for a metric the experiment does not analyze.
         """
         self._register(
             experiment,
@@ -908,6 +996,7 @@ class ExperimentArchive:
             rule_version=rule_version,
             rule_available_at=rule_available_at,
             backfilled=backfilled,
+            methods=methods,
             replace=replace,
         )
 
@@ -993,6 +1082,7 @@ class ExperimentArchive:
         rule_version: str | None = None,
         rule_available_at: datetime | None = None,
         backfilled: bool = False,
+        methods: Mapping[str, Method] | None = None,
         replace: bool = False,
         table_row: bool = False,
     ) -> None:
@@ -1042,7 +1132,24 @@ class ExperimentArchive:
         if registration_available_at is not None:
             _require_past(method, "registration_available_at", registration_available_at)
         current = self._entries.get(experiment_id)
+        if current is not None and not replace:
+            refuse(
+                _DUPLICATE,
+                kind="experiment",
+                name=experiment_id,
+                field="experiment_id" if table_row else "experiment",
+                action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
+            )
         declared = self._programs[program]
+        stored_methods = _stored_methods(
+            method,
+            experiment_id,
+            declared,
+            methods,
+            {} if current is None or isinstance(experiment, Experiment) else current.methods,
+        )
+        if isinstance(experiment, Experiment):
+            stored_methods = _experiment_methods(experiment, declared, methods)
         override = _declared_rule(
             method,
             _NO_RULE if current is None else _rule_of(current),
@@ -1090,6 +1197,7 @@ class ExperimentArchive:
             rule_version=override[1],
             rule_available_at=override[2],
             backfilled=backfilled,
+            methods=stored_methods,
             **recorded,
         )
         if len(set(_arms(declared, entry))) == 1:
@@ -1098,14 +1206,6 @@ class ExperimentArchive:
             row = {"model": method, "field": arm_column} if table_row else {}
             refuse(_TARGET, experiment_id=experiment_id, reason=_SAME_ARMS, **row)
         if current is not None:
-            if not replace:
-                refuse(
-                    _DUPLICATE,
-                    kind="experiment",
-                    name=experiment_id,
-                    field="experiment_id" if table_row else "experiment",
-                    action=_FRAME_DUPLICATE if table_row else _REGISTER_DUPLICATE,
-                )
             _refuse_redating(
                 experiment_id,
                 current,
@@ -1116,6 +1216,9 @@ class ExperimentArchive:
             experiment_id, entry, declared, method=method, registration_moved=current is not None
         )
         if current is not None:
+            seen = current.run is not None or bool(current.removed_runs)
+            if seen and entry.methods != current.methods:
+                refuse(_METHOD_FIXED, name=experiment_id, action=_METHOD_FIXED_ROUTE)
             if current.run is not None and not _only_corrects_availability_or_rule(current, entry):
                 refuse(_DUPLICATE, kind="experiment", name=experiment_id, action=_REPLACE_WITH_RUN)
             if program != current.program and (current.excluded or current.removed_runs):
@@ -1159,6 +1262,12 @@ class ExperimentArchive:
         set to ``committed_at`` may sit up to a few minutes ahead). When no decision, stop or
         integrity finding is recorded, ``decision_roster`` derives the decision from this
         run's plan and dates it no earlier than the pin.
+
+        Each program metric the experiment declares CUPED for must have that estimate in
+        the run; otherwise the run is refused with the code ``records`` would give. A
+        metric left unadjusted whose run ``records`` will refuse with
+        ``synthesis.target_mismatch`` is recorded with a
+        ``portfolio.archive.run_method_mismatch`` warning.
         """
         experiment_id = run.experiment_id
         entry = self._entries.get(experiment_id)
@@ -1232,6 +1341,13 @@ class ExperimentArchive:
         joint = None if payload is None else JointCapture.replay(payload, run=handle)
         registration = self._registration(experiment_id, reopened.manifest_hash)
         TrialEvidence.capture(registration, reopened, joint=joint)
+        members = [
+            self._members(
+                entry.program, [(experiment_id, entry)], metric, "ExperimentArchive.add_run"
+            )[0]
+            for metric in self._programs[entry.program].metrics
+        ]
+        mismatches = _declared_mismatches(members, handle.envelope())
         row = _RunRow(
             analysis_spec_hash=reopened.analysis_spec_hash,
             run_id=reopened.run_id,
@@ -1245,6 +1361,8 @@ class ExperimentArchive:
             self._programs[entry.program],
             method="ExperimentArchive.add_run",
         )
+        for context in mismatches:
+            warn(_RUN_METHOD_MISMATCH, context=context, skip_file_prefixes=PACKAGE_FRAMES)
         if payload is not None:
             self._write_paired(payload, reopened.manifest_hash)
         self._entries[experiment_id] = candidate
@@ -2382,6 +2500,7 @@ class ExperimentArchive:
                 Member(
                     experiment_id=experiment_id,
                     metric=metric,
+                    method=entry.methods.get(metric),
                     treatment=treatment,
                     control=control,
                     setting=entry.setting,
@@ -2569,6 +2688,192 @@ def _exclusion_text(experiment_id: str, entry: _Entry) -> str:
             f", after its run {removed.run_id} was removed {removed.removed_at.date().isoformat()}"
         )
     return text + ")"
+
+
+def _stored_methods(
+    model: str,
+    experiment_id: str,
+    program: _Program,
+    methods: Mapping[str, Method] | None,
+    kept: Mapping[str, DeclaredMethod],
+) -> dict[str, DeclaredMethod]:
+    """The declarations an experiment stores: ``methods``, or ``kept`` when it is ``None``.
+
+    Each key must be a metric of ``program``; an unadjusted method stores no declaration.
+    """
+    if methods is not None and (
+        not isinstance(methods, Mapping)
+        or not all(
+            isinstance(key, str) and isinstance(value, Method) for key, value in methods.items()
+        )
+    ):
+        refuse(
+            MODEL_FIELD_REFUSALS["model.field.type"],
+            model=model,
+            field="methods",
+            value=methods,
+            constraint="a mapping of metric name to Method",
+        )
+    for metric in kept if methods is None else methods:
+        if metric not in program.metrics:
+            route = (
+                "declares a method for it in methods; correct that key"
+                if methods is not None
+                else "keeps its declared method for it; clear it with methods={}"
+            )
+            refuse(
+                _MISSING,
+                model=model,
+                kind="metric",
+                name=metric,
+                action=(
+                    f"experiment {experiment_id!r} {route}, or add the metric to the program "
+                    "with add_program(..., replace=True)"
+                ),
+            )
+    if methods is None:
+        return dict(kept)
+    declared = {
+        metric: declare_method(value, experiment_id=experiment_id, metric=metric)
+        for metric, value in methods.items()
+    }
+    return {metric: value for metric, value in declared.items() if value is not None}
+
+
+def _dropped_declaration(experiment_id: str, entry: _Entry, metric: str) -> str:
+    """The route when a program replacement drops ``metric``, which ``entry`` declares."""
+    lead = f"experiment {experiment_id!r} declares a method for metric {metric!r}, which it drops"
+    if entry.run is None and not entry.removed_runs:
+        return (
+            f"{lead}; clear that declaration first with "
+            f"register({experiment_id!r}, ..., replace=True, methods={{}})"
+        )
+    return (
+        f"{lead}, and that method is fixed because the experiment has had a run; keep the "
+        "metric, or add the changed program under a new name and register its experiments "
+        "under new IDs"
+    )
+
+
+def _read_method(
+    method: Method, *, retained: Sequence[Method], merges: bool, anonymous: bool
+) -> DeclaredMethod | None:
+    """A method's scalar CUPED declaration, its covariate named as the run's estimates name it."""
+    classified = classify_declaration(
+        identity_method(
+            method, retained=retained, merges_alias_overrides=merges, anonymous=anonymous
+        )
+    )
+    return classified if isinstance(classified, DeclaredMethod) else None
+
+
+def _experiment_methods(
+    experiment: Experiment, program: _Program, methods: Mapping[str, Method] | None
+) -> dict[str, DeclaredMethod]:
+    """The scalar CUPED declaration of each program metric, read from ``experiment``.
+
+    Each metric's decision method is read from the recorded decision plan. A metric
+    stores nothing without an arm procedure, when synthesis cannot combine its method,
+    or when its declared type or plan cannot give the ordinary fixed-horizon mean
+    synthesis combines (``declared_ordinary_mean``). A ``methods`` entry, read with the
+    same covariate bindings, must equal what its metric stores; one that differs refuses
+    with the code and reason ``records`` would give its run under that declaration.
+    """
+    context = experiment.analysis_context
+    recorded = context.get("plan")
+    procedures = (
+        {}
+        if recorded is None
+        else CompiledDecisionPlan.model_validate(
+            dict(cast("Mapping[str, object]", recorded))
+        ).procedures
+    )
+    declarations = [
+        ref.capabilities for ref in experiment.source_refs if ref.capabilities is not None
+    ]
+    merges = any(merges_alias_overrides(capabilities) for capabilities in declarations)
+    declared: dict[str, DeclaredMethod] = {}
+    for metric in program.metrics:
+        procedure = procedures.get(metric)
+        decided = None
+        retained: tuple[Method, ...] = ()
+        run_method = None
+        anonymous = False
+        ordinary = True
+        if isinstance(procedure, ArmDecisionProcedure):
+            retained = (procedure.decision_method, *procedure.sensitivity_methods)
+            run_method = method_estimator_id(procedure.decision_method)
+            decided = _read_method(
+                procedure.decision_method, retained=retained, merges=merges, anonymous=False
+            )
+            anonymous = any(
+                scalar_input_anonymous(capabilities, metric) for capabilities in declarations
+            )
+            stored = _read_method(
+                procedure.decision_method, retained=retained, merges=merges, anonymous=anonymous
+            )
+            ordinary = declared_ordinary_mean(
+                cast("Mapping[str, object]", experiment.metrics.get(metric, {})),
+                clustered=context.get("cluster") is not None,
+                fixed=isinstance(procedure.inference, FixedInference),
+            )
+            if stored is not None and ordinary:
+                declared[metric] = stored
+        if methods is None or metric not in methods:
+            continue
+        given = _read_method(methods[metric], retained=retained, merges=merges, anonymous=False)
+        if metric in experiment.metrics and given == declared.get(metric):
+            continue
+        spec, reason = _TARGET, "declared_method_not_in_run"
+        if metric not in experiment.metrics:
+            spec, reason = _IDENTITY, "no_cell_for_member"
+        elif given == decided and not ordinary:
+            spec, reason = _UNSUPPORTED, "no_supported_comparison"
+        elif given == decided and anonymous:
+            reason = "covariate_not_named"
+        refuse(
+            spec,
+            experiment_id=experiment.experiment_id,
+            reason=reason,
+            metric=metric,
+            declared="randomized.unadjusted" if given is None else "randomized.cuped",
+            covariate=None if given is None else given.covariate.name,
+            run_method=run_method,
+        )
+    return declared
+
+
+def _declared_mismatches(
+    members: Iterable[Member], envelope: AnalysisEnvelope
+) -> list[dict[str, object]]:
+    """Check a run against each member's declaration before it is recorded.
+
+    A member declared CUPED refuses as ``records`` would. For a member left unadjusted,
+    returns the warning context of each ``synthesis.target_mismatch`` ``records`` will give;
+    its other refusals concern only synthesis of metrics the corpus may still use.
+    """
+    mismatches: list[dict[str, object]] = []
+    for member in members:
+        if member.method is not None:
+            select_declared(member, envelope)
+            continue
+        try:
+            select_declared(member, envelope)
+        except CodedError as refusal:
+            if refusal.code != _TARGET.code:
+                continue
+            context = refusal.context
+            mismatches.append(
+                {
+                    "experiment_id": member.experiment_id,
+                    "metric": member.metric,
+                    "declared": context["declared"],
+                    "run_method": context["run_method"],
+                    "code": refusal.code,
+                    "reason": context["reason"],
+                }
+            )
+    return mismatches
 
 
 def _arms(program: _Program, entry: _Entry) -> tuple[str, str]:

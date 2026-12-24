@@ -11,6 +11,7 @@ from scipy import stats
 
 from increment.errors import InvalidRequestError
 from increment.estimation.cuped import fit_cuped_multicovariate
+from tests.warning_codes import allow_warning_codes
 
 
 def _fit_repeated_design(y, arms, *, repetitions=4, **options):
@@ -743,16 +744,14 @@ def test_balanced_multicovariate_cell_carries_no_imbalance_advisory():
     assert _imbalance_advisories(result) == []
 
 
-def test_joint_imbalance_past_the_float_range_still_reports_the_cell():
+@allow_warning_codes("estimation.cuped.covariate_imbalance")
+def test_joint_imbalance_past_the_float_range_reports_the_cell_and_its_advisory():
     """A covariate whose arm means differ by 1e170 against a within-arm standard
     deviation of 2 puts the Hotelling statistic past the float range: the run reports
-    the cell without an advisory instead of failing."""
-    import warnings
-
+    the cell and its advisory, with the statistic as a null."""
     import polars as pl
 
     from increment import CupedCovariate, Method, from_frame, run
-    from tests.warning_codes import warning_codes
 
     rng = np.random.default_rng(11)
     arm = np.repeat(["control", "treatment"], 200)
@@ -767,11 +766,9 @@ def test_joint_imbalance_past_the_float_range_still_reports_the_cell():
         name="linear",
         covariates=[CupedCovariate(name=name, kind="continuous") for name in ("x1", "x2")],
     )
-    with warnings.catch_warnings(record=True) as recorded:
-        warnings.simplefilter("always")
-        result = run(experiment, reader, decision_method=method)
-    assert "estimation.cuped.covariate_imbalance" not in warning_codes(recorded)
-    assert _imbalance_advisories(result) == []
+    result = run(experiment, reader, decision_method=method)
+    (advisory,) = _imbalance_advisories(result)
+    assert advisory.context["statistic"] is None
     assert len(result.readout()) == 1
 
 

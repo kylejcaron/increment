@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Annotated, Literal, Self, get_args
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Final, Literal, Self, get_args
 
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
@@ -18,10 +18,12 @@ from increment._replication_evidence import (
     Member,
     Replication,
     ReplicationSet,
+    Scale,
     _has_incomplete_outcomes,
     _WireRecord,
     admit,
     capture,
+    is_cuped_record,
 )
 from increment.declarations import _ReadoutModel, thaw
 from increment.errors import InvalidRequestError, refuse
@@ -32,6 +34,8 @@ from increment.estimation.replication_prediction import predict_new_effect
 
 __all__ = ["Member", "Replication", "ReplicationSet", "SynthesisResult", "capture", "synthesize"]
 
+_QUALIFICATION_VERSION: Final = "replication_v1"
+_ADJUSTED_VERSION: Final = "replication_v2"
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Component = Literal["common", "exchangeable", "prediction"]
 # Frozen qualification of version one, not selected by outcomes or heterogeneity.
@@ -44,6 +48,26 @@ _QUALIFIED_INTERVALS = frozenset(
         ("log_ratio", "prediction"),
     }
 )
+# Classes qualified for sets with a CUPED estimate, by qualification version; a
+# version's table holds only the classes its calibration campaign passed
+# (calibration/reports/replication_synthesis_v2.json.xz). The log-ratio common-effect
+# interval missed its gate there and stays withheld.
+_ADJUSTED_INTERVALS: Mapping[str, frozenset[tuple[Scale, _Component]]] = {
+    _ADJUSTED_VERSION: frozenset(
+        {
+            ("difference", "exchangeable"),
+            ("difference", "prediction"),
+            ("log_ratio", "exchangeable"),
+            ("log_ratio", "prediction"),
+        }
+    )
+}
+# Covariate missing policies whose CUPED estimates the campaign measured; the fill
+# policies were measured with 30% of units filled.
+_QUALIFIED_MISSING_POLICIES = frozenset({"refuse", "zero", "impute"})
+_FILL_POLICIES = frozenset({"zero", "impute"})
+_MEASURED_FILL_SHARE: Final = 0.3
+_COVARIATE_IMBALANCE = "estimation.cuped.covariate_imbalance"
 _ReasonLabel = Literal[
     "assignment_integrity_failed",
     "assignment_integrity_missing",
@@ -54,6 +78,7 @@ _ReasonLabel = Literal[
     "not_applicable",
     "numeric_range",
     "metric_definitions_differ",
+    "covariate_fill_share_unmeasured",
 ]
 _ComponentQualification = Literal[
     "study_count_outside_2_to_30",
@@ -61,6 +86,7 @@ _ComponentQualification = Literal[
     "new_setting_not_an_independent_draw",
     "member_checks_not_met",
     "estimated_se_not_qualified",
+    "adjusted_estimate_not_qualified",
 ]
 _SYNTHESIS_REASON_CODES = frozenset(
     {f"synthesis.{label}" for label in get_args(_ReasonLabel)} | {_INCOMPLETE_ASSIGNED_OUTCOMES}
@@ -189,12 +215,13 @@ class SynthesisResult(_WireRecord):
     qualifications: tuple[EvidenceReason, ...]
     method: Literal["common_inverse_variance", "exchangeable_equal_weight"]
     guarantee: Literal["descriptive", "approximate"] = "descriptive"
-    qualification_version: Literal["replication_v1"] = "replication_v1"
+    qualification_version: Literal["replication_v1", "replication_v2"] = _QUALIFICATION_VERSION
     alpha: float = Field(default=0.05, ge=0.05, le=0.05)
 
     @property
     def cautions(self) -> tuple[EvidenceReason, ...]:
-        """Group experiments when their saved metric definitions have different hashes."""
+        """Name saved metric definitions that differ and interval-bearing filled covariates."""
+        cautions = []
         groups: dict[str, list[str]] = {}
         for record in self.records:
             if (
@@ -202,10 +229,29 @@ class SynthesisResult(_WireRecord):
                 and (key := record.binding.identity.metric_hash) is not None
             ):
                 groups.setdefault(key, []).append(record.member.experiment_id)
-        if len(groups) < 2:
-            return ()
-        experiment_groups = tuple(tuple(ids) for ids in groups.values())
-        return (_reason("metric_definitions_differ", experiment_groups=experiment_groups),)
+        if len(groups) >= 2:
+            experiment_groups = tuple(tuple(ids) for ids in groups.values())
+            cautions.append(
+                _reason("metric_definitions_differ", experiment_groups=experiment_groups)
+            )
+        # A record keeps no count of filled units; the campaign measured one share.
+        filled = tuple(
+            record.member.experiment_id
+            for record in self.records
+            if is_cuped_record(record)
+            and record.y is not None
+            and record.member.method is not None
+            and record.member.method.covariate.missing in _FILL_POLICIES
+        )
+        if filled and self.guarantee == "approximate":
+            cautions.append(
+                _reason(
+                    "covariate_fill_share_unmeasured",
+                    experiment_ids=filled,
+                    measured_share=_MEASURED_FILL_SHARE,
+                )
+            )
+        return tuple(cautions)
 
     def to_frame(self, *, backend: Backend | None = None) -> IntoDataFrame:
         """Return one row per experiment, then the combined estimate and new-setting rows.
@@ -261,6 +307,10 @@ class SynthesisResult(_WireRecord):
             or self.method != _method(self.roster)
         ):
             refuse(_WIRE, record="synthesis result", reason="result and roster do not align")
+        if self.qualification_version == _ADJUSTED_VERSION and not any(
+            is_cuped_record(record) for record in self.records
+        ):
+            refuse(_WIRE, record="synthesis result", reason="replication_v2 without a CUPED record")
         _validate_intervals(self)
         return self
 
@@ -340,10 +390,18 @@ def _validate_intervals(result: SynthesisResult) -> None:
     if not approximate:
         return
     checks = _integrity_qualifications(result.records) + _native_interval_reasons(result.records)
-    if (
-        have_mean and _qualification_reason(result.roster, checks, result.roster.model) is not None
-    ) or (
-        have_prediction and _qualification_reason(result.roster, checks, "prediction") is not None
+    components = ((have_mean, result.roster.model), (have_prediction, "prediction"))
+    if any(
+        present
+        and _qualification_reason(
+            result.roster,
+            result.records,
+            checks,
+            component,
+            qualification_version=result.qualification_version,
+        )
+        is not None
+        for present, component in components
     ):
         refuse(
             _WIRE,
@@ -411,6 +469,8 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
         if record.y is None:
             continue
         member = record.member
+        cuped = is_cuped_record(record)
+        missing = None if member.method is None else member.method.covariate.missing
         tests = (
             (
                 None in (member.planned_n_control, member.planned_n_treat),
@@ -427,6 +487,19 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
                 record.scale == "log_ratio" and member.positive_ratio_scale is not True,
                 "positive_ratio_scale_not_declared",
             ),
+            (
+                cuped and any(item.code == _COVARIATE_IMBALANCE for item in record.advisories),
+                "covariate_imbalance",
+            ),
+            (
+                cuped and member.planned_n_control != member.planned_n_treat,
+                "allocation_not_qualified",
+            ),
+            # Fail-closed guard for policies added later; every scalar CUPED accepts is qualified.
+            (
+                cuped and missing not in _QUALIFIED_MISSING_POLICIES,
+                "covariate_missing_not_qualified",
+            ),
         )
         if reason := next((label for failed, label in tests if failed), None):
             reasons.append(
@@ -437,8 +510,11 @@ def _native_interval_reasons(records: Sequence[Replication]) -> tuple[EvidenceRe
 
 def _qualification_reason(
     roster: ReplicationSet,
+    records: Sequence[Replication],
     qualifications: tuple[EvidenceReason, ...],
     component: _Component,
+    *,
+    qualification_version: str,
 ) -> EvidenceReason | None:
     reason: _ComponentQualification
     if not (2 <= len(roster.members) <= 30):
@@ -453,6 +529,11 @@ def _qualification_reason(
         reason = "member_checks_not_met"
     elif (roster.scale, component) not in _QUALIFIED_INTERVALS:
         reason = "estimated_se_not_qualified"
+    elif any(is_cuped_record(record) for record in records) and (
+        roster.scale,
+        component,
+    ) not in _ADJUSTED_INTERVALS.get(qualification_version, frozenset()):
+        reason = "adjusted_estimate_not_qualified"
     else:
         return None
     return _reason("interval_not_qualified", reason=reason)
@@ -632,10 +713,9 @@ def _native_frame(rows: Sequence[dict[str, object]], backend: Backend) -> IntoDa
 def _mean_result(
     roster: ReplicationSet,
     fit: MeanFit,
-    qualifications: tuple[EvidenceReason, ...],
+    interval_reason: EvidenceReason | None,
 ) -> _Mean:
     display, display_reason = _display(roster, fit.estimate)
-    interval_reason = _qualification_reason(roster, qualifications, roster.model)
     if interval_reason is None and fit.interval_reason is not None:
         interval_reason = _reason(fit.interval_reason)
     lower, upper = (fit.lower, fit.upper) if interval_reason is None else (None, None)
@@ -660,11 +740,10 @@ def _prediction(
     effects: Sequence[float],
     errors: Sequence[float],
     center: float,
-    qualifications: tuple[EvidenceReason, ...],
+    reason: EvidenceReason | None,
 ) -> _Prediction:
     if roster.model == "common":
         return _Prediction(interval_reason=_reason("not_applicable"))
-    reason = _qualification_reason(roster, qualifications, "prediction")
     if reason is not None:
         return _Prediction(center=center, interval_reason=reason)
     fit = predict_new_effect(effects, errors)
@@ -689,6 +768,12 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
     """Combine a complete roster without dropping missing or unfavorable experiments."""
     ordered = admit(roster, records)
     qualifications = _integrity_qualifications(ordered) + _native_interval_reasons(ordered)
+    # Sets with a CUPED estimate are qualified against v2; unadjusted sets keep v1 and its bytes.
+    version = (
+        _ADJUSTED_VERSION
+        if any(is_cuped_record(record) for record in ordered)
+        else _QUALIFICATION_VERSION
+    )
     blocked = _aggregate_reason(ordered)
     if blocked is not None:
         mean = _Mean(interval_reason=blocked)
@@ -703,8 +788,22 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
         pairs = [(r.y, r.se) for r in ordered if r.y is not None and r.se is not None]
         effects, errors = zip(*pairs, strict=True)
         fit = fit_mean(effects, errors, model=roster.model)
-        mean = _mean_result(roster, fit, qualifications)
-        prediction = _prediction(roster, effects, errors, fit.estimate, qualifications)
+        mean = _mean_result(
+            roster,
+            fit,
+            _qualification_reason(
+                roster, ordered, qualifications, roster.model, qualification_version=version
+            ),
+        )
+        prediction = _prediction(
+            roster,
+            effects,
+            errors,
+            fit.estimate,
+            _qualification_reason(
+                roster, ordered, qualifications, "prediction", qualification_version=version
+            ),
+        )
         heterogeneity = _Heterogeneity(
             q=fit.q,
             q_p_value=fit.q_p_value,
@@ -737,4 +836,5 @@ def synthesize(roster: ReplicationSet, records: Sequence[Replication]) -> Synthe
         guarantee="approximate"
         if mean.lower is not None or prediction.lower is not None
         else "descriptive",
+        qualification_version=version,
     )

@@ -2,24 +2,44 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC
 from math import isfinite
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, cast
 
-from pydantic import AwareDatetime, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from increment._canonical import canonical_json_bytes, canonical_json_loads
-from increment.declarations import IntegrityResult, PopulationRoster, _ReadoutModel, thaw
+from increment.declarations import (
+    IntegrityResult,
+    Method,
+    PopulationRoster,
+    _ReadoutModel,
+    thaw,
+)
 from increment.errors import (
     CapabilityError,
+    CodedError,
     InvalidRequestError,
     RefusalSpec,
     WireFormatError,
     refuse,
 )
 from increment.estimation.advisory import ReadoutAdvisory
-from increment.kernel.contracts import CellIdentity
+from increment.kernel.contracts import (
+    CellIdentity,
+    contract_hash,
+    method_estimator_id,
+    scalar_cuped_config_hash,
+)
+from increment.semantics.models import CupedCovariate, CupedCovariateBinding
 
 if TYPE_CHECKING:
     from increment.estimation.readout_types import CellRecord, ReadoutMetadata, SourceReadoutScope
@@ -32,16 +52,131 @@ Model = Literal["common", "exchangeable"]
 _Text = Annotated[str, Field(min_length=1)]
 _Count = Annotated[int, Field(ge=0, strict=True)]
 
-_IDENTITY = RefusalSpec(
-    "synthesis.identity_conflict",
-    InvalidRequestError,
-    template="Cannot bind replication {experiment_id}: {reason}.",
-)
-_TARGET = RefusalSpec(
-    "synthesis.target_mismatch",
-    InvalidRequestError,
-    template="Replication {experiment_id} does not match the declared comparison: {reason}.",
-)
+# Declaration refusals name one of these reasons; each maps to its phrase and
+# the route forward, so the context keys stay fixed.
+_DECLARATION_REASONS: Mapping[str, tuple[str, str]] = {
+    "declared_method_not_in_run": (
+        "the run has no estimate made with the declared method",
+        "Bind the declared method to the metric (for an unadjusted declaration, or add "
+        "Method.unadjusted() as a sensitivity method) and rerun; in an archive, remove_run any "
+        "recorded run, then add_run.",
+    ),
+    "recorded_before_cuped_hash_format": (
+        "the CUPED estimate was saved by an earlier release whose record cannot confirm "
+        "the declared covariate",
+        "Rerun the experiment with this release; in an archive, remove_run any recorded run, "
+        "then add_run.",
+    ),
+    "covariate_not_named": (
+        "the run's CUPED estimate does not name its covariate",
+        "Name the covariate in the metric's CUPED method (a measure binding with "
+        "missing='zero' replaces n_pre_periods; for a moments file, analyze the data it was "
+        "exported from), rerun, and declare that method if it is not declared yet: "
+        "Member(method=...), or register(experiment, replace=True) for an archive experiment "
+        "that has had no run. An archive experiment declared unadjusted that has had a run "
+        "keeps that declaration: rerun with Method.unadjusted() as a sensitivity method "
+        "instead, or register the rerun under a new experiment ID and leave this ID out of "
+        "sets with experiments=. In an archive, remove_run any recorded run, then add_run.",
+    ),
+    "method_not_combinable": (
+        "this method cannot be combined across experiments",
+        "Declare Method.unadjusted(), or scalar CUPED with a named covariate.",
+    ),
+    "no_supported_comparison": (
+        "no estimate for this metric is a whole-window mean of the assigned population",
+        "A ratio metric, or a clustered, sequential or winsorized analysis, cannot be "
+        "combined. Where the metric is a mean, rerun it as an ordinary fixed-horizon mean, "
+        "unadjusted or with scalar CUPED on a named covariate, and declare that method; "
+        "otherwise leave the metric out of the synthesis. In an archive, register the "
+        "experiment again with methods={} before its first run.",
+    ),
+    "no_cell_for_member": (
+        "the run has no estimate for this metric and treatment",
+        "Capture from a run of this experiment that analyzed this metric for this treatment; "
+        "in an archive, remove_run any recorded run, then add_run that run.",
+    ),
+    "several_cells_match": (
+        "more than one estimate matches the declared method",
+        "Keep one such method in the run.",
+    ),
+    "several_reference_decision_cells": (
+        "the run has more than one whole-window decision estimate for this metric",
+        "Keep one such method in the run.",
+    ),
+}
+_METHOD_LABELS = {
+    "randomized.unadjusted": "unadjusted",
+    "randomized.cuped": "CUPED",
+    "randomized.cuped_multicovariate": "multicovariate CUPED",
+}
+
+
+def _method_label(estimator_id: str | None, covariate: str | None = None) -> str:
+    label = _METHOD_LABELS.get(estimator_id or "", estimator_id or "an unrecognized method")
+    return label if covariate is None else f"{label} on {covariate}"
+
+
+def _declaration_text(
+    lead: str,
+    reason: str,
+    metric: str | None,
+    declared: str | None,
+    covariate: str | None,
+    run_method: str | None,
+) -> str:
+    """Render a declaration reason with its route, or any other reason as given."""
+    if reason not in _DECLARATION_REASONS:
+        return f"{lead}: {reason}."
+    phrase, route = _DECLARATION_REASONS[reason]
+    run = "" if run_method is None else f"; the run decided with {_method_label(run_method)}"
+    method = _method_label(declared, covariate)
+    return f"{lead} for {metric}: {phrase} (declared {method}{run}). {route}"
+
+
+def _render_identity(
+    *,
+    experiment_id: str,
+    reason: str,
+    metric: str | None = None,
+    declared: str | None = None,
+    covariate: str | None = None,
+    run_method: str | None = None,
+) -> str:
+    lead = f"Cannot bind replication {experiment_id}"
+    return _declaration_text(lead, reason, metric, declared, covariate, run_method)
+
+
+def _render_target(
+    *,
+    experiment_id: str,
+    reason: str,
+    metric: str | None = None,
+    declared: str | None = None,
+    covariate: str | None = None,
+    run_method: str | None = None,
+    model: str | None = None,
+    field: str | None = None,
+) -> str:
+    del model, field  # a table row's position, kept in context only
+    lead = f"Replication {experiment_id} does not match the declared comparison"
+    return _declaration_text(lead, reason, metric, declared, covariate, run_method)
+
+
+def _render_unsupported(
+    *,
+    experiment_id: str,
+    reason: str,
+    metric: str | None = None,
+    declared: str | None = None,
+    covariate: str | None = None,
+    run_method: str | None = None,
+) -> str:
+    lead = f"Replication {experiment_id} is not a supported terminal comparison"
+    return _declaration_text(lead, reason, metric, declared, covariate, run_method)
+
+
+_IDENTITY = RefusalSpec("synthesis.identity_conflict", InvalidRequestError, render=_render_identity)
+_TARGET = RefusalSpec("synthesis.target_mismatch", InvalidRequestError, render=_render_target)
 _DEPENDENT = RefusalSpec(
     "synthesis.dependent",
     CapabilityError,
@@ -53,9 +188,7 @@ _SELECTION = RefusalSpec(
     template="Choose the replication roster without using results; selection is {selection}.",
 )
 _UNSUPPORTED = RefusalSpec(
-    "synthesis.unsupported_evidence",
-    CapabilityError,
-    template="Replication {experiment_id} is not a supported terminal comparison: {reason}.",
+    "synthesis.unsupported_evidence", CapabilityError, render=_render_unsupported
 )
 _PAIR = RefusalSpec(
     "synthesis.invalid_sampling_pair",
@@ -95,11 +228,70 @@ class _WireRecord(_ReadoutModel):
             refuse(_WIRE, record=cls.__name__, reason=reason)
 
 
+class DeclaredMethod(_ReadoutModel):
+    """A scalar CUPED method declared for synthesis, named by its covariate."""
+
+    variance_reduction: Literal["cuped"]
+    covariate: CupedCovariateBinding | CupedCovariate
+
+
+_UNADJUSTED_NAMES = frozenset({"naive", "unadjusted"})
+
+
+def classify_declaration(method: Method) -> DeclaredMethod | Literal["unadjusted"] | None:
+    """Classify a declared method; ``None`` means synthesis cannot combine it.
+
+    Unadjusted is the default unadjusted method. Scalar CUPED has one named
+    covariate and every other field at its default; its name is not compared.
+    """
+    fields = type(method).model_fields
+    changed = {
+        name
+        for name in fields
+        if name != "name"
+        and getattr(method, name)
+        != fields[name].get_default(call_default_factory=True, validated_data={})
+    }
+    estimator = method_estimator_id(method)
+    if estimator == "randomized.unadjusted" and not changed and method.name in _UNADJUSTED_NAMES:
+        return "unadjusted"
+    if (
+        estimator == "randomized.cuped"
+        and changed == {"variance_reduction", "covariates"}
+        and method.covariates is not None
+        and len(method.covariates) == 1
+    ):
+        return DeclaredMethod(variance_reduction="cuped", covariate=method.covariates[0])
+    return None
+
+
+def declare_method(
+    method: Method | DeclaredMethod | None, *, experiment_id: str, metric: str
+) -> DeclaredMethod | None:
+    """Store a declaration: unadjusted as ``None``, scalar CUPED as its covariate."""
+    if method is None or isinstance(method, DeclaredMethod):
+        return method
+    declared = classify_declaration(method)
+    if declared is None:
+        covariates = method.covariates
+        refuse(
+            _UNSUPPORTED,
+            experiment_id=experiment_id,
+            reason="method_not_combinable",
+            metric=metric,
+            declared=method_estimator_id(method),
+            covariate=covariates[0].name if covariates else None,
+            run_method=None,
+        )
+    return None if declared == "unadjusted" else declared
+
+
 class Member(_WireRecord):
     """A prespecified experiment, contrast and outcome in a replication roster."""
 
     experiment_id: _Text
     metric: _Text
+    method: DeclaredMethod | None = Field(default=None, exclude_if=lambda value: value is None)
     treatment: _Text
     control: _Text
     setting: _Text
@@ -122,6 +314,15 @@ class Member(_WireRecord):
     enrollment_start: AwareDatetime | None = None
     evidence_available_at: AwareDatetime | None = None
     intervention_class: _Text | None = None
+
+    @field_validator("method", mode="before")
+    @classmethod
+    def _declare_method(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, Method) and {"experiment_id", "metric"} <= info.data.keys():
+            return declare_method(
+                value, experiment_id=info.data["experiment_id"], metric=info.data["metric"]
+            )
+        return value
 
     @model_validator(mode="after")
     def _validate_member(self) -> Self:
@@ -189,6 +390,11 @@ class _TerminalBinding(_ReadoutModel):
     artifact_manifest_sha256: _Text | None = None
     artifact_relation_digests: tuple[tuple[str, str], ...] = ()
     assigned_roster: PopulationRoster
+    # The run's decision estimator, kept only when the captured cell is a
+    # sensitivity cell: a record keeps no sibling cell to read it from.
+    decision_estimator_id: Literal["randomized.cuped"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("identity", mode="before")
     @classmethod
@@ -290,7 +496,7 @@ class Replication(_WireRecord):
                 _IDENTITY, experiment_id=member.experiment_id, reason="missing slot has a binding"
             )
         else:
-            _check_identity(member, self.binding.identity)
+            _check_identity(member, self.binding.identity, self.binding.decision_estimator_id)
             _check_assigned_roster(member, self.binding.assigned_roster)
             if self.binding.identity.source_content_digest not in (
                 None,
@@ -306,6 +512,11 @@ class Replication(_WireRecord):
         return self
 
 
+def is_cuped_record(record: Replication) -> bool:
+    """Whether a record holds a scalar CUPED estimate; a record without a binding does not."""
+    return record.binding is not None and record.binding.identity.estimator_id == "randomized.cuped"
+
+
 def _check_protocol(member: Member) -> None:
     if not (member.fixed_terminal and member.independent_units and member.untransformed):
         refuse(
@@ -315,17 +526,15 @@ def _check_protocol(member: Member) -> None:
         )
 
 
-def _eligible_identity(identity: CellIdentity) -> bool:
+def _whole_window_arm_cell(identity: CellIdentity) -> bool:
     key = identity.key
     scope = identity.scope
     return (
         key.kind == "arm"
         and key.estimand == "itt"
         and key.analysis_population == "assigned"
-        and key.method_role == "decision"
         and key.inference == "fixed"
         and key.ds is None
-        and identity.estimator_id == "randomized.unadjusted"
         and identity.trigger_name is None
         and scope is not None
         and scope.view == "run"
@@ -336,7 +545,87 @@ def _eligible_identity(identity: CellIdentity) -> bool:
     )
 
 
-def _check_identity(member: Member, identity: CellIdentity) -> None:
+_SUPPORTED_ESTIMATORS = frozenset({"randomized.unadjusted", "randomized.cuped"})
+
+
+def supported_identity(identity: CellIdentity) -> bool:
+    """Whether a cell is a whole-window assigned ITT arm estimate synthesis can combine."""
+    return _whole_window_arm_cell(identity) and identity.estimator_id in _SUPPORTED_ESTIMATORS
+
+
+def is_unadjusted_decision(identity: CellIdentity) -> bool:
+    """Whether a cell is an unadjusted decision estimate."""
+    return (
+        identity.estimator_id == "randomized.unadjusted" and identity.key.method_role == "decision"
+    )
+
+
+def admits(member: Member, identity: CellIdentity, decision_estimator_id: str | None) -> bool:
+    """Whether a cell is the member's declared method.
+
+    ``decision_estimator_id`` is the estimator of the run's decision cell when
+    ``identity`` is a sensitivity cell, otherwise ``None``.
+    """
+    role = identity.key.method_role
+    declared = member.method
+    if declared is None:
+        return identity.estimator_id == "randomized.unadjusted" and (
+            (role == "decision" and decision_estimator_id is None)
+            or (role == "sensitivity" and decision_estimator_id == "randomized.cuped")
+        )
+    return (
+        identity.estimator_id == "randomized.cuped"
+        and role == "decision"
+        and decision_estimator_id is None
+        and identity.method_config_hash == scalar_cuped_config_hash(declared.covariate)
+    )
+
+
+def _pre_fix_scalar_cuped_hash(covariate: CupedCovariate | CupedCovariateBinding) -> str:
+    """The ``method_config`` hash runs saved before ``method_config_v2`` gave this covariate."""
+    return contract_hash(
+        "method_config",
+        {
+            "variance_reduction": "cuped",
+            "conversion_inference": "auto",
+            "covariates": [covariate.model_dump(mode="json")],
+            "procedure": None,
+            "propensity_learner": None,
+            "outcome_learner": None,
+            "folds": None,
+        },
+    )
+
+
+def _mismatch_reason(member: Member, identities: Iterable[CellIdentity]) -> str:
+    hashes = {
+        identity.method_config_hash
+        for identity in identities
+        if identity.estimator_id == "randomized.cuped" and identity.key.method_role == "decision"
+    }
+    declared = member.method
+    if declared is not None and _pre_fix_scalar_cuped_hash(declared.covariate) in hashes:
+        return "recorded_before_cuped_hash_format"
+    if scalar_cuped_config_hash(None) in hashes:
+        return "covariate_not_named"
+    return "declared_method_not_in_run"
+
+
+def _declaration_context(member: Member, reason: str, run_method: str | None) -> dict[str, object]:
+    declared = member.method
+    return {
+        "experiment_id": member.experiment_id,
+        "reason": reason,
+        "metric": member.metric,
+        "declared": "randomized.unadjusted" if declared is None else "randomized.cuped",
+        "covariate": None if declared is None else declared.covariate.name,
+        "run_method": run_method,
+    }
+
+
+def _check_identity(
+    member: Member, identity: CellIdentity, decision_estimator_id: str | None
+) -> None:
     if (
         (identity.experiment_id, identity.key.metric, identity.key.group_id)
         != (member.experiment_id, member.metric, member.treatment)
@@ -347,12 +636,14 @@ def _check_identity(member: Member, identity: CellIdentity) -> None:
         or not all((identity.source_snapshot_id, identity.analysis_spec_hash, identity.metric_hash))
     ):
         refuse(_IDENTITY, experiment_id=member.experiment_id, reason="terminal identity mismatch")
-    if not _eligible_identity(identity):
-        refuse(
-            _UNSUPPORTED,
-            experiment_id=member.experiment_id,
-            reason="requires a whole-window assigned unadjusted decision estimate",
-        )
+    run_method = (
+        identity.estimator_id if identity.key.method_role == "decision" else decision_estimator_id
+    )
+    if not supported_identity(identity):
+        refuse(_UNSUPPORTED, **_declaration_context(member, "no_supported_comparison", run_method))
+    if not admits(member, identity, decision_estimator_id):
+        reason = _mismatch_reason(member, (identity,))
+        refuse(_TARGET, **_declaration_context(member, reason, run_method))
 
 
 def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
@@ -371,37 +662,99 @@ def _check_integrity(member: Member, integrity: IntegrityResult | None) -> None:
         )
 
 
-def _select(member: Member, envelope: AnalysisEnvelope) -> ResultCell:
-    candidates = [
+def _ordinary_mean(cell: ResultCell) -> bool:
+    """Whether a retained row, if any, is a mean without clusters, transforms or looks."""
+    if cell.components["sampling"][1] is None:
+        return True
+    try:
+        row = cell.retained_row()
+    except CodedError:
+        # An unavailable cell may keep a row this build cannot restore; judge it
+        # on its identity, as capture records it from its status.
+        return True
+    return row.metric_type == "mean" and all(
+        value is None
+        for value in (
+            row.n_clusters,
+            row.dof,
+            row.winsor_lower_percentile,
+            row.winsor_upper_percentile,
+            row.winsor_lower_bound,
+            row.winsor_upper_bound,
+            row.confidence_set,
+            row.sequential_result,
+        )
+    )
+
+
+def declared_ordinary_mean(metric: Mapping[str, object], *, clustered: bool, fixed: bool) -> bool:
+    """Whether a declared metric and plan give the rows ``_ordinary_mean`` accepts.
+
+    ``metric`` is the metric's recorded declaration; ``clustered`` and ``fixed`` say
+    whether the analysis clusters units and decides at one fixed look.
+    """
+    return (
+        metric.get("type") == "mean"
+        and metric.get("winsorization") is None
+        and not clustered
+        and fixed
+    )
+
+
+def _is_reference_decision(cell: ResultCell) -> bool:
+    return cell.identity.key.method_role == "decision" and _whole_window_arm_cell(cell.identity)
+
+
+def select_declared(member: Member, envelope: AnalysisEnvelope) -> tuple[ResultCell, str | None]:
+    """Select the member's declared cell and, for a sensitivity cell, the run's decision estimator.
+
+    Refuses at the first failing step: no cell for the member or none a
+    supported comparison, none the declared method, then more than one.
+    """
+    cells = [
         cell
         for cell in envelope.cells
         if cell.identity.experiment_id in (member.experiment_id, None)
         and cell.identity.key.metric == member.metric
         and (cell.identity.key.group_id or cell.identity.key.treatment_group) == member.treatment
     ]
-    eligible = [
+    references = [cell.identity.estimator_id for cell in cells if _is_reference_decision(cell)]
+    run_method = references[0] if len(references) == 1 else None
+    if not cells:
+        refuse(_IDENTITY, **_declaration_context(member, "no_cell_for_member", run_method))
+    if len(cells) == 1 and cells[0].row_kind == "lift_estimate":
+        (cell,) = cells
+        if cell.identity.scope is None or cell.identity.estimator_id is None:
+            return cell, None
+    supported = [
         cell
-        for cell in candidates
-        if cell.row_kind == "lift_estimate" and _eligible_identity(cell.identity)
+        for cell in cells
+        if cell.row_kind == "lift_estimate"
+        and supported_identity(cell.identity)
+        and _ordinary_mean(cell)
     ]
-    if len(eligible) == 1:
-        return eligible[0]
-    if not eligible and len(candidates) == 1:
-        (cell,) = candidates
-        if cell.row_kind == "lift_estimate" and (
-            cell.identity.scope is None or cell.identity.estimator_id is None
-        ):
-            return cell
-        refuse(
-            _UNSUPPORTED,
-            experiment_id=member.experiment_id,
-            reason="requires a whole-window assigned unadjusted decision estimate",
-        )
-    refuse(
-        _IDENTITY,
-        experiment_id=member.experiment_id,
-        reason="expected exactly one matching terminal cell",
-    )
+    if not supported:
+        refuse(_UNSUPPORTED, **_declaration_context(member, "no_supported_comparison", run_method))
+    admitted: list[tuple[ResultCell, str | None]] = []
+    for cell in supported:
+        reference = None
+        if cell.identity.key.method_role == "sensitivity":
+            if len(references) > 1:
+                refuse(
+                    _IDENTITY,
+                    **_declaration_context(member, "several_reference_decision_cells", run_method),
+                )
+            if not references:
+                continue
+            reference = references[0]
+        if admits(member, cell.identity, reference):
+            admitted.append((cell, reference))
+    if not admitted:
+        reason = _mismatch_reason(member, (cell.identity for cell in supported))
+        refuse(_TARGET, **_declaration_context(member, reason, run_method))
+    if len(admitted) > 1:
+        refuse(_IDENTITY, **_declaration_context(member, "several_cells_match", run_method))
+    return admitted[0]
 
 
 def _check_assigned_roster(member: Member, roster: PopulationRoster) -> None:
@@ -431,7 +784,7 @@ def _source_records(
         for record in metadata.cells
         if record.source_snapshot_id == snapshot and record.cell == key
     ]
-    if source is None or key not in source.decision_cells or len(records) != 1:
+    if source is None or key not in source.cells or len(records) != 1:
         refuse(_IDENTITY, experiment_id=eid, reason="cell has no unique matching source record")
     rosters = [roster for roster in source.rosters if roster.analysis_population == "assigned"]
     if len(rosters) != 1:
@@ -466,24 +819,6 @@ def _has_incomplete_outcomes(
 def _sampling(
     member: Member, row: LiftEstimate, scale: Scale, integrity: IntegrityResult | None
 ) -> dict[str, object]:
-    if row.metric_type != "mean" or any(
-        value is not None
-        for value in (
-            row.n_clusters,
-            row.dof,
-            row.winsor_lower_percentile,
-            row.winsor_upper_percentile,
-            row.winsor_lower_bound,
-            row.winsor_upper_bound,
-            row.confidence_set,
-            row.sequential_result,
-        )
-    ):
-        refuse(
-            _UNSUPPORTED,
-            experiment_id=member.experiment_id,
-            reason="requires an ordinary mean without clustering or winsorization",
-        )
     if scale == "difference":
         y, se, reference, df = (
             row.abs_diff,
@@ -530,7 +865,7 @@ def _sampling(
 def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Replication:
     """Freeze a registered comparison from a retained terminal run envelope."""
     _check_protocol(member)
-    cell = _select(member, envelope)
+    cell, decision_estimator_id = select_declared(member, envelope)
     identity, provenance = cell.identity, cell.provenance
     snapshot, metadata = cell.source_snapshot_id, envelope.metadata
     if (
@@ -562,7 +897,7 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
             ),
         )
     assert snapshot is not None and provenance.run_id and provenance.execution_identity_hash
-    _check_identity(member, identity)
+    _check_identity(member, identity, decision_estimator_id)
     source, record, roster, integrity = _source_records(member, cell, metadata, snapshot)
     digests = {
         digest
@@ -593,6 +928,8 @@ def capture(member: Member, envelope: AnalysisEnvelope, *, scale: Scale) -> Repl
         artifact_manifest_sha256=provenance.artifact_manifest_sha256,
         artifact_relation_digests=provenance.artifact_relation_digests,
         assigned_roster=roster,
+        # admits takes a sensitivity cell only beside a CUPED decision.
+        decision_estimator_id=cast(Literal["randomized.cuped"] | None, decision_estimator_id),
     )
     status, state = cell.components["sampling"]
     if record.failure is not None:

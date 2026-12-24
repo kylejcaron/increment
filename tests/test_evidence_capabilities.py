@@ -419,6 +419,7 @@ def test_definitions_and_pinned_sources_match_baseline(seeded_con, seeded_defs) 
     assert evidence.count_grains == frozenset({"unit", "assignment"})
     assert evidence.populations == frozenset({"assigned"})
     assert evidence.sequential_capture == "asof"
+    assert evidence.merges_alias_overrides is True
     assert evidence.scalar is not None
     assert evidence.scalar.bindings is None
     assert evidence.scalar.moments_only is False

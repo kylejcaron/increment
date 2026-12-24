@@ -8,6 +8,7 @@ import os
 import pickle
 import shutil
 import stat
+import warnings
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
@@ -26,6 +27,7 @@ import increment
 import increment.portfolio.archive as archive_module
 from increment import (
     Experiment,
+    Method,
     MetricSpec,
     Randomized,
     from_definitions,
@@ -36,11 +38,12 @@ from increment import (
     run,
 )
 from increment.decide import Registration, decide
-from increment.errors import CodedError, InvalidRequestError
+from increment.errors import CodedError, IncrementWarning, InvalidRequestError
 from increment.estimation.readout_types import cell_order
 from increment.historical_prior import Baseline, PriorHeader
 from increment.historical_prior import fit_prior as fit_historical_prior
 from increment.historical_prior_evidence import Cohort, History, PinnedRun
+from increment.kernel.contracts import scalar_cuped_config_hash
 from increment.portfolio import (
     ArchivedMetric,
     DecisionEvidence,
@@ -70,6 +73,7 @@ from increment.semantics.design import (
     Observational,
     UptakeSpec,
 )
+from increment.semantics.models import CupedCovariateBinding, Measure
 from increment.store import ParquetResultsStore, ResultsStore, Run
 from increment.synthesis import (
     Member,
@@ -81,6 +85,7 @@ from increment.synthesis import (
 )
 from increment.workflows import export_moments
 from tests._unit_boundary import backend_fixture
+from tests.covariate_cases import allow_tenure_imbalance
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
 FIXTURE_V2 = FIXTURE.with_name("experiment_archive_v2.json")
@@ -108,6 +113,7 @@ ENTRY_V2_DEFAULTS = {
     "rule_version": None,
     "rule_available_at": None,
     "backfilled": False,
+    "methods": {},
     "decision": None,
     "stops": [],
     "deployments": [],
@@ -147,6 +153,16 @@ REVENUE = ArchivedMetric(
     finite_variance=True,
     positive_ratio_scale=True,
 )
+ORDERS = ArchivedMetric("seven-day orders per assigned account v1", "orders", untransformed=True)
+CUPED = increment.Method.cuped(
+    covariates=increment.CupedCovariate(name="pre_revenue", kind="continuous")
+)
+MULTICOVARIATE = increment.Method.cuped_multicovariate(covariates=["pre_revenue", "pre_orders"])
+# The saved JSON of CUPED's declaration: the covariate with its default missing policy.
+CUPED_FILE = {
+    "variance_reduction": "cuped",
+    "covariate": {"name": "pre_revenue", "kind": "continuous", "missing": "refuse"},
+}
 
 
 def _add_program(archive, name="checkout-v1", **changes):
@@ -203,6 +219,12 @@ def _entry_file(eid, **changes):
         "removed_runs": [],
     } | ENTRY_V2_DEFAULTS
     return entry | changes
+
+
+def _reregister_fixture_east(archive, **changes):
+    """Restate the version 1 fixture's east, which has a recorded run and a removed run."""
+    fields = _registration_fields("east") | {"enrollment_start": REGISTERED + DAY}
+    archive.register("east", **(fields | changes), replace=True)
 
 
 def _code(excinfo):
@@ -718,6 +740,7 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
             "stops": [],
             "deployments": [],
             "integrity_findings": [],
+            "methods": {},
         }
     # A version 2 file saved before these fields existed reads them at the same defaults.
     for version in (1, 2):
@@ -727,11 +750,47 @@ def test_version_one_fixture_saves_as_version_two(tmp_path):
         assert path.read_text() == _canonical(expected)
 
 
-def test_version_two_fixture_opens(tmp_path):
-    path = tmp_path / "archive.json"
-    shutil.copyfile(FIXTURE_V2, path)
+def _resaved(path, data):
+    """Write ``data`` as an archive file at ``path``, open it, save it and return the text."""
+    path.write_text(_canonical(data))
     ExperimentArchive.open(path).save()
-    assert path.read_bytes() == FIXTURE_V2.read_bytes()
+    return path.read_text()
+
+
+def test_archive_version_2_reads_and_writes(tmp_path):
+    path = tmp_path / "archive.json"
+    fixture = json.loads(FIXTURE_V2.read_text())
+    assert _resaved(path, fixture) == FIXTURE_V2.read_text()
+    # A version 2 file saved before experiments declared methods reads them as none.
+    undeclared = copy.deepcopy(fixture)
+    for entry in undeclared["experiments"].values():
+        del entry["methods"]
+    assert _resaved(path, undeclared) == FIXTURE_V2.read_text()
+    declared = copy.deepcopy(fixture)
+    declared["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
+    # A binding with a pre-period measure, the richer member of the covariate union.
+    declared["experiments"]["west"]["methods"] = {
+        "revenue": {
+            "variance_reduction": "cuped",
+            "covariate": PRE_PERIOD_REVENUE.model_dump(mode="json"),
+        }
+    }
+    assert _resaved(path, declared) == _canonical(declared)
+    version_one = json.loads(FIXTURE.read_text())
+    version_one["experiments"]["north"]["methods"] = {"revenue": CUPED_FILE}
+    saved = json.loads(_resaved(path, version_one))
+    assert saved["experiments"]["north"]["methods"] == {"revenue": CUPED_FILE}
+
+    unreadable = (
+        {"orders": CUPED_FILE},
+        {"revenue": CUPED_FILE | {"variance_reduction": "cuped_multicovariate"}},
+    )
+    for methods in unreadable:
+        declared["experiments"]["north"]["methods"] = methods
+        path.write_text(_canonical(declared))
+        with pytest.raises(CodedError) as excinfo:
+            ExperimentArchive.open(path)
+        assert _code(excinfo) == "portfolio.archive.unsupported_schema"
 
 
 def test_save_after_another_save_refuses_and_keeps_theirs(tmp_path):
@@ -768,11 +827,15 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
     archive.save()
     path_bad = tmp_path / "bad.json"
     path_bad.write_text('{"schema_version": 3, "programs": {}, "experiments": {}}')
+    seen_path = tmp_path / "seen.json"
+    shutil.copyfile(FIXTURE, seen_path)
+    seen = ExperimentArchive.open(seen_path)
     attempts = (
         lambda: ExperimentArchive.create(path),
         lambda: _register(archive, "east"),
         lambda: ExperimentArchive.open(path_bad),
         stale.save,
+        lambda: _reregister_fixture_east(seen, methods={"revenue": CUPED}),
     )
     codes = set()
     for attempt in attempts:
@@ -792,6 +855,7 @@ def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
         "portfolio.archive.missing_entry",
         "portfolio.archive.unsupported_schema",
         "portfolio.archive.changed_on_disk",
+        "portfolio.archive.method_fixed",
     }
 
 
@@ -1586,6 +1650,14 @@ def _member(eid, **changes):
     return Member(**(fields | changes))
 
 
+def _declared(method):
+    """The declaration a roster member stores for ``method``."""
+    return _member("declared", method=method).method
+
+
+DECLARED_CUPED = _declared(CUPED)
+
+
 def _roster(members=None, target_settings="eligible checkout accounts", **notes):
     return ReplicationSet(
         members=tuple(_member(eid) for eid in MARKETS) if members is None else members,
@@ -1865,6 +1937,148 @@ def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
         "new_setting_independent_draw": True,
     }
     assert _replication_set(archive, **judgments) == _roster(**judgments)
+
+
+def test_declared_methods_survive_save_and_reach_members(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS})
+    for eid in MARKETS:
+        _register(archive, eid, methods={"revenue": CUPED})
+    archive.save()
+    reopened = ExperimentArchive.open(path)
+    revenue = _replication_set(reopened).members
+    orders = _replication_set(reopened, metric="orders").members
+    assert [member.method for member in revenue] == [DECLARED_CUPED] * len(MARKETS)
+    assert [member.method for member in orders] == [None] * len(MARKETS)
+
+
+def test_register_refuses_unknown_metric_or_uncombinable_method_without_change(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    attempts = (
+        ({"unknown": CUPED}, "portfolio.archive.missing_entry"),
+        ({"revenue": MULTICOVARIATE}, "synthesis.unsupported_evidence"),
+    )
+    for methods, code in attempts:
+        for eid, correcting in (("east", False), ("south", True)):
+            with pytest.raises(CodedError) as excinfo:
+                _register(archive, eid, methods=methods, replace=correcting)
+            assert _code(excinfo) == code
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_declared_method_is_fixed_once_a_run_was_seen(tmp_path):
+    path = tmp_path / "archive.json"
+    data = json.loads(FIXTURE.read_text())
+    data["experiments"]["east"]["methods"] = {"revenue": CUPED_FILE}
+    path.write_text(_canonical(data))
+    archive = ExperimentArchive.open(path)
+    # Fixed while the run is recorded, ahead of the refusal to change a registration with a run.
+    for changes in ({}, {"setting": "east coast"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _reregister_fixture_east(archive, methods={}, **changes)
+        assert _code(excinfo) == "portfolio.archive.method_fixed"
+    archive.remove_run("east", at=BASE, note="rerun with a corrected covariate")
+    other_covariate = increment.Method.cuped(covariates="pre_orders")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _reregister_fixture_east(archive, methods={"revenue": other_covariate})
+    assert _code(excinfo) == "portfolio.archive.method_fixed"
+
+    _reregister_fixture_east(archive, setting="east coast")
+    _reregister_fixture_east(
+        archive,
+        setting="east coast",
+        methods={"revenue": increment.Method.cuped(covariates="pre_revenue")},
+    )
+    archive.save()
+    east = json.loads(path.read_text())["experiments"]["east"]
+    assert (east["setting"], east["methods"]) == ("east coast", {"revenue": CUPED_FILE})
+
+
+def test_dropping_a_declared_metric_refuses_until_cleared(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS})
+    _register(archive, "east", methods={"revenue": CUPED})
+    _register(archive, "north")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, metrics={"orders": ORDERS}, replace=True)
+    assert (_code(excinfo), excinfo.value.context["kind"]) == (
+        "portfolio.archive.duplicate_entry",
+        "program",
+    )
+    _register(archive, "east", methods={}, replace=True)
+    _add_program(archive, metrics={"orders": ORDERS}, replace=True)
+    assert _replication_set(archive, metric="orders").members[0].metric_definition == (
+        ORDERS.definition
+    )
+
+
+def test_set_built_before_a_method_change_mismatches(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    built = _replication_set(archive)
+    _register(archive, "east", methods={"revenue": CUPED}, replace=True)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), built)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+
+def test_repeated_id_refuses_as_a_repeat_before_its_methods_are_read(tmp_path):
+    archive, path, before = _saved_with_south(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "south", methods={"unknown": CUPED})
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    frame = pd.DataFrame([_registry_row("south", methods={"unknown": CUPED})])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def test_moving_to_a_program_without_a_declared_metric_refuses_until_cleared(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS})
+    _add_program(archive, "checkout-v2", metrics={"orders": ORDERS})
+    _register(archive, "east", methods={"revenue": CUPED})
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", program="checkout-v2", replace=True)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["kind"], context["name"]) == (
+        "portfolio.archive.missing_entry",
+        "metric",
+        "revenue",
+    )
+    assert set(context) == {"model", "kind", "name", "action"}
+    _register(archive, "east", program="checkout-v2", methods={}, replace=True)
+    members = archive.replication_set("checkout-v2", metric="orders", **(JUDGMENTS | NOTES)).members
+    assert [(member.experiment_id, member.method) for member in members] == [("east", None)]
+
+
+def test_dropping_a_metric_declared_by_an_experiment_with_a_removed_run_refuses(tmp_path):
+    path = tmp_path / "archive.json"
+    data = json.loads(FIXTURE.read_text())
+    data["experiments"]["east"]["methods"] = {"revenue": CUPED_FILE}
+    path.write_text(_canonical(data))
+    archive = ExperimentArchive.open(path)
+    _add_program(archive, metrics={"revenue": REVENUE, "orders": ORDERS}, replace=True)
+    archive.remove_run("east", at=BASE, note="rerun with a corrected covariate")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, metrics={"orders": ORDERS}, replace=True)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["kind"], context["name"]) == (
+        "portfolio.archive.duplicate_entry",
+        "program",
+        "checkout-v1",
+    )
+    assert set(context) == {"kind", "name", "action"}
+    # Clearing the declaration, the route without a run, is not open to it.
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _reregister_fixture_east(archive, methods={})
+    assert _code(excinfo) == "portfolio.archive.method_fixed"
 
 
 @pytest.mark.integration
@@ -3195,6 +3409,7 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
         "rule_version": "2",
         "rule_available_at": REGISTERED,
         "backfilled": True,
+        "methods": {"revenue": CUPED},
     }
     keywords = [
         parameter.name
@@ -3206,11 +3421,74 @@ def test_register_frame_accepts_every_register_keyword(tmp_path):
     by_hand = ExperimentArchive.create(tmp_path / "by-hand.json")
     for archive in (by_frame, by_hand):
         _add_program(archive)
-    by_frame.register_frame(pl.DataFrame([row]))
+    plain = {name: value for name, value in row.items() if name != "methods"}
+    # Polars cannot infer a column of mappings holding Method objects.
+    methods = pl.Series("methods", [row["methods"]], dtype=pl.Object)
+    by_frame.register_frame(pl.DataFrame([plain]).with_columns(methods))
     _register_row(by_hand, row)
     by_frame.save()
     by_hand.save()
     assert (tmp_path / "by-frame.json").read_bytes() == (tmp_path / "by-hand.json").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("methods", "code", "context", "named_in"),
+    [
+        pytest.param(
+            {"unknown": CUPED},
+            "portfolio.archive.missing_entry",
+            {"kind": "metric", "name": "unknown"},
+            "action",
+            id="unknown-metric",
+        ),
+        pytest.param(
+            {"revenue": MULTICOVARIATE},
+            "synthesis.unsupported_evidence",
+            {"experiment_id": "north", "metric": "revenue"},
+            "experiment_id",
+            id="uncombinable-method",
+        ),
+        pytest.param(
+            ["revenue"],
+            "model.field.type",
+            {"field": "methods"},
+            "model",
+            id="not-a-mapping",
+        ),
+        pytest.param(
+            {1: increment.Method.unadjusted()},
+            "model.field.type",
+            {"field": "methods"},
+            "model",
+            id="metric-not-a-string",
+        ),
+        pytest.param(
+            {"revenue": "cuped"},
+            "model.field.type",
+            {"field": "methods"},
+            "model",
+            id="value-not-a-method",
+        ),
+    ],
+)
+def test_register_frame_methods_refusals_name_the_experiment(
+    tmp_path, methods, code, context, named_in
+):
+    archive, path, before = _saved_with_south(tmp_path)
+    rows = [
+        _registry_row("east", methods={"revenue": CUPED}),
+        _registry_row("west"),
+        _registry_row("north", methods=methods),
+    ]
+    frame = pd.DataFrame(rows)
+    assert frame["methods"].dtype == object
+    with pytest.raises(CodedError) as excinfo:
+        archive.register_frame(frame)
+    assert _code(excinfo) == code
+    assert {key: excinfo.value.context[key] for key in context} == context
+    assert "'north'" in repr(excinfo.value.context[named_in])
+    archive.save()
+    assert path.read_bytes() == before
 
 
 # Recorded decisions, stops, launches and findings. Expected rows come from the decision
@@ -5409,3 +5687,717 @@ def test_report_at_the_cutoff_ignores_facts_recorded_after_it(tmp_path, later, s
     archive.record("pilot", later())
     assert _pilot_rows(archive, store, C) == (before, rows)
     assert _pilot_rows(archive, store, BASE + 7 * DAY)[1] == {"pilot": (status_after, None)}
+
+
+# The estimate each experiment declares, checked when its run is added. Expected codes and
+# reasons come from the replication guide's declaration table, not from the archive.
+MISMATCH = "portfolio.archive.run_method_mismatch"
+PER_SESSION = ArchivedMetric(
+    "seven-day conversions per session v1", "conversions per session", untransformed=True
+)
+CHECKOUT_METRICS = {"revenue": REVENUE, "orders": ORDERS, "conversion_per_session": PER_SESSION}
+CONVERTED = ArchivedMetric(
+    "seven-day conversion per assigned account v1", "share", untransformed=True
+)
+# Each metric that is not a mean, with the columns it reads.
+METRIC_OPTIONS: dict[str, dict[str, Any]] = {
+    "conversion_per_session": {
+        "type": "ratio",
+        "numerator": "conversions",
+        "denominator": "sessions",
+    },
+    "converted": {"type": "conversion", "value_column": "conversions"},
+}
+IMPUTED = increment.Method.cuped(
+    covariates=increment.CupedCovariate(name="pre_revenue", kind="continuous", missing="impute")
+)
+# The alias `_scalar_native_case` declares; and a bare decision covariate beside a
+# sensitivity method binding its name, which the run reads as the merged binding.
+ALIAS = CupedCovariateBinding(
+    name="history_a", property="tenure", source="events", kind="continuous", missing="zero"
+)
+MERGED = CupedCovariateBinding(
+    name="tenure", property="tenure", source="events", kind="continuous", missing="zero"
+)
+BARE_TENURE = increment.Method.cuped(
+    covariates=increment.CupedCovariate(name="tenure", kind="continuous", missing="zero")
+)
+TENURE_COMPANION = increment.Method.cuped(
+    name="cuped_bound", covariates=MERGED.model_copy(update={"missing": "refuse"})
+)
+IMPLICIT = increment.Method.cuped()
+PRE_PERIOD_REVENUE = CupedCovariateBinding(
+    name="pre_revenue",
+    kind="continuous",
+    missing="zero",
+    measure=Measure(fact="purchase", aggregation="sum"),
+)
+MEASURED = increment.Method.cuped(covariates=PRE_PERIOD_REVENUE)
+# The context keys every declaration refusal carries, whichever path raised it.
+DECLARATION_KEYS = ("experiment_id", "reason", "metric", "declared", "covariate", "run_method")
+
+
+def _checkout_build(
+    eid, metrics=tuple(CHECKOUT_METRICS), *, sequential=False, winsorized=False, **methods
+):
+    """A dataframe experiment; each keyword maps a metric to its decision and sensitivity methods.
+
+    ``sequential`` decides revenue with sequential looks, which reveal units in exposure order;
+    ``winsorized`` caps revenue at 15.
+    """
+    units = pl.DataFrame(
+        {
+            "unit": [f"{eid}/{i}" for i in range(400)],
+            "arm": ["current"] * 200 + ["new"] * 200,
+            "pre_revenue": [float(i % 7) for i in range(400)],
+            "pre_orders": [float(i % 5) for i in range(400)],
+            "revenue": [10.0 + i % 7 + i % 3 / 2 + (0.5 if i >= 200 else 0) for i in range(400)],
+            "orders": [1.0 + i % 5 + i % 2 for i in range(400)],
+            "sessions": [2.0 + i % 2 for i in range(400)],
+            "conversions": [float(i % 3 == 0) for i in range(400)],
+        }
+    )
+    plan = exposure_date = None
+    if sequential:
+        units = units.with_columns(exposure=pl.int_range(0, units.height))
+        plan = increment.AnalysisPlan(
+            primary="revenue", inference=increment.InferenceSpec(kind="asymptotic_mean")
+        )
+        exposure_date = "exposure"
+    specs = []
+    for name in metrics:
+        decision, *sensitivity = methods.get(name, (None,))
+        options: dict[str, Any] = METRIC_OPTIONS.get(name, {})
+        if winsorized and name == "revenue":
+            options = {"winsorization": increment.Winsorization(upper_value=15.0)}
+        specs.append(
+            MetricSpec(
+                name=name,
+                decision_method=decision,
+                sensitivity_methods=tuple(sensitivity),
+                **options,
+            )
+        )
+    return from_frame(
+        units,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=eid,
+        metrics=specs,
+        design=Randomized(
+            control_group="current",
+            allocation={"current": 1, "new": 1},
+            allocation_scheme="independent",
+        ),
+        plan=plan,
+        exposure_date=exposure_date,
+    )
+
+
+def _checkout_run(store, eid, *, run_options=None, **methods):
+    experiment, reader = _checkout_build(eid, **methods)
+    with reader:
+        if run_options is None:
+            return run(experiment, reader, results_store=store).run
+        # A saving run refuses call-wide methods, so this run is saved after it ends.
+        overridden = run(experiment, reader, **run_options).run
+    store.put(overridden)
+    return overridden
+
+
+def _checkout_archive(tmp_path, a_methods=None):
+    """Experiment A declares CUPED on revenue unless ``a_methods`` says otherwise; B declares none."""
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    _register(archive, "A", methods={"revenue": CUPED} if a_methods is None else a_methods)
+    _register(archive, "B")
+    return archive
+
+
+def _recorded_run(tmp_path, archive, eid):
+    archive.save()
+    return json.loads((tmp_path / "archive.json").read_text())["experiments"][eid]["run"]
+
+
+def _records(archive, store, metric, **changes):
+    replications = _replication_set(archive, metric=metric, **changes)
+    return {record.member.experiment_id: record for record in archive.records(store, replications)}
+
+
+def _identity(record):
+    assert record.binding is not None
+    identity = record.binding.identity
+    return identity.estimator_id, identity.key.method_role, identity.method_config_hash
+
+
+def _mismatches(caught):
+    return [
+        item.message
+        for item in caught
+        if isinstance(item.message, IncrementWarning) and item.message.code == MISMATCH
+    ]
+
+
+CUPED_DECISION = (
+    "randomized.cuped",
+    "decision",
+    scalar_cuped_config_hash(increment.CupedCovariate(name="pre_revenue", kind="continuous")),
+)
+
+
+@pytest.mark.integration
+def test_add_run_refuses_a_cuped_run_analyzed_another_way(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.add_run(store, _checkout_run(store, "A", revenue=(IMPUTED,)))
+    assert (_code(excinfo), excinfo.value.context["reason"]) == (
+        "synthesis.target_mismatch",
+        "declared_method_not_in_run",
+    )
+    assert _recorded_run(tmp_path, archive, "A") is None
+    # No run was recorded, so the rerun is added without remove_run.
+    archive.add_run(store, _checkout_run(store, "A", revenue=(CUPED,)))
+    assert _identity(_records(archive, store, "revenue")["A"]) == CUPED_DECISION
+
+
+@pytest.mark.integration
+def test_cuped_declaration_on_a_ratio_metric_is_unsupported(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path, {"conversion_per_session": CUPED})
+    analyzed = _checkout_run(store, "A", conversion_per_session=(CUPED,))
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(store, analyzed)
+    assert _code(excinfo) == "synthesis.unsupported_evidence"
+    archive.save()
+    path = tmp_path / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["A"]["run"] = _row(analyzed) | {"pinned_at": _utc(BASE)}
+    path.write_text(_canonical(data))
+    with pytest.raises(CodedError) as excinfo:
+        _records(ExperimentArchive.open(path), store, "conversion_per_session")
+    assert _code(excinfo) == "synthesis.unsupported_evidence"
+
+
+@pytest.mark.integration
+def test_run_without_the_declared_metric_refuses(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.add_run(store, _checkout_run(store, "A", metrics=("orders",)))
+    context = excinfo.value.context
+    assert (_code(excinfo), context["reason"], context["metric"]) == (
+        "synthesis.identity_conflict",
+        "no_cell_for_member",
+        "revenue",
+    )
+    assert _recorded_run(tmp_path, archive, "A") is None
+
+
+@pytest.mark.integration
+def test_call_wide_cuped_run_records_and_warns_for_unadjusted_metrics(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    analyzed = _checkout_run(store, "A", run_options={"decision_method": CUPED})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        archive.add_run(store, analyzed)
+    (warning,) = _mismatches(caught)
+    assert (warning.context["metric"], warning.context["code"]) == (
+        "orders",
+        "synthesis.target_mismatch",
+    )
+    for copied in (pickle.loads(pickle.dumps(warning)), copy.deepcopy(warning)):
+        assert type(copied) is type(warning)
+        assert (copied.code, dict(copied.context), str(copied)) == (
+            warning.code,
+            dict(warning.context),
+            str(warning),
+        )
+    assert _recorded_run(tmp_path, archive, "A") is not None
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _records(archive, store, "orders")
+    assert _code(excinfo) == "synthesis.target_mismatch"
+    assert _identity(_records(archive, store, "revenue")["A"]) == CUPED_DECISION
+
+
+@pytest.mark.integration
+def test_undeclared_sibling_records_and_refuses_at_records(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    analyzed = _checkout_run(
+        store, "B", revenue=(CUPED,), orders=(MULTICOVARIATE, increment.Method.unadjusted())
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        archive.add_run(store, analyzed)
+    assert sorted(warning.context["metric"] for warning in _mismatches(caught)) == [
+        "orders",
+        "revenue",
+    ]
+    assert _recorded_run(tmp_path, archive, "B") is not None
+    for metric in ("revenue", "orders"):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _records(archive, store, metric)
+        assert (_code(excinfo), excinfo.value.context["experiment_id"]) == (
+            "synthesis.target_mismatch",
+            "B",
+        )
+
+
+@pytest.mark.integration
+def test_unadjusted_ratio_metric_with_a_cuped_row_records_silently(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    analyzed = _checkout_run(store, "B", conversion_per_session=(CUPED,))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        archive.add_run(store, analyzed)
+    assert _mismatches(caught) == []
+    assert _recorded_run(tmp_path, archive, "B") is not None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("metric", "options"),
+    [
+        ("conversion_per_session", {}),
+        ("revenue", {"sequential": True}),
+        ("revenue", {"winsorized": True}),
+    ],
+    ids=["ratio", "sequential", "winsorized"],
+)
+def test_experiment_form_leaves_uncombinable_analyses_unadjusted(tmp_path, metric, options):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    experiment, reader = _checkout_build("R", (metric,), **options, **{metric: (CUPED,)})
+    _register_experiment(archive, experiment)
+    (member,) = _replication_set(archive, metric=metric).members
+    assert member.method is None
+    with reader:
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    assert _recorded_run(tmp_path, archive, "R") is not None
+
+
+@pytest.mark.integration
+def test_add_run_warning_as_error_changes_nothing(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _checkout_archive(tmp_path)
+    analyzed = _checkout_run(store, "B", revenue=(CUPED,))
+    archive.save()
+    before = (tmp_path / "archive.json").read_bytes()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(IncrementWarning) as excinfo:
+            archive.add_run(store, analyzed)
+    assert excinfo.value.code == MISMATCH
+    archive.save()
+    assert (tmp_path / "archive.json").read_bytes() == before
+
+
+@pytest.mark.integration
+def test_experiment_methods_are_read_from_the_recorded_plan(tmp_path):
+    shorthand = increment.Method.cuped(covariates="pre_revenue")
+    finite_sample = increment.Method.unadjusted(conversion_inference="finite_sample")
+    table = {
+        "unadjusted": ("revenue", increment.Method.unadjusted(), None),
+        "cuped": ("revenue", CUPED, DECLARED_CUPED),
+        "shorthand": ("revenue", shorthand, DECLARED_CUPED),
+        "finite-sample": ("converted", finite_sample, None),
+        "multicovariate": ("revenue", MULTICOVARIATE, None),
+    }
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive, metrics=CHECKOUT_METRICS | {"converted": CONVERTED})
+    for eid, (metric, method, _) in table.items():
+        experiment = _checkout_experiment(eid, ("revenue", "converted"), **{metric: (method,)})
+        _register_experiment(archive, experiment)
+    declared = {
+        eid: next(
+            member.method
+            for member in _replication_set(archive, metric=metric).members
+            if member.experiment_id == eid
+        )
+        for eid, (metric, _, _) in table.items()
+    }
+    assert declared == {eid: expected for eid, (_, _, expected) in table.items()}
+    # An explicit unadjusted entry confirms an experiment that decides the metric unadjusted.
+    confirmed = _checkout_experiment("confirmed", revenue=(increment.Method.unadjusted(),))
+    _register_experiment(archive, confirmed, methods={"revenue": increment.Method.unadjusted()})
+    archive.save()
+    before = path.read_bytes()
+    contradicted = _checkout_experiment("contradicted", revenue=(CUPED,))
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(
+            archive, contradicted, methods={"revenue": increment.Method.unadjusted()}
+        )
+    context = excinfo.value.context
+    assert (_code(excinfo), context["reason"], context["metric"], context["run_method"]) == (
+        "synthesis.target_mismatch",
+        "declared_method_not_in_run",
+        "revenue",
+        "randomized.cuped",
+    )
+    archive.save()
+    assert path.read_bytes() == before
+
+
+def _ratio_registration(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    metric = "conversion_per_session"
+    return archive, _checkout_experiment("R", (metric,), **{metric: (CUPED,)}), metric, None
+
+
+def _anonymous_registration(tmp_path):
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    bound = build_replication_source(
+        "from_moments", "anonymous", shift=1.0, method=CUPED, anonymous_moments=True
+    )
+    return _definitions_archive(tmp_path), bound[0], "revenue", lambda: _close_parity_binding(bound)
+
+
+def _unanalyzed_registration(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, metrics=CHECKOUT_METRICS)
+    return archive, _checkout_experiment("U", ("revenue",), revenue=(CUPED,)), "orders", None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("registration", "expected"),
+    [
+        (
+            _ratio_registration,
+            ("synthesis.unsupported_evidence", "no_supported_comparison", "randomized.cuped"),
+        ),
+        (
+            _anonymous_registration,
+            ("synthesis.target_mismatch", "covariate_not_named", "randomized.cuped"),
+        ),
+        (_unanalyzed_registration, ("synthesis.identity_conflict", "no_cell_for_member", None)),
+    ],
+    ids=["ratio", "anonymous", "unanalyzed"],
+)
+def test_explicit_methods_the_experiment_cannot_store_refuse_as_records_would(
+    tmp_path, registration, expected
+):
+    archive, experiment, metric, close = registration(tmp_path)
+    try:
+        with pytest.raises(CodedError) as excinfo:
+            _register_experiment(archive, experiment, methods={metric: CUPED})
+    finally:
+        if close is not None:
+            close()
+    context = excinfo.value.context
+    code, reason, run_method = expected
+    assert (_code(excinfo), {key: context[key] for key in DECLARATION_KEYS}) == (
+        code,
+        {
+            "experiment_id": experiment.experiment_id,
+            "reason": reason,
+            "metric": metric,
+            "declared": "randomized.cuped",
+            "covariate": "pre_revenue",
+            "run_method": run_method,
+        },
+    )
+
+
+@pytest.mark.integration
+def test_explicit_unadjusted_method_for_a_metric_the_experiment_does_not_analyze_refuses(
+    tmp_path,
+):
+    archive, experiment, metric, _ = _unanalyzed_registration(tmp_path)
+    with pytest.raises(CodedError) as excinfo:
+        _register_experiment(archive, experiment, methods={metric: Method.unadjusted()})
+    assert (_code(excinfo), excinfo.value.context["reason"], excinfo.value.context["metric"]) == (
+        "synthesis.identity_conflict",
+        "no_cell_for_member",
+        metric,
+    )
+
+
+def _checkout_experiment(eid, metrics=tuple(CHECKOUT_METRICS), **methods):
+    experiment, reader = _checkout_build(eid, metrics, **methods)
+    reader.close()
+    return experiment
+
+
+def _definitions_archive(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, control="control", treatment="treatment")
+    return archive
+
+
+@pytest.mark.integration
+@allow_tenure_imbalance
+@pytest.mark.parametrize("merged", [False, True], ids=["alias", "bare-beside-alias"])
+def test_definitions_declare_the_binding_their_run_reads(tmp_path, merged):
+    from tests.test_cuped_covariate_sources import _scalar_native_case
+    from tests.test_public_run import _alias_definitions
+
+    if merged:
+        path, con = _alias_definitions(tmp_path / "definitions", BARE_TENURE, (TENURE_COMPANION,))
+    else:
+        (tmp_path / "definitions").mkdir()
+        path, con, *_ = _scalar_native_case(tmp_path / "definitions")
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _definitions_archive(tmp_path)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        _register_experiment(archive, experiment)
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    finally:
+        reader.close()
+        con.disconnect()
+    (member,) = _set_members(archive).values()
+    expected = MERGED if merged else ALIAS
+    assert member.method == _declared(increment.Method.cuped(covariates=expected))
+
+
+@pytest.mark.integration
+def test_explicit_methods_agreeing_with_the_experiment_register(tmp_path):
+    from tests.test_public_run import _alias_definitions
+
+    # The experiment decides with a bare covariate its run reads through an alias binding.
+    path, con = _alias_definitions(tmp_path / "definitions", BARE_TENURE, (TENURE_COMPANION,))
+    archive = _definitions_archive(tmp_path)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    reader.close()
+    con.disconnect()
+    _register_experiment(archive, experiment, methods={"revenue": BARE_TENURE})
+    (member,) = _set_members(archive).values()
+    assert member.method == _declared(increment.Method.cuped(covariates=MERGED))
+
+
+@pytest.mark.integration
+def test_unnamed_covariates_are_read_as_unadjusted(tmp_path):
+    from tests.parity_harness.cases import _close_parity_binding, build_replication_source
+
+    archive = _definitions_archive(tmp_path)
+    experiment, reader, con = _revenue_definitions(tmp_path / "implicit", "implicit", IMPLICIT)
+    reader.close()
+    con.disconnect()
+    _register_experiment(archive, experiment)
+    bound = build_replication_source(
+        "from_moments", "anonymous", shift=1.0, method=CUPED, anonymous_moments=True
+    )
+    try:
+        _register_experiment(archive, bound[0])
+    finally:
+        _close_parity_binding(bound)
+    assert {eid: member.method for eid, member in _set_members(archive).items()} == {
+        "implicit": None,
+        "anonymous": None,
+    }
+
+
+def _definitions_build(tmp_path, *, bare=False):
+    from tests.test_cuped_covariate_sources import _scalar_native_case
+
+    path, con, *_ = _scalar_native_case(tmp_path, bare=bare)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    return experiment, reader, con
+
+
+def _hash_frame(tmp_path):
+    experiment, reader = _checkout_build("frame-cuped", revenue=(CUPED,))
+    return experiment, reader, None
+
+
+def _hash_definitions_bare(tmp_path):
+    return _definitions_build(tmp_path, bare=True)
+
+
+def _hash_definitions_alias(tmp_path):
+    return _definitions_build(tmp_path)
+
+
+def _hash_definitions_merged(tmp_path):
+    from tests.test_public_run import _alias_definitions
+
+    path, con = _alias_definitions(tmp_path / "definitions", BARE_TENURE, (TENURE_COMPANION,))
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    return experiment, reader, con
+
+
+def _hash_artifact_alias(tmp_path):
+    from tests.test_artifact_covariates import _publish_and_reopen
+    from tests.test_cuped_covariate_sources import _scalar_native_case
+
+    path, con, *_ = _scalar_native_case(tmp_path)
+    (experiment, reader), _ = _publish_and_reopen(
+        path, con, request_covariate=False, full_catalog=True
+    )
+    return experiment, reader, con
+
+
+@pytest.mark.integration
+@allow_tenure_imbalance
+@pytest.mark.parametrize(
+    "build",
+    [
+        _hash_frame,
+        _hash_definitions_bare,
+        _hash_definitions_alias,
+        _hash_definitions_merged,
+        _hash_artifact_alias,
+    ],
+)
+def test_registered_declaration_hashes_as_the_run_does(tmp_path, build):
+    experiment, reader, con = build(tmp_path)
+    arms = ("current", "new") if con is None else ("control", "treatment")
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive, control=arms[0], treatment=arms[1])
+    try:
+        _register_experiment(archive, experiment)
+        result = run(experiment, reader)
+    finally:
+        reader.close()
+        if con is not None:
+            con.disconnect()
+    (member,) = _set_members(archive).values()
+    assert member.method is not None
+    (decision,) = [
+        cell.identity
+        for cell in result.envelope.cells
+        if cell.identity.key.metric == "revenue"
+        and cell.identity.key.method_role == "decision"
+        and cell.identity.key.group_id == arms[1]
+        and cell.identity.scope is not None
+        and cell.identity.scope.view == "run"
+    ]
+    assert decision.method_config_hash == scalar_cuped_config_hash(member.method.covariate)
+
+
+@pytest.mark.integration
+@allow_tenure_imbalance
+def test_alias_merge_reads_any_source_ref(tmp_path):
+    from tests.test_public_run import _alias_definitions
+
+    path, con = _alias_definitions(tmp_path / "definitions", BARE_TENURE, (TENURE_COMPANION,))
+    frame_ref = replace(_experiment("frame-ref").source_refs[0], name="frame")
+    store = ParquetResultsStore(tmp_path / "runs")
+    archive = _definitions_archive(tmp_path)
+    experiment, reader = from_definitions(path, con, experiment_name="cov_test")
+    try:
+        both = replace(experiment, source_refs=(frame_ref, *experiment.source_refs))
+        _register_experiment(archive, both)
+        archive.add_run(store, run(experiment, reader, results_store=store).run)
+    finally:
+        reader.close()
+        con.disconnect()
+    (member,) = _set_members(archive).values()
+    assert member.method == _declared(increment.Method.cuped(covariates=MERGED))
+
+
+def _revenue_definitions(directory, experiment_id, decision, sensitivity=()):
+    """Revenue over the replication harness's events, reading 14 days before exposure."""
+    import yaml
+
+    from increment import AnalysisPlan
+    from tests.parity_harness import dataset as ds
+
+    rows = ds.event_rows(n_per_arm=200)
+    for row in rows:
+        if row["event"] == "exposure":
+            row["experiment_id"] = experiment_id
+    con = ds.duckdb_connection(rows)
+    definitions = ds.definitions_dict(
+        plan=AnalysisPlan(primary="revenue"), allocation={"control": 0.5, "treatment": 0.5}
+    )
+    definitions["metrics"] = definitions["metrics"][:1]
+    declared = definitions["experiments"][0]
+    declared.update(name=experiment_id, allocation_scheme="independent", n_pre_periods=14)
+    declared["plan"]["primary"] = {
+        "metric": "revenue",
+        "decision_method": decision.model_dump(mode="json", exclude_none=True),
+        "sensitivity_methods": [
+            method.model_dump(mode="json", exclude_none=True) for method in sensitivity
+        ],
+    }
+    directory.mkdir(parents=True)
+    path = directory / "definitions.yaml"
+    path.write_text(yaml.safe_dump(definitions))
+    experiment, reader = from_definitions(path, cast(Any, con), experiment_name=experiment_id)
+    return experiment, reader, con
+
+
+def _definitions_run(directory, store, experiment_id, decision, sensitivity=()):
+    """The experiment and its run, saved at SAVED_AT."""
+    experiment, reader, con = _revenue_definitions(directory, experiment_id, decision, sensitivity)
+    try:
+        return experiment, _save_at(store, run(experiment, reader).run, SAVED_AT)[0].run
+    finally:
+        reader.close()
+        con.disconnect()
+
+
+@pytest.mark.integration
+def test_implicit_covariate_routes_reach_a_record(tmp_path):
+    store = ParquetResultsStore(tmp_path / "runs")
+    implicit, implicit_run = _definitions_run(tmp_path / "implicit", store, "E", IMPLICIT)
+    measured, measured_run = _definitions_run(tmp_path / "measured", store, "E", MEASURED)
+    measured_decision = (
+        "randomized.cuped",
+        "decision",
+        scalar_cuped_config_hash(PRE_PERIOD_REVENUE),
+    )
+
+    def started(name, *, with_run=True):
+        archive = ExperimentArchive.create(tmp_path / f"{name}.json")
+        _add_program(archive, control="control", treatment="treatment")
+        _register_experiment(archive, implicit)
+        if with_run:
+            with pytest.warns(IncrementWarning) as caught:
+                archive.add_run(store, implicit_run, pinned_at=BASE)
+            assert [warning.context["reason"] for warning in _mismatches(caught)] == [
+                "covariate_not_named"
+            ]
+        return archive
+
+    archive = started("rerun")
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _records(archive, store, "revenue")
+    assert (_code(excinfo), excinfo.value.context["reason"]) == (
+        "synthesis.target_mismatch",
+        "covariate_not_named",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register_experiment(archive, measured, replace=True)
+    assert _code(excinfo) == "portfolio.archive.method_fixed"
+
+    # Route 1: rerun with an unadjusted sensitivity estimate.
+    _, rerun = _definitions_run(
+        tmp_path / "rerun", store, "E", IMPLICIT, (increment.Method.unadjusted(),)
+    )
+    archive.remove_run("E", at=BASE + DAY, note="rerun with an unadjusted sensitivity estimate")
+    archive.add_run(store, rerun, pinned_at=BASE + 2 * DAY)
+    assert _identity(_records(archive, store, "revenue")["E"])[:2] == (
+        "randomized.unadjusted",
+        "sensitivity",
+    )
+
+    # Route 2: the named-covariate rerun under a new ID, the first ID left out of the set.
+    archive = started("new-id")
+    named, named_run = _definitions_run(tmp_path / "e2", store, "E2", MEASURED)
+    _register_experiment(archive, named, setting="E", independence_group="E")
+    archive.add_run(store, named_run)
+    records = _records(
+        archive,
+        store,
+        "revenue",
+        experiments=["E2"],
+        inclusion_rule="leaves out E, whose CUPED estimate does not name its covariate",
+    )
+    assert _identity(records["E2"]) == measured_decision
+
+    # Route 0: before its first run is added, the experiment takes the named covariate.
+    archive = started("before-run", with_run=False)
+    _register_experiment(archive, measured, replace=True)
+    archive.add_run(store, measured_run)
+    assert _identity(_records(archive, store, "revenue")["E"]) == measured_decision

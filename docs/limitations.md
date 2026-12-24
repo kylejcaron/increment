@@ -26,7 +26,7 @@ For a complete analysis, start with the [quickstart](guides/quickstart.md#build-
 | Multiple comparisons | [Fixed-horizon dependence](#fixed-horizon-fdr-control-assumes-a-dependence-condition-that-is-not-checked); [selected sequential intervals](#sequential-selected-intervals-use-the-same-stopped-likelihood) |
 | CATE and targeting | [Cluster approximation](#clustered-cate-uncertainty-is-cluster-asymptotic), [identification](#targeting-validation-depends-on-identification-and-overlap) and [separate error budgets](#the-targeting-workflow-carries-no-joint-error-control) |
 | Triggered populations | [Whole-site interpretation](#triggered-population-sitewide-impact-needs-an-external-assumption), [monitoring](#triggered-sequential-monitoring-assumes-trigger-invariance-and-trigger-order-stationarity) and [secondary readouts](#triggered-secondary-readouts) |
-| Meta-analysis | [Few segments and prior sensitivity](#meta-analysis-can-be-anticonservative-at-small-k) |
+| Meta-analysis | [Few segments and prior sensitivity](#meta-analysis-can-be-anticonservative-at-small-k); [combined intervals with CUPED estimates](#combined-intervals-with-cuped-estimates-are-measured-in-a-narrow-range) |
 | Warehouse SQL | [Trusted definitions and read-only credentials](#the-read-only-sql-gate-is-a-screen-not-a-sandbox) |
 
 ## How to read a refusal
@@ -1881,6 +1881,26 @@ standard errors are estimated. The intervals have
 [measured coverage](reference/validation-evidence.md#ev-replication-synthesis)
 in named designs, not finite-sample coverage for arbitrary outcomes or a
 guarantee for a specific future market.
+
+### Combined intervals with CUPED estimates are measured in a narrow range
+
+A set that includes a CUPED estimate gets the exchangeable mean and new-effect
+intervals on both scales. Their
+[coverage was measured](reference/validation-evidence.md#ev-replication-synthesis-cuped)
+only with equal planned arms, and with each CUPED experiment's covariate fully
+observed or filled for 30% of its units. Unequal planned arms withhold the
+interval (`allocation_not_qualified`). A filled covariate (`missing="zero"` or
+`"impute"`) gets the interval, but a saved result does not record how many
+units were filled, so the result carries `synthesis.covariate_fill_share_unmeasured`.
+With 80% of units filled, the exchangeable mean still covered 95.8% under
+zero fill and 95.6% under mean fill in a stress check, which does not extend the
+measured range.
+
+The common-effect interval stays withheld for these sets on both scales: on
+the mean-difference scale it was never qualified, and on the log-ratio scale it
+missed its coverage gate at 200 units per arm, 10 experiments and a covariate
+correlation of 0.9 in control and 0.45 in treatment. Its point estimate remains
+available.
 
 ### Meta-analysis can be anticonservative at small K
 
