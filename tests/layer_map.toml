@@ -106,6 +106,7 @@ program = [
   "increment.portfolio*",
   "increment.portfolio._frontier_calibration",
   "increment.portfolio._joint_capture",
+  "increment.portfolio.archive",
   "increment.portfolio.corpus",
   "increment.portfolio.joint",
   "increment.portfolio.ledger",

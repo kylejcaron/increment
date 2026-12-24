@@ -72,11 +72,21 @@ depends_on = [
   "increment.result_envelope",
   "increment.estimation.pareto_nd",
   "increment.portfolio._frontier_calibration", "increment.portfolio.joint",
+  "increment.portfolio.archive",
   "increment.portfolio.corpus",
   "increment.portfolio.ledger",
   "increment.portfolio.online_testing",
   "increment.portfolio.program_report",
   "increment.portfolio.relationships",
+]
+
+[[modules]]
+path = "increment.portfolio.archive"
+layer = "program"
+depends_on = [
+  "increment._canonical", "increment._replication_evidence", "increment.errors",
+  "increment.kernel.ports", "increment.portfolio.corpus", "increment.portfolio.joint",
+  "increment.store", "increment.synthesis",
 ]
 
 [[modules]]

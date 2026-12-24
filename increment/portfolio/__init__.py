@@ -1,5 +1,6 @@
 """Report portfolio decisions and measure the impact of programs."""
 
+from increment.portfolio.archive import ArchivedMetric, ExperimentArchive
 from increment.portfolio.corpus import EvidenceCorpus, TrialEffect, TrialEvidence, TrialRegistration
 from increment.portfolio.frontier import (
     FrontierGuardrail,
@@ -58,11 +59,13 @@ from increment.portfolio.program_report import (
 from increment.portfolio.relationships import TrialRelationship, estimate_trial_relationship
 
 __all__ = [
+    "ArchivedMetric",
     "DecisionEvidence",
     "DecisionRow",
     "DecisionSummary",
     "DeploymentEvent",
     "EvidenceCorpus",
+    "ExperimentArchive",
     "ExperimentStop",
     "FixedCutEValueReceipt",
     "FrontierGuardrail",

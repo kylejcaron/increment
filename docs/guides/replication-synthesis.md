@@ -61,11 +61,7 @@ roster = ReplicationSet(
     model="exchangeable",
     scale="difference",
     target_settings="markets eligible for this checkout change",
-    inclusion_rule="all three markets registered before reading results",
     selection="outcome_independent",
-    dependence="independent",
-    independence_basis="separate markets with no shared or reassigned accounts",
-    model_rationale="equally representative markets, regardless of sample size",
     setting_effects="approximately_normal",
     setting_effects_rationale="similar market conditions with no distinct groups of effects",
     new_setting_independent_draw=True,
@@ -124,6 +120,13 @@ else:
     raise AssertionError("Experiments sharing a group must not be combined")
 ```
 
+Leaving `dependence` at its default `"independent"` states that the
+experiments share no assigned units or controls. Give experiments that share
+either the same `independence_group`: synthesis refuses a shared group
+(`synthesis.dependent`) but cannot detect sharing that was not recorded.
+`inclusion_rule`, `independence_basis` and `model_rationale` are optional
+notes saved with the set for reviewers.
+
 The mean is about −$0.33 per account. Leaving out the loss in the west moves
 it to +$0.50. That change shows how much the conclusion depends on the west
 experiment; it is not a reason to remove it.
@@ -174,3 +177,164 @@ See [what Increment checks and what you declare](reuse-experiment-history.md#wha
   the mean remains descriptive. The additive common-effect interval is
   withheld after failing [qualification](../reference/validation-evidence.md#ev-replication-synthesis);
   the additive common estimate is still available.
+
+## Results in a store
+
+An experiment archive records the facts a program's experiments share once, and
+each experiment once, in one file you commit with your analysis code. It holds
+declarations and run references, not outcomes. Register each experiment before
+reading its results; save each run to a results store and add it to the archive.
+
+```python
+from datetime import UTC, datetime
+
+from increment.portfolio import ArchivedMetric, ExperimentArchive
+from increment.store import ParquetResultsStore
+
+store = ParquetResultsStore("runs")
+archive = ExperimentArchive.create("archive.json")
+archive.add_program(
+    "checkout-v1",
+    intervention_class="checkout",
+    intervention="new checkout v1",
+    comparator="current checkout v1",
+    population="markets eligible for this checkout change",
+    observation_window="first 28 days after assignment",
+    randomization_unit="account",
+    control="current",
+    treatment="new",
+    one_fixed_look=True,
+    independent_units=True,
+    metrics={
+        "revenue": ArchivedMetric(
+            "28-day revenue per assigned account, v1",
+            "USD per account",
+            untransformed=True,
+            finite_variance=True,
+            positive_ratio_scale=True,
+        )
+    },
+)
+for market in ("north", "south", "west"):
+    archive.register(
+        f"checkout-{market}",
+        program="checkout-v1",
+        setting=market,
+        independence_group=market,
+        protocol_id=f"checkout/{market}/28-day-v1",
+        registered_at=datetime(2026, 1, 5, tzinfo=UTC),
+        planned_control=200,
+        planned_treatment=200,
+    )
+archive.save()
+
+for market, effect in zip(("north", "south", "west"), (1.0, 0.0, -2.0), strict=True):
+    observed = pl.DataFrame(
+        {
+            "account": [f"{market}-{i}" for i in range(400)],
+            "arm": ["current"] * 200 + ["new"] * 200,
+            "revenue": [10.0 + i % 4 + (effect if i >= 200 else 0) for i in range(400)],
+        }
+    )
+    experiment, reader = from_frame(
+        observed,
+        shape="summary",
+        unit="account",
+        group="arm",
+        experiment_id=f"checkout-{market}",
+        design=design,
+        metrics=[MetricSpec(name="revenue", type="mean")],
+    )
+    result = run(experiment, reader, results_store=store)
+    archive.add_run(store, result.run)
+archive.save()
+
+replications = archive.replication_set(
+    "checkout-v1",
+    metric="revenue",
+    model="exchangeable",
+    scale="difference",
+    selection="outcome_independent",
+    setting_effects="approximately_normal",
+    setting_effects_rationale="similar market conditions with no distinct groups of effects",
+    new_setting_independent_draw=True,
+)
+from_store = synthesize(replications, archive.records(store, replications))
+assert from_store.mean.point is not None and abs(from_store.mean.point + 1 / 3) < 1e-12
+```
+
+Each experiment's arms default to the program's; pass `control=` and `treatment=`
+to `register` when one experiment used other labels. Give experiments that share
+assigned units or controls the same `independence_group`. `registered_at` is the
+date you registered the experiment; the archive never takes it from the clock.
+
+`replication_set` builds one member per registered experiment, or per experiment
+listed in `experiments=`, and is the same before and after runs are added.
+`records` reads each recorded run from the store. An experiment without a run
+stays in the set as missing, with reason `run_not_added`, and the combined
+estimate is withheld until you add its run with `add_run`. For an experiment
+that will never run (canceled before launch, or registered by mistake), build
+the set with `experiments=` leaving it out, and say so in `inclusion_rule`.
+
+The [Combining repeated experiments notebook](../examples/replication_synthesis.md)
+runs this workflow for six countries and plots each country's result next to
+the combined effect and the range for a new country.
+
+Paired captures, used by the [evidence corpus](reuse-experiment-history.md), are
+added with `archive.add_run(store, paired.save(store).run, paired=paired)` and
+kept in the archive's `paired_dir`, `paired/` beside `archive.json` by default.
+Those files hold per-arm outcome summaries and are the only copy: keep them under
+the same access controls and backups as your outcomes, and out of version control
+by adding `paired/` to `.gitignore`. Synthesis never reads them.
+
+If the archive refuses a request:
+
+- `portfolio.archive.changed_on_disk`: someone saved the file after you opened
+  it. Open it again, repeat your change and save.
+- `portfolio.archive.duplicate_entry`: from `create`, the file exists; use
+  `ExperimentArchive.open`. For a registered program or experiment, pass
+  `replace=True` to correct it. While the experiment has a recorded run, `replace`
+  and a second `add_run` refuse; call `remove_run` first. Adding a metric to a
+  program needs no removal.
+- `portfolio.archive.missing_entry`: from `open`, the file does not exist; start
+  it with `ExperimentArchive.create`. From `save`, the file's directory does not
+  exist; create it and save again. Otherwise register the program or experiment, or
+  declare the metric by calling `add_program(..., replace=True)` with it added.
+- `portfolio.corpus.run_mismatch` from `add_run`: for a typo in the registration,
+  correct it with `register(..., replace=True)`. For a run analyzed with other
+  arms, rerun the analysis with the registered arms and add that run; relabeling
+  the registration does not repair a reversed comparison, and until then the
+  experiment is `run_not_added`. For a `paired=` that disagrees with the run,
+  pass the run's own paired capture, or none for a run saved without one.
+- `portfolio.corpus.run_mismatch` from `records`: the archive's row no longer
+  names the stored run. Restore `archive.json` from version control, or call
+  `remove_run` and `add_run` with the right run.
+- `portfolio.joint.replay_mismatch` from `add_run`: the paired capture belongs to
+  another run; pass this run's capture.
+- `portfolio.archive.replication_set_mismatch`: the set was edited or built
+  elsewhere, or another experiment was registered after it was built; build it
+  again with `replication_set` (list the experiments with `experiments=` and say
+  why the new one is left out in `inclusion_rule` if it should not count).
+- `portfolio.archive.unsupported_schema`: a file from a newer version needs a
+  newer Increment; restore a damaged file from version control.
+- `store.run.not_found` from `add_run`: the run may not have been saved. Rerun
+  with `results_store=store` (or `paired.save(store)`) and add that run. From
+  `records`, either the store is another one (open the right store) or the run
+  was deleted: `remove_run` it, so the experiment becomes `run_not_added`, then
+  add a rerun, or leave it out with `experiments=` and say so in `inclusion_rule`.
+- `synthesis.target_mismatch` from `add_program` or `register`: the treatment
+  and control name the same arm, either in the program or, after a program
+  change, for the registered experiment the refusal names (its own `control=` or
+  `treatment=` now equals the program's other arm). Declare the two arms the
+  experiment compared, or correct that experiment with `register(..., replace=True)`.
+  (A program change while one of its experiments has a recorded run refuses
+  `duplicate_entry` first, as above.)
+- `model.field.range` from `remove_run`: `at` is earlier than when the run was
+  added to the archive (its `pinned_at`). Pass the date you actually removed it.
+- `model.field.missing` from `replication_set` naming `inclusion_rule`: your
+  `experiments=` list leaves out a registered experiment. Say in `inclusion_rule`
+  why it is left out; the reason is saved with the set.
+- A `synthesis.*` code from `records` on a run `add_run` accepted, such as a run
+  with more than two arms: build the set with `experiments=` leaving it out and
+  say so in `inclusion_rule`, or `remove_run` it and add a run analyzed with the
+  registered two arms.

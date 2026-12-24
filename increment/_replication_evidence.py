@@ -143,11 +143,11 @@ class ReplicationSet(_WireRecord):
     model: Model
     scale: Scale
     target_settings: _Text
-    inclusion_rule: _Text
+    inclusion_rule: _Text | None = None
     selection: Literal["outcome_independent", "outcome_selected", "unknown"]
-    dependence: Literal["independent", "dependent", "unknown"]
-    independence_basis: _Text
-    model_rationale: _Text
+    dependence: Literal["independent", "dependent", "unknown"] = "independent"
+    independence_basis: _Text | None = None
+    model_rationale: _Text | None = None
     setting_effects: Literal["approximately_normal", "unspecified"] = "unspecified"
     setting_effects_rationale: _Text | None = None
     new_setting_independent_draw: bool = False

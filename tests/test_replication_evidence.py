@@ -60,6 +60,44 @@ def _roster(*members):
     )
 
 
+def _unnoted_roster(*members):
+    return ReplicationSet(
+        members=members,
+        model="common",
+        scale="difference",
+        target_settings="checkout accounts in enrolled markets",
+        selection="outcome_independent",
+    )
+
+
+def test_set_without_notes_pools_like_one_with_them():
+    members = tuple(_member(f"checkout-{market}") for market in ("north", "south", "west"))
+    records = tuple(
+        capture(member, _terminal(member.experiment_id, effect=effect), scale="difference")
+        for member, effect in zip(members, (1.0, 0.0, -2.0), strict=True)
+    )
+    bare = synthesize(_unnoted_roster(*members), records)
+    noted = synthesize(_roster(*members), records)
+    assert bare.mean.point == pytest.approx(-1 / 3)
+    assert (bare.mean.point, bare.mean.lower, bare.mean.upper) == (
+        noted.mean.point,
+        noted.mean.lower,
+        noted.mean.upper,
+    )
+
+
+def test_set_without_notes_round_trips():
+    roster = _unnoted_roster(_member("checkout-a"), _member("checkout-b"))
+    saved = json.loads(roster.to_json())
+    assert ReplicationSet.from_json(roster.to_json()) == roster
+    assert saved["dependence"] == "independent"
+    assert [saved[k] for k in ("inclusion_rule", "independence_basis", "model_rationale")] == [
+        None,
+        None,
+        None,
+    ]
+
+
 def _terminal(
     experiment_id: str,
     *,
@@ -135,6 +173,25 @@ def test_terminal_binding_rejects_rerun_or_shared_control():
     with pytest.raises(CapabilityError) as dependent:
         synthesize(_roster(a, shared_control), (a_record, other))
     assert dependent.value.code == "synthesis.dependent"
+
+
+@pytest.mark.parametrize("dependence", ["dependent", "unknown"])
+def test_set_not_declared_independent_refuses_synthesis(dependence):
+    members = (_member("checkout-a"), _member("checkout-b"))
+    roster = ReplicationSet(
+        members=members,
+        model="common",
+        scale="difference",
+        target_settings="checkout accounts in enrolled markets",
+        selection="outcome_independent",
+        dependence=dependence,
+    )
+    records = tuple(
+        capture(member, _terminal(member.experiment_id), scale="difference") for member in members
+    )
+    with pytest.raises(CapabilityError) as exc:
+        synthesize(roster, records)
+    assert exc.value.code == "synthesis.dependent"
 
 
 def test_terminal_selector_refuses_wrong_experiment_ambiguity_and_source_pin():

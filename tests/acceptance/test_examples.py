@@ -492,3 +492,21 @@ def test_hte_export_succeeds(tmp_path):
     pytest.importorskip("pandas")
     pytest.importorskip("coeftable")
     _export_html("hte.py", tmp_path)
+
+
+# --- replication_synthesis.py: seeded dataframes, archive in a temp dir ----
+
+
+@pytest.mark.integration
+def test_replication_synthesis_export_renders_withheld_then_full_result(tmp_path):
+    pytest.importorskip("coeftable")
+    html = _export_html("replication_synthesis.py", tmp_path)
+    # Before Brazil reports the combined result is withheld; after, it is shown.
+    withheld = html.find("Combined result withheld.\\u003C/strong\\u003E")
+    full = html.find("Combined effect:\\u003C/strong\\u003E")
+    assert -1 < withheld < full
+    table = _rendered_table_title_index(
+        html, "New checkout: 28-day revenue per account, new minus current"
+    )
+    for row in ("United States", "Brazil", "All countries", "A new country"):
+        assert f"\\u003E{row}\\u003C" in html[table:]

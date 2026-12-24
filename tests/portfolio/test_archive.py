@@ -1,0 +1,1106 @@
+"""The experiment archive file: programs, registrations, runs, saving and synthesis."""
+
+import copy
+import json
+import os
+import pickle
+import shutil
+import stat
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from increment import MetricSpec, Randomized, from_frame, run
+from increment.errors import CodedError, InvalidRequestError
+from increment.portfolio import (
+    ArchivedMetric,
+    ExperimentArchive,
+    JointCapture,
+    JointProtocol,
+    capture_joint,
+)
+from increment.results import AnalysisEnvelope
+from increment.store import ParquetResultsStore, Run
+from increment.synthesis import (
+    Member,
+    Replication,
+    ReplicationSet,
+    SynthesisResult,
+    capture,
+    synthesize,
+)
+
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "experiment_archive_v1.json"
+MARKETS = ("east", "north", "south", "west")
+REGISTERED = datetime(2026, 1, 5, tzinfo=UTC)
+# Removal times fall after every run the tests pin, which add_run pins at the current time.
+LATER = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+PROGRAM_FILE = {
+    "intervention_class": "checkout",
+    "intervention": "new checkout",
+    "comparator": "current checkout",
+    "population": "eligible checkout accounts",
+    "observation_window": "first seven days after assignment",
+    "randomization_unit": "account",
+    "control": "current",
+    "treatment": "new",
+    "one_fixed_look": True,
+    "independent_units": True,
+    "metrics": {
+        "revenue": {
+            "definition": "seven-day revenue per assigned account v1",
+            "unit": "USD",
+            "untransformed": True,
+            "finite_variance": True,
+            "positive_ratio_scale": True,
+        }
+    },
+}
+
+
+def _canonical(data):
+    return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+
+
+REVENUE = ArchivedMetric(
+    "seven-day revenue per assigned account v1",
+    "USD",
+    untransformed=True,
+    finite_variance=True,
+    positive_ratio_scale=True,
+)
+
+
+def _add_program(archive, name="checkout-v1", **changes):
+    fields = {
+        "intervention_class": "checkout",
+        "intervention": "new checkout",
+        "comparator": "current checkout",
+        "population": "eligible checkout accounts",
+        "observation_window": "first seven days after assignment",
+        "randomization_unit": "account",
+        "control": "current",
+        "treatment": "new",
+        "one_fixed_look": True,
+        "independent_units": True,
+        "metrics": {"revenue": REVENUE},
+    }
+    archive.add_program(name, **(fields | changes))
+
+
+def _register(archive, eid, **changes):
+    fields = {
+        "program": "checkout-v1",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "registered_at": REGISTERED,
+        "planned_control": 200,
+        "planned_treatment": 200,
+    }
+    archive.register(eid, **(fields | changes))
+
+
+def _entry_file(eid, **changes):
+    entry = {
+        "program": "checkout-v1",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "registered_at": "2026-01-05T00:00:00Z",
+        "planned_control": 200,
+        "planned_treatment": 200,
+        "enrollment_start": None,
+        "control": None,
+        "treatment": None,
+        "run": None,
+        "removed_runs": [],
+    }
+    return entry | changes
+
+
+def _code(excinfo):
+    return excinfo.value.code
+
+
+def _utc(moment):
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_saved_archive_reopens_equal_from_another_directory(tmp_path, monkeypatch):
+    path = tmp_path / "repo" / "archive.json"
+    path.parent.mkdir()
+    monkeypatch.chdir(tmp_path)
+    archive = ExperimentArchive.create("repo/archive.json", paired_dir="secure/paired")
+    _add_program(archive)
+    for eid in MARKETS[:3]:
+        _register(archive, eid)
+    plus_two = timezone(timedelta(hours=2))
+    _register(
+        archive,
+        "west",
+        registered_at=datetime(2026, 1, 5, 1, tzinfo=plus_two),
+        enrollment_start=datetime(2026, 1, 6, tzinfo=plus_two),
+        control="legacy",
+        treatment="fast",
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    archive.save()
+
+    west = _entry_file(
+        "west",
+        registered_at="2026-01-04T23:00:00Z",
+        enrollment_start="2026-01-05T22:00:00Z",
+        control="legacy",
+        treatment="fast",
+    )
+    expected = {
+        "schema_version": 1,
+        "programs": {"checkout-v1": PROGRAM_FILE},
+        "experiments": {eid: _entry_file(eid) for eid in MARKETS[:3]} | {"west": west},
+    }
+    saved = path.read_bytes()
+    assert saved.decode() == _canonical(expected)
+    assert str(tmp_path) not in saved.decode()
+
+    reopened = ExperimentArchive.open("../repo/archive.json", paired_dir="../secure/paired")
+    reopened.save()
+    assert path.read_bytes() == saved
+
+
+def test_create_refuses_existing_path(tmp_path):
+    path = tmp_path / "archive.json"
+    path.write_text("{}\n")
+    with pytest.raises(CodedError) as excinfo:
+        ExperimentArchive.create(path)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    assert path.read_text() == "{}\n"
+
+
+def test_open_refuses_a_missing_path(tmp_path):
+    path = tmp_path / "archive.json"
+    with pytest.raises(CodedError) as excinfo:
+        ExperimentArchive.open(path)
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+    assert not path.exists()
+
+
+def test_register_refuses_unknown_program_and_duplicate_id(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    with pytest.raises(CodedError) as excinfo:
+        _register(archive, "east", registered_at=datetime(2026, 1, 5), planned_control=-1)
+    assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+    _add_program(archive)
+    _register(archive, "east")
+    with pytest.raises(CodedError) as excinfo:
+        _register(archive, "east", setting="east coast")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    _register(archive, "east", setting="east coast", replace=True)
+    archive.save()
+    assert json.loads(path.read_text())["experiments"] == {
+        "east": _entry_file("east", setting="east coast")
+    }
+
+
+def test_registration_times_must_be_aware(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for field in ("registered_at", "enrollment_start"):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register(archive, "east", **{field: datetime(2026, 1, 5)})
+        assert (_code(excinfo), excinfo.value.context["field"]) == ("model.field.type", field)
+
+
+@pytest.mark.parametrize(("name", "code"), [("", "model.field.length"), (7, "model.field.type")])
+def test_unusable_program_name_or_experiment_id_refuses_before_recording(tmp_path, name, code):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, name)
+    assert (_code(excinfo), excinfo.value.context["model"]) == (
+        code,
+        "ExperimentArchive.add_program",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, name, setting="east", independence_group="east")
+    assert (_code(excinfo), excinfo.value.context["model"]) == (code, "ExperimentArchive.register")
+
+    archive.save()
+    assert path.read_text() == _canonical(
+        {
+            "schema_version": 1,
+            "programs": {"checkout-v1": PROGRAM_FILE},
+            "experiments": {"east": _entry_file("east")},
+        }
+    )
+
+
+def test_bad_field_refusal_names_the_public_method(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, "checkout-v2", intervention="")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.length",
+        "ExperimentArchive.add_program",
+        "intervention",
+    )
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _register(archive, "east", planned_control=-1)
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.register",
+        "planned_control",
+    )
+
+
+def test_equal_arms_refuse_before_recording(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+    _register(archive, "north", control="old")
+
+    for arms in ({"control": "new"}, {"treatment": "old"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _add_program(archive, replace=True, **arms)
+        assert _code(excinfo) == "synthesis.target_mismatch"
+    for arms in ({"control": "new"}, {"treatment": "current"}, {"control": "a", "treatment": "a"}):
+        with pytest.raises(InvalidRequestError) as excinfo:
+            _register(archive, "east", replace=True, **arms)
+        assert _code(excinfo) == "synthesis.target_mismatch"
+
+    archive.save()
+    assert path.read_text() == _canonical(
+        {
+            "schema_version": 1,
+            "programs": {"checkout-v1": PROGRAM_FILE},
+            "experiments": {
+                "east": _entry_file("east"),
+                "north": _entry_file("north", control="old"),
+            },
+        }
+    )
+
+
+def test_save_keeps_the_file_mode_and_creates_with_the_umask_default(tmp_path):
+    path = tmp_path / "archive.json"
+    previous = os.umask(0o027)
+    try:
+        ExperimentArchive.create(path).save()
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+    path.chmod(0o664)
+    archive = ExperimentArchive.open(path)
+    _add_program(archive)
+    archive.save()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o664
+
+
+def test_save_into_a_missing_directory_refuses_naming_it(tmp_path):
+    directory = tmp_path.resolve() / "missing"
+    archive = ExperimentArchive.create(directory / "archive.json")
+    _add_program(archive)
+    with pytest.raises(CodedError) as excinfo:
+        archive.save()
+    assert (_code(excinfo), excinfo.value.context["name"]) == (
+        "portfolio.archive.missing_entry",
+        str(directory),
+    )
+    assert not directory.exists()
+
+    directory.mkdir()
+    archive.save()
+    assert "checkout-v1" in json.loads((directory / "archive.json").read_text())["programs"]
+
+
+def test_remove_run_refusals_leave_the_archive_unchanged(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    _register(archive, "east")
+    archive.save()
+    written = path.read_bytes()
+    attempts = (
+        (LATER, "no run was added", "portfolio.archive.missing_entry"),
+        (datetime(2026, 2, 1), "naive time", "model.field.type"),
+        (LATER, "", "model.field.length"),
+    )
+    for at, note, code in attempts:
+        with pytest.raises(InvalidRequestError) as excinfo:
+            archive.remove_run("east", at=at, note=note)
+        assert _code(excinfo) == code
+    archive.save()
+    assert path.read_bytes() == written
+
+
+def _with_version(version):
+    def change(data):
+        data["schema_version"] = version
+        return json.dumps(data)
+
+    return change
+
+
+def _extra_key(data):
+    data["experiments"]["north"]["notes"] = "kept by hand"
+    return json.dumps(data)
+
+
+def _short_manifest(data):
+    data["experiments"]["east"]["run"]["manifest_hash"] = "sha256:abc"
+    return json.dumps(data)
+
+
+def _duplicate_id(data):
+    north = json.dumps(data["experiments"]["north"])
+    east = json.dumps(data["experiments"]["east"])
+    program = json.dumps(data["programs"])
+    return (
+        f'{{"schema_version": 1, "programs": {program}, '
+        f'"experiments": {{"north": {north}, "east": {east}, "north": {north}}}}}'
+    )
+
+
+def _duplicate_removal(data):
+    removed = data["experiments"]["east"]["removed_runs"]
+    removed.append(dict(removed[0], note="removed twice in a merge"))
+    return json.dumps(data)
+
+
+def _unknown_program(data):
+    data["experiments"]["north"]["program"] = "checkout-v2"
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _with_version(0),
+        _with_version(True),
+        _with_version(2),
+        _extra_key,
+        _short_manifest,
+        _duplicate_id,
+        _duplicate_removal,
+        _unknown_program,
+    ],
+    ids=[
+        "version-0",
+        "version-true",
+        "version-2",
+        "extra-key",
+        "short-manifest",
+        "duplicate-id",
+        "duplicate-removal",
+        "unknown-program",
+    ],
+)
+def test_unreadable_versions_fields_and_hashes_refuse(tmp_path, change):
+    path = tmp_path / "archive.json"
+    path.write_text(change(json.loads(FIXTURE.read_text())))
+    with pytest.raises(CodedError) as excinfo:
+        ExperimentArchive.open(path)
+    assert _code(excinfo) == "portfolio.archive.unsupported_schema"
+
+
+def test_version_one_fixture_opens(tmp_path):
+    path = tmp_path / "archive.json"
+    shutil.copyfile(FIXTURE, path)
+    ExperimentArchive.open(path).save()
+    assert path.read_bytes() == FIXTURE.read_bytes()
+
+
+def test_save_after_another_save_refuses_and_keeps_theirs(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    _add_program(archive)
+    archive.save()
+    first = ExperimentArchive.open(path)
+    second = ExperimentArchive.open(path)
+    _register(first, "east")
+    first.save()
+    theirs = path.read_bytes()
+    _register(second, "north")
+    with pytest.raises(CodedError) as excinfo:
+        second.save()
+    assert _code(excinfo) == "portfolio.archive.changed_on_disk"
+    assert path.read_bytes() == theirs
+
+    other = tmp_path / "other.json"
+    mine, yours = ExperimentArchive.create(other), ExperimentArchive.create(other)
+    _add_program(mine)
+    mine.save()
+    kept = other.read_bytes()
+    with pytest.raises(CodedError) as excinfo:
+        yours.save()
+    assert _code(excinfo) == "portfolio.archive.changed_on_disk"
+    assert other.read_bytes() == kept
+
+
+def test_archive_refusals_survive_pickle_and_deepcopy(tmp_path):
+    path = tmp_path / "archive.json"
+    archive = ExperimentArchive.create(path)
+    stale = ExperimentArchive.create(path)
+    archive.save()
+    path_bad = tmp_path / "bad.json"
+    path_bad.write_text('{"schema_version": 2, "programs": {}, "experiments": {}}')
+    attempts = (
+        lambda: ExperimentArchive.create(path),
+        lambda: _register(archive, "east"),
+        lambda: ExperimentArchive.open(path_bad),
+        stale.save,
+    )
+    codes = set()
+    for attempt in attempts:
+        with pytest.raises(CodedError) as excinfo:
+            attempt()
+        error = excinfo.value
+        codes.add(error.code)
+        for copied in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+            assert type(copied) is type(error)
+            assert (copied.code, dict(copied.context), str(copied)) == (
+                error.code,
+                dict(error.context),
+                str(error),
+            )
+    assert codes == {
+        "portfolio.archive.duplicate_entry",
+        "portfolio.archive.missing_entry",
+        "portfolio.archive.unsupported_schema",
+        "portfolio.archive.changed_on_disk",
+    }
+
+
+def _reordered(value):
+    if isinstance(value, dict):
+        return {key: _reordered(value[key]) for key in reversed(list(value))}
+    if isinstance(value, list):
+        return [_reordered(item) for item in reversed(value)]
+    return value
+
+
+def test_hand_merged_file_opens_in_any_order(tmp_path):
+    data = json.loads(FIXTURE.read_text())
+    first = data["experiments"]["east"]["removed_runs"][0]
+    later = "2026-01-22T08:00:00Z"
+    data["experiments"]["east"]["removed_runs"] = [
+        first,
+        dict(first, run_id="run-0", removed_at=later, note="merged from a branch"),
+        dict(first, run_id="run-3", removed_at=later, note="merged from main"),
+    ]
+    data["experiments"]["south"] = _entry_file("south")
+    sorted_path, merged_path = tmp_path / "sorted.json", tmp_path / "merged.json"
+    sorted_path.write_text(_canonical(data))
+    merged_path.write_text(json.dumps(_reordered(data), indent=1))
+
+    ExperimentArchive.open(sorted_path).save()
+    ExperimentArchive.open(merged_path).save()
+    assert sorted_path.read_text() == _canonical(data)
+    assert merged_path.read_bytes() == sorted_path.read_bytes()
+
+
+METRICS = ("revenue", "latency", "sessions")
+EFFECTS = ((0.6, -0.2, 0.1), (-0.4, 0.5, 0.3), (0.5, 0.4, -0.3), (-0.3, -0.5, -0.2))
+
+
+def _market(eid, effect, control="current", treatment="new"):
+    revenue, latency, sessions = effect
+    units = pl.DataFrame(
+        {
+            "unit": [f"{eid}/{i}" for i in range(400)],
+            "arm": [control] * 200 + [treatment] * 200,
+            "revenue": [10.0 + i % 4 + (revenue if i >= 200 else 0) for i in range(400)],
+            "latency": [60.0 + i % 5 + (latency if i >= 200 else 0) for i in range(400)],
+            "sessions": [2.0 + i % 2 + (sessions if i >= 200 else 0) for i in range(400)],
+        }
+    )
+    return from_frame(
+        units,
+        shape="summary",
+        unit="unit",
+        group="arm",
+        experiment_id=eid,
+        metrics=[MetricSpec(name=name) for name in METRICS],
+        design=Randomized(
+            control_group=control,
+            allocation={control: 1, treatment: 1},
+            allocation_scheme="independent",
+        ),
+    )
+
+
+def _key(saved_run):
+    return [saved_run.experiment_id, saved_run.analysis_spec_hash, saved_run.run_id]
+
+
+@pytest.fixture(scope="module")
+def market_template(tmp_path_factory):
+    """Four paired markets, paired and unpaired re-runs of east, west with other arms; never written."""
+    root = tmp_path_factory.mktemp("markets")
+    store = ParquetResultsStore(root / "runs")
+    keys = {}
+    paired_runs = (*zip(MARKETS, EFFECTS, strict=True), ("east-paired-rerun", EFFECTS[0]))
+    for name, effect in paired_runs:
+        experiment, reader = _market(name.removesuffix("-paired-rerun"), effect)
+        with reader:
+            paired = capture_joint(experiment, reader, protocol=JointProtocol(metrics=METRICS))
+        keys[name] = _key(paired.save(store).run)
+        (root / f"{name}.json").write_text(json.dumps(paired.to_payload()))
+    experiment, reader = _market("east", EFFECTS[0])
+    with reader:
+        keys["east-rerun"] = _key(run(experiment, reader, results_store=store).run)
+    experiment, reader = _market("west", EFFECTS[3], control="legacy", treatment="fast")
+    with reader:
+        keys["west-arms"] = _key(run(experiment, reader, results_store=store).run)
+    (root / "keys.json").write_text(json.dumps(keys))
+    return root
+
+
+@dataclass(frozen=True)
+class _Saved:
+    root: Path
+    store: ParquetResultsStore
+    runs: dict[str, Run]
+    paired: dict[str, JointCapture]
+
+
+@pytest.fixture
+def saved(market_template, tmp_path):
+    root = tmp_path / "markets"
+    shutil.copytree(market_template, root)
+    store = ParquetResultsStore(root / "runs")
+    keys = json.loads((root / "keys.json").read_text())
+    handles = {name: store.open_run(*key) for name, key in keys.items()}
+    paired = {
+        name: JointCapture.replay(
+            json.loads((root / f"{name}.json").read_text()), run=handles[name]
+        )
+        for name in (*MARKETS, "east-paired-rerun")
+    }
+    return _Saved(root, store, {name: handle.run for name, handle in handles.items()}, paired)
+
+
+def _archive(saved):
+    archive = ExperimentArchive.create(saved.root / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    return archive
+
+
+def _row(saved_run):
+    return {
+        "analysis_spec_hash": saved_run.analysis_spec_hash,
+        "run_id": saved_run.run_id,
+        "manifest_hash": saved_run.manifest_hash,
+    }
+
+
+def _summary_path(saved, saved_run):
+    return saved.root / "paired" / f"{saved_run.manifest_hash.removeprefix('sha256:')}.json"
+
+
+def _saved_experiments(saved):
+    return json.loads((saved.root / "archive.json").read_text())["experiments"]
+
+
+@pytest.mark.integration
+def test_add_run_records_the_run_and_writes_its_paired_summary(saved):
+    archive = _archive(saved)
+    east, paired = saved.runs["east"], saved.paired["east"]
+    before = datetime.now(UTC)
+    archive.add_run(saved.store, east, paired=paired)
+    after = datetime.now(UTC)
+    archive.save()
+
+    row = _saved_experiments(saved)["east"]["run"]
+    pinned_at = datetime.fromisoformat(row.pop("pinned_at"))
+    assert row == _row(east)
+    assert pinned_at.tzinfo is not None and before <= pinned_at <= after
+
+    payload = json.loads(_summary_path(saved, east).read_text())
+    assert payload == paired.to_payload()
+    JointCapture.replay(payload, run=saved.store.open_run(*_key(east)))
+
+    path = saved.root / "archive.json"
+    written = path.read_bytes()
+    ExperimentArchive.open(path).save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_add_run_refuses_a_run_with_other_arms(saved):
+    archive = _archive(saved)
+    _register(archive, "east", treatment="other", replace=True)
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+    assert not (saved.root / "paired").exists()
+
+
+@pytest.mark.integration
+def test_remove_run_refuses_a_time_before_the_run_was_pinned(saved):
+    archive = _archive(saved)
+    before = datetime.now(UTC)
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    archive.save()
+    path = saved.root / "archive.json"
+    written = path.read_bytes()
+    with pytest.raises(InvalidRequestError) as excinfo:
+        archive.remove_run("east", at=before - timedelta(seconds=1), note="removed too early")
+    context = excinfo.value.context
+    assert (_code(excinfo), context["model"], context["field"]) == (
+        "model.field.range",
+        "ExperimentArchive.remove_run",
+        "at",
+    )
+    archive.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_add_run_refuses_a_run_from_another_store(saved, tmp_path):
+    archive = _archive(saved)
+    elsewhere = ParquetResultsStore(tmp_path / "elsewhere")
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(elsewhere, saved.runs["east"], paired=saved.paired["east"])
+    assert _code(excinfo) == "store.run.not_found"
+
+    experiment, reader = _market("north", EFFECTS[1])
+    with reader:
+        unsaved = run(experiment, reader).run
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(saved.store, unsaved)
+    assert _code(excinfo) == "store.run.not_found"
+
+    assert not (saved.root / "paired").exists()
+    archive.add_run(saved.store, saved.runs["east"], paired=saved.paired["east"])
+    archive.add_run(saved.store, saved.runs["north"], paired=saved.paired["north"])
+
+
+@pytest.mark.integration
+def test_add_run_refuses_paired_evidence_that_disagrees_with_the_run(saved):
+    archive = _archive(saved)
+    east, rerun = saved.runs["east"], saved.runs["east-rerun"]
+    attempts = (
+        (east, saved.paired["north"], "portfolio.joint.replay_mismatch"),
+        (east, None, "portfolio.corpus.run_mismatch"),
+        (rerun, saved.paired["east"], "portfolio.corpus.run_mismatch"),
+    )
+    for saved_run, paired, code in attempts:
+        with pytest.raises(CodedError) as excinfo:
+            archive.add_run(saved.store, saved_run, paired=paired)
+        assert _code(excinfo) == code
+        assert not (saved.root / "paired").exists()
+    archive.add_run(saved.store, east, paired=saved.paired["east"])
+
+
+@pytest.mark.integration
+def test_add_run_replaces_a_truncated_paired_summary(saved):
+    archive = _archive(saved)
+    east, paired = saved.runs["east"], saved.paired["east"]
+    summary = _summary_path(saved, east)
+    summary.parent.mkdir()
+    complete = json.dumps(paired.to_payload())
+    summary.write_text(complete[: len(complete) // 2])
+    archive.add_run(saved.store, east, paired=paired)
+    assert json.loads(summary.read_text()) == paired.to_payload()
+
+
+@pytest.mark.integration
+def test_second_run_refuses_until_removed(saved):
+    archive = _archive(saved)
+    east, rerun = saved.runs["east"], saved.runs["east-rerun"]
+    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    with pytest.raises(CodedError) as excinfo:
+        archive.add_run(saved.store, rerun)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    first, mistake, again = (LATER + timedelta(days=day) for day in (0, 1, 2))
+    archive.remove_run("east", at=first, note="window was misconfigured")
+    archive.add_run(saved.store, rerun)
+    archive.remove_run("east", at=mistake, note="removed by mistake")
+    archive.add_run(saved.store, rerun)
+    archive.remove_run("east", at=again, note="superseded")
+    archive.add_run(saved.store, rerun)
+    archive.save()
+
+    entry = _saved_experiments(saved)["east"]
+    assert entry["run"]["run_id"] == rerun.run_id
+    removed = entry["removed_runs"]
+    assert [(row["removed_at"], row["note"]) for row in removed] == [
+        (_utc(first), "window was misconfigured"),
+        (_utc(mistake), "removed by mistake"),
+        (_utc(again), "superseded"),
+    ]
+    assert [{key: row[key] for key in _row(east)} for row in removed] == [
+        _row(east),
+        _row(rerun),
+        _row(rerun),
+    ]
+
+    path = saved.root / "archive.json"
+    written = path.read_bytes()
+    reopened = ExperimentArchive.open(path)
+    with pytest.raises(CodedError) as excinfo:
+        reopened.remove_run("east", at=again, note="superseded twice")
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+    reopened.save()
+    assert path.read_bytes() == written
+
+
+@pytest.mark.integration
+def test_replace_refuses_while_a_run_is_recorded(saved):
+    archive = _archive(saved)
+    east = saved.runs["east"]
+    archive.add_run(saved.store, east, paired=saved.paired["east"])
+    euros = ArchivedMetric(REVENUE.definition, "EUR", untransformed=True)
+    corrections = (
+        lambda: _register(archive, "east", setting="east coast", replace=True),
+        lambda: _add_program(archive, comparator="previous checkout", replace=True),
+        lambda: _add_program(archive, metrics={"revenue": euros}, replace=True),
+    )
+    for correct in corrections:
+        with pytest.raises(CodedError) as excinfo:
+            correct()
+        assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+    archive.remove_run("east", at=LATER, note="wrong setting")
+    for correct in corrections:
+        correct()
+    archive.save()
+    entry = _saved_experiments(saved)["east"]
+    assert entry["setting"] == "east coast"
+    assert [{key: row[key] for key in _row(east)} for row in entry["removed_runs"]] == [_row(east)]
+
+
+@pytest.mark.integration
+def test_adding_a_metric_keeps_recorded_runs(saved):
+    archive = _archive(saved)
+    for eid in MARKETS:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    archive.remove_run("east", at=LATER, note="window was misconfigured")
+    archive.add_run(saved.store, saved.runs["east-rerun"])
+    archive.save()
+    recorded = _saved_experiments(saved)
+
+    latency = ArchivedMetric("seven-day mean page latency v1", "ms", untransformed=True)
+    _add_program(archive, metrics={"revenue": REVENUE, "latency": latency}, replace=True)
+    archive.save()
+    saved_file = json.loads((saved.root / "archive.json").read_text())
+    assert "latency" in saved_file["programs"]["checkout-v1"]["metrics"]
+    assert saved_file["experiments"] == recorded
+
+
+JUDGMENTS: dict[str, Any] = {
+    "model": "exchangeable",
+    "scale": "difference",
+    "selection": "outcome_independent",
+}
+NOTES: dict[str, Any] = {
+    "inclusion_rule": "all four registered markets",
+    "dependence": "independent",
+    "independence_basis": "disjoint assigned accounts and controls",
+    "model_rationale": "the size of the checkout effect can vary across markets",
+}
+LATENCY = ArchivedMetric("seven-day mean page latency v1", "ms", untransformed=True)
+
+
+def _member(eid, **changes):
+    """The reuse guide's roster member, with the program's intervention class."""
+    fields: dict[str, Any] = {
+        "experiment_id": eid,
+        "metric": "revenue",
+        "control": "current",
+        "treatment": "new",
+        "setting": eid,
+        "independence_group": eid,
+        "protocol_id": f"registry/{eid}/v1",
+        "intervention": "new checkout",
+        "comparator": "current checkout",
+        "metric_definition": "seven-day revenue per assigned account v1",
+        "metric_unit": "USD",
+        "observation_window": "first seven days after assignment",
+        "randomization_unit": "account",
+        "fixed_terminal": True,
+        "independent_units": True,
+        "untransformed": True,
+        "finite_variance": True,
+        "positive_ratio_scale": True,
+        "planned_n_control": 200,
+        "planned_n_treat": 200,
+        "intervention_class": "checkout",
+    }
+    return Member(**(fields | changes))
+
+
+def _roster(members=None, target_settings="eligible checkout accounts", **notes):
+    return ReplicationSet(
+        members=tuple(_member(eid) for eid in MARKETS) if members is None else members,
+        target_settings=target_settings,
+        **JUDGMENTS,
+        **(NOTES | notes),
+    )
+
+
+def _captured(member, saved_run):
+    return capture(
+        member, AnalysisEnvelope(saved_run.cells, saved_run.metadata), scale="difference"
+    )
+
+
+def _expected(saved, roster):
+    return tuple(_captured(member, saved.runs[member.experiment_id]) for member in roster.members)
+
+
+def _with_runs(saved, markets=MARKETS):
+    archive = _archive(saved)
+    for eid in markets:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    return archive
+
+
+def _replication_set(archive, **changes):
+    arguments = {"metric": "revenue"} | JUDGMENTS | NOTES | changes
+    return archive.replication_set("checkout-v1", **arguments)
+
+
+def test_leaving_out_a_registered_experiment_requires_an_inclusion_rule(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _replication_set(archive, experiments=MARKETS[:3], inclusion_rule=None)
+    assert _code(excinfo) == "model.field.missing"
+    assert excinfo.value.context["field"] == "inclusion_rule"
+
+    listed = _replication_set(archive, experiments=MARKETS[:3], inclusion_rule="west canceled")
+    assert [m.experiment_id for m in listed.members] == list(MARKETS[:3])
+    complete = _replication_set(archive, inclusion_rule=None)
+    assert len(complete.members) == len(MARKETS)
+
+    # A set built before another experiment was registered now leaves it out unexplained.
+    _register(archive, "central")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(ParquetResultsStore(tmp_path / "runs"), complete)
+    assert _code(excinfo) == "portfolio.archive.replication_set_mismatch"
+
+
+@pytest.mark.integration
+def test_archive_replication_set_and_records_equal_the_hand_built_ones(saved):
+    archive = _with_runs(saved)
+    replications = _replication_set(archive)
+    assert replications == _roster()
+    records = archive.records(saved.store, replications)
+    assert records == _expected(saved, _roster())
+    assert synthesize(replications, records).mean.point == pytest.approx(0.1, abs=1e-10)
+
+
+@pytest.mark.integration
+def test_pooled_estimate_is_withheld_with_one_market_without_a_run(saved):
+    archive = _with_runs(saved, MARKETS[:3])
+    replications = _replication_set(archive)
+    records = archive.records(saved.store, replications)
+    west = Replication.missing(_member("west"), scale="difference", reason="run_not_added")
+    assert records == (*_expected(saved, _roster(_roster().members[:3])), west)
+    assert synthesize(replications, records).mean.point is None
+
+    three = _replication_set(archive, experiments=MARKETS[:3], inclusion_rule="markets with runs")
+    pooled = synthesize(three, archive.records(saved.store, three))
+    assert pooled.mean.point == pytest.approx((0.6 - 0.4 + 0.5) / 3, abs=1e-10)
+
+
+@pytest.mark.integration
+def test_removed_run_note_survives_synthesis(saved):
+    archive = _with_runs(saved)
+    plus_two = timezone(timedelta(hours=2))
+    latest = LATER + timedelta(days=2)
+    archive.remove_run("west", at=latest.astimezone(plus_two), note="arms were swapped")
+    archive.add_run(saved.store, saved.runs["west"], paired=saved.paired["west"])
+    archive.remove_run("west", at=LATER, note="window misconfigured")
+    replications = _replication_set(archive)
+    records = archive.records(saved.store, replications)
+
+    west = records[-1]
+    assert west.model_dump(mode="json")["reason"] == {
+        "code": "run_not_added",
+        "context": {"removed_at": _utc(latest), "note": "arms were swapped"},
+    }
+    assert Replication.from_json(west.to_json()) == west
+    result = synthesize(replications, records)
+    assert SynthesisResult.from_json(result.to_json()) == result
+
+
+@pytest.mark.integration
+def test_set_from_registration_works_after_runs_are_added(saved):
+    archive = _archive(saved)
+    before = _replication_set(archive)
+    for eid in MARKETS:
+        archive.add_run(saved.store, saved.runs[eid], paired=saved.paired[eid])
+    assert _replication_set(archive) == before
+    assert archive.records(saved.store, before) == _expected(saved, before)
+    archive.remove_run("east", at=LATER, note="window misconfigured")
+    assert _replication_set(archive) == before
+
+
+@pytest.mark.integration
+def test_set_survives_adding_a_metric(saved):
+    archive = _with_runs(saved)
+    before = _replication_set(archive)
+    _add_program(archive, metrics={"revenue": REVENUE, "latency": LATENCY}, replace=True)
+    assert _replication_set(archive) == before
+    assert archive.records(saved.store, before) == _expected(saved, before)
+
+    latency = _replication_set(archive, metric="latency")
+    assert latency.members == tuple(
+        _member(
+            eid,
+            metric="latency",
+            metric_definition="seven-day mean page latency v1",
+            metric_unit="ms",
+            finite_variance=None,
+            positive_ratio_scale=None,
+        )
+        for eid in MARKETS
+    )
+
+
+def test_records_refuse_a_set_the_archive_did_not_build(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    _add_program(archive, "checkout-v2")
+    for eid in MARKETS:
+        _register(archive, eid)
+    _register(archive, "central", program="checkout-v2")
+    store = ParquetResultsStore(tmp_path / "runs")
+    members = _roster().members
+    assert archive.records(store, _roster()) == tuple(
+        Replication.missing(member, scale="difference", reason="run_not_added")
+        for member in members
+    )
+
+    refused_sets = (
+        (
+            _roster((_member("east", setting="east coast"), *members[1:])),
+            "replication_set_mismatch",
+        ),
+        (_roster((_member("central"), *members)), "replication_set_mismatch"),
+        (_roster(target_settings="every checkout account"), "replication_set_mismatch"),
+        (_roster((_member("nowhere"), *members)), "missing_entry"),
+        (
+            _roster(tuple(_member(m.experiment_id, metric="latency") for m in members)),
+            "missing_entry",
+        ),
+    )
+    for roster, code in refused_sets:
+        with pytest.raises(CodedError) as excinfo:
+            archive.records(store, roster)
+        assert _code(excinfo) == f"portfolio.archive.{code}"
+
+    refused_requests = (
+        lambda: archive.replication_set("checkout-v3", metric="revenue", **JUDGMENTS),
+        lambda: _replication_set(archive, experiments=("east", "nowhere")),
+        lambda: _replication_set(archive, experiments=("east", "central")),
+        lambda: _replication_set(archive, metric="latency"),
+    )
+    for request in refused_requests:
+        with pytest.raises(CodedError) as excinfo:
+            request()
+        assert _code(excinfo) == "portfolio.archive.missing_entry"
+
+
+def test_replication_set_passes_setting_effect_judgments_through(tmp_path):
+    archive = ExperimentArchive.create(tmp_path / "archive.json")
+    _add_program(archive)
+    for eid in MARKETS:
+        _register(archive, eid)
+    judgments = {
+        "setting_effects": "approximately_normal",
+        "setting_effects_rationale": "similar markets with no distinct groups of effects",
+        "new_setting_independent_draw": True,
+    }
+    assert _replication_set(archive, **judgments) == _roster(**judgments)
+
+
+@pytest.mark.integration
+def test_records_refuse_a_run_that_differs_from_the_recorded_manifest(saved):
+    archive = _with_runs(saved)
+    archive.save()
+    path = saved.root / "archive.json"
+    data = json.loads(path.read_text())
+    data["experiments"]["east"]["run"]["manifest_hash"] = saved.runs["north"].manifest_hash
+    path.write_text(_canonical(data))
+    rewritten = ExperimentArchive.open(path)
+    with pytest.raises(CodedError) as excinfo:
+        rewritten.records(saved.store, _replication_set(rewritten))
+    assert _code(excinfo) == "portfolio.corpus.run_mismatch"
+
+    shutil.rmtree(saved.root / "runs")
+    with pytest.raises(CodedError) as excinfo:
+        archive.records(saved.store, _replication_set(archive))
+    assert _code(excinfo) == "store.run.not_found"
+
+
+@pytest.mark.integration
+def test_synthesis_needs_no_paired_summaries(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "paired")
+    replications = _replication_set(archive)
+    assert archive.records(saved.store, replications) == _expected(saved, replications)
+
+
+@pytest.mark.integration
+def test_overridden_arms_reach_member_and_registration(saved):
+    """West's run is saved without paired evidence, the format released versions write."""
+    archive = _with_runs(saved, MARKETS[:3])
+    _register(archive, "west", control="legacy", treatment="fast", replace=True)
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    replications = _replication_set(archive)
+    west = _member("west", control="legacy", treatment="fast")
+    assert replications.members[-1] == west
+    records = archive.records(saved.store, replications)
+    assert records[-1] == _captured(west, saved.runs["west-arms"])
+
+
+@pytest.mark.integration
+def test_program_change_over_a_recorded_run_refuses_before_checking_arms(saved):
+    """The recovery order the guide gives: remove the run first, then fix the arms."""
+    archive = ExperimentArchive.create(saved.root / "single.json")
+    _add_program(archive, treatment="fast")
+    _register(archive, "west", control="legacy")
+    archive.add_run(saved.store, saved.runs["west-arms"])
+    with pytest.raises(InvalidRequestError) as excinfo:
+        _add_program(archive, treatment="legacy", replace=True)
+    assert _code(excinfo) == "portfolio.archive.duplicate_entry"
+
+
+@pytest.mark.integration
+def test_unusable_selection_refuses_before_reading_runs(saved):
+    archive = _with_runs(saved)
+    shutil.rmtree(saved.root / "runs")
+    for experiments, code in (
+        ("east", "model.field.type"),
+        (["east", "north", "east"], "portfolio.archive.duplicate_entry"),
+    ):
+        with pytest.raises(CodedError) as excinfo:
+            _replication_set(archive, experiments=experiments)
+        assert _code(excinfo) == code

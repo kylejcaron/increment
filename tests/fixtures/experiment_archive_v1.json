@@ -1,0 +1,70 @@
+{
+  "experiments": {
+    "east": {
+      "control": null,
+      "enrollment_start": "2026-01-06T00:00:00Z",
+      "independence_group": "east",
+      "planned_control": 200,
+      "planned_treatment": 200,
+      "program": "checkout-v1",
+      "protocol_id": "registry/east/v1",
+      "registered_at": "2026-01-05T00:00:00Z",
+      "removed_runs": [
+        {
+          "analysis_spec_hash": "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a",
+          "manifest_hash": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "note": "saved with the wrong control arm",
+          "pinned_at": "2026-01-14T09:30:00Z",
+          "removed_at": "2026-01-20T12:00:00Z",
+          "run_id": "run-1"
+        }
+      ],
+      "run": {
+        "analysis_spec_hash": "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a",
+        "manifest_hash": "sha256:b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7",
+        "pinned_at": "2026-01-21T09:30:00.120000Z",
+        "run_id": "run-2"
+      },
+      "setting": "east",
+      "treatment": null
+    },
+    "north": {
+      "control": "legacy",
+      "enrollment_start": null,
+      "independence_group": "north",
+      "planned_control": null,
+      "planned_treatment": null,
+      "program": "checkout-v1",
+      "protocol_id": "registry/north/v1",
+      "registered_at": "2026-01-05T00:00:00Z",
+      "removed_runs": [],
+      "run": null,
+      "setting": "north",
+      "treatment": "new"
+    }
+  },
+  "programs": {
+    "checkout-v1": {
+      "comparator": "current checkout",
+      "control": "current",
+      "independent_units": true,
+      "intervention": "new checkout",
+      "intervention_class": "checkout",
+      "metrics": {
+        "revenue": {
+          "definition": "seven-day revenue per assigned account v1",
+          "finite_variance": true,
+          "positive_ratio_scale": true,
+          "unit": "USD",
+          "untransformed": true
+        }
+      },
+      "observation_window": "first seven days after assignment",
+      "one_fixed_look": true,
+      "population": "eligible checkout accounts",
+      "randomization_unit": "account",
+      "treatment": "new"
+    }
+  },
+  "schema_version": 1
+}
