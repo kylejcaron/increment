@@ -70,8 +70,8 @@ and the [exact configuration and record fields](reference/assignment-protocol-v1
 
 `increment.assignment.bandit_weights(arms, minimize=..., require=...)` turns
 each arm's results so far and a goal into arm weights. It returns
-`BanditWeights`, whose `arms` and `revision` go into `compile_allocation`. See
-[Steer traffic with a bandit](guides/bandit-weights.md).
+`BanditWeights`, a plain dictionary whose `arms` and `revision` go into
+`compile_allocation`. See [Steer traffic with a bandit](guides/bandit-weights.md).
 
 ## Overlapping experiments
 

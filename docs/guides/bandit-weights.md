@@ -75,7 +75,7 @@ then.
 | Output | What it is |
 |---|---|
 | `arms` | Each arm's weight, sorted by key. Pass it to `compile_allocation` as it is. |
-| `revision` | A name for the weights. The same weights always give the same `revision`, and different weights give a different one. It does not say which results the weights came from. |
+| `revision` | A name for the weights. The same weights always give the same `revision`, and different weights give a different one. It does not say which results the weights came from, so save the results and the goal you passed with each update if you want to know that later. |
 | `chance_clears_bar` | The chance that each arm's true average meets the bar. It is `None` when the goal has no bar. |
 | `chance_right_pick` | The chance that each arm is the one the goal asks for. |
 
@@ -159,9 +159,14 @@ assert shares["sonnet"] > 0
 ```
 
 - **Go through the arms you declared, not the arms in the table.** Grouping
-  the table by arm would leave `sonnet` out. An arm left out of the call gets
-  no units, so it can never earn any. An arm with no results is valid: its `n`
-  is 0, and it still gets a share.
+  the table by arm would leave `sonnet` out. An arm left out of the call
+  raises no error and gets no units, so compare the arms the function returns
+  with your declared list.
+- **An arm with no results is valid.** Its `n` is 0. It is treated like an
+  average arm with wide uncertainty, so it can get more than an even share at
+  first.
+- **Name the table's columns when you create it.** Then the summary also
+  works before any unit has finished.
 - **Each metric is averaged over the units that have it.** Haiku's cost covers
   three tasks and its clean rate covers two. The two averages can describe
   different units.
@@ -311,11 +316,11 @@ affected.
 
 The first three limits were measured in simulated runs of 200 units with a 90%
 bar. 60% of units returned a clean or not-clean result, results arrived 3 units
-late, and each figure averages 400 runs. The first two had two arms: a cheap
-one at $0.23 a unit, and one at $12.14 that cleared the bar. These simulations
-were run while the function was designed, and the package's tests do not
-reproduce them. Read the figures as the size of each effect, not as exact
-values.
+late, and each simulated figure averages 400 runs. The first two had two arms:
+a cheap one at $0.23 a unit, and one at $12.14 that cleared the bar. These
+simulations were run while the function was designed, and the package's tests
+do not reproduce them. Read the figures as the size of each effect, not as
+exact values.
 
 - **A good arm close to the bar is slow to win.** The expensive arm always
   keeps 5% of the units, so the lowest possible cost was $0.83 a unit. A cheap
@@ -328,6 +333,15 @@ values.
 - **Many arms need many units.** Eight arms were all 95% clean. One cost $0.23
   and the others from about $3.64 to $18.21. The cheapest got 19% of the first
   20 units and 51% of units 41 to 60.
+- **A much more expensive arm blurs the difference between cheap ones.** Every
+  arm starts from the average and spread of all arms together, so one very
+  expensive arm makes the cheap ones look less certain. Take `haiku` with 80
+  results (mean 0.23, `sd` 0.20) and `mini` with 40 (mean 0.10, `sd` 0.08).
+  With `minimize="cost"`, `mini` has a chance of 1.0 of being the right pick.
+  Add `opus` with 33 results (mean 8.93, `sd` 9.5) and that chance drops to
+  0.678. So a new cheap arm can look worse than an established one at first:
+  here `mini` trails `haiku` until it has about 15 results. The effect fades
+  as results arrive.
 - **Exploring has its own cost.** With the first example's averages, the
   lowest reachable cost is $0.67 a unit, against $0.23 for Haiku alone. The
   exploring share is fixed at 10%, and it ends only when you
@@ -343,7 +357,24 @@ values.
   took about 0.1 s for the first call with 2 arms and 0.01 s after that, 0.2 s
   for 10 arms, 0.7 s for 20 and 4 s for 50.
 - **Size limit.** A mean, an `sd` and a bar must each be 0, or from `1e-100`
-  to `1e100` in size.
+  to `1e100` in size. A count can be at most `10**12`, a trillion.
+
+<!-- invisible-code-block: python
+cheap = {
+    "haiku": {"cost": {"n": 80, "mean": 0.23, "sd": 0.20}},
+    "mini": {"cost": {"n": 40, "mean": 0.10, "sd": 0.08}},
+}
+opus = {"cost": {"n": 33, "mean": 8.93, "sd": 9.5}}
+assert round(bandit_weights(cheap, minimize="cost")["chance_right_pick"]["mini"], 3) == 1.0
+with_opus = bandit_weights({**cheap, "opus": opus}, minimize="cost")["chance_right_pick"]
+assert round(with_opus["mini"], 3) == 0.678
+for n, ahead in ((10, False), (20, True)):
+    new = {"cost": {"n": n, "mean": 0.10, "sd": 0.08}}
+    chance = bandit_weights(
+        {"haiku": cheap["haiku"], "mini": new, "opus": opus}, minimize="cost"
+    )["chance_right_pick"]
+    assert (chance["mini"] > chance["haiku"]) is ahead
+-->
 
 ## Stopping
 
@@ -365,6 +396,9 @@ it. To confirm the difference first, run a fixed split sized with
   cap in advance, not from the results.
 - **Groups of units.** Call the function once per group, each with its own
   results.
+- **Logged-policy evaluation.** For now the saved decisions are for your own
+  records: [logged-policy evaluation](logged-policy.md) refuses a log made
+  with weights that change as results arrive.
 
 ## Refusals
 
@@ -393,9 +427,9 @@ means the results cannot be used:
 - a missing or unknown field in a summary;
 - a count that is negative, not whole, or above `10**12`;
 - more `successes` than `n`;
-- a mean outside the size limit, when the arm has results;
-- an `sd` that is missing, negative or outside the size limit, when the arm
-  has two or more results.
+- a mean that is not a number within the size limit, when the arm has results;
+- an `sd` that is missing, negative or not a number within the size limit,
+  when the arm has two or more results.
 
 This call puts the bar on the goal's own metric:
 
