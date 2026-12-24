@@ -586,7 +586,10 @@ def multicovariate_balance(
     if np.min(np.diag(factor)) ** 2 <= p * np.finfo(float).eps:
         return None
     whitened = solve_triangular(factor, difference / spread, lower=True)
-    t_squared = n_control * n_treatment / (n_control + n_treatment) * float(whitened @ whitened)
+    # Elementwise, so a statistic past the float range is infinite on every platform.
+    with np.errstate(over="ignore"):
+        distance = float(np.square(whitened).sum())
+    t_squared = n_control * n_treatment / (n_control + n_treatment) * distance
     statistic = t_squared * denominator_dof / (p * nu)
     p_value = float(f_dist.sf(statistic, p, denominator_dof))
     return MulticovariateBalance(
