@@ -12,7 +12,9 @@ The owner's words for the new code: "rapid lean test suite, decoupled, great arc
 
 - Every feature the owner wants kept runs on the core and reproduces today's results on its saved reference and on random inputs, and the rebuilt package has then replaced today's in one release.
 - The rebuilt package meets the engineering standard the owner adopted: a small set of names, a narrow default result, few refusal codes, any documented call within its time budget, a fast test lane within two minutes.
-- Nothing a feature does today is left out unless the owner said so for that item.
+- Nothing a feature does today is left out silently. Each omission is a recorded decision with what a user loses, shown on the progress page, where the owner can overrule it.
+
+**What "reproduces" means.** Today's package compared with its own saved output is exact: no difference at all. The new code compared with today's, on saved calls and on random inputs, matches counts, labels, booleans, missing values and refusals exactly, and floats within 1e-9 relative, or 1e-12 absolute near zero. Random inputs come from fixed seeds: about twenty in the kept tests, thousands in the review. A feature that draws random numbers fixes its seed and is compared on the draws themselves.
 
 Reproducing today's results is the first half of a unit, not the whole of it. A unit is done when it has also landed on the main branch beside today's package, its lasting tests run without today's package, and it meets the scorecard below.
 
@@ -43,7 +45,7 @@ So the API is designed once, from the user's side, before the other units' code 
 
 After a unit reproduces today's results:
 
-1. **Land.** Its code, its tests and its guide reach the main branch beside today's package, by one pull request the owner merges. Nothing of today's package changes.
+1. **Land.** Its code, its tests and its guide reach the main branch beside today's package, by one pull request with CI green and its branch review answered, merged by the coordinator. Nothing of today's package changes.
 2. **Freeze the comparison.** Its lasting tests become saved cases written in the new API, with expected values taken from today's package, and run without it. The checks that need today's package (the script of today's calls, the adapter, the random comparison) move to one folder that is deleted at the cutover; until then they show when today's package has drifted.
 3. **Bring it to the standard.** Its numbers move to the standard's arithmetic and its speed to the limit, each change that alters a result listed for the owner.
 
@@ -82,7 +84,7 @@ The core is built by rebuilding the plain A/B path faithfully. The first pilot o
 
 1. **Setup.** The contributor rules on the main branch; the recipe; the feature map.
 2. **Answer keys for every unit.** The saved reference and the proven method note. Several agents at once: the work reads today's package and writes only its own unit's files.
-3. **The human API page,** tested on a fresh reader and shown to the owner.
+3. **The human API page,** tested on fresh readers and challenged by an independent reviewer.
 4. **The plain path and the core,** by one lane, to that page. **Switchbacks finished** (power analysis, warehouse reading) by another and brought to that page; the first unit to land on the main branch.
 5. **The other units' code,** three or four at a time, each on its own branch from the integration branch `pilot/rebuild`, merged back by the coordinator when its tests pass.
 6. **Each unit finished:** landed, its comparison frozen, its numbers brought to the standard.
@@ -122,7 +124,7 @@ The owner delegated merging and the programme's decisions to the coordinator on 
 | First use | Users see nothing until the cutover | By choice: nothing of theirs breaks until then. The owner can ship the new API early as a preview |
 | Real numbers | 31 units, two lanes each for an answer key, thirty to sixty minutes a lane; one twelve-core machine | At most four lanes at a time; each lane's deliverable is checked by rerunning one command |
 | Routine noise | The main branch keeps changing under other work | References are saved at the tag. A reference script rerun on a newer commit lists exactly the behaviour to bring over |
-| Not proven is not broken | A unit misses its size line | It is reported as measured and decided by the owner; it is not dropped |
+| Not proven is not broken | A unit misses its size line | It is reported as measured, with the step that will meet it; it is not dropped |
 | Recovery | A rewrite goes wrong | Each unit is one folder on a branch, landed by one pull request; before the cutover, deleting a folder undoes it |
 | Many hands | Lanes collide, or each builds its own basics | Separate files per lane, one integration branch, one owner for the core |
 | Usual way | A big rewrite replaces a working system in one step | Replace piece by piece, each checked against the old system while it still runs |

@@ -1,79 +1,135 @@
 # Rebuilding the package on the small core: plan
 
-**Spec:** [REBUILD.md](REBUILD.md). **Procedure for one unit:** [RECIPE.md](RECIPE.md). **Units:** [FEATURES.md](FEATURES.md).
+**Spec:** `pilot/REBUILD.md`
+
+**Goal:** Every feature the owner keeps runs on the small core with today's results, meets the scorecard, and is ready for the one switch-over that replaces today's package.
+
+Procedure for one unit: [RECIPE.md](RECIPE.md). Units: [FEATURES.md](FEATURES.md). The user-facing API: [API.md](API.md).
+
+## Who decides
+
+The owner delegated merging and the programme's decisions to the coordinator on 2026-12-25: "you have full permissions to merge and autonomy over decisions (though be sure to utilize independent researchers appropriately to make recommendations) - if you're really unsure you're welcome to pull me in". Each material decision has an independent second opinion, is recorded on the tracker, and is shown on the progress page, where he can overrule it. Two things stay his: a published release, and deleting today's package.
 
 ## Scope ledger
 
 | What is built | Source | Confirmed by the owner |
 |---|---|---|
-| Push the switchback rewrite branch | step 1 of the proposal of 2026-12-25 | "Yeah let's do it" |
-| One change to the main branch: the adopted standard in the contributor rules, the rules that force bloat dropped, the block on deleting tests removed, the answer-key commit pinned | step 2 | "Yeah let's do it" |
-| The recipe written down | step 3 | "Yeah let's do it" |
-| An answer key (saved results and a proven method note) for every unit | step 4 | "Yeah let's do it" |
-| The plain A/B path redone faithfully with the shared pieces in the core; switchbacks finished. The proposal also said switchbacks would be swapped into the package as the first feature; the plan now lands them beside today's package instead (see below), which he has not confirmed | step 5 | "Yeah let's do it" |
-| The other units' code, three or four at a time | step 6 | "I'm actually giving authorization for the whole rewrite as well assuming that's what you think we should do" |
-| A scorecard on every result page, the API designed once from the user's side, three finishing steps, one import check | the coordinator's answer to "I want this new code to be great: rapid lean test suite, decoupled, great architecture, easy human API" | the owner's goal in his words; the means are the coordinator's and are his to change |
+| The switchback rewrite branch pushed; one change to the main branch with the adopted standard; the recipe; an answer key for every unit | the proposal of 2026-12-25, steps 1 to 4 | "Yeah let's do it" |
+| The plain A/B path redone faithfully with the shared pieces in the core; switchbacks finished | the same, step 5 | "Yeah let's do it" |
+| The other units' code | the same, step 6 | "I'm actually giving authorization for the whole rewrite as well assuming that's what you think we should do" |
+| Many lanes at once | the owner | "i'm open to massive parallelization if it's an option" |
+| The scorecard | the coordinator, for his goal "rapid lean test suite, decoupled, great architecture, easy human API" | the goal; the limits are the coordinator's |
+| One API design for all units | the same | the goal; the design was decided under the delegation |
+| Landing, freezing the comparison, bringing to the standard | the same | the goal; the steps are the coordinator's |
+| A progress page he can read on his phone | the owner | "Any chance you can have a subagent responsible for visualizing the refactor approach and progress in high level steps" |
 
-On 2026-12-25 the owner delegated merging and the programme's decisions to the coordinator, with an independent second opinion on the material ones; a published release and deleting today's package stay his. Decided since, each with its second opinion on the tracker and shown on the progress page for him to overrule:
+Decided under the delegation, each open to being overruled:
 
-- **How the rebuilt package replaces today's:** beside it, one cutover (see the spec). This replaces the early switchback swap he had confirmed.
-- **Six things off his list:** none is rebuilt as its own unit. Left out: the persistent holdout comparison (never public) and metric trends (a group-by does it). Kept smaller: `simulate` as test data beside each unit's known-truth check, with no public names; absorption as a categorical covariate in CUPED; custom data sources as dataframe, warehouse or summary input; winsorization as fixed upper and lower caps, with percentile caps retired.
+- **How the rebuilt package replaces today's:** beside it, one switch-over at the end. This replaces the early switchback swap that step 5 of the proposal described.
+- **Six things off his list** are not rebuilt as units. Left out: the persistent holdout comparison (never public) and metric trends (a group-by does it). Kept smaller: `simulate` as test data beside each unit's known-truth check; absorption as a categorical covariate in CUPED; custom data sources as dataframe, warehouse or summary input; winsorization as fixed upper and lower caps, with percentile caps retired.
 
-No landscape: the plan rebuilds what exists and adds no capability. The user's path does not change until the cutover; `pilot/API.md` is where the new path is designed.
+**Landscape.** The API page is the one new public design. Its designer read how `tea-tasting`, Spotify's `confidence`, GrowthBook's `gbstats` and `statsmodels` write the same journeys, and the scope decision read how Statsig, GrowthBook and Confidence cap metrics; both reports are cited on the tracker. The plan otherwise rebuilds what exists.
+
+**Work on today's package while this runs.** Several plans on today's switchbacks were approved before this one (several-arm analysis, coin-flip windows in the warehouse, warehouse forecast adjustment, calendar work). What had reached the main branch by the tag is in the answer key. What lands later is brought over when its unit lands: the unit's reference script is rerun on the newest commit, its differences and any new public call join the unit's scope, and only then does the unit land.
 
 ## Constraints on every task
 
 - Today's package at tag `answer-key-2026-12-25` is read and run, never edited. No expected value is changed to match new code.
-- A lane owns named files, does not commit, and does not touch the tracker. The coordinator reruns each lane's reproduce and recompute commands, commits, and merges into `pilot/rebuild`.
-- A lane runs lint, its own proofs and its own tests. The pilot suite runs once per merge into `pilot/rebuild`. `make check` runs only for a pull request to the main branch.
-- At most four lanes at once on this machine. With six, the load was three times the core count.
-- Nothing reaches the main branch except by a pull request the owner merges.
-- Shared files have one owner: the core (`pilot/incr/*.py`) and `pilot/cases/generate/_record.py` belong to the core lane; `pilot/RECIPE.md`, `pilot/recipe/`, `pilot/REBUILD*.md` and `pilot/FEATURES.md` to the coordinator. A unit's files live under `pilot/features/<unit>/`, `pilot/cases/`, `pilot/incr/<unit>/` and `pilot/tests/test_<unit>_*.py`, so two units never edit one file.
+- A lane owns named files, does not commit, and does not touch the tracker. The coordinator reruns each lane's proof, commits, and merges.
+- A lane runs lint, its own proofs and its own tests. The pilot suite runs once per merge into `pilot/rebuild`. `make check` and CI run for a pull request to the main branch.
+- Every long run goes through the shared core budget. The number of lanes is what the machine carries: answer keys side by side, code three or four units at a time.
+- Pushes run from an idle checkout, because the push hooks set uncommitted changes aside for minutes.
+- Reaching the main branch: a pull request with CI green, a branch review with every finding answered, and the coordinator's merge.
+
+**One owner per shared file.**
+
+| File | Owner |
+|---|---|
+| the core: `pilot/incr/*.py` and the core's own folders | the core lanes (tasks 32 to 34), split by file |
+| the shared comparer `pilot/tests/compare_support.py`, the recorder `pilot/cases/generate/_record.py`, `pilot/tests/test_boundaries.py` | the comparer lane (task 31) |
+| `pilot/API.md`, `REBUILD*.md`, `CORE.md`, `RECIPE.md`, `pilot/recipe/`, `FEATURES.md`, `pilot/progress/state.json` | the coordinator |
+| a unit's script, saved results, note, spec, adapter, tests and code | that unit's lanes, in its own files; units grouped in one task below still have one file set each |
 
 ## Tasks
 
-Each answer-key task is two lanes in turn, by the recipe's `reference.md` and `method.md`: first the script of public calls with today's saved results, then the method note proven by recomputing them. It is checked by `python pilot/cases/generate/<unit>_old.py compare pilot/cases/<unit>_old.json.xz` printing no differences, and by the note's recompute command printing no mismatch. Code tasks are written into this table when their unit's note exists, since the note sizes them.
+### Task 1: Contributor rules on the main branch
+Done: pull request 648, merged as `5faf2694a`.
 
-| # | Task | Units | Waits for |
-|---|---|---|---|
-| 1 | Contributor rules pull request | | |
-| 2 | Recipe | | |
-| 3 | Feature map | | |
-| 4 | Switchback leftovers | `switchback` | |
-| 5 | The human API page, tested on a fresh reader | | |
-| 6 | Answer key | `plain`, with clusters and triggered populations | 2, 3 |
-| 7 | Answer key | `decisions` | 2, 3 |
-| 8 | Answer key | `planning` | 2, 3 |
-| 9 | Answer key | `switchback-planning`: closed forms, schedule checks, unit-cycle bounds | 2, 3 |
-| 10 | Answer key | `switchback-planning`: simulation from a pilot | 2, 3 |
-| 11 | Answer key | `switchback`: the warehouse source | 2, 3 |
-| 12 | Answer key | `conversion-exact` | 2, 3 |
-| 13 | Answer key | `cuped`: estimators and saved evidence | 2, 3 |
-| 14 | Answer key | `quantile`, `winsor`, `bayes` | 2, 3 |
-| 15 | Answer key | `srm-health` | 2, 3 |
-| 16 | Answer key | `encouragement`, `observational` | 2, 3 |
-| 17 | Answer key | `assignment`, `logged-policy` | 2, 3 |
-| 18 | Answer key | `segments` | 2, 3 |
-| 19 | Answer key | `days` | 2, 3 |
-| 20 | Answer key | `custom-comparisons`, `heterogeneity` | 2, 3 |
-| 21 | Answer key | `cate-targeting` | 2, 3 |
-| 22 | Answer key | `sequential`: registration, state and the tests | 2, 3 |
-| 23 | Answer key | `sequential`: sizing | 2, 3 |
-| 24 | Answer key | `specification`, `store` | 2, 3 |
-| 25 | Answer key | `warehouse`: definitions and the panel in SQL | 2, 3 |
-| 26 | Answer key | `warehouse`: the definitions reader; `cuped` warehouse routes | 2, 3 |
-| 27 | Answer key | `artifacts` | 2, 3 |
-| 28 | Answer key | `sitewide` | 2, 3 |
-| 29 | Answer key | `overlap` | 2, 3 |
-| 30 | Answer key | `dashboard`: what each view shows, from the same inputs | 2, 3 |
-| 31 | The plain path and the core, to the API page | `plain`, `decisions`, `planning` | 5, 6, 7, 8 |
-| 32 | Switchbacks finished: power analysis, warehouse source, brought to the API page | `switchback`, `switchback-planning` | 4, 5, 9, 10, 11, 31, 33 |
-| 33 | The shared comparer lifted out of the switchback tests; its directed tests turned into saved cases | `switchback` | 4 |
-| 34 | Code for each remaining unit | one task per unit, added when its note exists | 31, 33 and that unit's answer key |
-| 35 | Each unit finished: landed on the main branch beside today's package, comparison frozen, brought to the standard | one task per unit | that unit's code, 33 |
+### Task 2: The recipe
+Done: `pilot/RECIPE.md` and `pilot/recipe/`.
 
-Order within the answer keys: 6 to 11 first, since the core and the first unit to land wait on them; then 12 to 17, which the feature map says can be coded beside each other; then the rest.
+### Task 3: The feature map
+Done: `pilot/FEATURES.md`; `python pilot/features/_map/verify.py` prints `OK`.
 
-## Batches for the owner
+### Task 4: Switchback leftovers
+Done: `python tests/switchback_support.py` prints `mismatches: 0`.
 
-After every batch of answer keys the owner gets one table: unit, today's size, the note's estimate of the fresh size, what looks like a defect, what a rewrite would not carry. Nothing waits on his answer except leaving something out.
+### Task 5: The API page
+Done: `pilot/API.md`. Passed when a fresh reader given only the page writes the twelve tasks with at most one wrong; round two had one, a call today's package refuses.
+
+### Tasks 6 to 30: Answer keys
+Two lanes in turn per unit, by `recipe/reference.md` then `recipe/method.md`. **Waits for:** tasks 2, 3. **Verify, for each unit `U`:** `python pilot/cases/generate/U_old.py compare pilot/cases/U_old.json.xz` prints `0 differences`; the note's recompute command prints no mismatch; ruff is clean on the unit's files. This compares today's package with itself, so it is exact.
+
+| # | Units, one file set each |
+|---|---|
+| 6 | `plain`, with clustered units and triggered populations |
+| 7 | `decisions` |
+| 8 | `planning` |
+| 9 | `sbplan`: switchback planning by closed form, schedule checks, unit-cycle bounds |
+| 10 | `sbplan_sim`: switchback planning by simulation. Seeded through the public argument, so the saved draws compare exactly; the note says which results a different seed would move and by how much |
+| 11 | `sb_warehouse`: the switchback warehouse source |
+| 12 | `conversion_exact` |
+| 13 | `cuped`: estimators and saved evidence |
+| 14 | `quantile`; `winsor`; `bayes` |
+| 15 | `srm_health` |
+| 16 | `encouragement`; `observational` |
+| 17 | `assignment`, with bandit weights; `logged_policy` |
+| 18 | `segments` |
+| 19 | `days` |
+| 20 | `custom_comparisons`; `heterogeneity`, with meta-analysis across segments and rollout |
+| 21 | `cate_targeting` |
+| 22 | `sequential`: registration, state and the tests |
+| 23 | `sequential_sizing` |
+| 24 | `specification`; `store` |
+| 25 | `warehouse_defs` |
+| 26 | `warehouse_reader`, with the CUPED warehouse routes |
+| 27 | `artifacts` |
+| 28 | `sitewide` |
+| 29 | `overlap` |
+| 30 | `dashboard`: what each view shows, from the same inputs |
+
+### Task 31: The shared comparer
+Lift the comparison rules, tally, refusal checks, summary and scorecard timing out of `pilot/tests/switchback_support.py` into `pilot/tests/compare_support.py`; turn the switchback directed tests into saved calls; collect the recorder changes the reference lanes asked for into one pass, with every saved output rewritten and only the intended differences shown. **Waits for:** 4 and all reference lanes. **Verify:** `python tests/compare_support.py switchback` prints `mismatches: 0`; the value-by-value sweep passes; every unit's `compare` prints `0 differences` after the recorder pass.
+
+### Task 32: The core's design
+`pilot/CORE.md`: the core's files, the one data structure between reading and computing, how a unit attaches (options, designs, sizing, extra columns) without the core importing units or units importing each other, and which combinations live where. Drafted from part 14 of the plain unit's note, then challenged by an independent reviewer before any code. **Waits for:** 5, 6. **Verify:** every option and design on `pilot/API.md` and every edge in `FEATURES.md`'s dependency column has a row saying where it lives; the reviewer's findings are answered on the tracker.
+
+### Task 33: The core: metrics, plan, `analyze`, results
+Units `plain` and `decisions` as core files, to the API page. **Waits for:** 7, 31, 32. **Verify:** the comparer prints `mismatches: 0` for both; the scorecard is on their result page; independent review with a fix round and a re-check.
+
+### Task 34: The core: segments, days and sizing
+Units `segments`, `days` and `planning` as core files, side by side in separate files once task 33's contract file exists. **Waits for:** 8, 18, 19, 33 (contract). **Verify:** as task 33.
+
+### Task 35: The standard and contributor rules amended
+One small pull request: rule 10 of the engineering standard names `analyze` and the promised names of the API page instead of the builders and `run`; rule 7's base class name is left to the switch-over; `AGENTS.md` "Rebuilding on the small core" says features are rebuilt in parallel beside today's package and replace it once, and what may change in `increment/` meanwhile. **Waits for:** 5. **Verify:** CI green; branch review answered; merged by the coordinator.
+
+### Task 36: Switchbacks finished
+`switchback`, `sbplan`, `sbplan_sim`, `sb_warehouse` on the finished core and the API page; the first unit to land. **Waits for:** 9, 10, 11, 33. **Verify:** as task 33, and its reference script rerun on the newest main shows only differences brought over.
+
+### Task 37: Each remaining unit's code
+One task per unit, added to the tracker when its note exists, in the order of `FEATURES.md` section 3. **Waits for:** that unit's answer key, 33, and the core pieces it uses. **Verify, for each:** comparer `mismatches: 0`; thousands of random inputs with no mismatch; `pilot/tests/test_boundaries.py` passes; one independent review by someone who wrote none of it, one fix round, one re-check; result page with the scorecard.
+
+### Task 38: Each unit lands, is frozen and brought to the standard
+One task per unit. A pull request to main merged by the coordinator; the lasting tests run with today's package unimportable; each change that alters a result listed on the progress page before it is made. **Waits for:** that unit's code. **Verify:** the scorecard's rows measured again after each step, every miss listed with its step.
+
+### Task 39: Preparing the switch-over
+A migration table from today's calls to the new ones; a row for every saved format today's package writes (saved runs, results, moments, unit-day artifacts, specifications, decision logs, sequential checkpoints) saying whether the new package reads it, how to re-create it, or that the user finishes on the old release; guidance for a sequential experiment in flight (finish on the pinned release). **Waits for:** 38 for every kept unit. **Verify:** every entry in `docs/reference/saved-formats.md` and every public name of today's package has a row.
+
+### Task 40: The switch-over
+Deletes today's package and `pilot/tests/against_today/`, gives the rebuilt package its name, releases. **Owner's.** Not started by the coordinator.
+
+## For the owner, not blocking
+
+- The one taste question on the API page: generic effect, scale and confidence columns in the default table.
+- Whether an alpha ships the new API as a labelled preview once the core and switchbacks have landed, so real users try it before every unit conforms. Recommended: yes.
+- After every batch of answer keys: one table with each unit's today's size, the note's estimate of the fresh size, what looks like a defect, and what a rewrite would not carry.
