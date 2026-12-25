@@ -96,6 +96,7 @@ STAGES: tuple[tuple[str, str, str, str], ...] = (
     ("Code", "Code", "writing the code", "checking the code"),
     ("Checked", "Checked", "reviewing the rebuilt code", "writing up the review"),
 )
+HOME_LINE = "This page lives in the Orca workspace 'Rebuild progress'."
 NAME_GAP = " · "  # feature names contain commas
 FOLD_OVER = 6  # a list of names longer than this is folded
 STATE_WORDS = {
@@ -876,6 +877,7 @@ def render_html(page: Page) -> str:
 <p class="eyebrow">Rebuilding increment</p>
 <h1>{esc(first)}</h1>
 <p>{second_html}</p>
+<p class="sub">{esc(HOME_LINE)}</p>
 <p class="updated">Updated {clock} <span id="age"></span></p>
 <p class="warn" id="stale" hidden>This page has stopped updating. The numbers below are from
 {clock} and may be out of date.</p>
@@ -925,7 +927,7 @@ def render_markdown(page: Page) -> str:
     )
     order = ", ".join(stage[0].lower() for stage in STAGES)
     lines = ["# Rebuild progress", "", f"**{page.sentences[0]}** {page.sentences[1]}", ""]
-    lines += [f"Updated {stamp}. This file is rewritten every minute.", ""]
+    lines += [HOME_LINE, "", f"Updated {stamp}. This file is rewritten every minute.", ""]
     for extra in (page.problem, page.note):
         if extra:
             lines += [f"> {extra}", ""]

@@ -7,7 +7,10 @@
       "note": "One item is still waiting on you: the pull request that adopts the new rules is ready for you to merge."
     },
     "2": {"status": "in_progress"},
-    "3": {"status": "in_progress", "note": "The API page is being drafted."},
+    "3": {
+      "status": "in_progress",
+      "note": "The API page is drafted and has been tried on two fresh readers. It is being revised from where they stumbled, and then comes to you."
+    },
     "4": {"status": "waiting"},
     "5": {"status": "waiting"},
     "6": {"status": "waiting"},
@@ -19,7 +22,7 @@
       "recommended": "merge."
     },
     {
-      "ask": "Read the API page when it is ready and say what you would change. It decides what every feature looks like to a user.",
+      "ask": "Read the API page and say what you would change. It will be ready for you shortly: it is being revised after two fresh readers tried it. It decides what every feature looks like to a user.",
       "recommended": ""
     },
     {

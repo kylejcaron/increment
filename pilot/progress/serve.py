@@ -5,7 +5,8 @@ Usage: serve.py [--port N] [--out DIR] [--root WORKTREE] [--scratch DIR]
 Each minute build.py runs in a fresh process, so edits to it or to state.json show up on the next
 build without a restart. A build that fails leaves the last good page in place; the page itself
 then shows that it has stopped updating. After a good build PROGRESS.md is copied to the worktree
-root, and the workspace's comment line follows the page's first sentence.
+root, and the comment lines of the worktree's workspace and of the workspace on the output
+directory follow the page's first sentence.
 """
 
 from __future__ import annotations
@@ -64,11 +65,11 @@ def copy_markdown(args: argparse.Namespace) -> None:
 
 
 class Comment:
-    """Keeps the workspace's comment line on the page's first sentence, at most every ten minutes."""
+    """Keeps one workspace's comment line on the page's first sentence, at most every ten minutes."""
 
-    def __init__(self, args: argparse.Namespace) -> None:
-        self.root = args.root
-        self.memory = args.out / ".comment.json"
+    def __init__(self, workspace: Path, memory: Path) -> None:
+        self.workspace = workspace
+        self.memory = memory
         self.orca = shutil.which("orca")
         self.sentence, self.at = "", 0.0
         try:
@@ -83,7 +84,7 @@ class Comment:
             return
         if now - self.at < COMMENT_EVERY:
             return
-        command = [self.orca, "worktree", "set", "--worktree", f"path:{self.root}"]
+        command = [self.orca, "worktree", "set", "--worktree", f"path:{self.workspace}"]
         command += ["--comment", sentence, "--json"]
         try:
             done = subprocess.run(command, capture_output=True, timeout=30)
@@ -94,14 +95,15 @@ class Comment:
             pass
 
 
-def keep_building(args: argparse.Namespace, comment: Comment, first: str) -> None:
+def keep_building(args: argparse.Namespace, comments: list[Comment], first: str) -> None:
     said, failing = first, False
     while True:
         started = time.monotonic()
         try:
             sentence = build(args)
             copy_markdown(args)
-            comment.follow(sentence)
+            for comment in comments:
+                comment.follow(sentence)
             if failing or sentence != said:
                 log(sentence)
             said, failing = sentence, False
@@ -131,18 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as error:
         print(f"Port {args.port} on this machine is not free: {error}", file=sys.stderr)
         return 1
-    comment = Comment(args)
+    comments = [
+        Comment(args.root, args.out / ".comment.json"),
+        Comment(args.out, args.out / ".comment-home.json"),  # the page's own workspace
+    ]
     first = ""
     try:
         first = build(args)
         copy_markdown(args)
-        comment.follow(first)
+        for comment in comments:
+            comment.follow(first)
     except Exception as error:  # the last good page is still worth serving
         log(f"first build failed; serving the last good page if there is one: {error}")
     log(f"Rebuild progress: http://127.0.0.1:{args.port}/  (this machine only; Ctrl+C stops it)")
     if first:
         log(first)
-    threading.Thread(target=keep_building, args=(args, comment, first), daemon=True).start()
+    threading.Thread(target=keep_building, args=(args, comments, first), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
