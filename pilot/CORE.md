@@ -130,7 +130,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Rulings
 
 - **Same behaviour first.** The core accepts what today accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
-- **A metric with no role** is reported unadjusted and decides nothing; that is today's `exploratory_metrics`. In a one-sided call such metrics are selected together, as today. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
+- **A metric with no role** is tested on the call's side, reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
 - **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms, and the segments form one family of their own, as today.
 - **A selected one-sided secondary** shows one end, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
