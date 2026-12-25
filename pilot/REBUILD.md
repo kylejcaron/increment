@@ -30,10 +30,10 @@ Every unit's result page reports these, measured the same way each time, with th
 | Easy API | public names the unit adds; keywords of its main call; lines of its first example | follows `pilot/API.md`; reported |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12 columns; 30 codes, 50 for the whole package |
 | Decoupled | imports from other units | none: a unit imports the core and itself |
-| Fast | seconds for every documented call; for the main call, at 1,000 and at 1,000,000 rows | the standard's rule 11: 2 for a planning call and for the main call at a million rows, 10 for any documented example. Where the method cannot meet it, a recorded decision with the measured time |
+| Fast | seconds for every documented call; for the main call, at 1,000 and at 1,000,000 rows | the standard's rule 11: 2 for a planning call and for the main call at a million rows, 10 for any documented example. A call over budget is a defect, listed with its measured time and the step that will meet it |
 | Small | source lines and statements against today's | the line fixed in the unit's spec |
 
-The pilot suite carries one check that a unit imports only the core and itself. No other gate is added.
+The pilot suite carries one check that a unit imports only the core and itself. From the plan's task 41 a required CI job runs the pilot suite, and the lasting tests without today's package, and the repository's layer checks cover the rebuilt package. No other gate is added.
 
 ## The human API
 
@@ -64,7 +64,7 @@ Two rules carry most of the weight:
 
 ## The core, and who owns what
 
-The risk in rebuilding many features at once is that each invents its own basics. Switchback analysis already did: it keeps its own plan, row, result and numeric pieces beside the core's. So the pieces more than one feature needs have one owner, the core lane, and are written once.
+The risk in rebuilding many features at once is that each invents its own basics. Switchback analysis already did: it keeps its own plan, row, result and numeric pieces beside the core's. So the pieces more than one feature needs belong to the core lanes, one owner per file, and are written once.
 
 | Piece | Owner | Until the core has it |
 |---|---|---|
@@ -126,5 +126,5 @@ The owner delegated merging and the programme's decisions to the coordinator on 
 | Routine noise | The main branch keeps changing under other work | References are saved at the tag. A reference script rerun on a newer commit lists exactly the behaviour to bring over |
 | Not proven is not broken | A unit misses its size line | It is reported as measured, with the step that will meet it; it is not dropped |
 | Recovery | A rewrite goes wrong | Each unit is one folder on a branch, landed by one pull request; before the cutover, deleting a folder undoes it |
-| Many hands | Lanes collide, or each builds its own basics | Separate files per lane, one integration branch, one owner for the core |
+| Many hands | Lanes collide, or each builds its own basics | Separate files per lane, one integration branch, one owner for each core file |
 | Usual way | A big rewrite replaces a working system in one step | Replace piece by piece, each checked against the old system while it still runs |

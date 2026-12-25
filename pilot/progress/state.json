@@ -26,7 +26,7 @@
     "What the new API looks like: one `analyze` call for every design, metrics as small functions of a column, a saved spec passed as one value, 24 promised names, and every default the same as today's. The page is `pilot/API.md` in the rebuild workspace."
   ],
   "being_decided": [
-    "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `level`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it."
+    "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `confidence`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it."
   ],
   "still_yours": [
     {"text": "Publishing a release.", "pending": false},

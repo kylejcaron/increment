@@ -15,7 +15,7 @@ No test per function, and no file of directed cases.
 
 ## What is shared, and not yours
 
-`pilot/tests/compare_support.py`, owned by the core lane, holds everything that does not vary by unit. Import it; do not copy it and do not edit it.
+`pilot/tests/compare_support.py`, owned by the comparer lane, holds everything that does not vary by unit. Import it; do not copy it and do not edit it.
 
 - **Loading.** The implementation under test is the module named by the environment variable `INCR_IMPL_{feature}`, default `incr.{feature}`. If it cannot be imported, every test fails with one clear line; tests do not skip. The reference script `pilot/cases/generate/{feature}_old.py` is executed unedited, with its imports from `increment` answered by your adapter.
 - **The rules**, which are the same for every unit: floats within the tolerance, null only with null (a NaN in a pandas frame is a null), counts exact in value, labels and booleans exact with the same type, rows matched by key with their number compared, a compared field missing from the new output a failure and not a skip.

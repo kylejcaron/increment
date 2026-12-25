@@ -46,8 +46,8 @@ Decided under the delegation, each open to being overruled:
 
 | File | Owner |
 |---|---|
-| the core: `pilot/incr/*.py` and the core's own folders | the core lanes (tasks 32 to 34), split by file |
-| the shared comparer `pilot/tests/compare_support.py`, the recorder `pilot/cases/generate/_record.py`, `pilot/tests/test_boundaries.py` | the comparer lane (task 31) |
+| the core: `pilot/incr/*.py` and the core's own folders | the core lanes (tasks 33 and 34), split by file; then one core lane beside task 37 |
+| the shared comparer `pilot/tests/compare_support.py`, the recorder `pilot/cases/generate/_record.py`, `pilot/tests/test_boundaries.py` | the comparer lane (task 31), which stays on for later units' changes beside task 37 |
 | `pilot/API.md`, `REBUILD*.md`, `CORE.md`, `RECIPE.md`, `pilot/recipe/`, `FEATURES.md`, `pilot/progress/state.json` | the coordinator |
 | a unit's spec and result page | the coordinator; there is one for the whole programme |
 | a unit's script, saved results, note, adapter, tests and code | that unit's lanes, in its own files; units grouped in one task below still have one file set each |

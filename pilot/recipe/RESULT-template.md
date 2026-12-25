@@ -54,7 +54,7 @@ Measured with the commands in `pilot/RECIPE.md`, on <date>, at commit <sha>.
 
 ## Carried from today although it looks like a defect
 
-Reproduced, not fixed. Each is a candidate for a later fix, one at a time, by the owner's decision.
+Reproduced, not fixed. Each is a candidate for a later fix, one at a time, as a recorded decision the owner can overrule.
 
 - <behaviour>: <evidence, with the section of the note>.
 - **Differences left because today is the one in error:** <each with the evidence, or "none">.

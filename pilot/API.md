@@ -83,7 +83,7 @@ Primaries share `alpha` between them, and between treatment arms when there are 
 There is one decision, however many arms. The first line that holds, in any treatment arm, gives the verdict:
 
 1. `not_evaluated`: no primary is declared, a primary's row is unavailable, or the call has `by`.
-2. `block`: a primary is inconclusive or worse.
+2. `block`: a primary is inconclusive or worse, or its direction is not established.
 3. `not_evaluated`: a two-sided primary has no `better`, or a guardrail's row is unavailable.
 4. `block`: a guardrail is not shown to be no worse, the arm sizes do not fit the declared allocation, or they could not be checked because `allocation` and `scheme="independent"` were not both declared.
 5. `pass`.
