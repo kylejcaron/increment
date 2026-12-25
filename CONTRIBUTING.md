@@ -103,8 +103,8 @@ then rerun `make install`. Hook execution must not depend on a disposable
 checkout's `.venv`. Inspect existing custom/legacy ownership before installation;
 never force-replace shared hooks while active worktrees are unprepared.
 
-The pre-push checks run lint, type-checking, a warning-only `test-weakening`
-report and `prepush-tests`. The latter runs the changed unit tests, uses
+The pre-push checks run lint, type-checking and `prepush-tests`. The latter
+runs the changed unit tests, uses
 pytest-testmon after seeding its database from the unit tier, and records a
 successful receipt keyed by the tree and merge base so identical pushes skip
 testing. A push whose only new commits are merges runs the user-facing text
@@ -158,8 +158,8 @@ branch-protection activation is an owner gate.
 
 Pull requests run the full fast tier in three Python 3.12 shards and the unit
 tier on Python 3.14; pushes retain the 3.12–3.14 fast matrix. `ci-ok` requires
-the newest-Python unit job for pull requests. Python 3.12 fast coverage remains
-available for approved test reductions.
+the newest-Python unit job for pull requests. A pull request collects Python
+3.12 fast coverage only while it carries the `test-reduction-approved` label.
 
 The Python 3.12 fast shards upload optional executed-code coverage artifacts.
 After the required jobs, `ci-ok` combines matching shard artifacts and
@@ -200,7 +200,8 @@ Jupyter Notebook, JupyterLab, or ipywidgets.
 CI measures import reach with `uv run --no-sync python scripts/import_reach.py --summary`; run the same command locally to inspect module counts and import times for each supported entry point. Pass explicit module names to measure a subset, or use `--json PATH` to save the results as JSON.
 
 `make lint` checks deferred imports within `increment/` and runtime import cycles against `tests/deferred_imports_baseline.txt`. An import is deferred when it sits in a function, lambda or generator-expression body; decorators, default arguments and a generator's outermost iterable run eagerly. Imports also add edges to ancestor packages whose `__init__.py` executes, except the top-level `increment` lazy public facade. Importing a submodule of a package that encloses the importing module (`from . import sibling`, `import increment.p.sibling` inside `increment.p.child`) adds no cycle edge to that package, because its `__init__.py` is already running; an explicit import of the package itself, or of a name it defines, does. A package `__init__.py` that re-exports its submodules is therefore a cycle only when one of them imports from the package or a path through other modules leads back to it. Removing an import or cycle may shrink the baseline with `uv run python scripts/check_deferred_imports.py --update`; growing it requires a reason in the pull request. The cycle check compares whole component sets, so shrinking a cycle requires `uv run python scripts/check_deferred_imports.py --update` in the same PR; growing it requires a reason in the pull request.
-Policy: see AGENTS.md › Tests.
+Policy: see AGENTS.md › Tests and rule 12 of the
+[engineering standard](docs/development/engineering-standard.md).
 
 #### Test categories and runtime expectations
 
@@ -239,9 +240,7 @@ order and shared caches; use `--unit-cpu-budget-enforce` to opt into failures.
 Stale baseline entries are notes for removal. Focused `make test` runs do not
 enable measurement by default.
 Stress alone remains in the functional-slow tier; an inferential capacity
-campaign also carries numerical certification. Moving tests outside routine CI
-requires an executable, required gate for relevant changes and a scheduled/release
-route, with failure evidence retained; a label or proposed workflow is insufficient.
+campaign also carries numerical certification.
 Monte Carlo and deterministic numerical certification are excluded from fast
 and functional-slow. The certification job requires relevant changes selected
 from the `tach.toml` module graph, while the nightly runs both scientific
@@ -283,6 +282,17 @@ The parameter-recovery, numerical-certification, scientific and examples tests
 also carry `slow`; the marker expressions keep their purpose-specific gates
 separate. `pytest-timeout` supplies the 300-second per-test hang guard. There
 are no tier-level wall-clock budgets.
+
+The remaining registered markers select or exempt, and define no tier:
+`creates_tables` exempts a query test that intentionally leaves tables on the
+shared connection from the no-stray-tables guard; `compatibility(id)` links a
+test to one scenario of the compatibility reference; `warehouse_postgres`,
+`warehouse_snowflake` and `warehouse_bigquery` select the live probes under
+`integration/warehouse_execution/` (Nox sessions `tests_warehouse_<backend>`);
+`warehouse_compile` selects SQL compilation without execution
+(`tests_warehouse_compile_snowflake`, `tests_warehouse_compile_bigquery`);
+`benchmark` selects `make benchmark`; `grid(reason)` is described under
+[Resource and behavior guards](#resource-and-behavior-guards).
 
 Use the locked test dependencies. Pytest 9.2 fixes
 [nested fixture resolution for mixed file selections](https://github.com/pytest-dev/pytest/issues/14964);
@@ -371,14 +381,11 @@ and, before committing, run the test modules the change touches.
 Affected checks are local feedback, not a replacement for required slow,
 parity, fixtures, public-smoke, documentation, scientific or full-suite gates.
 CI is the authoritative full-suite gate. The pre-push hook runs lint,
-type-checking, the warning-only weakening report and changed unit tests through
+type-checking and changed unit tests through
 `prepush-tests`; it skips a successful receipt for an identical tree and merge
 base. A push whose only new commits are merges runs the user-facing text checks
 instead of the unit tests. Pushes MAY use `git push --no-verify`, with CI as the
-required gate.
-CI accepts test-reduction approval only through the `test-reduction-approved`
-PR label; local checks continue to accept the `Test-Reduction-Approved:`
-trailer on a reducing commit. `make check` is an optional broader local check.
+required gate. `make check` is an optional broader local check.
 Send pytest options through `PYTEST_ARGS` when using Make targets.
 
 For an optional local inner loop, run `make test-changed` to use
@@ -392,30 +399,14 @@ aggregate module/fixture costs, collection/startup and interrupted tests.
 These thresholds trigger investigation, not flaky timing failures. Retag only
 after representative runs and inspect shared fixture/setup costs.
 
-Record each family's contract, current source anchor, expensive workload,
-disposition (keep, optimize, split, reclassify or remove genuinely redundant
-coverage), required execution gate and exact parameter identities. Group
-shared causes without overlooking expensive boundary variants. Keep small
-deterministic witnesses in the routine tier; preserve full campaign
-assertions, seeds, repetitions and tolerances separately. A small smoke does
-not establish empirical coverage. Update marker selection, campaign scripts,
-references and CI consumers together so reclassification cannot lose tests.
-Use the existing `calibration/` directory for full certification campaigns
-when appropriate; it is outside ordinary pytest collection.
-
 Compare library-computed diagnostic readings within their declared numerical
 reproduction budget, not bitwise. Frozen manifest bytes, scientific settings,
 decisions and benchmark inputs remain exact; reproduction error is not
 statistical tolerance.
 
-Marker-only retags require collection and exact selected/deselected identity
-checks, not rerunning test bodies or statistical campaigns. Collect changed
-files with the marker filter cleared, then verify every affected tier and
-the full inventory so no case disappears. Run focused execution when test
-bodies, fixtures, assertions or selection/guard logic change. Batch those
-checks at meaningful milestones rather than after each decorator edit.
-
 #### Test economy
+
+What to test, and how much, follows rule 12 of the engineering standard.
 
 The suite's cost is item count. On 2026-11-01 two complete local runs of each
 tier (Python 3.13, four workers, shared host) recorded 22,019 collected items:
@@ -426,35 +417,6 @@ certification items were not re-recorded. Collecting the tree takes 35–45
 seconds per process locally and close to a minute per xdist worker in every CI
 shard, so item count and shard wall time are the budgets to watch, not CPU.
 These numbers date quickly; the duration files under `.github/` are current.
-
-Tier intent:
-
-- `fast` is the PR gate: unit plus in-process `integration` (DuckDB, Ibis,
-  dataframe entry points). Keep each shard around ten minutes of wall time;
-  add shards before trimming tests.
-- `slow` holds deterministic functional work: large-N parity, power
-  enclosure, artifact replay, dashboard capture. Same shard target.
-- `exhaustive` holds the complete cross-source grids: parity cases outside
-  `PR_PARITY_CASES`, matrix cells outside `matrix.pr_matrix_cells()`,
-  preflight cells beyond one per recorded refusal hazard, every declared
-  evidence coordinate, and large QR workloads and sweeps. Every PR keeps a
-  covering subset; moving a check here needs a fault proof that a PR-selected
-  test catches the same defect.
-- `numerical_certification` runs on PRs only when certified modules change;
-  `parameter_recovery` is nightly. Neither moves into `fast` or `slow` to
-  see it on a PR.
-
-Test layers, by what they own:
-
-| Layer | Marker | Owns | Budget |
-| --- | --- | --- | --- |
-| Unit | none | pure logic, compiled SQL text, consumers on frozen evidence | milliseconds |
-| Contract | `integration` | one boundary on tiny data: a loader answering one evidence request kind; a lifecycle step | under 1 s |
-| Journey | `integration` or `slow` | one real end-to-end path per readout kind and source family | under 30 s |
-| Exhaustive | `slow` and `exhaustive` | the full scenario × source matrix, every declared evidence coordinate, large workloads and sweeps | main pushes, nightly, relevant PRs |
-
-Budgets are review triggers and the per-layer duration ratchet, never timing
-assertions.
 
 To inspect the fast-tier test items selected by representative one-file changes,
 run `uv run --no-sync python scripts/selection_probe.py`. The probe reports the
@@ -478,20 +440,6 @@ Where new tests go:
 - Power-planning and parity work over large N belongs in `slow`; a fast-tier
   sentinel is one representative case, not a grid.
 
-The sequential screen and fitted-evidence shape grids have been collapsed to
-retained boundary cases plus a property. The parity matrix selects one cheapest
-cell that runs per supported capability on PRs, plus refusal-hazard cells; the
-full grid runs nightly. Do not restore the collapsed grids. Any `parametrize`
-that expands past twelve items
-becomes boundary cases plus a property or carries `@pytest.mark.grid("<reason>")`.
-Check with `--collect-only -q` on the changed file.
-
-Preflight parity checks build each `(cell, source)` once and exercise every
-recorded refused method against that binding. Keep each method's refusal code,
-context checks and no-read assertion; isolate its read tracking so one method
-cannot affect the next. A failure anywhere in a method's checks must identify
-the cell, source and failing method while preserving the original traceback.
-
 Frozen evidence checks acquire each declared source coordinate once and retain
 only materialized inputs. Estimator and readout checks consume distinct input
 representations with their complete configurations, against unchanged historical
@@ -509,12 +457,6 @@ remove branch commits from `main`'s ancestry. Fetch the tags with
 `git fetch origin 'refs/tags/evidence-capture/*:refs/tags/evidence-capture/*'`
 when running those checks in an existing checkout; CI's full-history checkout
 fetches them. Capture SHAs, fixture contents and integrity checks stay unchanged.
-
-Hash receipts must own the preimage of their actual protocol, not a similarly
-named digest. Preserve complete archived metadata while independently checking
-current source and family identities; comparison-only version projections must
-not modify real results. See the [fixture ownership rules](tests/evidence_fixtures/FAULTS.md#frozen-input-and-readout-ownership)
-for raw-byte, warehouse aggregate and current-only scope boundaries.
 
 Red check: every new test is observed failing before it is accepted. For a
 bugfix, run it against the pre-change code; for new code, introduce a
@@ -535,12 +477,6 @@ local resource limits, never as a per-push step. Survivors are reported, not
 fixed, unless the task is about them. When a campaign exists, a new test
 should kill a mutant no prior test killed; otherwise the PR names, in one
 line per test, the bug it catches that no existing test catches.
-
-Long descriptive names and one behavior per test are the house style; do not
-merge tests to shorten names. The duplication to remove is two tests no
-single-line mutant can separate, which only a per-test kill matrix shows.
-Audit the three modules with the highest test-LOC-to-source ratio once per
-release cycle and after any change that adds more than 200 items.
 
 #### Resource and behavior guards
 
@@ -593,37 +529,10 @@ H5 limits literal `parametrize` fan-out: over twelve expanded cases require
 boundary cases plus a Hypothesis property or a reasoned `@pytest.mark.grid`.
 Existing literal-grid exceptions are recorded under `# H5` in
 `tests/test_hygiene_allowlist.txt`; that baseline can only decrease.
-`grid(reason)` is registered in `pyproject.toml`. No item count is committed.
-The `item-increase-reason` check collects the pull request's merge base and
-head and compares unit, fast, slow and all item counts; a tier that rises
-requires a PR-description line `tests: +N items — <reason>` with `N` at least
-that rise (always spelled `items`). Lower counts need nothing.
-`make check-items BASE=<ref>` prints the same comparison for the working tree.
-Computed grids are reported separately from the literal fan-out check.
-
-Together, the weakening check reports fewer test functions or assertions,
-requiring owner approval. Local checks accept a `Test-Reduction-Approved:`
-trailer on each reducing commit; CI ignores commit trailers and requires the
-PR owner to apply the `test-reduction-approved` label. The item ratchet reports
-more collected items or a literal grid over 12 without `grid` (requiring a
-stated reason); collapsing a grid to boundary cases plus a property lowers
-items and keeps functions, passing both.
-
-The pre-push `test-weakening` hook runs
-`scripts/check_test_weakening.py`. It checks whole-tree test-function and
-assertion counts and reports added skip/xfail behavior, loosened tolerances,
-reduced Hypothesis `max_examples` and raised timeouts. Assertion counts include
-`assert` statements and recognized assertion calls such as `pytest.raises`,
-`pytest.warns`, `pytest.approx` and testing-library `assert_*` functions.
-The check command returns `1` for findings and `2` for invalid arguments, base
-or repository. The pre-push hook turns findings into a warning and exits
-successfully; the required CI job remains the gate for the PR.
-Locally, only a `Test-Reduction-Approved:` trailer on the reducing commit
-approves its findings; it cannot approve working-tree findings. CI ignores
-trailers and approves committed findings only when the PR has the
-`test-reduction-approved` label. Because counts are whole
-tree totals, a deletion can be offset by an unrelated addition in the same
-commit; review the diff as well as the check output.
+`grid(reason)` is registered in `pyproject.toml`.
+`make check-items BASE=<ref>` prints the collected item counts of each tier at
+the merge base and in the working tree, and lists parametrized tests over
+twelve items without a `grid` marker. It is a report and fails nothing.
 
 `make mutate CAMPAIGN=<name> [KILL_MATRIX=1]` runs an on-demand mutation
 campaign through the slot wrapper; mutation evidence is not a per-push step.
@@ -799,6 +708,26 @@ pushes and nightly full/weekly floor matrices. `ci-ok` validates every selected
 fast shard and required conditional gate. It combines Python 3.12 fast-shard
 coverage as advisory; cross-platform wheel smoke runs for packaging-related PR
 changes and on pushes.
+
+Each job `ci-ok` requires has a local route:
+
+| Job | Local route |
+| --- | --- |
+| `lint` | `make lint`, `uv run ty check`, and with `uv run python`: `scripts/check_doc_references.py --check --collect`, `scripts/render_capability_table.py --check`, `scripts/render_error_codes.py --check`, `scripts/import_reach.py --summary`; and `uv run --project packages/metric-definitions --locked --python 3.12 pytest -q packages/metric-definitions/tests/test_definitions.py` |
+| `test`, `unit-newest` | `make test-fast`, `make test-unit` |
+| `slow` | `make test-slow` |
+| `exhaustive` | `make test-exhaustive` |
+| `duration-ratchet` | None; it reads the shard reports with `scripts/duration_report.py` |
+| `compile-registry` | `make test-tier TIER=compile-registry` |
+| `tooling` | `make test-tier TIER=tooling` |
+| `build` | `uv build --sdist --wheel --out-dir dist`, `uvx twine check --strict dist/*`, the two wheel-smoke commands below, `make test-doc-snippets`, `uv run --with nox nox -s docs` |
+| `changes` | None; it decides which conditional jobs run |
+| `warehouse-postgres` | `uv run --with nox nox -s tests_warehouse_postgres` against a scratch PostgreSQL 16 |
+| `numerical-certification` | `make test-numerical-certification` |
+| `wheel-smoke-macos`, `wheel-smoke-windows` | `uv build --wheel --out-dir dist` into an empty `dist/`, then `uv run --with nox nox -s wheel_smoke`, then `uv run --with nox nox -s wheel_smoke_demo -- --candidate-core` |
+| `core-install` | [Isolated core-test install](#isolated-core-test-install) |
+| `assignment-sdks` | `python scripts/check_assignment_vectors.py`; `npm ci`, `npm run lint`, `npm run typecheck` and `npm test` in `sdks/assignment-js`; `npm ci` and `npm run qualify` in `integration/assignment_sdks`. It runs when assignment code, the SDKs, their documentation or the build files change |
+
 PostgreSQL runs on a PR when a change touches the transitive `tach.toml`
 dependency closure of `increment.query`, `integration/warehouse_execution/`,
 a test helper the PostgreSQL suite imports, build or workflow files, or an
@@ -988,20 +917,16 @@ one job. Its exhaustive tier runs in four shards split by
 upgrades the lock and every shard installs it, so the shards collect the same
 tests.
 
-
 #### Refusal registry gate
 
-Register each refusal lookup key in the registry bound to its caller's
-`raiser(...)`; registration in another module does not satisfy that dispatcher.
-Keep intentional aliases pointing to the canonical spec. The gate checks local
-registration and statically known template keys:
+Today's package registers each refusal lookup key in the registry bound to its
+caller's `raiser(...)`. After changing a refusal, run the gate and regenerate
+the error-code page; the `lint` job fails on a stale page:
 
 ```bash
 make test TESTS='tests/test_refusal_drift.py tests/test_refusal_uniqueness.py tests/test_error_code_catalogue.py tests/test_refusal_gate.py'
+uv run python scripts/render_error_codes.py
 ```
-
-Dynamic keys are reported as statically unknown and require public
-producer/dispatcher coverage; this gate is not a global refusal catalogue.
 
 ### Backend verification
 
@@ -1294,39 +1219,20 @@ repository owner must create and activate that label. The existing
 `documentation` label remains for documentation-only release notes.
 
 ### Capability composition
-Policy: see AGENTS.md › Making a change.
 
-Every public capability declares its behavior for every metric type in
-`tests/compatibility_catalog.py`, with enforcement in
-`tests/test_composition_matrix.py`. When adding a capability or metric type:
-
-1. Add every required matrix cell.
-2. Classify it as supported, refused, structurally inapplicable, or a known
-   gap.
-3. Back the classification with an executable probe.
-4. Update the authoritative bindings in `tests/capability_entry_point_catalog.py`
-   and their consumer/parity evidence; regenerate the path-by-capability page
-   with `uv run python scripts/render_capability_table.py`, then run it with
-   `--check`. Use `scripts/probe_capability_table.py --case <id>` to exercise
-   the named scenario, not to transcribe a second capability table.
-5. Decide where the refusal lives. A rule that does not depend on the data
-   source goes in the shared readout gate (`validate_request` and its owners).
-   Declare it in `GATE_POLICY` in `tests/test_source_capabilities.py` when it
-   varies over that table's axes (metric type, option, view). Rules a source
-   fixes at construction (sequential, observational, encouragement) are outside
-   those axes; the arm-contract sweeps in `tests/test_refusal_uniqueness.py` and
-   the pair cells in `tests/compatibility_catalog.py` own them. Add a
-   same-code-from-every-source test to `tests/test_refusal_uniqueness.py`.
-   A rule that every source expresses through its declared `capabilities` and
-   `breakouts` (grain, breakout dimension) is also shared:
-   `validate_readout_source` raises it under a `readout.source.*` code. Only a
-   limitation specific to one adapter is raised by that adapter under its own
-   `source.*` code and recorded in the enumerated parity harness
-   (`tests/parity_harness/`).
-
+`tests/test_composition_matrix.py` checks that every capability of today's
+package declares its behavior for every metric type in
+`tests/compatibility_catalog.py`. After changing a capability, update its
+cells there and its bindings in `tests/capability_entry_point_catalog.py`
+(a new capability also needs its probe in `tests/test_composition_matrix.py`),
+then regenerate the path-by-capability page with
+`uv run python scripts/render_capability_table.py` (the `lint` job runs it
+with `--check`) and the compatibility reference with
+`uv run python scripts/render_compatibility.py` (`nox -s docs` checks it in
+the `build` job).
 
 ### Adding a method or design
-Policy: see AGENTS.md › Making a change.
+Policy: see AGENTS.md › Rebuilding on the small core and › Making a change.
 
 Have an approved tracking issue before implementing a new estimator, inference
 route, or experiment design: a Kata issue for maintainers and automated
@@ -1350,61 +1256,10 @@ A new method needs all of the following:
    as defined under [evidence status](docs/validation.md#evidence-status)).
    State assumptions and guarantee strength publicly; `none stated` does
    not imply coverage or calibration.
-3. **Interactions classified.** For CUPED, ratio metrics, clustering,
-   sequential inference, winsorization, breakouts, and multiplicity roles, give
-   every applicable combination one status: `supported`, `source_limited`,
-   `construction_limited`, `unfinished`, `unsound`, or `not_expressible`. The
-   statuses are defined in the [evidence status](docs/validation.md#evidence-status)
-   table. A mathematically invalid combination is `unsound` and carries its
-   derivation; it is not missing engineering. A missing implementation is
-   `unfinished` and is tracked in an issue, not in the limitations page.
-4. **Planning matches runtime.** Where the planner and the runtime derive the
-   same quantity, an equivalence test at matched inputs.
-5. **Ingress parity.** For a capability reachable through `run(experiment,
-   reader)`, a row or axis value in the enumerated
-   [parity matrix](tests/parity_harness/COVERAGE.md) with a stated disposition
-   for each of the six builder ingresses (`from_frame` summary and panel
-   shapes, `from_definitions`, `from_unit_day_artifact`, `from_moments`,
-   `from_switchback_frame`). A
-   standalone family (for example `estimate_policy_contrast` over a
-   `LoggedTrace`, or a power solver) does not belong in that matrix; it
-   enumerates parity across its own public ingresses instead. Path presence
-   alone is not evidence of parity.
-   Every PR selects the cheapest cell with a running ingress for each supported
-   `(metric, method, design)` capability (`matrix.pr_matrix_cells()`), plus one
-   cell per recorded preflight-refusal hazard
-   (`tests/parity_harness/preflight_hazards.json`, regenerated by
-   `scripts/record_preflight_hazards.py` when a refusal's code, context keys or
-   stage changes). Only `INCREMENT_PARITY_MATRIX=full` generates the remaining
-   primary cells, marked `exhaustive`; all asymptotic-retention variants are
-   collected in both scopes, with non-PR variants marked `exhaustive`.
-   `make test-all`, the nightly, the weekly tenfold run and the weekly
-   dependency-floor run set it. PRs select one cheapest running
-   asymptotic-retention cell per code path. Non-parametrized
-   parity tests always run; see the coverage page for counts.
-6. **An independent reference.** Either a frozen comparison against a
-   third-party tool or independent primitive under `tests/oracles/`, or a
-   justified independent construction check (an enumeration or an exact
-   derivation that shares no code with the implementation). Record it in the
-   [reference inventory](docs/validation.md#reference-inventory) with its
-   tolerance and the regimes it does not cover. If no matched reference
-   exists, add a row to
-   [methods without an independent reference](docs/validation.md#methods-without-an-independent-reference)
-   with its status, guarantee, basis, and ingress coverage, and add an
-   [unvalidated regimes](docs/validation.md#unvalidated-regimes) entry where a
-   specific regime remains unstated, rather than leaving the gap unstated.
-7. **Stable refusals and bounds.** A coded refusal for each expressible
-   unsupported variant, raised before data is loaded. A hazard that does not
-   depend on the source gets the same code on every ingress path; a limitation
-   specific to one adapter (`source_limited`) keeps its own `source.*` code.
-   Enforce deterministic operational ceilings where complexity, numerical
-   validity, or resource safety justifies them. Report measured latency and
-   memory with their environment and input scope; measurements alone do not
-   justify arbitrary wall-clock or memory refusals for every method.
-8. **A complete change.** Examples, guides, the
-   [compatibility reference](docs/guides/compatibility.md), the path-by-capability
-   table, and fixtures updated together, following
-   [Capability composition](#capability-composition) above.
+3. **Evidence, errors and tests that follow the
+   [engineering standard](docs/development/engineering-standard.md).** Rule 5
+   decides whether the method is supported or experimental, rule 7 its errors
+   and rule 12 its tests.
 
 These conditions do not require every existing method to be validated before a
 new one is added, and a missing external case study is recorded as absent, not

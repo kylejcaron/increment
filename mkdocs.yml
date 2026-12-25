@@ -117,6 +117,7 @@ nav:
       - Assignment Protocol v1: reference/assignment-protocol-v1.md
       - Saved Formats: reference/saved-formats.md
   - Development:
+      - Engineering Standard: development/engineering-standard.md
       - Extending Estimators and Evidence: development/adding-an-estimator.md
       - Retained State: development/retained-state.md
   - API Reference: api.md
