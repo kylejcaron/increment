@@ -9,7 +9,7 @@
 | | Today's package (`increment`) | Pilot (`incr`) |
 |---|---|---|
 | Source lines for this path | 37,705 loaded in `query` and `semantics` (155,642 loaded in all, 225 modules) | 524 new (1,551 in all, 9 modules) |
-| Statements executed on the cases | 21,575 (5,310 in `query` and `semantics`) | 509 (276 in the two files this slice touches) |
+| Statements executed on the cases | 21,575 (5,310 in `query` and `semantics`) | 511 (278 in the two files this slice touches) |
 | Public names | not counted | 4 new, 27 in all |
 | What a user writes first | a directory of YAML definitions and a catalog file | about twelve lines of Python |
 | SQL statements per analysis | not measured | 1; no table is created |
