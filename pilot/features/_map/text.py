@@ -1,6 +1,6 @@
 """The hand-written columns and tables of pilot/FEATURES.md."""
 
-# unit -> (what a user does, entry points, guides and reference pages, depends on,
+# unit -> (what a user does, entry points, guides and reference pages, core pieces it needs,
 #          results fixed or random, warehouse path, status)
 META: dict[str, tuple[str, str, str, str, str, str, str]] = {
     "plain": (
@@ -9,14 +9,14 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "guides: quickstart, metric-types, reading-results, refusals, choose-a-method; reference: result-fields, error-codes",
         "none",
         "fixed by inputs",
-        "yes (rewritten, DuckDB only)",
-        "**Rewritten** (`pilot/incr/`, `pilot/RESULT.md`). Not carried: small-count guards and exact conversion inference (unit `conversion-exact`), clusters, missing-value repairs (`impute`), `moments_from_summaries`, more than one covariate (unit `cuped`).",
+        "yes (first pilot, DuckDB only)",
+        "**Core file** (plan task 33). The first pilot (`pilot/incr/`, `pilot/RESULT.md`) left out: small-count guards and exact conversion inference (unit `conversion-exact`), clusters, missing-value repairs (`impute`), `moments_from_summaries`, more than one covariate (unit `cuped`).",
     ),
     "conversion-exact": (
         "Gets exact intervals, p-values and sample sizes for a conversion or retention rate when counts are small.",
         'the `plain` calls with a conversion or retention metric (`InferenceSpec`); `power.required_sample_size`, `achieved_power`, `minimum_detectable_effect` with `ArmPlanningProcedure.standard("conversion")`; result `BinomialConfidenceSet`',
         "guides: metric-types (Conversion), power-analysis (first example); reference: planning-methods, result-fields",
-        "plain; planning for the sizing half",
+        "`plain`; `planning` for the sizing half",
         "fixed by inputs (exact counting)",
         "yes, no code of its own: counts come from any reader",
         "Not started. `incr` uses the formulas and names this as left out.",
@@ -25,7 +25,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Compares a quantile such as p90 latency between arms.",
         '`MetricSpec(type="quantile")` or YAML `type: quantile`, then `run`; sizing through `power.*` with a quantile baseline',
         "guides: quantile-metrics, metric-types; reference: planning-methods",
-        "plain; planning for sizing; uses the exact-arithmetic file `estimation/_certified.py`, which sits in `sequential`",
+        "`plain`; `planning` for sizing",
         "fixed by inputs",
         "yes (per-unit values from definitions or an artifact; saved moments refuse)",
         "Not started.",
@@ -34,25 +34,25 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Reads the comparison separately for each value of a segment column.",
         "`from_frame(..., breakouts=[...])`, `View.breakout`, `run(...).readout(view)`; `workflows.breakout_summaries`, `factor_summaries`; results `BreakoutEstimates`",
         "guides: reading-results, experiment-specifications, heterogeneity-and-rollout (first step); reference: result-fields, family-inference",
-        "plain; decisions for the correction across segments",
+        "`plain`; `decisions` for the correction across segments",
         "fixed by inputs",
         "yes",
-        "**Partly rewritten** inside `plain`: one breakdown column, each segment analysed on its own. Missing: correction across segments, exploratory rows, conversion, encouragement and sequential segment rows, `breakout_summaries`.",
+        "**Core file** (plan task 34). The first pilot has one breakdown column, each segment analysed on its own. Missing: correction across segments, exploratory rows, conversion, encouragement and sequential segment rows, `breakout_summaries`.",
     ),
     "days": (
         "Supplies one row per unit per day and reads results day by day, as of each day, over a window after exposure, or as retention.",
         '`from_frame(shape="panel", date=, exposure_date=)`, `View.daily`, `View.asof`, `MetricSpec(type="retention")`, `window_days`; results `DailyMetricValues`, `DailyLiftEstimates`',
         "guides: metric-types (Retention; windows on the panel path), data-model; reference: result-fields",
-        "plain; segments (shares `breakout/estimates.py`); decisions",
+        "`plain`; `segments` (shares `breakout/estimates.py`); `decisions`",
         "fixed by inputs",
         "yes (`query/_native_day_source.py`, `query/_day_offsets.py`)",
-        "Not started. `incr.warehouse` builds one fixed window per unit; it has no daily or as-of views and no retention bands.",
+        "**Core file** (plan task 34). The first pilot builds one fixed window per unit in the warehouse; it has no daily or as-of views and no retention bands.",
     ),
     "custom-comparisons": (
         "Plugs in a statistic of their own and lets the package choose the units and outcomes it runs on.",
         "`run(..., comparisons={...})` with `estimators.UnitComparison`, `PairwiseComparison`, `ComparisonResult`, `ComparisonUnavailable`, `ComparisonResults`",
         "guides: custom-comparisons",
-        "plain; segments and days for comparisons by segment or by day",
+        "`plain`; `segments` and `days` for comparisons by segment or by day",
         "fixed by inputs unless the user's statistic draws",
         "yes, where the reader can supply per-unit rows",
         "Not started.",
@@ -61,25 +61,25 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Uses pre-experiment data, or a frozen prediction (CUPAC), to narrow intervals.",
         "`CupedCovariate`, `CupedCovariateBinding`, `MethodSpec`, `Method` with a CUPED adjustment; several or categorical covariates; a prediction column as the covariate",
         "guides: cuped, cupac; reference: variance-reduction",
-        "plain; warehouse for the warehouse routes",
+        "`plain`",
         "fixed by inputs",
-        "yes (`query/cuped.py`, `query/_cuped_cells.py`, `query/_cuped_qr.py`)",
-        "**Partly rewritten** inside `plain`: one pre-period covariate. Missing: several and categorical covariates and their inference, saved CUPED evidence, the warehouse routes.",
+        "yes (`query/cuped.py`, `query/_cuped_cells.py`, `query/_cuped_qr.py`), built with `warehouse_reader`",
+        "First pilot only: one pre-period covariate. Missing: several and categorical covariates and their inference, saved CUPED evidence, the warehouse routes. Factor absorption becomes a categorical covariate here.",
     ),
     "winsor": (
         "Caps extreme values of a mean metric at a fixed value or a pooled percentile.",
         '`Winsorization`, `MetricSpec(winsorization={"upper_value": ...})` or `{"upper_percentile": ...}`; results `WinsorConfidenceSet`, `BootstrapReference`, `WinsorPermutationTest`',
         "guides: metric-types (Winsorization); reference: variance-reduction, result-fields",
-        "plain",
+        "`plain`",
         "fixed cap: fixed by inputs; percentile cap: seeded random draws (bootstrap and permutation)",
         "yes",
-        "Not started.",
+        "Not started. Fixed upper and lower caps are kept; percentile caps are retired.",
     ),
     "sequential": (
         "Registers a monitoring plan before looking, then decides at each look without inflating false positives; sizes such a plan.",
         "`estimators.SequentialRegistration`, `SequentialModel`, `SequentialCell`, `AlwaysValid`, `AsymptoticMean`, `capture_sequential_snapshot`, `estimate_sequential`, `declare_sequential_freeze`, `snapshot_from_json`, `fit_predeclared_adjustment`; `workflows.capture_sequential`, `sequential_snapshot`; `power.*` with a sequential procedure",
         "guides: sequential-inference, power-analysis; reference: sequential-contracts",
-        "plain; decisions; planning for the sizing half",
+        "`plain`; `decisions`; `planning` for the sizing half",
         "fixed by inputs",
         "yes (`query/sequential_capture.py`)",
         "Not started.",
@@ -88,16 +88,16 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Declares which metrics decide, which are guardrails and how many comparisons are made, and gets adjusted intervals and a verdict.",
         "`AnalysisPlan`, `MultiplicitySpec`, `ExperimentMetric`, margins for guardrails; `RunResult` verdicts; `workflows.compiled_decision_plan`; `estimators.select_exploratory_family`, `exploratory_family_exclusion`; `store.DecisionLog`",
         "guides: multiplicity, metric-types (Margins), reading-results; reference: family-inference",
-        "plain",
+        "`plain`",
         "fixed by inputs",
         "same on every reader",
-        "Not started.",
+        "**Core file** (plan task 33). Not started.",
     ),
     "bayes": (
         "Supplies a prior and reads posterior probabilities beside the usual result.",
         "`run(prior=...)`, `MetricSpec(prior=...)`; `estimators.Normal`, `MixturePrior`, `StudentTPrior`, `RelativeLiftPrior`",
         "guides: priors-and-decisions; reference: bayesian-results",
-        "plain",
+        "`plain`",
         "fixed by inputs",
         "same on every reader",
         "Not started.",
@@ -106,25 +106,25 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Before launch, finds the sample size, the power or the smallest detectable effect.",
         "`power.required_sample_size`, `achieved_power`, `minimum_detectable_effect`, `power_curve`; `Baseline`, `PowerDesign`, `ArmPlanningProcedure`; `workflows.planning_baseline`",
         "guides: power-analysis; reference: planning-methods",
-        "plain",
+        "`plain`",
         "fixed by inputs",
         "no (takes numbers); `planning_baseline` reads them from any reader",
-        "**Partly rewritten** (`pilot/incr/planning.py`): sample size, power and smallest effect by formula for means, ratios and conversion. Missing: exact conversion sizing, quantile, cluster and triggered baselines, sequential and segment-family procedures, power curves, baselines read from data.",
+        "**Core file** (plan task 34). The first pilot (`pilot/incr/planning.py`) has sample size, power and smallest effect by formula for means, ratios and conversion. Missing: exact conversion sizing, quantile, cluster and triggered baselines, sequential and segment-family procedures, power curves, baselines read from data.",
     ),
     "switchback": (
         "Analyses an experiment where treatment switches over time within a store or market, and draws its schedule.",
         "`from_switchback_frame`, `draw_switchback_schedule`, `SwitchbackObservationSchedule`, `View.switchback`, `from_definitions` on a switchback source; `workflows.assignment_diagnostic`; `tables.contrast_results_to_readout`; `estimators.SwitchbackAssignment`, `SwitchbackWindow`, `SwitchbackCalendar`",
         "guides: switchback; reference: switchback-inference",
-        "plain; warehouse for the warehouse source",
+        "`plain`; `decisions`",
         "fixed by inputs; the schedule draw is a seeded draw",
         "yes (`query/switchback_source.py`), not rewritten",
-        "**Rewritten** for analysis (`pilot/incr/switchback/`, `pilot/RESULT-switchback.md`). Missing: the warehouse source (`query/switchback_source.py`, `query/_switchback_calendar.py`), saved files and rendering, health and assignment-integrity columns. Power analysis is unit `switchback-planning`.",
+        "**Written fresh** for analysis (`pilot/incr/switchback/`, `pilot/RESULT-switchback.md`). Missing: the warehouse source (`query/switchback_source.py`, `query/_switchback_calendar.py`), saved files and rendering, health and assignment-integrity columns. Power analysis is unit `switchback-planning`.",
     ),
     "switchback-planning": (
         "Sizes a switchback: power, smallest detectable effect, stores or cycles needed, and the chance a drawn schedule cannot be analysed.",
         "`power.switchback_required_blocks_or_units`, `switchback_achieved_power`, `switchback_minimum_detectable_effect`, `switchback_profile_plan`, `switchback_schedule_refusal_probability`, `unit_cycle_power_lower_bound`; `SwitchbackBaseline` and its variants",
         "guides: switchback, power-analysis; reference: planning-methods, switchback-inference",
-        "switchback; planning",
+        "`plain`; `planning`; `decisions`",
         "closed forms: fixed by inputs; profile and unit-cycle planning: seeded simulation",
         "no",
         "Not started.",
@@ -133,7 +133,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Analyses an experiment that randomises a nudge, not the treatment: effect of the nudge, uptake, and effect on those who took it up.",
         "`Encouragement`, `UptakeSpec`, `ExclusionRestriction` as the design, then `run`",
         "guides: encouragement; reference: causal-methods",
-        "plain; decisions for guardrail and family rows",
+        "`plain`; `decisions` for guardrail and family rows",
         "fixed by inputs",
         "yes",
         "Not started.",
@@ -142,7 +142,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Compares units that chose their own treatment, adjusting for covariates, and asks how much hidden confounding would overturn the result.",
         "`Observational`, `AdjustmentSet`, `IdentificationGate` as the design, with the IPTW, AIPW or DML method; `estimators.confounding_sensitivity`, `IdentificationError`",
         "guides: observational; reference: causal-methods",
-        "plain; decisions for family rows",
+        "`plain`; `decisions` for family rows",
         "fixed by inputs and a seed (cross-fitting splits are seeded draws)",
         "yes (per-unit rows; saved moments refuse)",
         "Not started.",
@@ -151,7 +151,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Compares two decision policies offline from decisions logged under a fixed policy.",
         "`estimators.estimate_policy_contrast`, `LoggedTrace`, `PolicyRegistry`, `TabularPolicy`",
         "guides: logged-policy; reference: causal-methods",
-        "none (stands alone)",
+        "none: stands alone",
         "fixed by inputs",
         "no (dataframes only)",
         "Not started.",
@@ -160,7 +160,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Decides which arm a unit gets from its ID and a configuration, and turns results so far into bandit traffic weights.",
         "`assignment.compile_allocation`, `AllocationEvaluator`, `Decision`, `Membership`, `bandit_weights`, `BanditWeights`",
         "guides: assign-experiments, bandit-weights; reference: assignment-protocol-v1",
-        "none (stands alone)",
+        "none: stands alone",
         "fixed by inputs (hash draws)",
         "no",
         "Not started.",
@@ -169,7 +169,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Asks whether the effect differs across segments, pools segments by meta-analysis and gets a rollout recommendation.",
         "`estimators.segment_heterogeneity`, `segment_contrast`, `segment_rollout_recommendation`; `power.segment_pairwise_required_sample_size`, `segment_pairwise_achieved_power`, `segment_pairwise_minimum_detectable_effect`; `power.joint_q_power_fixed`, `joint_q_power_random` (their code is in `power/core.py`)",
         "guides: heterogeneity-and-rollout",
-        "segments; decisions; planning for the pairwise sizing",
+        "`plain`; `segments`; `decisions`; `planning` for the pairwise sizing",
         "fixed by inputs",
         "works on a segment result from any reader",
         "Not started.",
@@ -178,7 +178,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Models how the effect varies with user characteristics, checks the model on held-out units and picks whom to target.",
         "`estimators.estimate_cate`, `validate_cate`, `select_targeting_rule`, `targeting_rule`, `Covariate`, `ClusterBootstrap`",
         "guides: heterogeneity-and-rollout, metric-types (Conditional effects); reference: causal-methods",
-        "plain; observational (shares its encoding, overlap and cross-fitting files)",
+        "`plain`",
         "seeded random splits and bootstrap",
         "through any reader that supplies per-unit rows (inferred from `cate.py`, not run on a warehouse)",
         "Not started.",
@@ -187,7 +187,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Scales a measured lift to what the whole site would have gained.",
         "`estimators.sitewide`",
         "guides: sitewide-impact; reference: sitewide-calculation",
-        "plain; warehouse (site volume is read there)",
+        "`plain`",
         "fixed by inputs",
         "yes (site volume from definitions or an artifact)",
         "Not started.",
@@ -196,7 +196,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Checks whether two experiments that ran together changed each other's effect, and scans many such pairs.",
         "`overlap.analyze_overlap`, `capture_overlap_frame`, `capture_overlap_warehouse`, `sdk_overlap_plan`, `sdk_overlap_decision`, `simulate_overlap`, `prepare_interactions`, `freeze_interaction_scan`, `capture_interaction_scan`, `analyze_interaction_scan`, `bind_interaction_scan`",
         "guides: overlapping-experiments; reference: overlap-warehouse",
-        "plain; assignment; warehouse; dashboard for the interaction view",
+        "`plain`",
         "analysis: fixed by inputs; `simulate_overlap`: seeded simulation",
         "yes (`query/overlap.py`, `query/interaction_history.py`; DuckDB)",
         "Not started.",
@@ -205,7 +205,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Checks that arm counts match the planned split and that the data feeding the experiment look healthy.",
         "`estimators.sample_ratio_mismatch`, `allocation_posterior_bands`; `workflows.srm`, `health_check`, `allocation_history`, `trigger_rates`, `unit_counts`",
         "guides: srm-diagnostics",
-        "plain",
+        "`plain`",
         "fixed by inputs",
         "yes (counts from any reader)",
         "Not started.",
@@ -214,7 +214,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Writes the experiment down as one object, checks before reading data whether it can run, and saves it.",
         "`Experiment`, `SourceReference`, `View`, `Experiment.with_views`, `Experiment.to_json`, `Experiment.from_json`, `runnable`, `Runnable`",
         "guides: experiment-specifications, compatibility; reference: capabilities-by-entry-point",
-        "plain; grows with each unit whose options it must accept",
+        "`plain`; `decisions`; `days`",
         "fixed by inputs",
         "does not read data",
         "Not started.",
@@ -223,25 +223,25 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Defines facts, metrics and experiments in YAML and has the package compute them in the warehouse.",
         "`from_definitions`, `load_definitions`, `Definitions`, `Metric`, `ExperimentDefinition`; `query.build_panel_for_metric`, `panel_sql`, `summary_sql`; `workflows.materialize`, `metrics`, `available_metrics`, `experiment_definition`",
         "guides: data-model; reference: warehouse-definitions",
-        "plain; its files and those of `artifacts` import each other",
+        "`plain`; `segments`; `days`; `decisions`",
         "fixed by inputs",
         "it is the warehouse path",
-        "**Partly rewritten** (`pilot/incr/warehouse.py`, `pilot/RESULT-warehouse.md`): a per-unit table from an exposure log and event tables, reduced in DuckDB, for the plain path. Missing: YAML definitions and their checks, filters, joins and dimension tables, triggers, clusters, null policies, snapshots, other aggregations, inferring how far data is loaded, runs on BigQuery, Snowflake and Postgres.",
+        "First pilot only (`pilot/incr/warehouse.py`, `pilot/RESULT-warehouse.md`): a per-unit table from an exposure log and event tables, reduced in DuckDB, for the plain path. Missing: YAML definitions and their checks, filters, joins and dimension tables, triggers, clusters, null policies, snapshots, other aggregations, inferring how far data is loaded, runs on BigQuery, Snowflake and Postgres.",
     ),
     "metric-trends": (
         "Charts a defined metric over calendar time with no experiment involved.",
         "`estimators.MetricTrends`, `tables.trend_table`",
         "guides: data-model (one mention); reference: warehouse-definitions",
-        "warehouse",
+        "not rebuilt",
         "fixed by inputs",
         "warehouse only",
-        "Not started. Not on the owner's list.",
+        "**Left out** (section 3).",
     ),
     "artifacts": (
         "Publishes an experiment's unit-by-day data as a pinned, hashed copy and analyses from that copy later.",
         "`artifacts.publish_unit_day_artifact`, `artifact_context`, `WarehouseArtifactStore`, `UnitDayArtifactRef`, extension requests; `from_unit_day_artifact`; `digest.*`",
         "reference: artifacts-and-replay, saved-formats",
-        "warehouse; sequential, cuped and days for the parts of them it stores",
+        "`plain`; `days`; `decisions`",
         "fixed by inputs",
         "warehouse only",
         "Not started.",
@@ -250,7 +250,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Saves a run's results and reopens them later, locally or in the warehouse.",
         "`run(..., results_store=...)` with `store.ParquetResultsStore` or `WarehouseResultsStore`; `ResultsStore`, `Run`, `RunHandle`, `HistorySelector`",
         "guides: experiment-specifications (saving); reference: saved-formats",
-        "plain; specification; decisions",
+        "`plain`; `decisions`",
         "fixed by inputs",
         "yes (`store/warehouse.py`), beside the local Parquet store",
         "Not started.",
@@ -259,7 +259,7 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Opens a four-tab dashboard of one experiment and exports it as HTML or CSV.",
         "`dashboard.prepare_dashboard`, `render_dashboard`, `dashboard_html`, `load_explore`, `render_results`, `render_health`, `readout_csv`, `group_data_csv`, themes",
         "guides: dashboard; reference: dashboard-output",
-        "plain; segments; days; decisions; srm-health; overlap for the interaction view",
+        "`plain`; `segments`; `days`; `decisions`",
         "fixed by inputs",
         "yes (`query/_native_dashboard.py`)",
         "Not started.",
@@ -268,19 +268,19 @@ META: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "Sharpens an effect by absorbing a factor such as country from a table of per-level summaries.",
         "`estimators.absorb_factor`",
         "reference: variance-reduction (no guide)",
-        "plain",
+        "not rebuilt as a unit",
         "fixed by inputs",
         "no",
-        "Not started. Not on the owner's list.",
+        "**Becomes a categorical covariate** in `cuped` (section 3).",
     ),
     "simulate": (
         "Generates synthetic experiments with a known answer and checks that the package recovers it.",
         "`simulate.Scenario`, `simulate_raw_logs`, `run_end_to_end`, `SwitchbackScenario`, `simulate_switchback_panel`, `run_switchback_end_to_end`, `simulate_logged_run`, `simulate_logged_trace`, `true_policy_value`; `python -m increment.simulate`",
         "guides: logged-policy (to make its data); reference: causal-methods, validation-evidence",
-        "plain; warehouse; switchback; cate-targeting; logged-policy",
+        "not rebuilt as a unit",
         "seeded random draws",
         "no (it writes event logs the warehouse path then reads)",
-        "Not started. Not on the owner's list.",
+        "**Becomes test data** beside each unit's known-truth check (section 3).",
     ),
 }
 
@@ -546,97 +546,292 @@ SPLITS: list[tuple[str, list[tuple[str, list[str] | None]]]] = [
     ),
 ]
 
-# Units whose code needs nothing but the plain path, or nothing at all: (unit, note).
-START_NOW = [
-    ("assignment", "Stands alone; imports only the error and hashing files."),
-    ("logged-policy", "Stands alone."),
+# Units that are split or renamed in files:
+# (name, what it covers, {unit here: its parts in SPLITS}, plan tasks).
+FILE_NAMES = [
     (
-        "conversion-exact",
-        "Analysis half needs only `plain`; the sizing half plugs into `planning`.",
+        "sbplan",
+        "Switchback planning by closed form, the schedule checks and the unit-cycle bounds",
+        {"switchback-planning": ["closed forms and schedule checks", "unit-cycle bounds"]},
+        "9, then 36",
     ),
     (
-        "cuped",
-        "Frame half (4,552 lines under `estimation/cuped/`) needs only `plain`; the warehouse half waits for `warehouse`.",
+        "sbplan_sim",
+        "Switchback planning by simulation from a pilot",
+        {"switchback-planning": ["simulation from a pilot"]},
+        "10, then 36",
     ),
-    ("winsor", "The percentile cap draws random numbers; the fixed cap does not."),
-    ("bayes", ""),
-    ("quantile", "Its sizing code sits in `power/core.py`; do it with or after `planning`."),
     (
-        "decisions",
-        "The plan builds it with the core (task 31), since many later units meet it. Its sequential and switchback procedures meet those units.",
+        "sb_warehouse",
+        "The warehouse source for switchbacks",
+        {"switchback": ["the warehouse source (not yet written)"]},
+        "11, then 36",
     ),
-    ("srm-health", ""),
-    ("planning", "The plan builds it with the core (task 31)."),
-    ("encouragement", "Guardrail and family rows wait for `decisions`."),
-    ("observational", "Family rows wait for `decisions`."),
-    ("absorption", "Only if the owner wants it."),
+    (
+        "sequential_sizing",
+        "Sizing a sequential plan",
+        {"sequential": ["sizing"]},
+        "23, then 37",
+    ),
+    (
+        "warehouse_defs",
+        "Definitions in YAML, and the panel built in SQL",
+        {
+            "warehouse": [
+                "definitions: YAML loading, binding, fact and dimension resolution",
+                "the panel in SQL: builders, session, the SQL reader",
+            ]
+        },
+        "25, then 37",
+    ),
+    (
+        "warehouse_reader",
+        "The reader that runs definitions in the warehouse, and the CUPED warehouse routes",
+        {"warehouse": ["the definitions reader"], "cuped": ["warehouse routes"]},
+        "26, then 37",
+    ),
 ]
 
-# Units whose code waits for another unit: (unit, waits for, why).
-WAITS = [
-    (
-        "segments",
-        "`decisions`",
-        "The correction across segments is a decision-plan family. The first pilot has the uncorrected part.",
-    ),
+# Units built as core files: (unit, plan task, note).
+CORE = [
+    ("plain", "33", "With clustered units and triggered populations."),
+    ("decisions", "33", "Roles, corrections, margins and the verdict."),
+    ("segments", "34", "With the correction across segments."),
     (
         "days",
-        "`segments`, `decisions`",
-        "Daily and as-of rows are built in `breakout/estimates.py` beside the segment rows.",
+        "34",
+        "Daily and as-of rows, windows after exposure, and how retention metrics are built.",
     ),
     (
-        "custom-comparisons",
-        "`segments`, `days`",
-        "Its run executes 525 lines of `breakout/estimates.py` and 513 of `_day_axis.py`; a whole-experiment comparison needs only `plain`.",
+        "planning",
+        "34",
+        "Sizing by formula. Exact conversion, quantile, sequential, pairwise and switchback sizing come with their own units.",
     ),
-    ("heterogeneity", "`segments`, `decisions`", "It works on a segment result."),
+]
+
+# Units that are not rebuilt as units; section 3 says what became of each.
+DROPPED = {"metric-trends", "absorption", "simulate"}
+
+# Units that need only the core for their main result: (unit, core pieces beyond `plain`, note).
+SIDE_BY_SIDE = [
     (
-        "cate-targeting",
-        "`observational`",
-        "It imports the observational encoding, overlap, learner and cross-fitting files.",
+        "switchback",
+        "`decisions`",
+        "Analysis is written fresh; it is brought to the finished core and the API page first, with the other switchback units (plan task 36).",
     ),
+    ("assignment", "", "Stands alone, with bandit weights."),
+    ("logged-policy", "", "Stands alone."),
+    ("conversion-exact", "`planning` for the sizing half", ""),
+    ("cuped", "", "The estimators and the saved evidence. Takes in factor absorption."),
+    ("winsor", "", "Fixed upper and lower caps only."),
+    ("bayes", "", ""),
+    ("quantile", "`planning` for sizing", ""),
+    ("srm-health", "", ""),
+    ("encouragement", "`decisions` for guardrail and family rows", ""),
+    ("observational", "`decisions` for family rows", ""),
     (
         "sequential",
-        "`decisions`; `planning` for sizing",
-        "A sequential plan is registered inside the decision plan; `power/core.py` calls the sequential sizing.",
+        "`decisions`",
+        "A sequential plan is registered inside the decision plan. Without its sizing.",
     ),
-    ("switchback-planning", "`planning`", "Switchback analysis itself is already written fresh."),
+    ("custom-comparisons", "`segments` and `days` for comparisons by segment or by day", ""),
     (
-        "specification",
-        "the units whose options it accepts",
-        "A first version needs only `plain`; it grows with each unit.",
-    ),
-    (
-        "store",
-        "`specification`, `decisions`",
-        "A saved run records its registration and the decision log.",
+        "heterogeneity",
+        "`segments`, `decisions`; `planning` for the pairwise sizing",
+        "It works on a segment result.",
     ),
     (
-        "warehouse",
-        "`days`, `cuped`, `sequential` for their warehouse routes",
-        "The first pilot has the plain warehouse path. YAML definitions, filters, joins, triggers and null policies need only the core; the daily, CUPED and sequential routes wait for those units.",
+        "warehouse_defs",
+        "`days` for the windows",
+        "Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, so that part can wait for `artifacts`.",
     ),
-    ("metric-trends", "`warehouse`", "Only if the owner wants it."),
+]
+
+# Dependencies that remain between two units outside the core, for a unit's main result:
+# (unit, units it needs, core pieces beyond `plain`, what crosses).
+NEEDS = [
+    (
+        "sbplan",
+        ["switchback"],
+        "`planning`, `decisions`",
+        "The assignment laws, the unit-cycle arithmetic, and the rule for when a schedule cannot be analysed.",
+    ),
+    (
+        "sbplan_sim",
+        ["switchback", "sbplan"],
+        "`planning`, `decisions`",
+        "The schedule draw and the test it simulates; from `sbplan`, the planning rule, the guards and the result type.",
+    ),
+    (
+        "sb_warehouse",
+        ["switchback", "warehouse_defs"],
+        "",
+        "The schedule checks and the reduction of events to periods; resolving tables and timestamps from the definitions.",
+    ),
+    (
+        "sequential_sizing",
+        ["sequential"],
+        "`planning`",
+        "The monitoring boundary and the exact arithmetic under it.",
+    ),
+    (
+        "cate-targeting",
+        ["observational"],
+        "",
+        "Covariate encoding, the outcome and propensity models, and the cross-fitting splits.",
+    ),
+    (
+        "warehouse_reader",
+        ["warehouse_defs", "cuped"],
+        "`segments`, `days`, `decisions`",
+        "The loaded definitions and the panel SQL; the CUPED estimators, for the CUPED warehouse routes.",
+    ),
     (
         "artifacts",
-        "`warehouse`",
-        "It publishes what the warehouse path builds, with parts for `sequential`, `cuped` and `days`.",
+        ["warehouse_defs", "warehouse_reader"],
+        "`days`, `decisions`",
+        "It publishes the panel the warehouse path builds, through the same session, schemas and SQL.",
     ),
     (
         "sitewide",
-        "`warehouse`",
-        "Site volume is read in the warehouse; the reference example also publishes an artifact.",
+        ["warehouse_defs", "warehouse_reader", "srm-health"],
+        "",
+        "Site volume is read in the warehouse; a triggered population also needs the sample-ratio test.",
     ),
     (
         "overlap",
-        "`assignment`, `warehouse`; `dashboard` for one view",
-        "It replays allocator decisions and reads four warehouse tables.",
+        ["assignment", "warehouse_defs", "warehouse_reader"],
+        "",
+        "It replays allocator decisions. Only the scan over many pairs needs the warehouse units, for its focal experiment.",
+    ),
+    (
+        "specification",
+        ["bayes", "sequential", "switchback", "warehouse_defs"],
+        "`decisions`, `days`",
+        "It checks each unit's options before data is read; today's files import these four for it. A first version needs only the core, and it grows with each unit.",
+    ),
+    (
+        "store",
+        ["specification"],
+        "`decisions`",
+        "A saved run records what was declared and the final decision.",
     ),
     (
         "dashboard",
-        "`segments`, `days`, `decisions`, `srm-health`",
-        "It shows their results. Do it last.",
+        ["srm-health"],
+        "`segments`, `days`, `decisions`",
+        "The health checks, shown beside the core's results. Do it last.",
     ),
+]
+
+# Imports between two units outside the core for a combined use, a small helper or a refusal:
+# (unit, [(units it reaches into, for what)]).
+SMALLER = [
+    (
+        "cuped",
+        [
+            (["srm-health"], "the covariate-balance check for several covariates"),
+            (["observational"], "the test for a null cell"),
+        ],
+    ),
+    (
+        "quantile",
+        [
+            (["sequential"], "exact bounds on a logarithm, `estimation/_certified.py`"),
+            (["heterogeneity", "srm-health"], "a refusal each"),
+        ],
+    ),
+    (
+        "encouragement",
+        [
+            (["cuped"], "adjusted effects"),
+            (["sequential"], "monitored effects and uptake"),
+            (["conversion-exact"], "routing small counts"),
+            (["bayes", "observational", "srm-health"], "refusals"),
+        ],
+    ),
+    (
+        "observational",
+        [
+            (["conversion-exact"], "routing small counts"),
+            (["bayes"], "refusing priors it cannot use"),
+        ],
+    ),
+    (
+        "heterogeneity",
+        [
+            (["conversion-exact"], "exact intervals of conversion segments, and refusals"),
+            (["sequential"], "a refusal"),
+        ],
+    ),
+    ("cate-targeting", [(["srm-health"], "a refusal")]),
+    (
+        "sequential",
+        [
+            (["srm-health"], "the assignment-integrity and covariate-balance checks"),
+            (["cuped"], "fitting an adjustment before data arrive"),
+            (["artifacts"], "one helper of the warehouse capture"),
+        ],
+    ),
+    (
+        "srm-health",
+        [
+            (["sequential"], "the boundary of the covariate-balance check"),
+            (["switchback"], "the assignment laws, to check a switchback's schedule"),
+        ],
+    ),
+    (
+        "switchback",
+        [
+            (["srm-health"], "the assignment-integrity check"),
+            (["sbplan", "sbplan_sim"], "planning baselines read from a pilot"),
+        ],
+    ),
+    ("sbplan", [(["sbplan_sim"], "one public call sizes in closed form or by simulation")]),
+    (
+        "warehouse_defs",
+        [
+            (["artifacts"], "its session is also the artifact store"),
+            (
+                ["warehouse_reader", "sequential"],
+                "the SQL reader that opens an artifact, and a refusal",
+            ),
+        ],
+    ),
+    (
+        "warehouse_reader",
+        [
+            (["artifacts"], "references to published data"),
+            (["sequential"], "capturing a look in the warehouse"),
+            (["overlap"], "the focal experiment of an interaction scan"),
+            (["dashboard"], "the dashboard's group data"),
+            (["sb_warehouse"], "the assignment ledger, `query/ledger.py`"),
+            (["winsor"], "a refusal"),
+        ],
+    ),
+    (
+        "artifacts",
+        [
+            (["sequential", "cuped"], "the parts of them it stores"),
+            (["sb_warehouse"], "the assignment ledger"),
+            (["switchback", "winsor"], "a refusal each"),
+        ],
+    ),
+    (
+        "overlap",
+        [
+            (["dashboard"], "the interaction view"),
+            (["artifacts"], "one helper for floats in SQL"),
+        ],
+    ),
+    (
+        "dashboard",
+        [
+            (["overlap"], "the interaction view"),
+            (["warehouse_reader"], "a refusal"),
+        ],
+    ),
+    ("store", [(["warehouse_defs"], "schema names, for the warehouse store")]),
 ]
 
 OWNER_ITEMS = [
@@ -650,7 +845,7 @@ OWNER_ITEMS = [
     ("Results by day", "`days`"),
     ("Custom comparisons", "`custom-comparisons`"),
     ("CUPED and CUPAC", "`cuped`"),
-    ("Capping of extreme values", "`winsor`"),
+    ("Capping of extreme values", "`winsor` (fixed caps; percentile caps are retired)"),
     ("Sequential monitoring", "`sequential`"),
     ("Adjustment for many metrics or arms", "`decisions`"),
     ("Guardrail metrics", "`decisions`"),
@@ -697,7 +892,7 @@ GUIDES = [
     ("cuped", "`cuped`"),
     ("custom-comparisons", "`custom-comparisons`"),
     ("dashboard", "`dashboard`"),
-    ("data-model", "`warehouse`; one mention of `metric-trends`"),
+    ("data-model", "`warehouse`; one mention of `metric-trends`, which is left out"),
     ("encouragement", "`encouragement`"),
     ("experiment-specifications", "`specification`; `store` for saving"),
     ("heterogeneity-and-rollout", "`heterogeneity`; `cate-targeting`"),
@@ -776,8 +971,18 @@ UNITS_INTRO = [
     "The *shares* column measures that: the lines of other files' function bodies the unit's run executes that the quickstart example does not "
     "(for `plain`, all the lines its run executes in other files).",
     "",
+    "*Depends on* marks as **core** the units that are built as core files, so depending on them means importing the core; the other names are units outside it. "
+    "*Status* is about the new code, not about the answer key.",
+    "",
     "| Unit | What a user does with it | Today's public calls | Guides and reference pages | Its own files, with lines | Files it shares | Depends on | Results | Warehouse path | Status |",
     "|---|---|---|---|---|---|---|---|---|---|",
+]
+
+NAMES_INTRO = [
+    "**Names in files.** A unit's short name in files is its name here with hyphens as underscores: `srm-health` is `srm_health`. These are split or renamed:",
+    "",
+    "| Name in files | What it covers | Unit here | Today's lines | Plan tasks |",
+    "|---|---|---|---|---|",
 ]
 
 NO_FILES_OF_THEIR_OWN = [
@@ -786,7 +991,7 @@ NO_FILES_OF_THEIR_OWN = [
     "- **CUPAC** is the `cuped` unit given a prediction column. No file under `increment/` contains the word; only the guide is specific to it.",
     "- **Guardrail metrics** are a role in the decision plan (`decision.py`, `semantics/models.py`); they belong to `decisions`.",
     "- **Retention metrics** are declared in `semantics/models.py` and `_metric_specs.py`, built in `query/builders.py`, `frame.py` and `_frame_moments.py`, and decided by the conversion route; they belong to `days` for how they are built and to `conversion-exact` for how they are tested.",
-    "- **Dataframes** as an input are the reader files in the shared machinery; the part already rewritten is `incr/frame.py`, listed under `plain`. Unit-panel frames are `days`.",
+    "- **Dataframes** as an input are the reader files in the shared machinery; the first pilot of them is `incr/frame.py`, listed under `plain`. Unit-panel frames are `days`.",
     "- **Clusters** and **triggered populations** are not on the list but cut across many files (`estimation/engine.py`, `power/core.py`, `query/native_source.py`, `query/builders.py`); the only files of their own are `estimation/_adjust/clustered_unadjusted.py` (in `observational`) and `query/_native_triggered.py` (in `warehouse`).",
     "",
 ]
@@ -818,36 +1023,58 @@ ORDER_INTRO = [
     "The programme is [REBUILD.md](REBUILD.md) and its tasks are in [REBUILD-PLAN.md](REBUILD-PLAN.md). This section says what the units' dependencies allow inside it.",
     "",
     "**Tried so far.** `plain` is a first pilot (`pilot/incr/`, `pilot/RESULT.md`). It left things out and changed conventions, "
-    "so it is to be redone faithfully, as the core (plan tasks 6 and 31). The parts of `planning`, `warehouse`, `segments` and `cuped` "
-    "named in the status column belong to that pilot and are redone with it. Switchback analysis is written fresh and gives today's results "
-    "(`pilot/RESULT-switchback.md`); its power analysis and its warehouse source are still to do (plan tasks 9 to 11 and 32).",
+    "so it is to be redone faithfully, as the core (plan tasks 6 and 33). The parts of `planning`, `warehouse`, `segments` and `cuped` "
+    "named in the status column belong to that pilot and are redone too. Switchback analysis is written fresh and gives today's results "
+    "(`pilot/RESULT-switchback.md`); its power analysis and its warehouse source are still to do (plan tasks 9 to 11 and 36).",
     "",
-    "**Can start now, in any order: the answer key for every unit.** An answer key is today's saved results and the proven method note "
+    "**Can start now, in any order: the answer key for every unit that is rebuilt** (plan tasks 6 to 30). An answer key is today's saved results and the proven method note "
     "([RECIPE.md](RECIPE.md)). The work reads today's package and writes only its own unit's files, so no unit's answer key waits for another's.",
     "",
-    "**No unit's code starts before the core and the API page (`pilot/API.md`).** The two tables below order the code after that.",
+    "**No unit's code starts before the API page (`pilot/API.md`, plan task 5), the shared comparer (task 31) and the core's design (`pilot/CORE.md`, task 32).** "
+    "The core's code comes next, then the other units'. The tables below order them; lines are today's.",
     "",
-    "*Depends on* in the table, and the waits below, are what a unit needs for its main result. Today's files also import one another "
-    "for combined uses (encouragement with CUPED, by segment or under sequential monitoring, for example); a combination waits for both "
-    "of its units. The measured import counts between units are in `SCRATCH/summary.json`, under each unit's `static_deps`.",
+    "**The core.** These five units are core files. A unit that depends on one of them imports the core:",
     "",
-    "**Code that can be written side by side once the core exists.** These thirteen depend on nothing but the plain path, or on nothing at all:",
-    "",
-    "| Unit | Lines | Note |",
-    "|---|---|---|",
-]
-
-WAITS_INTRO = [
-    "",
-    "**Code that must also wait for another unit.**",
-    "",
-    "| Unit | Lines | Waits for | Why |",
+    "| Unit | Lines | Plan task | Note |",
     "|---|---|---|---|",
 ]
 
+SIDE_BY_SIDE_INTRO = [
+    "",
+    "**Side by side, once plan task 33 is done and the other core pieces they use exist** (tasks 36 and 37). These units need only the core for their main result:",
+    "",
+    "| Unit | Lines | Other core pieces | Note |",
+    "|---|---|---|---|",
+]
+
+NEEDS_INTRO = [
+    "",
+    "**Dependencies that remain between two units outside the core.** No unit imports another in the rebuild, so the core's design says how each of these crosses. "
+    "The code on the left waits for the units it needs:",
+    "",
+    "| Unit | Lines | Needs | Other core pieces | What crosses |",
+    "|---|---|---|---|---|",
+]
+
+SMALLER_INTRO = [
+    "",
+    "**Smaller crossings between the same units.** Today's files also import one another for a combined use, a small helper or a refusal. "
+    "None of these holds up a unit's main result; a combination waits for both of its units:",
+    "",
+    "| Unit | Reaches into |",
+    "|---|---|",
+]
+
+# Filled with the units outside the core that today's core files import.
+CORE_REACHES = (
+    "Both tables cover every import between two such units that the import count finds, and `render.py` stops if one is missing. "
+    "The opposite direction exists too: today's files of the five core units import {units}. "
+    "In the rebuild those attach to the core without it importing them, which is also for the core's design."
+)
+
 SPLITS_INTRO = [
     "",
-    "**Large enough to split.**",
+    "**Large units and their parts.** The plan splits `switchback`, `switchback-planning`, `sequential`, `warehouse` and `cuped` as the table of names in files shows:",
     "",
     "| Unit | Lines | Parts |",
     "|---|---|---|",
@@ -857,16 +1084,20 @@ SPLITS_OUTRO = [
     "",
     "`segments` (7,734) is one file of 6,247 lines and does not split by file. The small units can be handed out in groups to one agent: `quantile`, `winsor` and `bayes` are options on one metric (6,021 together); `encouragement` and `observational` share `readouts/_design_scope.py` (10,296 together); `assignment` and `logged-policy` stand alone (2,634 together).",
     "",
-    "**What I would not rewrite.**",
+    "**What became of the things off the owner's list.** Decided; the plan's scope ledger records it, and [API.md](API.md) shows what a user writes instead:",
     "",
 ]
 
-# Filled with the measured sizes of the holdout files, `simulate`, `metric-trends` and `absorption`.
-NOT_REWRITTEN = [
-    "- **The persistent holdout comparison** ({holdout} lines, in *other*). Dead for a user: nothing in `increment/` imports these five files except each other, no public name reaches them, and only tests import them. The holdout *membership* that the allocator reports is separate and is in `assignment`.",
-    "- **`simulate`** ({simulate} lines). It is not an analysis feature: it generates data with a known answer to test the package. In the rebuild that job is done by the reference-case generators under `pilot/cases/generate/`. Keep what calibration needs outside the package. The owner's list does not name it; this is a recommendation, not a decision.",
-    "- **Thin wrappers**: the facade modules (913 lines), `workflows.py` (42), `results.py` (246), `estimation/_rank_bands.py` (17, re-exports only) and CUPAC (no code of its own).",
-    "- **Owner to decide**, since neither is on the list: `metric-trends` ({trends}) and `absorption` ({absorption}). Both are small and neither blocks anything.",
+# Filled with the measured sizes of the files behind each.
+OFF_THE_LIST = [
+    "- **The persistent holdout comparison** ({holdout} lines, in *other*) is left out. It was never public: only tests import it. An ordinary comparison on saved memberships does it, and the memberships themselves stay in `assignment`.",
+    "- **Metric trends** (`metric-trends`, {trends} lines) are left out: one group-by on the events table does it.",
+    "- **Factor absorption** (`absorption`, {absorption} lines) becomes a categorical covariate in `cuped`.",
+    "- **`simulate`** ({simulate} lines) becomes test data beside each unit's known-truth check, with no public place.",
+    "- **Custom data sources** (`evidence.py`, {evidence} lines, and the request types behind it in the shared readers) become dataframe, warehouse or summary input.",
+    "- **Percentile caps** are retired; `winsor` keeps fixed upper and lower caps.",
+    "",
+    "Thin wrappers are not rewritten either: the facade modules (913 lines), `workflows.py` (42), `results.py` (246) and `estimation/_rank_bands.py` (17, re-exports only).",
     "",
 ]
 
