@@ -50,6 +50,7 @@ From the worktree root, on your own Python files only:
 ```
 {worktree}/.venv/bin/ruff check <your files>
 {worktree}/.venv/bin/ruff format <your files>
+{worktree}/.venv/bin/python scripts/audit_verbosity.py --gate <your files>   # no comment block over four lines
 cd {worktree}/pilot && {worktree}/.venv/bin/python -m pytest -q
 ```
 
