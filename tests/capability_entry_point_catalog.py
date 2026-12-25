@@ -1980,6 +1980,45 @@ def _cuped_interaction_rows() -> tuple[EntryRow, ...]:
     )
 
 
+def _multi_arm_schedule_capability_row() -> EntryRow:
+    return _row(
+        "multi-arm-schedule-capabilities",
+        "Multi-arm schedule capabilities",
+        {ingress: (_unmeasured(),) for ingress in INGRESSES},
+        family=(
+            _consumer(
+                "multi-arm-schedule-capabilities",
+                "schedule-draw-pair-support",
+                "Multi-arm schedule draw with pair support",
+            ),
+            _consumer(
+                "multi-arm-schedule-capabilities",
+                "schedule-refusal-probability",
+                "Schedule refusal probability",
+            ),
+        ),
+    )
+
+
+def _switchback_profile_plan_row() -> EntryRow:
+    return _row(
+        "switchback-profile-plan",
+        "Several-arm switchback sizing",
+        {ingress: (_unmeasured(),) for ingress in INGRESSES}
+        | {
+            SB: (_consumer("switchback-profile-plan", "several-arms-dataframe"),),
+            D: (_consumer("switchback-profile-plan", "warehouse-planning"),),
+        },
+        family=(
+            _consumer(
+                "switchback-profile-plan",
+                "moment-t-two-arm",
+                "Moment-t switchback baseline stays two-arm",
+            ),
+        ),
+    )
+
+
 def _switchback_warehouse_row() -> EntryRow:
     from tests.parity_harness.matrix import WAREHOUSE_SWITCHBACK_INTERACTIONS
 
@@ -2060,8 +2099,12 @@ def _switchback_percent_lift_row() -> EntryRow:
 
 ENTRY_ROWS: tuple[EntryRow, ...] = (
     _INGRESS_ROWS
-    + (_switchback_warehouse_row(), _switchback_window_row(), _switchback_percent_lift_row())
     + (
+        _multi_arm_schedule_capability_row(),
+        _switchback_profile_plan_row(),
+        _switchback_warehouse_row(),
+        _switchback_window_row(),
+        _switchback_percent_lift_row(),
         EntryRow(
             "custom-comparisons",
             "Custom unit comparisons",

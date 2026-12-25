@@ -444,7 +444,6 @@ def test_reducer_refuses_a_batch_mixing_adjusted_and_unadjusted_means():
             assignment.sequence,
             assignment,
             summaries,
-            ("store_id", "cycle", "period"),
             {},
             forecast_columns={"sales": "forecast"},
         )

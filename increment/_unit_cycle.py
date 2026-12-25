@@ -6,6 +6,7 @@ No observed variance is used to create or replace a prospective envelope.
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
 from collections.abc import Iterable
@@ -394,10 +395,152 @@ def window_admission_rule(windows: int, probability_treated: float) -> WindowAdm
     return WindowAdmissionRule(windows, probability, refused, log_refusal)
 
 
+@dataclass(frozen=True, slots=True)
+class PairWindowAdmissionRule:
+    """Pair windows a unit must hold for one arm against control, with its admission odds.
+
+    The pair windows are the windows labelled with the arm or with control. The refused mass
+    P(arm holds at most one window or control holds at most one) is the two marginal masses
+    less their joint mass. The joint mass is at most either marginal, so the difference loses
+    at most one bit, and it is formed in decimal arithmetic. `probability` is the admitted
+    mass, 1 - refused at a precision that grows as the smaller pair probability shrinks, and
+    `refusal_probability` the refused mass. `log_refusal` is the natural log of the refused
+    mass, computed in decimal arithmetic, so it stays finite where that mass is below float
+    resolution.
+    """
+
+    windows: int
+    probability: float
+    refusal_probability: float
+    log_refusal: float
+
+
+def _log_falling(windows: int, count: int) -> float:
+    """log(windows * (windows - 1) * ... * (windows - count + 1))."""
+    return sum(math.log(windows - i) for i in range(count))
+
+
+def _complement_mass(probabilities: Iterable[float]) -> float:
+    """max(0, 1 - sum(probabilities)), summed at high precision so a small remainder keeps digits."""
+    with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999)):
+        return float(max(Decimal(0), 1 - sum((Decimal(p) for p in probabilities), Decimal(0))))
+
+
+def _pair_masses(
+    windows: int, probability_arm: float, probability_control: float
+) -> tuple[float, float, float]:
+    """(refused, admitted, log refused) for one arm pair, each to high relative precision.
+
+    Refused = P(arm <= 1) + P(control <= 1) - P(arm <= 1 and control <= 1). Each term is a sum of
+    positive multinomial masses and the joint term is at most either marginal, so refused is at
+    least half the marginal sum and the subtraction keeps its relative precision. Admitted is its
+    complement, computed at a precision that grows as the smaller probability shrinks, so a tiny
+    admitted mass keeps its digits. Windows of other arms hold the remaining mass `other`.
+    """
+    smaller = min(probability_arm, probability_control)
+    digits = 40 + 4 * max(0, math.ceil(-math.log10(smaller)))
+    with localcontext(Context(prec=digits, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999)):
+        n = windows
+        a = Decimal(probability_arm)
+        c = Decimal(probability_control)
+        other = max(Decimal(0), 1 - a - c)
+        marginals = (1 - a) ** n + n * a * (1 - a) ** (n - 1)
+        marginals += (1 - c) ** n + n * c * (1 - c) ** (n - 1)
+        joint = other**n + n * (a + c) * other ** (n - 1) + n * (n - 1) * a * c * other ** (n - 2)
+        refused = marginals - joint
+        admitted = max(Decimal(0), 1 - refused)
+        log_refused = min(Decimal(0), refused.ln())
+        return (
+            min(1.0, float(refused)),
+            float(admitted),
+            float(log_refused),
+        )
+
+
+def _xlog(count: int, probability: float) -> float:
+    """count * log(probability), with 0 * log(0) = 0."""
+    if count == 0:
+        return 0.0
+    return count * math.log(probability) if probability > 0 else -math.inf
+
+
+def _at_most_one_probability(windows: int, probabilities: tuple[float, ...]) -> float:
+    """P(every labelled group holds at most one of `windows` windows).
+
+    A group holds zero or one window: the groups holding one take distinct windows, and the
+    remaining windows avoid every group. Zero-probability groups hold nothing.
+    """
+    labels = tuple(p for p in probabilities if p > 0)
+    outside = _complement_mass(labels)
+    total = 0.0
+    for count in range(min(len(labels), windows) + 1):
+        for chosen in itertools.combinations(labels, count):
+            log_term = (
+                _log_falling(windows, count)
+                + sum(math.log(p) for p in chosen)
+                + _xlog(windows - count, outside)
+            )
+            total += math.exp(log_term)
+    return total
+
+
+def window_design_refusal_probability(
+    windows: int, series: int, arm_probabilities: tuple[float, ...], control: float
+) -> float:
+    """P(some arm keeps no series), with `series` independent series of `windows` windows.
+
+    An arm's pair refuses a series when its arm or control holds at most one window. For a
+    subset S of arms, the series refuses every pair in S with probability
+    P(C<=1) + P(A_S<=1) - P(C<=1 and A_S<=1), where A_S<=1 means each arm in S holds at most one
+    window. Inclusion-exclusion over S then gives the design refusal; the work depends on the
+    number of arms only.
+    """
+    total = 0.0
+    for size in range(1, len(arm_probabilities) + 1):
+        sign = 1.0 if size % 2 else -1.0
+        for subset in itertools.combinations(arm_probabilities, size):
+            joint = (
+                _at_most_one_probability(windows, (control,))
+                + _at_most_one_probability(windows, subset)
+                - _at_most_one_probability(windows, (control, *subset))
+            )
+            total += sign * min(1.0, max(0.0, joint)) ** series
+    return min(1.0, max(0.0, total))
+
+
+@lru_cache(maxsize=4096, typed=True)
+def pair_window_admission_rule(
+    windows: int, probability_arm: float, probability_control: float
+) -> PairWindowAdmissionRule:
+    """Admit a unit for one arm's pair when its pair windows hold two of each.
+
+    Refused when the arm or control holds at most one of the unit's windows; windows of other
+    arms count toward neither side. With probability_control = 1 - probability_arm it is the
+    two-arm rule.
+    """
+    _positive_int(windows, "windows")
+    if (
+        not (math.isfinite(probability_arm) and math.isfinite(probability_control))
+        or probability_arm <= 0
+        or probability_control <= 0
+        or probability_arm + probability_control > 1
+    ):
+        _refuse(
+            "unit_cycle.invalid_design",
+            reason="pair probabilities must be positive and sum to at most one",
+        )
+    if windows < 4:
+        return PairWindowAdmissionRule(windows, 0.0, 1.0, 0.0)
+    refused, admitted, log_refused = _pair_masses(windows, probability_arm, probability_control)
+    return PairWindowAdmissionRule(windows, admitted, refused, log_refused)
+
+
 __all__ = [
+    "PairWindowAdmissionRule",
     "UnitCycleAdmissionRule",
     "UnitCycleEnvelopeCutoff",
     "WindowAdmissionRule",
+    "pair_window_admission_rule",
     "unit_cycle_admission_rule",
     "unit_cycle_envelope_cutoff",
     "window_admission_rule",

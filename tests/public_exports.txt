@@ -96,8 +96,10 @@ publish_unit_day_artifact: Publish a definitions-backed experiment as an immutab
 
 [increment.assignment]
 AllocationEvaluator: Make repeatable decisions using one configuration snapshot.
+BanditWeights: Read arm weights and the chances behind them.
 Decision: Read the assignment outcome and applicable probabilities.
 Membership: Read a unit's holdout group and its probability.
+bandit_weights: Compute arm weights from each arm's results so far.
 compile_allocation: Validate and snapshot experiment allocation rules.
 
 [increment.dashboard]
@@ -339,7 +341,7 @@ SwitchbackBaseline: Supply switchback planning variance and correlation assumpti
 SwitchbackPowerResult: Read a switchback power solver's answer.
 SwitchbackWindowBaseline: Describe window-level spread for planning a per-window coin-flip switchback.
 SwitchbackWindowPowerResult: Read the power, standard error and refusal chance of a per-window coin-flip switchback.
-ContrastDecisionProcedure: Specify the additive null, tail and significance level for a switchback power plan.
+ContrastDecisionProcedure: The decision rule a switchback plan was judged under.
 SwitchbackTrajectoryBaseline: Retain whole pilot trajectories for unequal-exposure planning.
 SwitchbackConversionBaseline: Specify retained-window event risk for conversion planning.
 SwitchbackProfilePlan: Read power bounds and the first resolved size or effect on the tested grid.

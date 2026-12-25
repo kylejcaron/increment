@@ -163,6 +163,7 @@ def test_noisy_scenario_reaches_actual_estimation_and_pilot_sizing(law):
         switchback_achieved_power,
         switchback_minimum_detectable_effect,
     )
+    from increment.semantics.models import AnalysisPlan
     from increment.semantics.unit_cycle import UnitCycleTApproximation
 
     approximation = UnitCycleTApproximation()
@@ -208,15 +209,17 @@ def test_noisy_scenario_reaches_actual_estimation_and_pilot_sizing(law):
     result = estimate_contrast(src.contrast_stats(src.metrics[0]), proc).results[0]
     pilot = src.planning_baseline(src.metrics[0], delta_ref=1)
     assert isinstance(pilot, SwitchbackBaseline)
-    prediction = switchback_achieved_power(4, 1, pilot, proc)
+    prediction = switchback_achieved_power(4, 1, pilot, AnalysisPlan(primary=("outcome",)))
     assert prediction.standard_error == pytest.approx(result.standard_error)
     assert result.standard_error is not None
     assert result.standard_error > 0 and result.dof == 3
     assert result.estimate is not None
     assert result.estimate.lb is not None and result.estimate.ub is not None
-    mde = switchback_minimum_detectable_effect(4, pilot, proc, target_power=0.8)
+    mde = switchback_minimum_detectable_effect(4, pilot, AnalysisPlan(primary=("outcome",)))
     if mde.mde_abs is not None:
-        achieved = switchback_achieved_power(4, mde.mde_abs, pilot, proc)
+        achieved = switchback_achieved_power(
+            4, mde.mde_abs, pilot, AnalysisPlan(primary=("outcome",))
+        )
         assert achieved.power == pytest.approx(0.8, abs=1e-8)
     else:
         assert mde.mde_unavailable_reason == "unattained"

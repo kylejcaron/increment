@@ -12,6 +12,7 @@ from increment.estimation.assignment_integrity import (
     fixed_count_integrity,
     window_law_integrity,
 )
+from increment.estimation.contrast import SwitchbackArmComparisons, WindowArmComparisons
 from increment.estimation.contrast_results import ContrastResults
 from increment.estimation.readout_types import (
     CellFailure,
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 
     from increment.estimation.contrast import (
         ContrastStats,
-        SwitchbackArmComparisons,
         SwitchbackMetricStats,
         UnavailableContrastStats,
     )
@@ -69,16 +69,21 @@ def _cell_record(cell: CellKey, row: ContrastResult, snapshot_id: str) -> CellRe
 _MINORITY_WINDOW_THRESHOLD = 40
 
 
+def _kept_windows(row: ContrastResult) -> tuple[int, int]:
+    return row.treated_windows or 0, row.control_windows or 0
+
+
 def _warn_window_readout(results: Sequence[ContrastResult]) -> None:
-    """Warn when the retained windows are thin in one arm or units were left out."""
-    row = next(
-        (r for r in results if r.treated_windows is not None and r.control_windows is not None),
-        None,
-    )
-    if row is None:
+    """Warn when an estimated pair's retained windows are thin in one arm or units were left out.
+
+    Pairs with no kept windows in an arm are skipped; the pair with the fewest windows in its
+    smaller arm is the one reported.
+    """
+    rows = [r for r in results if min(_kept_windows(r)) > 0]
+    if not rows:
         return
-    treated, control = row.treated_windows, row.control_windows
-    assert treated is not None and control is not None
+    row = min(rows, key=lambda r: min(_kept_windows(r)))
+    treated, control = _kept_windows(row)
     if min(treated, control) < _MINORITY_WINDOW_THRESHOLD:
         minority_arm, retained = (
             (row.treatment_group, treated) if treated < control else (row.control_group, control)
@@ -89,11 +94,12 @@ def _warn_window_readout(results: Sequence[ContrastResult]) -> None:
             retained_windows=retained,
             threshold=_MINORITY_WINDOW_THRESHOLD,
         )
-    if row.excluded_units:
+    left_out = max(rows, key=lambda r: r.excluded_units or 0)
+    if left_out.excluded_units:
         _warn(
             "readouts.switchback.excluded_units",
-            excluded_units=row.excluded_units,
-            units=row.n_units + row.excluded_units,
+            excluded_units=left_out.excluded_units,
+            units=left_out.n_units + left_out.excluded_units,
         )
 
 
@@ -102,7 +108,7 @@ def scope_contrast_results(
     *,
     metrics: Sequence[Metric],
     stats: Mapping[str, ContrastStats | SwitchbackMetricStats | UnavailableContrastStats],
-    arm_comparisons: Mapping[str, SwitchbackArmComparisons],
+    arm_comparisons: Mapping[str, SwitchbackArmComparisons | WindowArmComparisons],
     procedures: Mapping[str, Any],
     component_source: str | None = None,
     dimension: str | None = None,
@@ -218,26 +224,33 @@ def scope_contrast_results(
     )
     design = next(iter(stats.values()), None)
     arm = next(iter(arm_comparisons.values()), None)
-    if arm is not None:
-        integrity = fixed_count_integrity(
-            periods=arm.periods_per_cycle,
-            treated=arm.treated_periods,
-            grain=arm.independence_grain,
-            draws=arm.draws,
+    if isinstance(arm, SwitchbackArmComparisons):
+        integrities = (
+            fixed_count_integrity(
+                periods=arm.periods_per_cycle,
+                treated=arm.treated_periods,
+                grain=arm.independence_grain,
+                draws=arm.draws,
+            ),
         )
+    elif isinstance(arm, WindowArmComparisons):
+        integrities = tuple(window_law_integrity(row) for row in arm.comparisons)
+        _warn_window_readout(results)
     elif design is not None and design.randomization_law == "fixed_count":
         assert design.periods_per_cycle is not None and design.treated_periods is not None
-        integrity = fixed_count_integrity(
-            periods=design.periods_per_cycle,
-            treated=design.treated_periods,
-            grain=design.independence_grain,
-            draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
+        integrities = (
+            fixed_count_integrity(
+                periods=design.periods_per_cycle,
+                treated=design.treated_periods,
+                grain=design.independence_grain,
+                draws=design.n_blocks if design.n_blocks is not None else design.n_cycles,
+            ),
         )
     elif design is not None and design.randomization_law == "bernoulli_window":
-        integrity = window_law_integrity(design)
+        integrities = (window_law_integrity(design),)
         _warn_window_readout(results)
     else:
-        integrity = assignment_integrity(None, None)
+        integrities = (assignment_integrity(None, None),)
     source_scope = SourceReadoutScope(
         source_snapshot_id=snapshot_id,
         cells=ordered,
@@ -251,7 +264,7 @@ def scope_contrast_results(
             ),
         ),
         decision_complete_by_population={"assigned": complete},
-        integrity=(integrity,),
+        integrity=integrities,
     )
     scope = ReadoutScope(
         snapshot_id=snapshot_id,

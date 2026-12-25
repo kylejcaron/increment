@@ -2050,6 +2050,21 @@ class SwitchbackDeclaration(_Base):
                     metrics=metrics,
                     reason="window_law_reference",
                 )
+            treated = (
+                sequence.get("treated_periods")
+                if isinstance(sequence, Mapping)
+                else getattr(sequence, "treated_periods", None)
+            )
+            if scheme == "fixed_count" and isinstance(treated, Mapping) and len(treated) > 1:
+                refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics, reason="several_arms")
+            if scheme in ("fixed_count", "shared_schedule"):
+                # The dataframe route admits a variance envelope only on an independent
+                # coin-flip order, so these orders cannot be sent there for one.
+                refuse(
+                    SWITCHBACK_CONTRAST_REFERENCE,
+                    metrics=metrics,
+                    reason="order_without_envelope",
+                )
             if metrics:
                 refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=metrics)
             refuse(SWITCHBACK_CONTRAST_REFERENCE, metrics=(), field="contrast_references")
@@ -3756,7 +3771,6 @@ class Definitions(_Base):
         if not isinstance(declaration, SwitchbackDeclaration):
             return
         from increment._switchback_metric_admission import (
-            treatment_arm_count,
             validate_switchback_metric_admission,
         )
         from increment._switchback_refusals import (
@@ -3796,7 +3810,6 @@ class Definitions(_Base):
             experiment.plan,
             warehouse_forecasts=declaration.forecasts is not None,
             assignment=declaration.assignment,
-            treatment_arms=treatment_arm_count(declaration.assignment),
             fact_columns=index.fact_to_column.items(),
         )
         declared_metrics = {metric.name for metric in metrics}

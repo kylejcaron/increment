@@ -18,16 +18,18 @@ from increment._frame_validation import SwitchbackSchedule
 from increment._literals import Backend, default_frame_backend
 from increment._switchback_draw import (
     MAX_ATTEMPTS,
-    PROCEDURE,
-    draw_treated,
-    refuse_per_arm_schedule_draw,
+    draw_procedure,
+    draw_treated_by_arm,
 )
 from increment._switchback_refusals import SWITCHBACK_OBSERVATION_DESIGN, SWITCHBACK_SCHEDULE
 from increment.errors import InvalidRequestError, refuse
-from increment.semantics.assignment import switchback_calendar_bounds
+from increment.semantics.assignment import BernoulliWindowOrder, switchback_calendar_bounds
 from increment.switchback import (
-    _single_treatment,
+    _frame_treatments,
+    _schedule_arm_labels,
     _switchback_groups,
+    _unsupported_pair_positions,
+    _window_kept,
     admit_switchback_assignment,
 )
 
@@ -62,6 +64,33 @@ def _check_columns(names: Sequence[str], *, calendar: bool) -> None:
         )
 
 
+def _pair_support_missing(
+    assignment: SwitchbackAssignment,
+    candidate: SwitchbackSchedule,
+    labels: np.ndarray,
+    control: str,
+    arms: Sequence[str],
+    *,
+    shared: bool,
+) -> bool:
+    """Whether a several-arm draw leaves some control-versus-arm pair with no supported unit.
+
+    A window draw is judged on each pair's own windows: a pair no unit keeps two windows of on
+    both sides is redrawn, the event the design-level refusal probability counts. Other draws
+    use the position support of each pair.
+    """
+    if isinstance(assignment.sequence, BernoulliWindowOrder):
+        units = len(candidate.units)
+        control_mask = (labels == control).reshape(units, -1)
+        return any(
+            not _window_kept(mask.reshape(units, -1), control_mask).any()
+            for mask in candidate.treated_by_arm.values()
+        )
+    return any(
+        _unsupported_pair_positions(labels, control, arm, shared=shared).size for arm in arms
+    )
+
+
 def draw_switchback_schedule(
     assignment: SwitchbackAssignment,
     identification: Randomized,
@@ -89,9 +118,9 @@ def draw_switchback_schedule(
     be an integer from 0 to 2**63 - 1. ``draw_attempts`` on the result counts the attempts
     used, including the one that passed.
     """
-    refuse_per_arm_schedule_draw(assignment)
     control, treatments = _switchback_groups(identification, assignment)
-    treatment = _single_treatment(identification, assignment, control, treatments)
+    arms = _frame_treatments(identification, assignment, control, treatments)
+    procedure = draw_procedure(assignment, arms)
     seed = _check_seed(seed)
     roster = _names(units, "units", required=True)
     cycles = _positive_cycles(cycles)
@@ -101,26 +130,37 @@ def draw_switchback_schedule(
     if calendar is not None:
         switchback_calendar_bounds(assignment, cycles)
 
+    shared = assignment.sequence.independence_unit == "shared_block"
+
     for attempt in range(MAX_ATTEMPTS):
-        treated = draw_treated(assignment, roster, cycles, seed, attempt)
+        treated = draw_treated_by_arm(
+            assignment, roster, cycles, seed, attempt, control=control, treatments=arms
+        )
+        candidate = SwitchbackSchedule(units=roster, treated_by_arm=treated)
         try:
             admit_switchback_assignment(
-                SwitchbackSchedule(units=roster, treated_by_arm={treatment: treated}),
+                candidate,
                 assignment,
                 range(cycles),
                 control,
-                treatment,
+                arms[0] if len(arms) == 1 else None,
             )
         except InvalidRequestError as error:
             if error.code != SWITCHBACK_SCHEDULE.code:
                 raise
+            continue
+        labels = _schedule_arm_labels(candidate, control)
+        if len(arms) > 1 and _pair_support_missing(
+            assignment, candidate, labels, control, arms, shared=shared
+        ):
             continue
         break
     else:
         refuse(
             SWITCHBACK_SCHEDULE,
             message=(
-                f"no draw in {MAX_ATTEMPTS} attempts met the admission rule; add cycles or units"
+                f"in {MAX_ATTEMPTS} attempts, no schedule gave every arm enough periods to compare "
+                "with control; add cycles or units"
             ),
             reason="no_supported_draw",
             attempts=MAX_ATTEMPTS,
@@ -130,16 +170,16 @@ def draw_switchback_schedule(
             ),
         )
 
-    indices = np.indices(treated.shape)
+    indices = np.indices(labels.shape)
     unit_index, cycle_index, period_index = (values.ravel() for values in indices)
-    count = treated.size
+    count = labels.size
     columns: dict[str, list] = {
         unit: np.asarray(roster)[unit_index].tolist(),
         cycle: cycle_index.tolist(),
         period: period_index.tolist(),
-        group: np.where(treated.ravel(), treatment, control).tolist(),
+        group: labels.ravel().tolist(),
         "draw_seed": [seed] * count,
-        "draw_procedure": [PROCEDURE] * count,
+        "draw_procedure": [procedure] * count,
     }
     schema: dict[str, Any] = {
         unit: nw.String,
@@ -171,7 +211,8 @@ def draw_switchback_schedule(
         ("assignment", assignment),
         ("identification", identification),
         ("seed", seed),
-        ("procedure", PROCEDURE),
+        ("procedure", procedure),
+        ("columns", (unit, cycle, period, group)),
     ):
         object.__setattr__(schedule, name, value)
     return schedule

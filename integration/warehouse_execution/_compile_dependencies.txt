@@ -1,4 +1,4 @@
-# Traced on commit: 9ed9b9c9e524b2d03c45fbb20da4e3d8f80c49e8
+# Traced on commit: 845606fb3d1017f099be665a06e6e47001fe3746
 increment
 increment._analysis_config
 increment._artifact_identity
@@ -53,10 +53,14 @@ increment._source_sequential
 increment._source_types
 increment._source_workflows
 increment._study
+increment._switchback_draw
 increment._switchback_metric_admission
+increment._switchback_procedures
 increment._switchback_refusals
+increment._switchback_small_design
 increment._trigger_integrity
 increment._unit_cycle
+increment._unit_cycle_references
 increment._warehouse_namespace
 increment._window
 increment._winsor_errors
@@ -156,6 +160,7 @@ increment.plan
 increment.power
 increment.power._binomial
 increment.power._noncentral_t
+increment.power._planning_rule
 increment.power._search
 increment.power._sequential_certificate
 increment.power._sequential_inverse
@@ -167,6 +172,8 @@ increment.power.curve
 increment.power.pairwise
 increment.power.sequential
 increment.power.switchback
+increment.power.switchback_planning
+increment.power.switchback_profile_search
 increment.power.switchback_profiles
 increment.power.switchback_schedule
 increment.power.switchback_windows

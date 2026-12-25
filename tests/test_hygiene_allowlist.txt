@@ -47,6 +47,8 @@ tests/power/test_sequential_power.py 2
 # quadrature ceilings are lowered elsewhere, to reach its numerical refusal.
 tests/power/test_sequential_size.py 1
 tests/power/test_switchback_planning_calibration.py 1
+# Both private guards lack public seams: refusal-limit and pre-coefficient label-cap checks.
+tests/power/test_switchback_schedule.py 2
 tests/power/test_unit_cycle_power.py 4
 tests/simulate/test_clustered_cate.py 1
 # Quadrature, root-search and post-root refusal paths are reached by stubbing the solver.
@@ -71,6 +73,8 @@ tests/test_dashboard_overview.py 1
 tests/test_exploratory_metrics.py 1
 tests/test_frame_panel.py 8
 tests/test_frame_switchback.py 3
+# Unsupported schemes must refuse before drawing; the spy observes the private draw procedure because there is no public draw hook.
+tests/test_switchback_draw.py 2
 # The refuse-before-draw check records calls into the versioned draw procedure; no public hook reports a draw.
 tests/test_frame_switchback_schedule.py 1
 tests/test_readout_public_scope.py 1
@@ -95,10 +99,6 @@ tests/test_warehouse_cuped_qr.py 5
 # Warehouse window tests observe that the health check and refusal paths never read outcome
 # tables by patching the source's read methods; the source has no recording seam for those reads.
 tests/test_switchback_warehouse_window.py 5
-# Saved multi-arm registrations must load without re-running admission, including after the
-# admitted table narrows; Experiment.from_json reaches the admission function and table through
-# no injection seam.
-tests/test_switchback_fixed_count.py 2
 # This file's private patches test that built-in view refusal precedes comparison
 # planning, synthesize an empty-control slice, count one loader pass per metric/view,
 # and assert supplied-context refusals precede both unit and day-row reads.
@@ -139,6 +139,8 @@ tests/query/test_assignment_identity_conformance.py 2
 tests/evidence_fixtures/replay.py 5
 # Source-free observational and result-row assembly consumers.
 tests/evidence_fixtures/method_replay.py 6
+# Multi-arm redraw, pair contrast and attempt cap checked against the draw and runtime pair-support they mirror; the redraw takes its draw as a parameter. The mixed-plan and numerical tests call the private procedure-taking planner builder (_profile_plan). The fixed-schedule per-arm decision test calls the private trajectory draw (_multi_arm_trajectory_draws) with the planner's compiled rule (planning_procedure) and table (_trajectory_table): the planner has no public route to a single fixed-schedule decision. The cycle-resampling tests call the size simulator (_simulate_power) directly: the grid planner reaches it only at the pilot's cycle count. The exact-digit test sums the trajectory table's digits (_exact_integers) against rational totals and checks them against the window budget (_MAX_WINDOWS) that bounds int64 sums.
+tests/power/test_switchback_profiles.py 13
 # Compound and unrouted request kinds the loader conformance table sends,
 # borrowed-scope switchback contrast acquisition, and comparison unit slices.
 tests/test_loader_conformance.py 8
@@ -273,8 +275,10 @@ tests/power/test_sequential_inverse.py 2
 # certificate module whose box ceiling the refusal test lowers. Five more build
 # one size search over an injected point enclosure to classify a single size.
 tests/power/test_sequential_size.py 9
-tests/power/test_switchback.py 10
-tests/power/test_unit_cycle_power.py 9
+tests/power/test_switchback.py 13
+# Exact refusal tests inspect the private work estimator and patch the coefficient builder.
+tests/power/test_switchback_schedule.py 2
+tests/power/test_unit_cycle_power.py 10
 tests/property/test_sitewide_combination.py 2
 tests/property/test_tails.py 1
 tests/query/test_artifact_contract.py 11
@@ -290,9 +294,6 @@ tests/sequential_cases.py 2
 tests/simulate/test_clustered_cate.py 26
 tests/simulate/test_dgp.py 4
 tests/simulate/test_end_to_end.py 5
-# Shipped-route oracles: exact fixed-count moments, the t-tail and level rounding
-# have no public equivalent; each fixed-count route is compared against them.
-tests/simulate/test_switchback_multiple_arms_campaign.py 3
 tests/simulate/test_unit_cycle_calibration.py 4
 tests/simulate/test_unit_cycle_sizing.py 1
 tests/test_allocation_endpoints.py 1
@@ -386,9 +387,9 @@ tests/test_frame_switchback_calendar.py 3
 # The refusal writer's UTC rendering of a non-UTC horizon is checked directly; calendar placement is private.
 tests/semantics/test_assignment.py 1
 # Draw, admission, stand-in, and schedule-constructor helpers behind a drawn schedule have no public export; Monte Carlo and refusal checks drive them directly.
-tests/test_frame_switchback_schedule.py 5
-# The versioned schedule draw procedure (registry, spec word and frame vectors, uniform index) has no public export; its vectors are pinned directly.
-tests/test_switchback_draw.py 7
+tests/test_frame_switchback_schedule.py 8
+# The versioned multi-arm draw law (registry, spec word, frame vectors and uniform index) has no public seam; its vectors are pinned directly.
+tests/test_switchback_draw.py 13
 tests/test_unit_cycle_numerics.py 3
 tests/test_unit_day_artifact_adoption.py 8
 tests/test_unit_day_artifact_digest_v2.py 3
@@ -400,24 +401,31 @@ tests/test_warehouse_cuped_qr.py 47
 tests/test_warehouse_cuped_qr_edges.py 4
 tests/test_warehouse_cuped_qr_regressions.py 3
 # Per-window formula helpers (admission rule, pilot variance bound, closed-form variance,
-# guard routes) have no public export; the window tests pin their values directly.
-tests/power/test_switchback_windows.py 4
+# guard routes) and the per-arm level helper have no public export;
+# the window tests pin their values directly.
+tests/power/test_switchback_windows.py 5
+# The window-frame tests check the pilot variance bound, which has no public export.
 tests/test_switchback_window_frame.py 1
-tests/test_window_admission_rule.py 1
-# Study binding helpers for the Bernoulli window tests have no public export; the tests
-# construct the switchback study directly.
-tests/test_switchback_bernoulli_window.py 3
+tests/test_window_admission_rule.py 2
+# Window admission helper (`_window_kept`) and study binding helpers for the Bernoulli window
+# tests have no public export; the tests construct the switchback study directly.
+tests/test_switchback_bernoulli_window.py 4
 # The warehouse window tests bind experiments through the internal source binder.
 tests/test_switchback_warehouse_window.py 1
+# Multi-arm switchback tests pin private schedule and fixed-count contracts and the small-design
+# sentence; no public seam exposes the exact refusal oracle or per-arm support check.
+tests/test_switchback_fixed_count.py 8
+tests/test_switchback_multi_arm_pairs.py 5
+# The planning-rule tests pin the private rule the switchback planners judge against the
+# runtime's compiled rule.
+tests/power/test_planning_rule.py 1
+# The plan-driven planner tests pin the public two-arm call to the private procedure-taking
+# cores (`_two_arm_*`) it dispatches to.
+tests/power/test_switchback_planning.py 3
 # Parity harness compares the internal CONTROL_MOMENT_FIELDS constant; no public export.
 tests/parity_harness/expected_differences.py 1
 # Switchback campaign checks the internal control-state and percent-lift helpers; no public export.
 tests/simulate/test_switchback_windows_campaign.py 2
-# Multi-arm switchback tests of the admission table, the schedule validator, the fixed-count
-# statistic and the decision-scope predicate exercise internal contracts with no public seam.
-tests/test_switchback_fixed_count.py 14
-tests/test_switchback_multi_arm_admission.py 9
-tests/test_switchback_multi_arm_pairs.py 3
 # H5: literal parameter grids over 12 collected cases
 tests/calibration/test_binomial_oracle.py::TestAgainstExactReferences.test_cdf_and_sf_equal_the_decimal_summation 20
 tests/estimation/test_absorption.py::TestAbsorptionIntervalAtExtremeScales.test_bounds_are_finite_or_refused_never_infinite 16
@@ -444,7 +452,7 @@ tests/estimation/test_sequential_proof_acceptance.py::test_predictive_normalizes
 tests/estimation/test_tails.py::TestStudentTIsf.test_exact_reflection 18
 tests/estimation/test_winsor_repair.py::test_rank_wire_rejects_each_endpoint_mutation 18
 tests/power/test_sequential_evaluator.py::TestOneLookExactTails.test_exact_tail_inside_a_relatively_tight_enclosure 18
-tests/power/test_switchback.py::test_solvers_revalidate_before_calculation 32
+tests/power/test_switchback.py::test_solvers_revalidate_before_calculation 20
 tests/power/test_unit_cycle_power.py::test_sampling_protocol_rejects_mixed_certificate 16
 tests/power/test_unit_cycle_power.py::test_sampling_protocol_rejects_mixed_fields 24
 tests/semantics/test_loader.py::test_admit_read_only_sql_rejects_side_effecting_function_calls 20

@@ -2194,7 +2194,6 @@ def _reduce_rows(sequence, rows):
         sequence,
         assignment,
         summaries,
-        ("unit", "cycle", "period"),
         {},
     )
     return stats["y"]

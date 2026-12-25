@@ -57,8 +57,11 @@ cannot show an assignment.
 **Drawn schedules.** `draw_switchback_schedule(assignment, identification, ...)` returns a
 log that carries its assignment and identification. Passing it as `schedule=` lets
 `from_switchback_frame` omit both, and a different assignment or identification is refused.
-The log's `draw_seed` and `draw_procedure` columns record which draw made it; the procedure
-is versioned (`increment.switchback.schedule.v1`), so a change to the draw gets a new name.
+The log's `draw_seed` and `draw_procedure` columns record which draw made it. The procedure
+is versioned, so a change to the draw gets a new name: a design with one treatment arm is
+drawn by `increment.switchback.schedule.v1`, a per-window coin flip with several treatment arms
+by `increment.switchback.multi_arm_window.v1`, and any other design with several treatment arms
+by `increment.switchback.multi_arm_schedule.v1`.
 `draw_attempts` reports the attempts used, up to 100; 1 means the first draw passed
 and no redraw was needed. The draw is not an assignment service:
 it produces a seeded log before launch, and the log is saved beside the data.
@@ -214,7 +217,7 @@ The reason is the first condition that applies, in this order:
 
 | # | Condition | `relative_unavailable_reason` | Point |
 |---|---|---|---|
-| 1 | Ratio, forecast-adjusted, variance-envelope (dataframe route) or several treatment arms | `unsupported_construction` | none |
+| 1 | Ratio, forecast-adjusted or variance-envelope (dataframe route) | `unsupported_construction` | none |
 | 2 | Additive row has no point | the additive reason | none |
 | 3 | No finite control level recorded | `control_level_unrecorded` | none |
 | 4 | μ̂_C = 0 | `zero_denominator` | none |
@@ -299,6 +302,7 @@ See [Reading results](result-fields.md) for contrast rows and
 - **`n_units`, `n_cycles`, `n_blocks`, `dof`:** roster and replicate counts.
   For a shared schedule, `n_units` is the roster size and
   `n_cycles=n_units*n_blocks`; roster size is not the inferential sample size.
+  `n_units` and `n_cycles` are 0 on an unavailable comparison that no unit supports.
 - **`ct_cycles`, `tc_cycles`:** realized order draws: unit-cycle draws under
   `independent_bernoulli_order`, block draws under `shared_schedule`.
 - **`periods_per_cycle`, `treated_periods`, `treatment_probability`:**

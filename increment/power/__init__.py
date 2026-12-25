@@ -57,9 +57,8 @@ from increment.power.pairwise import (
     segment_pairwise_minimum_detectable_effect,
     segment_pairwise_required_sample_size,
 )
-from increment.power.switchback import (
-    SwitchbackBaseline,
-    SwitchbackPowerResult,
+from increment.power.switchback import SwitchbackBaseline, SwitchbackPowerResult
+from increment.power.switchback_planning import (
     switchback_achieved_power,
     switchback_minimum_detectable_effect,
     switchback_required_blocks_or_units,

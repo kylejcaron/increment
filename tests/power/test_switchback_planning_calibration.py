@@ -48,6 +48,7 @@ from increment.semantics.assignment import (
     SwitchbackWindow,
 )
 from increment.semantics.design import Randomized
+from increment.semantics.models import AnalysisPlan
 from increment.semantics.unit_cycle import UnitCycleTApproximation
 from tests._switchback_planning_design import (
     ALTERNATIVE_PER_STEP,
@@ -81,6 +82,10 @@ def _assignment(cell):
             carryover_order=cell.carryover_order,
         ),
     )
+
+
+# One primary, the baseline metric: it compiles to _procedure() on either grain.
+_PLAN = AnalysisPlan(primary=("reference",))
 
 
 def _procedure(metric="reference", *, shared=False):
@@ -305,7 +310,7 @@ def test_exact_two_branch_public_source_smoke(shared, p):
     )
     shifted = a + 0.75 * weights
     enumerated_variance = float(np.dot(probabilities, (shifted - 1.25) ** 2))
-    plan = switchback_achieved_power(4, 1.25, population, _procedure(shared=shared))
+    plan = switchback_achieved_power(4, 1.25, population, _PLAN)
     assert plan.standard_error is not None
     assert plan.standard_error**2 == pytest.approx(enumerated_variance / 4)
     actual = estimate_contrast(
@@ -387,8 +392,9 @@ def test_batched_actual_kernels_equal_separate_public_sources(shared):
         in {
             "shared-p0.75-c5-o4-k0",
             "shared-p0.75-c5-o4-k1",
-            "unit-p0.75-c20-o4-k0",
-            "unit-p0.75-c20-o4-k1",
+            # Five cycles weigh the per-cycle variance more than twenty, at a quarter of the rows.
+            "unit-p0.75-c5-o4-k0",
+            "unit-p0.75-c5-o4-k1",
         }
     ],
 )
@@ -400,11 +406,8 @@ def test_source_estimator_and_planning_variance_calibration(cell_index, cell, re
     alternative_law = moments(cell, ALTERNATIVE_PER_STEP)
     delta_ref, delta = REFERENCE_PER_STEP * cell.retained, ALTERNATIVE_PER_STEP * cell.retained
     population = _population_baseline(cell)
-    planning_procedure, runtime_procedure = (
-        _procedure(shared=cell.shared),
-        _procedure("alternative", shared=cell.shared),
-    )
-    exact_plan = switchback_achieved_power(cell.n, delta, population, planning_procedure)
+    runtime_procedure = _procedure("alternative", shared=cell.shared)
+    exact_plan = switchback_achieved_power(cell.n, delta, population, _PLAN)
     assert exact_plan.standard_error is not None
     assert exact_plan.standard_error**2 == pytest.approx(alternative_law.variance / cell.n)
     runtime_variances, pilot_reference, pilot_shifted = [], [], []
@@ -425,7 +428,7 @@ def test_source_estimator_and_planning_variance_calibration(cell_index, cell, re
         assert pilot.control_group == population.control_group
         assert pilot.treatment_group == population.treatment_group
         for effect, values in ((delta_ref, pilot_reference), (delta, pilot_shifted)):
-            prediction = switchback_achieved_power(cell.n, effect, pilot, planning_procedure)
+            prediction = switchback_achieved_power(cell.n, effect, pilot, _PLAN)
             assert prediction.standard_error is not None, prediction
             assert prediction.n == cell.n and prediction.df == cell.n - 1
             assert prediction.planning_grain == ("shared_block" if cell.shared else "unit")
@@ -522,14 +525,10 @@ def test_population_mde_roundtrip_has_independent_smallest_root(shared, p):
         float(root.real) for root in roots if abs(root.imag) < 1e-10 and root.real > 0
     )
     assert favorable
-    result = switchback_minimum_detectable_effect(
-        n, baseline, _procedure(shared=cell.shared), target_power=target
-    )
+    result = switchback_minimum_detectable_effect(n, baseline, _PLAN, target_power=target)
     assert result.mde_abs is not None, result
     assert result.mde_abs == pytest.approx(favorable[0], rel=1e-9)
-    roundtrip = switchback_achieved_power(
-        n, result.mde_abs, baseline, _procedure(shared=cell.shared)
-    )
+    roundtrip = switchback_achieved_power(n, result.mde_abs, baseline, _PLAN)
     assert roundtrip.power is not None and roundtrip.power >= target
     assert roundtrip.standard_error is not None
     oracle = moments(cell, result.mde_abs / cell.retained)
@@ -564,9 +563,7 @@ def test_discarding_independent_noise_steps_reduces_fixed_per_step_effect_power(
             sd_g=0.0,
             rho=0.0,
         )
-        result = switchback_achieved_power(
-            cell.n, 0.05 * length, baseline, _procedure(shared=cell.shared)
-        )
+        result = switchback_achieved_power(cell.n, 0.05 * length, baseline, _PLAN)
         assert result.standard_error is not None and result.power is not None
         assert result.standard_error**2 == pytest.approx(variance / cell.n)
         critical = t.isf(0.025, cell.n - 1)

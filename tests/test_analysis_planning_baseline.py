@@ -2300,9 +2300,7 @@ class TestPlanningBaselineOnSwitchback:
         )
         assert isinstance(baseline, SwitchbackBaseline)
         assert baseline == source.planning_baseline(source.metrics[0])
-        result = switchback_required_blocks_or_units(
-            2.0, baseline, source.context.procedures["orders"], target_power=0.8
-        )
+        result = switchback_required_blocks_or_units(2.0, baseline)
         assert result.n is not None and result.n >= 2
         assert result.power is not None and result.power >= 0.8
 
@@ -2373,7 +2371,6 @@ class TestPlanningBaselineOnSwitchback:
 
     @pytest.mark.integration
     def test_pilot_fills_the_control_level_and_its_spread(self):
-        from increment.decision import ContrastDecisionProcedure
         from increment.power import switchback_minimum_detectable_effect
         from increment.semantics.assignment import (
             IndependentBernoulliOrder,
@@ -2410,10 +2407,7 @@ class TestPlanningBaselineOnSwitchback:
         assert baseline.mean_control == pytest.approx(11.5625, rel=1e-15)
         assert baseline.sd_control == pytest.approx(5.3125 * math.sqrt(2), rel=1e-15)
 
-        procedure = ContrastDecisionProcedure(
-            metric="orders", role="primary", alternative="two-sided", null_abs=0, alpha=0.05
-        )
-        sized = switchback_minimum_detectable_effect(12, baseline, procedure, target_power=0.8)
+        sized = switchback_minimum_detectable_effect(12, baseline)
         assert sized.mde_abs is not None
         assert sized.mde_relative * baseline.mean_control == pytest.approx(sized.mde_abs, rel=1e-15)
 

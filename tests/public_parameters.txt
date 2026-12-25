@@ -10,6 +10,7 @@ append: Value appended to a sequential checkpoint.
 ard: Target value used by conditional-effect analysis.
 arm: Label identifying an assignment arm.
 arm_order: Ordered assignment arms associated with a fitted adjustment.
+arms: Named arms with each one's results so far.
 audience: Amount of detail to include when rendering result qualifications.
 as_of: Look or time at which to evaluate results.
 archives: Original saved assignment configurations and their validity periods.
@@ -103,6 +104,8 @@ level: Confidence or credible level as a numeric probability in (0, 1).
 lower: Lower bound of a confidence or credible interval.
 manifest: Artifact manifest describing source contents.
 max_workers: Maximum parallel workers to use.
+maximize: Metric to make as large as possible.
+minimize: Metric to make as small as possible.
 model: Model specification for sequential inference.
 n: Sample size or number of units.
 n_folds: Number of folds for honest validation.
@@ -133,6 +136,7 @@ ref: Artifact reference.
 reference: Reference policy or reference values.
 refresh_of: Generation that a refreshed artifact replaces.
 registration: Sequential model and data contract registered before outcomes are read.
+require: Metric and bar an arm must meet to be preferred.
 relative_lift: Relative effect used for sample-size planning.
 request: Portable request describing desired evidence.
 reason: Explanation for a refusal or unavailable result.
@@ -175,7 +179,7 @@ transformations: Declared transformations applied to the source.
 treatments: Treatment arms to compare against the control.
 triggered: Whether the sequential analysis has triggered.
 unit: Column identifying experimental units.
-units: Roster of units a switchback schedule covers.
+units: Roster of units a switchback schedule covers, or the number of units a switchback pilot plan holds fixed.
 unit_id: Stable identifier for the assignment unit.
 unit_counts: Counts of units by arm.
 units_per_week: Weekly unit volume used for planning.

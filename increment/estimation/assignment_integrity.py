@@ -199,7 +199,7 @@ def _window_law_integrity(
     return _switchback_law_integrity(
         scheme=sequence.scheme,
         grain=sequence.independence_unit,
-        probabilities=_window_probabilities(sequence.probability_treated),
+        probabilities=_window_probabilities(sequence.two_arm_probability()),
         observed=counts,
         population=population,
         counts_available=cumulative and counts is not None,
