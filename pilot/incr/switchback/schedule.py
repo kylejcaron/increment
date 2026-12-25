@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from fractions import Fraction
 from numbers import Integral
 
-from incr.switchback.numeric import SPLIT_FLOOR, split_p
+from incr.switchback.numeric import SPLIT_FLOOR, envelope_level, split_p
 from incr.switchback.types import Law, Panel, Procedure, refuse
 
 PAIRED = ("independent_bernoulli_order", "shared_schedule")
@@ -132,18 +132,31 @@ def _fault(panel: Panel) -> tuple[str, str, object, str, str] | None:
     return None
 
 
-def admit(panel: Panel, procedures: Mapping[str, Procedure]) -> None:
-    """Refuse a panel whose roster or realized schedule cannot carry the analysis (§2.2, §6)."""
-    law = panel.law
+def check_cycles(procedures: Mapping[str, Procedure], cycles: int) -> None:
+    """Refuse an envelope declared for another number of cycles per unit than the data has.
+
+    Needs only the cycle count, so a caller can ask as soon as the keys are read and before any
+    value is judged, which is where today's package reports it (§6).
+    """
     for name, procedure in procedures.items():
-        if procedure.cycles_per_unit not in (None, panel.cycles):
+        if procedure.cycles_per_unit not in (None, cycles):
             refuse(
                 "reference",
                 field=f"contrast_references[{name!r}]",
                 value=procedure.cycles_per_unit,
-                reason=f"the envelope was declared for another number of cycles than {panel.cycles}",
+                reason=f"the envelope was declared for another number of cycles than {cycles}",
                 route="declare the envelope with the data's cycles per unit",
             )
+
+
+def admit(panel: Panel, procedures: Mapping[str, Procedure]) -> None:
+    """Refuse a panel whose roster or realized schedule cannot carry the analysis (§2.2, §6).
+
+    In today's order: an envelope's cycle count, the two-unit rule, the realized schedule, and
+    last an envelope whose level the split rule's refusal bound uses up.
+    """
+    law = panel.law
+    check_cycles(procedures, panel.cycles)
     # An unobserved metric of a two-arm design gets no estimate, so it asks for no second unit.
     estimated = [m for m in panel.measures if len(law.treatments) > 1 or not m.unobserved]
     plain = [m.name for m in estimated if m.kind != "ratio" and m.forecast_column is None]
@@ -161,6 +174,17 @@ def admit(panel: Panel, procedures: Mapping[str, Procedure]) -> None:
     if fault is not None:
         code, field, value, reason, route = fault
         refuse(code, field=field, value=value, reason=reason, route=route)
+    draws = len(panel.units) * panel.cycles
+    for name, procedure in procedures.items():
+        enveloped = procedure.variance_bound is not None
+        if enveloped and not envelope_level(procedure.alpha, draws, law.probability_ct)[0]:
+            refuse(
+                "reference",
+                field="alpha",
+                value=procedure.alpha,
+                reason=f"the chance of refusing the realized split uses up the level of {name!r}",
+                route="use more unit-cycles, a larger alpha or the default reference",
+            )
 
 
 @dataclass(frozen=True, slots=True)

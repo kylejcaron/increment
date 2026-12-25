@@ -2,7 +2,7 @@
 
 import warnings
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from importlib.util import find_spec
 from typing import get_args
 
@@ -12,7 +12,7 @@ from incr.result import BACKENDS, _check_option
 from incr.switchback import declare, row
 from incr.switchback.declare import SwitchbackObservationSchedule, no
 from incr.switchback.panel import declared, eager, forecasts, panel
-from incr.switchback.schedule import Diagnostic, admit, diagnostic, draw
+from incr.switchback.schedule import Diagnostic, admit, check_cycles, diagnostic, draw
 from incr.switchback.types import DEFAULT, FULL, Panel, Procedure, Row
 
 COLUMNS = {"default": DEFAULT, "full": FULL}
@@ -33,7 +33,7 @@ class Result:
 
     rows: tuple[Row, ...]
     backend: str | None = None
-    advisories: tuple[Mapping[str, str], ...] = ()
+    advisories: tuple[Mapping[str, str], ...] = field(default=(), hash=False)  # mappings: no hash
 
     def __iter__(self) -> Iterator[Row]:
         """The rows in order."""
@@ -63,13 +63,14 @@ class Result:
         return nw.from_dict(columns, backend=backend).with_columns(typed).to_native()
 
 
-def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure]]:
-    """The admitted panel of a call's keywords and its procedures.
+def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure], dict]:
+    """The admitted panel of a call's keywords, its procedures and its estimates.
 
     A drawn schedule supplies an omitted assignment, identification or column name; a
     declaration passed beside it must equal the one it was drawn under. Refusals come in
     today's order: the declarations, the metrics, the references and the plan before any row is
-    read; then the data, the roster and the realized schedule; the forecast table last.
+    read; then the data, the roster and the realized schedule; the forecast table; and last the
+    estimates, so `diagnose` refuses a number that cannot be held as `analyze` does.
     """
     log, given = given["schedule"], dict(given)
     if log is not None and not isinstance(log, SwitchbackObservationSchedule):
@@ -106,10 +107,11 @@ def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure]]
     eager(frame, "frame")
     early, specs = declared(**given, metrics=metrics, forecasts=table is not None)
     procedures = row.procedures(early, **plan, references=declare.references(references))
-    data = panel(frame, specs, **given)
+    data = panel(frame, specs, **given, on_cycles=lambda cycles: check_cycles(procedures, cycles))
     admit(data, procedures)
     keys = {name: given[name] for name in ("unit", "cycle", "period")}
-    return forecasts(data, table, **keys), procedures
+    data = forecasts(data, table, **keys)
+    return data, procedures, row.estimates(data, procedures)
 
 
 def analyze(  # noqa: PLR0913
@@ -141,8 +143,7 @@ def analyze(  # noqa: PLR0913
     they are omitted. The last five keywords are the plan; with none of them every metric is
     tested two-sided at 0.05.
     """
-    data, procedures = _analysis(locals())
-    rows = row.rows(data, procedures)
+    rows = row.rows(*_analysis(locals()))
     advisories, notes = row.reliability_notes(rows)
     for note in notes:
         warnings.warn(note, stacklevel=2)

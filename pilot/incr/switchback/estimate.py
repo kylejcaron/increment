@@ -6,10 +6,10 @@ from fractions import Fraction
 
 from incr.switchback.numeric import (
     down,
+    envelope_level,
     nearest,
     root,
     root_up,
-    split_refusal_bound,
     t_quantile,
     up,
 )
@@ -194,16 +194,8 @@ def _envelope(panel: Panel, arm: str, measure: Measure, procedure: Procedure) ->
     described, total = _paired(panel, arm, measure)
     units, cycles = len(panel.units), len(panel.units) * panel.cycles
     ct = sum(names[0] == law.control for unit in panel.labels for names in unit)
-    refusal = split_refusal_bound(cycles, law.probability_ct)
-    effective = down(max(ZERO, Fraction(procedure.alpha) - Fraction(refusal)))
-    if not effective:
-        refuse(
-            "reference",
-            field="alpha",
-            value=procedure.alpha,
-            reason="the chance of refusing the realized split uses up the whole level",
-            route="use more unit-cycles, a larger alpha or the default reference",
-        )
+    # Admission has refused a level the split rule's refusal bound uses up, so this is positive.
+    effective, refusal = envelope_level(procedure.alpha, cycles, law.probability_ct)
     bound = Fraction(procedure.variance_bound) / units
     squared = bound / Fraction(effective)
     squared = squared * (1 - Fraction(effective)) if alternative != "two-sided" else squared

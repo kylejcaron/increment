@@ -217,11 +217,16 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
 
 
 class ReliabilityWarning(UserWarning):
-    """A result whose interval may be unreliable (§11.1): `code` names the case."""
+    """A result whose interval may be unreliable (§11.1): `code` names the case.
 
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(code, message)
-        self.code, self.message = code, message
+    `context` holds the case's facts under today's names: `minority_arm`, `retained_windows`
+    and `threshold` for "few_minority_windows"; `excluded_units` and `units` for
+    "excluded_units".
+    """
+
+    def __init__(self, code: str, message: str, context: Mapping[str, object]) -> None:
+        super().__init__(code, message, context)
+        self.code, self.message, self.context = code, message, dict(context)
 
     def __str__(self) -> str:
         return self.message
