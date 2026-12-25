@@ -283,6 +283,17 @@ also carry `slow`; the marker expressions keep their purpose-specific gates
 separate. `pytest-timeout` supplies the 300-second per-test hang guard. There
 are no tier-level wall-clock budgets.
 
+The remaining registered markers select or exempt, and define no tier:
+`creates_tables` exempts a query test that intentionally leaves tables on the
+shared connection from the no-stray-tables guard; `compatibility(id)` links a
+test to one scenario of the compatibility reference; `warehouse_postgres`,
+`warehouse_snowflake` and `warehouse_bigquery` select the live probes under
+`integration/warehouse_execution/` (Nox sessions `tests_warehouse_<backend>`);
+`warehouse_compile` selects SQL compilation without execution
+(`tests_warehouse_compile_snowflake`, `tests_warehouse_compile_bigquery`);
+`benchmark` selects `make benchmark`; `grid(reason)` is described under
+[Resource and behavior guards](#resource-and-behavior-guards).
+
 Use the locked test dependencies. Pytest 9.2 fixes
 [nested fixture resolution for mixed file selections](https://github.com/pytest-dev/pytest/issues/14964);
 AnyIO 4.15.1 or newer also avoids
@@ -697,6 +708,26 @@ pushes and nightly full/weekly floor matrices. `ci-ok` validates every selected
 fast shard and required conditional gate. It combines Python 3.12 fast-shard
 coverage as advisory; cross-platform wheel smoke runs for packaging-related PR
 changes and on pushes.
+
+Each job `ci-ok` requires has a local route:
+
+| Job | Local route |
+| --- | --- |
+| `lint` | `make lint`, `uv run ty check`, and with `uv run python`: `scripts/check_doc_references.py --check --collect`, `scripts/render_capability_table.py --check`, `scripts/render_error_codes.py --check`, `scripts/import_reach.py --summary` |
+| `test`, `unit-newest` | `make test-fast`, `make test-unit` |
+| `slow` | `make test-slow` |
+| `exhaustive` | `make test-exhaustive` |
+| `duration-ratchet` | None; it reads the shard reports with `scripts/duration_report.py` |
+| `compile-registry` | `make test-tier TIER=compile-registry` |
+| `tooling` | `make test-tier TIER=tooling` |
+| `build` | `uv build`, `uvx twine check --strict dist/*`, `make test-doc-snippets`, `uv run --with nox nox -s docs` |
+| `changes` | None; it decides which conditional jobs run |
+| `warehouse-postgres` | `uv run --with nox nox -s tests_warehouse_postgres` against a scratch PostgreSQL 16 |
+| `numerical-certification` | `make test-numerical-certification` |
+| `wheel-smoke-macos`, `wheel-smoke-windows` | `uv run --with nox nox -s wheel_smoke wheel_smoke_demo` |
+| `core-install` | [Isolated core-test install](#isolated-core-test-install) |
+| `assignment-sdks` | `python scripts/check_assignment_vectors.py`; `npm ci`, `npm run lint`, `npm run typecheck` and `npm test` in `sdks/assignment-js`; `npm ci` and `npm run qualify` in `integration/assignment_sdks`. It runs when assignment code, the SDKs, their documentation or the build files change |
+
 PostgreSQL runs on a PR when a change touches the transitive `tach.toml`
 dependency closure of `increment.query`, `integration/warehouse_execution/`,
 a test helper the PostgreSQL suite imports, build or workflow files, or an
@@ -885,6 +916,17 @@ one job. Its exhaustive tier runs in four shards split by
 `.github/exhaustive-test-durations.json`, each under a 60-minute limit. One job
 upgrades the lock and every shard installs it, so the shards collect the same
 tests.
+
+#### Refusal registry gate
+
+Today's package registers each refusal lookup key in the registry bound to its
+caller's `raiser(...)`. After changing a refusal, run the gate and regenerate
+the error-code page; the `lint` job fails on a stale page:
+
+```bash
+make test TESTS='tests/test_refusal_drift.py tests/test_refusal_uniqueness.py tests/test_error_code_catalogue.py tests/test_refusal_gate.py'
+uv run python scripts/render_error_codes.py
+```
 
 ### Backend verification
 
@@ -1175,6 +1217,16 @@ strict-docs check before release publication. `docs-required` is an orthogonal
 review label for public API documentation, not a release-note category; the
 repository owner must create and activate that label. The existing
 `documentation` label remains for documentation-only release notes.
+
+### Capability composition
+
+`tests/test_composition_matrix.py` checks that every capability of today's
+package declares its behavior for every metric type in
+`tests/compatibility_catalog.py`. After changing a capability, update its
+cells there and its bindings in `tests/capability_entry_point_catalog.py`,
+then regenerate the path-by-capability page with
+`uv run python scripts/render_capability_table.py`; the `lint` job runs it
+with `--check`.
 
 ### Adding a method or design
 Policy: see AGENTS.md › Rebuilding on the small core and › Making a change.

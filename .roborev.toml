@@ -19,8 +19,9 @@ Change quality:
 - Statistics: flag weakened guarantees, changed estimands or nulls, loosened
   tolerances, sample estimates presented as certificates, or replacement of a
   calibrated method with a less defensible one.
-- Engineering: flag message assertions on coded errors, silent fallbacks, and
-  private cross-module reach-ins.
+- Engineering: flag duplicated quantities without equivalence tests, message
+  assertions on coded errors, silent fallbacks, and private cross-module
+  reach-ins.
 - Multiplicity: check that new inference routes join the error-rate family
   across primary, secondary, guardrail, and breakout roles. Family metadata
   must come from the effective runtime selector and correction, not a separate

@@ -42,8 +42,8 @@ data (`from_frame(shape="summary")`, `from_frame(shape="panel")`,
 `from_moments`), each returning an experiment and its reader; `run(experiment,
 reader)` executes them; one evidence layer answers typed requests; estimators
 compute from data; readouts assemble results. A new method should touch an
-estimator, the evidence request it needs, the parity matrix and a guide — not
-every loader.
+estimator, the evidence request it needs, the reference cases that rule 5 of
+the engineering standard asks for and a guide — not every loader.
 
 ## Rebuilding on the small core
 
@@ -79,7 +79,7 @@ every loader.
 | `calibration/` | Certification campaigns | be collected by a bare `pytest` |
 
 - Statistics code receives data (rows, moments, fitted evidence), never a source object. Evidence acquisition lives only in `increment/readouts/_evidence.py` and `increment/_evidence_loaders.py` when present. The public builders and `run` (`builders.py`, `_run.py`), the `workflows`, `query`, `artifacts` and `dashboard` functions, `cate.py::estimate_cate`, and the named estimation facades validate and delegate; they do not introduce a second acquisition path. Custom sources MUST declare `EvidenceCapabilities` or implement the public `EvidenceProvider` before reads. The boundary is enforced by `tests/test_evidence_boundary.py`.
-- Each built-in loader declares what it can answer once through `evidence`; legacy plain attributes are private or derived from that declaration. Refusals are validated against declaration data before any read. `tests/test_evidence_capabilities.py` pins the declaration contract. Refusal codes follow rule 7 of the engineering standard.
+- Each built-in loader declares what it can answer once through `evidence`; legacy plain attributes are private or derived from that declaration. Refusals are validated against declaration data before any read. `tests/test_evidence_capabilities.py` pins the declaration contract. One hazard has one code on every constructor: `tests/test_refusal_uniqueness.py::test_each_evidence_hazard_has_one_code_on_every_constructor` fails on a per-loader variant, so raise the registered `RefusalSpec`. Refusal codes in new and rewritten code follow rule 7 of the engineering standard.
 - `tach check` enforces module dependencies; add one only where the table allows.
 - Any Ibis SQL backend is supported; DuckDB, PostgreSQL, Snowflake and BigQuery
   are verified by the execution suites under `integration/warehouse_execution/`.
@@ -112,7 +112,10 @@ a decision visible; it does not authorize extra work.
   means a value is being threaded through layers; pass a typed object instead
   of adding parameters.
 - Whether a method is supported or experimental, and the evidence that
-  decides it, follow rule 5 of the engineering standard.
+  decides it, follow rule 5 of the engineering standard. Today's capability
+  pages are rendered from the parity matrix (`tests/parity_harness/matrix.py`)
+  and the recorded consumer contracts; after changing either, regenerate the
+  pages (see Documentation).
 - Under sequential inference a transform, threshold or coefficient is admissible
   only when it is fixed before each observation arrives or an established
   construction accounts for its estimation.
@@ -127,15 +130,25 @@ a decision visible; it does not authorize extra work.
 - Public inputs describe experiments, metrics and decisions; they do not expose
   proof obligations or tuning knobs. Derive defaults; keep assumptions and the
   strength of guarantees explicit.
-- Errors and refusals follow rule 7 of the engineering standard.
+- In today's package, until it is replaced, an unsupported request raises the
+  designated `CodedError` subclass with a stable code before data is read, and
+  refusals survive pickle and deepcopy. Exception: `increment/_compile_gaps.py`
+  raises `query.backend.operation_unsupported` where an untranslatable query
+  is reached, which may be after earlier reads. In new and rewritten code,
+  errors and refusals follow rule 7 of the engineering standard.
 - Every requested cell is a result or an unavailable row that keeps its
   identity and exact reason. `assigned` and `triggered` populations and
   multiplicity status stay distinct through filtering. Priors never change
   sampling inference.
 - User-facing strings — refusal templates, reprs, warnings, README, guides —
   are written for an analyst who has not read the guides; internal vocabulary
-  stays internal; a term is allowed only where a guide defines it. The promised
-  public surface follows rule 10 of the engineering standard.
+  stays internal; a term is allowed only where a guide defines it.
+  `tests/test_consumer_standard.py` checks today's package against
+  `tests/public_exports.txt`, `tests/public_parameters.txt`,
+  `tests/consumer_jargon.txt` and `tests/consumer_jargon_baseline.txt`: a
+  changed export or parameter updates its file, and jargon counts may fall but
+  not grow. The promised surface of new and rewritten code follows rule 10 of
+  the engineering standard.
 - Dashboards and rendered reports show values, labels and short statuses.
   A number cell holds only the number and its interval; the column heading,
   or the row label when rows differ, names the unit once. Source, inventory
@@ -150,6 +163,8 @@ a decision visible; it does not authorize extra work.
 
 - The operating range, tolerances and arithmetic follow rules 3 and 4 of the
   engineering standard.
+- When planning and runtime, or dataframe and query paths, derive the same
+  quantity independently, an equivalence test at matched inputs pins them.
 - An unavailable number travels as a numeric null with its exact reason through
   schemas, serialization and fixtures.
 - What identifies a result follows rule 8 of the engineering standard.
@@ -163,7 +178,14 @@ a decision visible; it does not authorize extra work.
 - What to test, and how much, follows rule 12 of the engineering standard.
 - Markers: unmarked tests are unit tests (no DuckDB, processes or sockets;
   `tests/_unit_boundary.py` enforces this); `integration` marks component,
-  query, UI and subprocess boundaries; `slow` marks expensive work.
+  query, UI and subprocess boundaries; `slow` marks expensive work;
+  `parameter_recovery`, `numerical_certification`, `exhaustive` (its own gate,
+  `make test-exhaustive`) and `examples` tests are always also `slow`. A
+  `parametrize` past twelve items becomes boundary cases plus a Hypothesis
+  property or carries `@pytest.mark.grid("<reason>")`
+  (`tests/test_test_hygiene.py` fails otherwise). Every other marker and the
+  job that runs it is listed in `CONTRIBUTING.md` › Test categories and
+  runtime expectations.
 - Tests are independent under xdist; modules that touch a shared path use
   `pytest.mark.xdist_group("<name>")`. Unit tests never use the network or a
   live warehouse; live checks live under `integration/warehouse_execution/`.
@@ -186,18 +208,29 @@ a decision visible; it does not authorize extra work.
   `scripts/trace_compile_dependencies.py` and run
   `tests/test_warehouse_compile_registry.py::test_recorded_compile_dependencies_are_current`;
   when README or docs change, run `make test-doc-snippets`.
+- A change to a refusal's code, context or stage regenerates
+  `tests/parity_harness/preflight_hazards.json` with
+  `scripts/record_preflight_hazards.py` and passes
+  `tests/test_parity_matrix.py::test_runnable_preserves_preflight_refusals`
+  in the full scope (`INCREMENT_PARITY_MATRIX=full make test TESTS=<that node ID>`),
+  run once per integrated head.
 - Tests never pass `examples/definitions` to a builder: builders write a
   catalog file beside the definitions and `tests/conftest.py` then fails the
   session. Use the `example_definitions` fixture.
 - A new module gets an entry in both `tach.toml` and `tests/layer_map.toml`.
+- Tests pin today's experiment canonical JSON and hashes: an executor
+  signature change leaves `analysis_context["operation_parameters"]`
+  unchanged; compare a builder's `experiment.to_json()` before and after.
 - A failure under contention is rerun alone before it is called a flake
   (`uv run --no-sync python -m scripts.test_slots -- make test TESTS=<nodeid>`).
 
 ## Documentation
 
 - Generated pages are regenerated, never edited: the capability page
-  (`scripts/render_capability_table.py`) and the compatibility reference
-  (`scripts/render_compatibility.py`). `nox -s docs` builds the site;
+  (`scripts/render_capability_table.py`), the compatibility reference
+  (`scripts/render_compatibility.py`) and the error-code page
+  (`scripts/render_error_codes.py`); CI runs the first and last with
+  `--check`. `nox -s docs` builds the site;
   `scripts/check_doc_references.py --check` verifies references.
 - Guides explain what a result means and what was assumed. Limitations record
   only what is inherent to a source, a construction or statistical validity;
