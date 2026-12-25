@@ -1,7 +1,12 @@
-"""Refusals, the operating range, and the argument checks shared by estimation and planning."""
+"""Refusals: their classes, the table of codes, and the argument checks every file shares."""
 
+import math
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from functools import partial
-from numbers import Real
+from numbers import Integral, Number, Real
+from types import MappingProxyType
+from typing import NoReturn
 
 ALTERNATIVES = ("two-sided", "greater", "less")
 MAX_UNITS = 10**9
@@ -9,7 +14,12 @@ SMALLEST, LARGEST = 1e-30, 1e30
 
 
 class IncrError(Exception):
-    """A refused request: a stable code, the field and value at fault, and the call that works."""
+    """A refused request: a stable code, the field and value at fault, and the call that works.
+
+    `details` holds further named values when one does not tell the whole story.
+    """
+
+    details: Mapping[str, object] = MappingProxyType({})
 
     def __init__(
         self,
@@ -20,22 +30,31 @@ class IncrError(Exception):
         allowed: object = None,
         route: str | None = None,
         reason: str | None = None,
+        details: Mapping[str, object] | None = None,
     ) -> None:
         self.code, self.field, self.value = code, field, value
         self.allowed, self.route, self.reason = allowed, route, reason
-        notes = (f"allowed: {allowed}" if allowed is not None else None, reason, route)
-        super().__init__("; ".join([f"{code}: {field}={value!r}", *filter(None, notes)]))
+        if details:
+            self.details = dict(details)
+        notes = [f"{name}={item!r}" for name, item in self.details.items()]
+        notes += [f"allowed: {allowed}"] if allowed is not None else []
+        super().__init__(
+            "; ".join([f"{code}: {field}={value!r}", *notes, *filter(None, (reason, route))])
+        )
 
     def __reduce__(self) -> tuple:
         """Rebuild from the fields, so the keyword-only ones survive pickle and deepcopy."""
-        fields = {
-            name: getattr(self, name) for name in ("field", "value", "allowed", "route", "reason")
-        }
+        names = ("field", "value", "allowed", "route", "reason", "details")
+        fields = {name: getattr(self, name) for name in names if name != "details" or self.details}
         return partial(type(self), **fields), (self.code,)
 
 
 class InvalidArgument(IncrError):
     """An argument names something absent or is not one of the options."""
+
+
+class InvalidDefinition(IncrError):
+    """A definition file declares something that cannot be used."""
 
 
 class InvalidData(IncrError):
@@ -50,30 +69,133 @@ class OutOfRange(IncrError):
     """A declared value is outside the operating range."""
 
 
+class StaleArtifact(IncrError):
+    """A saved file was written by a release with another format."""
+
+
 class InternalError(Exception):
     """A broken internal invariant: a bug in incr, not in the request."""
 
 
-def check_alpha(alpha: float) -> None:
-    """Refuse a significance level that is not a number in the operating range."""
-    if not isinstance(alpha, Real):
-        route = "pass alpha as a number, such as 0.05"
-        raise InvalidArgument("invalid_option", field="alpha", value=alpha, route=route)
-    if not 1e-6 <= alpha <= 0.5:
-        allowed = "1e-6 <= alpha <= 0.5"
-        raise OutOfRange(
-            "out_of_range", field="alpha", value=alpha, allowed=allowed, route=f"pass {allowed}"
-        )
+# Every refusal the core raises through `refuse`: code -> (class, what it covers).
+CODES: dict[str, tuple[type[IncrError], str]] = {
+    "invalid_option": (InvalidArgument, "an option has the wrong type or is not an allowed value"),
+    "missing_option": (InvalidArgument, "a keyword this call needs was not given"),
+    "conflicting_option": (InvalidArgument, "an option repeats or contradicts another one"),
+    "duplicate_metric_name": (InvalidArgument, "two metrics share a name"),
+    "unknown_metric": (InvalidArgument, "a name is not one of the declared metrics"),
+    "unknown_column": (InvalidArgument, "the table has no column of that name"),
+    "unknown_control": (InvalidArgument, "the control is not one of the arms"),
+    "invalid_definition": (InvalidDefinition, "a definition file declares something unusable"),
+    "missing_values": (InvalidData, "a null, NaN or infinite value where none is allowed"),
+    "not_numeric": (InvalidData, "a metric column holds something other than numbers"),
+    "not_binary": (InvalidData, "a conversion or uptake column holds more than 0 and 1"),
+    "duplicate_units": (InvalidData, "a unit has more rows than the table's shape allows"),
+    "ambiguous_labels": (InvalidData, "two labels read the same as text, or one is reserved"),
+    "too_few_arms": (InvalidData, "no control or no treatment arm enrolled a unit"),
+    "undeclared_arm": (InvalidData, "the data holds an arm the allocation does not"),
+    "split_cluster": (InvalidData, "a cluster has units in more than one arm"),
+    "too_few_clusters": (InvalidData, "an arm has fewer than two clusters"),
+    "impossible_moments": (InvalidData, "sums or counts contradict each other"),
+    "incomplete_family": (InvalidData, "a metric selected with others has no usable p-value"),
+    "unreadable": (InvalidData, "a saved spec or result is damaged, or is something else"),
+    "unsupported": (Unsupported, "a combination, source or feature incr does not analyze"),
+    "out_of_range": (OutOfRange, "a declared number is outside its range"),
+    "not_representable": (OutOfRange, "a result is too large or too small to hold as a number"),
+    "stale_artifact": (StaleArtifact, "a saved file has the format of another release"),
+}
 
 
-def check_alternative(alternative: str) -> None:
+def plain(value: object) -> object:
+    """The value as data that can be pickled and printed; anything else as its type, `<Type>`."""
+    if value is None or isinstance(value, Number | str | date | timedelta):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return tuple(map(plain, value))
+    return hidden(value)
+
+
+def hidden(value: object) -> str:
+    """A value that must not be printed, such as a unit's id, as its type: `<str>`."""
+    return f"<{type(value).__name__}>"
+
+
+def refuse(
+    code: str,
+    *,
+    field: str,
+    value: object,
+    route: str,
+    allowed: object = None,
+    reason: str | None = None,
+    details: Mapping[str, object] | None = None,
+) -> NoReturn:
+    """Raise the class of a code of `CODES`; `route` is the call or keyword that works."""
+    named = None if details is None else {name: plain(item) for name, item in details.items()}
+    raise CODES[code][0](
+        code,
+        field=field,
+        value=plain(value),
+        allowed=plain(allowed),
+        route=route,
+        reason=reason,
+        details=named,
+    )
+
+
+def check_choice(field: str, value: object, allowed: Sequence[str]) -> None:
+    """Refuse a value that is not one of the words allowed."""
+    if not isinstance(value, str) or value not in allowed:
+        route = f"{field}=<one of {', '.join(map(repr, allowed))}>"
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+
+
+def check_text(field: str, value: object, what: str = "a column's name") -> None:
+    """Refuse anything but text that is not blank."""
+    if not isinstance(value, str) or not value.strip():
+        route = f"{field}='<{what}>'"
+        refuse("invalid_option", field=field, value=value, allowed=f"{what}, as text", route=route)
+
+
+def check_number(field: str, value: object, *, above: float = -math.inf) -> float:
+    """The value as a float; anything but a finite number greater than `above` is refused."""
+    allowed = "a finite number" if above == -math.inf else f"a finite number above {above:g}"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        route = f"{field}=<{allowed}>"
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+    if not (math.isfinite(value) and value > above):
+        route = f"{field}=<{allowed}>"
+        refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
+    return float(value)
+
+
+def check_fraction(field: str, value: object, example: float) -> float:
+    """The value as a float; anything but a number strictly between 0 and 1 is refused."""
+    allowed, route = "a number strictly between 0 and 1", f"{field}={example}"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+    if not 0 < value < 1:
+        refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
+    return float(value)
+
+
+def check_count(field: str, value: object, least: int = 1) -> int:
+    """The value as an int; anything but a whole number of at least `least` is refused."""
+    allowed, route = f"a whole number of at least {least}", f"{field}={max(least, 1)}"
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+    if value < least:
+        refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
+    return int(value)
+
+
+def check_alpha(alpha: object) -> float:
+    """The level as a float; anything but a number strictly between 0 and 1 is refused."""
+    return check_fraction("alpha", alpha, 0.05)
+
+
+def check_alternative(alternative: object) -> None:
     """Refuse an alternative that is not one of the three options."""
-    if alternative not in ALTERNATIVES:
-        route = f"pass alternative as one of {', '.join(ALTERNATIVES)}"
-        raise InvalidArgument(
-            "invalid_option",
-            field="alternative",
-            value=alternative,
-            allowed=ALTERNATIVES,
-            route=route,
-        )
+    check_choice("alternative", alternative, ALTERNATIVES)

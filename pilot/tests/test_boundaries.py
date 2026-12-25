@@ -1,11 +1,19 @@
 """Import boundaries of the rebuilt package, read from the source without importing it.
 
-Nothing under ``incr/`` imports today's package, and a unit (a package ``incr/<unit>/``)
-imports, of ``incr``, only the core (the modules directly under ``incr/``) and itself.
+Nothing under ``incr/`` imports today's package. A unit (a package ``incr/<unit>/``) imports, of
+``incr``, only the core (the modules directly under ``incr/``) and itself; the core imports no unit
+but through the table of ``_units.py``, whose entries are loaded here.
 """
 
 import ast
+import inspect
+import subprocess
+import sys
+from importlib import import_module
 from pathlib import Path
+
+import pytest
+from incr import _units
 
 INCR = Path(__file__).parents[1] / "incr"
 UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != "__pycache__"}
@@ -46,3 +54,53 @@ def test_a_unit_imports_only_the_core_and_itself():
         line for unit in sorted(UNITS) for line in crossings(INCR / unit, "incr", UNITS - {unit})
     ]
     assert not found, found
+
+
+def test_the_core_imports_no_unit():
+    found = [
+        f"{path.name}: {name}"
+        for path in INCR.glob("*.py")
+        for name in imported(path)
+        if name.startswith("incr.") and name.split(".")[1] in UNITS
+    ]
+    assert not found, found
+
+
+def test_only_the_table_of_units_imports_by_name():
+    found = {
+        str(path.relative_to(INCR))
+        for path in INCR.rglob("*.py")
+        for name in imported(path)
+        if name in ("importlib", "importlib.import_module")
+    }
+    calls = {
+        str(path.relative_to(INCR))
+        for path in INCR.rglob("*.py")
+        if "__import__" in path.read_text()
+    }
+    assert found | calls <= {"_units.py"}
+
+
+@pytest.mark.parametrize("word", _units.UNITS)
+def test_a_unit_loads_and_takes_what_the_core_passes(word):
+    unit = import_module(_units.UNITS[word])
+    for name, parameters in _units.FUNCTIONS.items():
+        function = getattr(unit, name, None)
+        if function is not None and parameters is not None:
+            assert tuple(inspect.signature(function).parameters) == parameters, name
+
+
+@pytest.mark.parametrize("name", _units.NAMESPACES)
+def test_a_namespace_is_reached_from_the_package(name):
+    assert getattr(import_module("incr"), name) is import_module(_units.NAMESPACES[name])
+
+
+def test_importing_the_package_loads_no_unit_and_nothing_of_today():
+    code = "import sys, incr; print(*sys.modules)"
+    ran = subprocess.run(
+        [sys.executable, "-c", code], cwd=INCR.parent, capture_output=True, text=True, check=True
+    )
+    loaded = ran.stdout.split()
+    units = tuple(f"incr.{unit}" for unit in UNITS)
+    unwanted = [m for m in loaded if m.split(".")[0] in ("increment", "pydantic") or m in units]
+    assert "incr" in loaded and not unwanted, unwanted

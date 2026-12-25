@@ -35,7 +35,10 @@ FULL = DEFAULT + ["control_arm", "diff", "diff_lower", "diff_upper", "diff_se", 
 PUBLIC = "mean ratio conversion summarize estimate analyze sample_size power mde".split()
 PUBLIC += "Metric Moments Summary Estimate Interval Result Baseline Plan".split()
 PUBLIC += "Experiment total count occurred".split()
-ERRORS = "IncrError InvalidArgument InvalidData Unsupported OutOfRange InternalError".split()
+PUBLIC += "retention quantile custom Randomized Encouragement Observational".split()
+PUBLIC += "Sequential Spec load".split()
+ERRORS = "IncrError InvalidArgument InvalidDefinition InvalidData Unsupported OutOfRange".split()
+ERRORS += "StaleArtifact InternalError".split()
 
 
 def analyze(data=None, *metrics, **changes):
@@ -113,7 +116,7 @@ REFUSALS = [
     ("too_few_arms", Data, "site", lambda: analyze(arm="site", control="web")),
     ("unsupported", incr.Unsupported, "data", lambda: analyze(DATA)),
     ("unsupported", incr.Unsupported, "data", lambda: analyze(pl.LazyFrame(DATA))),
-    ("out_of_range", incr.OutOfRange, "alpha", lambda: analyze(alpha=0.9)),
+    ("out_of_range", incr.OutOfRange, "alpha", lambda: analyze(alpha=1.0)),
     ("out_of_range", incr.OutOfRange, "alpha", lambda: analyze(control="z", alpha=0.0)),
 ]
 

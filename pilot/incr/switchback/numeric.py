@@ -1,78 +1,52 @@
 """Exact conversion, directed rounding, and the tail and quantile procedures of the method (§10)."""
 
 import math
-import sys
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from fractions import Fraction
 
 from scipy import special
 from scipy import stats as st
 
+from incr.numerics import (
+    DIGITS,
+    down,
+    exact,
+    nearest,
+    quadratic_set,
+    root,
+    scaled_root,
+    share,
+    t_quantile,
+    up,
+)
+
+__all__ = [
+    "SPLIT_FLOOR",
+    "accepted_counts",
+    "down",
+    "envelope_level",
+    "exact",
+    "nearest",
+    "quadratic_interval",
+    "root",
+    "root_up",
+    "share",
+    "split_p",
+    "split_refusal_bound",
+    "t_quantile",
+    "tail_exact",
+    "tail_float",
+    "up",
+]
+
 SPLIT_FLOOR = 1e-6  # a realized order split with a binomial p-value below this is refused (§2.2)
-DIGITS = 80  # decimal digits of a first guess or a bound; far beyond a float's 17 (§10.1)
-
-
-def exact(value: object) -> Fraction | None:
-    """The exact rational of an input scalar (a float is its binary value); None for null or NaN."""
-    if value is None:
-        return None
-    if isinstance(value, float):
-        return None if math.isnan(value) else Fraction(value)
-    if isinstance(value, bool | int | Fraction | Decimal):
-        return Fraction(int(value) if isinstance(value, bool) else value)
-    return exact(value.item())  # a numpy scalar
-
-
-def down(value: Fraction) -> float:
-    """The largest float not above the value; OverflowError when there is none (§10.1)."""
-    return _directed(value, -math.inf)
-
-
-def up(value: Fraction) -> float:
-    """The smallest float not below the value; OverflowError when there is none (§10.1)."""
-    return _directed(value, math.inf)
-
-
-def _directed(value: Fraction, toward: float) -> float:
-    rounded = float(value)
-    if (Fraction(rounded) < value) if toward > 0 else (Fraction(rounded) > value):
-        rounded = math.nextafter(rounded, toward)
-    if not math.isfinite(rounded):
-        raise OverflowError("no finite float on that side")
-    return rounded
-
-
-def nearest(value: Fraction) -> float | None:
-    """The nearest float; None when it overflows or a non-zero value rounds to zero (§10.1)."""
-    try:
-        rounded = float(value)
-    except OverflowError:
-        return None
-    return None if value and not rounded else rounded
-
-
-def _scaled_root(value: Fraction) -> float:
-    """The float square root of a positive rational that need not fit a float itself (§10.2).
-
-    A power of four brings the value near one; the root is scaled back by the power of two.
-    """
-    half = (value.numerator.bit_length() - value.denominator.bit_length()) // 2
-    return math.ldexp(math.sqrt(float(value / Fraction(4) ** half)), half)
-
-
-def root(variance: Fraction) -> float | None:
-    """The standard error of a positive exact variance; None when it is zero or overflows."""
-    try:
-        return _scaled_root(variance) or None
-    except OverflowError:
-        return None
 
 
 def root_up(value: Fraction) -> float:
     """The smallest float whose square is not below the value (§10.2)."""
     if not value:
         return 0.0
-    found = _scaled_root(value)  # within a float or two of the answer; the walk below settles it
+    found = scaled_root(value)  # within a float or two of the answer; the walk below settles it
     while Fraction(found) ** 2 < value:
         found = math.nextafter(found, math.inf)
     while found > 0.0 and Fraction(math.nextafter(found, 0.0)) ** 2 >= value:
@@ -80,30 +54,6 @@ def root_up(value: Fraction) -> float:
     if not math.isfinite(found):
         raise OverflowError("the root is above every float")
     return found
-
-
-def share(alpha: float, parts: int) -> float:
-    """The largest float not above alpha / parts (§4.4)."""
-    return down(Fraction(alpha) / parts)
-
-
-def t_quantile(tail: float, dof: float) -> float:
-    """The Student-t value with this upper-tail probability (§10.3)."""
-    if tail == 0.5:
-        return 0.0
-    if tail > 0.5:
-        return -t_quantile(1.0 - tail, dof)
-    normal = -float(special.ndtri(tail))
-    # Below a quarter of a float's rounding unit the t and normal quantiles are the same float.
-    if dof > 0.5 and 0.5 * (-math.log1p(-0.5 / dof) + normal * (normal / (dof - 0.5))) <= 2.0**-55:
-        return normal
-    low = float(special.betaincinv(dof / 2.0, 0.5, 2.0 * tail))
-    high = float(special.betainccinv(0.5, dof / 2.0, 2.0 * tail))
-    if min(low, high) > sys.float_info.min:
-        quantile = math.sqrt(dof) * math.sqrt(high) / math.sqrt(low)
-        if math.isfinite(quantile) and quantile > 0.0:
-            return quantile
-    raise ArithmeticError("t quantile outside the range this procedure resolves")
 
 
 def tail_exact(
@@ -216,40 +166,6 @@ def _tail_bound(n: int, k: int, p: float) -> Fraction:
 
 
 def quadratic_interval(a: Fraction, b: Fraction, c: Fraction) -> tuple[float, float] | None:
-    """Floats enclosing the set a x^2 + b x + c <= 0 when it is bounded, else None (§10.5).
-
-    The lower float is the largest not above the smaller root, the upper the smallest not below
-    the larger root; ArithmeticError when a root is beyond the floats.
-    """
-    discriminant = b * b - 4 * a * c
-    if a <= 0 or discriminant < 0:
-        return None
-    middle = -b / (2 * a)
-    if discriminant == 0:
-        return down(middle), up(middle)
-
-    def beyond(x: float, sign: int) -> bool:
-        """Whether x is at or past the root on that side of the middle (exact)."""
-        if not math.isfinite(x):
-            raise ArithmeticError("a root is beyond the floats")
-        exact_x = Fraction(x)
-        return sign * (exact_x - middle) >= 0 and a * exact_x**2 + b * exact_x + c >= 0
-
-    with localcontext(Context(prec=DIGITS)):
-        spread = _decimal(discriminant).sqrt()
-        # The root on b's side has no cancellation; the other follows from the product c / a.
-        stable = -(_decimal(b) + spread.copy_sign(_decimal(b))) / 2
-        guesses = sorted((float(stable / _decimal(a)), float(_decimal(c) / stable)))
-    bounds = []
-    for guess, sign in zip(guesses, (-1, 1), strict=True):
-        outward = sign * math.inf
-        while not beyond(guess, sign):
-            guess = math.nextafter(guess, outward)
-        while beyond(inward := math.nextafter(guess, -outward), sign):
-            guess = inward
-        bounds.append(guess)
-    return bounds[0], bounds[1]
-
-
-def _decimal(value: Fraction) -> Decimal:
-    return Decimal(value.numerator) / Decimal(value.denominator)
+    """Floats enclosing the set a x^2 + b x + c <= 0 when it is bounded, else None (§10.5)."""
+    pieces = quadratic_set(a, b, c) if a > 0 else ()
+    return pieces[0] if pieces else None

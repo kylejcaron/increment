@@ -221,7 +221,7 @@ def test_mde_returns_the_target_power(baseline, alternative, n_control, n_treatm
 @pytest.mark.parametrize(
     ("call", "error", "field"),
     [
-        (lambda b: sample_size(b, lift=0.1, alpha=1e-7), OutOfRange, "alpha"),
+        (lambda b: sample_size(b, lift=0.1, alpha=0.0), OutOfRange, "alpha"),
         (lambda b: sample_size(b, lift=0.1, alternative="both"), InvalidArgument, "alternative"),
         (lambda b: sample_size(b, lift=0.1, power=0.99999), OutOfRange, "power"),
         (lambda b: sample_size(b, lift=0.1, allocation=0.999), OutOfRange, "allocation"),
@@ -242,7 +242,7 @@ def test_mde_returns_the_target_power(baseline, alternative, n_control, n_treatm
         (lambda b: Baseline.conversion(1.0), OutOfRange, "rate"),
         (lambda b: Baseline.ratio(1.0, 1.0, 0.0, 0.0, 0.0), OutOfRange, "sd"),
         (lambda b: Baseline.ratio(1.0, 1.0, 1.0, 1.0, 1.5), OutOfRange, "correlation"),
-        (lambda b: run(PAIR, PAIR, "mean", False, 0.6), OutOfRange, "alpha"),
+        (lambda b: run(PAIR, PAIR, "mean", False, 1.0), OutOfRange, "alpha"),
         (lambda b: run(PAIR, PAIR, "mean", False, 0.05, "up"), InvalidArgument, "alternative"),
     ],
 )
