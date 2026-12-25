@@ -4,7 +4,7 @@
 
 The owner's words: "Substantially improve the package while keeping its core capabilities for experimentation." And: "We're not trying to lose our main features here."
 
-One feature has been rebuilt this way. Switchback analysis, written fresh from a proven method note, is 3,315 lines against 12,224 and gives today's results on every comparison made (`pilot/RESULT-switchback.md`). Slimming the same code in place removed 6%; copying it unchanged made it larger. This document says how the rest of the package is rebuilt the same way.
+One feature has been rebuilt this way. Switchback analysis, written fresh from a proven method note, is 3,433 lines against 12,224 and gives today's results on every comparison made (`pilot/RESULT-switchback.md`). Slimming the same code in place removed 6%; copying it unchanged made it larger. This document says how the rest of the package is rebuilt the same way.
 
 ## What done means
 

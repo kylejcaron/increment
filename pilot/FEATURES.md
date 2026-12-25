@@ -69,7 +69,7 @@ These files belong to no single feature. The plain path already loads most of th
 | saved formats and identity hashes | The saved form of a result, the layout of saved moments, canonical JSON and the hashes that identify a unit, a source or a result. | `result_envelope.py` 2,147, `_moment_plan.py` 297, `_canonical.py` 295, `_identity.py` 68 | 2,807 in 4 | all 31 units | nothing yet |
 | public facades | Modules that only re-export names. | `estimators/__init__.py` 494, `estimation/__init__.py` 232, `__init__.py` 187 | 913 in 3 | 29 of 31 units; all but `assignment`, `simulate` | `incr/__init__.py` |
 
-Shared machinery is 58,814 lines in 77 files. The core that replaces it is 1,551 lines in 9 files (`pilot/incr/*.py`, counted the same way; the switchback package beside it is 3,315 more).
+Shared machinery is 58,814 lines in 77 files. The core that replaces it is 1,551 lines in 9 files (`pilot/incr/*.py`, counted the same way; the switchback package beside it is 3,433 more).
 
 Three sets of large files sit in units although almost every run loads them, because their content is one feature's method:
 

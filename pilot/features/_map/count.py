@@ -32,15 +32,19 @@ def code_lines(text: str) -> int:
     return len(lines)
 
 
+def physical_lines(path: Path) -> int:
+    """Lines of a file as `wc -l` counts them, plus an unterminated last line."""
+    raw = path.read_bytes()
+    return raw.count(b"\n") + (1 if raw and not raw.endswith(b"\n") else 0)
+
+
 def count() -> dict[str, dict[str, int]]:
     """Physical and code lines of each file, keyed by its path from the repository root."""
     out = {}
     for path in sorted((ROOT / "increment").rglob("*.py")):
-        raw = path.read_bytes()
-        physical = raw.count(b"\n") + (1 if raw and not raw.endswith(b"\n") else 0)
         out[path.relative_to(ROOT).as_posix()] = {
-            "lines": physical,
-            "code": code_lines(raw.decode("utf-8")),
+            "lines": physical_lines(path),
+            "code": code_lines(path.read_text(encoding="utf-8")),
         }
     return out
 

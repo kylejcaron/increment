@@ -10,11 +10,11 @@
 | One change to the main branch: the adopted standard in the contributor rules, the rules that force bloat dropped, the block on deleting tests removed, the answer-key commit pinned | step 2 | "Yeah let's do it" |
 | The recipe written down | step 3 | "Yeah let's do it" |
 | An answer key (saved results and a proven method note) for every unit | step 4 | "Yeah let's do it" |
-| The plain A/B path redone faithfully with the shared pieces in the core; switchbacks finished and swapped in | step 5 | "Yeah let's do it" |
+| The plain A/B path redone faithfully with the shared pieces in the core; switchbacks finished. The proposal also said switchbacks would be swapped into the package as the first feature; the plan now lands them beside today's package instead (see below), which he has not confirmed | step 5 | "Yeah let's do it" |
 | The other units' code, three or four at a time | step 6 | "I'm actually giving authorization for the whole rewrite as well assuming that's what you think we should do" |
 | A scorecard on every result page, the API designed once from the user's side, three finishing steps, one import check | the coordinator's answer to "I want this new code to be great: rapid lean test suite, decoupled, great architecture, easy human API" | the owner's goal in his words; the means are the coordinator's and are his to change |
 
-Not confirmed, and so without tasks until the owner answers: leaving out `simulate` and the persistent holdout comparison; whether `metric-trends`, `absorption` and custom data sources (`increment.evidence`) are kept. How the rebuilt package replaces today's is proposed in the spec (new beside old, one cutover); work follows it because it changes nothing a user has, and the cutover itself has no task until he decides. All are listed for him on the tracker.
+Not confirmed, and so without tasks until the owner answers: leaving out `simulate` and the persistent holdout comparison; whether `metric-trends`, `absorption` and custom data sources (`increment.evidence`) are kept. How the rebuilt package replaces today's is proposed in the spec (new beside old, one cutover). It gives up something he did confirm, switchbacks reaching users as the first swap, so "no swap before the cutover" is his to accept or overrule; work follows the proposal meanwhile because it changes nothing a user has and an early swap stays possible, and the cutover itself has no task until he decides. All are listed for him on the tracker.
 
 No landscape: the plan rebuilds what exists and adds no capability. The user's path does not change until the cutover; `pilot/API.md` is where the new path is designed.
 
@@ -64,10 +64,10 @@ Each answer-key task is two lanes in turn, by the recipe's `reference.md` and `m
 | 29 | Answer key | `overlap` | 2, 3 |
 | 30 | Answer key | `dashboard`: what each view shows, from the same inputs | 2, 3 |
 | 31 | The plain path and the core, to the API page | `plain`, `decisions`, `planning` | 5, 6, 7, 8 |
-| 32 | Switchbacks finished: power analysis, warehouse source, brought to the API page | `switchback`, `switchback-planning` | 4, 5, 9, 10, 11, 31 |
+| 32 | Switchbacks finished: power analysis, warehouse source, brought to the API page | `switchback`, `switchback-planning` | 4, 5, 9, 10, 11, 31, 33 |
 | 33 | The shared comparer lifted out of the switchback tests; its directed tests turned into saved cases | `switchback` | 4 |
-| 34 | Code for each remaining unit | one task per unit, added when its note exists | 31 and that unit's answer key |
-| 35 | Each unit finished: landed on the main branch beside today's package, comparison frozen, brought to the standard | one task per unit | that unit's code |
+| 34 | Code for each remaining unit | one task per unit, added when its note exists | 31, 33 and that unit's answer key |
+| 35 | Each unit finished: landed on the main branch beside today's package, comparison frozen, brought to the standard | one task per unit | that unit's code, 33 |
 
 Order within the answer keys: 6 to 11 first, since the core and the first unit to land wait on them; then 12 to 17, which the feature map says can be coded beside each other; then the rest.
 

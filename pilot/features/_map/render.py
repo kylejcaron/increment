@@ -3,7 +3,7 @@
 usage: render.py SCRATCH [OUT.md]
 
 Reads SCRATCH/summary.json and SCRATCH/guide_runs.json (written by measure.py)
-and the hand-written columns in text.py.
+and the hand-written columns in text.py, and counts the core under pilot/incr/.
 """
 
 import json
@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import text
+from count import physical_lines
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_OUT = ROOT / "pilot" / "FEATURES.md"
@@ -97,11 +98,15 @@ def shared_section(buckets: dict) -> list[str]:
             f"| {bucket[2:]} | {what} | {files} | {n(info['lines'])} in {info['n']} | {used} | {core} |"
         )
     files, lines = group(buckets, "s")
+    core = [physical_lines(p) for p in (ROOT / "pilot" / "incr").glob("*.py")]
+    switchback = sum(
+        physical_lines(p) for p in (ROOT / "pilot" / "incr" / "switchback").rglob("*.py")
+    )
     out += [
         "",
         f"Shared machinery is {n(lines)} lines in {files} files. The core that replaces it is "
-        "1,551 lines in 9 files (`pilot/incr/*.py`, counted the same way; the switchback package "
-        "beside it is 3,315 more).",
+        f"{n(sum(core))} lines in {len(core)} files (`pilot/incr/*.py`, counted the same way; "
+        f"the switchback package beside it is {n(switchback)} more).",
     ]
     return out + text.SHARED_OUTRO
 

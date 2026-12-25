@@ -227,10 +227,13 @@ def guide_notes(m: Measurements) -> dict[str, str]:
             text += f" ({skipped} marked skip on the page)"
         if name == "guide-power-analysis":
             lifted = name + "-noskip"
+            shown = [e for e in m.cov[lifted]["examples"] if e["visible"]]
+            ok = sum(1 for e in shown if e["status"] == "ok")
             text = (
-                f"first example (line {m.cov[lifted]['first_line']}, marked skip on the page, "
-                f"run with the skip lifted): files that ran: {files_run(m, [lifted], 'first')}; "
-                f"all examples ({len(visible)} of {len(visible)} ran): {files_run(m, [lifted])}"
+                f"first example (line {m.cov[lifted].get('first_line', '?')}, marked skip on the "
+                f"page, run with the skip lifted): files that ran: "
+                f"{files_run(m, [lifted], 'first')}; all examples ({ok} of {len(shown)} ran): "
+                f"{files_run(m, [lifted])}"
             )
         out[name] = text
     return out
