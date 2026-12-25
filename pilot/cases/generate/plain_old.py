@@ -17,9 +17,11 @@ line are shared with the other reference scripts: ``_record.py`` beside this fil
 ``compare`` accepts ``--ignore-digests`` to skip fields whose saved and current values are
 both opaque content digests (``sha256:...`` or a 64-hex string).
 
-Only public names are imported: ``increment``, ``increment.estimators``, ``increment.estimation``,
-``increment.workflows``, ``increment.tables``, ``increment.artifacts``, ``increment.errors`` and
-``increment.query.session`` (the warehouse artifact store).
+Public names are imported from ``increment``, ``increment.estimators``, ``increment.estimation``,
+``increment.workflows``, ``increment.tables``, ``increment.artifacts``, ``increment.errors``,
+``increment.store`` and ``increment.query.session`` (the warehouse artifact store). Two imports
+are not public: ``increment.query.artifact_contract`` (the extensions an artifact can publish)
+and ``increment.evidence``.
 Inputs are literal or seeded; the warehouse is an in-memory DuckDB and every file is written
 under a temporary directory.
 
@@ -51,6 +53,7 @@ import polars as pl
 import pyarrow as pa
 
 import increment
+import increment.workflows
 from increment import (
     AnalysisPlan,
     CupedCovariate,
@@ -4862,6 +4865,629 @@ def _() -> Any:
         return analyze(pairs_of(control, treatment), metrics=[RATE])
 
     return {"below_0.491": rate(0.39), "above_0.508": rate(0.41)}
+
+
+@call("directed.split_4_to_1_against_half", "200 against 50 units under declared halves")
+def _() -> Any:
+    # ``design.allocation_shares`` names a call ``declared_half_observed_4_to_1`` that holds
+    # 200 against 100 units; this one is really four to one.
+    rows = [
+        row
+        for index, row in enumerate(population(200))
+        if row["arm"] == "control" or index % 8 == 1
+    ]
+    return {
+        name: analyze(
+            table(rows), metrics=KINDS, plan=AnalysisPlan(primary="revenue"), design=design
+        )
+        for name, design in {"independent": INDEPENDENT, "no_scheme": HALF}.items()
+    }
+
+
+def _single_unit_clusters(control: Sequence[float], treatment: Sequence[float]) -> pl.DataFrame:
+    """Units that are each a cluster of one: the cluster mean's spread is the values' own."""
+    values = [("control", v) for v in control] + [("treatment", v) for v in treatment]
+    return table(
+        [
+            {"unit": f"u{i:03d}", "store": f"s{i:03d}", "arm": arm, "value": float(value)}
+            for i, (arm, value) in enumerate(values)
+        ]
+    )
+
+
+@call("directed.cluster_set_shapes", "Fieller sets that are disconnected, one-sided or all real")
+def _() -> Any:
+    unsure = (0.0, 4.0, 0.0, 4.0)
+    inputs = {
+        "far": (unsure, (19.0, 21.0, 19.0, 21.0)),
+        "near": (unsure, (1.0, 3.0, 1.0, 3.0)),
+        "below": (unsure, (-19.0, -21.0, -19.0, -21.0)),
+        "negative_control": ((-0.0, -4.0, -0.0, -4.0), (19.0, 21.0, 19.0, 21.0)),
+        "sure": ((9.0, 11.0, 9.0, 11.0), (19.0, 21.0, 19.0, 21.0)),
+    }
+    return {
+        f"{name}.{alternative}": analyze(
+            _single_unit_clusters(*arms),
+            metrics=[VALUE if alternative != "less" else MetricSpec(name="value")],
+            cluster="store",
+            plan=AnalysisPlan(primary="value", alternative=alternative),
+        )
+        for name, arms in inputs.items()
+        for alternative in ("two-sided", "greater", "less")
+    }
+
+
+@call("directed.cluster_guardrails", "A clustered guardrail with a relative, an absolute margin")
+def _() -> Any:
+    def guarded(**margin: float) -> Any:
+        return analyze(
+            table(clustered()),
+            metrics=KINDS,
+            cluster="store",
+            plan=AnalysisPlan(
+                primary="aov",
+                guardrails=[
+                    ExperimentMetric(metric="revenue", **margin),
+                    ExperimentMetric(metric="converted", **margin),
+                ],
+            ),
+        )
+
+    return {
+        "margin_0.1": guarded(margin=0.1),
+        "margin_0.9": guarded(margin=0.9),
+        "margin_abs_0.5": guarded(margin_abs=0.5),
+        "margin_abs_50": guarded(margin_abs=50.0),
+    }
+
+
+@call("directed.guardrails_without_lift", "Margins on rows whose relative lift is withheld")
+def _() -> Any:
+    frames = {
+        "negative_control": ([-3.0, -1.0] * 10, [2.0, 4.0] * 10),
+        "constant_control": ([5.0] * 20, [5.5, 6.5] * 10),
+        "both_constant": ([5.0] * 20, [6.0] * 20),
+        "near_zero_control": ([-9.0, 10.0] * 10, [4.0, 6.0] * 10),
+    }
+    return {
+        f"{name}.{kind}": analyze(
+            _guarded_frame(*arms),
+            metrics=[MetricSpec(name="steady"), VALUE],
+            plan=AnalysisPlan(
+                primary="steady", guardrails=[ExperimentMetric(metric="value", **margin)]
+            ),
+        )
+        for name, arms in frames.items()
+        for kind, margin in {"margin": {"margin": 0.1}, "margin_abs": {"margin_abs": 0.5}}.items()
+    }
+
+
+def _guarded_frame(control: Sequence[float], treatment: Sequence[float]) -> pl.DataFrame:
+    """``arms_of`` with a second outcome that always has a lift."""
+    frame = arms_of(control, treatment)
+    return frame.with_columns(steady=pl.Series([10.0 + index % 4 for index in range(frame.height)]))
+
+
+@call("directed.guardrails_dense_conversion", "Margins on a conversion with thousands of events")
+def _() -> Any:
+    frame = dense_conversions().with_columns(
+        steady=pl.int_range(pl.len(), dtype=pl.Int64) % 4 + 10.0
+    )
+    return {
+        name: analyze(
+            frame,
+            metrics=[MetricSpec(name="steady"), PURCHASED],
+            plan=AnalysisPlan(
+                primary="steady", guardrails=[ExperimentMetric(metric="purchased", **margin)]
+            ),
+        )
+        for name, margin in {
+            "margin_0.02": {"margin": 0.02},
+            "margin_0.5": {"margin": 0.5},
+            "margin_abs_0.02": {"margin_abs": 0.02},
+        }.items()
+    }
+
+
+@call("directed.guardrail_directions", "The same margin on a metric to raise and one to lower")
+def _() -> Any:
+    def one(direction: str, **margin: float) -> Any:
+        return analyze(
+            table(BASE),
+            metrics=[AOV, MetricSpec(name="revenue", preferred_direction=direction)],
+            plan=AnalysisPlan(
+                primary="aov",
+                guardrails=[ExperimentMetric(metric="revenue", **margin)],
+                alternative="greater",
+                alpha=0.1,
+            ),
+        )
+
+    return {
+        f"{direction}.{name}": one(direction, **margin)
+        for direction in ("increase", "decrease")
+        for name, margin in {"margin": {"margin": 0.2}, "margin_abs": {"margin_abs": 2.0}}.items()
+    }
+
+
+@call("directed.secondary_with_a_failed_cell", "Which cell failures stop a run with secondaries")
+def _() -> Any:
+    """One metric fails in one arm, as a secondary, as the primary, with no plan and guarded."""
+    steady = MetricSpec(name="steady", preferred_direction="increase")
+    failing = {
+        "one_value": ([1.0, 2.0] * 10, [3.0] + [None] * 19),
+        "no_value": ([1.0, 2.0] * 10, [None] * 20),
+        "both_constant": ([5.0] * 20, [6.0] * 20),
+    }
+    value = MetricSpec(name="value", missing="skip", preferred_direction="increase")
+    plans = {
+        "secondary": AnalysisPlan(primary="steady", secondaries=("value",)),
+        "primary": AnalysisPlan(primary="value", secondaries=("steady",)),
+        "guardrail": AnalysisPlan(
+            primary="steady", guardrails=[ExperimentMetric(metric="value", margin=0.1)]
+        ),
+        "no_plan": None,
+    }
+    return {
+        f"{name}.{role}": analyze(
+            _guarded_frame(*arms),
+            metrics=[steady, value],
+            **({} if plan is None else {"plan": plan}),
+        )
+        for name, arms in failing.items()
+        for role, plan in plans.items()
+    }
+
+
+@call("directed.denominator_third_moment", "Skew that underflows, overflows or is inconsistent")
+def _() -> Any:
+    def rate(scale: float) -> Any:
+        pairs = [(6.0 + index % 3, scale * (3.0 + index % 2)) for index in range(20)]
+        return analyze(pairs_of(pairs, pairs[::-1]), metrics=[RATE])
+
+    def carried(value: float, group: str | None = None) -> Any:
+        def change(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                if row["metric"] == "aov" and group in (None, row["group_id"]):
+                    row["cden3"] = value
+
+        return _edited(change)
+
+    return {
+        **{f"scale_{scale:g}": rate(scale) for scale in (1e-90, 1e-110, 1e90, 1e110)},
+        "carried_inconsistent": carried(1e12),
+        "carried_inconsistent_one_arm": carried(1e12, "control"),
+        "carried_infinite": carried(math.inf),
+        "carried_missing_one_arm": carried(math.nan, "treatment"),
+    }
+
+
+@call("directed.unassigned_excluded", "Units with a null arm set aside, plain, clustered, planned")
+def _() -> Any:
+    def frame(rows: list[dict[str, Any]], every: int) -> pl.DataFrame:
+        return table(
+            with_column(rows, "arm", lambda i, row: None if i % every == 0 else row["arm"])
+        )
+
+    return {
+        "every_7th": analyze(frame(BASE, 7), metrics=KINDS, on_unassigned="exclude"),
+        "every_7th_planned": analyze(
+            frame(BASE, 7), metrics=KINDS, on_unassigned="exclude", plan=PLAN, design=INDEPENDENT
+        ),
+        "every_7th_clustered": analyze(
+            frame(clustered(), 7), metrics=KINDS, on_unassigned="exclude", cluster="store"
+        ),
+        "all_of_them": analyze(frame(BASE, 1), metrics=KINDS, on_unassigned="exclude"),
+        "null_metric_on_an_excluded_unit": analyze(
+            table(
+                with_column(
+                    with_column(BASE, "arm", lambda i, row: None if i == 3 else row["arm"]),
+                    "revenue",
+                    lambda i, row: None if i == 3 else row["revenue"],
+                )
+            ),
+            metrics=KINDS,
+            on_unassigned="exclude",
+        ),
+    }
+
+
+@call("directed.first_refusal", "Two faults in one call: which of them is refused")
+def _() -> Any:
+    broken = with_column(BASE, "revenue", lambda i, row: None if i == 5 else row["revenue"])
+    doubled = [*BASE, BASE[0]]
+    halves = with_column(
+        BASE, "converted", lambda i, row: 0.5 if i == 7 else float(row["converted"])
+    )
+    missing = MetricSpec(name="nope")
+    unknown = AnalysisPlan(primary="absent")
+    bad_plan = AnalysisPlan(primary="revenue", alternative="less")
+    null_unit = with_column(BASE, "unit", lambda i, row: None if i == 5 else row["unit"])
+    null_arm = with_column(BASE, "arm", lambda i, row: None if i == 5 else row["arm"])
+    infinite = with_column(
+        BASE, "orders", lambda i, row: math.inf if i == 9 else float(row["orders"])
+    )
+    both = with_column(
+        broken, "converted", lambda i, row: 0.5 if i == 7 else float(row["converted"])
+    )
+    calls: dict[str, tuple[Any, dict[str, Any]]] = {
+        "no_metrics+unknown_control": (BASE, {"metrics": [], "control": "nope"}),
+        "duplicate_metric+missing_column": (BASE, {"metrics": [missing, missing]}),
+        "unknown_plan_metric+missing_column": (BASE, {"metrics": [missing], "plan": unknown}),
+        "plan_direction+missing_column": (BASE, {"metrics": [REVENUE, missing], "plan": bad_plan}),
+        "missing_column+unknown_control": (BASE, {"metrics": [missing], "control": "nope"}),
+        "missing_column+duplicate_unit": (doubled, {"metrics": [missing]}),
+        "duplicate_unit+unknown_control": (doubled, {"control": "nope"}),
+        "duplicate_unit+null_metric": ([*broken, BASE[0]], {}),
+        "null_unit+duplicate_unit": ([*null_unit, BASE[0]], {}),
+        "null_unit+null_arm": (
+            with_column(null_unit, "arm", lambda i, row: None if i == 5 else row["arm"]),
+            {},
+        ),
+        "null_arm+unknown_control": (null_arm, {"control": "nope"}),
+        "null_arm+null_metric": (
+            with_column(null_arm, "revenue", lambda i, row: None if i == 9 else row["revenue"]),
+            {},
+        ),
+        "null_metric+unknown_control": (broken, {"control": "nope"}),
+        "null_metric+not_binary": (both, {}),
+        "not_binary+unknown_control": (halves, {"control": "nope"}),
+        "not_binary_first+null_metric": (both, {"metrics": [CONVERTED, REVENUE]}),
+        "infinite_denominator+null_metric": (
+            with_column(infinite, "revenue", lambda i, row: None if i == 5 else row["revenue"]),
+            {"metrics": [AOV, REVENUE]},
+        ),
+        "group_is_metric+unknown_control": (
+            BASE,
+            {"metrics": [MetricSpec(name="arm")], "control": "nope"},
+        ),
+        "missing_cluster+duplicate_unit": (doubled, {"cluster": "nope"}),
+        "spanning_cluster+null_metric": (broken, {"cluster": "country"}),
+        "undeclared_arm+null_metric": (
+            broken,
+            {
+                "control": None,
+                "design": Randomized(
+                    control_group="control", allocation={"control": 0.5, "other": 0.5}
+                ),
+            },
+        ),
+    }
+    out = {}
+    for name, (rows, options) in calls.items():
+        options = {"metrics": KINDS, **options}
+        if options.get("control", "") is None:
+            del options["control"]
+        out[name] = analyze(table(rows), **options)
+    return out
+
+
+@call("directed.first_run_refusal", "Two faults a run refuses, or one it refuses for one cell")
+def _() -> Any:
+    only_control = [row for row in BASE if row["arm"] == "control"]
+    half = AnalysisPlan(primary="revenue", alternative="greater", alpha=0.5)
+    other = Randomized(control_group="control", allocation={"control": 0.5, "other": 0.5})
+    return {
+        "no_treatment+one_sided_half": analyze(table(only_control), metrics=KINDS, plan=half),
+        "undeclared_arm+one_sided_half": analyze(
+            table(BASE), metrics=KINDS, plan=half, design=other
+        ),
+        "no_treatment+undeclared_arm": analyze(
+            table(only_control),
+            metrics=KINDS,
+            design=Randomized(control_group="control", allocation={"control": 0.5, "x": 0.5}),
+        ),
+        "unknown_metric+one_sided_half": analyze(
+            table(BASE), metrics=KINDS, plan=half, reading={"run_options": {"metrics": ["nope"]}}
+        ),
+        "one_cluster_arm+second_metric": analyze(
+            table(clustered(1, 30)),
+            metrics=[MetricSpec(name="revenue"), CONVERTED],
+            cluster="store",
+            reading={"run_options": {"metrics": ["converted"]}},
+        ),
+    }
+
+
+@call("directed.binding_details", "Column names twice, names shared by roles, unusual role values")
+def _() -> Any:
+    frame = pd.DataFrame(BASE)
+    twice = pd.concat([frame, frame[["revenue"]]], axis=1)
+    return {
+        "pandas_column_twice": analyze(twice, metrics=[REVENUE]),
+        "pandas_unused_column_twice": analyze(twice, metrics=[CONVERTED]),
+        # Today lists the repeated units in an order that changes from run to run, even at one
+        # hash seed: they come from an unordered group-by.
+        "unit_is_group": units_in_order(analyze(table(BASE), metrics=[REVENUE], unit="arm")),
+        "metric_is_unit": analyze(table(BASE), metrics=[MetricSpec(name="unit")]),
+        "metric_is_cluster": analyze(
+            table(clustered()), metrics=[MetricSpec(name="store")], cluster="store"
+        ),
+        "cluster_is_unit_column": analyze(table(BASE), metrics=[REVENUE], cluster="unit"),
+        "text_metric": analyze(table(BASE), metrics=[MetricSpec(name="country")]),
+        "mapping_quantile": analyze(table(BASE), metrics={"revenue": "quantile"}),
+        "mapping_retention": analyze(table(BASE), metrics={"converted": "retention"}),
+        "empty_frame": analyze(table(BASE).head(0), metrics=KINDS),
+        "one_arm_label": analyze(table(BASE), metrics=[REVENUE], control=""),
+        "control_spaces": analyze(table(BASE), metrics=[REVENUE], control=" control"),
+        "design_and_plan_only": analyze(
+            table(BASE), metrics=[REVENUE], design=HALF, plan=AnalysisPlan(primary="revenue")
+        ),
+        "design_control_absent": analyze(
+            table(BASE),
+            metrics=[REVENUE],
+            design=Randomized(control_group="holdout"),
+        ),
+    }
+
+
+@call("directed.counts_beyond_float", "Successes and means at the edges of the dense route")
+def _() -> Any:
+    def dense(control: tuple[int, int], treatment: tuple[int, int], **plan: Any) -> Any:
+        rows = [
+            {"metric": "c", "group_id": "control", "successes": control[0], "n": control[1]},
+            {"metric": "c", "group_id": "treatment", "successes": treatment[0], "n": treatment[1]},
+        ]
+        moments = moments_from_summaries(rows, metrics={"c": "conversion"}, control="control")
+        options = {"plan": AnalysisPlan(primary="c", **plan)} if plan else {}
+        return attempt(
+            lambda: read(
+                *from_moments(
+                    moments,
+                    metrics=[MetricSpec(name="c", type="conversion")],
+                    control="control",
+                    **options,
+                )
+            )
+        )
+
+    return {
+        "huge": dense((10**12, 4 * 10**12), (10**12 + 10**6, 4 * 10**12)),
+        "above_2**53": dense((2**60, 2**62), (2**60 + 2**33, 2**62)),
+        "one_arm_huge": dense((2000, 5000), (2 * 10**9, 5 * 10**9)),
+        "failures_at_412": dense((5000, 5412), (5100, 5512)),
+        "failures_at_411": dense((5000, 5411), (5100, 5511)),
+        "saturated": dense((5000, 5000), (5000, 5000)),
+    }
+
+
+@call("directed.one_sided_half_alpha", "One-sided levels of a half and more: refused when, and why")
+def _() -> Any:
+    def one(metrics: Sequence[Any], frame: Any = None, **plan: Any) -> Any:
+        return analyze(
+            table(BASE) if frame is None else frame, metrics=metrics, plan=AnalysisPlan(**plan)
+        )
+
+    guarded = [ExperimentMetric(metric="revenue", margin=0.1)]
+    return {
+        "one_primary_three_arms": one(
+            [REVENUE],
+            table(population(arms=THREE_ARMS)),
+            primary="revenue",
+            alternative="greater",
+            alpha=0.6,
+        ),
+        "two_primaries": one(
+            [REVENUE, AOV], primary=("revenue", "aov"), alternative="greater", alpha=0.6
+        ),
+        "guardrail_of_a_two_sided_plan": one(
+            [REVENUE, AOV], primary="aov", guardrails=guarded, alpha=0.6
+        ),
+        "two_sided_without_guardrail": one([REVENUE, AOV], primary="aov", alpha=0.6),
+        "before_a_missing_column": one(
+            [REVENUE, MetricSpec(name="nope")], primary="revenue", alternative="greater", alpha=0.5
+        ),
+        "after_an_unknown_primary": one(
+            [REVENUE], primary="absent", alternative="greater", alpha=0.5
+        ),
+    }
+
+
+@call("directed.moments_rows_refused", "One field of a moments file spoiled at a time")
+def _() -> Any:
+    def drop(key: str) -> Callable[[list[dict[str, Any]]], Any]:
+        return lambda rows: [{k: v for k, v in row.items() if k != key} for row in rows]
+
+    def first(key: str, value: Any) -> Callable[[list[dict[str, Any]]], Any]:
+        return lambda rows: rows[0].update({key: value})
+
+    def put(key: str, value: Any, metric: str) -> Callable[[list[dict[str, Any]]], Any]:
+        return lambda rows: _set(rows, key, value, metric)
+
+    def without_denominator(rows: list[dict[str, Any]]) -> None:
+        for name in ("ref_den", "cden1", "cden2", "cyden"):
+            _set(rows, name, None, "aov")
+
+    changes: dict[str, Callable[[list[dict[str, Any]]], Any]] = {
+        "n_key_missing": drop("n"),
+        "n_float": put("n", 60.0, "revenue"),
+        "n_true": put("n", True, "revenue"),
+        "n_zero": put("n", 0, "revenue"),
+        "successes_key_missing": drop("successes"),
+        "successes_above_n": put("successes", 61, "converted"),
+        "successes_negative": put("successes", -1, "converted"),
+        "cden3_key_missing": drop("cden3"),
+        "cden3_without_denominator": without_denominator,
+        "denominator_infinite": put("cden2", math.inf, "aov"),
+        "cy1_beyond_its_square": put("cy1", 1e6, "revenue"),
+        "cy1_without_variance": lambda rows: (
+            _set(rows, "cy2", 0.0),
+            _set(rows, "cy1", 1.0),
+            None,
+        )[-1],
+        "cy2_rounding_below_zero": put("cy2", -1e-300, "revenue"),
+        "cyden_beyond_the_variances": put("cyden", 1e9, "aov"),
+        "format_as_text": lambda rows: [{**row, "moments_format": "12"} for row in rows],
+        "format_fractional": lambda rows: [{**row, "moments_format": 12.5} for row in rows],
+        "format_mixed": first("moments_format", 13),
+        "plan_on_some_rows": first("decision_plan", None),
+        "plan_not_text": first("decision_plan", 5),
+        "two_plans": lambda rows: rows[0].update(decision_plan=rows[0]["decision_plan"] + " "),
+        "identity_on_some_rows": first("source_identity", None),
+        "identity_not_json": lambda rows: [{**row, "source_identity": "x"} for row in rows],
+        "counts_garbled": lambda rows: [{**row, "assignment_counts": "x"} for row in rows],
+        "counts_repeat_a_key": lambda rows: [
+            {**row, "assignment_counts": '{"control": 60, "control": 60}'} for row in rows
+        ],
+        "counts_missing": lambda rows: [{**row, "assignment_counts": None} for row in rows],
+        "missingness_garbled": lambda rows: [{**row, "metric_missingness": "x"} for row in rows],
+        "missingness_not_skip": lambda rows: [
+            {**row, "metric_missingness": '{"revenue": "zero"}'} for row in rows
+        ],
+        "unknown_column": lambda rows: [{**row, "extra": 1} for row in rows],
+        "n_float_and_two_plans": lambda rows: rows[0].update(
+            n=60.0, decision_plan=rows[0]["decision_plan"] + " "
+        ),
+        "format_mixed_and_no_plan": lambda rows: rows[0].update(
+            moments_format=13, decision_plan=None
+        ),
+    }
+    return {name: _edited(change) for name, change in changes.items()}
+
+
+@call("directed.secondaries_reissued", "Secondaries selected under one-sided plans, and clustered")
+def _() -> Any:
+    def one(rows: list[dict[str, Any]], alternative: str, **options: Any) -> Any:
+        raised_rows = with_column(
+            rows, "revenue", lambda i, row: row["revenue"] + 12.0 * (row["arm"] != "control")
+        )
+        return analyze(
+            table(raised_rows),
+            metrics=[REVENUE, AOV, MetricSpec(name="visits"), MetricSpec(name="orders")],
+            plan=AnalysisPlan(primary="visits", alternative=alternative, q=0.05),
+            **options,
+        )
+
+    return {
+        "greater": one(BASE, "greater"),
+        "greater_three_arms": one(population(arms=THREE_ARMS), "greater"),
+        "greater_clustered": one(clustered(), "greater", cluster="store"),
+        "less_clustered": one(clustered(), "less", cluster="store"),
+        "two_sided_clustered": one(clustered(), "two-sided", cluster="store"),
+        "declared_arm_unobserved": one(
+            BASE,
+            "greater",
+            design=Randomized(
+                control_group="control",
+                allocation={"control": 0.4, "treatment": 0.3, "later": 0.3},
+            ),
+        ),
+        "with_a_sensitivity_row": one(
+            BASE,
+            "greater",
+            reading={"run_options": {"sensitivity_methods": [Method(name="again")]}},
+        ),
+    }
+
+
+@call(
+    "directed.metrics_left_out_of_the_plan", "A plan that names one of three metrics, two ways in"
+)
+def _() -> Any:
+    import ibis
+
+    named = "plan: {{primary: revenue, secondaries: [aov, converted]}}"
+    assert named in DEFINITIONS
+    text = DEFINITIONS.replace(named, "plan: {{primary: revenue}}").format(experiment="")
+    connection = ibis.duckdb.connect(threads=1)
+    connection.create_table("demo_events", event_log(drawn_units()).to_arrow())
+    with tempfile.TemporaryDirectory() as directory:
+        Path(directory, "demo.yaml").write_text(text)
+        bound, reader = increment.from_definitions(
+            directory,
+            connection,
+            experiment_name="demo",
+            catalog_path=Path(directory, "catalog.json"),
+        )
+        with reader:
+            definitions = scrub(norm(read(bound, reader, close=False)))
+    summary = analyze(table(BASE), metrics=KINDS, plan=AnalysisPlan(primary="revenue"))
+    return {"definitions": definitions, "summary": summary}
+
+
+@call("directed.margins_on_other_roles", "Margins on a primary and a secondary; one primary of two")
+def _() -> Any:
+    def bound(metric: str, **margin: float) -> Any:
+        return ExperimentMetric(metric=metric, **margin)
+
+    return {
+        "primary_margin": analyze(
+            table(BASE), metrics=KINDS, plan=AnalysisPlan(primary=bound("revenue", margin=0.2))
+        ),
+        "primary_margin_abs_one_sided": analyze(
+            table(BASE),
+            metrics=KINDS,
+            plan=AnalysisPlan(primary=bound("aov", margin_abs=1.0), alternative="greater"),
+        ),
+        "secondary_margins": analyze(
+            table(BASE),
+            metrics=KINDS,
+            plan=AnalysisPlan(
+                primary="converted",
+                secondaries=[bound("revenue", margin=0.3), bound("aov", margin_abs=1.0)],
+            ),
+        ),
+        "one_primary_of_two": analyze(
+            table(BASE),
+            metrics=KINDS,
+            plan=AnalysisPlan(primary=("revenue", "aov")),
+            reading={"run_options": {"metrics": ["revenue"]}},
+        ),
+    }
+
+
+@call("directed.moments_first_refusal", "A moments file with two faults: which of them is refused")
+def _() -> Any:
+    def old(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**row, "moments_format": 8} for row in rows]
+
+    return {
+        "old_format+unknown_control": _edited(old, control="holdout"),
+        "old_format+no_metrics": _edited(old, metrics=[]),
+        "old_format+unknown_primary": _edited(old, plan=AnalysisPlan(primary="nope")),
+        "float_count+unknown_primary": _edited(
+            lambda rows: _set(rows, "n", 60.0), plan=AnalysisPlan(primary="nope")
+        ),
+        "float_count+metric_not_in_file": _edited(
+            lambda rows: _set(rows, "n", 60.0), metrics=[*KINDS, MetricSpec(name="visits")]
+        ),
+        "unknown_primary+control_rows_dropped": _edited(
+            lambda rows: [row for row in rows if row["group_id"] != "control"],
+            plan=AnalysisPlan(primary="nope"),
+        ),
+    }
+
+
+@call(
+    "directed.metrics_added_without_a_role", "run(exploratory_metrics=): metrics outside the plan"
+)
+def _() -> Any:
+    import ibis
+
+    named = "plan: {{primary: revenue, secondaries: [aov, converted]}}"
+    out = {}
+    for name, plan in {
+        "two_sided": "plan: {{primary: revenue}}",
+        "greater": "plan: {{primary: revenue, alternative: greater}}",
+        "beside_a_secondary": "plan: {{primary: revenue, secondaries: [aov]}}",
+    }.items():
+        added = ["converted"] if name == "beside_a_secondary" else ["aov", "converted"]
+        connection = ibis.duckdb.connect(threads=1)
+        connection.create_table("demo_events", event_log(drawn_units()).to_arrow())
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "demo.yaml").write_text(
+                DEFINITIONS.replace(named, plan).format(experiment="")
+            )
+            bound, reader = increment.from_definitions(
+                directory,
+                connection,
+                experiment_name="demo",
+                catalog_path=Path(directory, "catalog.json"),
+            )
+            with reader:
+                options = {"exploratory_metrics": added}
+                out[name] = scrub(norm(read(bound, reader, close=False, run_options=options)))
+    return out
 
 
 if __name__ == "__main__":

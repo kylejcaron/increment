@@ -388,7 +388,7 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 ```python
 compiled = incr.assignment.compile(config)          # the protocol v1 configuration, unchanged
 compiled.assign("cart", "user-42")                  # an Assignment
-compiled.holdout("shopping", "user-42")             # a Membership: not in API.md yet
+compiled.holdout("shopping", "user-42")             # a Membership
 incr.assignment.bandit_weights(arm_stats, minimize="cost", require={"clean": {"at_least": 0.90}})   # a BanditWeights
 ```
 
@@ -421,8 +421,4 @@ Anchored on the note-based code: 661 statements with every refusal, its rule mar
 | 141 | `ev` | `assign.py`; half is docstrings |
 | 97 | `hash`, `ty`, `init` | `draw.py`, `types.py`, `__init__.py` |
 
-**For the owner or the coordinator**
-
-- `pilot/API.md` has no call for holdout membership, which the guide needs at common entry (`aguide:71`), and does not say what `bandit_weights` returns.
-- API.md writes every share as a fraction. The configuration and the records are a published wire format in basis points, shared with JavaScript; this proposal keeps them there.
-- The unit `overlap` uses this unit's evaluator and constants (`osdk:14`, `ih:36`), and a unit may import only the core. Either the draw and evaluator move to the core or that rule needs an exception.
+**Settled since.** `pilot/API.md` now has `.holdout(...)`, says `bandit_weights` returns a `BanditWeights`, and keeps the configuration and its records in whole basis points, the published format shared with JavaScript. `overlap` uses this unit's evaluator and constants (`osdk:14`, `ih:36`); by `pilot/CORE.md` it takes a compiled assignment as an argument, so nothing moves.
