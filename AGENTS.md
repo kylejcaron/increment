@@ -230,7 +230,7 @@ a decision visible; it does not authorize extra work.
   (`scripts/render_capability_table.py`), the compatibility reference
   (`scripts/render_compatibility.py`) and the error-code page
   (`scripts/render_error_codes.py`); CI runs the first and last with
-  `--check`. `nox -s docs` builds the site;
+  `--check`. `nox -s docs` builds the site and checks the second;
   `scripts/check_doc_references.py --check` verifies references.
 - Guides explain what a result means and what was assumed. Limitations record
   only what is inherent to a source, a construction or statistical validity;

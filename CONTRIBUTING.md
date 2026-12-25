@@ -713,18 +713,18 @@ Each job `ci-ok` requires has a local route:
 
 | Job | Local route |
 | --- | --- |
-| `lint` | `make lint`, `uv run ty check`, and with `uv run python`: `scripts/check_doc_references.py --check --collect`, `scripts/render_capability_table.py --check`, `scripts/render_error_codes.py --check`, `scripts/import_reach.py --summary` |
+| `lint` | `make lint`, `uv run ty check`, and with `uv run python`: `scripts/check_doc_references.py --check --collect`, `scripts/render_capability_table.py --check`, `scripts/render_error_codes.py --check`, `scripts/import_reach.py --summary`; and `uv run --project packages/metric-definitions --locked --python 3.12 pytest -q packages/metric-definitions/tests/test_definitions.py` |
 | `test`, `unit-newest` | `make test-fast`, `make test-unit` |
 | `slow` | `make test-slow` |
 | `exhaustive` | `make test-exhaustive` |
 | `duration-ratchet` | None; it reads the shard reports with `scripts/duration_report.py` |
 | `compile-registry` | `make test-tier TIER=compile-registry` |
 | `tooling` | `make test-tier TIER=tooling` |
-| `build` | `uv build`, `uvx twine check --strict dist/*`, `make test-doc-snippets`, `uv run --with nox nox -s docs` |
+| `build` | `uv build --sdist --wheel --out-dir dist`, `uvx twine check --strict dist/*`, the two wheel-smoke commands below, `make test-doc-snippets`, `uv run --with nox nox -s docs` |
 | `changes` | None; it decides which conditional jobs run |
 | `warehouse-postgres` | `uv run --with nox nox -s tests_warehouse_postgres` against a scratch PostgreSQL 16 |
 | `numerical-certification` | `make test-numerical-certification` |
-| `wheel-smoke-macos`, `wheel-smoke-windows` | `uv run --with nox nox -s wheel_smoke wheel_smoke_demo` |
+| `wheel-smoke-macos`, `wheel-smoke-windows` | `uv build --wheel --out-dir dist` into an empty `dist/`, then `uv run --with nox nox -s wheel_smoke`, then `uv run --with nox nox -s wheel_smoke_demo -- --candidate-core` |
 | `core-install` | [Isolated core-test install](#isolated-core-test-install) |
 | `assignment-sdks` | `python scripts/check_assignment_vectors.py`; `npm ci`, `npm run lint`, `npm run typecheck` and `npm test` in `sdks/assignment-js`; `npm ci` and `npm run qualify` in `integration/assignment_sdks`. It runs when assignment code, the SDKs, their documentation or the build files change |
 
@@ -1223,10 +1223,13 @@ repository owner must create and activate that label. The existing
 `tests/test_composition_matrix.py` checks that every capability of today's
 package declares its behavior for every metric type in
 `tests/compatibility_catalog.py`. After changing a capability, update its
-cells there and its bindings in `tests/capability_entry_point_catalog.py`,
+cells there and its bindings in `tests/capability_entry_point_catalog.py`
+(a new capability also needs its probe in `tests/test_composition_matrix.py`),
 then regenerate the path-by-capability page with
-`uv run python scripts/render_capability_table.py`; the `lint` job runs it
-with `--check`.
+`uv run python scripts/render_capability_table.py` (the `lint` job runs it
+with `--check`) and the compatibility reference with
+`uv run python scripts/render_compatibility.py` (`nox -s docs` checks it in
+the `build` job).
 
 ### Adding a method or design
 Policy: see AGENTS.md › Rebuilding on the small core and › Making a change.
