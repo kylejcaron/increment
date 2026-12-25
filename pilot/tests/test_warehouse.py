@@ -4,6 +4,7 @@ import datetime as dt
 import math
 from functools import partial
 
+import duckdb
 import ibis
 import incr
 import polars as pl
@@ -125,6 +126,20 @@ def test_metric_with_every_unit_censored():
     assert rows == [("late", 0, 0, "too_few_units")] * 2 + [("bought", 16, 16, None)] * 2
 
 
+def test_memtable_exposures_with_warehouse_events():
+    mixed = declare([ibis.memtable(EXPOSURES), BOUGHT, VISITED])
+    want = incr.analyze(EXPERIMENT, control="a", metrics=METRICS).to_dicts("full")
+    assert incr.analyze(mixed, control="a", metrics=METRICS).to_dicts("full") == approx(want)
+
+
+def test_warehouse_error_is_not_a_refusal():
+    tables = load()
+    experiment = declare(tables)
+    tables[1].get_backend().drop_table("purchases")
+    with pytest.raises(duckdb.Error):
+        incr.summarize(experiment, metrics=METRICS)
+
+
 @pytest.mark.parametrize("later", [0, 182])  # January, then July
 @pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/Los_Angeles", "Europe/London"])
 def test_aware_columns_under_a_session_zone_are_their_naive_utc_twins(zone, later):
@@ -145,7 +160,8 @@ def changed(column, value, frame=FRAME):
 
 
 ONE, FAR = {"metrics": METRICS[:1]}, FRAME.with_columns(pl.col("revenue") + 1e9)
-WIDE = FRAME.with_columns(pl.col("revenue") * pl.when(country="us").then(1e7).otherwise(1.0))
+LARGE = (pl.col("country") == "us") | (pl.col("variant") == "c")  # one segment, and one arm
+WIDE = FRAME.with_columns(pl.col("revenue") * pl.when(LARGE).then(1e7).otherwise(1.0))
 TABLES = [
     # the per-unit data, then the arguments
     (FAR, {"metrics": METRICS, "by": "country", "unit": "user"}),

@@ -225,11 +225,11 @@ def _new_warehouse(case):
     con = _connect(case)
     unit, arm, time = case["exposures"]["columns"][:3]
     by = case.get("by")
-    measures = {}
+    measures, events = {}, {table: con.table(table) for table in case["events"]}
     for name, given in case["measures"].items():
         column = [given["column"]] if given["kind"] == "total" else []
         windows = {"time": given["time"], "days": given["days"], "pre_days": given["pre_days"]}
-        measures[name] = getattr(incr, given["kind"])(con.table(given["table"]), *column, **windows)
+        measures[name] = getattr(incr, given["kind"])(events[given["table"]], *column, **windows)
     window = {key: case[key] for key in ("start", "end", "observed_through", "utc_offset")}
     exposures = con.table("exposures")
     experiment = incr.Experiment(

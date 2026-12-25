@@ -28,8 +28,13 @@ analyze(data, *, control, metrics, arm=None, by=None, unit=None, alpha=0.05, alt
 
 ```python
 experiment = incr.Experiment(
-    exposures, unit="user_id", arm="variant", time="exposed_at",
-    start="2025-01-15", end="2025-02-15", observed_through="2025-03-01",
+    exposures,
+    unit="user_id",
+    arm="variant",
+    time="exposed_at",
+    start="2025-01-15",
+    end="2025-02-15",
+    observed_through="2025-03-01",
     measures={
         "revenue": incr.total(purchases, "amount", time="purchased_at", days=14),
         "revenue_before": incr.total(purchases, "amount", time="purchased_at", pre_days=14),
@@ -37,10 +42,18 @@ experiment = incr.Experiment(
         "bought": incr.occurred(purchases, time="purchased_at", days=14),
     },
 )
-summary = incr.summarize(experiment, metrics=[
-    incr.mean("revenue", covariate="revenue_before"), incr.ratio("revenue", "orders"), incr.conversion("bought")])
-summary.enrolled, summary.conflicting                  # units enrolled per arm; units left out
-result = incr.estimate(summary, control="control")     # incr.analyze(experiment, control=..., metrics=...) does both steps
+summary = incr.summarize(
+    experiment,
+    metrics=[
+        incr.mean("revenue", covariate="revenue_before"),
+        incr.ratio("revenue", "orders"),
+        incr.conversion("bought"),
+    ],
+)
+summary.enrolled, summary.conflicting  # units enrolled per arm; units left out
+result = incr.estimate(
+    summary, control="control"
+)  # incr.analyze(experiment, control=..., metrics=...) does both steps
 ```
 `Summary` gains two fields, both `None` for dataframes and plain Ibis tables: `enrolled` (mapping `(segment, arm) -> enrolled units`) and `conflicting` (units left out because their exposures disagree). They are read from `summarize`; `Result` does not carry them. Nothing else about `Summary`, `Estimate`, `Result` or the kernel changes.
 

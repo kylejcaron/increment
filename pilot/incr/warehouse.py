@@ -153,14 +153,12 @@ def _instant(column: object) -> object:
     return ibis.literal(EPOCH) + column.delta(epoch, unit="microsecond").as_interval("us")
 
 
-def _connection(table: object) -> object:
-    """The connection a table reads from; None when it is bound to none, or to several."""
-    from ibis.common.exceptions import IbisError
+def _connections(table: object) -> set[int]:
+    """The connections a table reads from, by identity: none for a memtable, one for unbound tables."""
+    import ibis.expr.operations as ops
 
-    try:
-        return table.get_backend()
-    except IbisError:
-        return None
+    stored = table.op().find((ops.DatabaseTable, ops.SQLQueryResult, ops.UnboundTable))
+    return {id(getattr(node, "source", None)) for node in stored}
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +235,7 @@ class Experiment:
                 "incr.Experiment(..., measures={'<name>': incr.total(events, '<column>', time=...)})",
                 "each measure is a column of the units table, built by total, count or occurred",
             )
+        homes = _connections(self.exposures)
         for name, measure in measures.items():
             _check_column("unit", self.unit, measure.events.columns, f"incr.{measure.kind}(...)")
             try:
@@ -249,12 +248,13 @@ class Experiment:
                     f"incr.{measure.kind}(...) after casting {self.unit!r} in the events expression",
                     f"{self.unit!r} cannot be compared between exposures and the events table",
                 ) from None
-            if _connection(measure.events) is not _connection(self.exposures):
+            homes |= _connections(measure.events)
+            if len(homes) > 1:
                 raise _invalid(
                     "measures",
                     name,
-                    "events tables of the connection that holds exposures",
-                    f"incr.{measure.kind}(<a table of the exposures' own connection>, ...)",
+                    "events tables of the connection that holds exposures and the other events",
+                    f"incr.{measure.kind}(<a table of that one connection, or an ibis.memtable>, ...)",
                     "one query reads exposures and events, so one connection must hold them all",
                 )
 
