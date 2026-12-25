@@ -82,6 +82,7 @@ class Procedure:
     alternative: str  # "two-sided", "greater" or "less"
     null_abs: float  # the additive null: 0, or a guardrail's signed margin
     variance_bound: float | None = None  # the bound of a declared variance envelope, else None
+    cycles_per_unit: int | None = None  # the cycles per unit that envelope was declared for
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +183,7 @@ DEFAULT += ("lift", "lift_lb", "lift_ub", "n_units", "method", "reason")
 # Every refusal of switchback analysis and drawing: code -> (class, what it covers).
 CODES: dict[str, tuple[type[IncrError], str]] = {
     "invalid_option": (InvalidArgument, "an option is not one of its allowed values"),
-    "out_of_range": (OutOfRange, "alpha is outside the operating range"),
+    "out_of_range": (OutOfRange, "alpha is not in (0, 1), or a one-sided level is 0.5 or more"),
     "frame": (InvalidArgument, "the data, log or forecasts are not an eager dataframe"),
     "assignment": (InvalidArgument, "the law, periods, window or calendar do not fit together"),
     "identification": (InvalidArgument, "the control, treatments or allocation do not fit the law"),
@@ -213,6 +214,17 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
     "plan_unsupported": (Unsupported, "secondaries or relative margins on a switchback"),
     "reference_unsupported": (Unsupported, "a contrast reference under a per-window law"),
 }
+
+
+class ReliabilityWarning(UserWarning):
+    """A result whose interval may be unreliable (§11.1): `code` names the case."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code, message)
+        self.code, self.message = code, message
+
+    def __str__(self) -> str:
+        return self.message
 
 
 def _plain(value: object) -> object:

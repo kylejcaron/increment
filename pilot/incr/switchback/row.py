@@ -17,13 +17,17 @@ from incr.switchback.numeric import (
     tail_float,
     up,
 )
-from incr.switchback.schedule import PAIRED, counts
-from incr.switchback.types import Fit, Measure, Panel, Procedure, Row, refuse
+from incr.switchback.schedule import PAIRED, counts, windows
+from incr.switchback.types import Fit, Measure, Panel, Procedure, ReliabilityWarning, Row, refuse
 
 ESTIMANDS = {"mean": "total", "conversion": "conversion", "ratio": "ratio"}
 FAVOURABLE = {"increase": "greater", "decrease": "less"}
 OPEN_SIDE = {"greater": "upper", "less": "lower"}
 NO_POINT = ("insufficient_replicates", "numeric_range")
+T_REFERENCES = ("block_t", "unit_t_approximation", "window_welch_t")
+T_REFERENCES += ("switchback_ratio_delta_t", "switchback_cuped_jackknife_t")
+FEW_REPEATS = 14  # several arms on fewer independent repeats: a few periods can sway a row
+FEW_WINDOWS = 40  # a per-window estimate with fewer windows in its smaller arm is warned about
 
 
 def _check_references(panel: Panel, references: Mapping[str, object]) -> None:
@@ -45,7 +49,7 @@ def _check_references(panel: Panel, references: Mapping[str, object]) -> None:
             reason = "it names a metric that is not declared"
         elif envelope and reference.metric != name:
             reason = "the envelope was declared for another metric"
-        elif measure.kind == "ratio" or measure.forecast is not None:
+        elif measure.kind == "ratio" or measure.forecast_column is not None:
             reason = "ratio and forecast-adjusted metrics take no reference"
         elif law.shared:
             reason = "a shared schedule is tested over blocks and takes no reference"
@@ -60,8 +64,6 @@ def _check_references(panel: Panel, references: Mapping[str, object]) -> None:
             reason = "the envelope's assignment or arms differ from the analysis"
         elif measure.kind != "mean":
             reason = "a variance envelope applies to a mean only"
-        elif reference.cycles_per_unit != panel.cycles:
-            reason = "the envelope's cycles per unit differ from the data"
         else:
             continue
         route = "declare the reference for this metric and design, or remove it"
@@ -141,18 +143,25 @@ def procedures(
     guardrails: object = None,
     references: Mapping[str, object] | None = None,
 ) -> dict[str, Procedure]:
-    """One procedure per declared metric: role, level, side, null and reference (§4.3, §4.4)."""
+    """One procedure per declared metric: role, level, side, null and reference (§4.3, §4.4).
+
+    Reads no data: of the panel only its law, its assignment, and each measure's name, kind,
+    direction and forecast_column. An envelope's cycle count is checked by schedule.admit.
+    """
     references = dict(references or {})
     _check_references(panel, references)
-    bounds = {
-        measure.name: getattr(references.get(measure.name), "residual_variance_upper", None)
+    envelopes = {  # metric -> (variance bound, cycles per unit) of its envelope, if it has one
+        measure.name: (
+            getattr(references.get(measure.name), "residual_variance_upper", None),
+            getattr(references.get(measure.name), "cycles_per_unit", None),
+        )
         for measure in panel.measures
     }
     roles = {"primary": primary, "secondaries": secondaries, "guardrails": guardrails}
     if alpha is None and alternative is None and all(value is None for value in roles.values()):
         return {
-            name: Procedure("unassigned", 0.05, "two-sided", 0.0, bound)
-            for name, bound in bounds.items()
+            name: Procedure("unassigned", 0.05, "two-sided", 0.0, *envelope)
+            for name, envelope in envelopes.items()
         }
     alpha = 0.05 if alpha is None else alpha
     alternative = "two-sided" if alternative is None else alternative
@@ -160,13 +169,19 @@ def procedures(
     level = share(alpha, len(primaries) * len(panel.law.treatments)) if primaries else alpha
     out = {}
     for measure in panel.measures:
-        name, bound = measure.name, bounds[measure.name]
+        name, envelope = measure.name, envelopes[measure.name]
         if name in margins:
             side = FAVOURABLE[measure.direction]
             null = -margins[name] if side == "greater" else margins[name]
-            out[name] = Procedure("guardrail", alpha, side, null, bound)
+            out[name] = Procedure("guardrail", alpha, side, null, *envelope)
         else:
-            out[name] = Procedure("primary", level, alternative, 0.0, bound)
+            out[name] = Procedure("primary", level, alternative, 0.0, *envelope)
+        made = out[name]
+        # A one-sided row shows a central interval at twice its level; an envelope row does not.
+        if made.alternative != "two-sided" and made.alpha >= 0.5 and made.variance_bound is None:
+            reason = f"the one-sided test of {name!r} has level {made.alpha}, not below 0.5"
+            route = "use a smaller alpha, or a two-sided plan"
+            refuse("out_of_range", field="alpha", value=made.alpha, reason=reason, route=route)
     return out
 
 
@@ -342,6 +357,16 @@ def _row(panel: Panel, measure: Measure, arm: str, procedure: Procedure) -> Row:
 def rows(panel: Panel, procedures: Mapping[str, Procedure]) -> tuple[Row, ...]:
     """Every metric against every treatment arm, as today's result shows them (§11)."""
     law = panel.law
+    if law.scheme == "bernoulli_window" and len(law.treatments) > 1:
+        for arm in law.treatments:
+            if not any(map(sum, windows(panel, arm))):
+                refuse(
+                    "support",
+                    field="group",
+                    value=arm,
+                    reason=f"no window is labelled {arm!r} or {law.control!r}",
+                    route="analyse a schedule in which this arm or the control occurs",
+                )
     made = [
         _row(panel, measure, arm, procedures[measure.name])
         for measure in panel.measures
@@ -356,3 +381,59 @@ def rows(panel: Panel, procedures: Mapping[str, Procedure]) -> tuple[Row, ...]:
         verdict = p < row.alpha if decided and p is not None else None
         out.append(replace(row, p_value=p, stat_sig=verdict))
     return tuple(out)
+
+
+def reliability_notes(
+    rows: Sequence[Row],
+) -> tuple[tuple[dict[str, str], ...], tuple[ReliabilityWarning, ...]]:
+    """What a result says about how far its intervals can be trusted (§11.1).
+
+    `rows` is the tuple `rows(panel, procedures)` returned. Nothing is refused.
+
+    Returns `(advisories, warnings)`. `advisories` is the result's own: one mapping with keys
+    "code", "reference" and "message" for each reference a tested row used that is a t
+    approximation (code "approximate_t"), distinct and in reference order. `warnings` are the
+    ReliabilityWarning instances for the caller to emit, in order: under a per-window law
+    "few_minority_windows", then "excluded_units".
+    """
+    approximate = (
+        "This test uses a t approximation; depending on the schedule and outcomes, false "
+        "positives can be more frequent than the chosen level."
+    )
+    several = len({row.treatment_group for row in rows}) > 1
+    thin: dict[str, list[str]] = {}  # reference -> the comparisons on few independent repeats
+    for row in rows:
+        if row.reason is None and row.standard_error and row.reference in T_REFERENCES:
+            swayed = thin.setdefault(row.reference, [])
+            repeats = row.n_cycles if row.n_blocks is None else row.n_blocks
+            if several and repeats < FEW_REPEATS and row.comparison not in swayed:
+                swayed.append(row.comparison)
+    advisories = []
+    for reference, comparisons in sorted(thin.items()):
+        swayed = (
+            f"{', '.join(comparisons)}: fewer than {FEW_REPEATS} independent repeats, so a few "
+            "unusual periods can sway the result. "
+        )
+        message = (swayed if comparisons else "") + approximate
+        advisories.append({"code": "approximate_t", "reference": reference, "message": message})
+    warnings = []
+    kept = [row for row in rows if min(row.treated_windows or 0, row.control_windows or 0) > 0]
+    if kept:
+        thinnest = min(kept, key=lambda row: min(row.treated_windows, row.control_windows))
+        treated, control = thinnest.treated_windows, thinnest.control_windows
+        if min(treated, control) < FEW_WINDOWS:
+            arm = thinnest.treatment_group if treated < control else thinnest.control_group
+            message = (
+                f"the {arm!r} arm has {min(treated, control)} windows in the estimate of "
+                f"{thinnest.comparison}, fewer than {FEW_WINDOWS}; the interval may be unreliable"
+            )
+            warnings.append(ReliabilityWarning("few_minority_windows", message))
+        most = max(kept, key=lambda row: row.excluded_units or 0)
+        if most.excluded_units:
+            message = (
+                f"the estimate of {most.comparison} covers {most.n_units} of "
+                f"{most.n_units + most.excluded_units} units; {most.excluded_units} had fewer "
+                "than two windows of an arm and were left out"
+            )
+            warnings.append(ReliabilityWarning("excluded_units", message))
+    return tuple(advisories), tuple(warnings)

@@ -12,7 +12,7 @@ What today's package (`increment/`, commit a4f474f04) computes for a switchback 
 |---|---|---|
 | Reference: a two-arm design; identification names exactly one treatment (`docs/reference/switchback-inference.md:10-11,423-425`) | Several treatment arms under per-arm fixed counts or per-arm window probabilities (`sb:1098-1107`, `asg:116-124,152-168`) | saved `law.several_arms_*`, `law.window_several_arms_*` |
 | Guide: "Orders 0, 1 and 2 are supported" (`docs/guides/switchback.md:122`) | Any carryover order with `0 <= k < o` (`asg:282-292`) | ran today's package with k=3: accepted |
-| Reference: fewer than two units refuse unless an envelope or a shared schedule (`…inference.md:472-474`) | Also not refused under a per-window law, or when no unadjusted metric is declared (`sb:3489-3497`) | ran today's package: one unit, ratio only, returns a point-only row |
+| Reference: fewer than two units refuse unless an envelope or a shared schedule (`…inference.md:472-474`) | Also not refused under a per-window law, or when no unadjusted metric is declared, or when the only such metric is unobserved (`sb:3473-3497`) | ran today's package: one unit, ratio only, returns a point-only row |
 | Reference lift table row 9: collinear replicates only (`…inference.md:228`) | Any two-replicate design is singular; float rounding of three sums decides between `joint_covariance_indefinite`, `zero_relative_variance` and a kept set (§4.5) | saved `doc.pilot_unequal_order` |
 
 ## 1. The data
@@ -93,7 +93,7 @@ Point `x̄`, `M2 = Σ(x_i − x̄)²`, `SE = sqrt(M2) / sqrt(n−1) / sqrt(n)` (
 - **Paired laws.** Each `x_i` is formed exactly and rounded once to a float (`sb:1689-1694`, `sb:1839-1840`). With replicates in text order of their key (unit text; block number as text) and `x_1` the first: `res_i = x_i − x_1`, `mean = fsum(res)/n`, `M2 = fsum((res_i − mean)²)`, point `= fsum(x_1, mean)` (`con:726-740`, `con:810-831`, `con:1277`).
 - **Fixed count.** Exact throughout: `x̄ = Σx_i / n` and `M2` as rationals, each rounded once (`uc:69-90`, `sb:2474-2476`). The exact `x̄` is kept as the test centre (§4.2).
 
-Minimum replication: unit grain needs `U >= 2` (§6); a shared paired law needs `C >= 2` and both orders present.
+Minimum replication: unit grain needs `U >= 2` whenever a metric of this section will be estimated without an envelope (the exact rule is in §6, "Statistical admission"); a shared paired law needs `C >= 2` and both orders present.
 
 ### 2.2 Schedule admission
 
@@ -113,7 +113,7 @@ Pair support (`sb:2104-2122`): a position is unsupported for the pair when, acro
 
 ### 2.4 Several arms, coin per window (`sb:1390-1433`, `sb:2145-2180`)
 
-For each arm `a`: keep the windows labelled control or `a`; within them a window is treated with probability `p_a / (p_a + p_0)`, `p_0 = 1 − Σp` (`sb:1230-1234`). Apply §2.5 to those windows. A unit is kept for the pair with at least 2 windows of each label; no kept unit gives an unavailable row with `n_units = n_cycles = 0`.
+For each arm `a`: keep the windows labelled control or `a`; within them a window is treated with probability `p_a / (p_a + p_0)`, `p_0 = 1 − Σp` (`sb:1230-1234`). Apply §2.5 to those windows. A unit is kept for the pair with at least 2 windows of each label; no kept unit gives an unavailable row with `n_units = n_cycles = 0`; `n_blocks` stays `C` under a shared schedule. A pair with no window of either label refuses the whole result (§6).
 
 ### 2.5 Coin per window: the estimator (`win:281-299`, `win:218-237`)
 
@@ -173,7 +173,9 @@ With series weights `w_s` (§2.5) and per series-arm means `ȳ_as`, `d̄_as`: `�
 One slope per arm, shared by all series. A lone series needs 3 windows per arm (`insufficient_replicates`, no point); with several series the 2 per arm of a kept unit are enough, so the reason cannot occur there. `F_s` is the series' mean forecast over all its pair windows. In one arm, over its windows: `x = f − f̄_s`, `e = y − ȳ_s`, `Sxx = Σx²`, `b = Σxe/Sxx`, `gap = Σ_s w_s (f̄_s − F_s)`, `level = Σ_s w_s ȳ_s − b·gap`. Point `level_T − level_C`.
 
 - `Sxx = 0` in an arm: `rank_deficient`, no point.
-- Per series and arm `v_s = Σ_j round128[(w_s/n_s − x·gap/Sxx)² (e − b·x)² / (1 − 1/n_s − x²/Sxx)]`; a zero denominator (leverage 1): `high_leverage`, point only. `round128` keeps 128 significant bits (`win:406-412`).
+- Why the variance has this form. The fit is `y` on one intercept per series and one slope, so the arm's level is a weighted sum of its outcomes, `level = Σ c_j y_j` with `c_j = w_s/n_s − x_j·gap/Sxx`. Window `j` has residual `r_j = e_j − b·x_j` and leverage `h_j = 1/n_s + x_j²/Sxx`. The HC2 variance of the level is `Σ c_j² r_j² / (1 − h_j)`, taken series by series.
+- Per series and arm `v_s = Σ_j round128[c_j² r_j² / (1 − h_j)]`; `h_j = 1` (the window alone fixes its own fitted value): `high_leverage`, point only.
+- `round128(v)`: with `e = bitlen(numerator) − bitlen(denominator)`, round `v · 2^(128−e)` to the nearest integer, ties to even, and divide by `2^(128−e)`. The terms have unrelated denominators, so their exact sum would grow with every window; 128 bits is far finer than the 53 of the float the variance ends in, and the rounding is part of the published result (`win:406-412`).
 - `V = Σ v_s` over both arms; `dof = V² / Σ [v_s² / (n_s − 1 − 1/N_series)]`. `V = 0`: `zero_spread`.
 
 ## 4. From estimate to row
@@ -188,7 +190,7 @@ One slope per arm, shared by all series. A lone series needs 3 windows per arm (
 | envelope | §4.6 | one bound, open side as above | `con:1078-1088` |
 | any row with `SE = 0` | none (§5) | — | `con:1302-1303` |
 
-A one-sided `α >= 0.5` is accepted: `q` is zero or negative and the same formulas apply (run on today's package at 0.5, 0.6 and 0.9 on three laws).
+A one-sided row whose own level is `0.5` or more is refused (`decision.arm_decision.one_sided_alpha`, `estimation/decision_types.py:113-117`): the central interval it would show has level `2α >= 1`. The level is the row's own, after the split of §4.4; a guardrail's is the plan's `alpha`. A row under a variance envelope is exempt (§4.6): its interval is one-sided. Run on today's package (`/tmp/inc-rw/method/fix_checks.py`): one primary `greater` at 0.5 and at 0.6, and a guardrail at 0.5, are refused; two primaries `greater` at 0.9 (0.45 each) and at `1 − 2^−53`, a two-sided plan at 0.6, and an envelope `greater` at 0.6 are analysed. An earlier version of this note said the opposite, from a check whose four primaries each had level `α/4`.
 
 ### 4.2 p-value
 
@@ -250,9 +252,11 @@ The set (`res:3588-3640`, `res:4017-4056`, `res:3660-3711`): `cross = float(cov)
 | variance envelope `V0` | independent order only, a mean metric, one treatment arm; its declared assignment, arms and cycles per unit must equal the analysis | below |
 | none allowed | shared laws, window laws, ratio and forecast-adjusted metrics | refused if supplied |
 
+A reference is given per metric name in a mapping. Its value is a t-approximation or an envelope declaration (today a mapping that spells one out also passes); anything else is an error, never the default (§6). The checks against the law, the metric and the arms need no data; the envelope's cycles per unit are compared once the data's cycles are known.
+
 **Envelope row** (`con:1027-1164`, `uc:319-346`). `x = Σ_i x_i / U` exact; slope `G = (ct·ω_CT + tc·ω_TC)/(U·C)`.
 
-1. Split rule: accepted CT counts are the `k` with binomial p-value `>= 1e-6` (an interval `[lo, hi]`). `r = ↑ min(1, B(lo−1) + B(hi+1))`, where `B(k) = exp(−n·KL(k/n ‖ p))` is the Chernoff bound, evaluated in 80-digit decimal arithmetic rounded up, and a side with no refused count contributes 0 (`uc:229-309`).
+1. Split rule: accepted CT counts are the `k` with binomial p-value `>= 1e-6` (an interval `[lo, hi]`). `r = ↑ min(1, B(lo−1) + B(hi+1))`, where `B(k) = exp(−n·KL(k/n ‖ p))` is the Chernoff bound of the tail ending at `k`, and a side with no refused count contributes 0. The search for `lo` and `hi` and the evaluation of `B` are stated in §10.4 (`uc:229-309`).
 2. `α_eff = ↓(F(α) − F(r))`; refuse if not positive. Cutoff `c = ⌈sqrt⌉(V0/U/α_eff)` two-sided, `⌈sqrt⌉(V0/U·(1−α_eff)/α_eff)` one-sided, the smallest float whose square is not below the exact value (`uc:179-200`).
 3. Bounds `↓((x − c)/G)`, `↑((x + c)/G)`; a one-sided plan drops the far bound. Point `float(x)`; `mean_slope = float(G)`.
 4. Residual `R = x − null·G`; `v = V0/U`. `p = 1` if `R = 0` or (one-sided) `R` is on the unfavourable side; two-sided `min(1, v/R²)`; one-sided `v/(v + R²)`. Report `↑ min(1, p + r)` as `residual_p_value`; `residual_side` is the sign of `R`.
@@ -282,7 +286,7 @@ Rows without a point keep the design counts, the method labels the metric would 
 
 ## 6. Refusals
 
-Kind: **A** wrong argument, **D** bad data, **U** unsupported. Today's package raises `CapabilityError` for U and one class, `InvalidRequestError`, for both A and D; the A/D split here is this note's reading of whether the call or the data is at fault. **V** = protects statistical validity, **H** = input hygiene. Code prefix `s.` = `source.frame.switchback.`; the word after `·` is the `reason`. Refusals happen before any row is computed; the order is declarations, roles, metrics, references and plan, then the data (`sb:3330-3534`).
+Kind: **A** wrong argument, **D** bad data, **U** unsupported. Today's package raises `CapabilityError` for U and one class, `InvalidRequestError`, for both A and D; the A/D split here is this note's reading of whether the call or the data is at fault. **V** = protects statistical validity, **H** = input hygiene. Code prefix `s.` = `source.frame.switchback.`; the word after `·` is the `reason`. Refusals happen before any row is computed; the order is declarations, roles, metrics, references and plan, then the data (`sb:3330-3534`). So a plan or reference fault is reported before a data fault. Within the data the order is: domains, an envelope's cycles per unit, values, the two-unit rule, schedule admission, then the forecast table (`sb:3457-3520`), so too few units is reported before a late forecast. Two refusals come later, when the result is run: a one-off count check on a several-arm coin (under "Statistical admission") and the estimators' numeric refusals.
 
 | Condition (exact test) | Kind | Today's code · reason | | Cite |
 |---|---|---|---|---|
@@ -299,6 +303,7 @@ Kind: **A** wrong argument, **D** bad data, **U** unsupported. Today's package r
 | **Roles and columns** | | | | |
 | frame is lazy or not a dataframe | A | `source.frame.input_type` | H | `fv:438-464` |
 | calendar without timestamp; timestamp without calendar; step with calendar; period omitted off a window law; step omitted off a one-step window law | A | `s.columns` · `timestamp_required`, `timestamp_without_calendar`, `step_with_calendar`, `period_required`, `step_required` | H | `rf:171-211` |
+| a role given as something other than the name of a column (`unit=1`, `cycle=("cycle",)`, `step=1.5`; run on today's package) | A | `s.columns` · `missing_column`; a list (`unit=["unit"]`) is an uncoded `TypeError` today | H | `fobs:537-562` |
 | calendar without a schedule log | A | `s.observation_design` | H | `sb:3103-3112` |
 | a role or metric column is absent; a metric reads a role column; two roles share a column (log route) | A | `s.columns` · `missing_column`, `metric_overlaps_column`, `overlapping_roles` | H | `fobs:537-562`, `fobs:584-589` |
 | unit or arm label empty or not text | D | `s.columns` · `empty_label`, `non_string_label` (arm); `s.domain` · same (unit) | H | `fv:2252-2295` |
@@ -321,7 +326,7 @@ Kind: **A** wrong argument, **D** bad data, **U** unsupported. Today's package r
 | events of one step carry different arm labels | D | `s.schedule` · `observation_arm_mismatch` | V | `fcal:388-403` |
 | **Values** | | | | |
 | dense route: null or NaN outcome, in any step | D | `s.missingness` · `null_metric` | V | `fv:2679-2692`, `fmet:67-76` |
-| non-numeric outcome; infinite outcome; dense conversion not boolean or 0/1 | D | `s.numeric` · `nonnumeric_metric`, `nonfinite_numeric`, `non_binary_conversion` | H | `fv:2693-2739`, `fmet:77-93` |
+| non-numeric outcome; infinite outcome; conversion not boolean or 0/1 (the rule for each kind follows the table) | D | `s.numeric` · `nonnumeric_metric`, `nonfinite_numeric`, `non_binary_conversion` | H | `fv:2693-2739`, `fmet:77-93` |
 | a period total, a replicate contrast or a centred moment is not a finite float; integer events of one step total outside signed 64 bits | D | `s.numeric` · `aggregated_outcome_overflow`, `inverse_probability_nonfinite`, `cycle_contribution_overflow`, `centered_contrast_reduction_overflow`, `unit_slope_nonfinite` | H | `sb:1582-1611`, `sb:1639-1745`, `sb:2473-2483`, `fcal:246-259` |
 | **Metrics and forecasts** | | | | |
 | type other than mean, conversion, ratio | U | `s.metric` · `unsupported_metric_type` | H | `adm:195-205` |
@@ -331,28 +336,44 @@ Kind: **A** wrong argument, **D** bad data, **U** unsupported. Today's package r
 | adjusted metric without a forecast table; a forecast table with no adjusted metric | U | `s.metric` · `pre_assignment_forecasts_required`, `unused_forecasts` | H | `fmet:175-181`, `adm:314-319` |
 | forecast table: columns missing or repeated; not one row per scheduled key; clocks of mixed type; latest forecast not before first assignment; non-numeric or infinite forecast | U | `s.metric` · `forecast_columns`, `forecast_keys`, `forecast_clock_dtype`, `forecast_not_pre_assignment`, `nonnumeric_forecast`, `nonfinite_forecast` | V | `fmet:96-236`, `fv:1463-1486` |
 | duplicate metric names; no metrics; unknown type name; a categorical or a second covariate on the adjustment method | A | `frame.duplicate_metric_name`, `frame.metrics_empty_supply`, `frame.metric_unknown_type`, `estimation.engine.method_covariates` | H | `_metric_specs.py:308-367`, `declarations.py:802-805` |
+| a metric name that is empty or only spaces, in a list or a mapping (run on today's package) | A | `definition.unit_cycle.references` · `invalid metric key` (the name is used as a reference key) | H | `suc:142-143` |
 | **Plan** | | | | |
+| a one-sided row whose own level is `0.5` or more and that has no variance envelope (§4.1) | A | `decision.arm_decision.one_sided_alpha` | V | `estimation/decision_types.py:113-117` |
 | `q` other than 0.10; view multiplicity; non-fixed inference; relative margin; plan-level method, sensitivity or prior | U | `s.plan` · `multiplicity_q`, `view_multiplicity`, `unsupported_inference`, `relative_margin`, `unsupported_plan_override` | V | `dec:639-697` |
 | a declared metric is neither primary nor guardrail under a plan (a secondary) | U | `s.plan` · `family_inference` | V | `dec:700-712` |
 | plan names an undeclared metric; guardrail without explicit direction or margin; one-sided plan against a primary's direction | A | `plan.metrics.unknown`, `plan.guardrail.direction`, `plan.guardrail.margin_required`, `plan.primary.alternative_direction` | V | `dec:847-874`, `dec:982-983` |
 | **References** | | | | |
+| `contrast_references` is not a mapping (a list, a text); a key that is not text or is blank (run on today's package) | A | `definition.unit_cycle.references` · `references must be a mapping`, `invalid metric key` | H | `suc:135-143` |
+| a reference value that is not a t-approximation or an envelope declaration (`"envelope"`, `None`, `30.0`, the class instead of an instance) | A | a Pydantic `ValidationError` today, with no code; it is never read as the default | V | `suc:144-149` |
 | any reference under a window law | U | `source.switchback.contrast_reference` · `window_law_reference` | V | `sb:1170-1179` |
 | reference for an undeclared metric, a ratio or adjusted metric, a shared law; envelope with a different assignment or arms, off the independent order, on a conversion, or with other cycles per unit | A | `unit_cycle.reference_mismatch` · `undeclared_metric`, `unadjusted_reference_on_joint_metric`, `unit_reference_on_shared_schedule`, `assignment_or_groups`, `additive_conversion_unsupported`, `cycles_per_unit` | V | `sb:1195-1223`, `sb:3468-3472` |
 | envelope built on a non-independent law; envelope keyed under another metric | A | `definition.unit_cycle.assignment`, `definition.unit_cycle.references` | V | `suc:57-73`, `suc:135-155` |
 | split-refusal bound uses up alpha (`F(α) − F(r) <= 0`) | A | `unit_cycle.error_budget_exhausted` | V | `uc:332-339` |
 | **Statistical admission** | | | | |
-| fewer than 2 units, unit grain, not a window law, and some unadjusted metric lacks an envelope | D | `s.units` · `insufficient_independent_units` | V | `sb:3489-3505` |
+| fewer than 2 units, unit grain, not a window law, and some metric that will be estimated here lacks an envelope. "Will be estimated here": not a ratio, not forecast-adjusted, and, on a two-arm design, not unobserved (§7). So one unit whose only such metric is unobserved gives an unavailable row, not a refusal (run on today's package) | D | `s.units` · `insufficient_independent_units` | V | `sb:3473-3505` |
 | paired law: binomial p-value of the realized CT count `< 1e-6` (draws = unit-cycles, or blocks when shared) | D | `s.schedule` · `implausible_realized_split` | V | `sb:2026-2076` |
 | shared paired law: all blocks one order | D | `s.schedule` · `shared_schedule_missing_cycle_order` | V | `sb:2038` |
 | shared law: units disagree on a block's order | D | `s.schedule` · `shared_block_order_mismatch` | V | `sb:1766-1779`, `sb:2083-2090`, `sb:2189-2193` |
 | fixed count, two arms: a position always or never treated across draws | D | `s.schedule` · `missing_position_support` | V | `sb:2093-2100` |
 | window law, two arms: no unit with 2 treated and 2 control windows | D | `s.schedule` · `insufficient_windows_per_arm` | V | `sb:2196-2214` |
+| several-arm coin per window: for some arm, no window anywhere is labelled that arm or the control (for example every window is one treatment). Raised when the result is run; the diagnostic is still returned. Run on today's package: all `B` refuses; `B` and `C` without control, or control only, give unavailable rows | D | `estimation.diagnostics.total_observed_count` (the assignment-integrity count of that pair is zero) | V | `estimation/assignment_integrity.py:210-231`, `estimation/diagnostics.py:350-352` |
 | **Draw** | | | | |
 | seed not an integer in `0..2^63−1`; column names not distinct or reserved (`draw_seed`, `draw_procedure`, and `period_start`, `period_end` on a calendar) | A | `s.observation_design` | H | `fsch:44-64` |
 | more than `2^64` possible orders or arrangements per cycle | A | `s.assignment` · `fixed_count_orders_exceed_draw_space` | H | `draw:141-156`, `draw:225-239` |
 | no admitted schedule in 100 attempts | D | `s.schedule` · `no_supported_draw` | V | `fsch:158-172` |
 | **Not refused today: uncoded errors** (saved outputs) | | | | |
 | a parallel assignment passed to the frame entry point or to the draw; `None` as the panel frame; calendar events whose arm column is a pandas categorical or an Arrow dictionary (a Polars categorical is accepted) | A | `AttributeError`, `TypeError`, `ArrowNotImplementedError` with no code | H | saved `refuse.declarations`, `refuse.draws`, `refuse.input_types`, `calendar.value_kinds` |
+
+**Which values each metric kind accepts** (run on today's package on the dense and the log route, which agree: `/tmp/inc-rw/method/probe_types.py`; `fv:2693-2739`, `fmet:60-93`). "Number" includes numpy numbers and `Decimal` or `Fraction` objects in a pandas object column.
+
+| Column used as | Accepted | Refused |
+|---|---|---|
+| a plain mean's outcome | anything Python's `float()` reads as a finite number: booleans, integers, floats, decimals, and text that spells a number | anything else, and infinities (`nonfinite_numeric`) |
+| a conversion's outcome | booleans; a real number other than a decimal (`numbers.Real`: integer, float, fraction) equal to 0 or 1 (`fv:2702`) | any other number; a decimal even when it is 0.00 or 1.00; text (`non_binary_conversion`) |
+| a ratio's numerator or denominator; the outcome of a forecast-adjusted mean | a numeric column: integers, floats, decimals; an object column whose values are all numbers and none a boolean (`fmet:45-51`) | a boolean column; text (`nonnumeric_metric`); infinities (`nonfinite_numeric`) |
+| a forecast | integers, floats, decimals | a boolean column; text (`s.metric` · `nonnumeric_forecast`, kind U); infinities (`nonfinite_forecast`) |
+
+Text as a plain mean's outcome is accepted today and is carried; it looks like an oversight in today's package, since the same column is refused in every other use.
 
 ## 7. Missing data
 
@@ -380,6 +401,14 @@ An unobserved metric (`fobs:213-250`): on a two-arm design the whole metric is o
 | coin per window, two arms | same | treated iff `word·den < num·2^64` for `p` (counter 0) |
 | fixed count, several arms | `increment.switchback.multi_arm_schedule.v1` | `index` as above with `n` = the multinomial count of arrangements; arms in name order each take a lexicographic subset of the still-free positions, the first arm being the most significant mixed-radix digit (radix = arrangements of the remaining arms and control); control takes the rest |
 | coin per window, per-arm | `increment.switchback.multi_arm_window.v1` | thresholds `T_j = floor(Σ_{i<=j} F(p_i) · 2^64)` over arms in name order; the arm is the first `j` with `word < T_j`, else control (counter 0) |
+
+**The steps, and why each is what it is** (`draw:81-205`). `W = 2^64`, the number of words.
+
+- *Coin.* A word `w` stands for the point `w/W` of `[0, 1)`. "Below `p`" means `w/W < p` as exact rationals, `p` being the float's exact value: `w·den < num·W`. A float product would round at the boundary, and two machines could then disagree on a draw.
+- *Uniform index over `n` options.* `W` is not a multiple of `n`, so `w mod n` alone would favour the low indices. Words at or above the last whole multiple `W − (W mod n)` are passed over, counters 0, 1, 2, … in turn, and the first word below it gives `w mod n`. More than `W` options cannot be addressed and are refused.
+- *The subset at rank `r`* among the `m`-subsets of `0..K−1` in lexicographic order. Go through the elements `e = 0, 1, …`. With `t` members still to choose, the subsets that take `e` next number `C(K−e−1, t−1)`. If `r` is below that number, `e` is a member; otherwise subtract it from `r` and leave `e` out. Stop when `m` members are chosen.
+- *Several arms, fixed count.* Counts `m_1 … m_A` for the arms in name order and `m_0` for the control. The arrangements number `Π_i C(m_0 + … + m_i, m_i)`, a multinomial. The index is read as mixed-radix digits, the first arm the most significant: for arm `i`, `digit = index div R_i`, `index = index mod R_i`, where `R_i` is the number of arrangements of the later arms and the control. The digit is the rank of the arm's subset among the positions still free, in their order; the control takes what is left.
+- *Several arms, coin.* The thresholds are whole numbers, `T_j = floor(Σ_{i<=j} F(p_i)·W)`, fixed once per law; the word is compared with them as an integer. This is not the same rule as the two-arm coin at a boundary word, and each law keeps its own.
 
 **Redraw.** Attempts 0..99; the first attempt that is admitted is kept and `draw_attempts` is its 1-based number. Not admitted: any `s.schedule` refusal of §6 (implausible split, missing order, missing position support, no kept unit); for several arms, any pair with an unsupported position (fixed count) or with no unit holding 2 windows of each label (window). After 100, refuse.
 
@@ -430,7 +459,48 @@ Float steps that must be copied as written for identical bits: the paired-law ce
 - **Root of an exact variance** (`met:82-90`): `SE = ldexp(sqrt(float(V / 4^s)), s)` with `s = (bitlen(numerator) − bitlen(denominator)) div 2`. The same bits as `sqrt(float(V))` in the ordinary range, and still a standard error when `V` itself is below about `1e-308` or above `1e308` (outcomes scaled by `1e-310` under a window law give a full row today). A root that is zero or overflows gives `numeric_range`.
 - **Squares.** The paired-law moments and lift co-moments square with `** 2` (`con:738`, `con:758`, `con:824`); the jackknife of §3.2 squares by multiplication (`met:199-204`). On the machine used here `x ** 2 != x * x` for 0.13% of random values; following the wrong one moved the standard error of 1 random panel in 1,376 by one unit in the last place.
 
-**The t quantile** `t_q(tail, ν)` (`tq:19-49`): `0` at `tail = 0.5`; `−t_q(1−tail, ν)` above it; `z = −ndtri(tail)`; return `z` if `ν > 0.5` and `½[−log1p(−0.5/ν) + z²/(ν−0.5)] <= 2^−55`; otherwise `sqrt(ν)·sqrt(betainccinv(½, ν/2, 2·tail)) / sqrt(betaincinv(ν/2, ½, 2·tail))`. The beta form is used only when both inverse-beta values exceed the smallest normal float and the result is finite and positive. Further fallbacks for other tails and tiny `ν` (`tq:51-64`) are not reached by any saved call and are not carried by `pilot/incr/switchback/numeric.py`: measured against today's function, they begin at a tail below about `1e-154` with 1 degree of freedom and between `1e-200` and `1e-300` with 1.5, and not through `1e-300` with 2 or more. There a paired or fixed-count row refuses and other rows report `numeric_range`, where today returns a very wide interval. `scipy.stats.t.isf` differs by up to `1.6e-14` relative in the bounds.
+### 10.1 Rounding an exact value to a float (`uc:53-66`, `met:68-74`, `res:3648-3657`)
+
+Python's conversion of a rational to a float is correctly rounded to nearest and fails when the value is beyond the largest float.
+
+- `↓x`: convert; if the float is above `x`, take the next float down. `↑x`: the mirror. If there is no finite float on that side, the value is not representable (a refusal, or a missing lift, as each rule says).
+- *Nearest, for a point estimate*: convert. Not representable when the conversion fails, or when a non-zero value becomes `0.0` (a point of zero would misstate it).
+- Decimal first guesses use 80 significant digits, far more than the 17 a float holds, so the float taken from a guess is within one float of the exact value. A guess is never a result: an exact comparison always follows.
+
+### 10.2 Roots (`met:82-90`, `uc:179-200`)
+
+- *Standard error of an exact variance*: the scaled float root stated above.
+- *Certified root, for the envelope cutoff*: the smallest float `c` with `F(c)² >= v`. Start from any float near `sqrt(v)` (the scaled float root is within a float or two). While `F(c)² < v`, step up one float. Then, while the float below `c` still has a square `>= v`, step down. The result does not depend on the start. `v = 0` gives `0.0`; a root above every float is not representable.
+
+### 10.3 The t tail from an exact centre (`uc:115-134`)
+
+`d = centre − F(null)` exactly. `z = float(d / F(SE))`: one rounding, after the subtraction, so a null a few floats from the estimate is not lost; if the quotient is beyond the floats, `z = ±inf` by the sign of `d`. Tail by `scipy.special.stdtr` (the t distribution function): `greater` `stdtr(ν, −z)`, `less` `stdtr(ν, z)`, two-sided `2·stdtr(ν, −|z|)`. The lower tail of `−z` is used, not `1 −` the tail of `z`, so a small p-value keeps its digits. The side is the sign of the exact `d`.
+
+### 10.4 The split rule's accepted counts and the Chernoff bound (`uc:229-309`)
+
+**Accepted counts.** A count `k` of control-first cycles among `n` is accepted when `binomtest(k, n, p).pvalue >= 1e-6` (scipy's two-sided exact test, which adds the probabilities of all counts no more likely than `k`). Binomial probabilities rise to the mode `m = min(n, floor((n+1)·F(p)))` and fall after it, so the accepted counts are one run that contains `m`. Each end is found by halving: `lo` between `−1` (refused by convention) and `m`, `hi` between `m` and `n+1`. That is about `2·log2(n)` tests instead of `n+1`; on every `(n, p)` of a grid of 80 it gives the same `lo, hi` as testing every count, and at `n = 500,000` the bound takes 0.01 s instead of 74 s.
+
+**The bound.** `B(k) = exp(E)`, `E = n·ln n + k·ln p + (n−k)·ln(1−p) − k·ln k − (n−k)·ln(n−k)` (this is `−n·KL(k/n ‖ p)` with the division taken inside the logarithms; a term with coefficient 0 is left out). It must not come out below its true value, so:
+
+- arithmetic is decimal with every operation rounded up (`ROUND_CEILING`);
+- the precision is `max(80, digits(n) + 32, 4 − e_p)` digits, `e_p` being the (negative) decimal exponent of the exact `p`: enough to hold `p` and `1 − p` exactly, and to keep 32 digits after multiplying a logarithm by a coefficient as large as `n`;
+- the exponent range is `±999999`, so no step underflows or overflows;
+- a decimal `ln` is correctly rounded, so the true logarithm lies strictly between its two neighbours; take the neighbour above when the coefficient is positive and the one below when it is negative;
+- `E >= 0` gives 1. `E < −800` gives the smallest positive float `5e−324`: `exp(−745)` is already below it, and −800 leaves a margin. Otherwise `exp(E)`, then its upper neighbour, capped at 1.
+
+`r = ↑ min(1, B(lo−1) + B(hi+1))`.
+
+### 10.5 The bounds of the Fieller set (`res:3660-3711`)
+
+For `A θ² + B θ + C0 <= 0` with `A > 0` and a positive discriminant `D`, the set is the interval between the two roots. The lower bound is the largest float not above the smaller root and the upper bound the smallest float not below the larger root. A float `g` is at or below the smaller root exactly when `g <= −B/(2A)` and the polynomial at `g` is `>= 0`; both are exact tests on rationals. So: take a first guess for each root, step outward one float at a time until the test holds, then step back inward while the next float still passes.
+
+First guesses, in 80-digit decimals: `s = sqrt(D)`, `q = −(B + s)/2` if `B >= 0` else `−(B − s)/2`, roots `q/A` and `C0/q`. This pair avoids subtracting nearly equal numbers, which the textbook formula does for one of the roots. Today's code makes at most four outward steps from the guess and has no inward step; with an 80-digit guess both procedures return the same floats (the saved, live and random lifts agree in every bit). `D = 0`: `↓` and `↑` of the double root. A guess or a bound beyond the floats: the lift is not representable (§4.5).
+
+### 10.6 The t quantile
+
+Why the steps are what they are. With `x = ν/(ν + t²)`, the upper tail of `t` is half the regularized incomplete beta function `I_x(ν/2, ½)`; so `x = betaincinv(ν/2, ½, 2·tail)` and `t = sqrt(ν(1−x)/x)`. `1 − x` is taken from the complementary inverse `betainccinv(½, ν/2, 2·tail)` instead of by subtraction, which would lose every digit when `x` is near 1. The three square roots are taken separately, in that order, and this fixes the last bit. The normal shortcut applies when the t and normal quantiles are the same float: the test bounds their relative gap by a quarter of a float's rounding unit, `2^−53 / 4 = 2^−55`, and needs `ν > 0.5` for `ν − 0.5` to be positive.
+
+`t_q(tail, ν)` (`tq:19-49`): `0` at `tail = 0.5`; `−t_q(1−tail, ν)` above it; `z = −ndtri(tail)`; return `z` if `ν > 0.5` and `½[−log1p(−0.5/ν) + z²/(ν−0.5)] <= 2^−55`; otherwise `sqrt(ν)·sqrt(betainccinv(½, ν/2, 2·tail)) / sqrt(betaincinv(ν/2, ½, 2·tail))`. The beta form is used only when both inverse-beta values exceed the smallest normal float and the result is finite and positive. Further fallbacks for other tails and tiny `ν` (`tq:51-64`) are not reached by any saved call and are not carried by `pilot/incr/switchback/numeric.py`: measured against today's function, they begin at a tail below about `1e-154` with 1 degree of freedom and between `1e-200` and `1e-300` with 1.5, and not through `1e-300` with 2 or more. There a paired or fixed-count row refuses and other rows report `numeric_range`, where today returns a very wide interval. `scipy.stats.t.isf` differs by up to `1.6e-14` relative in the bounds.
 
 Values near overflow: a period total, contrast or moment that is not a finite float refuses (§6); a control level that is not representable only removes the lift (`control_level_unrecorded`, `sb:2390-2402`).
 
@@ -451,7 +521,7 @@ Values near overflow: a period total, contrast or moment that is not a finite fl
 | `residual_p_value`, `residual_side` | §4.2, §4.6; null on paired t rows |
 | `effective_alpha`, `refusal_probability_upper`, `residual_cutoff` | envelope only: `α_eff`, `r`, `c` |
 | `mean_slope` | independent order, unadjusted: `float(mean_i G_i)` from float cycle weights; envelope: `float(G)`; fixed count: 1.0 on unadjusted rows and on unavailable several-arm pair rows; otherwise null |
-| `n_units`, `n_cycles`, `n_blocks` | roster (kept units under a unit-grain window law), `n_units × C` (pair windows of kept units for a several-arm window pair; `U ×` pair windows when shared), blocks when shared (pair windows for a shared several-arm window pair) |
+| `n_units`, `n_cycles`, `n_blocks` | roster (kept units under a unit-grain window law), `n_units × C` (pair windows of kept units for a several-arm window pair; `U ×` pair windows when shared), blocks when shared (for a shared several-arm window pair: its pair windows, or `C` when it has no kept unit) |
 | `ct_cycles`, `tc_cycles`, `probability_ct` | paired laws: realized order counts and `p` |
 | `minimum_cycles_per_unit`, `maximum_cycles_per_unit` | independent order, unadjusted: `C` |
 | `periods_per_cycle`, `treated_periods`, `treatment_probability` | fixed count: `K`, `m`, `m/K` (pair values for several arms); window: 1, null, `p` (pair probability for several arms) |
@@ -459,6 +529,21 @@ Values near overflow: a period total, contrast or moment that is not a finite fl
 | `washout_steps`, `observation_steps`, `carryover_order`, `retained_steps` | the window |
 | `forecast_column`, `failure_code`, `failure_context` | the forecast of an adjusted metric; §5 |
 | `sampling_available`, `point_available` | whether a test ran; whether a point exists |
+
+### 11.1 Reliability notes (`readouts/_contrast_scope.py:44-104`, `estimation/contrast_results.py:581-610`, `_interpretation.py:414-431`)
+
+Today a result says in two ways that an interval may be unreliable. Both are read from the finished rows. On 600 random panels of every law, today's analysis emitted no other warning and no other advisory code (`/tmp/inc-rw/method/notes_discover.py`).
+
+**Advisory `estimation.contrast.approximate_t`.** A row carries it when it has a test (no failure, and a standard error that is not null and not zero) and its reference is one of `block_t`, `unit_t_approximation`, `switchback_ratio_delta_t`, `switchback_cuped_jackknife_t`, `window_welch_t`. An envelope row never does. Its context is the row's `reference`. Today each row lists the advisories of its own control–treatment pair, distinct by code and reference and sorted by reference. For a result as a whole: the distinct (code, reference) pairs over all rows, sorted; on a two-arm design that is the list on every row.
+
+The advisory's wording has one extra sentence for a several-arm design: when the row's independent repeats (`n_blocks` if not null, else `n_cycles`) number fewer than 14, "a few unusual periods can sway it". 14 is the fewest shared blocks any design had in the simulations behind today's statement (`_switchback_small_design.py:5-11`). It is wording inside the same advisory, not a second code.
+
+**Warnings**, under a per-window law only. Take the rows with at least one kept window in each arm (`treated_windows > 0` and `control_windows > 0`); with none, nothing is emitted.
+
+1. `readouts.switchback.few_minority_windows`: among those rows, the first whose smaller arm has the fewest kept windows; if that count is below 40, warn, naming the arm (the treatment if it has strictly fewer windows than the control, else the control) and the count.
+2. `readouts.switchback.excluded_units`: the first of those rows with the most `excluded_units`; if that is above 0, warn with the count and the total `n_units + excluded_units`.
+
+In that order. Rows are in result order: metrics as declared, arms by name.
 
 ## 12. A proposed clean design
 

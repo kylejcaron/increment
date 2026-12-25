@@ -5,7 +5,6 @@ both analyse it and the outputs are compared by the rules of the saved reference
 diagnostic, and a refusal wherever today refuses. ``SWITCHBACK_RANDOM_CASES`` sets the batch size.
 """
 
-import functools
 import os
 import random
 
@@ -33,9 +32,6 @@ BACKENDS = {
     "pandas": pl.DataFrame.to_pandas,
     "pyarrow": pl.DataFrame.to_arrow,
 }
-
-
-_today = functools.cache(support.load_script)  # the reference script's builders on today's package
 
 
 def _values(rng, effects, retained):
@@ -141,10 +137,14 @@ def _analysis(sb, seed, reading=None):
 def _views_agree(sb, result, diagnostic):
     """The views the reference script never reads: dictionaries, default detail, ``as_dict``."""
     full, brief = result.to_dicts(detail="full"), result.to_dicts(detail="default")
-    frame = sb.norm(result.to_frame(detail="full", backend="polars"))
-    rows = {"$columns": [*full[0]] if full else [], "$rows": sb.norm(full)}
-    same = support.compare(*(sb.flatten({"result": {"readout": view}}) for view in (frame, rows)))
+    kept = [*support.KINDS, "reason"]
+    views = result.to_frame(detail="full", backend="polars").to_dicts(), full
+    views = [[{name: row[name] for name in kept if name in row} for row in view] for view in views]
+    same = support.compare(
+        *(sb.flatten({"result": {"readout": {"$rows": sb.norm(view)}}}) for view in views)
+    )
     assert not same.mismatches, same.failure()
+    assert [row.get("reason") for row in views[0]] == [row.get("reason") for row in views[1]]
     assert len(brief) == len(full) and all(len(row) <= 12 for row in brief)
     for name, value in diagnostic.as_dict().items():
         assert getattr(diagnostic, name) == value, name
@@ -156,7 +156,7 @@ def test_random_panel_matches_today(seed):
         reference = support.reference()
     except RuntimeError as error:
         raise pytest.fail.Exception(str(error), pytrace=False) from None
-    today = _today()
+    today = support.today_script()
     reference.today.analyses.clear()
     reading = None
     want = today.record(lambda: _analysis(today, seed))

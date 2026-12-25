@@ -1,5 +1,6 @@
 """The public calls of switchback analysis: analyze, diagnose, draw_schedule, and the Result."""
 
+import warnings
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields
 from importlib.util import find_spec
@@ -10,7 +11,7 @@ import narwhals as nw
 from incr.result import BACKENDS, _check_option
 from incr.switchback import declare, row
 from incr.switchback.declare import SwitchbackObservationSchedule, no
-from incr.switchback.panel import eager, panel
+from incr.switchback.panel import declared, eager, forecasts, panel
 from incr.switchback.schedule import Diagnostic, admit, diagnostic, draw
 from incr.switchback.types import DEFAULT, FULL, Panel, Procedure, Row
 
@@ -24,10 +25,15 @@ PLAN = ("alpha", "alternative", "primary", "secondaries", "guardrails")
 
 @dataclass(frozen=True, slots=True)
 class Result:
-    """The rows of a switchback analysis: one per metric and treatment arm."""
+    """The rows of a switchback analysis: one per metric and treatment arm.
+
+    `advisories` says which references the tests rest on that are approximations: a tuple of
+    mappings with "code", "reference" and "message".
+    """
 
     rows: tuple[Row, ...]
     backend: str | None = None
+    advisories: tuple[Mapping[str, str], ...] = ()
 
     def __iter__(self) -> Iterator[Row]:
         """The rows in order."""
@@ -61,7 +67,9 @@ def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure]]
     """The admitted panel of a call's keywords and its procedures.
 
     A drawn schedule supplies an omitted assignment, identification or column name; a
-    declaration passed beside it must equal the one it was drawn under.
+    declaration passed beside it must equal the one it was drawn under. Refusals come in
+    today's order: the declarations, the metrics, the references and the plan before any row is
+    read; then the data, the roster and the realized schedule; the forecast table last.
     """
     log, given = given["schedule"], dict(given)
     if log is not None and not isinstance(log, SwitchbackObservationSchedule):
@@ -85,11 +93,23 @@ def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure]]
             reason = f"the {name} column is not named"
             no("columns", name, None, reason, f"pass {name}=<column>, or a drawn schedule")
     plan = {name: given.pop(name, None) for name in PLAN}
-    references = given.pop("contrast_references")
-    data = panel(given.pop("frame"), forecasts=given.pop("pre_assignment_forecasts"), **given)
-    procedures = row.procedures(data, **plan, references=references)
+    plan["alpha"], guards = declare.spelled(plan["alpha"]), plan["guardrails"]
+    if isinstance(guards, list | tuple):  # a margin written as text or a decimal is its number
+        plan["guardrails"] = [
+            {**entry, "margin_abs": declare.spelled(entry["margin_abs"])}
+            if isinstance(entry, Mapping) and "margin_abs" in entry
+            else entry
+            for entry in guards
+        ]
+    frame, table = given.pop("frame"), given.pop("pre_assignment_forecasts")
+    references, metrics = given.pop("contrast_references"), given.pop("metrics")
+    eager(frame, "frame")
+    early, specs = declared(**given, metrics=metrics, forecasts=table is not None)
+    procedures = row.procedures(early, **plan, references=declare.references(references))
+    data = panel(frame, specs, **given)
     admit(data, procedures)
-    return data, procedures
+    keys = {name: given[name] for name in ("unit", "cycle", "period")}
+    return forecasts(data, table, **keys), procedures
 
 
 def analyze(  # noqa: PLR0913
@@ -122,8 +142,12 @@ def analyze(  # noqa: PLR0913
     tested two-sided at 0.05.
     """
     data, procedures = _analysis(locals())
+    rows = row.rows(data, procedures)
+    advisories, notes = row.reliability_notes(rows)
+    for note in notes:
+        warnings.warn(note, stacklevel=2)
     library = eager(frame, "frame").implementation.name.lower()
-    return Result(row.rows(data, procedures), library if library in BACKENDS else None)
+    return Result(rows, library if library in BACKENDS else None, advisories)
 
 
 def diagnose(  # noqa: PLR0913

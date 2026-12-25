@@ -1,6 +1,5 @@
 """Schedule admission, pair support, the assignment diagnostic and the seeded draw (§2.2, §8, §9)."""
 
-import bisect
 import hashlib
 import itertools
 import math
@@ -92,7 +91,7 @@ def _window_counts(panel: Panel, arm: str) -> dict[str, object]:
     }
     in_pair = out["treated_windows"] + out["control_windows"]
     if not n_kept:
-        return out | {"n_units": 0, "n_cycles": 0, "n_blocks": None}
+        return out | {"n_units": 0, "n_cycles": 0}
     if len(law.treatments) > 1:
         out["n_cycles"] = units * in_pair if law.shared else in_pair
         out["n_blocks"] = in_pair if law.shared else None
@@ -136,7 +135,18 @@ def _fault(panel: Panel) -> tuple[str, str, object, str, str] | None:
 def admit(panel: Panel, procedures: Mapping[str, Procedure]) -> None:
     """Refuse a panel whose roster or realized schedule cannot carry the analysis (§2.2, §6)."""
     law = panel.law
-    plain = [m.name for m in panel.measures if m.kind != "ratio" and m.forecast is None]
+    for name, procedure in procedures.items():
+        if procedure.cycles_per_unit not in (None, panel.cycles):
+            refuse(
+                "reference",
+                field=f"contrast_references[{name!r}]",
+                value=procedure.cycles_per_unit,
+                reason=f"the envelope was declared for another number of cycles than {panel.cycles}",
+                route="declare the envelope with the data's cycles per unit",
+            )
+    # An unobserved metric of a two-arm design gets no estimate, so it asks for no second unit.
+    estimated = [m for m in panel.measures if len(law.treatments) > 1 or not m.unobserved]
+    plain = [m.name for m in estimated if m.kind != "ratio" and m.forecast_column is None]
     enveloped = all(procedures[name].variance_bound is not None for name in plain)
     alone = len(panel.units) < 2 and not law.shared and law.scheme != "bernoulli_window"
     if alone and not enveloped:
@@ -247,69 +257,78 @@ class Drawn:
     attempts: int
 
 
-def _word(*, procedure: str, seed: int, law: Law, label: str, cycle: int, attempt: int) -> Iterator:
-    """The 64-bit words of one cycle's draw, by counter: SHA-256 of the framed input (§8)."""
+def _words(
+    *, procedure: str, seed: int, law: Law, label: str, cycle: int, attempt: int
+) -> Iterator:
+    """The 64-bit words of one cycle's draw, counter 0, 1, 2, ... (§8).
+
+    A word is the first 8 bytes, big-endian, of SHA-256 over the procedure name, a zero byte, the
+    seed as decimal text, the scheme and the label (each after its 4-byte length), then the
+    cycle (8 bytes), attempt (4) and counter (4).
+    """
     head = procedure.encode() + b"\x00"
-    for part in (str(seed), law.scheme, label):
-        head += struct.pack(">I", len(part.encode())) + part.encode()
+    for text in (str(seed), law.scheme, label):
+        head += struct.pack(">I", len(text.encode())) + text.encode()
     for counter in itertools.count():
-        frame = head + struct.pack(">QII", cycle, attempt, counter)
-        yield int.from_bytes(hashlib.sha256(frame).digest()[:8], "big")
+        digest = hashlib.sha256(head + struct.pack(">QII", cycle, attempt, counter)).digest()
+        yield int.from_bytes(digest[:8], "big")
 
 
-def _below(word: int, chance: float) -> bool:
-    numerator, denominator = chance.as_integer_ratio()
-    return word * denominator < numerator * WORD
+def _coin(word: int, chance: float) -> bool:
+    """Whether the word, read as a point of [0, 1), lies below the chance: exact rationals."""
+    return Fraction(word, WORD) < Fraction(chance)
 
 
-def _uniform(words: Iterator, options: int) -> int:
-    limit = WORD // options * options
-    return next(word % options for word in words if word < limit)
+def _pick(words: Iterator, options: int) -> int:
+    """A uniform index below `options`: words past the last whole multiple are passed over."""
+    usable = WORD - WORD % options
+    return next(word for word in words if word < usable) % options
 
 
-def _subset(index: int, size: int, chosen: int) -> list[int]:
-    """The index-th subset of range(size) with this many members, in lexicographic order."""
-    members, element = [], 0
-    while chosen:
-        block = math.comb(size - element - 1, chosen - 1)
-        if index < block:
-            members.append(element)
-            chosen -= 1
+def _subset(rank: int, size: int, members: int) -> list[int]:
+    """The subset of range(size) with this many members at this rank in lexicographic order."""
+    chosen = []
+    for element in range(size):
+        if len(chosen) == members:
+            break
+        # Subsets that continue with this element: choose the rest from the elements after it.
+        holding = math.comb(size - element - 1, members - len(chosen) - 1)
+        if rank < holding:
+            chosen.append(element)
         else:
-            index -= block
-        element += 1
-    return members
+            rank -= holding
+    return chosen
 
 
 def _arrangements(sizes: Sequence[int]) -> int:
+    """The number of ways to lay out labels with these counts (a multinomial coefficient)."""
     return math.prod(math.comb(sum(sizes[: i + 1]), size) for i, size in enumerate(sizes))
 
 
 def _cycle(law: Law, words: Iterator) -> tuple[str, ...]:
-    """One cycle's labels from its word stream."""
+    """One cycle's labels from its word stream (§8)."""
     control, arms = law.control, law.treatments
     if law.scheme in PAIRED:
-        first = _below(next(words), law.probability_ct)
+        first = _coin(next(words), law.probability_ct)
         return (control, arms[0]) if first else (arms[0], control)
+    if law.scheme == "bernoulli_window" and len(arms) == 1:
+        return (arms[0] if _coin(next(words), law.probability_treated[arms[0]]) else control,)
     if law.scheme == "bernoulli_window":
-        word, total, edges = next(words), Fraction(0), []
-        if len(arms) == 1:
-            return (arms[0] if _below(word, law.probability_treated[arms[0]]) else control,)
-        for arm in arms:
-            total += Fraction(law.probability_treated[arm])
-            edges.append(math.floor(total * WORD))
-        return ((*arms, control)[bisect.bisect_right(edges, word)],)
+        word, reached = next(words), Fraction(0)
+        for arm in arms:  # the first arm whose whole-number threshold the word is below
+            reached += Fraction(law.probability_treated[arm])
+            if word < math.floor(reached * WORD):
+                return (arm,)
+        return (control,)
     sizes = [law.treated_periods[arm] for arm in arms]
     sizes.append(law.periods - sum(sizes))
-    index = _uniform(words, _arrangements(sizes))
+    rank = _pick(words, _arrangements(sizes))
     labels, free = [control] * law.periods, list(range(law.periods))
-    for position, arm in enumerate(arms):
-        later = _arrangements(sizes[position + 1 :])
-        taken = [free[slot] for slot in _subset(index // later, len(free), sizes[position])]
-        index %= later
-        for slot in taken:
-            labels[slot] = arm
-        free = [slot for slot in free if slot not in taken]
+    for place, arm in enumerate(arms):
+        # Arms in name order are the digits of the rank, the first the most significant.
+        digit, rank = divmod(rank, _arrangements(sizes[place + 1 :]))
+        for slot in reversed(_subset(digit, len(free), sizes[place])):
+            labels[free.pop(slot)] = arm
     return tuple(labels)
 
 
@@ -349,7 +368,7 @@ def draw(law: Law, units: Sequence[str], cycles: int, seed: int) -> Drawn:
     stream = {"procedure": procedure, "seed": int(seed), "law": law}
     for attempt in range(ATTEMPTS):
         blocks = {
-            (label, cycle): _cycle(law, _word(**stream, label=label, cycle=cycle, attempt=attempt))
+            (label, cycle): _cycle(law, _words(**stream, label=label, cycle=cycle, attempt=attempt))
             for label in ([""] if law.shared else roster)
             for cycle in range(cycles)
         }

@@ -83,7 +83,7 @@ COUNTS = (
 LABELS = (
     "metric metric_type treatment_group control_group comparison alternative role method "
     "reference estimand randomization_law independence_grain open_side residual_side "
-    "value_scale point_available"
+    "value_scale point_available relative_unavailable_reason"
 ).split()
 KINDS = {
     **dict.fromkeys(NUMBERS, "number"),
@@ -91,9 +91,15 @@ KINDS = {
     **dict.fromkeys(LABELS, "label"),
 }
 ROW = re.compile(r"^(.*\.readout)\.\$rows\[(\d+)\]\.(.+)$")
+# Saved columns compared in a derived form: the failure reason code and the advisories of a row.
+DERIVED = re.compile(
+    r"^(failure_context(\.\$json\.reason)?|advisories\.\$json(\[\d+\]\.(code|context\.reference))?)$"
+)
+WARNED = re.compile(r"^warnings\[\d+\]\[1\]$")
 REFUSED = ".$raised.class"
 REFUSALS = {
     "InvalidRequestError": ("InvalidArgument", "InvalidData", "OutOfRange"),
+    "ValidationError": ("InvalidArgument", "InvalidData", "OutOfRange"),  # today's unwrapped form
     "CapabilityError": ("Unsupported",),
 }
 # Saved fields outside the comparison: the first pattern found in the path names the category;
@@ -101,7 +107,6 @@ REFUSALS = {
 OUTSIDE = [
     (re.compile(pattern), left_out, category)
     for pattern, left_out, category in (
-        (r"^warnings", False, "warnings"),
         (r"\.pilot:|\.pilots\b", True, "pilot baseline"),
         (r"\.health\b", True, "health check"),
         (r"\.then\b", True, "planning from a pilot"),
@@ -236,8 +241,13 @@ class Diagnosed(dict):
     tc_count = property(lambda self: self["tc_cycles"])
 
 
+def _notes(advisories: object) -> str:
+    """Advisories as one comparable line: ``code (reference)`` for each, in the order given."""
+    return "; ".join(f"{code} ({reference})" for code, reference in advisories)
+
+
 class Ran:
-    """Today's run result: only the readout frame is in the surface."""
+    """Today's run result: the readout frame and, where today keeps metadata, the advisories."""
 
     def __init__(self, result: object) -> None:
         self._result = result
@@ -247,6 +257,9 @@ class Ran:
         return types.SimpleNamespace(to_frame=lambda *, backend=None: frame(backend=backend))
 
     def __getattr__(self, name: str) -> object:
+        if name == "metadata":
+            given = self._result.advisories
+            return {"advisories": _notes((note["code"], note["reference"]) for note in given)}
         raise AttributeError(name) if name.startswith("__") else LeftOut(f"result view: {name}")
 
 
@@ -255,25 +268,28 @@ class Bound:
 
     context = types.SimpleNamespace(study_id="frame")
 
-    def __init__(self, result: object, diagnose, metrics: object) -> None:
-        self.result, self._diagnose, self.metrics = result, diagnose, metrics
+    def __init__(self, diagnose, metrics: object) -> None:
+        self._diagnose, self.metrics = diagnose, metrics
+        self.result = self.refused = None  # a refusal waits here until the script runs or closes
+        self.warned: list[str] = []  # as do the warnings: today emits them when it runs
 
     def __enter__(self) -> "Bound":
         return self
 
     def __exit__(self, *raised: object) -> None:
-        return None
+        if raised[0] is None:
+            self.close()
 
     def close(self) -> None:
-        return None
+        refused, self.refused = self.refused, None
+        if refused is not None:
+            raise refused
 
     @functools.cached_property
     def diagnostics(self) -> Diagnosed:
         try:
             diagnostic = self._diagnose()
-        except (
-            AttributeError
-        ) as error:  # would otherwise read as a missing attribute of the binding
+        except AttributeError as error:  # would read as a missing attribute of the binding
             raise RuntimeError(repr(error)) from error
         return Diagnosed((name, getattr(diagnostic, name, ABSENT)) for name in DIAGNOSTIC)
 
@@ -293,6 +309,7 @@ class Today:
     def __init__(self, impl: types.ModuleType) -> None:
         self.impl = impl
         self.errors: list[Exception] = []  # what the implementation raised since the last call
+        self.warned: list[str] = []  # codes of the reliability warnings ``analyze`` emitted
         self.analyses: list[tuple[object, object]] = []  # each result with its diagnostic call
 
     def __getattr__(self, name: str) -> object:
@@ -305,11 +322,20 @@ class Today:
         return functools.partial(_leave_out, name)  # planning, health checks, rendering
 
     def _try(self, function, *args: object, **kwargs: object) -> object:
-        try:
-            return function(*args, **kwargs)
-        except Exception as error:
-            self.errors.append(error)
-            raise
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                return function(*args, **kwargs)
+            except Exception as error:
+                self.errors.append(error)
+                raise
+            finally:
+                emitted = [item.message for item in caught if function is self.impl.analyze]
+                self.warned += [
+                    getattr(message, "code", "<no code>")
+                    for message in emitted
+                    if type(message).__name__ == "ReliabilityWarning"
+                ]
 
     def _declare(self, name: str, kwargs: dict) -> object:
         if name == PROVENANCE and not hasattr(self.impl, name):
@@ -349,19 +375,34 @@ class Today:
 
     def from_switchback_frame(self, frame: object, **binding: object) -> tuple[Bound, Bound]:
         kwargs = self.keywords(binding)
-        result = self._try(self.impl.analyze, frame, **kwargs)
         data = {key: value for key, value in kwargs.items() if key not in PLAN}
         diagnose = functools.partial(self._try, self.impl.diagnose, frame, **data)
-        self.analyses.append((result, diagnose))
-        bound = Bound(result, diagnose, binding["metrics"])
+        bound, emitted = Bound(diagnose, binding["metrics"]), len(self.warned)
+        try:
+            bound.result = self._try(self.impl.analyze, frame, **kwargs)
+            self.analyses.append((bound.result, diagnose))
+            bound.warned, self.warned[emitted:] = self.warned[emitted:], []
+        except Exception as refused:
+            del self.warned[emitted:]
+            # Today binds first and may refuse only when it runs, the diagnostic still on offer.
+            # So a refusal of ``analyze`` that ``diagnose`` does not share waits for the run.
+            try:
+                _ = bound.diagnostics
+            except Exception:
+                raise refused from None
+            bound.refused = refused
         return bound, bound
 
     def from_switchback_panel(self, frame: object, **binding: object) -> Bound:
-        return self.from_switchback_frame(frame, **binding)[0]
+        bound = self.from_switchback_frame(frame, **binding)[0]
+        bound.close()
+        return bound
 
     def run(self, experiment: Bound, reader: Bound, **options: object) -> Ran:
         if options:
             raise LeftOut(f"run({min(options)}=)")
+        experiment.close()
+        self.warned += experiment.warned
         return Ran(experiment.result)
 
     def assignment_diagnostic(self, experiment: Bound, reader: Bound) -> Diagnosed:
@@ -449,8 +490,9 @@ def same(saved: object, new: object, kind: str | None = None) -> bool:
 def _raised(new: Mapping, path: str) -> tuple[str, str] | None:
     """The nearest sub-case at or around a field where the new output raised: path and class."""
     while True:
-        if (raised := new.get(path + REFUSED)) is not None:
-            return path, raised
+        for where in (path, f"{path}.run"):  # refused outright, or when the script ran it
+            if (raised := new.get(where + REFUSED)) is not None:
+                return where, raised
         cut = max(path.rfind("."), path.rfind("["))
         if cut <= 0:
             return None
@@ -488,7 +530,7 @@ def _missing(out: Outcome, new: Mapping, key: str, saved: object, fields: int = 
     if key.endswith(REFUSED):
         if raised is None:
             where = key.removesuffix(REFUSED)
-            got = {name: value for name, value in new.items() if name.startswith(where)}
+            got = {k: v for k, v in new.items() if k.startswith(where) and "$raised" not in k}
             out.differ(key, saved, f"<no refusal: {str(got)[:120]}>")
         elif raised[1] not in REFUSALS[saved]:
             out.differ(key, saved, raised[1])
@@ -506,6 +548,17 @@ def _compare_rows(out: Outcome, new: Mapping, site: str, saved: dict, found: dic
     out.compared += 1
     if len(found) != len(saved):
         out.differ(f"{site}: number of rows", len(saved), len(found))
+    if any(key.startswith("advisories") for row in saved.values() for key in row):
+        notes = {  # today's rows each carry their pair's: the analysis has the distinct ones, sorted
+            (code.rsplit(".", 1)[-1], str(row.get(f"advisories.$json[{index}].context.reference")))
+            for row in saved.values()
+            for index in range(len(row))
+            if (code := row.get(f"advisories.$json[{index}].code")) is not None
+        }
+        got = new.get(site.removesuffix("readout") + "metadata.advisories", "<missing>")
+        out.compared += 1
+        if got != _notes(sorted(notes)):
+            out.differ(f"{site}: advisories", _notes(sorted(notes)), got)
     rows = {(row.get("metric"), row.get("treatment_group")): row for row in found.values()}
     for row in saved.values():
         name = f"{site}[{row.get('metric')}|{row.get('treatment_group')}]"
@@ -520,17 +573,32 @@ def _compare_rows(out: Outcome, new: Mapping, site: str, saved: dict, found: dic
                 out.differ(f"{name}.{column}", row[column], "<missing>")
             elif not same(row.get(column), match.get(column), kind):
                 out.differ(f"{name}.{column}", row.get(column), match.get(column))
+        if any(key.startswith("failure_context") for key in row):
+            # The reason begins with today's failure reason code; its wording after that is free.
+            code, got = row.get("failure_context.$json.reason"), match.get("reason", "<missing>")
+            out.compared += 1
+            if not (_null(got) if code is None else isinstance(got, str) and got.startswith(code)):
+                out.differ(f"{name}.reason", code and f"{code}...", got)
 
 
-def compare(saved: Mapping, new: Mapping) -> Outcome:
-    """Compare one recorded call, saved against new, by the rules of "What must match"."""
+def compare(saved: Mapping, new: Mapping, warned: list[str] | None = None) -> Outcome:
+    """Compare one recorded call, saved against new, by the rules of "What must match".
+
+    ``warned`` holds the codes of the reliability warnings the new call emitted; given, they are
+    compared with the last segment of the code of each warning today's call emitted.
+    """
     out = Outcome()
     found = _tables(new)
     for site, rows in _tables(saved).items():
         _compare_rows(out, new, site, rows, found.get(site))
+    if warned is not None:
+        codes = {str(value).rsplit(".", 1)[-1] for key, value in saved.items() if WARNED.match(key)}
+        out.compared += 1
+        if sorted(codes) != sorted(set(warned)):
+            out.differ("warnings", sorted(codes), sorted(set(warned)))
     for key, value in saved.items():
         row = ROW.match(key)
-        if row and row[3] in KINDS:
+        if (row and (row[3] in KINDS or DERIVED.match(row[3]))) or key.startswith("warnings"):
             continue
         outside = next((entry for entry in OUTSIDE if entry[0].search(key)), None)
         if outside is not None:
@@ -554,7 +622,7 @@ def _facts(error: Exception) -> tuple:
     """What must survive a copy of a refusal; a value is held to its type unless it is a scalar."""
     value = error.value
     scalar = repr(value) if isinstance(value, (str, int, float, bool, type(None))) else None
-    return type(error), error.code, error.field, error.reason, type(value), scalar
+    return type(error), error.code, error.field, error.reason, error.route, type(value), scalar
 
 
 def refusal_defects(error: Exception) -> list[str]:
@@ -563,13 +631,15 @@ def refusal_defects(error: Exception) -> list[str]:
         named = type(error).__name__ in sum(REFUSALS.values(), ())
         return ["is not an incr.errors.IncrError"] * named
     found = [] if isinstance(error.field, str) and error.field else [f"field is {error.field!r}"]
+    if not (isinstance(error.route, str) and error.route.strip()):
+        found.append(f"no way forward: route is {error.route!r}")
     clones = {"pickle": lambda kept: pickle.loads(pickle.dumps(kept)), "deepcopy": copy.deepcopy}
     for name, clone in clones.items():
         try:
             survived = _facts(clone(error)) == _facts(error)
         except Exception:
             survived = False
-        found += [f"code, field, value and reason do not survive {name}"] * (not survived)
+        found += [f"code, field, value, reason and route do not survive {name}"] * (not survived)
     return found
 
 
@@ -589,7 +659,9 @@ class Reference:
     def judge(self, saved: Mapping, function) -> Outcome:
         """Record a function of the script on the implementation and compare it with saved output."""
         self.today.errors.clear()
-        outcome = compare(saved, self.script.record(function))
+        self.today.warned.clear()
+        new = self.script.record(function)
+        outcome = compare(saved, new, self.today.warned)
         outcome.raised = [repr(error)[:300] for error in self.today.errors]
         outcome.codes = {error.code for error in self.today.errors if hasattr(error, "code")}
         for error in self.today.errors:
@@ -600,6 +672,18 @@ class Reference:
 
 
 reference = functools.cache(Reference)
+today_script = functools.cache(load_script)  # the reference script on today's package
+
+
+def imported(script: types.ModuleType, name: str) -> object:
+    """A name of today's package as the script itself would import it: real, or a stand-in."""
+    return eval(f"__import__('increment').{name}", vars(script))
+
+
+def live(recipe, *args: object) -> tuple[dict, Outcome]:
+    """Run ``recipe(script, *args)`` on today's package and on the implementation, and compare."""
+    want = today_script().record(lambda: recipe(today_script(), *args))
+    return want, reference().judge(want, lambda: recipe(reference().script, *args))
 
 
 def compared_calls() -> list[str]:

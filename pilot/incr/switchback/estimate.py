@@ -206,7 +206,7 @@ def _envelope(panel: Panel, arm: str, measure: Measure, procedure: Procedure) ->
         )
     bound = Fraction(procedure.variance_bound) / units
     squared = bound / Fraction(effective)
-    cutoff = root_up(squared * (1 - Fraction(effective)) if alternative != "two-sided" else squared)
+    squared = squared * (1 - Fraction(effective)) if alternative != "two-sided" else squared
     chance = Fraction(law.probability_ct)
     slope = (ct / (2 * chance) + (cycles - ct) / (2 * (1 - chance))) / cycles
     centre = total / units
@@ -219,6 +219,7 @@ def _envelope(panel: Panel, arm: str, measure: Measure, procedure: Procedure) ->
     else:
         tail = bound / (bound + residual**2)
     try:
+        cutoff = root_up(squared)
         lower = None if alternative == "less" else down((centre - Fraction(cutoff)) / slope)
         upper = None if alternative == "greater" else up((centre + Fraction(cutoff)) / slope)
         point = float(centre)
@@ -453,9 +454,52 @@ def _window_ratio(series: Sequence[Series], alpha: float) -> Fit:
 
 
 def _bits128(value: Fraction) -> Fraction:
-    """The value kept to 128 significant bits."""
+    """The value rounded to 128 significant bits, far finer than any float it ends in (§3.4)."""
     scale = Fraction(2) ** (128 - value.numerator.bit_length() + value.denominator.bit_length())
     return round(value * scale) / scale
+
+
+def _adjusted_arm(
+    parts: Sequence[tuple[Fraction, Fraction, list[tuple[Fraction, Fraction]]]], split: Fraction
+) -> tuple[Fraction, list[tuple[Fraction, Fraction]] | None] | None:
+    """One arm's level at each series' mean forecast, and its variance by series (§3.4).
+
+    A part is a series' weight, its mean forecast over both arms, and this arm's windows as
+    (forecast, outcome). One slope serves all series. None when the forecast never varies
+    within a series; no variances when a window has leverage one.
+    """
+    means = [
+        (
+            sum((f for f, _ in windows), ZERO) / len(windows),
+            sum((y for _, y in windows), ZERO) / len(windows),
+        )
+        for _, _, windows in parts
+    ]
+    offsets = [
+        [(f - mean_f, y - mean_y) for f, y in windows]
+        for (_, _, windows), (mean_f, mean_y) in zip(parts, means, strict=True)
+    ]
+    sxx = sum((x * x for series in offsets for x, _ in series), ZERO)
+    if not sxx:
+        return None
+    slope = sum((x * e for series in offsets for x, e in series), ZERO) / sxx
+    gap = sum(
+        (w * (mean_f - anchor) for (w, anchor, _), (mean_f, _) in zip(parts, means, strict=True)),
+        ZERO,
+    )
+    level = sum((w * mean_y for (w, _, _), (_, mean_y) in zip(parts, means, strict=True)), ZERO)
+    variances = []
+    for (w, _, windows), series in zip(parts, offsets, strict=True):
+        n, total = len(windows), ZERO
+        for x, e in series:
+            leverage = Fraction(1, n) + x * x / sxx
+            if leverage == 1:
+                return level - slope * gap, None
+            # The level is a weighted sum of outcomes; this window's weight times its residual.
+            influence = (w / n - x * gap / sxx) * (e - slope * x)
+            total += _bits128(influence * influence / (1 - leverage))
+        variances.append((total, n - 1 - split))  # the slope's one dof is split over the series
+    return level - slope * gap, variances
 
 
 def _window_adjusted(series: Sequence[Series]) -> Fit:
@@ -463,39 +507,27 @@ def _window_adjusted(series: Sequence[Series]) -> Fit:
     flags = series[0][0]
     if len(series) == 1 and min(sum(flags), len(flags) - sum(flags)) < 3:
         return Fit(reason="insufficient_replicates")  # a lone series needs three windows per arm
-    weights = _weights(series)
-    anchors = [sum(forecasts, ZERO) / len(forecasts) for *_, forecasts in series]
-    levels, terms, leverage = [], [], False
-    for index in (0, 1):
-        level = gap = sxx = sxy = ZERO
-        centred = []
-        for weight, anchor, (flags, values, _, forecasts) in zip(
-            weights, anchors, series, strict=True
-        ):
-            ys, fs = _arms(flags, values)[index], _arms(flags, forecasts)[index]
-            (n, mean_y, _), (_, mean_f, _) = _moments(ys), _moments(fs)
-            offsets = [(f - mean_f, y - mean_y) for f, y in zip(fs, ys, strict=True)]
-            level, gap = level + weight * mean_y, gap + weight * (mean_f - anchor)
-            sxx += sum((x * x for x, _ in offsets), ZERO)
-            sxy += sum((x * e for x, e in offsets), ZERO)
-            centred.append((weight, n, offsets))
-        if not sxx:
+    weights, fits = _weights(series), []
+    for arm in (0, 1):
+        parts = [
+            (
+                w,
+                sum(fs, ZERO) / len(fs),
+                list(zip(_arms(marks, fs)[arm], _arms(marks, ys)[arm], strict=True)),
+            )
+            for w, (marks, ys, _, fs) in zip(weights, series, strict=True)
+        ]
+        fitted = _adjusted_arm(parts, Fraction(1, len(series)))
+        if fitted is None:
             return Fit(reason="rank_deficient")
-        slope, tilt = sxy / sxx, gap / sxx
-        levels.append(level - slope * gap)
-        for weight, n, offsets in centred:
-            variance = ZERO
-            for x, e in offsets:
-                slack = 1 - Fraction(1, n) - x * x / sxx
-                leverage = leverage or not slack
-                if slack:
-                    variance += _bits128(((weight / n - tilt * x) * (e - slope * x)) ** 2 / slack)
-            terms.append((Fraction(1), variance, n - 1 - Fraction(1, len(series))))
-    centre = levels[0] - levels[1]
+        fits.append(fitted)
+    (treated, treated_variances), (control, control_variances) = fits
+    centre = treated - control
     point = nearest(centre)
     if point is None:
         return Fit(reason="numeric_range")
-    if leverage:
+    if treated_variances is None or control_variances is None:
         return Fit(point=point, centre=centre, reason="high_leverage")
+    terms = [(Fraction(1), v, dof) for v, dof in treated_variances + control_variances]
     variance, dof = _satterthwaite(terms)
     return _with_variance(point, centre, variance, dof)

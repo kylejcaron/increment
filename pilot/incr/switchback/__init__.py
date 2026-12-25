@@ -15,6 +15,7 @@ from incr.switchback.declare import (
     UnitCycleVarianceEnvelope,
     metric,
 )
+from incr.switchback.types import ReliabilityWarning
 
 __all__ = [
     "BernoulliWindowOrder",
@@ -22,6 +23,7 @@ __all__ = [
     "FixedCountOrder",
     "IndependentBernoulliOrder",
     "Randomized",
+    "ReliabilityWarning",
     "Result",
     "SharedScheduleOrder",
     "SwitchbackAssignment",

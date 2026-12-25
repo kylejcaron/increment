@@ -4,9 +4,11 @@ Section numbers are those of pilot/switchback-method.md (§1.5, §6).
 """
 
 import math
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from numbers import Integral, Real
 from typing import ClassVar, NoReturn
 
@@ -18,6 +20,11 @@ KINDS = ("mean", "conversion", "ratio")
 DIRECTIONS = (None, "increase", "decrease", "neutral")
 MEANINGS = ("retained_total", "pre_normalized_retained_mean")
 PROVENANCE = ("assumption_id", "assumption_version", "justification", "declaration_id")
+# An ISO 8601 duration in weeks, days, hours, minutes and seconds, such as P1DT12H or PT30M.
+SPANS = {"weeks": "W", "days": "D", "hours": "H", "minutes": "M", "seconds": "S"}
+SPAN = re.compile(
+    "P{}{}(?:T{}{}{})?".format(*(rf"(?:(\d+(?:\.\d+)?){s})?" for s in SPANS.values()))
+)
 
 
 def no(code: str, field: str, value: object, reason: str, route: str) -> NoReturn:
@@ -29,44 +36,68 @@ def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _whole(name: str, value: object, least: int, code: str = "assignment") -> None:
-    """Refuse a count that is not a whole number of at least `least`; a boolean is not a count."""
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < least:
+def spelled(value: object, kind: type = float) -> object:
+    """A number written as text, a Decimal or another numeric type, as the float it spells.
+
+    With kind=int it is the whole number it equals instead. A boolean, a count with a fraction
+    or in exponent form, and anything that does not read as a number come back as given, for
+    the check that follows to refuse.
+    """
+    if isinstance(value, bool) or not isinstance(value, str | Decimal | Real):
+        return value
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return value
+    if kind is float:
+        return number
+    whole = number.is_integer() and not (isinstance(value, str) and "e" in value.lower())
+    return int(number) if whole else value
+
+
+def _set(declaration: object, **values: object) -> None:
+    """Store checked, converted values on a frozen declaration."""
+    for name, value in values.items():
+        object.__setattr__(declaration, name, value)
+
+
+def _whole(name: str, value: object, least: int, code: str = "assignment") -> int:
+    """A count: an int of at least `least`. A boolean or any other type is refused."""
+    if type(value) is not int or value < least:
         allowed = f"a whole number of at least {least}"
         no(code, name, value, f"{name} must be {allowed}", f"pass {allowed}")
+    return value
 
 
-def _chance(name: str, value: object) -> None:
-    """Refuse a probability that is not a number strictly between 0 and 1."""
-    if isinstance(value, bool) or not isinstance(value, Real) or not 0.0 < value < 1.0:
+def _chance(name: str, value: object) -> float:
+    """A probability strictly between 0 and 1, converted as `spelled` converts."""
+    chance = spelled(value)
+    if not isinstance(chance, float) or not 0.0 < chance < 1.0:
         allowed = "a number strictly between 0 and 1"
         no("assignment", name, value, f"{name} must be {allowed}", f"pass {allowed}")
+    return chance
 
 
-def _shares(name: str, shares: object, check: Callable, grain: object) -> None:
-    """Check one share, or a mapping from each treatment label to its share, and the grain."""
+def _shares(name: str, shares: object, check: Callable, grain: object) -> object:
+    """One checked share, or the checked share of each treatment label; the grain is checked too."""
     if isinstance(shares, Mapping):
         if not shares or not all(map(_text, shares)):
             reason = f"a per-arm {name} maps each treatment label to its share"
             no("assignment", name, shares, reason, "pass one share, or a share for each arm")
-        for arm, share in shares.items():
-            check(f"{name}[{arm}]", share)
+        shares = {arm: check(f"{name}[{arm}]", share) for arm, share in shares.items()}
     else:
-        check(name, shares)
+        shares = check(name, shares)
     if grain not in GRAINS:
         reason = "independence_unit says whether each unit or the whole roster draws its order"
         no("assignment", "independence_unit", grain, reason, f"pass one of {', '.join(GRAINS)}")
+    return shares
 
 
 def names(values: object, name: str, *, required: bool) -> tuple[str, ...]:
-    """Distinct non-empty names in text order; anything else is refused."""
-    if (
-        isinstance(values, str | bytes)
-        or not isinstance(values, Sequence)
-        or (required and not values)
-        or any(not isinstance(value, str) or not value for value in values)
-        or len(set(values)) != len(values)
-    ):
+    """A roster or a list of metric names in text order: each non-empty text, none twice."""
+    listed = isinstance(values, Sequence) and not isinstance(values, str | bytes)
+    named = listed and all(isinstance(value, str) and value for value in values)
+    if not named or len(set(values)) < len(values) or (required and not values):
         reason = f"{name} must be distinct non-empty names"
         no("observation_schedule", name, values, reason, f"pass {name} as a tuple of distinct text")
     return tuple(sorted(values))
@@ -82,9 +113,8 @@ class SwitchbackWindow:
     burnout_steps: int = 0
 
     def __post_init__(self) -> None:
-        _whole("washout_steps", self.washout_steps, 0)
-        _whole("observation_steps", self.observation_steps, 1)
-        _whole("burnout_steps", self.burnout_steps, 0)
+        for name, least in (("washout_steps", 0), ("observation_steps", 1), ("burnout_steps", 0)):
+            _set(self, **{name: _whole(name, spelled(getattr(self, name), int), least)})
         _whole("carryover_order", self.carryover_order, 0)
         if self.carryover_order >= self.observation_steps:
             reason = "a carryover order at or past observation_steps leaves no retained step"
@@ -111,14 +141,25 @@ class SwitchbackCalendar:
     step: timedelta
 
     def __post_init__(self) -> None:
-        if not isinstance(self.start, datetime) or self.start.utcoffset() is None:
+        start, step = self.start, self.step
+        try:
+            start = datetime.fromisoformat(start) if isinstance(start, str) else start
+        except ValueError:
+            pass
+        span = SPAN.fullmatch(step) if isinstance(step, str) else None
+        if span:
+            step = timedelta(
+                **dict(zip(SPANS, (float(n or 0) for n in span.groups()), strict=True))
+            )
+        if not isinstance(start, datetime) or start.utcoffset() is None:
             reason = "the calendar start must be a date and time with a time zone"
-            route = "pass start such as datetime(2026, 3, 2, 8, tzinfo=UTC)"
+            route = "pass start such as datetime(2026, 3, 2, 8, tzinfo=UTC) or its ISO text"
             no("assignment", "calendar.start", self.start, reason, route)
-        if not isinstance(self.step, timedelta) or self.step <= timedelta(0):
+        if not isinstance(step, timedelta) or step <= timedelta(0):
             reason = "the calendar step must be a positive duration"
-            no("assignment", "calendar.step", self.step, reason, "pass such as timedelta(hours=1)")
-        object.__setattr__(self, "start", self.start.astimezone(UTC))
+            route = "pass step such as timedelta(hours=1) or the ISO text PT1H"
+            no("assignment", "calendar.step", self.step, reason, route)
+        _set(self, start=start.astimezone(UTC), step=step)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -130,7 +171,7 @@ class IndependentBernoulliOrder:
     independence_unit: ClassVar[str] = "unit_cycle"
 
     def __post_init__(self) -> None:
-        _chance("probability_ct", self.probability_ct)
+        _set(self, probability_ct=_chance("probability_ct", self.probability_ct))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -142,7 +183,7 @@ class SharedScheduleOrder:
     independence_unit: ClassVar[str] = "shared_block"
 
     def __post_init__(self) -> None:
-        _chance("probability_ct", self.probability_ct)
+        _set(self, probability_ct=_chance("probability_ct", self.probability_ct))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -155,7 +196,8 @@ class FixedCountOrder:
 
     def __post_init__(self) -> None:
         count = lambda name, value: _whole(name, value, 1)  # noqa: E731
-        _shares("treated_periods", self.treated_periods, count, self.independence_unit)
+        counts = _shares("treated_periods", self.treated_periods, count, self.independence_unit)
+        _set(self, treated_periods=counts)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -167,8 +209,9 @@ class BernoulliWindowOrder:
     scheme: ClassVar[str] = "bernoulli_window"
 
     def __post_init__(self) -> None:
-        shares = self.probability_treated
-        _shares("probability_treated", shares, _chance, self.independence_unit)
+        given = self.probability_treated
+        shares = _shares("probability_treated", given, _chance, self.independence_unit)
+        _set(self, probability_treated=shares)
         if isinstance(shares, Mapping) and sum(shares[arm] for arm in sorted(shares)) >= 1.0:
             reason = "the treated probabilities must leave the control a positive probability"
             no("assignment", "probability_treated", shares, reason, "make them sum to less than 1")
@@ -201,11 +244,11 @@ class SwitchbackAssignment:
                 reason = f"{name} is not a switchback {name} declaration"
                 no("assignment", name, part, reason, f"build {name} from incr.switchback")
         sequence, coin = self.sequence, isinstance(self.sequence, BernoulliWindowOrder)
-        if self.periods_per_cycle is None:
-            object.__setattr__(self, "periods_per_cycle", 1 if coin else 2)
-        periods = self.periods_per_cycle
-        _whole("periods_per_cycle", periods, 1)
-        if isinstance(sequence, FixedCountOrder):
+        fixed, periods = isinstance(sequence, FixedCountOrder), self.periods_per_cycle
+        if periods is None or (periods == 2 and not coin and not fixed):
+            periods = 1 if coin else 2  # a paired order takes 2 in any numeric type
+        _set(self, periods_per_cycle=_whole("periods_per_cycle", periods, 1))
+        if fixed:
             counts = sequence.treated_periods
             treated = sum(counts.values()) if isinstance(counts, Mapping) else counts
             fits = periods >= 3 and treated < periods
@@ -231,10 +274,16 @@ class Randomized:
             reason = "the control label must be non-empty text"
             route = "pass the control's label in the group column"
             no("identification", "control_group", self.control_group, reason, route)
-        if self.allocation is not None and not isinstance(self.allocation, Mapping):
-            reason = "the allocation maps each arm label to its share"
-            route = "pass such as {'control': 0.5, 'treatment': 0.5}"
-            no("identification", "allocation", self.allocation, reason, route)
+        given = self.allocation
+        if given is not None:
+            shares = dict(given) if isinstance(given, Mapping) else {}
+            shares = {arm: spelled(share) for arm, share in shares.items()}
+            positive = (isinstance(w, float) and 0 < w < math.inf for w in shares.values())
+            if not shares or not all(map(_text, shares)) or not all(positive):
+                reason = "the allocation maps each arm label to a finite positive share"
+                route = "pass such as {'control': 0.5, 'treatment': 0.5}"
+                no("identification", "allocation", given, reason, route)
+            _set(self, allocation=shares)
 
 
 @dataclass(frozen=True, slots=True, eq=False, kw_only=True)
@@ -257,11 +306,11 @@ class SwitchbackObservationSchedule:
     columns: tuple[str, str, str, str] | None = None
 
     def __post_init__(self) -> None:
-        _whole("cycles", self.cycles, 1, "observation_schedule")
-        object.__setattr__(self, "cycles", int(self.cycles))
-        object.__setattr__(self, "units", names(self.units, "units", required=True))
+        cycles = self.cycles  # any integer type counts cycles, a numpy integer too
+        cycles = int(cycles) if isinstance(cycles, Integral) and cycles is not True else cycles
         complete = names(self.complete_event_metrics, "complete_event_metrics", required=False)
-        object.__setattr__(self, "complete_event_metrics", complete)
+        _set(self, cycles=_whole("cycles", cycles, 1, "observation_schedule"))
+        _set(self, units=names(self.units, "units", required=True), complete_event_metrics=complete)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -290,7 +339,8 @@ class UnitCycleVarianceEnvelope:
     effect_model: ClassVar[str] = "additive_retained_aggregate_shift"
 
     def __post_init__(self) -> None:
-        law, bound, record = self.assignment, self.residual_variance_upper, self.provenance
+        law, record = self.assignment, self.provenance
+        bound = spelled(self.residual_variance_upper)
         _whole("cycles_per_unit", self.cycles_per_unit, 1, "reference")
         independent = isinstance(law, SwitchbackAssignment) and isinstance(
             law.sequence, IndependentBernoulliOrder
@@ -302,7 +352,7 @@ class UnitCycleVarianceEnvelope:
             ("treatment_group", not _text(self.treatment_group)),
             ("treatment_group", self.treatment_group == self.control_group),
             ("response_meaning", self.response_meaning not in MEANINGS),
-            ("residual_variance_upper", not isinstance(bound, Real) or not 0 <= bound < math.inf),
+            ("residual_variance_upper", not isinstance(bound, float) or not 0 <= bound < math.inf),
             ("provenance", not recorded or not all(map(_text, record.values()))),
         ]
         route = (
@@ -313,6 +363,18 @@ class UnitCycleVarianceEnvelope:
             if fault:
                 reason = f"the envelope's {name} is invalid"
                 no("reference", name, getattr(self, name), reason, route)
+        _set(self, residual_variance_upper=bound)
+
+
+def references(given: object) -> dict[str, object]:
+    """The contrast_references argument: a reference declaration for each metric it names."""
+    kinds = UnitCycleTApproximation | UnitCycleVarianceEnvelope
+    named = isinstance(given, Mapping) and all(map(_text, given))
+    if given is not None and not (named and all(isinstance(r, kinds) for r in given.values())):
+        reason = "contrast_references maps a metric name to a reference declaration"
+        route = "pass such as {'sales': UnitCycleTApproximation()}, or a UnitCycleVarianceEnvelope"
+        no("reference", "contrast_references", given, reason, route)
+    return dict(given or {})
 
 
 def declared(assignment: object, identification: object) -> None:
@@ -387,12 +449,9 @@ def law(assignment: object, identification: object, observed: Collection[str] | 
         exposure = {**treated, control: 1 - sum(treated.values())}
     if allocation is not None and not from_data:
         route = f"copy the law's exposure {exposure} without rounding, or omit the allocation"
-        weights = list(allocation.values())
         if set(allocation) != set(exposure):
             invalid(f"the allocation must name exactly {sorted(exposure)}", route)
-        if not all(isinstance(w, Real) and math.isfinite(w) and w >= 0 for w in weights):
-            invalid("allocation weights must be finite and non-negative", route)
-        if abs(sum(weights) - 1) > 1e-12 or not _matches(
+        if abs(sum(allocation.values()) - 1) > 1e-12 or not _matches(
             sequence.scheme, allocation, exposure, control
         ):
             invalid("the allocation differs from the law's exposure", route)
@@ -462,6 +521,9 @@ def _spec(entry: Optioned, *, logged: bool) -> Spec:
     """One metric as a spec, after the option refusals of §6."""
     base, columns = entry.base, entry.base.columns
     ratio = base.kind == "ratio"
+    if not all(isinstance(column, str) for column in columns):
+        reason = "a metric reads columns named by text"
+        no("metrics", f"{base.name}.columns", columns, reason, "name each column by its text name")
     if base.kind not in KINDS:
         reason = "a switchback metric is a mean, a conversion or a ratio"
         no("metric", f"{base.name}.kind", base.kind, reason, "declare one of those kinds")
@@ -494,8 +556,9 @@ def specs(
         isinstance(m, Metric | Optioned) for m in metrics
     ):
         given = [m if isinstance(m, Optioned) else Optioned(m) for m in metrics]
-    if not given or len({entry.base.name for entry in given}) != len(given):
-        reason = "metrics must be distinctly named incr metrics, or a {column: kind} mapping"
+    listed = [entry.base.name for entry in given]
+    if not given or not all(map(_text, listed)) or len(set(listed)) != len(listed):
+        reason = "metrics must be incr metrics with distinct non-blank names, or {column: kind}"
         route = "pass incr.mean/ratio/conversion metrics, or {column: 'mean' or 'conversion'}"
         no("metrics", "metrics", metrics, reason, route)
     out = tuple(_spec(entry, logged=schedule is not None) for entry in given)

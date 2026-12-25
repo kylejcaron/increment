@@ -1,17 +1,20 @@
 """A switchback dataframe reduced to a Panel: roles, schedule, calendar, values and forecasts.
 
 Section numbers are those of pilot/switchback-method.md (§1, §6, §7). Rows are read through
-narwhals as Python values, so polars, pandas and pyarrow frames take one path.
+narwhals as Python values, so polars, pandas and pyarrow frames take one path. Three stages, in
+the order today's refusals come: `declared` (no row read), `panel` (the data), `forecasts`.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import product, repeat
 
 import narwhals as nw
+import numpy as np
 
 from incr.switchback import declare
 from incr.switchback.declare import Spec, SwitchbackAssignment, SwitchbackObservationSchedule, no
@@ -20,11 +23,19 @@ from incr.switchback.types import Grid, Law, Measure, Panel
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 TICK = timedelta(microseconds=1)
+NANOSECONDS = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}  # in one tick of a datetime column
 INT64 = 2**63
-NUMBERS = {bool: "bool", int: "int", float: "float", Decimal: "decimal", Fraction: "decimal"}
+# The value types each reading of a column takes as numbers (§1.1): the outcome of a plain mean,
+# the outcome of a conversion, and a ratio's column or the outcome of a forecast-adjusted mean.
+TAKES = {
+    "mean": (bool, int, float, Decimal, Fraction),
+    "flag": (bool, int, float, Fraction),
+    "joint": (int, float, Decimal, Fraction),
+}
+EVENTS = (bool, int, float, Decimal)  # what a calendar's event column may hold, one kind at a time
 CLOCKS = ("forecast_at", "assigned_at")
 Arms = dict[tuple[str, int, int], str]  # the arm of each unit, cycle and period
-Steps = dict[tuple[str, int, int, int], Fraction | None]  # one column's value at each step
+Steps = dict[tuple[str, int, int, int], object]  # one column's value at each recorded step
 
 
 def eager(frame: object, name: str) -> nw.DataFrame:
@@ -37,10 +48,16 @@ def eager(frame: object, name: str) -> nw.DataFrame:
         no("frame", name, type(frame).__name__, reason, route)
 
 
-def _column(data: nw.DataFrame, name: str) -> list:
-    """A column as Python values, with None for null and NaN."""
+def _column(data: nw.DataFrame, name: str, *, raw: bool = False) -> list:
+    """A column as Python values, with None for null and NaN.
+
+    A numpy number in an object column is given as the Python number it holds, unless `raw`.
+    """
     series = data[name]
-    cells = zip(series.to_list(), series.is_null().to_list(), strict=True)
+    values = series.to_list()
+    if not raw and isinstance(data.schema[name], nw.Object):
+        values = [value.item() if isinstance(value, np.number) else value for value in values]
+    cells = zip(values, series.is_null().to_list(), strict=True)
     return [None if gone or (isinstance(v, float) and math.isnan(v)) else v for v, gone in cells]
 
 
@@ -70,6 +87,10 @@ def _infinite(value: object) -> bool:
 
 def _roles(assignment: SwitchbackAssignment, schedule: object, roles: Mapping) -> None:
     """Refuse period, step and timestamp roles that do not fit the law or its calendar (§6)."""
+    for role, name in roles.items():
+        if name is not None and not isinstance(name, str):
+            reason = f"{role} is given as the name of its column"
+            no("columns", role, name, reason, f"pass {role} as text, such as {role}='{role}'")
     period, step, stamp = roles["period"], roles["step"], roles["timestamp"]
     dated, coin = assignment.calendar is not None, assignment.sequence.scheme == "bernoulli_window"
     stepped = dated or (coin and assignment.window.steps_per_period == 1)
@@ -225,59 +246,42 @@ def _quotas(law: Law, units: Sequence[str], labels: Sequence) -> None:
                 no("schedule", "group", (unit, cycle, tuple(row)), reason, route)
 
 
-def _parsed(value: object) -> object:
-    """Text that reads as a finite number, as its exact decimal value; anything else unchanged."""
-    try:
-        return Fraction(value) if isinstance(value, str) and math.isfinite(float(value)) else value
-    except ValueError:
-        return value
+def _recorded(data: nw.DataFrame, name: str, cells: Mapping[tuple, list[int]]) -> Steps:
+    """Off a calendar: a column's one value at each recorded step, as given."""
+    values = _column(data, name)
+    return {key: values[rows[0]] for key, rows in cells.items()}
 
 
-def _steps(
-    data: nw.DataFrame,
-    name: str,
-    cells: Mapping[tuple, list[int]],
-    *,
-    flag: bool,
-    route: str,
-    text: bool,
+def _combined(
+    data: nw.DataFrame, name: str, cells: Mapping[tuple, list[int]], *, flag: bool
 ) -> Steps:
-    """The one reduction of raw rows: a column as one exact value per recorded step (§1.2, §1.3).
+    """On a calendar: the events of each step as one value, None where an event is null (§1.3).
 
-    The value is the total of the step's events, or with `flag` whether any is non-zero; None
-    where an event is null (§7). `route` is "dense", "log" or "calendar"; only a calendar has
-    several events in a step, and it rounds a step's float events once. With `text`, text that
-    reads as numbers counts as numbers, as today's package takes it for a plain mean.
+    The column holds one kind of value: integers, floats, decimals, or booleans for a
+    conversion. Integers and decimals add exactly and floats are added and rounded once; with
+    `flag` the value is whether any event is non-zero. Every event inside the horizon is judged.
     """
-    values, dtype = _column(data, name), data.schema[name]
-    values = list(map(_parsed, values)) if text else values
-    judged = [values[row] for rows in cells.values() for row in rows]
-    kinds = {NUMBERS.get(type(value), "other") for value in judged if value is not None}
+    values, dtype = _column(data, name, raw=True), data.schema[name]
+    events = {key: [values[row] for row in rows] for key, rows in cells.items()}
+    present = [value for step in events.values() for value in step if value is not None]
+    kinds = {next((kind for kind in EVENTS if isinstance(v, kind)), None) for v in present}
     typed = dtype.is_numeric() or isinstance(dtype, nw.Boolean | nw.Object | nw.Unknown)
-    one_kind = len(kinds) == 1 and (flag or kinds != {"bool"}) if kinds else typed
-    if "other" in kinds or (route == "calendar" and not one_kind):
-        reason = "the column must hold numbers, or booleans for a conversion"
+    one_kind = len(kinds) == 1 and None not in kinds and (flag or kinds != {bool})
+    if not (one_kind if kinds else typed):
+        reason = "an event column holds numbers of one kind, or booleans for a conversion"
         no("value", name, str(dtype), reason, "convert the column to one numeric type")
-    for value in judged:
-        if value is None and route == "dense":
-            reason = "an outcome is null where every step must be measured"
-            no("missing_value", name, None, reason, "complete the data, or pass a schedule log")
-        if _infinite(value) or (flag and route != "calendar" and value not in (None, 0, 1)):
-            reason = "an outcome is infinite, or a conversion is not boolean or 0/1"
-            no("value", name, value, reason, "remove infinite values; recode a conversion as 0/1")
+    if any(map(_infinite, present)):
+        no("value", name, "infinite", "an event value is infinite", "remove infinite values")
     out: Steps = {}
-    for key, rows in cells.items():
-        events = [values[row] for row in rows]
+    for key, step in events.items():
         try:
-            if None in events:
+            if None in step:
                 out[key] = None
-            elif flag:
-                out[key] = Fraction(any(events))
-            elif isinstance(events[0], float):
-                out[key] = Fraction(math.fsum(events))
+            elif flag or kinds == {float}:
+                out[key] = any(step) if flag else math.fsum(step)
             else:
-                out[key] = Fraction(sum(map(exact, events)))
-                if route == "calendar" and kinds == {"int"} and not -INT64 <= out[key] < INT64:
+                out[key] = sum(map(Fraction, step))
+                if kinds == {int} and not -INT64 <= out[key] < INT64:
                     raise OverflowError
         except OverflowError:
             reason = "the events of one step total past what the column's type holds"
@@ -285,35 +289,88 @@ def _steps(
     return out
 
 
+def _plain(value: object) -> object:
+    """Text that reads as a finite number as that number, and a numpy boolean as a boolean."""
+    if isinstance(value, np.bool_):
+        return bool(value)
+    try:
+        return Fraction(value) if isinstance(value, str) and math.isfinite(float(value)) else value
+    except ValueError:
+        return value
+
+
+def _numbers(recorded: Steps, reading: str, name: str) -> dict[tuple, Fraction | None]:
+    """A column's recorded values as exact numbers under one reading (§1.1); a null stays None.
+
+    A plain mean takes numbers, booleans and text that reads as a finite number, which today's
+    package takes too. A conversion takes booleans and the numbers 0 and 1, never a decimal. A
+    ratio's column and a forecast-adjusted outcome take numbers only. Any other value refuses,
+    and so does an infinite one.
+    """
+    values = list(recorded.values())
+    if reading == "mean" and not {*map(type, values)} <= {*TAKES[reading], type(None)}:
+        values = list(map(_plain, values))
+    for value in values:
+        fits = type(value) in TAKES[reading] and not _infinite(value)
+        if value is not None and not (fits and (reading != "flag" or value in (0, 1))):
+            reason = {
+                "mean": "a mean's outcome must be a finite number",
+                "flag": "a conversion's outcome must be boolean or the number 0 or 1",
+                "joint": "a ratio's columns and an adjusted outcome must be finite numbers",
+            }[reading]
+            no("value", name, value, reason, "convert the column to finite numbers of that kind")
+    return dict(zip(recorded, map(exact, values), strict=True))
+
+
+def _periods(units: Sequence[str], labels: Sequence) -> Iterator[tuple[int, str, int, int, str]]:
+    """Every period as its unit's index and label, its cycle, its position and its arm."""
+    for u, unit in enumerate(units):
+        for cycle, row in enumerate(labels[u]):
+            for position, arm in enumerate(row):
+                yield u, unit, cycle, position, arm
+
+
 def _measure(
     spec: Spec,
-    read: Mapping[tuple[str, bool], Steps],
-    units: Sequence[str],
+    recorded: Mapping[tuple[str, bool], Steps],
+    numbers: Callable[[str, str], Mapping[tuple, Fraction | None]],
+    panel: Panel,
     labels: Sequence,
     retained: range,
-    forecast: Grid | None,
+    *,
+    dense: bool,
 ) -> Measure:
-    """One metric's exact period values, and the arms with an unmeasured retained step (§7)."""
-    counted = spec.kind == "conversion"
-    columns = [read[spec.outcome, counted]]
-    columns += [read[spec.denominator, False]] if spec.denominator else []
-    fill = spec.missing == "zero" and spec.denominator is None
-    grids = [[[[None] * len(row) for row in by_cycle] for by_cycle in labels] for _ in columns]
+    """One metric's exact period values (§1.2) and its arms with an unmeasured retained step (§7).
+
+    The one reduction of recorded steps to period values. Under a log a retained step is
+    unmeasured when it is null, or absent unless the metric counts an absent step as zero; on
+    the dense route a null refuses. A two-arm metric with an unmeasured step is unavailable as
+    a whole, so its values are neither judged nor kept.
+    """
+    counted, joint = spec.kind == "conversion", spec.kind == "ratio" or spec.forecast is not None
+    reading = "flag" if counted else "joint" if joint else "mean"
+    names = [spec.outcome, *([spec.denominator] if spec.denominator else [])]
+    raw = [recorded[name, counted] for name in names]
+    zero = Fraction(0) if spec.missing == "zero" and not spec.denominator else None
     unobserved: dict[str, tuple[int, tuple]] = {}
-    for (u, unit), cycle in product(enumerate(units), range(len(labels[0]))):
-        for position, arm in enumerate(labels[u][cycle]):
-            totals, lost = [Fraction(0)] * len(columns), False
-            for step in retained:
-                key = (unit, cycle, position, step)
-                absent = fill and key not in columns[0]
-                values = [Fraction(0)] if absent else [column.get(key) for column in columns]
-                if None in values:
+    if dense and any(None in column.values() for column in raw):
+        reason = "an outcome is null where every step must be measured"
+        no("missing_value", spec.name, None, reason, "complete the data, or pass a schedule log")
+    if not dense:
+        for _, unit, cycle, position, arm in _periods(panel.units, labels):
+            for key in ((unit, cycle, position, step) for step in retained):
+                if any(column.get(key, zero) is None for column in raw):
                     count, first = unobserved.get(arm, (0, key))
-                    unobserved[arm], lost = (count + 1, first), True
-                else:
-                    totals = [total + value for total, value in zip(totals, values, strict=True)]
-            for grid, total in zip(grids, totals, strict=True):
-                if not lost:
+                    unobserved[arm] = (count + 1, first)
+    grids = [[[[None] * len(row) for row in by_cycle] for by_cycle in labels] for _ in names]
+    if not unobserved or len(panel.law.treatments) > 1:
+        columns = [numbers(name, reading) for name in names]
+        for u, unit, cycle, position, _ in _periods(panel.units, labels):
+            keys = [(unit, cycle, position, step) for step in retained]
+            steps = [[column.get(key, zero) for key in keys] for column in columns]
+            if not any(None in values for values in steps):
+                for grid, values in zip(grids, steps, strict=True):
+                    total = sum(values, Fraction(0))
                     grid[u][cycle][position] = min(total, Fraction(1)) if counted else total
     return Measure(
         name=spec.name,
@@ -321,7 +378,7 @@ def _measure(
         direction=spec.direction,
         outcome=grids[0],
         denominator=grids[1] if spec.denominator else None,
-        forecast=forecast,
+        forecast=() if spec.forecast else None,
         forecast_column=spec.forecast,
         unobserved=unobserved,
     )
@@ -351,16 +408,21 @@ def _forecasts(
     needed = [*keys, *CLOCKS, *columns]
     if len(set(needed)) != len(needed) or not set(needed) <= set(table.columns):
         bad(table.columns, "the table lacks its key, clock or forecast columns")
-    made, assigned = (_column(table, name) for name in CLOCKS)
     kinds = [table.schema[name] for name in CLOCKS]
     dated = all(isinstance(kind, nw.Date) for kind in kinds)
     timed = all(isinstance(kind, nw.Datetime) for kind in kinds)
     one_clock = dated or (timed and kinds[0].time_zone == kinds[1].time_zone)
-    if not made or None in made or None in assigned or not one_clock or max(made) >= min(assigned):
-        reason = (
-            "every forecast_at must precede the first assigned_at, both dates or both datetimes"
+    if not len(table) or any(table[name].null_count() for name in CLOCKS) or not one_clock:
+        bad(list(map(str, kinds)), "forecast_at and assigned_at are both dates or both datetimes")
+    if dated:
+        made, assigned = (_column(table, name) for name in CLOCKS)
+    else:  # in the columns' own ticks, as whole nanoseconds: a datetime object would round them
+        made, assigned = (
+            [tick * NANOSECONDS[kind.time_unit] for tick in table[name].cast(nw.Int64).to_list()]
+            for name, kind in zip(CLOCKS, kinds, strict=True)
         )
-        bad([str(kind) for kind in kinds], reason)
+    if max(made) >= min(assigned):
+        bad(list(map(str, kinds)), "every forecast_at must precede the first assigned_at")
     position = _column(table, keys[2]) if len(keys) == 3 else repeat(0)
     rows = list(zip(_column(table, keys[0]), _column(table, keys[1]), position, strict=False))
     expected = set(product(units, range(cycles), range(periods)))
@@ -370,8 +432,8 @@ def _forecasts(
     grids = {}
     for name in columns:
         values = _column(table, name)
-        kinds = {NUMBERS.get(type(value), "other") for value in values if value is not None}
-        if kinds - {"int", "float", "decimal"} or any(map(_infinite, values)):
+        numeric = all(type(value) in TAKES["joint"] for value in values if value is not None)
+        if not numeric or any(map(_infinite, values)):
             bad(name, "a forecast column must hold finite numbers")
         cell = dict(zip(rows, map(exact, values), strict=True))
         grids[name] = [
@@ -381,8 +443,31 @@ def _forecasts(
     return grids
 
 
-def panel(
-    frame: object,
+def _panel(
+    law: Law,
+    units: Sequence[str],
+    cycles: int,
+    assignment: SwitchbackAssignment,
+    outside: tuple[int, int] | None = None,
+) -> Panel:
+    """A panel of the law, the roster and the window, without labels or measures yet."""
+    window = assignment.window
+    return Panel(
+        law=law,
+        units=tuple(units),
+        cycles=cycles,
+        labels=(),
+        measures=(),
+        washout_steps=window.washout_steps,
+        observation_steps=window.observation_steps,
+        carryover_order=window.carryover_order,
+        burnout_steps=window.burnout_steps,
+        events_outside=outside,
+        assignment=assignment,
+    )
+
+
+def declared(
     *,
     unit: str,
     cycle: str,
@@ -394,26 +479,54 @@ def panel(
     identification: object,
     metrics: object,
     schedule: SwitchbackObservationSchedule | None,
-    forecasts: object,
-) -> Panel:
-    """The inputs of an analysis as a Panel, after every declaration and data refusal of §6.
+    forecasts: bool,
+) -> tuple[Panel, tuple[Spec, ...]]:
+    """The panel of the declarations alone, with no unit and no value, and the metric specs.
 
-    Refusals come in this order: frame kinds, declarations, roles, metrics, columns, then the
-    data. Admission of the realized schedule (§2.2) is not judged here.
+    Everything judged before a row is read (§6): the law and its arms, the roles, the metrics.
+    The plan and the contrast references are checked against this panel, so a fault in them is
+    reported before a fault in the data. A coin per window whose allocation is omitted has an
+    empty treatment label here, until the data names it. `forecasts` says whether a forecast
+    table was passed.
+    """
+    law = declare.law(assignment, identification, [""])
+    roles = {"unit": unit, "cycle": cycle, "period": period, "step": step, "group": group}
+    _roles(assignment, schedule, roles | {"timestamp": timestamp})
+    specs = declare.specs(metrics, schedule, forecasts=forecasts)
+    measures = (
+        Measure(spec.name, spec.kind, spec.direction, (), forecast_column=spec.forecast)
+        for spec in specs
+    )
+    return replace(_panel(law, (), 0, assignment), measures=tuple(measures)), specs
+
+
+def panel(
+    frame: object,
+    specs: Sequence[Spec],
+    *,
+    unit: str,
+    cycle: str,
+    group: str,
+    period: str | None,
+    step: str | None,
+    timestamp: str | None,
+    assignment: SwitchbackAssignment,
+    identification: object,
+    schedule: SwitchbackObservationSchedule | None,
+) -> Panel:
+    """The data of an analysis as a Panel, after every data refusal of §6.
+
+    `specs` and the keywords are those `declared` has judged. A forecast-adjusted metric holds
+    an empty forecast until `forecasts` reads the table. Admission of the realized schedule
+    (§2.2) is not judged here.
     """
     data = eager(frame, "frame")
-    late = declare.labels_decide(assignment, identification)
-    law = None if late else declare.law(assignment, identification)
     window, periods = assignment.window, assignment.periods_per_cycle
     dated, steps = assignment.calendar is not None, window.steps_per_period
     roles = {"unit": unit, "cycle": cycle, "period": period, "step": step, "group": group}
-    roles["timestamp"] = timestamp
-    _roles(assignment, schedule, roles)
-    specs = declare.specs(metrics, schedule, forecasts=forecasts is not None)
     log = None if schedule is None else eager(schedule.assignments, "schedule")
-    table = None if forecasts is None else eager(forecasts, "pre_assignment_forecasts")
     measured = list(dict.fromkeys(c for s in specs for c in (s.outcome, s.denominator) if c))
-    _columns(data, log, roles, measured, dated=dated)
+    _columns(data, log, roles | {"timestamp": timestamp}, measured, dated=dated)
 
     rows, outside = range(len(data)), None
     keys = [_column(data, unit)]
@@ -445,34 +558,46 @@ def panel(
         if not dated:  # only retained steps are read under a log
             cells = {key: at for key, at in cells.items() if key[3] in window.retained}
     labels = [[[arms[u, c, at] for at in range(periods)] for c in range(cycles)] for u in units]
-    law = law or declare.law(assignment, identification, set(arms.values()))
+    law = declare.law(assignment, identification, set(arms.values()))
     _quotas(law, units, labels)
 
-    route = "calendar" if dated else "dense" if log is None else "log"
-    joint = [spec for spec in specs if spec.kind != "mean" or spec.forecast]
-    strict = {name for spec in joint for name in (spec.outcome, spec.denominator)}
-    read: dict[tuple[str, bool], Steps] = {}
-    for spec in specs:
-        for name, flag in ((spec.outcome, spec.kind == "conversion"), (spec.denominator, False)):
-            if name and (name, flag) not in read:
-                text = not dated and name not in strict
-                read[name, flag] = _steps(data, name, cells, flag=flag, route=route, text=text)
-    wanted = list(dict.fromkeys(spec.forecast for spec in specs if spec.forecast))
-    grids = _forecasts(table, wanted, roles, units, cycles, periods) if wanted else {}
+    uses = {(c, s.kind == "conversion") for s in specs for c in (s.outcome, s.denominator) if c}
+    recorded = {
+        (name, flag): (
+            _combined(data, name, cells, flag=flag) if dated else _recorded(data, name, cells)
+        )
+        for name, flag in sorted(uses)
+    }
+    judged: dict[tuple[str, str], Mapping] = {}
+
+    def numbers(name: str, reading: str) -> Mapping[tuple, Fraction | None]:
+        """A column under one reading, judged once and only when an available metric reads it."""
+        if (name, reading) not in judged:
+            judged[name, reading] = _numbers(recorded[name, reading == "flag"], reading, name)
+        return judged[name, reading]
+
+    made = _panel(law, units, cycles, assignment, outside)
     measures = (
-        _measure(spec, read, units, labels, window.retained, grids.get(spec.forecast))
+        _measure(spec, recorded, numbers, made, labels, window.retained, dense=log is None)
         for spec in specs
     )
-    return Panel(
-        law=law,
-        units=tuple(units),
-        cycles=cycles,
-        labels=labels,
-        measures=tuple(measures),
-        washout_steps=window.washout_steps,
-        observation_steps=window.observation_steps,
-        carryover_order=window.carryover_order,
-        burnout_steps=window.burnout_steps,
-        events_outside=outside,
-        assignment=assignment,
+    return replace(made, labels=labels, measures=tuple(measures))
+
+
+def forecasts(data: Panel, table: object, *, unit: str, cycle: str, period: str | None) -> Panel:
+    """The panel with every period's forecast on its forecast-adjusted metrics (§3.2).
+
+    The table is read last, as today: a fault in it is reported after the roster and the
+    realized schedule are admitted.
+    """
+    wanted = list(dict.fromkeys(m.forecast_column for m in data.measures if m.forecast_column))
+    if not wanted:
+        return data
+    roles = {"unit": unit, "cycle": cycle, "period": period}
+    read = eager(table, "pre_assignment_forecasts")
+    grids = _forecasts(read, wanted, roles, data.units, data.cycles, data.law.periods)
+    measures = (
+        replace(m, forecast=grids[m.forecast_column]) if m.forecast_column else m
+        for m in data.measures
     )
+    return replace(data, measures=tuple(measures))
