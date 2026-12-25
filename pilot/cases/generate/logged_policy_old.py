@@ -3872,5 +3872,471 @@ def directed_unhashable_context_value() -> Any:
     }
 
 
+@call(
+    "directed.policy_python_dump",
+    "model_dump(mode='python') of a tabular policy: every key type kept, and its round trip",
+)
+def directed_policy_python_dump() -> Any:
+    when = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    policies = {
+        "mixed_keys": TabularPolicy(
+            policy_id="mixed",
+            version="v1",
+            context_key="segment",
+            probabilities={
+                1: {"A": 1.0, "B": 0.0},
+                "1": {"A": 0.0, "B": 1.0},
+                (1, "a"): {"A": 0.25, "B": 0.75},
+                when: HALF,
+                None: {"A": 0.1, "B": 0.9},
+                frozenset({2, 3}): {"A": 0.3, "B": 0.7},
+                1.5: {"A": 0.6, "B": 0.4},
+            },
+            default={"A": 0.9, "B": 0.1},
+        ),
+        "string_keys": tabular("s", {"lo": {"A": 0.25, "B": 0.75}, "hi": HALF}, default=HALF),
+        "default_only": flat("d", HALF),
+        "no_default": tabular("n", {"lo": {"A": 1.0}}),
+        "empty": TabularPolicy(policy_id="e", version="v1"),
+        "builtin_target": TARGET_POLICY_V1,
+        "builtin_reference": REFERENCE_POLICY_V1,
+    }
+
+    def keyed(mapping: Mapping[Any, Mapping[str, float]]) -> list[list[Any]]:
+        """Rows by the ``repr`` and type of their key, so ``1`` and ``"1"`` stay apart."""
+        return [
+            [repr(key), type(key).__name__, dict(row)]
+            for key, row in sorted(mapping.items(), key=lambda kv: repr(kv[0]))
+        ]
+
+    def read(policy: Any) -> Any:
+        dump = policy.model_dump(mode="python")
+        rebuilt = TabularPolicy.model_validate(dump)
+        emptied = policy.model_dump(mode="python")
+        for row in emptied["probabilities"].values():
+            row.clear()
+        return {
+            "fields": list(dump),
+            "policy_id": dump["policy_id"],
+            "version": dump["version"],
+            "context_key": dump["context_key"],
+            "probabilities": keyed(dump["probabilities"]),
+            "default": dump["default"],
+            "containers": [
+                type(dump["probabilities"]).__name__,
+                type(dump["default"]).__name__,
+                sorted({type(row).__name__ for row in dump["probabilities"].values()}),
+            ],
+            "mode_defaults_to_python": policy.model_dump() == dump,
+            "round_trip_equal": rebuilt == policy,
+            "round_trip_table": table(rebuilt),
+            "round_trip_dump_equal": rebuilt.model_dump(mode="python") == dump,
+            "policy_unchanged_by_editing_a_dump": table(policy) == table(rebuilt),
+        }
+
+    return each(policies, read)
+
+
+@call(
+    "directed.subnormal_alpha",
+    "alpha below the smallest normal float: the critical value at 23, 63, 127 and 128 degrees of freedom",
+)
+def directed_subnormal_alpha() -> Any:
+    smallest = sys.float_info.min
+    levels = {
+        "smallest_normal": smallest,
+        "below_smallest_normal": math.nextafter(smallest, 0.0),
+        "1e-310": 1e-310,
+        "1e-320": 1e-320,
+        "1e-323": 1e-323,
+    }
+    pair = (flat("leans-a", {"A": 0.6, "B": 0.4}), reference())
+
+    def brief(result: Any) -> Any:
+        if "$raised" in result:
+            return result
+        keep = "alpha estimate se lb ub p_value n_units reference_df".split()
+        return {name: result[name] for name in keep}
+
+    def read(n_units: int) -> Any:
+        trace = registered(grid(n_units, 2, alternating))
+        return each(levels, lambda alpha: brief(contrast(trace, *pair, alpha=alpha)))
+
+    return each({"24_units": 24, "64_units": 64, "128_units": 128, "129_units": 129}, read)
+
+
+@call(
+    "directed.which_refusal_wins",
+    "inputs with two faults: which one is reported, for a record, a policy, a trace, a frame and an estimate",
+)
+def directed_which_refusal_wins() -> Any:
+    naive = START.replace(tzinfo=None)
+    record_cases = {
+        "field_type_before_missing_propensity": {"unit_id": 1, "propensity": None},
+        "earlier_declared_field_given_later": {"decision_index": 0, "unit_id": 1},
+        "declared_field_before_unknown_field": {"arm": "A", "update_batch": None},
+        "context_refusal_before_earlier_field": {"pre_decision_context": [1], "unit_id": 1},
+        "context_value_before_later_field": {
+            "pre_decision_context": {"x": object()},
+            "update_batch": None,
+        },
+        "fractional_index_hides_field_code": {"decision_index": 2.5, "unit_id": 1},
+        "context_refusal_before_fractional_index": {
+            "decision_index": 2.5,
+            "pre_decision_context": [1],
+        },
+        "candidates_before_missing_propensity": {"chosen_action": "C", "propensity": None},
+        "propensity_before_reward": {"propensity": math.nan, "reward": math.nan},
+        "range_before_floor": {"propensity": -0.01, "reward": math.inf},
+        "floor_before_reward": {"propensity": 0.01, "reward": math.inf},
+        "reward_before_times": {
+            "reward": math.inf,
+            "reward_observation_boundary": START - DELAY,
+        },
+        "awareness_before_boundary_order": {
+            "decision_time": naive,
+            "reward_observation_boundary": START - DELAY,
+        },
+    }
+    policy_cases = {
+        "field_before_distribution": {"policy_id": "", "default": {"A": 0.4}},
+        "table_type_before_earlier_field": {"policy_id": "", "probabilities": [1]},
+        "table_key_before_later_default_type": {
+            "probabilities": {object(): HALF},
+            "default": [0.5, 0.5],
+        },
+        "first_table_row_in_given_order": {
+            "probabilities": {1: {"A": 0.9}, 0: {"A": 0.8}},
+        },
+    }
+    records = grid(3, 2, alternating)
+    laws = halves(records)
+
+    def changed(changes: Mapping[int, Mapping[str, Any]], source: Any = None) -> list[Record]:
+        return [item | dict(changes.get(index, {})) for index, item in enumerate(source or records)]
+
+    def without(*positions: int) -> list[Record]:
+        return [item for index, item in enumerate(records) if index not in positions]
+
+    naive_times = {
+        "decision_time": records[5]["decision_time"].replace(tzinfo=None),
+        "reward_observation_boundary": records[5]["reward_observation_boundary"].replace(
+            tzinfo=None
+        ),
+    }
+    first_unit_equal = {1: {"decision_time": records[0]["decision_time"]}}
+    second_unit_equal = {3: {"decision_time": records[2]["decision_time"]}}
+    trace_cases = {
+        "every_record_read_before_any_is_audited": lambda: registered(
+            changed({1: {"logging_policy_id": "other"}, 4: {"decision_index": 0}})
+        ),
+        "first_bad_record_in_input_order": lambda: registered(
+            changed({0: {"propensity": 0.01}, 5: {"decision_index": 0}})[::-1]
+        ),
+        "audit_in_input_order_not_unit_order": lambda: registered(
+            changed({1: {"logging_policy_id": "other"}, 4: {"pre_decision_context": {"x": 9}}})[
+                ::-1
+            ]
+        ),
+        "audit_before_horizon": lambda: registered(
+            changed({1: {"logging_policy_id": "other"}}), horizon=0
+        ),
+        "horizon_before_trace_rules": lambda: registered(
+            changed({3: {"propensity": 0.4}}), horizon=0
+        ),
+        "route_before_records": lambda: LoggedTrace.from_records([("u1", 1)]),
+        "law_count_before_law_keys": lambda: recorded(records, [{"A": 1.0}] * 5),
+        "law_keys_before_sum": lambda: recorded(
+            records, [{"A": 0.7, "B": 0.7, "C": 0.1}, *laws[1:]]
+        ),
+        "law_sum_before_floor": lambda: recorded(records, [{"A": 0.97, "B": 0.02}, *laws[1:]]),
+        "law_floor_before_stale": lambda: recorded(
+            changed({0: {"propensity": 0.9}}), [{"A": 0.97, "B": 0.03}, *laws[1:]]
+        ),
+        "awareness_before_candidates": lambda: registered(
+            changed({1: {"candidate_actions": ("B", "A")}, 5: naive_times})
+        ),
+        "candidates_before_open_reward": lambda: registered(
+            changed({2: {"candidate_actions": ("B", "A"), "reward": None, "propensity": 0.4}})
+        ),
+        "open_reward_before_stale_same_record": lambda: registered(
+            changed({2: {"reward": None, "propensity": 0.4}})
+        ),
+        "trace_rules_in_unit_order_not_input_order": lambda: registered(
+            changed({0: {"reward": None}, 5: {"propensity": 0.4}})[::-1]
+        ),
+        "stale_in_last_unit_before_gap_in_first": lambda: registered(
+            changed({5: {"propensity": 0.4}})[1:]
+        ),
+        "gap_before_short_same_unit": lambda: registered(without(0)),
+        "equal_times_before_short_same_unit": lambda: registered(
+            changed(first_unit_equal), horizon=3
+        ),
+        "short_first_unit_before_equal_times_second": lambda: registered(
+            [item for index, item in enumerate(changed(second_unit_equal)) if index != 1]
+        ),
+    }
+    rows = frame_rows(records)
+
+    def frame(changes: Mapping[int, Mapping[str, Any]], *, drop: str | None = None) -> Any:
+        built = pd.DataFrame(changed(changes, rows), dtype=object)
+        return built if drop is None else built.drop(columns=drop)
+
+    frame_cases = {
+        "route_before_frame_type": lambda: LoggedTrace.from_frame(None),
+        "columns_before_unit_ids": lambda: LoggedTrace.from_frame(
+            frame({0: {"unit_id": None}}, drop="reward"), registry=logger()
+        ),
+        "missing_unit_id_before_colliding_ids": lambda: LoggedTrace.from_frame(
+            frame({0: {"unit_id": 1}, 1: {"unit_id": "1"}, 4: {"unit_id": None}}),
+            registry=logger(),
+        ),
+        "unit_ids_before_cells": lambda: LoggedTrace.from_frame(
+            frame({0: {"decision_index": 0}, 4: {"unit_id": 1}, 5: {"unit_id": "1"}}),
+            registry=logger(),
+        ),
+        "first_bad_row": lambda: LoggedTrace.from_frame(
+            frame({1: {"propensity": None}, 3: {"decision_index": 0}}), registry=logger()
+        ),
+        "cells_before_law_audit": lambda: LoggedTrace.from_frame(
+            frame({0: {"logging_policy_id": "other"}, 5: {"propensity": 0.01}}),
+            registry=logger(),
+        ),
+    }
+    three = LoggedTrace.from_records(
+        [item | {"candidate_actions": ("A", "B", "C")} for item in grid(24, 2, alternating)],
+        logging_distributions=[{"A": 0.5, "B": 0.5, "C": 0.0}] * 48,
+    )
+
+    def by_context(at_one: Mapping[str, float], at_zero: Mapping[str, float]) -> Any:
+        return Rule(
+            "by-context",
+            "v1",
+            lambda action, context: (at_one if context["x"] == 1 else at_zero)[action],
+        )
+
+    wants_c = {"A": 0.4, "B": 0.4, "C": 0.2}
+    too_much = {"A": 0.6, "B": 0.6, "C": 0.0}
+    return {
+        "record": each(record_cases, lambda changes: DecisionRecord(**one(**changes))),
+        "policy": each(
+            policy_cases,
+            lambda fields: table(TabularPolicy(**({"policy_id": "p", "version": "v1"} | fields))),
+        ),
+        "trace": {name: attempt(thunk) for name, thunk in trace_cases.items()},
+        "frame": {name: attempt(thunk) for name, thunk in frame_cases.items()},
+        "estimate": {
+            "first_context_of_first_record": three.records[0].pre_decision_context,
+            "unsupported_action_at_an_earlier_record": contrast(
+                three, by_context(wants_c, too_much), reference()
+            ),
+            "bad_sum_at_an_earlier_record": contrast(
+                three, by_context(too_much, wants_c), reference()
+            ),
+            "reference_checked_after_whole_target": contrast(
+                three, by_context(HALF | {"C": 0.0}, too_much), by_context(wants_c, wants_c)
+            ),
+        },
+    }
+
+
+@call(
+    "directed.lax_field_values",
+    "values of other types where a field expects text, an integer, a number, a time or a list",
+)
+def directed_lax_field_values() -> Any:
+    class Letter(enum.Enum):
+        A = "A"
+
+    class Count(enum.IntEnum):
+        TWO = 2
+
+    text_values = {
+        "bytes": b"A",
+        "bytearray": bytearray(b"A"),
+        "bytes_not_utf8": b"\xff",
+        "enum_member": Letter.A,
+        "numpy_text": np.str_("A"),
+        "integer": 1,
+        "none": None,
+    }
+    index_values = {
+        "fraction_whole": Fraction(2),
+        "fraction_half": Fraction(5, 2),
+        "decimal_whole": Decimal("2.0"),
+        "decimal_half": Decimal("2.5"),
+        "text_point_zero": "2.0",
+        "text_spaces": " 2 ",
+        "text_underscore": "2_0",
+        "text_plus": "+2",
+        "text_exponent": "1e0",
+        "text_half": "2.5",
+        "bytes": b"2",
+        "numpy_integer": np.int64(2),
+        "numpy_float32": np.float32(2.0),
+        "int_enum": Count.TWO,
+        "nan": math.nan,
+        "inf": math.inf,
+        "negative_zero": -0.0,
+        "float_2**62": 2.0**62,
+        "float_2**63": 2.0**63,
+        "float_1e300": 1e300,
+    }
+    number_values = {
+        "bytes": b"1.5",
+        "text_exponent": "1e3",
+        "text_underscore": "1_0",
+        "text_hex": "0x10",
+        "text_empty": "",
+        "text_nan": "nan",
+        "text_infinity": "Infinity",
+        "integer_2**1023": 2**1023,
+        "integer_2**1024": 2**1024,
+        "decimal_1e400": Decimal("1e400"),
+        "decimal_nan": Decimal("NaN"),
+        "fraction_huge": Fraction(10**400),
+        "numpy_zero_dim": np.array(1.5),
+        "numpy_integer": np.int64(2),
+        "pandas_na": pd.NA,
+        "complex": 1.5 + 0j,
+    }
+    time_values = {
+        "decimal_seconds": Decimal(0),
+        "float_seconds": 1.5,
+        "integer_milliseconds": 1_767_225_600_000,
+        "text_seconds": "0",
+        "text_space": "2026-01-01 00:00:00",
+        "text_offset": "2026-01-01T00:00:00+05:30",
+        "bytes": b"2026-01-01T00:00:00Z",
+        "numpy_datetime": np.datetime64("2026-01-01T00:00:00"),
+        "true": True,
+        "time_of_day": time(1, 0),
+        "none": None,
+        "nan": math.nan,
+        "integer_2**62": 2**62,
+        "pandas_nat": pd.NaT,
+    }
+    list_values = {
+        "generator": lambda: (name for name in AB),
+        "dict_keys": lambda: dict.fromkeys(AB).keys(),
+        "numpy_array": lambda: np.array(AB),
+        "pandas_series": lambda: pd.Series(AB),
+        "frozenset_one": lambda: frozenset({"A"}),
+        "bytes_items": lambda: (b"A", b"B"),
+        "range": lambda: range(2),
+        "bytes": lambda: b"AB",
+        "mapping": lambda: dict.fromkeys(AB),
+        "none": lambda: None,
+    }
+
+    def both_times(value: Any) -> Any:
+        item = DecisionRecord(**one(decision_time=value, reward_observation_boundary=value))
+        return [item.decision_time, item.decision_time.isoformat()]
+
+    def number_in_table(value: Any) -> Any:
+        return [
+            attempt(lambda: table(tabular("t", {0: {"A": value}}))["probabilities"]),
+            attempt(lambda: table(flat("t", {"A": value}))["default"]),
+        ]
+
+    records = [one()]
+    return {
+        "unit_id": each(text_values, lambda value: DecisionRecord(**one(unit_id=value)).unit_id),
+        "chosen_action": each(
+            text_values, lambda value: DecisionRecord(**one(chosen_action=value)).chosen_action
+        ),
+        "decision_index": each(
+            index_values, lambda value: DecisionRecord(**one(decision_index=value)).decision_index
+        ),
+        "horizon": each(
+            {
+                name: index_values[name]
+                for name in ("fraction_whole", "decimal_half", "text_underscore", "nan", "bytes")
+            }
+            | {"one": 1, "false": False, "list": [1], "numpy_integer_one": np.int64(1)},
+            lambda value: registered(records, horizon=value).horizon,
+        ),
+        "reward": each(number_values, lambda value: DecisionRecord(**one(reward=value)).reward),
+        "propensity_half": each(
+            {
+                "bytes": b"0.5",
+                "fraction": Fraction(1, 2),
+                "numpy_float32": np.float32(0.5),
+                "numpy_zero_dim": np.array(0.5),
+                "pandas_na": pd.NA,
+                "numpy_nan": np.float64("nan"),
+            },
+            lambda value: DecisionRecord(**one(propensity=value)).propensity,
+        ),
+        "times": each(time_values, both_times),
+        "candidate_actions": each(
+            list_values,
+            lambda build: DecisionRecord(**one(candidate_actions=build())).candidate_actions,
+        ),
+        "table_probability_one": each(
+            {
+                "integer": 1,
+                "true": True,
+                "text": "1.0",
+                "bytes": b"1.0",
+                "decimal": Decimal("1.0"),
+                "fraction": Fraction(1),
+                "numpy_float32": np.float32(1.0),
+                "none": None,
+            },
+            number_in_table,
+        ),
+        "policy_text": each(
+            {name: text_values[name] for name in ("bytes", "enum_member", "integer")},
+            lambda value: [
+                attempt(lambda: TabularPolicy(policy_id=value, version="v1").policy_id),
+                attempt(
+                    lambda: (
+                        TabularPolicy(policy_id="p", version="v1", context_key=value).context_key
+                    )
+                ),
+            ],
+        ),
+        "context_keys": each(
+            {
+                "bytes_key": {b"x": 1},
+                "numpy_text_key": {np.str_("x"): 1},
+                "two_integer_keys": {1: 2, 2: 3},
+                "tuple_key": {("a",): 1},
+                "integer_key_and_unsupported_value": {1: Fraction(1, 2)},
+                "nested_integer_key": {"x": {1: 2}},
+            },
+            lambda context: spelled(
+                DecisionRecord(**one(pre_decision_context=context)).pre_decision_context
+            ),
+        ),
+    }
+
+
+@call(
+    "directed.nan_context_value",
+    "a NaN table key: found by the same NaN object, not by another NaN, also through a trace",
+)
+def directed_nan_context_value() -> Any:
+    shared = math.nan
+    other = float("nan")
+    policy = tabular("on-nan", {shared: {"A": 0.6, "B": 0.4}}, default=HALF)
+    strict = tabular("on-nan-only", {shared: {"A": 0.6, "B": 0.4}})
+
+    def through_a_trace(value: float) -> Any:
+        records = [
+            item | {"pre_decision_context": {"x": value}} for item in grid(24, 1, alternating)
+        ]
+        trace = LoggedTrace.from_records(records, registry=PolicyRegistry([flat("logger", HALF)]))
+        return contrast(trace, policy, reference())["min_policy_probability_by_time"]
+
+    values = {"same_object": shared, "another_nan": other, "numpy_nan": np.float64("nan")}
+    return {
+        "lookup": each(values, lambda value: dict(policy.distribution({"x": value}))),
+        "no_default": each(values, lambda value: dict(strict.distribution({"x": value}))),
+        "through_a_trace": each(values, through_a_trace),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
