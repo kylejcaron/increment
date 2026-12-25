@@ -14,7 +14,10 @@
 | The other units' code, three or four at a time | step 6 | "I'm actually giving authorization for the whole rewrite as well assuming that's what you think we should do" |
 | A scorecard on every result page, the API designed once from the user's side, three finishing steps, one import check | the coordinator's answer to "I want this new code to be great: rapid lean test suite, decoupled, great architecture, easy human API" | the owner's goal in his words; the means are the coordinator's and are his to change |
 
-Not confirmed, and so without tasks until the owner answers: leaving out `simulate` and the persistent holdout comparison; whether `metric-trends`, `absorption` and custom data sources (`increment.evidence`) are kept. How the rebuilt package replaces today's is proposed in the spec (new beside old, one cutover). It gives up something he did confirm, switchbacks reaching users as the first swap, so "no swap before the cutover" is his to accept or overrule; work follows the proposal meanwhile because it changes nothing a user has and an early swap stays possible, and the cutover itself has no task until he decides. All are listed for him on the tracker.
+On 2026-12-25 the owner delegated merging and the programme's decisions to the coordinator, with an independent second opinion on the material ones; a published release and deleting today's package stay his. Decided since, each with its second opinion on the tracker and shown on the progress page for him to overrule:
+
+- **How the rebuilt package replaces today's:** beside it, one cutover (see the spec). This replaces the early switchback swap he had confirmed.
+- **Six things off his list:** none is rebuilt as its own unit. Left out: the persistent holdout comparison (never public) and metric trends (a group-by does it). Kept smaller: `simulate` as test data beside each unit's known-truth check, with no public names; absorption as a categorical covariate in CUPED; custom data sources as dataframe, warehouse or summary input; winsorization as fixed upper and lower caps, with percentile caps retired.
 
 No landscape: the plan rebuilds what exists and adds no capability. The user's path does not change until the cutover; `pilot/API.md` is where the new path is designed.
 

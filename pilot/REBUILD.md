@@ -92,7 +92,7 @@ Steps 2 and 3 run side by side. Steps 4 and 5 wait for the API page; step 5 wait
 
 ## How the new package replaces today's
 
-Proposed, with an independent second opinion; the owner decides. Work proceeds this way because it changes nothing a user has and closes no other choice.
+Decided by the coordinator under the owner's delegation, with an independent second opinion; he can overrule it. It changes nothing a user has and closes no other choice.
 
 **New beside old, then one cutover.** The rebuilt package grows on the main branch as its own import package, outside `increment/` and never importing it. Today's package and every one of its public calls stay exactly as they are until every kept feature is rebuilt. Then one alpha release deletes today's package, gives the rebuilt one its name, and ships a migration table. A user changes their code once, or pins the last release before it.
 
@@ -104,11 +104,10 @@ What would change it, and only the owner knows: someone outside depending on tod
 
 ## What stays with the owner
 
-- Merging any pull request into the main branch.
-- Approving what a rewrite does not carry, unit by unit, in one table per batch.
-- Keeping or correcting behaviour that looks like a defect.
-- Public names and conventions, and the page that proposes them.
-- The cutover: its release, its version number, the final import name, and deleting today's package.
+The owner delegated merging and the programme's decisions to the coordinator on 2026-12-25, asking for an independent second opinion on the material ones. Each decision is recorded on the tracker and shown on the progress page, where he can overrule it: what a rewrite does not carry, behaviour that looks like a defect, public names and conventions. Still his alone:
+
+- A published release.
+- The cutover: its version number, the final import name, and deleting today's package.
 
 ## Verification
 
