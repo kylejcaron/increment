@@ -14,9 +14,9 @@
 | The other units' code, three or four at a time | step 6 | "I'm actually giving authorization for the whole rewrite as well assuming that's what you think we should do" |
 | A scorecard on every result page, the API designed once from the user's side, three finishing steps, one import check | the coordinator's answer to "I want this new code to be great: rapid lean test suite, decoupled, great architecture, easy human API" | the owner's goal in his words; the means are the coordinator's and are his to change |
 
-Not confirmed, and so without tasks until the owner answers: leaving out `simulate` and the persistent holdout comparison; whether `metric-trends`, `absorption` and custom data sources (`increment.evidence`) are kept; how a swap changes what users call. They are listed for him on the tracker.
+Not confirmed, and so without tasks until the owner answers: leaving out `simulate` and the persistent holdout comparison; whether `metric-trends`, `absorption` and custom data sources (`increment.evidence`) are kept. How the rebuilt package replaces today's is proposed in the spec (new beside old, one cutover); work follows it because it changes nothing a user has, and the cutover itself has no task until he decides. All are listed for him on the tracker.
 
-No landscape: the plan rebuilds what exists and adds no capability. The user's path does not change until a swap, and each swap carries its own.
+No landscape: the plan rebuilds what exists and adds no capability. The user's path does not change until the cutover; `pilot/API.md` is where the new path is designed.
 
 ## Constraints on every task
 
@@ -65,11 +65,11 @@ Each answer-key task is two lanes in turn, by the recipe's `reference.md` and `m
 | 30 | Answer key | `dashboard`: what each view shows, from the same inputs | 2, 3 |
 | 31 | The plain path and the core, to the API page | `plain`, `decisions`, `planning` | 5, 6, 7, 8 |
 | 32 | Switchbacks finished: power analysis, warehouse source, brought to the API page | `switchback`, `switchback-planning` | 4, 5, 9, 10, 11, 31 |
-| 33 | The design of a swap, then the first swap | `switchback` | 32 |
+| 33 | The shared comparer lifted out of the switchback tests; its directed tests turned into saved cases | `switchback` | 4 |
 | 34 | Code for each remaining unit | one task per unit, added when its note exists | 31 and that unit's answer key |
-| 35 | Each unit finished: swapped, scaffolding deleted, brought to the standard | one task per unit | that unit's code, 33 |
+| 35 | Each unit finished: landed on the main branch beside today's package, comparison frozen, brought to the standard | one task per unit | that unit's code |
 
-Order within the answer keys: 6 to 11 first, since the core and the first swap wait on them; then 12 to 17, which the feature map says can be coded beside each other; then the rest.
+Order within the answer keys: 6 to 11 first, since the core and the first unit to land wait on them; then 12 to 17, which the feature map says can be coded beside each other; then the rest.
 
 ## Batches for the owner
 

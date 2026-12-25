@@ -2,7 +2,9 @@
 
 Today's package is the 358 Python files under `increment/` at tag `answer-key-2026-12-25`: **252,845 lines**, counted as `wc -l` counts them. Every file is placed in exactly one of three groups: a **unit** (a feature, or a coherent part of one, that one agent can rewrite), **shared machinery** (what a rewrite replaces with the core in `pilot/incr/`), or **other**. Paths below are relative to `increment/`.
 
-Files were placed by following imports from each unit's public calls, then checked by running the guide's examples under line coverage (`coverage` 7.15) and looking at which function bodies ran. A file with no mark ran in its own unit's run (a file with no functions counts as run when that run imported it). **‡** means it ran, but only in a run made for another unit. **†** means no run reached its function bodies: it is placed from its imports and its name, not from running it. The scripts and their output are described in `/tmp/inc-rb/reports/features.md`.
+Files were placed by following imports from each unit's public calls, then checked by running the guide's examples under line coverage (`coverage` 7.15) and looking at which function bodies ran. A file with no mark ran in its own unit's run (a file with no functions counts as run when that run imported it). **‡** means it ran, but only in a run made for another unit. **†** means no run reached its function bodies: it is placed from its imports and its name, not from running it.
+
+The scripts that produce this file are in `pilot/features/_map/`: `assignment.py` is the list that places every file, `text.py` holds the hand-written columns, and the others count lines and imports, run the examples under coverage and write the tables. From the repository root, `.venv/bin/python pilot/features/_map/regenerate.py SCRATCH` rewrites this file and keeps its measurements in the directory `SCRATCH` (it reruns every example, which takes a few minutes), and `.venv/bin/python pilot/features/_map/verify.py` checks that every file under `increment/` appears below exactly once with its `wc -l` count and that the totals add up.
 
 ## 1. Units
 
@@ -77,11 +79,17 @@ Three sets of large files sit in units although almost every run loads them, bec
 
 ## 3. Order of work
 
-**Done.** `plain`, and the parts named in the status column of `planning`, `warehouse`, `switchback`, `segments` and `cuped`.
+The programme is [REBUILD.md](REBUILD.md) and its tasks are in [REBUILD-PLAN.md](REBUILD-PLAN.md). This section says what the units' dependencies allow inside it.
 
-*Depends on* in the table, and the waits below, are what a unit needs for its main result. Today's files also import one another for combined uses (encouragement with CUPED, by segment or under sequential monitoring, for example); a combination waits for both of its units. The measured import counts between units are in the report.
+**Tried so far.** `plain` is a first pilot (`pilot/incr/`, `pilot/RESULT.md`). It left things out and changed conventions, so it is to be redone faithfully, as the core (plan tasks 6 and 31). The parts of `planning`, `warehouse`, `segments` and `cuped` named in the status column belong to that pilot and are redone with it. Switchback analysis is written fresh and gives today's results (`pilot/RESULT-switchback.md`); its power analysis and its warehouse source are still to do (plan tasks 9 to 11 and 32).
 
-**Can start now, side by side.** These depend on nothing but the plain path, or on nothing at all:
+**Can start now, in any order: the answer key for every unit.** An answer key is today's saved results and the proven method note ([RECIPE.md](RECIPE.md)). The work reads today's package and writes only its own unit's files, so no unit's answer key waits for another's.
+
+**No unit's code starts before the core and the API page (`pilot/API.md`).** The two tables below order the code after that.
+
+*Depends on* in the table, and the waits below, are what a unit needs for its main result. Today's files also import one another for combined uses (encouragement with CUPED, by segment or under sequential monitoring, for example); a combination waits for both of its units. The measured import counts between units are in `SCRATCH/summary.json`, under each unit's `static_deps`.
+
+**Code that can be written side by side once the core exists.** These thirteen depend on nothing but the plain path, or on nothing at all:
 
 | Unit | Lines | Note |
 |---|---|---|
@@ -92,27 +100,27 @@ Three sets of large files sit in units although almost every run loads them, bec
 | `winsor` | 3,031 | The percentile cap draws random numbers; the fixed cap does not. |
 | `bayes` | 2,060 |  |
 | `quantile` | 930 | Its sizing code sits in `power/core.py`; do it with or after `planning`. |
-| `decisions` | 6,934 | Many later units meet it; do it early. Its sequential and switchback procedures meet those units. |
+| `decisions` | 6,934 | The plan builds it with the core (task 31), since many later units meet it. Its sequential and switchback procedures meet those units. |
 | `srm-health` | 2,600 |  |
-| `planning` | 7,446 | Finish what `incr/planning.py` lacks. |
+| `planning` | 7,446 | The plan builds it with the core (task 31). |
 | `encouragement` | 2,683 | Guardrail and family rows wait for `decisions`. |
 | `observational` | 7,613 | Family rows wait for `decisions`. |
 | `absorption` | 629 | Only if the owner wants it. |
 
-**Must wait for another unit.**
+**Code that must also wait for another unit.**
 
 | Unit | Lines | Waits for | Why |
 |---|---|---|---|
-| `segments` | 7,734 | `decisions` | The correction across segments is a decision-plan family. The uncorrected part is already in `plain`. |
+| `segments` | 7,734 | `decisions` | The correction across segments is a decision-plan family. The first pilot has the uncorrected part. |
 | `days` | 4,951 | `segments`, `decisions` | Daily and as-of rows are built in `breakout/estimates.py` beside the segment rows. |
 | `custom-comparisons` | 1,112 | `segments`, `days` | Its run executes 525 lines of `breakout/estimates.py` and 513 of `_day_axis.py`; a whole-experiment comparison needs only `plain`. |
 | `heterogeneity` | 3,802 | `segments`, `decisions` | It works on a segment result. |
 | `cate-targeting` | 7,160 | `observational` | It imports the observational encoding, overlap, learner and cross-fitting files. |
 | `sequential` | 13,296 | `decisions`; `planning` for sizing | A sequential plan is registered inside the decision plan; `power/core.py` calls the sequential sizing. |
-| `switchback-planning` | 9,174 | `planning` | `switchback` itself is done. |
+| `switchback-planning` | 9,174 | `planning` | Switchback analysis itself is already written fresh. |
 | `specification` | 2,186 | the units whose options it accepts | A first version needs only `plain`; it grows with each unit. |
 | `store` | 1,212 | `specification`, `decisions` | A saved run records its registration and the decision log. |
-| `warehouse` | 19,550 | `days`, `cuped`, `sequential` for their warehouse routes | The plain warehouse path is done. YAML definitions, filters, joins, triggers and null policies need nothing else and can start now; the daily, CUPED and sequential routes wait for those units. |
+| `warehouse` | 19,550 | `days`, `cuped`, `sequential` for their warehouse routes | The first pilot has the plain warehouse path. YAML definitions, filters, joins, triggers and null policies need only the core; the daily, CUPED and sequential routes wait for those units. |
 | `metric-trends` | 1,649 | `warehouse` | Only if the owner wants it. |
 | `artifacts` | 12,247 | `warehouse` | It publishes what the warehouse path builds, with parts for `sequential`, `cuped` and `days`. |
 | `sitewide` | 1,852 | `warehouse` | Site volume is read in the warehouse; the reference example also publishes an artifact. |
@@ -124,7 +132,7 @@ Three sets of large files sit in units although almost every run loads them, bec
 | Unit | Lines | Parts |
 |---|---|---|
 | `warehouse` | 19,550 | definitions: YAML loading, binding, fact and dimension resolution 2,194; the panel in SQL: builders, session, the SQL reader 9,704; the definitions reader 7,652 |
-| `switchback` | 15,363 | analysis on dataframes (done) 13,232; the warehouse source (not done) 2,131 |
+| `switchback` | 15,363 | analysis on dataframes (written fresh) 13,232; the warehouse source (not yet written) 2,131 |
 | `sequential` | 13,296 | registration, state and capture 5,613; the tests themselves 4,736; sizing 2,947 |
 | `overlap` | 12,479 | two experiments 5,694; the scan over many pairs 6,785 |
 | `artifacts` | 12,247 | format, extensions and hashes 7,547; publishing 1,544; reading 3,156 |

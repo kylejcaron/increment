@@ -9,7 +9,7 @@ There is one fix round and one re-check after it. Fix what is yours completely; 
 The first line of this brief, `Part: <name>`, says which files are yours:
 
 - `Part: code`: the note `pilot/features/{feature}/method.md` and everything under `pilot/incr/{feature}/`. Where the spec's "Files and owners" table splits the code, the part named there, and the note belongs to the part the table gives it to.
-- `Part: tests`: `pilot/tests/{feature}_support.py` and `pilot/tests/test_{feature}_*.py`. You still do not read the note, the implementation or the reviewer's planted-defect scripts. You may read the review report and the probe scripts that call both packages through public calls only.
+- `Part: tests`: `pilot/tests/{feature}_support.py` and `pilot/tests/test_{feature}_*.py`, and you may append directed cases to the reference script (common rule 2). You still do not read the note, the implementation or the reviewer's planted-defect scripts. You may read the review report and the probe scripts that call both packages through public calls only. The shared comparer `pilot/tests/compare_support.py` is not yours: a rule it lacks goes to the coordinator.
 
 Without that line, ask which part you are before you start. The other part works at the same time; do not edit its files.
 
@@ -28,15 +28,15 @@ Your findings are those whose cause the review places in your files, and those t
 
 ## For each addition, tests part
 
-1. Add to the comparison what the spec's new section adds to "What must match".
-2. Add one directed case for each behaviour the review showed the tests could not see, built from the reviewer's own inputs, run on both packages, with no expected value written by hand.
-3. Prove each addition on your stand-in built on today's package: everything passes, and a stand-in with the matching defect fails and names the field.
-4. Say which surviving planted defects still have no case, and which cases have no planted defect of yours.
+1. Add to your adapter, row keys and compared columns what the spec's new section adds to "What must match".
+2. For each behaviour the review showed the tests could not see, append one directed case to the reference script, built from the reviewer's own input, and save it. It is a saved call like the rest; no expected value is written by hand.
+3. The proof that an addition can fail is the review's planted defect, as for every other test: the re-check plants the same defects again. You build no stand-in and plant nothing. Say for each addition which defect of the review it is meant to catch.
+4. Say which surviving planted defects still have no case.
 
 ## Acceptance
 
 - Every earlier proof of your part still gives its earlier result.
-- `cd {worktree}/pilot && {worktree}/.venv/bin/python -m pytest tests -q -k {feature}` passes, and `{worktree}/.venv/bin/python tests/{feature}_support.py` ends `mismatches: 0`. Run both again at the end: the other part changes files while you work. Fix what is yours; report the rest with its owner.
+- `cd {worktree}/pilot && {worktree}/.venv/bin/python -m pytest tests -q -k {feature}` passes, and `{worktree}/.venv/bin/python tests/compare_support.py {feature}` ends `mismatches: 0`. Run both again at the end: the other part changes files while you work. Fix what is yours; report the rest with its owner.
 - Lint is clean on your files; `import incr.{feature}` loads no `increment` or `pydantic`; the whole pilot suite passes.
 
 ## Report, at `{scratch}/reports/fix-<part>.md`

@@ -10,11 +10,11 @@ One feature has been rebuilt this way. Switchback analysis, written fresh from a
 
 The owner's words for the new code: "rapid lean test suite, decoupled, great architecture, easy human API."
 
-- Every feature the owner wants kept runs on the core, reproduces today's results on its saved reference and on random inputs, and has replaced its old code in the package.
+- Every feature the owner wants kept runs on the core and reproduces today's results on its saved reference and on random inputs, and the rebuilt package has then replaced today's in one release.
 - The rebuilt package meets the engineering standard the owner adopted: a small set of names, a narrow default result, few refusal codes, any documented call within its time budget, a fast test lane within two minutes.
 - Nothing a feature does today is left out unless the owner said so for that item.
 
-Reproducing today's results is the first half of a unit, not the whole of it. A unit is done when it has also been swapped in, its comparison scaffolding has been deleted, and it meets the scorecard below.
+Reproducing today's results is the first half of a unit, not the whole of it. A unit is done when it has also landed on the main branch beside today's package, its lasting tests run without today's package, and it meets the scorecard below.
 
 ## The scorecard
 
@@ -24,7 +24,7 @@ Every unit's result page reports these, measured the same way each time, with th
 |---|---|---|
 | Rapid tests | seconds for the unit's kept tests on one core | 5 |
 | Lean tests | kept test lines, without the saved reference | at most the unit's source lines |
-| Tests stand alone | kept tests that need today's package to run | none after the swap |
+| Tests stand alone | lasting tests that need today's package to run | none; the checks against today's package sit apart and go at the cutover |
 | Easy API | public names the unit adds; keywords of its main call; lines of its first example | follows `pilot/API.md`; reported |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12 columns; 30 codes, 50 for the whole package |
 | Decoupled | imports from other units | none: a unit imports the core and itself |
@@ -43,8 +43,8 @@ So the API is designed once, from the user's side, before the other units' code 
 
 After a unit reproduces today's results:
 
-1. **Swap.** Its new code replaces its old code in the package, by one pull request.
-2. **Delete the scaffolding.** The comparison is frozen into saved cases written in the new API; the script written against today's API, the adapter and the live comparisons with today's package are deleted.
+1. **Land.** Its code, its tests and its guide reach the main branch beside today's package, by one pull request the owner merges. Nothing of today's package changes.
+2. **Freeze the comparison.** Its lasting tests become saved cases written in the new API, with expected values taken from today's package, and run without it. The checks that need today's package (the script of today's calls, the adapter, the random comparison) move to one folder that is deleted at the cutover; until then they show when today's package has drifted.
 3. **Bring it to the standard.** Its numbers move to the standard's arithmetic and its speed to the limit, each change that alters a result listed for the owner.
 
 ## How one feature is rebuilt
@@ -83,22 +83,32 @@ The core is built by rebuilding the plain A/B path faithfully. The first pilot o
 1. **Setup.** The contributor rules on the main branch; the recipe; the feature map.
 2. **Answer keys for every unit.** The saved reference and the proven method note. Several agents at once: the work reads today's package and writes only its own unit's files.
 3. **The human API page,** tested on a fresh reader and shown to the owner.
-4. **The plain path and the core,** by one lane, to that page. **Switchbacks finished** (power analysis, warehouse reading) by another, brought to that page, then swapped into the package as the first swap.
+4. **The plain path and the core,** by one lane, to that page. **Switchbacks finished** (power analysis, warehouse reading) by another and brought to that page; the first unit to land on the main branch.
 5. **The other units' code,** three or four at a time, each on its own branch from the integration branch `pilot/rebuild`, merged back by the coordinator when its tests pass.
-6. **Each unit finished:** swapped into the package by its own pull request, its scaffolding deleted, its numbers brought to the standard.
+6. **Each unit finished:** landed, its comparison frozen, its numbers brought to the standard.
+7. **The cutover,** once: the rebuilt package replaces today's.
 
 Steps 2 and 3 run side by side. Steps 4 and 5 wait for the API page; step 5 waits for the core.
 
-## Swapping a unit into the package
+## How the new package replaces today's
 
-Not designed yet, and the largest open question. A swap has to decide whether today's public calls keep their names and result shapes and delegate to the new code, or whether the new surface replaces them at once. It is designed on switchbacks, with a second opinion, before the first swap, and that design gets its own section here. The owner merges every swap.
+Proposed, with an independent second opinion; the owner decides. Work proceeds this way because it changes nothing a user has and closes no other choice.
+
+**New beside old, then one cutover.** The rebuilt package grows on the main branch as its own import package, outside `increment/` and never importing it. Today's package and every one of its public calls stay exactly as they are until every kept feature is rebuilt. Then one alpha release deletes today's package, gives the rebuilt one its name, and ships a migration table. A user changes their code once, or pins the last release before it.
+
+Why not feature by feature: today's features cannot be removed one at a time. Shared files import each feature's classes at the top (`increment/_evidence_dispatch.py`, `increment/readouts/_contrast_scope.py` and fifteen more for switchbacks alone), only two of the 31 units stand alone, and a rebuilt feature lacks rendering, saving and the dashboard until those units exist. Why not keep today's calls as wrappers around the new code: a wrapper has to return today's result classes, columns and refusal codes, which is the bulk the rebuild removes, and the repository asks for deprecation periods only from 1.0.0.
+
+What this costs: both packages and both test suites sit in the repository until the cutover, and a change to today's package after a unit is rebuilt has to be made in the new code too. The saved reference scripts show what was missed.
+
+What would change it, and only the owner knows: someone outside depending on today's calls or saved files (then today's modules stay for one release after the new API is whole); wanting the new API usable before it is complete (then it ships as a labelled preview under a name he picks).
 
 ## What stays with the owner
 
 - Merging any pull request into the main branch.
 - Approving what a rewrite does not carry, unit by unit, in one table per batch.
 - Keeping or correcting behaviour that looks like a defect.
-- Public names and conventions.
+- Public names and conventions, and the page that proposes them.
+- The cutover: its release, its version number, the final import name, and deleting today's package.
 
 ## Verification
 
@@ -110,10 +120,10 @@ Not designed yet, and the largest open question. A swap has to decide whether to
 
 | Check | What can go wrong | What is done about it |
 |---|---|---|
-| First use | Users see nothing for weeks | The first swap, switchbacks, comes in step 3, not at the end |
-| Real numbers | About twenty units, two lanes each for an answer key, thirty to sixty minutes a lane; one twelve-core machine | Five or six lanes at a time; each lane's deliverable is checked by rerunning one command |
-| Routine noise | The main branch keeps changing under other work | References are saved at the tag. A reference script rerun on a newer commit lists exactly the behaviour to bring over before a swap |
+| First use | Users see nothing until the cutover | By choice: nothing of theirs breaks until then. The owner can ship the new API early as a preview |
+| Real numbers | 31 units, two lanes each for an answer key, thirty to sixty minutes a lane; one twelve-core machine | At most four lanes at a time; each lane's deliverable is checked by rerunning one command |
+| Routine noise | The main branch keeps changing under other work | References are saved at the tag. A reference script rerun on a newer commit lists exactly the behaviour to bring over |
 | Not proven is not broken | A unit misses its size line | It is reported as measured and decided by the owner; it is not dropped |
-| Recovery | A rewrite goes wrong | Each unit is one folder on a branch; each swap is one pull request |
+| Recovery | A rewrite goes wrong | Each unit is one folder on a branch, landed by one pull request; before the cutover, deleting a folder undoes it |
 | Many hands | Lanes collide, or each builds its own basics | Separate files per lane, one integration branch, one owner for the core |
 | Usual way | A big rewrite replaces a working system in one step | Replace piece by piece, each checked against the old system while it still runs |

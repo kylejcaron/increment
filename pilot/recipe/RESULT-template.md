@@ -3,7 +3,7 @@
 <!-- Written by the coordinator after the re-check and measured again after steps 8, 9 and 10. Every figure comes from a command in `pilot/RECIPE.md` or in a lane's or the reviewer's report. Replace each <...>; delete this comment. -->
 **Question.** Written fresh from the method on the small core, does `{feature}` give today's results, how large is it, and what has to be left out?
 
-**Answer: <one sentence>.** <Which lines fixed beforehand are met.> The requirements are in [SPEC.md](SPEC.md) and the method in [method.md](method.md). The unit stands at: <reproduces today's results | swapped in | scaffolding deleted | at the standard>. It is done only at the last.
+**Answer: <one sentence>.** <Which lines fixed beforehand are met.> The requirements are in [SPEC.md](SPEC.md) and the method in [method.md](method.md). The unit stands at: <reproduces today's results | landed beside today's package | comparison frozen | at the standard>. It is done only at the last.
 
 ## The scorecard
 
@@ -13,10 +13,10 @@ Measured with the commands in `pilot/RECIPE.md`, on <date>, at commit <sha>.
 |---|---|---|---|---|
 | Rapid tests | seconds for the unit's kept tests on one core | 5 | <s> | <yes or no> |
 | Lean tests | kept test lines, without the saved cases | at most the source lines | <n> against <n> | <> |
-| Tests stand alone | kept tests that need today's package | none after step 9 | <n> of <n> | <> |
+| Tests stand alone | lasting tests that need today's package | none | <n> of <n> | <> |
 | Easy API | public names; keywords of the main call; lines of its first example | follows `pilot/API.md` | <n>; <n>; <n> | <> |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12; 30 | <n>; <n>; <n> | <> |
-| Decoupled | imports from other units | none | <list or none> | <> |
+| Decoupled | imports from other units, and of today's package | none | <list or none> | <> |
 | Fast | seconds for one documented call at 1,000 and at 1,000,000 rows | 2 at a million | <s>; <s> (today <s>; <s>) | <> |
 | Small | source lines and statements against today's | <the spec's line> | <n> and <n> against <n> and <n> | <> |
 
@@ -26,8 +26,7 @@ Measured with the commands in `pilot/RECIPE.md`, on <date>, at commit <sha>.
 
 | Check | Size | Differences from today's package |
 |---|---|---|
-| The reference calls, through the adapter | <calls>, <fields> | <n> |
-| Directed cases | <n> | <n> |
+| The saved calls, through the adapter (directed cases among them) | <calls> (<n>), <fields> | <n> |
 | Random inputs, kept in the suite / run once | <n> / <n> | <n> |
 | The reviewer's own random inputs | <n> | <n>; largest relative difference <x> |
 | Defects planted by the reviewer | <n> | the kept tests catch <n> |

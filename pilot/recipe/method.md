@@ -8,6 +8,7 @@ A fresh implementation will be written from your note by people told not to copy
 
 - `pilot/features/{feature}/method.md`: formulas and tables, not prose. Its length is not a target (the switchback note is 594 lines for about 12,000 lines of today's code).
 - Throwaway scripts under `{scratch}/method/`.
+- You may append directed cases to the reference script and save its output again, as common rule 2 says. Change nothing else in it.
 
 ## Sources
 
@@ -46,14 +47,14 @@ At the top: the file keys, the notation, a table of **where the documents and th
 2. **A number that does not reproduce** means the note is wrong or incomplete. Fix the note, not the tolerance.
 3. **The comparison is live.** Show that a quantile off by 1e-12 and a count off by one are reported.
 4. **Plain floats.** Repeat the recomputation with float64 in place of each exact step, one step at a time. Report which calls move and by how much. This becomes the list for bringing the feature to the engineering standard later.
-5. **Rules no saved call reaches.** For each, run today's package on an input that reaches it and compare with your recomputation. Check that the input really reaches the rule: a level divided over four metrics does not test the level you typed.
-6. **Refusals.** Trigger each row of the table on today's package, or mark it "read, not run". A row read from code is the least reliable part of a note.
+5. **Rules no saved call reaches.** For each, append a directed case to the reference script: a call `directed.<name>` whose input reaches the rule. Save it, and recompute it like any saved call. Check that the input really reaches the rule: a level divided over four metrics does not test the level you typed.
+6. **Refusals.** Each row of the table is triggered by a saved call, appended if need be (several rows may share one call, as sub-results), or is marked "read, not run". A row read from code is the least reliable part of a note.
 7. **Citations.** A script checks that every `file:line` resolves.
 
 ## Report, at `{scratch}/reports/method.md`
 
 - What reproduces and to what precision, per group of calls; what does not.
-- The rules checked live; the refusal rows run and the rows only read; everything inferred.
+- The directed cases you appended, each with the rule it reaches; the refusal rows run and the rows only read; everything inferred.
 - The defect-looking behaviours and the document disagreements, each with evidence.
 - What plain floats change.
 - Which library routines the last digits depend on.

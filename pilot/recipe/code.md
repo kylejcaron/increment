@@ -34,16 +34,16 @@ If you share the step: when `types.py` is written and lint-clean, stop and reply
 1. **The kept tests**, when they exist:
    ```
    cd {worktree}/pilot && {worktree}/.venv/bin/python -m pytest tests -q -k {feature}
-   cd {worktree}/pilot && {worktree}/.venv/bin/python tests/{feature}_support.py
+   cd {worktree}/pilot && {worktree}/.venv/bin/python tests/compare_support.py {feature}
    ```
-   Work until the first passes and the second ends `mismatches: 0`. Never change a test, the support module, the reference script or a saved value; if a test seems wrong, say exactly where and why. A failure that comes from another part's files is reported with the call, the field and the structure that shows your side is right.
+   Work until the first passes and the second ends `mismatches: 0`. Yours is the first real run of these tests: they were written from the spec and never run on a stand-in, so a failure may be the adapter's fault. Never change a test, the adapter, the shared comparer, the reference script or a saved value. If a failure looks like the test's, report the call, the field and the sentence of the spec to the coordinator at once, and go on with the rest. A failure that comes from another part's files is reported with the call, the field and the structure that shows your side is right.
 2. **Your own proofs**, throwaway, under `{scratch}/code/`, each compared with today's package:
    - the note's recomputation with every number computed by your modules: the same totals, largest difference 0, or say which numbers differ and by how much;
    - a refusal check: for each refusal your files raise, an input that triggers it, today's package refusing the same input, the class by the spec's mapping, and a pickle and deepcopy round trip;
    - a larger random batch than the kept tests run, reporting any float that differs at all;
    - the data structure built from the same input on polars, pandas and pyarrow is equal field by field;
    - inputs with two faults: the same refusal class as today.
-3. `import incr.{feature}` loads no `increment` or `pydantic` module and no other unit (command E of `pilot/RECIPE.md` prints `[]`). Lint is clean. The whole pilot suite passes.
+3. `{worktree}/.venv/bin/python -m pytest tests/test_boundaries.py -q` passes from `{worktree}/pilot`: nothing in your files imports today's package or another unit. It reads the source, so also check that `import incr.{feature}` loads no `increment` or `pydantic` module. Lint is clean. The whole pilot suite passes.
 
 ## Report, at `{scratch}/reports/code.md` (`code-<part>.md` if you have a part)
 

@@ -27,13 +27,13 @@ The feature is being written again on the small core `pilot/incr/` so that it gi
 ## Rules
 
 1. **Same behaviour first.** The target is today's results, oddities included. Where today's behaviour looks like a defect, reproduce it and list it. Do not fix it.
-2. **The answer key does not move.** Never edit `increment/`, the reference script `pilot/cases/generate/{feature}_old.py` once it is saved, or the saved output `pilot/cases/{feature}_old.json.xz`. An expected value is never changed to match new code.
+2. **The answer key does not move; it only grows.** Never edit `increment/`. In the reference script `pilot/cases/generate/{feature}_old.py`, no saved call is changed or removed, and an expected value is never changed to match new code. A lane whose brief says so may append calls (directed cases, ids `directed.<name>`). Before saving again, `compare` against the saved output must print only lines whose field is `<call>`, one for each new call; then `write` the saved output and `compare` once more for 0 differences.
 3. **Run, do not read.** A statement about today's behaviour counts as checked only when you ran today's package on that exact case. Mark everything else "read, not run" or "inferred".
 4. **Nothing in scope is dropped to save lines.** Whatever is not carried is listed with what a user loses.
 5. **Sizes are measured, not targeted.** Report line counts. Never shorten code, a note or a test to meet a number.
 6. **The core has one owner.** Files directly under `pilot/incr/` are the core. If you need something the core lacks, or a change to a core file, say exactly what in your report. Tell the coordinator at once if it blocks you. Do not edit the core. A private piece you keep until the core has it is named in your report as shared-to-be; it is never an unnamed copy.
 7. **A unit imports only the core and itself.** Nothing under `pilot/incr/` imports `increment`, Pydantic or another unit's folder. Allowed there: numpy, scipy, narwhals, the standard library, the core and the unit's own modules. No new dependency.
-8. **Matching today is the first half.** The unit is done only when it has also been swapped into the package, its comparison scaffolding has been deleted and it meets the scorecard in `pilot/RECIPE.md`. Do not build anything that only the comparison needs into the new code.
+8. **Matching today is the first half.** The unit is done only when it has also landed on the main branch beside today's package, its lasting tests run without today's package and it meets the scorecard in `pilot/RECIPE.md`. Today's package is replaced once, at the end, not unit by unit. Do not build anything that only the comparison needs into the new code.
 
 ## Hard limits
 

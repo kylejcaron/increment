@@ -257,6 +257,8 @@ def differences(
     """Every (call, field, saved, current) that differs; a side without the field is ``<absent>``."""
     absent = "<absent>"
     out = []
+    # What would be saved, so a text enum equals its text and 1 does not equal True.
+    current = json.loads(json.dumps(current, allow_nan=False))
     for call_id in sorted(saved.keys() | current.keys()):
         if call_id not in saved or call_id not in current:
             out.append(
@@ -271,7 +273,7 @@ def differences(
         old, new = saved[call_id], current[call_id]
         for field in sorted(old.keys() | new.keys()):
             before, after = old.get(field, absent), new.get(field, absent)
-            if before == after:
+            if type(before) is type(after) and before == after:  # 1 and True differ
                 continue
             if (
                 ignore_digests

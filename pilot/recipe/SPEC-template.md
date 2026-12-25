@@ -44,11 +44,12 @@ The reference is the saved output of <N> public calls on today's package at tag 
 - **Refusals.** Every input today refuses is refused: <mapping of today's classes to the core's>. Each carries a non-empty field and way forward. Code names are free. A sub-case the adapter cannot express in the new surface is counted as not expressible, and listed.
 - **Random procedures.** <identical for the same seed, on each dataframe library; or what is compared instead>.
 - **Not compared, each counted in the result:** <other columns and views, prose, hashes, identifiers>.
-- **Beyond the saved calls**, a small seeded batch of random inputs for every variant is run through today's package and the new code and compared by the same rules. The tests are written by a lane that reads neither the note nor the code, and proven first on a stand-in built on today's package. No test per function.
+- **How it is compared.** Beyond the saved calls, a small seeded batch of random inputs for every variant is run through today's package and the new code and compared by the same rules. The rules above are the shared comparer's (`pilot/tests/compare_support.py`) and are the same for every unit. This unit supplies only its adapter, its row key and its compared columns. The tests are written by a lane that reads neither the note nor the code; they first run against the real code at integration, and the review's planted defects are the proof that they fail. No test per function.
 
 ## Directed cases
 
-- <one behaviour per line, each compared live with today's package; taken from the method report (rules no saved call reaches) and the reference report (where the saved calls are thin)>
+- Directed cases are saved calls, `directed.<name>` in the reference script, covered by the one reference test. More may be appended after this spec is committed, as long as `compare` shows every earlier call unchanged.
+- <call id>: <the behaviour it reaches; from the method report (a rule no other saved call reaches), the reference report (a thin spot) or, later, the review>
 
 ## How the result is read, fixed before the work
 

@@ -2,7 +2,7 @@
 
 One feature of today's package (`increment/`), called a unit, is written again on the core (`pilot/incr/`) and must give today's results. Today's package stays untouched as the answer key until then. This page is the whole procedure; the brief for each lane is a template under [recipe/](recipe/). The programme is described in [REBUILD.md](REBUILD.md).
 
-**Done means more than matching.** The owner wants "rapid lean test suite, decoupled, great architecture, easy human API". Reproducing today's results protects none of these by itself. A unit is done when it reproduces today's results (steps 1 to 7), has replaced its old code in the package, has had its comparison scaffolding deleted, has been brought to the engineering standard (steps 8 to 10), and meets the scorecard below.
+**Done means more than matching.** The owner wants "rapid lean test suite, decoupled, great architecture, easy human API". Reproducing today's results protects none of these by itself. A unit is done when it reproduces today's results (steps 1 to 7), has landed on the main branch beside today's package, has lasting tests that run without today's package, has been brought to the engineering standard (steps 8 to 10), and meets the scorecard below. The rebuilt package grows beside today's and replaces it in one cutover at the end; no unit's old code is deleted one at a time.
 
 ## Who
 
@@ -14,14 +14,17 @@ One feature of today's package (`increment/`), called a unit, is written again o
 
 | File | Holds | Step |
 |---|---|---|
-| `pilot/cases/generate/{feature}_old.py`, `pilot/cases/{feature}_old.json.xz` | the reference script (public calls on today's package) and its saved output at the pinned commit | 1 |
+| `pilot/cases/generate/{feature}_old.py`, `pilot/cases/{feature}_old.json.xz` | the reference script (public calls on today's package, directed cases included) and its saved output at the pinned commit | 1 |
 | `pilot/features/{feature}/method.md`, `SPEC.md`, `RESULT.md` | the method note, the spec, the result page | 2, 3, 7 |
-| `pilot/tests/{feature}_support.py` | the adapter from today's calls to the new surface, and the comparison rules | 4 |
-| `pilot/tests/test_{feature}_reference.py`, `test_{feature}_random.py`, `test_{feature}_directed.py` | the comparison tests | 4 |
+| `pilot/tests/{feature}_support.py` | the adapter from today's calls to the new surface, the unit's row keys and its compared columns; nothing else | 4 |
+| `pilot/tests/test_{feature}_reference.py`, `test_{feature}_random.py` | one test per saved call, and the seeded random comparison with today's package | 4 |
 | `pilot/incr/{feature}/`, with `types.py` as the contract file | the code | 5 |
-| `pilot/cases/{feature}.json.xz`, `pilot/tests/test_{feature}_cases.py` | the saved cases in the new API and their one test, which replace everything from steps 1 and 4 | 9 |
+| `pilot/cases/{feature}.json.xz`, `pilot/tests/test_{feature}_cases.py` | the lasting tests: the saved cases in the new API and their one test | 9 |
+| `pilot/tests/against_today/` | from step 9, every unit's checks that need today's package: the script of today's calls with its saved output, the adapter, the reference test and the random comparison. One folder, deleted at the cutover | 9 |
 
-Files directly under `pilot/incr/` are the core. `pilot/cases/generate/_record.py` is the recorder every reference script imports; like the core it has one owner and is not copied. Throwaway scripts, filled briefs and reports live outside the worktree, in the unit's scratch directory. The switchback files written before this layout stay where they are: `pilot/SPEC-switchback.md`, `pilot/switchback-method.md`, `pilot/RESULT-switchback.md`. Its script, saved output, tests and code already follow the layout.
+**Shared files, owned by the core lane and never copied or edited by a unit:** the core itself (files directly under `pilot/incr/`); the recorder every reference script imports (`pilot/cases/generate/_record.py`); and the comparer every unit's tests import (`pilot/tests/compare_support.py`, to be lifted from `pilot/tests/switchback_support.py`). The comparer holds what does not vary by unit: the comparison rules, the tally, the refusal checks, the summary and the scorecard timing. The value-by-value sweep of the rules is run once on it, not per unit.
+
+Throwaway scripts, filled briefs and reports live outside the worktree, in the unit's scratch directory. The switchback files written before this layout stay where they are: `pilot/SPEC-switchback.md`, `pilot/switchback-method.md`, `pilot/RESULT-switchback.md`. Its script, saved output, tests and code already follow the layout.
 
 ## The public surface
 
@@ -40,19 +43,19 @@ Save the filled copies as `{scratch}/briefs/<lane>.md`. A lane gets `common.md` 
 | # | Step | Who | Produces | Checked by |
 |---|---|---|---|---|
 | 1 | **Reference** | reference lane ([reference.md](recipe/reference.md)) | A script of public calls on today's package: the guide's examples, every documented option, unavailable results, refusals, each dataframe library, and the warehouse path where the unit has one. Its saved output at the pinned commit, tag `answer-key-2026-12-25`. | It reproduces with no difference in fresh processes. Changes planted in scratch copies of today's code are detected, or the miss is explained. The share of the unit's code it executes is measured and the rest accounted for. |
-| 2 | **Method note** | method lane ([method.md](recipe/method.md)) | What the unit computes, written so it can be implemented without reading today's code, every rule cited to `file:line`. It lists unavailable results, refusals, numerical care that changes outputs, behaviour that looks like a defect, and places where documents and code disagree. | A throwaway script that follows only the note recomputes saved results from raw inputs. Every rule that no saved call reaches is run against today's package, not only read. |
+| 2 | **Method note** | method lane ([method.md](recipe/method.md)) | What the unit computes, written so it can be implemented without reading today's code, every rule cited to `file:line`. It lists unavailable results, refusals, numerical care that changes outputs, behaviour that looks like a defect, and places where documents and code disagree. | A throwaway script that follows only the note recomputes saved results from raw inputs. Every rule that no saved call reaches is run against today's package, not only read: it becomes a directed case, a call appended to the reference script and saved. |
 | 3 | **Spec** | coordinator ([SPEC-template.md](recipe/SPEC-template.md)) | Scope and what is out; rules; the public surface, from `pilot/API.md`; what must match; directed cases; the lines for reading the result (size relative to today's lines; every compared call matches; no variant or metric kind dropped). | It is committed before any test or code. Later it only gains dated additions; nothing in it is relaxed. |
-| 4 | **Comparison tests** | comparison lane ([comparison.md](recipe/comparison.md)), which reads neither the note nor the code | The adapter; the reference calls run through it; random inputs against today's package; directed cases; checks on reasons, reliability warnings and refusals. | Proven on a stand-in built on today's package: everything passes, and each planted defect fails and names the field. |
+| 4 | **Comparison tests** | comparison lane ([comparison.md](recipe/comparison.md)), which reads neither the note nor the code | The adapter; one test that runs every saved call through it; random inputs against today's package. Reasons, reliability warnings and refusals are compared by the shared comparer. | They first run against the real code at integration in step 5; the defects planted in step 6 are the proof that they fail. There is no stand-in implementation. This gives up one thing: a fault in a test and a fault in the code are told apart only at integration. |
 | 5 | **Code** | code lane or lanes ([code.md](recipe/code.md)) | The unit on the core, written from the note, importing only the core and itself. The contract file between lanes is written first. Today's function bodies are not copied. | The comparison tests pass with no mismatch. The note's recomputation gives the same numbers through the modules. |
 | 6 | **Review, fix, re-check** | one reviewer who wrote none of it ([review.md](recipe/review.md)); then the owners of the files ([fix.md](recipe/fix.md)); then the same reviewer, scoped | Findings from thousands of random inputs beyond the tests, defects planted against the kept tests, a copy check, spec compliance and speed, and the three functions hardest to keep correct. Then the fixes. Then a verdict per finding. | Each finding has a reproduction through public calls on both packages. Each fix has a check that failed before and passes after. One round each: what is still open goes on the result page. |
 | 7 | **Result page** | coordinator ([RESULT-template.md](recipe/RESULT-template.md)) | The scorecard; what was checked; the lines fixed beforehand and whether they were met; what is not carried and what a user loses; what was carried although it looks like a defect; what stays open. | Every figure comes from a command below or in a lane's report. It is measured again after steps 8, 9 and 10. |
-| 8 | **Swap** | coordinator, by one pull request; the owner merges | The new code in place of the old code in the package. First the reference script is rerun on the newest commit of today's package; its differences are brought over. | The repository's full checks pass on the pull request. How today's public calls meet the new surface is designed on switchbacks first and is not settled here. |
-| 9 | **Delete the scaffolding** | the owner of the tests | The comparison frozen into saved cases written in the new API, with one test that replays them. Expected values come from the saved output and from today's package at the tag, never from the new code. Then the old-API script with its saved output, the adapter and the live comparisons are deleted. | No kept test needs today's package. The defects planted in step 4 still fail. The test rows of the scorecard are met. |
+| 8 | **Land** | coordinator, by one pull request; the owner merges | The unit's code, tests and guide on the main branch, beside today's package. Nothing of today's package changes. First the reference script is rerun on the newest commit of today's package; its differences are brought over. | The repository's full checks pass on the pull request, and it changes no file of today's package. |
+| 9 | **Freeze the comparison** | the owner of the tests | The lasting tests: saved cases written in the new API, with one test that replays them. Expected values are taken from today's package (its saved output, or a run at the tag), never from the new code. The checks that need today's package (the script of today's calls, the adapter, the random comparison) move to `pilot/tests/against_today/`. They are kept until the cutover, to show when today's package has drifted, and deleted then. | No lasting test needs today's package (command C). The defects the review planted and the comparison caught are still caught by the lasting tests, or the miss is listed. The test rows of the scorecard are met. |
 | 10 | **Bring it to the standard** | the code's owner, one owner decision at a time | Plain float64 inside the standard's operating range in place of each piece of exact arithmetic the result page lists, and speed within the limit. A list for the owner of every result that changes, with the size of the change. | The saved cases still pass on every value not on that list. Each entry on the list is the owner's decision, recorded beside the value it changes. |
 
-Step 2 needs the saved output of step 1. Steps 4 and 5 run side by side once the spec is committed. A step passes when the coordinator has rerun its proof and seen the same last lines; the coordinator then commits that step's files and nothing else. Steps 8 to 10 have no brief template yet.
+Step 2 needs the saved output of step 1. Steps 4 and 5 run side by side once the spec is committed. A step passes when the coordinator has rerun its proof and seen the same last lines; the coordinator then commits that step's files and nothing else. Steps 8 to 10 have no brief template yet. The cutover is not a step of any unit: when every kept unit has landed, one release deletes today's package and `pilot/tests/against_today/`, and gives the rebuilt package its name.
 
-The engineering standard (`docs/development/engineering-standard.md`) splits in two. Its surface (names, a default result of at most 12 columns, refusal classes and few codes) is followed from step 3. Its numbers (float64 at 1e-9, the operating range) wait for step 10, because steps 1 to 7 must first reproduce today's results, which can need exact arithmetic or inputs outside that range.
+The engineering standard (`docs/development/engineering-standard.md`, which reaches this branch with the contributor-rules change on `chore/adopt-engineering-standard`) splits in two. Its surface (names, a default result of at most 12 columns, refusal classes and few codes) is followed from step 3. Its numbers (float64 at 1e-9, the operating range) wait for step 10, because steps 1 to 7 must first reproduce today's results, which can need exact arithmetic or inputs outside that range.
 
 ## The scorecard
 
@@ -62,23 +65,23 @@ Every result page reports these, measured the same way, with the limit beside th
 |---|---|---|---|
 | Rapid tests | seconds for the unit's kept tests on one core | 5 | A |
 | Lean tests | kept test lines, without the saved cases | at most the unit's source lines | B |
-| Tests stand alone | kept tests that need today's package | none after step 9 | C |
+| Tests stand alone | lasting tests that need today's package | none; the checks against today's package sit apart in `pilot/tests/against_today/` | C |
 | Easy API | public names; keywords of the main call; lines of its first example in `pilot/API.md` | follows `pilot/API.md`; reported | D; count the example's lines |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12; 30, and 50 for the whole package | D, G |
-| Decoupled | imports from other units | none | E |
+| Decoupled | imports from other units, and of today's package | none | E |
 | Fast | seconds for one documented call at 1,000 and at 1,000,000 rows | 2 at a million | G |
 | Small | source lines and statements against today's | the line fixed in the unit's spec | F |
 
-Run from `{worktree}/pilot` with `PY={worktree}/.venv/bin/python` and `F={feature}`:
+Run from `{worktree}/pilot` with `PY={worktree}/.venv/bin/python` and `F={feature}`. A, B and C measure the unit's tests outside `tests/against_today/`: the comparison tests until step 9, the lasting tests after it.
 
 ```
-A  $PY -m pytest tests -q -k $F                      # the seconds on the last line; no -n
-B  cat tests/${F}_support.py tests/test_${F}_*.py | wc -l
-C  $PY -c "import sys, pytest; sys.modules['increment'] = None; sys.exit(pytest.main(['tests', '-q', '-k', '$F']))"   # the number failed
+A  $PY -m pytest tests -q -k $F --ignore=tests/against_today   # the seconds on the last line; no -n
+B  cat tests/*${F}_*.py | wc -l                      # the shared comparer is not a unit's lines
+C  $PY -c "import sys, pytest; sys.modules['increment'] = None; sys.exit(pytest.main(['tests', '-q', '-k', '$F', '--ignore=tests/against_today']))"   # the number failed
 D  $PY -c "import inspect, incr.$F as m; print(len(m.__all__), 'names', sum(inspect.isclass(getattr(m, n)) for n in m.__all__), 'classes', len(inspect.signature(m.MAIN).parameters), 'parameters')"   # MAIN: the main call named in the spec
-E  $PY -c "import pathlib, re, sys; u = sys.argv[1]; d = {p.name for p in pathlib.Path('incr').iterdir() if p.is_dir()} - {u, '__pycache__'}; print(sorted({m for p in pathlib.Path('incr', u).rglob('*.py') for m in re.findall(r'^\s*(?:from|import)\s+incr\.(\w+)', p.read_text(), re.M)} & d))" $F   # [] is none
+E  $PY -m pytest tests/test_boundaries.py -q         # passes: nothing imports today's package, and no unit imports another; a failure lists each file and import
 F  $PY -c "import ast, pathlib, sys; f = [q for a in sys.argv[1:] for p in [pathlib.Path(a)] for q in (sorted(p.rglob('*.py')) if p.is_dir() else [p])]; t = [q.read_text() for q in f]; print(len(f), 'files', sum(len(s.splitlines()) for s in t), 'lines', sum(isinstance(n, ast.stmt) for s in t for n in ast.walk(ast.parse(s))), 'statements')" incr/$F   # again with today's files of the unit as arguments
-G  $PY tests/${F}_support.py --scorecard             # refusal codes, default columns, seconds at both sizes; after step 9: tests/test_${F}_cases.py --scorecard
+G  $PY tests/compare_support.py $F --scorecard       # refusal codes, default columns, seconds at both sizes
 ```
 
 ## Rules
@@ -89,8 +92,8 @@ G  $PY tests/${F}_support.py --scorecard             # refusal codes, default co
 4. **The spec and its lines are committed before the code**, because only an earlier commit shows the lines were not fitted to the outcome.
 5. **The comparison covers reasons, reliability warnings and the way forward of a refusal, not only numbers, and includes random inputs**, because the first review found its gaps in exactly those places.
 6. **Where a published procedure fixes every step, the note states the procedure and its constants and the code follows the note.** The result names the functions that end up the same as today's, because such code cannot honestly differ and must be declared, not disguised.
-7. **Shared pieces live in the core and have one owner.** A unit imports only the core and itself. If it needs something the core lacks it asks for it through the coordinator; a private piece kept meanwhile is named on the result page as shared-to-be, because unnamed copies drift apart.
+7. **Shared pieces live in the core and have one owner.** A unit imports only the core and itself (`pilot/tests/test_boundaries.py` checks it for every unit). If it needs something the core lacks it asks for it through the coordinator; a private piece kept meanwhile is named on the result page as shared-to-be, because unnamed copies drift apart.
 8. **Lanes own separate files, do not commit and do not touch the tracker; the coordinator commits after each green step**, because lanes working side by side would otherwise overwrite each other and the history would not show the order.
 9. **Sizes are measured, not targeted.** No lane shortens code to meet a number, because a targeted size no longer measures anything. A scorecard limit that is missed is reported with the step that will meet it.
-10. **The reference script is also the change detector.** Rerun on a newer commit of today's package, its differences are the list of behaviour to bring over before the swap, because today's package keeps moving while the rewrite is checked against a pinned commit.
+10. **The reference script is also the change detector.** Rerun on a newer commit of today's package, its differences are the list of behaviour to bring over before the unit lands and again before the cutover, because today's package keeps moving while the rewrite is checked against a pinned commit.
 11. **A statement about today's behaviour counts only when today's package was run on that exact case**, because the one wrong rule in the first note rested on a check that did not reach the case it named.
