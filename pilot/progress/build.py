@@ -97,6 +97,15 @@ STAGES: tuple[tuple[str, str, str, str], ...] = (
     ("Checked", "Checked", "reviewing the rebuilt code", "writing up the review"),
 )
 HOME_LINE = "This page lives in the Orca workspace 'Rebuild progress'."
+# The three hand-kept lists of decisions: key in state.json, anchor, title, line under the title.
+DECISIONS = (
+    ("decided_for_you", "decided", "Decided for you", "Say if you disagree."),
+    ("being_decided", "deciding", "Being decided now", ""),
+    ("still_yours", "yours", "Still yours", ""),
+)
+PENDING = "Waiting on you now"
+# The plain A/B test is the core itself: the files directly in this folder, not a folder of its own.
+CORE_CODE = "pilot/incr/*.py"
 NAME_GAP = " · "  # feature names contain commas
 FOLD_OVER = 6  # a list of names longer than this is folded
 STATE_WORDS = {
@@ -157,13 +166,22 @@ class Disk:
     now: float
 
     def committed(self, rel: str) -> bool:
+        if rel == CORE_CODE:
+            return any(core_file(path) for path in self.tracked)
         if rel.endswith("/"):
             return any(path.startswith(rel) for path in self.tracked)
         return rel in self.tracked
 
     def exists(self, rel: str) -> bool:
+        if rel == CORE_CODE:
+            return any(self.root.glob(rel))
         path = self.root / rel
         return newest(path) > 0.0 if rel.endswith("/") else path.is_file()
+
+    def changed(self, rel: str) -> float:
+        if rel == CORE_CODE:
+            return max((newest(path) for path in self.root.glob(rel)), default=0.0)
+        return newest(self.root / rel)
 
     def recent(self, when: float) -> bool:
         return self.now - when <= WINDOW
@@ -211,7 +229,7 @@ class Page:
     steps: tuple[Step, ...]
     working: tuple[tuple[str, tuple[str, ...]], ...]
     groups: tuple[tuple[str, tuple[Feature, ...]], ...]
-    waiting: tuple[tuple[str, str], ...]
+    decisions: dict[str, tuple[tuple[str, bool], ...]]  # text, and whether it waits on the owner
     sizes: tuple[SizeRow, ...]
 
 
@@ -242,6 +260,10 @@ def newest(path: Path) -> float:
     return best
 
 
+def core_file(path: str) -> bool:
+    return path.startswith("pilot/incr/") and path.endswith(".py") and path.count("/") == 2
+
+
 def tracked_files(root: Path) -> frozenset[str]:
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", "pilot"],
@@ -265,9 +287,19 @@ def stage_paths(short: str) -> tuple[str, ...]:
         f"pilot/cases/{short}_old.json.xz",
         f"pilot/features/{short}/method.md",
         f"pilot/tests/test_{short}_reference.py",
-        f"pilot/incr/{short}/",
+        CORE_CODE if short == "plain" else f"pilot/incr/{short}/",
         f"pilot/features/{short}/RESULT.md",
     )
+
+
+def code_exists(short: str, disk: Disk) -> bool:
+    """Whether a feature's rebuilt code is on disk.
+
+    The core as it stands is a first pilot that is being redone, so for the plain A/B test it
+    counts only once that feature's result page exists.
+    """
+    paths = stage_paths(short)
+    return disk.exists(paths[3]) and (short != "plain" or disk.exists(paths[4]))
 
 
 def helper_paths(short: str) -> tuple[tuple[int, str], ...]:
@@ -313,10 +345,12 @@ def scratch_changes(folder: Path, skip: frozenset[str]) -> dict[int | None, floa
 
 def read_feature(short: str, name: str, disk: Disk) -> Feature:
     paths = stage_paths(short)
-    changed = [newest(disk.root / path) for path in paths]
+    changed = [disk.changed(path) for path in paths]
     for stage, path in helper_paths(short):
         changed[stage] = max(changed[stage], newest(disk.root / path))
+    coded = code_exists(short, disk)
     committed = [disk.committed(path) for path in paths]
+    committed[3] = committed[3] and coded
     first_open = committed.index(False) if False in committed else None
     skip = SCRATCH_SKIP.get(short, frozenset())
     for stage, when in scratch_changes(disk.scratch / short, skip).items():
@@ -327,7 +361,7 @@ def read_feature(short: str, name: str, disk: Disk) -> Feature:
     for stage, path in enumerate(paths):
         if committed[stage]:
             states.append("done")
-        elif disk.exists(path):
+        elif coded if stage == 3 else disk.exists(path):
             states.append("checking")
         else:
             states.append("working" if disk.recent(changed[stage]) else "none")
@@ -346,16 +380,16 @@ def load_state(path: Path) -> tuple[dict, str]:
     except FileNotFoundError:
         data = None
     except (OSError, ValueError):
-        return {}, (
-            "The hand-kept notes could not be read, so the steps and the waiting list below "
-            "show only what the files can tell."
-        )
+        return {}, NO_NOTES.format("could not be read")
     if not isinstance(data, dict):
-        return {}, (
-            "The hand-kept notes are missing, so the steps and the waiting list below show "
-            "only what the files can tell."
-        )
+        return {}, NO_NOTES.format("are missing")
     return data, ""
+
+
+NO_NOTES = (
+    "The hand-kept notes {}, so the steps below show only what the files can tell and the "
+    "decisions are not listed."
+)
 
 
 def today_lines(features_md: Path) -> dict[str, int]:
@@ -369,17 +403,23 @@ def today_lines(features_md: Path) -> dict[str, int]:
     return {entry: int(count.replace(",", "")) for entry, count in found}
 
 
-def code_lines(folder: Path) -> int:
+def code_lines(root: Path, rel: str) -> int:
+    """Lines of a feature's code: every file in its folder, or the core's own files."""
+    if rel == CORE_CODE:
+        files = list(root.glob(rel))
+    else:
+        files = [
+            Path(parent, name)
+            for parent, _, names in os.walk(root / rel)
+            for name in names
+            if name not in IGNORED_NAMES and not name.endswith(".pyc")
+        ]
     total = 0
-    for parent, dirs, files in os.walk(folder):
-        dirs[:] = [name for name in dirs if name not in IGNORED_NAMES]
-        for name in files:
-            if name in IGNORED_NAMES or name.endswith(".pyc"):
-                continue
-            try:
-                total += Path(parent, name).read_bytes().count(b"\n")
-            except OSError:
-                continue
+    for path in files:
+        try:
+            total += path.read_bytes().count(b"\n")
+        except OSError:
+            continue
     return total
 
 
@@ -479,23 +519,30 @@ def build_sizes(features: list[Feature], disk: Disk, state: dict) -> tuple[SizeR
         entries.setdefault(map_entry(feature.short), []).append(feature)
     rows = []
     for entry, parts in entries.items():
-        built = {part.short for part in parts if disk.exists(stage_paths(part.short)[3])}
+        rebuilt = {
+            part.short: code_lines(disk.root, stage_paths(part.short)[3])
+            for part in parts
+            if code_exists(part.short, disk)
+        }
+        measured = [part for part in parts if part.short in kept]
+        rows += [
+            SizeRow(part.name, kept[part.short], rebuilt[part.short])
+            for part in measured
+            if part.short in rebuilt
+        ]
         shared = [part for part in parts if part.short not in kept]
-        for part in parts:
-            if part.short in built and part.short in kept:
-                lines = code_lines(disk.root / stage_paths(part.short)[3])
-                rows.append(SizeRow(part.name, kept[part.short], lines))
-        shared_built = [part for part in shared if part.short in built]
+        shared_built = [part for part in shared if part.short in rebuilt]
         if not shared_built:
             continue
-        whole = map_lines.get(entry)
-        taken = sum(kept[part.short] for part in parts if part.short in kept)
-        rebuilt = sum(code_lines(disk.root / stage_paths(part.short)[3]) for part in shared_built)
+        # The map counts an entry whole. Where a part has its own measurement, the others' share
+        # is not worked out by subtraction: the two were not measured the same way.
+        today = None if measured else map_lines.get(entry)
         note = ""
         if len(shared_built) < len(shared):
             note = f"{len(shared_built)} of {len(shared)} parts built so far"
         name = " and ".join(part.name for part in shared)
-        rows.append(SizeRow(name, None if whole is None else whole - taken, rebuilt, note))
+        lines = sum(rebuilt[part.short] for part in shared_built)
+        rows.append(SizeRow(name, today, lines, note))
     return tuple(rows)
 
 
@@ -503,15 +550,19 @@ def map_entry(short: str) -> str:
     return MAP_ENTRY.get(short, short.replace("_", "-"))
 
 
-def build_waiting(state: dict) -> tuple[tuple[str, str], ...]:
-    items = state.get("waiting_on_you")
-    rows = []
-    for item in items if isinstance(items, list) else ():
-        if isinstance(item, str) and item.strip():
-            rows.append((item.strip(), ""))
-        elif isinstance(item, dict) and as_text(item.get("ask")):
-            rows.append((as_text(item.get("ask")), as_text(item.get("recommended"))))
-    return tuple(rows)
+def build_decisions(state: dict) -> dict[str, tuple[tuple[str, bool], ...]]:
+    """The three lists of decisions. Only an item under "still yours" can wait on the owner."""
+    lists = {}
+    for key, *_ in DECISIONS:
+        items = state.get(key)
+        rows = []
+        for item in items if isinstance(items, list) else ():
+            entry = item if isinstance(item, dict) else {"text": item}
+            if as_text(entry.get("text")):
+                pending = key == "still_yours" and entry.get("pending") is True
+                rows.append((as_text(entry.get("text")), pending))
+        lists[key] = tuple(rows)
+    return lists
 
 
 def number_of(count: int, one: str, many: str) -> str:
@@ -545,8 +596,6 @@ def build_sentences(steps: tuple[Step, ...], working: int, waiting: int) -> tupl
     if waiting:
         verb = "is" if waiting == 1 else "are"
         parts.append(f"{number_of(waiting, 'decision', 'decisions')} {verb} waiting on you.")
-    else:
-        parts.append("Nothing is waiting on you.")
     return first, " ".join(parts)
 
 
@@ -560,17 +609,18 @@ def read_page(root: Path, scratch: Path, state_path: Path) -> Page:
     features = [feature for _, members in groups for feature in members]
     steps = build_steps(features, disk, state)
     working = build_working(features, disk)
-    waiting = build_waiting(state)
+    decisions = build_decisions(state)
+    waiting = sum(1 for _, pending in decisions["still_yours"] if pending)
     busy = sum(1 for feature in features if feature.active is not None)
     return Page(
         built=disk.now,
-        sentences=build_sentences(steps, busy, len(waiting)),
+        sentences=build_sentences(steps, busy, waiting),
         note=as_text(state.get("note")),
         problem=problem,
         steps=steps,
         working=working,
         groups=groups,
-        waiting=waiting,
+        decisions=decisions,
         sizes=build_sizes(features, disk, state),
     )
 
@@ -644,15 +694,7 @@ line-height:1;white-space:nowrap}
 .feat dl div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
 .feat dt{color:var(--mut)}
 .feat dd{margin:0;text-align:right;font-weight:600}
-ol.asks{counter-reset:ask}
-ol.asks li{counter-increment:ask;padding:12px 0 12px 34px;position:relative;
-border-bottom:1px solid var(--line)}
-ol.asks li:last-child{border-bottom:0}
-ol.asks li::before{content:counter(ask);position:absolute;left:0;top:12px;width:24px;height:24px;
-border-radius:50%;background:var(--card);border:1px solid var(--line);text-align:center;
-font-size:14px;line-height:22px;font-weight:600}
-ol.asks p{margin:0 0 4px}
-.rec{color:var(--mut)}
+.pending{display:block;font-weight:600}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:8px 0;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:16px;color:var(--mut);font-weight:600}
@@ -790,14 +832,23 @@ def html_features(page: Page) -> str:
     return "".join(parts)
 
 
-def html_waiting(waiting: tuple[tuple[str, str], ...]) -> str:
-    if not waiting:
-        return "<p>Nothing is waiting on you.</p>"
-    rows = []
-    for ask, recommended in waiting:
-        advice = f'<p class="rec">Recommended: {rich(recommended)}</p>' if recommended else ""
-        rows.append(f"<li><p>{rich(ask)}</p>{advice}</li>")
-    return f'<ol class="asks">{"".join(rows)}</ol>'
+def html_decisions(page: Page) -> str:
+    """One section per list of decisions; a list with nothing in it is left out."""
+    sections = []
+    flag = f'<span class="pending w-working">{PENDING}</span>'
+    for key, anchor, title, hint in DECISIONS:
+        if not page.decisions[key]:
+            continue
+        rows = "".join(
+            f"<li>{rich(text)}{flag if pending else ''}</li>"
+            for text, pending in page.decisions[key]
+        )
+        under = f'<p class="hint">{esc(hint)}</p>' if hint else ""
+        sections.append(
+            f'<section id="{anchor}"><h2>{esc(title)}</h2>{under}'
+            f'<ul class="plain">{rows}</ul></section>'
+        )
+    return "".join(sections)
 
 
 def percent(row: SizeRow) -> str:
@@ -844,7 +895,7 @@ HOW_TO_READ = (
     "Not started also covers a stage begun earlier with nothing written for ten minutes, so a "
     "mark can go from in progress back to empty when work pauses.",
     "The marks, the counts and the sizes are read from the files every minute. Steps 1, 3, 6 "
-    "and 7, the notes under the steps and the waiting list are kept by hand at milestones.",
+    "and 7, the notes under the steps and the lists of decisions are kept by hand at milestones.",
 )
 
 
@@ -853,9 +904,10 @@ def render_html(page: Page) -> str:
     look = zlib.crc32((CSS + SCRIPT).encode("utf-8"))
     first, second = page.sentences
     second_html = esc(second)
-    if page.waiting:
+    if "waiting on you" in second:
         ask = second.rsplit(". ", 1)[-1]
-        second_html = second_html.replace(esc(ask), f'<a href="#waiting">{esc(ask)}</a>')
+        second_html = second_html.replace(esc(ask), f'<a href="#yours">{esc(ask)}</a>')
+    second_html = f"<p>{second_html}</p>" if second else ""
     notes = ""
     if page.problem:
         notes += f'<p class="warn">{esc(page.problem)}</p>'
@@ -876,7 +928,7 @@ def render_html(page: Page) -> str:
 <main data-built="{page.built:.0f}" data-look="{look}">
 <p class="eyebrow">Rebuilding increment</p>
 <h1>{esc(first)}</h1>
-<p>{second_html}</p>
+{second_html}
 <p class="sub">{esc(HOME_LINE)}</p>
 <p class="updated">Updated {clock} <span id="age"></span></p>
 <p class="warn" id="stale" hidden>This page has stopped updating. The numbers below are from
@@ -885,7 +937,7 @@ def render_html(page: Page) -> str:
 <section id="steps"><h2>The approach in seven steps</h2>{html_steps(page.steps)}</section>
 <section id="now"><h2>Being worked on right now</h2>{html_working(page.working)}</section>
 <section id="features"><h2>Every feature</h2>{html_features(page)}</section>
-<section id="waiting"><h2>Waiting on you</h2>{html_waiting(page.waiting)}</section>
+{html_decisions(page)}
 <section id="size"><h2>Size so far</h2>{html_sizes(page.sizes)}</section>
 <details class="howto" id="howto"><summary>How to read this page</summary><ul>{how}</ul></details>
 </main>
@@ -926,7 +978,7 @@ def render_markdown(page: Page) -> str:
         for state in ("done", "checking", "working", "none")
     )
     order = ", ".join(stage[0].lower() for stage in STAGES)
-    lines = ["# Rebuild progress", "", f"**{page.sentences[0]}** {page.sentences[1]}", ""]
+    lines = ["# Rebuild progress", "", f"**{page.sentences[0]}** {page.sentences[1]}".rstrip(), ""]
     lines += [HOME_LINE, "", f"Updated {stamp}. This file is rewritten every minute.", ""]
     for extra in (page.problem, page.note):
         if extra:
@@ -948,14 +1000,16 @@ def render_markdown(page: Page) -> str:
             signs = " ".join(STATE_SIGNS[state] for state in feature.states)
             lines.append(f"| {feature.name} | {signs} |")
         lines.append("")
-    lines += ["## Waiting on you", ""]
-    if page.waiting:
-        for number, (ask, recommended) in enumerate(page.waiting, 1):
-            advice = f" Recommended: {recommended}" if recommended else ""
-            lines.append(f"{number}. {ask}{advice}")
-    else:
-        lines.append("Nothing is waiting on you.")
-    lines += ["", "## Size so far", "", *md_sizes(page.sizes), ""]
+    for key, _, title, hint in DECISIONS:
+        if not page.decisions[key]:
+            continue
+        lines += [f"## {title}", "", *([hint, ""] if hint else [])]
+        lines += [
+            f"- {text}{f' **{PENDING}.**' if pending else ''}"
+            for text, pending in page.decisions[key]
+        ]
+        lines.append("")
+    lines += ["## Size so far", "", *md_sizes(page.sizes), ""]
     lines += ["## How to read this page", "", *(f"- {line}" for line in HOW_TO_READ), ""]
     return "\n".join(lines)
 

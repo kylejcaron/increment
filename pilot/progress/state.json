@@ -1,42 +1,34 @@
 {
-  "_help": "Hand-kept notes for the progress page; it re-reads this file every minute. steps: status is done, in_progress or waiting. A status here can move a step forward where the files cannot show it; it never holds a step back, and a missing step is worked out from the files. note (top level, and per step) is one plain line. waiting_on_you: one entry per decision, with ask and recommended. today_lines: today's line count for a feature whose count is not in the feature map.",
+  "_help": "Hand-kept notes for the progress page; it re-reads this file every minute. steps: status is done, in_progress or waiting. A status here can move a step forward where the files cannot show it; it never holds a step back, and a missing step is worked out from the files. note (top level, and per step) is one plain line. decided_for_you, being_decided and still_yours are the three lists of decisions, one plain line each; an empty list is left off the page. An entry of still_yours is {text, pending}: set pending to true when it is waiting on the owner now, and the headline then counts it. today_lines: today's line count for a feature, where the feature map does not give one for that feature alone.",
   "note": "",
   "steps": {
     "1": {
       "status": "done",
-      "note": "One item is still waiting on you: the pull request that adopts the new rules is ready for you to merge."
+      "note": "The rules pull request is waiting only on its last checks."
     },
     "2": {"status": "in_progress"},
     "3": {
       "status": "in_progress",
-      "note": "The API page is drafted and has been tried on two fresh readers. It is being revised from where they stumbled, and then comes to you."
+      "note": "The API page is drafted and has been tried on two fresh readers. It is being revised from where they stumbled, and an independent reviewer is challenging it."
     },
     "4": {"status": "waiting"},
     "5": {"status": "waiting"},
     "6": {"status": "waiting"},
     "7": {"status": "waiting"}
   },
-  "waiting_on_you": [
-    {
-      "ask": "Merge the rules pull request (\"Adopt the engineering standard and stop failing changes that remove tests\").",
-      "recommended": "merge."
-    },
-    {
-      "ask": "Read the API page and say what you would change. It will be ready for you shortly: it is being revised after two fresh readers tried it. It decides what every feature looks like to a user.",
-      "recommended": ""
-    },
-    {
-      "ask": "How the rebuilt package replaces today's.",
-      "recommended": "build it beside today's package and switch over once, in one release, with a migration table."
-    },
-    {
-      "ask": "Features not on your list: keep or leave out `simulate`, the persistent holdout comparison, metric trends, absorption, custom data sources.",
-      "recommended": "leave out the first two; your call on the rest."
-    },
-    {
-      "ask": "The switchback rewrite's \"not carried\" list and its handful of reproduced oddities: keep or fix each.",
-      "recommended": ""
-    }
+  "decided_for_you": [
+    "The rebuilt package is built beside today's and replaces it in one switch-over at the end. Nothing you use changes until then.",
+    "Not rebuilt: the persistent holdout comparison (it was never public) and metric trends (one group-by does it).",
+    "Kept in a smaller form: simulated data becomes test data only, with no public generators; absorption becomes a categorical covariate in CUPED; custom data sources become dataframe, warehouse or summary input; winsorization keeps fixed upper and lower caps, and percentile caps are retired.",
+    "The switchback rewrite reproduces today's oddities for now; each is revisited when its numbers are brought to the standard.",
+    "The rules pull request is merged as soon as its last checks pass."
   ],
-  "today_lines": {"switchback": 12224}
+  "being_decided": [
+    "What the new API looks like. A proposal exists and two fresh readers have tried it; an independent reviewer is challenging it. You can read it any time: `pilot/API.md` in the rebuild workspace."
+  ],
+  "still_yours": [
+    {"text": "Publishing a release.", "pending": false},
+    {"text": "Deleting today's package at the switch-over.", "pending": false}
+  ],
+  "today_lines": {"switchback": 12224, "sb_warehouse": 2131}
 }
