@@ -51,7 +51,7 @@ DECLARATIONS = (
 ).split()
 # A field of UnitCycleVarianceEnvelope; given as a plain mapping when the surface has no such class.
 PROVENANCE = "ProspectiveAssumptionProvenance"
-PLAN = ("alpha", "alternative", "primary", "secondaries", "guardrails")
+PLAN = {"alpha", "alternative", "primary", "secondaries", "guardrails"}
 # Today's diagnostic fields, read by attribute; integrity_failures is not compared.
 DIAGNOSTIC = (
     "probability_ct randomization_law independence_grain schedule_complete n_units n_cycles "
@@ -96,6 +96,13 @@ DERIVED = re.compile(
     r"^(failure_context(\.\$json\.reason)?|advisories\.\$json(\[\d+\]\.(code|context\.reference))?)$"
 )
 WARNED = re.compile(r"^warnings\[\d+\]\[1\]$")
+# Named exemption: the diagnostic computes the estimates but no interval, so it answers where only
+# an interval is too large to hold and today's binding had already refused. Today's code for that
+# refusal, and the class ``analyze`` raises. No saved or directed case reaches it; the summary
+# prints any that does.
+DIAGNOSE_ANSWERS_OVERFLOW = ("source.frame.switchback.numeric", "OutOfRange")
+ALONE = {"diagnose": "answered"}  # marks a refusal of ``analyze`` that ``diagnose`` did not share
+REPEATS = re.compile(r"\b14\b")  # the advisory's sentence about fewer than 14 independent repeats
 REFUSED = ".$raised.class"
 REFUSALS = {
     "InvalidRequestError": ("InvalidArgument", "InvalidData", "OutOfRange"),
@@ -271,7 +278,7 @@ class Bound:
     def __init__(self, diagnose, metrics: object) -> None:
         self._diagnose, self.metrics = diagnose, metrics
         self.result = self.refused = None  # a refusal waits here until the script runs or closes
-        self.warned: list[str] = []  # as do the warnings: today emits them when it runs
+        self.warned: list[Warning] = []  # as do the warnings: today emits them when it runs
 
     def __enter__(self) -> "Bound":
         return self
@@ -309,7 +316,7 @@ class Today:
     def __init__(self, impl: types.ModuleType) -> None:
         self.impl = impl
         self.errors: list[Exception] = []  # what the implementation raised since the last call
-        self.warned: list[str] = []  # codes of the reliability warnings ``analyze`` emitted
+        self.warned: list[Warning] = []  # the reliability warnings ``analyze`` emitted
         self.analyses: list[tuple[object, object]] = []  # each result with its diagnostic call
 
     def __getattr__(self, name: str) -> object:
@@ -331,11 +338,7 @@ class Today:
                 raise
             finally:
                 emitted = [item.message for item in caught if function is self.impl.analyze]
-                self.warned += [
-                    getattr(message, "code", "<no code>")
-                    for message in emitted
-                    if type(message).__name__ == "ReliabilityWarning"
-                ]
+                self.warned += [m for m in emitted if type(m).__name__ == "ReliabilityWarning"]
 
     def _declare(self, name: str, kwargs: dict) -> object:
         if name == PROVENANCE and not hasattr(self.impl, name):
@@ -391,6 +394,8 @@ class Today:
             except Exception:
                 raise refused from None
             bound.refused = refused
+            if not PLAN & kwargs.keys() and not hasattr(refused, "context"):
+                refused.context = ALONE  # the script records it beside the refusal
         return bound, bound
 
     def from_switchback_panel(self, frame: object, **binding: object) -> Bound:
@@ -446,6 +451,8 @@ class Outcome:
     not_compared: Counter = field(default_factory=Counter)  # by category
     raised: list[str] = field(default_factory=list)
     codes: set[str] = field(default_factory=set)  # of the refusals the implementation raised
+    refusal: str | None = None  # the code of the first of them
+    overflowed: list[str] = field(default_factory=list)  # sub-cases under the named exemption
 
     @property
     def mismatched(self) -> int:
@@ -656,19 +663,79 @@ class Reference:
         """Run one saved call on the implementation and compare it with its saved output."""
         return self.judge(self.saved[call], self.script.CALLS[call][1])
 
-    def judge(self, saved: Mapping, function) -> Outcome:
-        """Record a function of the script on the implementation and compare it with saved output."""
-        self.today.errors.clear()
-        self.today.warned.clear()
+    def judge(self, saved: Mapping, function, today: tuple[list, list] | None = None) -> Outcome:
+        """Record a function of the script on the implementation and compare it with saved output.
+
+        ``today`` holds the warnings and the run results of the same function on today's package.
+        """
+        now = self.today
+        for kept in (now.errors, now.warned, now.analyses):
+            kept.clear()
         new = self.script.record(function)
-        outcome = compare(saved, new, self.today.warned)
-        outcome.raised = [repr(error)[:300] for error in self.today.errors]
-        outcome.codes = {error.code for error in self.today.errors if hasattr(error, "code")}
-        for error in self.today.errors:
+        outcome = compare(saved, new, [getattr(note, "code", "<no code>") for note in now.warned])
+        outcome.raised = [repr(error)[:300] for error in now.errors]
+        outcome.codes = {error.code for error in now.errors if hasattr(error, "code")}
+        outcome.refusal = next((error.code for error in now.errors if hasattr(error, "code")), None)
+        for error in now.errors:
             for defect in refusal_defects(error):
                 outcome.compared += 1
                 outcome.differ(f"refusal {error!r}"[:200], "a refusal by spec rule 6", defect)
+        # ``diagnose`` binds as today does without a plan, so it refuses whatever today's binding
+        # refuses: a refusal of ``analyze`` alone, no plan given, must be one today raises on running.
+        for key, value in new.items():
+            site = key.removesuffix(".$raised.context.diagnose").removesuffix(".run")
+            if site == key or value != ALONE["diagnose"] or f"{site}.run{REFUSED}" in saved:
+                continue
+            raised = new.get(f"{site}{REFUSED}") or new.get(f"{site}.run{REFUSED}")
+            if (saved.get(f"{site}.$raised.code"), raised) == DIAGNOSE_ANSWERS_OVERFLOW:
+                outcome.overflowed.append(site)
+                continue
+            outcome.compared += 1
+            wanted = "refuses, as today's binding does before any diagnostic"
+            outcome.differ(f"{site}: diagnose", wanted, "answers; analyze alone refuses")
+        if today is not None:
+            _compare_notes(outcome, *today, now.warned, [result for result, _ in now.analyses])
         return outcome
+
+
+def _content(note: Warning, key: str) -> object:
+    """One structured fact of a reliability warning: an entry of its ``context``, or an attribute."""
+    context = getattr(note, "context", None)
+    return (
+        context[key]
+        if isinstance(context, Mapping) and key in context
+        else getattr(note, key, ABSENT)
+    )
+
+
+def _compare_notes(out: Outcome, warned: list, runs: list, new_warned: list, results: list) -> None:
+    """What the saved format does not hold: the content of warnings and the advisory's 14 repeats."""
+    was = {(note.code.rsplit(".", 1)[-1], tuple(sorted(note.context.items()))) for note in warned}
+    keys = {code: [key for key, _ in content] for code, content in was}
+    now = {
+        (note.code, tuple((key, _content(note, key)) for key in keys.get(note.code, ())))
+        for note in new_warned
+        if hasattr(note, "code")
+    }
+    out.compared += 1
+    if was != now:
+        out.differ("warnings: content", sorted(was, key=repr), sorted(now, key=repr))
+    for index, (run, result) in enumerate(zip(runs, results, strict=False)):
+        rows = run.readout().to_frame(backend="polars").to_dicts()
+        notes = [note for row in rows for note in json.loads(row["advisories"])]
+        was = {
+            (note["code"].rsplit(".", 1)[-1], note["context"]["reference"])
+            for note in notes
+            if REPEATS.search(note["message"])
+        }
+        now = {
+            (note["code"], note["reference"])
+            for note in result.advisories
+            if REPEATS.search(str(note.get("message", "")))
+        }
+        out.compared += 1
+        if was != now:
+            out.differ(f"analysis {index}: advisories naming 14 repeats", sorted(was), sorted(now))
 
 
 reference = functools.cache(Reference)
@@ -680,10 +747,30 @@ def imported(script: types.ModuleType, name: str) -> object:
     return eval(f"__import__('increment').{name}", vars(script))
 
 
+def heard(function, kept: list) -> object:
+    """Call a function, keeping today's warnings it emits and emitting them again for the caller."""
+    caught = []
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            return function()
+    finally:
+        kept += [w.message for w in caught if type(w.message).__module__.startswith("increment")]
+        for item in caught:
+            warnings.warn(item.message, stacklevel=2)
+
+
 def live(recipe, *args: object) -> tuple[dict, Outcome]:
     """Run ``recipe(script, *args)`` on today's package and on the implementation, and compare."""
-    want = today_script().record(lambda: recipe(today_script(), *args))
-    return want, reference().judge(want, lambda: recipe(reference().script, *args))
+    script, warned, runs = today_script(), [], []
+    run = script.run
+    script.run = lambda *given, **options: runs.append(run(*given, **options)) or runs[-1]
+    try:
+        want = script.record(lambda: heard(lambda: recipe(script, *args), warned))
+    finally:
+        script.run = run
+    judged = reference().judge(want, lambda: recipe(reference().script, *args), (warned, runs))
+    return want, judged
 
 
 def compared_calls() -> list[str]:
@@ -747,6 +834,7 @@ def summary(calls: list[str] | None = None) -> dict:
         totals.left_out += out.left_out
         totals.not_compared += out.not_compared
         totals.codes |= out.codes
+        totals.overflowed += [f"{call}:{site}" for site in out.overflowed]
         per_call[call] = _counts(out)
     return {
         "implementation": IMPLEMENTATION,
@@ -756,6 +844,7 @@ def summary(calls: list[str] | None = None) -> dict:
         "not_compared": dict(totals.not_compared),
         "not_expressible": totals.inexpressible,
         "refusal_codes": sorted(totals.codes),
+        "diagnose_answers_on_overflow": totals.overflowed,
         "mismatches": [
             {"field": name, "saved": saved, "new": new, "fields": count}
             for name, saved, new, count in totals.mismatches
@@ -789,6 +878,9 @@ def main(argv: list[str]) -> int:
         for name, value in report[title].items():
             print(f"  {name}: {value}")
     print(f"refusal codes: {len(report['refusal_codes'])} (at most 30 allowed)")
+    print(
+        f"diagnose answers on an overflow today refuses: {report['diagnose_answers_on_overflow']}"
+    )
     print(f"mismatches: {len(report['mismatches'])}")
     for item in report["mismatches"]:
         print(f"  {item['field']}\tsaved={item['saved']!r}\tnew={item['new']!r}")

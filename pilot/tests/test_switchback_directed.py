@@ -6,7 +6,7 @@ reference: rows, reasons, advisories, warnings, the diagnostic, and a refusal wh
 refuses. No expected value is written here.
 """
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import numpy as np
@@ -40,17 +40,20 @@ def logged(sb, edit=None, events=(), **binding):
     return sb.analyze(observed if edit is None else edit(observed), **options | binding)
 
 
-def envelope(sb, p_ct, units, cycles, **plan):
+def envelope(sb, p_ct, units, cycles, edit=None, declared=None, **plan):
     """A declared variance envelope on the independent-order panel, sales preferring a decrease."""
     assignment, rows = sb._paired_frame(p_ct, units=units, cycles=cycles)
+    frame = sb.split(rows)[0]
     return sb.analyze(
-        sb.split(rows)[0],
+        frame if edit is None else edit(frame),
         **sb.ROLES,
         metrics=[sb.SALES.model_copy(update={"preferred_direction": "decrease"})],
         identification=sb.HALF,
         assignment=assignment,
         plan=sb.AnalysisPlan(primary=["sales"], **plan),
-        contrast_references={"sales": sb._envelope(assignment, cycles=cycles, variance=3.0)},
+        contrast_references={
+            "sales": sb._envelope(assignment, cycles=declared or cycles, variance=3.0)
+        },
     )
 
 
@@ -171,6 +174,103 @@ def converted(sb):
     )
 
 
+def collinear(sb):
+    """Two units whose treated outcome is exactly twice the control's: a lift of exactly one."""
+    orders = ("control", "treatment"), ("treatment", "control")
+    rows = [
+        {"unit": f"u{index}", "cycle": cycle, "period": period, "step": 0, "group": arm}
+        | {"sales": level * (2.0 if arm == "treatment" else 1.0)}
+        for index, level in enumerate((100, 104))
+        for cycle in range(2)
+        for period, arm in enumerate(orders[(cycle + index) % 2])
+    ]
+    binding = {"identification": sb.HALF, "assignment": sb.independent(0.5)}
+    return sb.analyze(
+        pl.DataFrame(rows), **sb.ROLES, metrics=[sb.MetricSpec(name="sales")], **binding
+    )
+
+
+def long_draw(sb):
+    """A draw on a cycle of 66 periods with 33 treated, the longest whose orders fit one word."""
+    assignment = sb.fixed_count(66, 33, "unit_cycle")
+    drawn = sb.draw_switchback_schedule(assignment, sb.HALF, units=("a", "b"), cycles=9, seed=1)
+    return sb._schedule_facts(drawn)
+
+
+def several(sb, arms, grain):
+    """Two units on a coin per window with treatment arms B and C, following ``arms`` in turn."""
+    rows = [
+        {"unit": unit, "cycle": cycle, "group": arm, "sales": float(cycle + (unit == "u2"))}
+        for unit in ("u1", "u2")
+        for cycle, arm in enumerate(arms)
+    ]
+    return sb.analyze(
+        pl.DataFrame(rows),
+        **{role: role for role in ("unit", "cycle", "group")},
+        metrics=[sb.MetricSpec(name="sales")],
+        identification=sb.Randomized(control_group="A"),
+        assignment=sb.coin({"B": 0.25, "C": 0.25}, grain),
+    )
+
+
+def clocks(sb, gap):
+    """Forecasts made ``gap`` nanoseconds before assignment, on nanosecond clocks."""
+    made = pl.lit(datetime(2025, 1, 1)).cast(pl.Datetime("ns"))
+    stamp = {"forecast_at": made, "assigned_at": made + pl.duration(nanoseconds=gap)}
+    return paired(sb, metrics=[sb.ADJUSTED], forecasts=lambda table: table.with_columns(**stamp))
+
+
+def calendar_objects(sb, kind):
+    """Calendar events whose counts sit in a pandas object column of ``kind``."""
+    assignment = sb.on_calendar(sb.independent(0.5, washout=0, observation=1))
+    arms = sb._shop_orders()
+    events = pl.DataFrame(sb.shop_events(assignment, arms, {"treatment": 2.0})).to_pandas()
+    events["orders"] = pd.Series(list(map(kind, events["orders"])), dtype=object)
+    metrics = [sb.MetricSpec(name="orders", missing="zero")]
+    binding = sb.calendar_binding(assignment, arms, cycles=4, metrics=metrics)
+    return sb.analyze(events, identification=sb.HALF, **binding)
+
+
+def spelled(sb, **changes):
+    """An envelope given as a mapping that spells out its fields, some of them changed."""
+    assignment, rows = sb._paired_frame(0.75, units=8, cycles=2)
+    declared = sb._envelope(assignment, cycles=2, variance=3.0)
+    names = "metric control_group treatment_group response_meaning cycles_per_unit".split()
+    fields = {name: getattr(declared, name) for name in [*names, "residual_variance_upper", "kind"]}
+    fields |= {"assignment": assignment, "provenance": PROVENANCE} | changes
+    binding = {"identification": sb.HALF, "assignment": assignment}
+    binding["contrast_references"] = {"sales": fields}
+    return sb.analyze(sb.split(rows)[0], **sb.ROLES, metrics=[sb.SALES], **binding)
+
+
+PROVENANCE = {
+    "assumption_id": "bounded-residual",
+    "assumption_version": "1",
+    "justification": "Prospective bound on the residual variance.",
+    "declaration_id": "directed-case",
+}
+
+
+def _unbounded(frame):
+    return frame.with_columns(sales=pl.lit(float("inf")))
+
+
+def _huge(frame):
+    """Retained sales near the largest float, so that a contrast of them cannot be held."""
+    kept = pl.col("sales") < 900  # the script marks steps that must not count with 999
+    return frame.with_columns(sales=pl.when(kept).then(pl.col("sales") * 1e304).otherwise("sales"))
+
+
+def _late(table):
+    return table.with_columns(assigned_at=pl.lit(date(2024, 1, 1)))
+
+
+def _null_and_infinite(frame):
+    """One retained step unobserved and another infinite, in the same outcome column."""
+    orders = pl.when(_cell("a", 0, 0, 2)).then(None).when(_cell("b", 1, 0, 2)).then(float("inf"))
+    return frame.with_columns(orders=orders.otherwise(pl.col("orders").cast(pl.Float64)))
+
+
 def _cell(*key):
     """The rows of one unit, cycle, period and step of the logged panel."""
     names = ("unit", "cycle", "period", "step")
@@ -277,16 +377,92 @@ CASES = {
     ),
     "M1 one unit whose only metric is unobserved": one_unit,
     "spec: declarations convert what today converts": converted,
+    "defect 44 lift of exactly one from collinear units": collinear,
+    "defect 50 draw on 66 periods with 33 treated": long_draw,
+    "N5 M2 unobserved metric that also holds an infinite value": lambda sb: logged(
+        sb, _null_and_infinite
+    ),
+    "N5 M3 one treatment arm and no control, per unit": lambda sb: several(
+        sb, "BBBB", "unit_cycle"
+    ),
+    "N5 M3 one treatment arm and no control, shared": lambda sb: several(
+        sb, "BBBB", "shared_block"
+    ),
+    "N5 M3 two treatment arms and no control": lambda sb: several(sb, "BBCC", "unit_cycle"),
+    "N5 M8 forecast one nanosecond before assignment": lambda sb: clocks(sb, 1),
+    "N5 M8 forecast at the nanosecond of assignment": lambda sb: clocks(sb, 0),
+    "N5 numpy integers in a calendar event column": lambda sb: calendar_objects(sb, np.int64),
+    "N5 plain integers in a calendar event column": lambda sb: calendar_objects(sb, int),
+    "N5 advisory naming fewer than 14 repeats": lambda sb: sb.CALLS["law.several_arms_few_repeats"][
+        1
+    ](),
+    "item 1 envelope whose refusal bound uses up the level": lambda sb: envelope(
+        sb, 0.75, 8, 2, alpha=1e-7
+    ),
+    "item 4 t approximation given as a mapping": lambda sb: paired(
+        sb, contrast_references={"sales": {"kind": "unit_t_approximation"}}
+    ),
+    "item 4 envelope given as a mapping": spelled,
+    "item 4 envelope mapping with a negative bound": lambda sb: spelled(
+        sb, residual_variance_upper=-1.0
+    ),
+    "item 4 envelope mapping for other cycles": lambda sb: spelled(sb, cycles_per_unit=3),
+    "item 4 mapping of an unknown kind": lambda sb: paired(
+        sb, contrast_references={"sales": {"kind": "nope"}}
+    ),
+    "item 5 N1 ISO step too long for a duration": lambda sb: sb.SwitchbackCalendar(
+        start=sb.START, step="P9999999999D"
+    ),
+    "item 6 N3 step count too large for 64 bits": lambda sb: sb.SwitchbackWindow(
+        washout_steps=1e20, observation_steps=1
+    ),
+}
+
+# Two faults in one input, the one today reports first: name -> recipe(sb, first, second), where
+# each flag switches one fault on. Classes alone cannot show which fault was reported.
+ORDERS = {
+    "item 2 envelope cycles before an infinite outcome": lambda sb, first, second: envelope(
+        sb, 0.75, 8, 2, _unbounded if second else None, 9 if first else None
+    ),
+    "item 1 envelope budget before a contrast too large to hold": lambda sb, first, second: (
+        envelope(sb, 0.75, 8, 2, _huge if second else None, alpha=1e-7 if first else 0.05)
+    ),
+    "item 1 an infinite outcome before the envelope budget": lambda sb, first, second: envelope(
+        sb, 0.75, 8, 2, _unbounded if first else None, alpha=1e-7 if second else 0.05
+    ),
+    "N5 admission before the forecast table": lambda sb, first, second: paired(
+        sb,
+        (lambda frame: frame.filter(pl.col("unit") == "u00")) if first else None,
+        metrics=[sb.SALES, sb.ADJUSTED],
+        forecasts=_late if second else (lambda table: table),
+    ),
 }
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_directed_case_matches_today(name):
+def _live(name, recipe, *args):
+    """Compare one recipe live and fail on any mismatch; today's and the new refusal codes."""
     try:
-        want, outcome = support.live(CASES[name])
+        want, outcome = support.live(recipe, *args)
     except RuntimeError as error:
         raise pytest.fail.Exception(str(error), pytrace=False) from None
     assert outcome.compared and not outcome.inexpressible, f"{name}: nothing was compared"
     if outcome.mismatches:
         differ = f"{name}: {outcome.mismatched} of {outcome.compared} compared fields differ"
         pytest.fail(f"{differ}\n{outcome.failure()}", pytrace=False)
+    return next((v for k, v in want.items() if k.endswith("$raised.code")), None), outcome.refusal
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_directed_case_matches_today(name):
+    _live(name, CASES[name])
+
+
+@pytest.mark.parametrize("name", ORDERS)
+def test_first_of_two_faults_is_todays(name):
+    alone = [_live(name, ORDERS[name], *flags) for flags in ((True, False), (False, True))]
+    both = _live(name, ORDERS[name], True, True)
+    for which, single in zip(("first", "second"), alone, strict=True):
+        today, new = both[0] == single[0], both[1] == single[1]
+        assert today == new, (
+            f"{name}: both faults read as the {which} alone: today {today}, new {new}"
+        )

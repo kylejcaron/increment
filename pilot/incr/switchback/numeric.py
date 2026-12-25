@@ -177,6 +177,15 @@ def split_refusal_bound(draws: int, probability_ct: float) -> float:
     return up(min(Fraction(1), bound))
 
 
+def envelope_level(alpha: float, draws: int, probability_ct: float) -> tuple[float, float]:
+    """The level left to a variance envelope, and the split rule's refusal bound it gives up (§4.6).
+
+    The level is 0.0 when the bound uses up alpha: such an analysis is refused at admission.
+    """
+    refusal = split_refusal_bound(draws, probability_ct)
+    return down(max(Fraction(0), Fraction(alpha) - Fraction(refusal))), refusal
+
+
 def _tail_bound(n: int, k: int, p: float) -> Fraction:
     """A rational not below exp(-n KL(k/n, p)), the Chernoff bound of a binomial tail (§10.4).
 

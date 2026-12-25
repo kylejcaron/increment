@@ -2,7 +2,7 @@
 
 **Question.** Written fresh from the method on the small core, how small is switchback analysis, does it give today's results, and what has to be left out?
 
-**Answer: about a quarter of the size, with today's results on every comparison made.** Both lines fixed before the work are met: every compared call matches, and the new source is 3,315 lines against a line of 4,000. What is not carried is listed below; none of it is a law, a metric kind or a number. The requirements are in [SPEC-switchback.md](SPEC-switchback.md) and the method in [switchback-method.md](switchback-method.md).
+**Answer: about a quarter of the size, with today's results on every comparison made.** Both lines fixed before the work are met: every compared call matches, and the new source is 3,433 lines against a line of 4,000. What is not carried is listed below; none of it is a law, a metric kind or a number. The requirements are in [SPEC-switchback.md](SPEC-switchback.md) and the method in [switchback-method.md](switchback-method.md).
 
 ## The same feature, four ways
 
@@ -11,16 +11,16 @@
 | Today's package | 12,224 in 17 files | the reference |
 | Slimmed in place, nothing visible changed | 6% fewer | same |
 | Copied unchanged onto the core | 15,304 | same at every seam replayed |
-| Written fresh on the core | 3,315 in 9 files | same, as checked below |
+| Written fresh on the core | 3,433 in 9 files | same, as checked below |
 
-Lines flatter the fresh version: it has 42% of today's statements (1,986 against 4,730) in 27% of its lines. No existing core file changed.
+Lines flatter the fresh version: it has 43% of today's statements (2,026 against 4,730) in 28% of its lines. No existing core file changed.
 
 ## How it was checked
 
 | Check | Size | Differences from today's package |
 |---|---|---|
-| The 86 reference calls, through the public calls | 35,351 fields: every result number, count, label, reason, refusal, diagnostic field and drawn schedule | 0 |
-| Directed cases for behaviours the reference never reaches | 34 | 0 |
+| The 86 reference calls, through the public calls | 35,437 fields: every result number, count, label, reason, refusal, diagnostic field and drawn schedule | 0 |
+| Directed cases for behaviours the reference never reaches, and which of two faults is reported first | 53 and 4 | 0 |
 | Random panels, kept in the suite / run once | 20 / 3,000 | 0 |
 | The reviewer's own random panels and draws | 15,000 and 1,500 | 0; every float identical |
 | Defects planted by the reviewer, one at a time | 69 | the kept tests catch 57 |
@@ -34,7 +34,7 @@ Twelve planted defects still pass the kept tests. Four are rounding directions i
 | Line | Outcome |
 |---|---|
 | Every compared call matches | Yes, 86 of 86 |
-| New source at most 4,000 lines | Yes, 3,315 |
+| New source at most 4,000 lines | Yes, 3,433 |
 | Not reached only by copying today's function bodies | Yes. Two one-line helpers are identical to today's, and about ten functions follow it closely because the procedure fixes the steps: the draw's word framing, exact rounding, the t quantile, the search for accepted counts, the weak-denominator and finiteness tests, the Satterthwaite formula. The method note now states each procedure, and the reviewer rewrote them from the note alone with no difference. |
 | Every law and metric kind in scope carried | Yes |
 
@@ -55,7 +55,7 @@ Twelve planted defects still pass the kept tests. Four are rounding directions i
 - **Options that exist today only to be refused for switchbacks** cannot be written at all: quantile and retention metrics, winsorization, priors, sensitivity methods, multi-covariate CUPED, and plan options for false-discovery rates, view multiplicity and always-valid inference. That is 21 sub-cases of the reference.
 - **`metrics` given as bare column names** or as a list of mappings. A metric is an `incr` metric or a name-to-kind mapping.
 - **Conveniences of the declarations:** copying and dumping methods, JSON, `Randomized.allocation_scheme`, and a provenance class (a mapping is taken instead).
-- **Calendar step text other than plain ISO durations:** clock text, `"1 day"`, months and years, a decimal comma, a leading sign.
+- **Calendar step text other than plain ISO durations:** `1:00:00`, `01:00:00`, `1 day`, `P1M`, `P1Y`, `PT1,5H` and `+PT1H` are read today and refused here. The other way, four start texts are refused today and read here: the basic form without separators, an hour with no minutes, a week date, and `T24:00`. Every text both accept reads to the same value.
 - **The count and first key of an unobserved metric** on the row; the reason and arm are there.
 - **Intervals at a level below about 1e-154 with two replicates**, where today returns a huge interval and the new code refuses or reports a numeric range.
 - Out of scope from the start: planning and sizing, the warehouse source, saved files and rendering, health checks and the assignment-integrity columns, verdict objects, and the other views of a result.
@@ -76,12 +76,30 @@ One difference goes the other way: for 32-bit float events on a calendar, today'
 
 ## Open, minor
 
-Found by the second review pass and not fixed, since the fix round was spent:
+The second review pass and the automatic commit reviews found thirteen further small things. Eleven are fixed and have directed cases: a huge step and a huge step count are refused; a `Result` can be hashed; a reference given as a mapping is accepted as today; an envelope that uses up the level, or is declared for another number of cycles, is refused where today refuses it, so `diagnose` refuses what `analyze` refuses; the warnings' facts (which arm, how many windows, how many units) are compared; the frame and dictionary views are compared on every column. Three remain:
 
-- A huge ISO step raises a plain overflow error, and `washout_steps=1e20` is accepted.
-- A few ISO start texts today refuses are accepted and read correctly.
-- A `Result` cannot be hashed.
-- Six behaviours added in the fix round have no kept test, and one planted defect deserves a directed case: two units with treated exactly twice control get a lift interval today withholds.
+- The calendar texts listed under "Not carried".
+- `diagnose` answers where only an interval, not an estimate, is too large to hold; `analyze` refuses there, and so does today's package before any diagnostic. No saved, directed or random case reaches it, and the tests print any that does.
+- `diagnose` now computes the estimates to learn whether they refuse, then discards them. It is slower than it needs to be; not timed.
+
+Whether the kept tests now catch the two planted defects the reviewer singled out was not rerun with the reviewer's own scripts.
+
+## Scorecard
+
+The programme's limits (`REBUILD.md`), applied to this unit after the fact.
+
+| Goal | Measured | Limit | Met |
+|---|---|---|---|
+| Rapid tests | 6.9 s for 164 tests on one core | 5 s | no |
+| Lean tests | 1,563 test lines against 3,433 source lines | at most the source | yes |
+| Tests stand alone | 77 of 164 need today's package | none among the lasting tests | no |
+| Easy API | 18 public names, 18 keywords on `analyze` | follows `pilot/API.md` | not yet: it copies today's call |
+| Few primitives | 14 public classes; 12 default columns; 26 codes | 12 columns; 30 codes | yes |
+| Decoupled | imports from other units: none | none | yes |
+| Fast | 0.019 s at 1,440 rows; 12.6 s at a million | 2 s at a million | no |
+| Small | 3,433 lines, 2,026 statements against 12,224 and 4,730 | 4,000 lines | yes |
+
+The three misses each have a step: the API page (keywords and names), freezing the comparison (seconds, and tests that stand alone), and bringing the numbers to the standard (speed at a million rows).
 
 ## What it shows, and what it does not
 

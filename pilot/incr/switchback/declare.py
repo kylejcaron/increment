@@ -40,19 +40,22 @@ def spelled(value: object, kind: type = float) -> object:
     """A number written as text, a Decimal or another numeric type, as the float it spells.
 
     With kind=int it is the whole number it equals instead. A boolean, a count with a fraction
-    or in exponent form, and anything that does not read as a number come back as given, for
-    the check that follows to refuse.
+    or in exponent form, a float count of 2**63 or more, and anything that does not read as a
+    number come back as given, for the check that follows to refuse.
     """
     if isinstance(value, bool) or not isinstance(value, str | Decimal | Real):
         return value
+    if kind is int and isinstance(value, Integral):
+        return int(value)
     try:
         number = float(value)
     except (ValueError, OverflowError):
         return value
     if kind is float:
         return number
-    whole = number.is_integer() and not (isinstance(value, str) and "e" in value.lower())
-    return int(number) if whole else value
+    exponent = isinstance(value, str) and "e" in value.lower()
+    too_wide = isinstance(value, float) and abs(value) >= 2**63
+    return int(number) if number.is_integer() and not exponent and not too_wide else value
 
 
 def _set(declaration: object, **values: object) -> None:
@@ -144,14 +147,17 @@ class SwitchbackCalendar:
         start, step = self.start, self.step
         try:
             start = datetime.fromisoformat(start) if isinstance(start, str) else start
-        except ValueError:
-            pass
+            zoned = isinstance(start, datetime) and start.utcoffset() is not None
+            start = start.astimezone(UTC) if zoned else None
+        except (ValueError, OverflowError):  # text that does not read, or no such instant in UTC
+            start = None
         span = SPAN.fullmatch(step) if isinstance(step, str) else None
-        if span:
-            step = timedelta(
-                **dict(zip(SPANS, (float(n or 0) for n in span.groups()), strict=True))
-            )
-        if not isinstance(start, datetime) or start.utcoffset() is None:
+        try:
+            parts = zip(SPANS, (float(n or 0) for n in span.groups()), strict=True) if span else ()
+            step = timedelta(**dict(parts)) if span else step
+        except OverflowError:  # a duration past what can be held stays text, refused below
+            pass
+        if start is None:
             reason = "the calendar start must be a date and time with a time zone"
             route = "pass start such as datetime(2026, 3, 2, 8, tzinfo=UTC) or its ISO text"
             no("assignment", "calendar.start", self.start, reason, route)
@@ -159,7 +165,7 @@ class SwitchbackCalendar:
             reason = "the calendar step must be a positive duration"
             route = "pass step such as timedelta(hours=1) or the ISO text PT1H"
             no("assignment", "calendar.step", self.step, reason, route)
-        _set(self, start=start.astimezone(UTC), step=step)
+        _set(self, start=start, step=step)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -366,15 +372,56 @@ class UnitCycleVarianceEnvelope:
         _set(self, residual_variance_upper=bound)
 
 
+REFERENCES = (UnitCycleTApproximation, UnitCycleVarianceEnvelope)
+# The declarations a declaration may hold, each with the constant that tells its kinds apart.
+PARTS = {
+    "assignment": ((SwitchbackAssignment,), None),
+    "sequence": (ORDERS, "scheme"),
+    "window": ((SwitchbackWindow,), None),
+    "calendar": ((SwitchbackCalendar,), None),
+}
+
+
+def _built(kinds: Sequence[type], given: object, field: str, tag: str | None = None) -> object:
+    """A declaration spelled out as a mapping of its fields, built as the kind its `tag` names.
+
+    The mapping may repeat the declaration's constants (`kind`, `scheme` and the like), which
+    must then be the declaration's own, and may spell out the declarations it holds the same
+    way. The declaration's own checks apply. Anything but a mapping is returned as given.
+    """
+    if not isinstance(given, Mapping):
+        return given
+    fields = dict(given)
+    for kind in kinds if tag is None else [k for k in kinds if fields.get(tag) == getattr(k, tag)]:
+        constants = {n: v for n, v in vars(kind).items() if isinstance(v, str) and n[:1] != "_"}
+        if all(fields.pop(name, value) == value for name, value in constants.items()):
+            for name in PARTS.keys() & fields.keys():
+                fields[name] = _built(
+                    PARTS[name][0], fields[name], f"{field}.{name}", PARTS[name][1]
+                )
+            try:
+                return kind(**fields)
+            except TypeError:  # a field the declaration does not have, or one it lacks
+                break
+    reason = "the mapping does not spell out a declaration: its kind, its fields and no other"
+    no("reference", field, given, reason, "pass the declaration, or a mapping of all its fields")
+
+
 def references(given: object) -> dict[str, object]:
-    """The contrast_references argument: a reference declaration for each metric it names."""
-    kinds = UnitCycleTApproximation | UnitCycleVarianceEnvelope
+    """The contrast_references argument: a reference declaration for each metric it names.
+
+    A reference may be given as a mapping of its fields with its `kind`.
+    """
     named = isinstance(given, Mapping) and all(map(_text, given))
-    if given is not None and not (named and all(isinstance(r, kinds) for r in given.values())):
+    items = given.items() if named else ()
+    made = {
+        name: _built(REFERENCES, r, f"contrast_references[{name!r}]", "kind") for name, r in items
+    }
+    if given is not None and not (named and all(isinstance(r, REFERENCES) for r in made.values())):
         reason = "contrast_references maps a metric name to a reference declaration"
         route = "pass such as {'sales': UnitCycleTApproximation()}, or a UnitCycleVarianceEnvelope"
         no("reference", "contrast_references", given, reason, route)
-    return dict(given or {})
+    return made
 
 
 def declared(assignment: object, identification: object) -> None:

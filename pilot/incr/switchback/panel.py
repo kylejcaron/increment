@@ -167,10 +167,19 @@ def _place(
     return placed, outside
 
 
-def _dense(keys: Sequence[tuple], reported: Sequence, periods: int, steps: int) -> tuple:
-    """The dense route (§1.4): every step of every unit, cycle and period; arms from the rows.
+def _dense(
+    keys: Sequence[tuple],
+    reported: Sequence,
+    periods: int,
+    steps: int,
+    distinct: int,
+    on_cycles: Callable[[int], None],
+) -> tuple:
+    """The dense route (§1.4): every step of every unit, cycle and period once; arms from the rows.
 
-    Gives the units in text order, the cycle count and the arm of each period.
+    Gives the units in text order, the cycle count and the arm of each period. `distinct` is
+    the number of different keys. `on_cycles` is called with the cycle count once the cycles,
+    periods and steps are known to be whole.
     """
     if not keys:
         no("domain", "frame", 0, "the panel has no rows", "pass a row for every scheduled step")
@@ -182,7 +191,11 @@ def _dense(keys: Sequence[tuple], reported: Sequence, periods: int, steps: int) 
         if seen != set(range(size)):
             route = "number them from 0 without gaps; only a schedule log allows absent rows"
             no("domain", role, sorted(seen), f"{role}s must be exactly 0..{size - 1}", route)
+    on_cycles(cycles)
     units = tuple(sorted({key[0] for key in keys}))
+    if distinct != len(keys):
+        reason = "a unit, cycle, period and step appears on more than one row"
+        no("schedule", "frame", len(keys), reason, "keep one row per step")
     if len(keys) != len(units) * cycles * periods * steps:
         reason = "a unit lacks a row for some cycle, period and step"
         no("schedule", "frame", len(keys), reason, "supply every step, or pass a schedule log")
@@ -513,12 +526,15 @@ def panel(
     assignment: SwitchbackAssignment,
     identification: object,
     schedule: SwitchbackObservationSchedule | None,
+    on_cycles: Callable[[int], None],
 ) -> Panel:
     """The data of an analysis as a Panel, after every data refusal of §6.
 
     `specs` and the keywords are those `declared` has judged. A forecast-adjusted metric holds
     an empty forecast until `forecasts` reads the table. Admission of the realized schedule
-    (§2.2) is not judged here.
+    (§2.2) is not judged here. `on_cycles` is called with the cycle count as soon as the keys
+    fix it, where today's package judges a reference declared for a number of cycles: before
+    duplicate or missing rows, arms and values without a log, and before values under one.
     """
     data = eager(frame, "frame")
     window, periods = assignment.window, assignment.periods_per_cycle
@@ -545,16 +561,16 @@ def panel(
     cells: dict[tuple, list[int]] = {}
     for row, key in zip(rows, keys, strict=True):
         cells.setdefault(key, []).append(row)
-    if not dated and len(cells) != len(keys):
-        code = "schedule" if log is None else "observation"
-        reason = "a unit, cycle, period and step appears on more than one row"
-        no(code, "frame", len(keys), reason, "keep one row per step")
     if log is None:
-        units, cycles, arms = _dense(keys, reported, periods, steps)
+        units, cycles, arms = _dense(keys, reported, periods, steps, len(cells), on_cycles)
     else:
         units, cycles = schedule.units, schedule.cycles
         arms = _logged(log, schedule, roles, periods)
         _reconcile(keys, reported, arms, steps)
+        if not dated and len(cells) != len(keys):
+            reason = "a logged unit, cycle, period and step appears on more than one row"
+            no("observation", "frame", len(keys), reason, "keep one row per step")
+        on_cycles(cycles)
         if not dated:  # only retained steps are read under a log
             cells = {key: at for key, at in cells.items() if key[3] in window.retained}
     labels = [[[arms[u, c, at] for at in range(periods)] for c in range(cycles)] for u in units]

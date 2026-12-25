@@ -134,18 +134,22 @@ def _analysis(sb, seed, reading=None):
     return sb.analyze(BACKENDS[backend](observations), reading=reading, **binding)
 
 
+# Columns the two views cannot be compared on, each with why. None is known.
+UNCOMPARABLE: dict[str, str] = {}
+
+
 def _views_agree(sb, result, diagnostic):
     """The views the reference script never reads: dictionaries, default detail, ``as_dict``."""
-    full, brief = result.to_dicts(detail="full"), result.to_dicts(detail="default")
-    kept = [*support.KINDS, "reason"]
-    views = result.to_frame(detail="full", backend="polars").to_dicts(), full
-    views = [[{name: row[name] for name in kept if name in row} for row in view] for view in views]
-    same = support.compare(
-        *(sb.flatten({"result": {"readout": {"$rows": sb.norm(view)}}}) for view in views)
-    )
-    assert not same.mismatches, same.failure()
-    assert [row.get("reason") for row in views[0]] == [row.get("reason") for row in views[1]]
-    assert len(brief) == len(full) and all(len(row) <= 12 for row in brief)
+    for detail in ("full", "default"):
+        frame, rows = (
+            result.to_frame(detail=detail, backend="polars"),
+            result.to_dicts(detail=detail),
+        )
+        assert frame.columns == list(rows[0]) if rows else not len(frame), f"{detail}: column list"
+        assert len(frame) == len(rows) and (detail == "full" or len(frame.columns) <= 12)
+        for row, other in zip(sb.norm(frame.to_dicts()), sb.norm(rows), strict=True):
+            differ = [name for name in row if not support.same(row[name], other[name])]
+            assert not set(differ) - set(UNCOMPARABLE), f"{detail}: views differ in {differ}"
     for name, value in diagnostic.as_dict().items():
         assert getattr(diagnostic, name) == value, name
 
@@ -153,20 +157,14 @@ def _views_agree(sb, result, diagnostic):
 @pytest.mark.parametrize("seed", range(CASES))
 def test_random_panel_matches_today(seed):
     try:
-        reference = support.reference()
+        want, outcome = support.live(_analysis, seed)
+        if "result.readout.$raised.class" in want:  # today cannot write a null count to pandas
+            want, outcome = support.live(_analysis, seed, "polars")
     except RuntimeError as error:
         raise pytest.fail.Exception(str(error), pytrace=False) from None
-    today = support.today_script()
-    reference.today.analyses.clear()
-    reading = None
-    want = today.record(lambda: _analysis(today, seed))
-    if "result.readout.$raised.class" in want:  # today cannot write a null count to pandas
-        reading = "polars"
-        want = today.record(lambda: _analysis(today, seed, reading))
-    outcome = reference.judge(want, lambda: _analysis(reference.script, seed, reading))
     assert outcome.compared and not outcome.inexpressible, f"seed {seed}: nothing was compared"
     if outcome.mismatches:
         differ = f"seed {seed}: {outcome.mismatched} of {outcome.compared} compared fields differ"
         pytest.fail(f"{differ}\n{outcome.failure()}", pytrace=False)
-    for result, diagnose in reference.today.analyses:
-        _views_agree(reference.script, result, diagnose())
+    for result, diagnose in support.reference().today.analyses:
+        _views_agree(support.reference().script, result, diagnose())

@@ -300,10 +300,9 @@ def _tested(made: Fit, procedure: Procedure, *, central: bool, name: str) -> dic
     return out
 
 
-def _row(panel: Panel, measure: Measure, arm: str, procedure: Procedure) -> Row:
-    """One metric and treatment arm: estimate, then interval, tail and lift."""
+def _row(panel: Panel, measure: Measure, arm: str, procedure: Procedure, made: Fit) -> Row:
+    """One metric and treatment arm: from its estimate to interval, tail and lift."""
     law = panel.law
-    made = fit(panel, measure, arm, procedure)
     joint = measure.kind == "ratio" or measure.forecast is not None
     envelope = made.effective_alpha is not None
     named = {"treatment": arm, "control": law.control}.get(made.arm)
@@ -354,8 +353,29 @@ def _row(panel: Panel, measure: Measure, arm: str, procedure: Procedure) -> Row:
     )
 
 
-def rows(panel: Panel, procedures: Mapping[str, Procedure]) -> tuple[Row, ...]:
-    """Every metric against every treatment arm, as today's result shows them (§11)."""
+def estimates(panel: Panel, procedures: Mapping[str, Procedure]) -> dict[tuple[str, str], Fit]:
+    """The estimate of every metric against every treatment arm, keyed (metric, arm) (§2, §3).
+
+    Call after schedule.admit. A period total, contrast, spread or envelope cutoff that cannot
+    be held as a finite number is refused here, which is when today's package refuses it: when
+    the analysis is bound, so also where only the diagnostic is wanted (§6).
+    """
+    return {
+        (measure.name, arm): fit(panel, measure, arm, procedures[measure.name])
+        for measure in panel.measures
+        for arm in panel.law.treatments
+    }
+
+
+def rows(
+    panel: Panel, procedures: Mapping[str, Procedure], fitted: Mapping[tuple[str, str], Fit]
+) -> tuple[Row, ...]:
+    """Every metric against every treatment arm, as today's result shows them (§11).
+
+    `fitted` is what `estimates(panel, procedures)` returned. Two refusals belong to this
+    step, as today's belong to running the result: a several-arm coin pair with no window of
+    either arm, and an interval that cannot be held as finite numbers.
+    """
     law = panel.law
     if law.scheme == "bernoulli_window" and len(law.treatments) > 1:
         for arm in law.treatments:
@@ -368,7 +388,7 @@ def rows(panel: Panel, procedures: Mapping[str, Procedure]) -> tuple[Row, ...]:
                     route="analyse a schedule in which this arm or the control occurs",
                 )
     made = [
-        _row(panel, measure, arm, procedures[measure.name])
+        _row(panel, measure, arm, procedures[measure.name], fitted[measure.name, arm])
         for measure in panel.measures
         for arm in law.treatments
     ]
@@ -388,7 +408,7 @@ def reliability_notes(
 ) -> tuple[tuple[dict[str, str], ...], tuple[ReliabilityWarning, ...]]:
     """What a result says about how far its intervals can be trusted (§11.1).
 
-    `rows` is the tuple `rows(panel, procedures)` returned. Nothing is refused.
+    `rows` is the tuple `rows(panel, procedures, fitted)` returned. Nothing is refused.
 
     Returns `(advisories, warnings)`. `advisories` is the result's own: one mapping with keys
     "code", "reference" and "message" for each reference a tested row used that is a t
@@ -427,7 +447,9 @@ def reliability_notes(
                 f"the {arm!r} arm has {min(treated, control)} windows in the estimate of "
                 f"{thinnest.comparison}, fewer than {FEW_WINDOWS}; the interval may be unreliable"
             )
-            warnings.append(ReliabilityWarning("few_minority_windows", message))
+            fewest = min(treated, control)
+            facts = {"minority_arm": arm, "retained_windows": fewest, "threshold": FEW_WINDOWS}
+            warnings.append(ReliabilityWarning("few_minority_windows", message, facts))
         most = max(kept, key=lambda row: row.excluded_units or 0)
         if most.excluded_units:
             message = (
@@ -435,5 +457,7 @@ def reliability_notes(
                 f"{most.n_units + most.excluded_units} units; {most.excluded_units} had fewer "
                 "than two windows of an arm and were left out"
             )
-            warnings.append(ReliabilityWarning("excluded_units", message))
+            total = most.n_units + most.excluded_units
+            facts = {"excluded_units": most.excluded_units, "units": total}
+            warnings.append(ReliabilityWarning("excluded_units", message, facts))
     return tuple(advisories), tuple(warnings)
