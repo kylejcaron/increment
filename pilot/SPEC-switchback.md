@@ -1,66 +1,69 @@
-# Slice 3: switchback analysis on the core
+# Slice 3: switchback analysis, written fresh on the core
 
-**Question.** Can a real advanced feature run on the small core with the same numbers, and how much code has to come with it?
+**Question.** Written fresh from the method on the small core, how small is switchback analysis, does it give today's results, and what has to be left out?
 
-**Why this slice.** Slimming switchback analysis inside today's package, with every visible detail frozen, removed 6% of it. Its own code is about a tenth of what runs during an analysis; the rest is shared machinery. This slice keeps the feature's calculations and replaces the machinery.
+**Why this slice.** The same feature has been measured two other ways. Slimmed inside today's package with every visible detail frozen it lost 6%. Copied unchanged onto the core it grew 25% and needed more shared code than the core holds. Only fresh writing has made anything smaller so far, and only on the simple path.
 
 ## Scope
 
 In: analysing a switchback panel given as a dataframe, for every assignment law today's package supports (independent and shared orders, fixed counts, a coin per window; two or several arms; calendars, forecasts, missing data, contrast references, one-sided tests, guardrail margins); drawing schedules; the assignment diagnostic.
 
-Out, and named in the result: planning and sizing from a pilot (`increment/power/`, 5,955 switchback lines); the warehouse source; saved files, rendered text, portable JSON and the dashboard; health checks; verdict objects.
+Out, and named in the result: planning and sizing from a pilot; the warehouse source; saved files, rendered text, portable JSON and the dashboard; health checks and the assignment-integrity columns; verdict objects.
 
 ## Rules
 
-1. The source is `increment` at commit 1c259b6eb. Code that computes or checks something is copied with its function names. Only imports, the way an error is raised, type declarations and result packaging change. Any other change to a function body is listed in the result with its reason.
-2. Nothing under `pilot/incr/` imports `increment`. Tests and case generators may, as the reference.
-3. Shared machinery is replaced, not copied: errors use `incr.errors`; metrics are declared with `incr.mean`, `incr.ratio`, `incr.conversion` and whatever switchbacks add; the plan becomes keyword arguments; result rows are a plain row type. No Pydantic: a declaration is a frozen dataclass that keeps today's field names and checks.
-4. Files that exist under `pilot/incr/` today change as little as possible; every change is listed.
-5. Every definition brought from outside the twelve switchback files is recorded in `pilot/switchback-map.md` with where it came from, where it went, its size, and whether anything other than switchbacks uses it in today's package (`shared`) or not (`feature`).
+1. The code is written from [switchback-method.md](switchback-method.md), which states the method and is checked by recomputing saved rows by hand. Today's code may be read to settle what a rule is. Its function bodies are not copied.
+2. Nothing under `pilot/incr/` imports `increment` or Pydantic. No new runtime dependency.
+3. It builds on the core: `incr.errors`, `incr.mean`, `incr.ratio`, `incr.conversion`, and the core's result conventions. Lines added or changed in existing core files count as switchback lines.
+4. Today's switchback results are the target. Where the pilot's conventions differ from today's switchback output, switchbacks follow today's output.
+5. Nothing in scope is dropped to save lines. Every behaviour the new code does not carry is listed in the result with what a user loses.
+6. A refusal is one of `InvalidArgument`, `InvalidData`, `Unsupported` or `OutOfRange`, names the field and value at fault and the way forward, and survives pickle. At most 30 codes for all of switchbacks.
 
 ## Public surface, in `incr.switchback`
 
-- `analyze(frame, *, unit, cycle, period, step, timestamp, group, metrics, identification, assignment, contrast_references, schedule, pre_assignment_forecasts, <plan keywords>)`: today's `from_switchback_frame` keywords without `experiment_id`, plus the plan as keywords. The vocabulary lane names the plan keywords after the `AnalysisPlan` fields switchbacks read today and records them in the map. Returns the rows.
-- `draw_schedule(...)`: today's `draw_switchback_schedule`, same arguments.
-- `diagnose(...)`: today's assignment diagnostic.
-- The declarations keep today's names and fields: `SwitchbackAssignment`, `SwitchbackWindow`, `SwitchbackCalendar`, `SwitchbackObservationSchedule`, `IndependentBernoulliOrder`, `SharedScheduleOrder`, `FixedCountOrder`, `BernoulliWindowOrder`, `Randomized`, `UnitCycleTApproximation`, `UnitCycleVarianceEnvelope`.
+```python
+analyze(frame, *, unit, cycle, group, period=None, step=None, timestamp=None,
+        assignment, identification, metrics,
+        contrast_references=None, schedule=None, pre_assignment_forecasts=None,
+        alpha=None, alternative=None, primary=None, secondaries=None, guardrails=None) -> Result
+diagnose(frame, *, <the same data and declaration keywords>) -> Diagnostic
+draw_schedule(...)   # the arguments of today's draw_switchback_schedule
+metric(base, *, preferred_direction=None, missing="error")   # options on an incr metric
+```
 
-## Layout
-
-| New file under `pilot/incr/switchback/` | From today's package | Lane |
-|---|---|---|
-| `declarations.py` | `semantics/assignment.py`, `semantics/unit_cycle.py`, `Randomized`, the switchback parts of `_study.py`, the schedule and calendar declarations | vocabulary |
-| `refusals.py` | `_switchback_refusals.py`, `_assignment_refusals.py`, and a small replacement for the `increment.errors` helpers | vocabulary |
-| `stats.py` | the statistics containers of `estimation/contrast.py` | vocabulary |
-| `plan.py` | what switchbacks read from `MetricSpec`, `AnalysisPlan`, `decision.py` and `estimation/decision_types.py` | vocabulary |
-| `contrast.py`, `tails.py` | the rest of `estimation/contrast.py`, the row checks of `estimation/contrast_results.py`, the tail functions they call | inference |
-| `unit_cycle.py`, `estimators.py`, `windows.py` | `_unit_cycle.py`, `estimation/switchback_metrics.py`, `estimation/switchback_windows.py` | inference |
-| `validation.py`, `observations.py`, `calendar.py`, `frame_metrics.py`, `schedule.py`, `draw.py` | the functions used from `_frame_validation.py`, `_frame_switchback_*.py`, `_switchback_draw.py` | frames |
-| `source.py`, `admission.py`, `procedures.py` | `switchback.py` without its planning functions, `_switchback_metric_admission.py`, `_switchback_procedures.py` | source |
-| `api.py`, `__init__.py` | new | entry |
-
-The vocabulary lane runs first and fixes the names the other lanes import. Inference, frames and source then run side by side, each on its own files. The entry lane joins them and builds the comparison.
+- The keywords are today's `from_switchback_frame` keywords without `experiment_id`; the plan is the last five keywords, and giving none of them means no plan, as `plan=None` does today. `unit`, `cycle`, `group`, `assignment` and `identification` may be omitted when a drawn schedule passed as `schedule` supplies them, as today.
+- `metrics` takes `incr.mean`, `incr.ratio` and `incr.conversion` metrics (a `covariate` is the forecast column), `metric(...)` results, or a `{name: type}` mapping.
+- The declarations keep today's names and fields: `SwitchbackAssignment`, `SwitchbackWindow`, `SwitchbackCalendar`, `SwitchbackObservationSchedule`, `IndependentBernoulliOrder`, `SharedScheduleOrder`, `FixedCountOrder`, `BernoulliWindowOrder`, `Randomized`, `UnitCycleTApproximation`, `UnitCycleVarianceEnvelope`. A guardrail is a mapping such as `{"metric": "converted", "margin_abs": 0.2}`.
+- `Result` holds one row per metric and treatment arm. `to_dicts(detail)` and `to_frame(detail, backend)` give the rows with `detail="default"` (at most 12 columns) or `"full"`. In full detail each row carries the columns listed under "What must match", under today's names. `Diagnostic` exposes today's diagnostic fields as attributes and `as_dict()`.
 
 ## What must match
 
 The reference is the saved output of 96 public calls on today's package: `cases/switchback_old.json.xz`, produced by `cases/generate/switchback_old.py`.
 
-- **Calls compared.** All except those that only plan or size (expected: 8) and those that only pin an output format (expected: 4). Inside a compared call, the pilot baselines and health checks are left out. The final list and counts go in the result.
-- **Per row**, matched by metric and comparison: the estimate, standard error, degrees of freedom, interval, p-value, lift and its interval, control mean, slope, alpha, null, assignment probability, residual p-value and cutoff, refusal probability bound, and every count. A number that is null today is null here.
-- **Labels that say which calculation ran** (method, reference, estimand, randomization law, independence grain) match as text.
-- **Equality.** The same floating-point value is expected. A difference within 1e-12 relative is reported as a note; anything larger fails.
-- **Refusals.** Every input today's package refuses is still refused: as `InvalidArgument` or `InvalidData` where today raises `InvalidRequestError`, as `Unsupported` where today raises `CapabilityError`. Code names are free. The field at fault is named.
-- **Draws.** Every drawn schedule is identical for the same seed.
-- **Not compared, each counted in the result:** prose, hashes and identifiers, type names, provenance, advisories, verdict objects, and the other views of the same rows.
+- **Calls compared: 86.** The six that only plan or size and the four that only pin an output format are left out. Inside a compared call, pilot baselines and health checks are left out.
+- **Rows** are matched by metric and treatment arm; the number of rows must agree. Compared columns:
+  - results: `estimate`, `standard_error`, `dof`, `lb`, `ub`, `p_value`, `stat_sig`, `lift`, `lift_lb`, `lift_ub`, `mean_control`, `mean_slope`, `alpha`, `effective_alpha`, `null_abs`, `residual_p_value`, `residual_cutoff`, `refusal_probability_upper`, `probability_ct`, `treatment_probability`;
+  - counts: `n_units`, `n_cycles`, `n_blocks`, `ct_cycles`, `tc_cycles`, `minimum_cycles_per_unit`, `maximum_cycles_per_unit`, `periods_per_cycle`, `treated_periods`, `retained_steps`, `washout_steps`, `observation_steps`, `carryover_order`, `control_windows`, `treated_windows`, `assigned_control_windows`, `assigned_treated_windows`, `excluded_units`;
+  - labels: `metric`, `metric_type`, `treatment_group`, `control_group`, `comparison`, `alternative`, `role`, `method`, `reference`, `estimand`, `randomization_law`, `independence_grain`, `open_side`, `residual_side`, `value_scale`, `point_available`.
+- **The diagnostic:** every saved field except `integrity_failures`.
+- **Equality.** Floats within 1e-9 relative, or 1e-12 absolute near zero. Counts, labels and booleans exact. A number that is null today is null here, and the reverse; the wording of a reason is free.
+- **Refusals.** Every input today's package refuses is still refused: `InvalidArgument`, `InvalidData` or `OutOfRange` where today raises `InvalidRequestError`, `Unsupported` where today raises `CapabilityError`. Code names are free. A sub-case that cannot be written in the new surface at all (an option the surface does not have) is counted separately as not expressible.
+- **Draws.** Every drawn schedule is identical to today's for the same seed, on polars, pandas and pyarrow. The draw procedure is a published, versioned procedure; it is implemented again, not copied.
+- **Not compared, each counted in the result:** every other saved column and view, prose, hashes and identifiers.
+
+Beyond the saved calls, random panels for every law are run through today's package and the new code and compared by the same rules.
 
 ## How the result is read, fixed before the work
 
-- **It works** if every compared call matches and running them executes at most a third of the statements today's package executes for the same calls.
-- **It does not work** if a compared number cannot be reproduced, or if the shared code added for switchbacks (rule 5) is larger than the core is today (1,551 lines).
+New source is every line under `pilot/incr/switchback/` plus every line added or changed in existing `pilot/incr/*.py` files. Today the same job takes 12,224 lines in 17 files.
+
+- **It works** if every compared call matches and the new source is at most 4,000 lines. A difference shown with evidence to be a defect in today's package does not count against it; it is listed.
+- **It does not work** if the new source passes 8,000 lines, or today's results can only be reached by copying today's function bodies, or a law or metric kind in scope cannot be carried.
 - Anything between is reported as measured.
 
-## Budgets
+## Tests and budgets
 
-- New source under `pilot/incr/switchback/`: at most 14,000 lines. The files it comes from are about 12,000.
-- Tests: the comparison of the saved calls. No new test per copied function; a lane proves its files against today's functions with a throwaway script.
-- Stop and report: over budget, a new runtime dependency, or a lane that needs a file another lane owns.
+- Kept tests: one case per compared call against the saved reference, and a small seeded batch of random panels against today's package. They are written by a lane that does not read the implementation, and proven first against a stand-in built on today's package. No test per function.
+- Test code is at most as long as the new source.
+- Stop and report: new source over 8,000 lines, or a new runtime dependency.
+- Recorded, not judged: seconds for one typical call on both packages.
