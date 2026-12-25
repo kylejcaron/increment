@@ -3247,5 +3247,173 @@ def directed_flat_beside_one_result() -> Any:
     }
 
 
+@call("directed.config_fault_order", "two faults in one config: the order the parts are read in")
+def directed_config_fault_order() -> Any:
+    def wrong(*edits: Any) -> Any:
+        return tried(edited(lab(), *edits))
+
+    first = ("experiments", 0)
+    ranges = ("layers", 0, "ranges")
+    taken = lab()["layers"][0]["ranges"][0]["experiment"]
+    return {
+        "missing_and_extra_root_field": wrong((("layers",), DROP), (("extra",), 1)),
+        "missing_and_extra_arm_field": wrong(((*first, "arms", 0), {"key": "a", "extra": 1})),
+        "experiment_and_layers_not_an_array": wrong(((*first, "key"), ""), (("layers",), {})),
+        "layer_and_holdouts_not_an_array": wrong((("layers", 0, "key"), ""), (("holdouts",), {})),
+        "duplicate_experiment_and_its_rate": wrong(
+            (("experiments", 1, "key"), lab()["experiments"][0]["key"]),
+            (("experiments", 1, "enrollment_bps"), -1),
+        ),
+        "one_arm_and_its_record": wrong(((*first, "arms"), [{"key": ""}])),
+        "unknown_experiment_and_bounds": wrong(
+            ((*ranges, 0, "experiment"), "missing"), ((*ranges, 0, "start_bps"), -1)
+        ),
+        "experiment_twice_and_bounds": wrong((ranges, [span(taken, 0, 10), span(taken, -1, 20)])),
+        "experiment_twice_and_empty_range": wrong(
+            (ranges, [span(taken, 0, 10), span(taken, 20, 20)])
+        ),
+        "range_start_and_end": wrong((ranges, [span(taken, -1, 10001)])),
+        "overlap_and_next_layer": wrong(
+            ((*ranges, 0, "start_bps"), 0),
+            ((*ranges, 0, "end_bps"), 10000),
+            (("layers", 1, "key"), ""),
+        ),
+        "duplicate_layer_and_its_ranges": wrong(
+            (("layers", 1, "key"), lab()["layers"][0]["key"]), (("layers", 1, "ranges"), None)
+        ),
+        "duplicate_holdout_and_its_rate": wrong(
+            (("holdouts", 1, "key"), lab()["holdouts"][0]["key"]),
+            (("holdouts", 1, "held_out_bps"), -1),
+        ),
+        "unknown_target_and_next_target": wrong((("holdouts", 0, "targets"), ["missing", ""])),
+    }
+
+
+@call("directed.bandit_fault_order", "two faults in one bandit call: the order things are read in")
+def directed_bandit_fault_order() -> Any:
+    owner = owner_arms()
+    cost, clean = number(5, 2.0, 1.0), rate(5, 4)
+
+    def goal(**given: Any) -> Any:
+        return weighed(owner, **given)
+
+    return {
+        "goal_metric_and_bar_shape": goal(minimize="", require={"clean": {}}),
+        "goal_metric_and_require_shape": goal(minimize="", require={}),
+        "bar_metric_name_and_bar_shape": goal(minimize="cost", require={"": {}}),
+        "same_metric_and_bar_shape": goal(minimize="cost", require={"cost": {}}),
+        "same_metric_and_bar_value": goal(minimize="cost", require={"cost": {"at_most": "x"}}),
+        "arm_key_and_arm": weighed({"a": 3, "": owner["opus"]}, **CLEAN_90),
+        "two_arms_listed_in_reverse": weighed({"b": 3, "a": None}, **CLEAN_90),
+        "bar_metric_of_a_and_goal_metric_of_b": weighed(
+            {"a": {"cost": cost}, "b": {"clean": clean}}, **CLEAN_90
+        ),
+        "bar_shape_of_a_and_goal_shape_of_b": weighed(
+            arms_of(cost=[cost, {}], clean=[{}, clean]), **CLEAN_90
+        ),
+        "bar_kind_of_b_and_goal_kind_of_c": weighed(
+            arms_of(cost=[cost, cost, clean], clean=[clean, cost, clean]), **CLEAN_90
+        ),
+    }
+
+
+@call("directed.metric_names", "a metric name is any nonempty text, looser than an arm key")
+def directed_metric_names() -> Any:
+    cost = [number(12, 1.0, 0.5), number(12, 1.4, 0.5)]
+    clean = [rate(12, 11), rate(12, 12)]
+
+    def named(main_name: str, bar_name: str) -> Any:
+        return weighed(
+            {
+                key: {main_name: cost[index], bar_name: clean[index]}
+                for index, key in enumerate("ab")
+            },
+            minimize=main_name,
+            require={bar_name: {"at_least": 0.9}},
+        )
+
+    return {
+        "plain": named("cost", "clean"),
+        "goal_lone_surrogate": named("\ud800", "clean"),
+        "bar_lone_surrogate": named("cost", "\udfff"),
+        "goal_text_subclass": named(_Text("cost"), "clean"),
+        "bar_text_subclass": named("cost", _Text("clean")),
+        "spaces_and_nul": named(" ", "\x00"),
+    }
+
+
+@call(
+    "directed.revision_escapes", "the revision's text: which characters of an arm key are escaped"
+)
+def directed_revision_escapes() -> Any:
+    five = {"cost": number(5, 2.0, 1.0)}
+    characters = {
+        "quote": '"',
+        "backslash": "\\",
+        "slash": "/",
+        "backspace": "\b",
+        "tab": "\t",
+        "line_feed": "\n",
+        "form_feed": "\f",
+        "carriage_return": "\r",
+        "nul": "\x00",
+        "unit_separator": "\x1f",
+        "delete": "\x7f",
+        "line_separator": "\u2028",
+        "astral": "\U0001f600",
+        "less_than": "<",
+    }
+    return {
+        name: attempt(
+            lambda c=character: bandit_weights({f"k{c}": five, "z": five}, minimize="cost")[
+                "revision"
+            ]
+        )
+        for name, character in characters.items()
+    }
+
+
+@call(
+    "directed.allowance_size", "the rounding allowance follows the largest mean, in any arm order"
+)
+def directed_allowance_size() -> Any:
+    single, many = number(1, 0.3), number(10**12, 1.0, 0.0)
+    return {
+        "smaller_mean_first": weighed(arms_of(cost=[single, many]), minimize="cost"),
+        "larger_mean_first": weighed(arms_of(cost=[many, single]), minimize="cost"),
+    }
+
+
+@call("directed.equal_as_read", "arms equal once a flat metric is levelled share one chance")
+def directed_equal_as_read() -> Any:
+    # Found by a seeded search: judged on the results as given, e takes the leftover point from c.
+    def flat(level: float) -> dict[str, Any]:
+        return number(24, level, 0.0)
+
+    first, second = number(12, 1.76, 2.86), number(16, 1.69, 2.78)
+    cost = [first, first, second, number(4, 3.98, 1.61), second]
+    mins = [flat(1.1), flat(1.1000000000000003), flat(1.1), flat(1.1), flat(1.0999999999999999)]
+    return weighed(
+        arms_of(cost=cost, mins=mins),
+        minimize="cost",
+        require={"mins": {"at_most": 1.6500000000000001}},
+    )
+
+
+@call(
+    "directed.fallback_total", "the fallback is scaled to the chance that every arm misses the bar"
+)
+def directed_fallback_total() -> Any:
+    # Found by a seeded search: unscaled, the grid's error on a very sure arm moves one point.
+    def pair(sure: dict[str, Any], unsure: dict[str, Any]) -> Any:
+        cost = [number(20, 1.0, 0.5), number(20, 1.2, 0.5)]
+        return weighed(arms_of(cost=cost, clean=[sure, unsure]), **CLEAN_90)
+
+    return {
+        "a_billion_beside_16": pair(rate(10**9, 7 * 10**8), rate(16, 13)),
+        "a_trillion_beside_33": pair(rate(10**12, 8 * 10**11), rate(33, 30)),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
