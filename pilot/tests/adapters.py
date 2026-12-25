@@ -193,9 +193,9 @@ def _connect(case):
     import ibis
     import pyarrow as pa
 
-    times, totals = {"exposures": case["exposures"]["columns"][2]}, set()
+    times, totals = {("exposures", case["exposures"]["columns"][2])}, set()
     for measure in case["measures"].values():
-        times[measure["table"]] = measure["time"]
+        times.add((measure["table"], measure["time"]))
         totals.add((measure["table"], measure["column"]))
     con = ibis.duckdb.connect()
     if "session_time_zone" in case:
@@ -203,7 +203,7 @@ def _connect(case):
     for name, table in ({"exposures": case["exposures"]} | case["events"]).items():
         arrays = {}
         for column, values in zip(table["columns"], zip(*table["rows"], strict=True), strict=True):
-            if column == times[name]:
+            if (name, column) in times:
                 stamps = [v and datetime.fromisoformat(v) for v in values]
                 zone = "UTC" if any(s and s.tzinfo for s in stamps) else None
                 if zone:
@@ -246,8 +246,9 @@ def _new_warehouse(case):
             "exposed_at": exposed.isoformat(),
             "exposure_day": str(row.pop("exposure_day")),
         } | row
+    names = case.get("summarize", measures)
     try:
-        summary = incr.summarize(experiment, metrics=[incr.mean(m) for m in measures], by=by)
+        summary = incr.summarize(experiment, metrics=[incr.mean(m) for m in names], by=by)
     except incr.IncrError as refusal:
         kind = type(refusal).__name__
         return out | {"refusal": {"class": kind, "code": refusal.code, "field": refusal.field}}
@@ -269,7 +270,7 @@ def _new_warehouse(case):
     out |= {
         "enrolled": nested(lambda s, a: summary.enrolled[s, a]),
         "conflicting": summary.conflicting,
-        "arms": {name: nested(partial(level, name)) for name in measures},
+        "arms": {name: nested(partial(level, name)) for name in names},
     }
     if "metrics" in case:
         metrics = [
@@ -284,18 +285,19 @@ def _new_warehouse(case):
 
 
 def _old_definitions(case):
-    """Today's definitions: a fact per events table, a metric per measure, CUPED for `pre_days`."""
+    """Today's definitions: a fact per time column, a metric per measure, CUPED for `pre_days`."""
     unit, arm, time = case["exposures"]["columns"][:3]
     through, minutes = case["observed_through"], round(abs(case["utc_offset"]) * 60)
     cuped = {"decision_method": {"name": "cuped", "variance_reduction": "cuped"}}
     columns, times, metrics, plan, lookback, primary = {}, {}, [], {}, None, None
-    for name, given in case["measures"].items():
-        table, kind = given["table"], given["kind"]
-        columns[table] = columns.get(table) or given["column"]
-        times[table] = given["time"]
+    for name in case.get("summarize", case["measures"]):
+        given = case["measures"][name]
+        kind, fact = given["kind"], f"{given['table']}_{given['time']}"
+        columns[fact] = columns.get(fact) or given["column"]
+        times[fact] = given["table"], given["time"]
         shape = {"type": "mean", "aggregation": "sum" if kind == "total" else "count"}
         shape = {"type": "conversion"} if kind == "occurred" else shape
-        window = {"name": name, "entity": unit, "fact": table, "window_days": given["days"]}
+        window = {"name": name, "entity": unit, "fact": fact, "window_days": given["days"]}
         metrics.append(shape | window)
         lookback = given["pre_days"] or lookback
         plan[name] = {"metric": name} | (cuped if given["pre_days"] else {})
@@ -333,13 +335,13 @@ def _old_definitions(case):
         "dialect": "duckdb",
         "fact_sources": [
             {
-                "name": table,
-                "sql": f"SELECT '{table}' AS event, * FROM {table}",
-                "timestamp_column": times[table],
+                "name": fact,
+                "sql": f"SELECT '{fact}' AS event, * FROM {times[fact][0]}",
+                "timestamp_column": times[fact][1],
                 "entities": [unit],
-                "facts": [{"name": table, "column": column}],
+                "facts": [{"name": fact, "column": column}],
             }
-            for table, column in columns.items()
+            for fact, column in columns.items()
         ],
         "exposures": [{"name": "exposure", "sql": exposure}],
         "metrics": metrics,
@@ -377,11 +379,11 @@ def _old_warehouse(case):
     enrolled = {label: n for label, n in counts.items() if not label.startswith("(")}
     out = {"enrolled": enrolled, "conflicting": sum(counts.values()) - sum(enrolled.values())}
     out |= {"arms": {}, "not_comparable": skipped}
-    for name, given in case["measures"].items():
+    for name in case.get("summarize", case["measures"]):
         out["arms"][name] = dict.fromkeys(enrolled, {"n": 0, "mean": None})
         for row in moments:
             if row["metric"] == name:
-                side = "x" if given["pre_days"] else "y"
+                side = "x" if case["measures"][name]["pre_days"] else "y"
                 mean = row[f"ref_{side}"] + row[f"c{side}1"] / row["n"]
                 out["arms"][name][row["group_id"]] = {"n": row["n"], "mean": mean}
     if "metrics" in case:

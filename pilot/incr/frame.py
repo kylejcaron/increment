@@ -81,7 +81,7 @@ def _check_metrics(metrics: object, by: str | None, arm: str) -> None:
                 route=f"incr.mean(..., name='<another name>') for all but one metric named {name!r}",
                 reason="a result row is identified by its metric's name",
             )
-    if by is not None and by == arm:
+    if isinstance(by, str) and isinstance(arm, str) and by == arm:
         raise InvalidArgument(
             "invalid_option",
             field="by",
@@ -95,7 +95,16 @@ def _check_metrics(metrics: object, by: str | None, arm: str) -> None:
 def _check_column(
     field: str, column: str, present: Iterable[str], call: str = "incr.summarize(...)"
 ) -> None:
-    """Refuse a column that the table does not have."""
+    """Refuse a column given as anything but its name, or one that the table does not have."""
+    if not isinstance(column, str):
+        raise InvalidArgument(
+            "invalid_option",
+            field=field,
+            value=type(column).__name__,
+            allowed="the column's name, as a string",
+            route=f"{call} with {field}='<the column's name>'",
+            reason="a column is named, not passed as an expression or a number",
+        )
     if column not in present:
         raise InvalidArgument(
             "unknown_column",

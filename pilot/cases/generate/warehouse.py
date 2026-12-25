@@ -21,7 +21,11 @@ SOURCE = (
 TOLERANCE = {"rel": 1e-9}
 C, T = "control", "treatment"
 EXPOSURES = ["user_id", "variant", "exposed_at"]
-TABLES = {"purchases": ["user_id", "purchased_at", "amount"], "visits": ["user_id", "visited_at"]}
+TABLES = {
+    "purchases": ["user_id", "purchased_at", "amount"],
+    "visits": ["user_id", "visited_at"],
+    "deliveries": ["user_id", "ordered_at", "delivered_at", "amount"],
+}
 
 
 def instant(text):
@@ -124,49 +128,46 @@ def reference(given):
             ]
             row[name], bad = measured(measure, mine, row, through, shift)
             unusable[name] += bad
-    hazard = next((name for name, bad in unusable.items() if bad), None)
+    summarized = given.get("summarize", list(unusable))
+    hazard = next((name for name in summarized if unusable[name]), None)
     shown = {
         str(key): row
         | {"exposed_at": row["exposed_at"].isoformat(), "exposure_day": str(row["exposure_day"])}
         | {n: float(row[n]) if isinstance(row[n], Fraction) else row[n] for n in unusable}
         for key, row in units.items()
     }
+    seen = {} if any(unusable.values()) else {"units": shown}
     refusal = None
     if len({row["arm"] for row in units.values()}) < 2:
         refusal = {"class": "InvalidData", "code": "too_few_arms", "field": arm}
-    elif hazard:
-        refusal = {"class": "InvalidData", "code": "missing_values", "field": hazard}
     elif given.get("by") and any(row["segment"] is None for row in units.values()):
         refusal = {"class": "InvalidData", "code": "missing_values", "field": given["by"]}
+    elif hazard:
+        refusal = {"class": "InvalidData", "code": "missing_values", "field": hazard}
     if refusal:
-        return ({} if hazard else {"units": shown}) | {"refusal": refusal}
+        return seen | {"refusal": refusal}
     cells = {}
     for row in units.values():
         cells.setdefault((row["segment"], row["arm"]), []).append(row)
 
-    def nested(of):
-        """of(units) for each cell, keyed by arm and, with a breakdown, by segment above it."""
+    def nested(of, *name):
+        """of(units, *name) for each cell, keyed by arm and, with a breakdown, by segment above."""
         out = {}
         for segment, label in sorted(cells):
             inner = out.setdefault(segment, {}) if given.get("by") else out
-            inner[label] = of(cells[segment, label])
+            inner[label] = of(cells[segment, label], *name)
         return out
 
-    def level(name):
+    def level(rows, name):
         """The units with a value for a measure, and the mean of those values."""
+        values = [row[name] for row in rows if row[name] is not None]
+        mean = float(Fraction(sum(values), len(values))) if values else None
+        return {"n": len(values), "mean": mean}
 
-        def of(rows):
-            values = [row[name] for row in rows if row[name] is not None]
-            mean = float(Fraction(sum(values), len(values))) if values else None
-            return {"n": len(values), "mean": mean}
-
-        return of
-
-    expected = {
-        "units": shown,
+    expected = seen | {
         "enrolled": nested(len),
         "conflicting": conflicting,
-        "arms": {name: nested(level(name)) for name in unusable},
+        "arms": {name: nested(level, name) for name in summarized},
     }
     return expected | ({"rows": rows_of(given, units)} if "metrics" in given else {})
 
@@ -176,35 +177,37 @@ def jan(day, clock="12:00:00"):
     return f"2025-01-{day:02d}T{clock}"
 
 
-def measure(kind, table="purchases", *, days=None, pre_days=None):
-    """A measure on one of the two event tables; a total sums `amount`."""
-    column, time = "amount" if kind == "total" else None, TABLES[table][1]
+def utc(month, day, clock):
+    """An ISO timestamp of 2025 with an explicit UTC offset."""
+    return f"2025-{month:02d}-{day:02d}T{clock}:00+00:00"
+
+
+def measure(kind, table="purchases", *, time=None, days=None, pre_days=None):
+    """A measure on an events table, by its first time column unless named; a total sums `amount`."""
+    column, time = "amount" if kind == "total" else None, time or TABLES[table][1]
     keys = ("kind", "table", "column", "time", "days", "pre_days")
     return dict(zip(keys, (kind, table, column, time, days, pre_days), strict=True))
 
 
-def case(id, exposures, purchases, measures, *, visits=None, ghost="ghost", **more):
+def case(id, exposures, purchases, measures, *, ghost="ghost", **more):
     """One case; an integer time is noon that January day; `ghost` is the never-exposed unit."""
-    given = DEFAULTS | more
-    tables = {}
-    for name, rows in {"purchases": purchases, "visits": visits}.items():
-        loaded = [[ghost, f"{given['observed_through']}T12:00:00", 1][: len(TABLES[name])]]
-        if rows is not None:
-            rows = [[u, jan(t) if isinstance(t, int) else t, *v] for u, t, *v in rows]
-            tables[name] = {"columns": TABLES[name], "rows": rows + loaded * (ghost is not None)}
+    given = DEFAULTS | {key: value for key, value in more.items() if key not in TABLES}
+    stamp, tables = f"{given['observed_through']}T12:00:00", {}
+    for name, rows in {"purchases": purchases, **{n: more[n] for n in TABLES if n in more}}.items():
+        loaded = [ghost if c == "user_id" else 1 if c == "amount" else stamp for c in TABLES[name]]
+        rows = [[u, jan(t) if isinstance(t, int) else t, *v] for u, t, *v in rows]
+        tables[name] = {"columns": TABLES[name], "rows": rows + [loaded] * (ghost is not None)}
     exposed = [[u, a, jan(t) if isinstance(t, int) else t, *v] for u, a, t, *v in exposures]
     columns = EXPOSURES + [more["by"]] if "by" in more else EXPOSURES
-    given |= {
-        "exposures": {"columns": columns, "rows": exposed},
-        "events": tables,
-        "measures": measures,
-    }
+    exposures = {"columns": columns, "rows": exposed}
+    given |= {"exposures": exposures, "events": tables, "measures": measures}
     return {"id": id, "input": given, "expected": reference(given)}
 
 
-def edges(id, offset, instants):
+def edges(id, offset):
     """Exposures at the edges of `start` and `end`; events at the edges of two local days."""
-    before, first, same_day, next_day, last, after, through, past = instants
+    shifted = [(datetime.fromisoformat(m) - timedelta(hours=offset)).isoformat() for m in EDGES]
+    before, first, same_day, next_day, last, after, through, past = shifted
     exposures = [["early", C, before], ["first", C, first], ["last", T, last], ["late", T, after]]
     purchases = [["first", same_day, 1], ["first", next_day, 2], ["first", through, 4]]
     purchases += [["first", past, 8], ["last", through, 16], ["last", past, 32]]
@@ -225,18 +228,21 @@ def end_to_end(id, arms, measures, metric):
     return case(id, exposures, purchases, measures, metrics=[metric], **TWO_SIDED)
 
 
-DEFAULTS = {
-    "utc_offset": 0,
-    "start": "2025-01-10",
-    "end": "2025-01-20",
-    "observed_through": "2025-01-31",
-}
+DEFAULTS = {"utc_offset": 0, "start": "2025-01-10", "end": "2025-01-20"}
+DEFAULTS |= {"observed_through": "2025-01-31"}
+JULY = {"start": "2025-07-10", "end": "2025-07-20", "observed_through": "2025-07-31"}
+SPRING = {"start": "2025-03-28", "end": "2025-04-02", "observed_through": "2025-04-10"}
+SPLIT = [["c1", C, 11, "US"], ["t1", T, 11, None]]
 TWO_SIDED = {"control": C, "alpha": 0.05, "alternative": "two-sided"}
 LAST, FIRST, FEB = "23:59:59.999999", "00:00:00", "2025-02-0"
 PAIR = [["c1", C, 11], ["t1", T, 11]]
 BOTH = [["c1", 12, 1], ["t1", 12, 2]]
+EDGES = [jan(9, LAST), jan(10, FIRST), jan(10, LAST), jan(11, FIRST), jan(20, LAST)]
+EDGES += [jan(21, FIRST), jan(31, LAST), FEB + "1T00:00:00"]
 SPEND, WEEK = {"spend": measure("total")}, {"spend": measure("total", days=7)}
-COUNTED = {"orders": measure("count", days=7), "bought": measure("occurred", days=7)}
+ALL_TIME, ORDERS = {"all_time": measure("total")}, {"orders": measure("count", days=7)}
+COUNTED = ORDERS | {"bought": measure("occurred", days=7)}
+DAY = {"day_one": measure("total", days=1), "before": measure("total", pre_days=1)}
 BEFORE, REVENUE = {"before": measure("total", pre_days=7)}, {"revenue": measure("total", days=7)}
 RATIO = {"kind": "ratio", "columns": ["revenue", "orders"], "covariate": None}
 ADJUSTED = {"kind": "mean", "columns": ["revenue"], "covariate": "before"}
@@ -246,26 +252,9 @@ def main():
     """Write the warehouse family."""
     half_past = "09:30:00"
     cases = [
-        edges(
-            "edges_utc",
-            0,
-            [jan(9, LAST), jan(10, FIRST), jan(10, LAST), jan(11, FIRST), jan(20, LAST)]
-            + [jan(21, FIRST), jan(31, LAST), FEB + "1T00:00:00"],
-        ),
-        edges(
-            "edges_utc_minus_5",
-            -5,
-            [jan(10, "04:59:59.999999"), jan(10, "05:00:00"), jan(11, "04:59:59.999999")]
-            + [jan(11, "05:00:00"), jan(21, "04:59:59.999999"), jan(21, "05:00:00")]
-            + [FEB + "1T04:59:59.999999", FEB + "1T05:00:00"],
-        ),
-        edges(
-            "edges_utc_plus_5_30",
-            5.5,
-            [jan(9, "18:29:59.999999"), jan(9, "18:30:00"), jan(10, "18:29:59.999999")]
-            + [jan(10, "18:30:00"), jan(20, "18:29:59.999999"), jan(20, "18:30:00")]
-            + [jan(31, "18:29:59.999999"), jan(31, "18:30:00")],
-        ),
+        edges("edges_utc", 0),
+        edges("edges_utc_minus_5", -5),
+        edges("edges_utc_plus_5_30", 5.5),
         case(
             "no_end_enrolls_through_observed_through",
             [["c1", C, 10], ["last", T, jan(31, LAST)], ["late", T, FEB + "1T00:00:00"]],
@@ -321,11 +310,7 @@ def main():
             + [["just_after", T, jan(11, half_past)], ["last_instant", T, jan(11, half_past)]],
             [["at_exposure", jan(11, half_past), 1], ["just_after", jan(11, "09:30:00.000001"), 2]]
             + [["last_instant", jan(13, LAST), 4], ["first_after", jan(14, FIRST), 8]],
-            {
-                "spend": measure("total", days=3),
-                "orders": measure("count", days=3),
-                "bought": measure("occurred", days=3),
-            },
+            {name: weekly | {"days": 3} for name, weekly in (WEEK | COUNTED).items()},
         ),
         case(
             "one_day_window",
@@ -387,25 +372,20 @@ def main():
             "window_end_on_and_past_observed_through",
             [["on_c", C, 18], ["on_t", T, 18], ["past_c", C, jan(19, FIRST)], ["past_t", T, 19]],
             [["on_c", jan(31, LAST), 1], ["on_t", 20, 2], ["past_c", 20, 4], ["past_t", 21, 8]],
-            {
-                "spend": measure("total", days=14),
-                "orders": measure("count", days=14),
-                "bought": measure("occurred", days=14),
-                "all_time": measure("total"),
-            },
+            {name: weekly | {"days": 14} for name, weekly in (WEEK | COUNTED).items()} | ALL_TIME,
         ),
+        case("all_units_censored", PAIR, BOTH, {"spend": measure("total", days=30)} | ALL_TIME),
+        case("latest_event_before_observed_through", PAIR, BOTH, WEEK | ALL_TIME, ghost=None),
         case(
-            "all_units_censored",
+            "two_time_columns_on_one_table",
             PAIR,
             BOTH,
-            {"spend": measure("total", days=30), "all_time": measure("total")},
-        ),
-        case(
-            "latest_event_before_observed_through",
-            PAIR,
-            [["c1", 12, 1], ["t1", 13, 2]],
-            WEEK | {"all_time": measure("total")},
-            ghost=None,
+            WEEK
+            | {
+                "ordered": measure("total", "deliveries", days=3),
+                "delivered": measure("total", "deliveries", time="delivered_at", days=3),
+            },
+            deliveries=[["c1", 12, jan(14), 1], ["c1", 10, jan(12), 2], ["t1", 13, None, 4]],
         ),
         case(
             "ratio_parts_different_windows",
@@ -421,7 +401,7 @@ def main():
         ),
         case(
             "breakdown",
-            [["c1", C, 11, "US"], ["c1", C, 13, "DE"], ["c2", C, 11, "DE"]]
+            [["c1", C, 11, "US"], ["c1", C, 13, "DE"], ["c2", C, 11, "DE"], ["c2", C, 11, None]]
             + [["t1", T, 11, "US"], ["t1", T, 11, "DE"], ["t2", T, 12, "US"]],
             [*BOTH, ["c2", 12, 4], ["t2", 13, 8]],
             WEEK,
@@ -446,7 +426,46 @@ def main():
             ghost=None,
             session_time_zone="America/Los_Angeles",
         ),
+        case(
+            "aware_july_los_angeles",
+            [["c1", C, utc(7, 10, "23:30")], ["t1", T, utc(7, 10, "00:30")]]
+            + [["c2", C, utc(7, 20, "06:30")], ["t2", T, "2025-07-20T16:30:00-07:00"]]
+            + [["early", C, utc(7, 9, "23:30")], ["late", T, utc(7, 21, "00:30")]],
+            [["c1", utc(7, 10, "23:45"), 1], ["c1", utc(7, 11, "00:15"), 2]]
+            + [["t1", utc(7, 10, "06:30"), 4], ["t1", utc(7, 10, "07:30"), 8]]
+            + [["t1", utc(7, 11, "00:00"), 16], ["c2", utc(7, 20, "07:30"), 32]]
+            + [["c2", utc(7, 21, "00:30"), 64], ["t2", utc(7, 20, "23:45"), 128]]
+            + [["t2", utc(7, 21, "06:30"), 256], ["t1", utc(7, 9, "00:30"), 512]]
+            + [["t1", utc(7, 8, "23:30"), 1024], ["c2", utc(7, 19, "00:30"), 2048]]
+            + [["c2", utc(7, 18, "23:30"), 4096]],
+            DAY,
+            **JULY,
+            session_time_zone="America/Los_Angeles",
+        ),
+        case(
+            "aware_london_winter_and_summer",
+            [["c1", C, utc(3, 28, "00:30")], ["t1", T, utc(3, 29, "23:30")]]
+            + [["c2", C, utc(3, 30, "01:30")], ["t2", T, "2025-04-03T00:30:00+01:00"]]
+            + [["early", C, utc(3, 27, "23:30")], ["late", T, utc(4, 3, "00:30")]],
+            [["c1", utc(3, 28, "23:30"), 1], ["c1", utc(3, 29, "00:30"), 2]]
+            + [["t1", utc(3, 29, "23:45"), 4], ["t1", utc(3, 30, "00:30"), 8]]
+            + [["c2", utc(3, 30, "23:30"), 16], ["c2", utc(3, 31, "00:30"), 32]]
+            + [["t2", utc(4, 2, "23:45"), 64], ["t2", utc(4, 3, "00:15"), 128]]
+            + [["c2", utc(3, 29, "00:30"), 256], ["c2", utc(3, 28, "23:30"), 512]]
+            + [["t2", utc(4, 1, "00:30"), 1024], ["t2", utc(3, 31, "23:30"), 2048]],
+            DAY,
+            **SPRING,
+            session_time_zone="Europe/London",
+        ),
         case("too_few_arms", [["c1", C, 11], ["c2", C, 12], ["t1", T, 5]], BOTH, WEEK),
+        case("infinite_value_in_window", PAIR, [*BOTH, ["c1", 13, "inf"]], WEEK),
+        case(
+            "null_value_in_unrequested_measure",
+            PAIR,
+            [*BOTH, ["c1", 16, None]],
+            {"spend": measure("total", days=3), "fortnight": measure("total", days=14)},
+            summarize=["spend"],
+        ),
         case("null_value_in_window", PAIR, [["c1", 12, None], ["c1", 13, 1], ["t1", 12, 2]], WEEK),
         case("nan_value_in_window", PAIR, [["c1", 12, "nan"], ["c1", 13, 1], ["t1", 12, 2]], WEEK),
         case(
@@ -462,20 +481,10 @@ def main():
             + [["never", 12, None]],
             {"spend": measure("total", days=3)},
         ),
-        case(
-            "null_breakdown_value",
-            [["c1", C, 11, "US"], ["t1", T, 11, None]],
-            BOTH,
-            WEEK,
-            by="country",
-        ),
+        case("null_breakdown_value", SPLIT, BOTH, WEEK, by="country"),
+        case("null_by_before_null_value", SPLIT, [*BOTH, ["c1", 13, None]], WEEK, by="country"),
         end_to_end("end_to_end_adjusted_mean", (STRONG_C, STRONG_T), REVENUE | BEFORE, ADJUSTED),
-        end_to_end(
-            "end_to_end_ratio",
-            (RATIO_C, RATIO_T),
-            REVENUE | {"orders": measure("count", days=7)},
-            RATIO,
-        ),
+        end_to_end("end_to_end_ratio", (RATIO_C, RATIO_T), REVENUE | ORDERS, RATIO),
     ]
     write("warehouse", SOURCE, TOLERANCE, cases)
 

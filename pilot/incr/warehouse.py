@@ -76,11 +76,15 @@ def _measure(
     call = f"incr.{kind}(...)"
     _check_table("events", events, time, call)
     given = [(field, n) for field, n in (("days", days), ("pre_days", pre_days)) if n is not None]
-    wrong = [(field, n) for field, n in given if not (isinstance(n, Integral) and n >= 1)]
+    wrong = [
+        (field, n)
+        for field, n in given
+        if isinstance(n, bool) or not (isinstance(n, Integral) and 1 <= n < 2**31)
+    ]
     if wrong or len(given) > 1:
         raise _invalid(
             *(wrong or given)[-1],
-            "a whole number of days, at least 1, for one of days and pre_days",
+            "a whole number of days, from 1 to 2**31 - 1, for one of days and pre_days",
             f"{call} with days=<N> after exposure, pre_days=<N> before it, or neither",
             "a measure reads one window of whole local days",
         )
@@ -121,18 +125,20 @@ def occurred(
 
 def _day(field: str, value: object) -> datetime.date:
     """A local day given as a date or as "YYYY-MM-DD"."""
+    plain = isinstance(value, datetime.date) and not isinstance(value, datetime.datetime)
     try:
-        if isinstance(value, datetime.datetime):
-            raise TypeError
-        return value if isinstance(value, datetime.date) else datetime.date.fromisoformat(value)
+        day = value if plain else datetime.date.fromisoformat(value)
     except (TypeError, ValueError):
+        day = None
+    if day is None or not plain and str(day) != value:
         raise _invalid(
             field,
             value,
             'a datetime.date or "YYYY-MM-DD"',
             f"incr.Experiment(..., {field}='2025-01-15')",
             "the experiment's days are local calendar days, not instants",
-        ) from None
+        )
+    return day
 
 
 def _instant(column: object) -> object:
@@ -141,8 +147,20 @@ def _instant(column: object) -> object:
 
     if column.type().timezone is None:
         return column
-    # The time between two instants does not depend on the session time zone; a cast would.
-    return ibis.literal(EPOCH) + (column - ibis.literal(EPOCH.replace(tzinfo=datetime.UTC)))
+    # Microseconds elapsed since the epoch; a cast or a difference of timestamps would be taken
+    # in the session time zone.
+    epoch = ibis.literal(EPOCH.replace(tzinfo=datetime.UTC))
+    return ibis.literal(EPOCH) + column.delta(epoch, unit="microsecond").as_interval("us")
+
+
+def _connection(table: object) -> object:
+    """The connection a table reads from; None when it is bound to none, or to several."""
+    from ibis.common.exceptions import IbisError
+
+    try:
+        return table.get_backend()
+    except IbisError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +184,16 @@ class Experiment:
         _check_table("exposures", self.exposures, self.time, call)
         for field in ("unit", "arm"):
             _check_column(field, getattr(self, field), self.exposures.columns, call)
+        taken = (self.unit, self.arm, "exposed_at", "exposure_day")
+        clash = [field for field in ("arm", "unit") if taken.count(getattr(self, field)) > 1]
+        if clash:
+            raise _invalid(
+                clash[0],
+                getattr(self, clash[0]),
+                "a column of its own, not named exposed_at or exposure_day",
+                "incr.Experiment(exposures.rename(<new name>='<this column>'), ...)",
+                "the units table holds the unit, the arm, exposed_at and exposure_day by name",
+            )
         start, through = (_day(f, getattr(self, f)) for f in ("start", "observed_through"))
         for field, day in (("end", self.end), ("observed_through", through)):
             if day is not None and _day(field, day) < start:
@@ -177,7 +205,8 @@ class Experiment:
                     "no exposure can fall inside the window",
                 )
         offset, route = self.utc_offset, "incr.Experiment(..., utc_offset=<such as -5 or 5.5>)"
-        if isinstance(offset, Real) and not -12 <= offset <= 14:
+        number = isinstance(offset, Real) and not isinstance(offset, bool)
+        if number and not -12 <= offset <= 14:
             raise OutOfRange(
                 "out_of_range",
                 field="utc_offset",
@@ -186,7 +215,7 @@ class Experiment:
                 route=route,
                 reason="no local time is further from UTC",
             )
-        if not isinstance(offset, Real) or offset * 4 % 1:
+        if not number or offset * 4 % 1:
             raise _invalid(
                 "utc_offset",
                 offset,
@@ -194,7 +223,6 @@ class Experiment:
                 route,
                 "a local day starts a whole number of quarter hours from midnight UTC",
             )
-        taken = (self.unit, self.arm, "exposed_at", "exposure_day")
         measures = self.measures if isinstance(self.measures, Mapping) else {}
         bad = [
             name
@@ -221,16 +249,22 @@ class Experiment:
                     f"incr.{measure.kind}(...) after casting {self.unit!r} in the events expression",
                     f"{self.unit!r} cannot be compared between exposures and the events table",
                 ) from None
+            if _connection(measure.events) is not _connection(self.exposures):
+                raise _invalid(
+                    "measures",
+                    name,
+                    "events tables of the connection that holds exposures",
+                    f"incr.{measure.kind}(<a table of the exposures' own connection>, ...)",
+                    "one query reads exposures and events, so one connection must hold them all",
+                )
 
     def units(self, by: str | None = None) -> object:
         """A lazy Ibis table with one row per enrolled unit; a censored measure is null."""
         table, _ = _units(self, by, tuple(self.measures))
-        named = {self.unit: table.unit, self.arm: table.arm}
-        named |= {} if by is None else {by: table.by}
-        named |= {"exposed_at": table.exposed_at, "exposure_day": table.exposure_day}
-        return table.select(
-            **named, **{name: table[f"m{i}"] for i, name in enumerate(self.measures)}
-        )
+        named = [table.unit.name(self.unit), table.arm.name(self.arm)]
+        named += [] if by is None else [table.by.name(by)]
+        named += [table.exposed_at, table.exposure_day]
+        return table.select(*named, *[table[f"m{i}"].name(m) for i, m in enumerate(self.measures)])
 
 
 def _units(experiment: Experiment, by: str | None, names: tuple[str, ...]) -> tuple:
@@ -238,15 +272,16 @@ def _units(experiment: Experiment, by: str | None, names: tuple[str, ...]) -> tu
     import ibis
 
     log, measures = experiment.exposures, experiment.measures
+    taken = (experiment.unit, experiment.arm, "exposed_at", "exposure_day", *measures)
     if by is not None:
         _check_column("by", by, log.columns, "experiment.units(...)")
-    if by in measures:
+    if by in taken:
         raise _invalid(
             "by",
             by,
-            "a column of exposures that no measure is named after",
-            "incr.Experiment(..., measures={'<another name>': ...})",
-            "the units table holds the breakdown and each measure in a column of its name",
+            f"a column of exposures not named {', '.join(taken)}",
+            "rename the breakdown column in the exposures expression, or the measure",
+            "the units table holds each of those in a column of its own name",
         )
     shift = ibis.interval(minutes=round(experiment.utc_offset * 60))
     start, through = (_day(f, getattr(experiment, f)) for f in ("start", "observed_through"))
@@ -255,12 +290,13 @@ def _units(experiment: Experiment, by: str | None, names: tuple[str, ...]) -> tu
     picked |= {"at": _instant(log[experiment.time])} | ({} if by is None else {"by": log[by]})
     log = log.select(**picked)
     log = log.filter(log.unit.notnull(), (log.at + shift).date().between(start, last))
-    if by is not None:
-        log = log.mutate(first=log.at.min().over(group_by="unit"))
     facts = {"arm": log.arm.min(), "exposed_at": log.at.min()}
     facts |= {"conflict": (log.arm.nunique() > 1) | log.arm.isnull().any()}
-    facts |= {} if by is None else {"by": log.by.min(where=log.at == log.first)}
     units = log.group_by("unit").aggregate(**facts)
+    if by is not None:
+        earliest = units.select("unit", "exposed_at").join(log, ["unit", ("exposed_at", "at")])
+        segment = earliest.group_by("unit").aggregate(by=earliest.by.min())
+        units = units.left_join(segment, "unit").drop("unit_right")
     units = units.mutate(exposure_day=(units.exposed_at + shift).date())
     enrolled = table = units.filter(~units.conflict).drop("conflict")
     sources = {}
@@ -311,9 +347,12 @@ def _units(experiment: Experiment, by: str | None, names: tuple[str, ...]) -> tu
 
 def _cells(flat: object, columns: list[str], metrics: tuple, scalars: dict) -> list[dict]:
     """Run the one query: per segment and arm, the units, unusable rows and each metric's sums."""
-    span = range(len(columns))
-    # Sums are taken about each column's mean over every row: a pivot near the data.
-    flat = flat.mutate(**{f"p{i}": flat[f"v{i}"].mean().over() for i in span})
+    from ibis.common.exceptions import IbisError
+
+    span, keys = range(len(columns)), [key for key in ("by", "arm") if key in flat.columns]
+    # Sums are taken about each column's mean in its own segment and arm: a pivot near the data.
+    pivots = flat.group_by(keys).aggregate(**{f"p{i}": flat[f"v{i}"].mean() for i in span})
+    flat = flat.left_join(pivots, keys).drop(*[f"{key}_right" for key in keys])
     sums = {"n": flat.count()} | {f"p{i}": flat[f"p{i}"].max() for i in span}
     sums |= {name: flat[name].sum() for name in flat.columns if name[0] == "g"}
     for m, metric in enumerate(metrics):
@@ -328,17 +367,18 @@ def _cells(flat: object, columns: list[str], metrics: tuple, scalars: dict) -> l
         if metric.kind == "conversion":
             outcome = flat[f"v{places[0]}"]
             sums[f"w{m}"] = outcome.min(where=outcome.notin([0, 1]))
-    query = flat.group_by([key for key in ("by", "arm") if key in flat.columns]).aggregate(**sums)
+    query = flat.group_by(keys).aggregate(**sums)
     query = query.mutate(**{name: scalar.as_scalar() for name, scalar in scalars.items()})
+    # Refused when Ibis cannot send the query; what the warehouse raises while running it is not.
     try:
         return query.to_pyarrow().to_pylist()
-    except Exception as error:
+    except IbisError as error:
         raise Unsupported(
             "unsupported",
             field="data",
             value=type(error).__name__,
-            allowed="tables that one connection can read in one query",
-            route="run experiment.units() or the table with Ibis to see the warehouse's own error",
+            allowed="tables of one connection, in a query that its warehouse can express",
+            route="incr.summarize(...) on tables taken from one connection, such as con.table(...)",
             reason=str(error),
         ) from error
 
@@ -400,7 +440,7 @@ def reduce(
         _check_missing(column, sum(row.get(f"g{i}", 0) for row in cells), remedy)
     for m, metric in enumerate(metrics):
         others = [row[f"w{m}"] for row in cells if row.get(f"w{m}") is not None]
-        _check_binary(metric.columns[0], others[0] if others else None)
+        _check_binary(metric.columns[0], min(others, default=None))
     if unit is not None:
         _check_repeats(unit, cells[0]["repeats"])
     cells.sort(key=lambda row: (_rank(row.get("by")), _rank(row["arm"])))

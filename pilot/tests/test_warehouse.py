@@ -43,14 +43,14 @@ COLUMNS = ["user", "variant", "country", "exposed_at", "exposure_day"]
 COLUMNS += ["revenue", "before", "orders", "bought", "visits", "late"]
 
 
-def load(zone=None):
-    """The three tables on a new connection; with a zone, time-zone-aware under that session zone."""
-    con = ibis.duckdb.connect()
-    aware = pl.selectors.datetime().dt.replace_time_zone("UTC") if zone else pl.selectors.datetime()
+def load(zone=None, later=0):
+    """The tables on a new connection, days later; with a zone, aware under that session zone."""
+    con, moved = ibis.duckdb.connect(), pl.selectors.datetime().dt.offset_by(f"{later}d")
     if zone:
         con.raw_sql(f"SET TimeZone = '{zone}'")
+        moved = moved.dt.replace_time_zone("UTC")
     frames = {"exposures": EXPOSURES, "purchases": PURCHASES, "visits": VISITS}
-    return [con.create_table(name, frame.with_columns(aware)) for name, frame in frames.items()]
+    return [con.create_table(name, frame.with_columns(moved)) for name, frame in frames.items()]
 
 
 EXPOSED, BOUGHT, VISITED = load()
@@ -99,6 +99,7 @@ def test_experiment_is_its_units_table_without_censored_units(by):
 def test_units_table_columns_and_censoring():
     assert PER_UNIT.columns == COLUMNS
     assert list(EXPERIMENT.units().columns) == COLUMNS[:2] + COLUMNS[3:]
+    assert named("self").units().columns[-1] == "self"
     assert PER_UNIT["user"].sort().to_list() == list(UNITS)
     assert PER_UNIT["revenue"].null_count() == 12 and PER_UNIT["late"].null_count() == 48
     assert PER_UNIT.select(pl.exclude("revenue", "late")).null_count().sum_horizontal().item() == 0
@@ -124,13 +125,18 @@ def test_metric_with_every_unit_censored():
     assert rows == [("late", 0, 0, "too_few_units")] * 2 + [("bought", 16, 16, None)] * 2
 
 
-@pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/New_York"])
-def test_aware_columns_under_a_session_zone_are_their_naive_utc_twins(zone):
-    days = {"utc_offset": -9.5, "start": "2024-12-31", "end": "2025-01-11"}
-    naive, aware = (declare(load(z), **days).units("country").to_polars() for z in (None, zone))
+@pytest.mark.parametrize("later", [0, 182])  # January, then July
+@pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/Los_Angeles", "Europe/London"])
+def test_aware_columns_under_a_session_zone_are_their_naive_utc_twins(zone, later):
+    days = {"start": "2024-12-31", "end": "2025-01-11", "observed_through": "2025-01-15"}
+    days = {key: dt.date.fromisoformat(day) + later * 24 * HOUR for key, day in days.items()}
+    naive, aware = (
+        declare(load(z, later), utc_offset=-9.5, **days).units("country").to_polars()
+        for z in (None, zone)
+    )
     assert naive.sort("user").equals(aware.sort("user")) and len(naive) == 49
-    assert naive.schema["exposed_at"] == pl.Datetime("us") and not naive.equals(PER_UNIT)
-    assert naive["exposure_day"].min() == dt.date(2024, 12, 31)
+    assert naive.schema["exposed_at"] == pl.Datetime("us")
+    assert naive["exposure_day"].min() == days["start"]
 
 
 def changed(column, value, frame=FRAME):
@@ -139,9 +145,12 @@ def changed(column, value, frame=FRAME):
 
 
 ONE, FAR = {"metrics": METRICS[:1]}, FRAME.with_columns(pl.col("revenue") + 1e9)
+WIDE = FRAME.with_columns(pl.col("revenue") * pl.when(country="us").then(1e7).otherwise(1.0))
 TABLES = [
     # the per-unit data, then the arguments
     (FAR, {"metrics": METRICS, "by": "country", "unit": "user"}),
+    (WIDE, {"metrics": METRICS[:2], "by": "country"}),
+    (FRAME, ONE | {"unit": 0}),
     (FRAME, {"metrics": [incr.mean("absent")]}),
     (FRAME, ONE | {"arm": "absent"}),
     (FRAME, ONE | {"by": "absent"}),
@@ -180,7 +189,8 @@ def test_table_is_the_same_data_as_a_dataframe(frame, arguments):
 
 count = partial(incr.count, time="at")
 summarize = partial(incr.summarize, EXPERIMENT, metrics=METRICS)
-UNBOUND, EVE = ibis.table(EXPOSED.schema(), name="nowhere"), "2024-12-31"
+UNBOUND = [ibis.table(table.schema(), name="nowhere") for table in (EXPOSED, BOUGHT, VISITED)]
+ELSEWHERE, DAYS, EVE = [EXPOSED, *load()[1:]], EXPOSED.rename(exposure_day="country"), "2024-12-31"
 KINDS = {"unsupported": incr.Unsupported, "out_of_range": incr.OutOfRange}
 KINDS |= {"not_numeric": incr.InvalidData}
 
@@ -197,7 +207,7 @@ REFUSALS = [
     (
         "unsupported",
         "data",
-        lambda: incr.summarize(declare([UNBOUND, BOUGHT, VISITED]), metrics=METRICS),
+        lambda: incr.summarize(declare(UNBOUND), metrics=METRICS),
     ),
     ("unknown_column", "unit", lambda: declare(unit="absent")),
     ("unknown_column", "arm", lambda: declare(arm="absent")),
@@ -207,9 +217,18 @@ REFUSALS = [
     ("unknown_column", "unit", lambda: declare(unit="country")),
     ("unknown_column", "by", lambda: EXPERIMENT.units("absent")),
     ("unknown_column", "metrics", lambda: summarize(metrics=[incr.mean("amount")])),
+    ("invalid_option", "column", lambda: incr.total(BOUGHT, BOUGHT.amount, time="at")),
+    ("invalid_option", "unit", lambda: declare(unit=EXPOSED.user)),
+    ("invalid_option", "by", lambda: summarize(by=EXPOSED.country)),
+    ("invalid_option", "by", lambda: EXPERIMENT.units("user")),
+    ("invalid_option", "by", lambda: declare(exposures=DAYS).units("exposure_day")),
+    ("invalid_option", "arm", lambda: declare(arm="user")),
+    ("invalid_option", "measures", lambda: declare(ELSEWHERE)),
     ("invalid_option", "time", lambda: declare(time="country")),
     ("invalid_option", "time", lambda: count(BOUGHT, time="amount")),
     ("invalid_option", "days", lambda: count(BOUGHT, days=1.5)),
+    ("invalid_option", "days", lambda: count(BOUGHT, days=True)),
+    ("invalid_option", "days", lambda: count(BOUGHT, days=2**70)),
     ("invalid_option", "pre_days", lambda: count(BOUGHT, pre_days=0)),
     ("invalid_option", "pre_days", lambda: count(BOUGHT, days=1, pre_days=1)),
     ("invalid_option", "end", lambda: declare(end=EVE)),
@@ -217,6 +236,8 @@ REFUSALS = [
     ("invalid_option", "start", lambda: declare(start=START)),
     ("invalid_option", "end", lambda: declare(end="12/01/2025")),
     ("invalid_option", "utc_offset", lambda: declare(utc_offset=0.1)),
+    ("invalid_option", "utc_offset", lambda: declare(utc_offset=True)),
+    ("invalid_option", "start", lambda: declare(start="20250101")),
     ("out_of_range", "utc_offset", lambda: declare(utc_offset=14.25)),
     ("invalid_option", "measures", lambda: declare(measures={})),
     ("invalid_option", "measures", lambda: named("user")),
@@ -242,9 +263,4 @@ def test_declaration_refusal(code, field, call):
     error = refusal.value
     assert (type(error), error.code) == (KINDS.get(code, incr.InvalidArgument), code)
     assert error.field == field and error.route and error.reason and error.allowed
-
-
-def test_unknown_metric_column_names_the_measures():
-    with pytest.raises(incr.InvalidArgument) as metric:
-        summarize(metrics=[incr.mean("amount")])
-    assert list(metric.value.allowed) == COLUMNS[5:]
+    assert (code, field) != ("unknown_column", "metrics") or list(error.allowed) == COLUMNS[5:]
