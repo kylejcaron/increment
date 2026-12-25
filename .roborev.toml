@@ -19,18 +19,15 @@ Change quality:
 - Statistics: flag weakened guarantees, changed estimands or nulls, loosened
   tolerances, sample estimates presented as certificates, or replacement of a
   calibrated method with a less defensible one.
-- Engineering: flag duplicated quantities without equivalence tests, message
-  assertions on coded errors, silent fallbacks, and private cross-module
-  reach-ins.
+- Engineering: flag message assertions on coded errors, silent fallbacks, and
+  private cross-module reach-ins.
 - Multiplicity: check that new inference routes join the error-rate family
   across primary, secondary, guardrail, and breakout roles. Family metadata
   must come from the effective runtime selector and correction, not a separate
   display predicate; an adjusted result must not be labeled unadjusted.
-- Path coverage: check every applicable Analysis constructor and require a
-  parity-harness row; unsupported paths must refuse explicitly by source. A row
-  suffices only when its exercised variants and compared outputs (estimates,
-  decision statistics, availability reasons, scope metadata, retained
-  sequential state) cover the capability claim.
+- New and rewritten code: review against
+  docs/development/engineering-standard.md; rule 5 decides the evidence a
+  method needs and rule 9 which saved files a release reads.
 - Identity: derived sources and request snapshots must preserve every
   result-changing coordinate, such as trigger identity and estimand selection,
   through ingress and replay rather than relying on field defaults.
@@ -43,10 +40,6 @@ Change quality:
   units or strata grow. Mathematical coverage alone does not establish a
   useful analysis. Identify a concrete supported case where discarded data,
   small strata, or unequal group sizes defeats the feature's claimed use.
-- Saved journeys: check genuine earlier-version results and prelaunch
-  registrations, not only current-version round trips. Trace availability,
-  reasons and confidence labels through restored tables and decisions; an
-  unavailable test must not become a completed negative test.
 - Warehouse identity: trace unqualified and quoted names through the backend's
   actual resolution rules, including search paths, views and future tables.
 - Evidence scope: check that new methods and planners have their own evidence
