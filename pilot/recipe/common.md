@@ -41,6 +41,7 @@ The feature is being written again on the small core `pilot/incr/` so that it gi
 - Do not commit, stash, reset or otherwise change git state.
 - Do not touch the issue tracker. Do not start other agents.
 - Do not run today's package's own test suite or the repository-wide checks.
+- Never stop a process by name or pattern (`pkill -f`): other lanes run the same commands. Stop only a process id you started.
 - If a rule cannot be met, or you need a file you do not own, stop that part and say so in your report.
 
 ## Before you report
