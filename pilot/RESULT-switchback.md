@@ -76,9 +76,10 @@ One difference goes the other way: for 32-bit float events on a calendar, today'
 
 ## Open, minor
 
-The second review pass and the automatic commit reviews found thirteen further small things. Eleven are fixed and have directed cases: a huge step and a huge step count are refused; a `Result` can be hashed; a reference given as a mapping is accepted as today; an envelope that uses up the level, or is declared for another number of cycles, is refused where today refuses it, so `diagnose` refuses what `analyze` refuses; the warnings' facts (which arm, how many windows, how many units) are compared; the frame and dictionary views are compared on every column. Two remain:
+The second review pass and the automatic commit reviews found thirteen further small things. Eleven are fixed and have directed cases: a huge step and a huge step count are refused; a `Result` can be hashed; a reference given as a mapping is accepted as today; an envelope that uses up the level, or is declared for another number of cycles, is refused where today refuses it, so `diagnose` refuses what `analyze` refuses; the warnings' facts (which arm, how many windows, how many units) are compared; the frame and dictionary views are compared on every column. Three remain:
 
 - The calendar texts listed under "Not carried".
+- `diagnose` answers where only an interval, not an estimate, is too large to hold; `analyze` refuses there, and so does today's package before any diagnostic. No saved, directed or random case reaches it, and the tests print any that does.
 - `diagnose` now computes the estimates to learn whether they refuse, then discards them. It is slower than it needs to be; not timed.
 
 Whether the kept tests now catch the two planted defects the reviewer singled out was not rerun with the reviewer's own scripts.

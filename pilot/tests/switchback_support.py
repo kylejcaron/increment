@@ -96,8 +96,10 @@ DERIVED = re.compile(
     r"^(failure_context(\.\$json\.reason)?|advisories\.\$json(\[\d+\]\.(code|context\.reference))?)$"
 )
 WARNED = re.compile(r"^warnings\[\d+\]\[1\]$")
-# Named exemption: the diagnostic reads no outcome totals, so it answers where today's binding had
-# already refused on an overflow. Today's code for that refusal, and the class ``analyze`` raises.
+# Named exemption: the diagnostic computes the estimates but no interval, so it answers where only
+# an interval is too large to hold and today's binding had already refused. Today's code for that
+# refusal, and the class ``analyze`` raises. No saved or directed case reaches it; the summary
+# prints any that does.
 DIAGNOSE_ANSWERS_OVERFLOW = ("source.frame.switchback.numeric", "OutOfRange")
 ALONE = {"diagnose": "answered"}  # marks a refusal of ``analyze`` that ``diagnose`` did not share
 REPEATS = re.compile(r"\b14\b")  # the advisory's sentence about fewer than 14 independent repeats

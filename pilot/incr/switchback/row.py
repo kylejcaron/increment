@@ -408,7 +408,7 @@ def reliability_notes(
 ) -> tuple[tuple[dict[str, str], ...], tuple[ReliabilityWarning, ...]]:
     """What a result says about how far its intervals can be trusted (§11.1).
 
-    `rows` is the tuple `rows(panel, procedures)` returned. Nothing is refused.
+    `rows` is the tuple `rows(panel, procedures, fitted)` returned. Nothing is refused.
 
     Returns `(advisories, warnings)`. `advisories` is the result's own: one mapping with keys
     "code", "reference" and "message" for each reference a tested row used that is a t
