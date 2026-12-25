@@ -62,6 +62,24 @@ Written first, because every lane builds against them.
 
 **Size.** At most 6,000 lines before `exact.py`, `segments.py`, `days.py` and `planning.py`, whose notes set theirs. The notes' own estimates add up to about 3,200, but the one finished unit came to 1.8 times its estimate. This replaces the shared machinery (58,814 lines today) and `plain` and `decisions` (17,287).
 
+## Where each option on the API page lives
+
+The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is in:
+
+| Option | File or unit |
+|---|---|
+| `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
+| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)` | `reading.py` |
+| `by` | `segments.py` for the moments, `plan.py` for the family |
+| `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
+| `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
+| `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
+| `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
+| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational`, `Sequential` with `previous`, the switchback laws, `Exposures` with `incr.measure` | their units, through the table below |
+| `sample_size`, `power`, `mde`, `Baseline` | `planning.py`, and a unit's `solve` and `baseline` |
+| `incr.load`, `Spec.from_dict` | `result.py`, `spec.py`, and a unit's `load` |
+| `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
+
 ## How a unit attaches
 
 The core knows the word; `_units.py` maps the word to a module and imports it when, and only when, the word is used. A module defines those of these functions it needs:
