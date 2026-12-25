@@ -34,6 +34,7 @@ DEFAULT += ["lift", "lift_lower", "lift_upper", "p_value", "reason"]
 FULL = DEFAULT + ["control_arm", "diff", "diff_lower", "diff_upper", "diff_se", "diff_df", "level"]
 PUBLIC = "mean ratio conversion summarize estimate analyze sample_size power mde".split()
 PUBLIC += "Metric Moments Summary Estimate Interval Result Baseline Plan".split()
+PUBLIC += "Experiment total count occurred".split()
 ERRORS = "IncrError InvalidArgument InvalidData Unsupported OutOfRange InternalError".split()
 
 

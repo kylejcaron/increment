@@ -7,6 +7,7 @@ from numbers import Number
 
 import narwhals as nw
 import numpy as np
+from narwhals.dependencies import is_ibis_table
 
 from incr.errors import InvalidArgument, InvalidData, Unsupported, check_alpha, check_alternative
 from incr.estimate import estimate_pair
@@ -25,6 +26,8 @@ class Summary:
     segments: tuple
     moments: Mapping[tuple, Moments]
     backend: str | None = None
+    enrolled: Mapping[tuple, int] | None = None
+    conflicting: int | None = None
 
 
 def _read(data: object) -> tuple[nw.DataFrame, str]:
@@ -49,16 +52,14 @@ def _read(data: object) -> tuple[nw.DataFrame, str]:
             field="data",
             value=type(data).__name__,
             allowed=BACKENDS,
-            route="incr.summarize(<a pandas, Polars or PyArrow table with one row per unit>, ...)",
-            reason="the data is not a table in memory from one of the allowed libraries",
+            route="incr.summarize(<a dataframe, Ibis table or Experiment with one row per unit>, ...)",
+            reason="the data is not a pandas, Polars or PyArrow table in memory, nor in a warehouse",
         )
     return frame, backend
 
 
-def _check_arguments(
-    present: list[str], arm: str, metrics: object, by: str | None, unit: str | None
-) -> None:
-    """Refuse metrics that are not Metrics of different names, by equal to arm, or an absent column."""
+def _check_metrics(metrics: object, by: str | None, arm: str) -> None:
+    """Refuse metrics that are not Metrics of different names, or by equal to arm."""
     listed = isinstance(metrics, tuple) and all(isinstance(metric, Metric) for metric in metrics)
     if not (listed and metrics):
         raise InvalidArgument(
@@ -89,21 +90,57 @@ def _check_arguments(
             route=f"incr.summarize(..., arm={arm!r}) without by, or with by naming another column",
             reason="a segment holding one arm has nothing to compare",
         )
+
+
+def _check_column(
+    field: str, column: str, present: Iterable[str], call: str = "incr.summarize(...)"
+) -> None:
+    """Refuse a column that the table does not have."""
+    if column not in present:
+        raise InvalidArgument(
+            "unknown_column",
+            field=field,
+            value=column,
+            allowed=tuple(present),
+            route=f"{call} with {field} naming one of the columns present",
+            reason="the table has no column of this name",
+        )
+
+
+def _check_arguments(
+    present: list[str], arm: str | None, metrics: object, by: str | None, unit: str | None
+) -> None:
+    """Refuse a missing arm, unusable metrics, by equal to arm, or an absent column."""
+    if arm is None:
+        raise InvalidArgument(
+            "invalid_option",
+            field="arm",
+            value=arm,
+            allowed="the name of the column holding each unit's arm",
+            route="incr.summarize(table, arm='<column>', metrics=...)",
+            reason="only an Experiment declares its own arm column",
+        )
+    _check_metrics(metrics, by, arm)
     named = [("arm", arm), *[pair for pair in (("by", by), ("unit", unit)) if pair[1] is not None]]
     named += [("metrics", column) for metric in metrics for column in metric.columns]
     for field, column in named:
-        if column not in present:
-            raise InvalidArgument(
-                "unknown_column",
-                field=field,
-                value=column,
-                allowed=tuple(present),
-                route=f"incr.summarize(...) with {field} naming one of the columns present",
-                reason="the table has no column of this name",
-            )
+        _check_column(field, column, present)
 
 
-def _check_missing(column: str, count: int) -> None:
+def _check_numeric(column: str, dtype: object) -> None:
+    """Refuse a metric column whose type holds neither numbers nor booleans."""
+    if not (dtype.is_numeric() or dtype.is_boolean()):
+        raise InvalidData(
+            "not_numeric",
+            field=column,
+            value=str(dtype),
+            allowed="a numeric or boolean column",
+            route=f"incr.summarize(...) after casting {column!r} to a number",
+            reason="a metric is computed from numbers",
+        )
+
+
+def _check_missing(column: str, count: int, remedy: str = "dropping or filling") -> None:
     """Refuse a column in which some rows hold no usable value."""
     if count:
         raise InvalidData(
@@ -111,8 +148,47 @@ def _check_missing(column: str, count: int) -> None:
             field=column,
             value=count,
             allowed="no null, NaN or infinite value",
-            route=f"incr.summarize(...) after dropping or filling the {count} such rows",
+            route=f"incr.summarize(...) after {remedy} the {count} such rows",
             reason=f"{count} rows of {column!r} hold a null, NaN or infinite value",
+        )
+
+
+def _check_arms(arm: str, arms: tuple) -> None:
+    """Refuse data holding fewer than two arms."""
+    if len(arms) < 2:
+        raise InvalidData(
+            "too_few_arms",
+            field=arm,
+            value=arms,
+            allowed="two or more arms",
+            route="incr.summarize(...) on a table holding the control arm and another arm",
+            reason="an estimate compares an arm with control",
+        )
+
+
+def _check_binary(column: str, other: float | None) -> None:
+    """Refuse a conversion column holding a value other than 0 and 1."""
+    if other is not None:
+        raise InvalidData(
+            "not_binary",
+            field=column,
+            value=other,
+            allowed="a boolean column, or one of 0 and 1 only",
+            route=f"incr.mean({column!r}) for a column of other numbers",
+            reason="a conversion is the share of units for which the column is true",
+        )
+
+
+def _check_repeats(unit: str | None, repeats: int) -> None:
+    """Refuse a table in which a unit has more than one row."""
+    if repeats:
+        raise InvalidData(
+            "duplicate_units",
+            field=unit,
+            value=repeats,
+            allowed="one row per unit",
+            route="incr.summarize(...) after aggregating the table to one row per unit",
+            reason=f"{repeats} rows repeat a unit that an earlier row holds",
         )
 
 
@@ -124,27 +200,23 @@ def _rank(label: object) -> tuple:
 def summarize(
     data: object,
     *,
-    arm: str,
     metrics: Iterable[Metric],
+    arm: str | None = None,
     by: str | None = None,
     unit: str | None = None,
 ) -> Summary:
-    """Reduce a table with one row per unit to each metric's moments in every segment and arm."""
-    frame, backend = _read(data)
+    """Reduce one row per unit, or an Experiment, to each metric's moments by segment and arm."""
+    from incr.warehouse import Experiment, reduce  # that module imports this one
+
     metrics = tuple(metrics) if isinstance(metrics, Iterable) else metrics
+    if isinstance(data, Experiment) or is_ibis_table(data):
+        return reduce(data, metrics, arm, by, unit)
+    frame, backend = _read(data)
     _check_arguments(frame.columns, arm, metrics, by, unit)
     schema = frame.schema
     columns = list(dict.fromkeys(column for metric in metrics for column in metric.columns))
     for column in columns:
-        if not (schema[column].is_numeric() or schema[column] == nw.Boolean):
-            raise InvalidData(
-                "not_numeric",
-                field=column,
-                value=str(schema[column]),
-                allowed="a numeric or boolean column",
-                route=f"incr.summarize(...) after casting {column!r} to a number",
-                reason="a metric is computed from numbers",
-            )
+        _check_numeric(column, schema[column])
     keys = [arm] if by is None else [by, arm]
     absent = [
         nw.col(key).is_null() | nw.col(key).is_nan()
@@ -156,15 +228,7 @@ def summarize(
         _check_missing(key, count)
     labels = [sorted(frame[key].unique().to_list(), key=_rank) for key in keys]
     arms, segments = tuple(labels[-1]), (None,) if by is None else tuple(labels[0])
-    if len(arms) < 2:
-        raise InvalidData(
-            "too_few_arms",
-            field=arm,
-            value=arms,
-            allowed="two or more arms",
-            route="incr.summarize(...) on a table holding the control arm and another arm",
-            reason="an estimate compares an arm with control",
-        )
+    _check_arms(arm, arms)
     # Each row's cell is numbered by segment, then arm; sorted by it, a cell is one run of rows.
     codes = [
         nw.col(key).replace_strict(found, list(range(len(found))), return_dtype=nw.Int64)
@@ -179,24 +243,8 @@ def summarize(
     for metric in metrics:
         outcome = values[:, columns.index(metric.columns[0])]
         if metric.kind == "conversion" and not np.isin(outcome, (0, 1)).all():
-            raise InvalidData(
-                "not_binary",
-                field=metric.columns[0],
-                value=float(outcome[~np.isin(outcome, (0, 1))][0]),
-                allowed="a boolean column, or one of 0 and 1 only",
-                route=f"incr.mean({metric.columns[0]!r}) for a column of other numbers",
-                reason="a conversion is the share of units for which the column is true",
-            )
-    repeats = 0 if unit is None else len(frame) - frame[unit].n_unique()
-    if repeats:
-        raise InvalidData(
-            "duplicate_units",
-            field=unit,
-            value=repeats,
-            allowed="one row per unit",
-            route="incr.summarize(...) after aggregating the table to one row per unit",
-            reason=f"{repeats} rows repeat a unit that an earlier row holds",
-        )
+            _check_binary(metric.columns[0], float(outcome[~np.isin(outcome, (0, 1))][0]))
+    _check_repeats(unit, 0 if unit is None else len(frame) - frame[unit].n_unique())
     cells = [(segment, label) for segment in segments for label in arms]
     counts = np.bincount(table[cell].to_numpy(), minlength=len(cells)).tolist()
     stops = list(accumulate(counts))
@@ -264,14 +312,14 @@ def estimate(
 def analyze(
     data: object,
     *,
-    arm: str,
     control: object,
     metrics: Iterable[Metric],
+    arm: str | None = None,
     by: str | None = None,
     unit: str | None = None,
     alpha: float = 0.05,
     alternative: str = "two-sided",
 ) -> Result:
-    """Summarize a table with one row per unit, then compare every other arm with control."""
-    summary = summarize(data, arm=arm, metrics=metrics, by=by, unit=unit)
+    """Summarize one row per unit, or an Experiment, then compare every other arm with control."""
+    summary = summarize(data, metrics=metrics, arm=arm, by=by, unit=unit)
     return estimate(summary, control=control, alpha=alpha, alternative=alternative)
