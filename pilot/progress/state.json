@@ -4,7 +4,7 @@
   "steps": {
     "1": {
       "status": "done",
-      "note": "The rules pull request is waiting only on its last checks."
+      "note": "The new rules are on the main branch."
     },
     "2": {"status": "in_progress"},
     "3": {
@@ -21,7 +21,7 @@
     "Not rebuilt: the persistent holdout comparison (it was never public) and metric trends (one group-by does it).",
     "Kept in a smaller form: simulated data becomes test data only, with no public generators; absorption becomes a categorical covariate in CUPED; custom data sources become dataframe, warehouse or summary input; winsorization keeps fixed upper and lower caps, and percentile caps are retired.",
     "The switchback rewrite reproduces today's oddities for now; each is revisited when its numbers are brought to the standard.",
-    "The rules pull request is merged as soon as its last checks pass.",
+    "The rules pull request is merged: the new standard is on the main branch.",
     "What the new API looks like: one `analyze` call for every design, metrics as small functions of a column, a saved spec passed as one value, 24 promised names, and every default the same as today's. The page is `pilot/API.md` in the rebuild workspace."
   ],
   "being_decided": [
