@@ -103,8 +103,8 @@ then rerun `make install`. Hook execution must not depend on a disposable
 checkout's `.venv`. Inspect existing custom/legacy ownership before installation;
 never force-replace shared hooks while active worktrees are unprepared.
 
-The pre-push checks run lint, type-checking, a warning-only `test-weakening`
-report and `prepush-tests`. The latter runs the changed unit tests, uses
+The pre-push checks run lint, type-checking and `prepush-tests`. The latter
+runs the changed unit tests, uses
 pytest-testmon after seeding its database from the unit tier, and records a
 successful receipt keyed by the tree and merge base so identical pushes skip
 testing. A push whose only new commits are merges runs the user-facing text
@@ -158,8 +158,8 @@ branch-protection activation is an owner gate.
 
 Pull requests run the full fast tier in three Python 3.12 shards and the unit
 tier on Python 3.14; pushes retain the 3.12–3.14 fast matrix. `ci-ok` requires
-the newest-Python unit job for pull requests. Python 3.12 fast coverage remains
-available for approved test reductions.
+the newest-Python unit job for pull requests. A pull request collects Python
+3.12 fast coverage only while it carries the `test-reduction-approved` label.
 
 The Python 3.12 fast shards upload optional executed-code coverage artifacts.
 After the required jobs, `ci-ok` combines matching shard artifacts and
@@ -371,14 +371,11 @@ and, before committing, run the test modules the change touches.
 Affected checks are local feedback, not a replacement for required slow,
 parity, fixtures, public-smoke, documentation, scientific or full-suite gates.
 CI is the authoritative full-suite gate. The pre-push hook runs lint,
-type-checking, the warning-only weakening report and changed unit tests through
+type-checking and changed unit tests through
 `prepush-tests`; it skips a successful receipt for an identical tree and merge
 base. A push whose only new commits are merges runs the user-facing text checks
 instead of the unit tests. Pushes MAY use `git push --no-verify`, with CI as the
-required gate.
-CI accepts test-reduction approval only through the `test-reduction-approved`
-PR label; local checks continue to accept the `Test-Reduction-Approved:`
-trailer on a reducing commit. `make check` is an optional broader local check.
+required gate. `make check` is an optional broader local check.
 Send pytest options through `PYTEST_ARGS` when using Make targets.
 
 For an optional local inner loop, run `make test-changed` to use
@@ -593,37 +590,10 @@ H5 limits literal `parametrize` fan-out: over twelve expanded cases require
 boundary cases plus a Hypothesis property or a reasoned `@pytest.mark.grid`.
 Existing literal-grid exceptions are recorded under `# H5` in
 `tests/test_hygiene_allowlist.txt`; that baseline can only decrease.
-`grid(reason)` is registered in `pyproject.toml`. No item count is committed.
-The `item-increase-reason` check collects the pull request's merge base and
-head and compares unit, fast, slow and all item counts; a tier that rises
-requires a PR-description line `tests: +N items — <reason>` with `N` at least
-that rise (always spelled `items`). Lower counts need nothing.
-`make check-items BASE=<ref>` prints the same comparison for the working tree.
-Computed grids are reported separately from the literal fan-out check.
-
-Together, the weakening check reports fewer test functions or assertions,
-requiring owner approval. Local checks accept a `Test-Reduction-Approved:`
-trailer on each reducing commit; CI ignores commit trailers and requires the
-PR owner to apply the `test-reduction-approved` label. The item ratchet reports
-more collected items or a literal grid over 12 without `grid` (requiring a
-stated reason); collapsing a grid to boundary cases plus a property lowers
-items and keeps functions, passing both.
-
-The pre-push `test-weakening` hook runs
-`scripts/check_test_weakening.py`. It checks whole-tree test-function and
-assertion counts and reports added skip/xfail behavior, loosened tolerances,
-reduced Hypothesis `max_examples` and raised timeouts. Assertion counts include
-`assert` statements and recognized assertion calls such as `pytest.raises`,
-`pytest.warns`, `pytest.approx` and testing-library `assert_*` functions.
-The check command returns `1` for findings and `2` for invalid arguments, base
-or repository. The pre-push hook turns findings into a warning and exits
-successfully; the required CI job remains the gate for the PR.
-Locally, only a `Test-Reduction-Approved:` trailer on the reducing commit
-approves its findings; it cannot approve working-tree findings. CI ignores
-trailers and approves committed findings only when the PR has the
-`test-reduction-approved` label. Because counts are whole
-tree totals, a deletion can be offset by an unrelated addition in the same
-commit; review the diff as well as the check output.
+`grid(reason)` is registered in `pyproject.toml`.
+`make check-items BASE=<ref>` prints the collected item counts of each tier at
+the merge base and in the working tree, and lists parametrized tests over
+twelve items without a `grid` marker. It is a report and fails nothing.
 
 `make mutate CAMPAIGN=<name> [KILL_MATRIX=1]` runs an on-demand mutation
 campaign through the slot wrapper; mutation evidence is not a per-push step.

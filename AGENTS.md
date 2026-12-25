@@ -198,9 +198,7 @@ a decision visible; it does not authorize extra work.
   `make test-affected BASE=<base-sha>` and the same with `TIER=slow` once on
   its integrated head, never in each parallel worktree. `make check` (full
   fast and slow tiers) runs at most once per pushed head, never again on an
-  unchanged tree. Collected-item growth needs a `tests: +N items — reason`
-  line in the PR body; removing or weakening tests needs the
-  `test-reduction-approved` label. Mutation evidence comes from
+  unchanged tree. Mutation evidence comes from
   `scripts/mutation_campaign.py`, nightly or on demand, never per push.
 - The affected selection misses two checks. When imports reachable from
   warehouse compilation change, regenerate the record with
