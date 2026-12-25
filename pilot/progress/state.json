@@ -1,0 +1,39 @@
+{
+  "_help": "Hand-kept notes for the progress page; it re-reads this file every minute. steps: status is done, in_progress or waiting. A status here can move a step forward where the files cannot show it; it never holds a step back, and a missing step is worked out from the files. note (top level, and per step) is one plain line. waiting_on_you: one entry per decision, with ask and recommended. today_lines: today's line count for a feature whose count is not in the feature map.",
+  "note": "",
+  "steps": {
+    "1": {
+      "status": "done",
+      "note": "One item is still waiting on you: the pull request that adopts the new rules is ready for you to merge."
+    },
+    "2": {"status": "in_progress"},
+    "3": {"status": "in_progress", "note": "The API page is being drafted."},
+    "4": {"status": "waiting"},
+    "5": {"status": "waiting"},
+    "6": {"status": "waiting"},
+    "7": {"status": "waiting"}
+  },
+  "waiting_on_you": [
+    {
+      "ask": "Merge the rules pull request (\"Adopt the engineering standard and stop failing changes that remove tests\").",
+      "recommended": "merge."
+    },
+    {
+      "ask": "Read the API page when it is ready and say what you would change. It decides what every feature looks like to a user.",
+      "recommended": ""
+    },
+    {
+      "ask": "How the rebuilt package replaces today's.",
+      "recommended": "build it beside today's package and switch over once, in one release, with a migration table."
+    },
+    {
+      "ask": "Features not on your list: keep or leave out `simulate`, the persistent holdout comparison, metric trends, absorption, custom data sources.",
+      "recommended": "leave out the first two; your call on the rest."
+    },
+    {
+      "ask": "The switchback rewrite's \"not carried\" list and its handful of reproduced oddities: keep or fix each.",
+      "recommended": ""
+    }
+  ],
+  "today_lines": {"switchback": 12224}
+}
