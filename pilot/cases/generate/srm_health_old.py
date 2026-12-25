@@ -3799,7 +3799,7 @@ def _() -> Any:
         _event("late", "treatment", datetime(2024, 1, 9), "enrolled"),
         _event(None, "treatment", at, "enrolled"),
         _event("untimed", "treatment", None, "enrolled"),
-        # The first day of the experiment, before the hour it is declared to start.
+        # At the instant the experiment is declared to start.
         _event("first_day", "treatment", datetime(2024, 1, 1, 0), "enrolled"),
         # Once any row names an experiment, a row that names none or another is not this one's.
         _event("keyless", "treatment", at, "enrolled", experiment_id=None),
