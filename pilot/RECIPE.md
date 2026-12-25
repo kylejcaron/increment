@@ -6,7 +6,7 @@ One feature of today's package (`increment/`), called a unit, is written again o
 
 ## Who
 
-- **Coordinator.** One per unit. Fills the briefs, writes the spec and the result page, reruns each lane's proof, and commits after each step that passes.
+- **Coordinator.** One for the whole programme. Fills the briefs, writes the spec and the result page, reruns each lane's proof, and commits after each step that passes.
 - **Lane.** One session per brief. It owns the files its brief names and edits nothing else. It reports what it ran and saw.
 - **Owner.** Has delegated merging and the programme's decisions to the coordinator, who takes an independent second opinion on the material ones, records each on the tracker and shows it on the progress page for him to overrule. A published release and deleting today's package stay his. A lane decides none of these: it lists them in its report.
 
@@ -22,7 +22,7 @@ One feature of today's package (`increment/`), called a unit, is written again o
 | `pilot/cases/{feature}.json.xz`, `pilot/tests/test_{feature}_cases.py` | the lasting tests: the saved cases in the new API and their one test | 9 |
 | `pilot/tests/against_today/` | from step 9, every unit's checks that need today's package: the script of today's calls with its saved output, the adapter, the reference test and the random comparison. One folder, deleted at the cutover | 9 |
 
-**Shared files, owned by the core lane and never copied or edited by a unit:** the core itself (files directly under `pilot/incr/`); the recorder every reference script imports (`pilot/cases/generate/_record.py`); and the comparer every unit's tests import (`pilot/tests/compare_support.py`, to be lifted from `pilot/tests/switchback_support.py`). The comparer holds what does not vary by unit: the comparison rules, the tally, the refusal checks, the summary and the scorecard timing. The value-by-value sweep of the rules is run once on it, not per unit.
+**Shared files, never copied or edited by a unit (the core belongs to the core lanes, the recorder and the comparer to the comparer lane):** the core itself (files directly under `pilot/incr/`); the recorder every reference script imports (`pilot/cases/generate/_record.py`); and the comparer every unit's tests import (`pilot/tests/compare_support.py`, to be lifted from `pilot/tests/switchback_support.py`). The comparer holds what does not vary by unit: the comparison rules, the tally, the refusal checks, the summary and the scorecard timing. The value-by-value sweep of the rules is run once on it, not per unit.
 
 Throwaway scripts, filled briefs and reports live outside the worktree, in the unit's scratch directory. The switchback files written before this layout stay where they are: `pilot/SPEC-switchback.md`, `pilot/switchback-method.md`, `pilot/RESULT-switchback.md`. Its script, saved output, tests and code already follow the layout.
 
@@ -69,10 +69,10 @@ Every result page reports these, measured the same way, with the limit beside th
 | Easy API | public names; keywords of the main call; lines of its first example in `pilot/API.md` | follows `pilot/API.md`; reported | D; count the example's lines |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12; 30, and 50 for the whole package | D, G |
 | Decoupled | imports from other units, and of today's package | none | E |
-| Fast | seconds for one documented call at 1,000 and at 1,000,000 rows | 2 at a million | G |
+| Fast | seconds for every documented call; for the main call, at 1,000 and at 1,000,000 rows | 2 for a planning call and for the main call at a million; 10 for any example; else a recorded decision with the measured time | G |
 | Small | source lines and statements against today's | the line fixed in the unit's spec | F |
 
-Run from `{worktree}/pilot` with `PY={worktree}/.venv/bin/python` and `F={feature}`. A, B and C measure the unit's tests outside `tests/against_today/`: the comparison tests until step 9, the lasting tests after it.
+A unit built as core files (`plain`, `decisions`, `segments`, `days`, `planning`) lists those files in its spec: F takes the files as arguments and D the core module that holds its main call. Run from `{worktree}/pilot` with `PY={worktree}/.venv/bin/python` and `F={feature}`. A, B and C measure the unit's tests outside `tests/against_today/`: the comparison tests until step 9, the lasting tests after it.
 
 ```
 A  $PY -m pytest tests -q -k $F --ignore=tests/against_today   # the seconds on the last line; no -n

@@ -30,7 +30,7 @@ Every unit's result page reports these, measured the same way each time, with th
 | Easy API | public names the unit adds; keywords of its main call; lines of its first example | follows `pilot/API.md`; reported |
 | Few primitives | classes; columns of a default result; refusal codes | reported; 12 columns; 30 codes, 50 for the whole package |
 | Decoupled | imports from other units | none: a unit imports the core and itself |
-| Fast | seconds for one documented call at 1,000 and at 1,000,000 rows | 2 at a million rows |
+| Fast | seconds for every documented call; for the main call, at 1,000 and at 1,000,000 rows | the standard's rule 11: 2 for a planning call and for the main call at a million rows, 10 for any documented example. Where the method cannot meet it, a recorded decision with the measured time |
 | Small | source lines and statements against today's | the line fixed in the unit's spec |
 
 The pilot suite carries one check that a unit imports only the core and itself. No other gate is added.
@@ -90,7 +90,7 @@ The core is built by rebuilding the plain A/B path faithfully. The first pilot o
 6. **Each unit finished:** landed, its comparison frozen, its numbers brought to the standard.
 7. **The cutover,** once: the rebuilt package replaces today's.
 
-Steps 2 and 3 run side by side. Steps 4 and 5 wait for the API page; step 5 waits for the core.
+Steps 2 and 3 run side by side. The core waits for the API page, its own design and the answer keys it uses; step 5 waits for the core. The plan gives the exact order.
 
 ## How the new package replaces today's
 
@@ -122,7 +122,7 @@ The owner delegated merging and the programme's decisions to the coordinator on 
 | Check | What can go wrong | What is done about it |
 |---|---|---|
 | First use | Users see nothing until the cutover | By choice: nothing of theirs breaks until then. The owner can ship the new API early as a preview |
-| Real numbers | 31 units, two lanes each for an answer key, thirty to sixty minutes a lane; one twelve-core machine | At most four lanes at a time; each lane's deliverable is checked by rerunning one command |
+| Real numbers | 31 units, two lanes each for an answer key, thirty to sixty minutes a lane; one twelve-core machine | Every run goes through a shared core budget, one command per slot; each lane's deliverable is checked by rerunning one command |
 | Routine noise | The main branch keeps changing under other work | References are saved at the tag. A reference script rerun on a newer commit lists exactly the behaviour to bring over |
 | Not proven is not broken | A unit misses its size line | It is reported as measured, with the step that will meet it; it is not dropped |
 | Recovery | A rewrite goes wrong | Each unit is one folder on a branch, landed by one pull request; before the cutover, deleting a folder undoes it |
