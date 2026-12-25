@@ -8,8 +8,8 @@
     },
     "2": {"status": "in_progress"},
     "3": {
-      "status": "in_progress",
-      "note": "The API page is drafted and has been tried on two fresh readers. It is being revised from where they stumbled, and an independent reviewer is challenging it."
+      "status": "done",
+      "note": "The API page is written. Four fresh readers tried it over two rounds and an independent reviewer challenged it; it was revised after each."
     },
     "4": {"status": "waiting"},
     "5": {"status": "waiting"},
@@ -21,10 +21,11 @@
     "Not rebuilt: the persistent holdout comparison (it was never public) and metric trends (one group-by does it).",
     "Kept in a smaller form: simulated data becomes test data only, with no public generators; absorption becomes a categorical covariate in CUPED; custom data sources become dataframe, warehouse or summary input; winsorization keeps fixed upper and lower caps, and percentile caps are retired.",
     "The switchback rewrite reproduces today's oddities for now; each is revisited when its numbers are brought to the standard.",
-    "The rules pull request is merged as soon as its last checks pass."
+    "The rules pull request is merged as soon as its last checks pass.",
+    "What the new API looks like: one `analyze` call for every design, metrics as small functions of a column, a saved spec passed as one value, 24 promised names, and every default the same as today's. The page is `pilot/API.md` in the rebuild workspace."
   ],
   "being_decided": [
-    "What the new API looks like. A proposal exists and two fresh readers have tried it; an independent reviewer is challenging it. You can read it any time: `pilot/API.md` in the rebuild workspace."
+    "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `level`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it."
   ],
   "still_yours": [
     {"text": "Publishing a release.", "pending": false},
