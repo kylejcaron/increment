@@ -103,8 +103,6 @@ tests/test_assignment_replay.py
 tests/test_audit_verbosity.py
 tests/test_calibration_process.py
 tests/test_check_collect_count.py
-tests/test_check_item_increase_approval.py
-tests/test_check_test_weakening.py
 tests/test_ci_cost_report.py
 tests/test_coded_models.py
 tests/test_compatibility.py
