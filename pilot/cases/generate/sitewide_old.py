@@ -3437,5 +3437,34 @@ def directed_zero_trigger_arm_outside_allocation() -> Any:
     )
 
 
+@call(
+    "directed.users_after_the_last_event",
+    "users enrolled after the metric's last event: left out of the scaled units and counted as such",
+)
+def directed_users_after_the_last_event() -> Any:
+    # A metric's data reach only to the day of its own latest event. Whoever enrolled later is
+    # dropped from the arms and shows in ``unobserved_members``. The default study hides this:
+    # its bystanders buy on every day of the window.
+    def rows(last_day: int, *, trigger: bool = False) -> list[dict[str, Any]]:
+        """No purchase after day ``last_day`` of the experiment (day 0 is March 1)."""
+        close = dt.datetime(2025, 3, 1) + dt.timedelta(days=last_day + 1)
+        built = event_rows(cohort(per_arm=40, never_trigger_every=3), background(), trigger=trigger)
+        return [row for row in built if row["event"] != "revenue" or row["ts"] < close]
+
+    snapshot = {"source_snapshot_evidence": evidence()}
+    return {
+        "purchases to day 7": native(definitions(), rows(7)),
+        "purchases to day 6": both_paths(definitions(), rows(6)),
+        "purchases to day 3": both_paths(definitions(), rows(3)),
+        "purchases to day 3, evidence": both_paths(definitions(), rows(3), **snapshot),
+        "purchases to day 3, triggered": both_paths(
+            definitions(trigger="saw_surface", allocation=EVEN),
+            rows(3, trigger=True),
+            EVERY,
+            **snapshot,
+        ),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
