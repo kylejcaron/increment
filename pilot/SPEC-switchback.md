@@ -67,3 +67,14 @@ New source is every line under `pilot/incr/switchback/` plus every line added or
 - Test code is at most as long as the new source.
 - Stop and report: new source over 8,000 lines, or a new runtime dependency.
 - Recorded, not judged: seconds for one typical call on both packages.
+
+## Added after the independent review
+
+The review found things the comparison did not look at. They are added to what must match; nothing above is relaxed, and the lines for reading the result are unchanged.
+
+- **Reliability notes.** Today a result says when its interval may be unreliable: the advisory `approximate_t` with the reference it concerns, and the warnings `few_minority_windows` and `excluded_units`. Here `Result.advisories` is a tuple of `{"code": ..., "reference": ...}` mappings, and `analyze` emits a `ReliabilityWarning` with a `code` attribute, in the same cases as today. Codes, references and cases are compared; wording is free.
+- **Reasons.** A row's `reason` begins with today's failure reason code, and `relative_unavailable_reason` equals today's.
+- **Refusals** carry a non-empty way forward.
+- **Directed cases.** Each behaviour the review showed the tests could not see gets a case compared live with today's package: zero-fill on a ratio, a one-sided plan against a metric's direction, a schedule drawn under another assignment, a negative control level, an envelope with `alternative="less"` and its split bound, weak denominators, an event exactly at the calendar's end, very small outcomes, a one-sided level of 0.5 or more, an unsupported pair under a shared several-arm coin, boolean and decimal columns in the wrong metric kind, blank metric names, a wrong object as a contrast reference, numpy numbers in a pandas object column, and one unit whose only unadjusted metric is unobserved.
+- **Declarations convert what today converts** without loss: whole-number floats for counts, `Decimal` and numeric text for probabilities, allocations, levels and margins, and ISO text for a calendar's start and step.
+- **Rule 1, made precise.** Where a published procedure fixes every step (drawing a schedule, exact rounding, the tail bounds), the method note states the procedure and its constants, and the code follows the note. The result names the functions that end up the same as today's.
