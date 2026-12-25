@@ -25,7 +25,7 @@ share of missing outcome values by arm. Only public entry points are imported: `
 on an in-memory DuckDB database, and every definitions file lives in a temporary directory.
 Nothing touches the network.
 
-Four things are reshaped before recording. Inside a ``context`` mapping, the entries a health
+Five things are reshaped before recording. Inside a ``context`` mapping, the entries a health
 check or a refusal renders for readers (``reason``, ``route``, ``description``, ``risk``, the
 trigger assumption statements, ``what`` and ``value``) are recorded as present when they hold
 a sentence; a bare token such as ``post_assignment_selection`` is kept. A ``NotApplicable``
@@ -3562,6 +3562,801 @@ def _() -> Any:
             )
         )
     return out
+
+
+# --------------------------------------------------------------------------------------
+# Directed cases from the method note: rules no call above reaches
+# --------------------------------------------------------------------------------------
+
+
+def _event(unit: str | None, arm: str | None, ts: datetime | None, event: str, **more: Any) -> dict:
+    return {
+        "user_id": unit,
+        "group_id": arm,
+        "store_id": "s0",
+        "ts": ts,
+        "event": event,
+        "value": 1.0,
+        "experiment_id": "exp",
+        **more,
+    }
+
+
+@call(
+    "directed.bands_tail_unresolvable",
+    "bands whose upper quantile is not finite, whose bounds cross, or whose prior vanishes",
+)
+def _() -> Any:
+    def day(a: int, b: int) -> list[dict[str, Any]]:
+        return [
+            {"ds": "d", "group_id": "a", "n_cumulative": a},
+            {"ds": "d", "group_id": "b", "n_cumulative": b},
+        ]
+
+    return each(
+        {
+            "huge_equal_prior": lambda: allocation_posterior_bands(
+                band_rows(1), prior=(1e308, 1e308)
+            ),
+            "huge_one_sided_prior": lambda: allocation_posterior_bands(
+                band_rows(1), prior=(1.7e308, 1.0)
+            ),
+            "lower_above_upper": lambda: allocation_posterior_bands(day(2**1023, 2**1022)),
+            "subnormal_prior": lambda: allocation_posterior_bands(
+                band_rows(1), prior=(5e-324, 5e-324)
+            ),
+        }
+    )
+
+
+@call(
+    "directed.snapshot_number_formats",
+    "the snapshot id over shares and statistics of every printed size, and labels of any text",
+)
+def _() -> Any:
+    scheme_only = Randomized(control_group="control", allocation_scheme="independent")
+    shares = {
+        "1e-6": 1e-6,
+        "1e-7": 1e-7,
+        "1.5e-9": 1.5e-9,
+        "1e-19": 1e-19,
+        "1e-21": 1e-21,
+        "1e-30": 1e-30,
+        "one_tenth": 0.1,
+    }
+    out = {
+        name: attempt(
+            lambda s=share: health_of(
+                health_check(
+                    *summary(design=scheme_only), expected_allocation={"control": s, "treatment": 1}
+                )
+            )
+        )
+        for name, share in shares.items()
+    }
+    # Keys are ordered by UTF-16 code units: the emoji sorts before the full-width letter.
+    labels = ("control", 'say "hi"\\', "contr\u00f4le", "\U0001f600", "\uff21", "tab\there")
+    rows = [
+        {"unit": f"u{index}", "arm": labels[index % len(labels)], "value": float(index)}
+        for index in range(48)
+    ]
+    out["labels"] = attempt(
+        lambda: health_of(
+            health_check(
+                *from_frame(
+                    pa.Table.from_pylist(rows),
+                    shape="summary",
+                    unit="unit",
+                    group="arm",
+                    metrics={"value": "mean"},
+                    design=Randomized(
+                        control_group="control",
+                        allocation=dict.fromkeys(labels, 1),
+                        allocation_scheme="independent",
+                    ),
+                )
+            )
+        )
+    )
+    return out
+
+
+@call(
+    "directed.moments_counts_edges",
+    "source-owned counts past 2**53, repeated keys and booleans in a moments file",
+)
+def _() -> Any:
+    rows = _exported(*summary(design=INDEPENDENT))
+
+    def read(text: str) -> Any:
+        return diagnose(
+            *from_moments(
+                [{**row, "assignment_counts": text} for row in rows],
+                metrics={"value": "mean"},
+                design=INDEPENDENT,
+            ),
+            reads=("srm", "health", "unit_counts", "integrity"),
+            populations=("assigned",),
+        )
+
+    return each(
+        {
+            "past_2_53_even": lambda: read(f'{{"control":{2**53 + 2},"treatment":{2**53}}}'),
+            "past_2_53_odd": lambda: read(f'{{"control":{2**53 + 1},"treatment":{2**53}}}'),
+            "repeated_key": lambda: read('{"control":23,"control":24,"treatment":17}'),
+            "boolean_count": lambda: read('{"control":true,"treatment":17}'),
+            # Which refusal wins when the counts are missing and the request is wrong as well.
+            **{
+                f"counts_missing:{name}": lambda o=options: srm(
+                    *from_moments(
+                        [{**row, "assignment_counts": None} for row in rows],
+                        metrics={"value": "mean"},
+                        design=INDEPENDENT,
+                    ),
+                    **o,
+                )
+                for name, options in {
+                    "zero_share": {"expected": {"control": 0.0, "treatment": 1.0}},
+                    "missing_arm": {"expected": {"control": 1.0}},
+                    "alpha_zero": {"alpha": 0.0},
+                    "inference_unknown": {"inference": "sequential"},
+                }.items()
+            },
+            "zero_accounting": lambda: read('{"(unassigned)":0,"control":23,"treatment":17}'),
+        }
+    )
+
+
+@call(
+    "directed.frame_enrollment",
+    "which frame rows are enrolled: no exposure date, arm labels that are numbers, clusters",
+)
+def _() -> Any:
+    rows = summary_rows(people())
+    numbered = [{**row, "arm": int(row["arm"] == "treatment")} for row in rows]
+    flagged = [{**row, "arm": row["arm"] == "treatment"} for row in rows]
+    undated = [
+        {**row, "exposed": None if index < 4 else row["exposed"]} for index, row in enumerate(rows)
+    ]
+    reads = ("srm", "health", "unit_counts", "integrity")
+
+    def read(table: list[dict[str, Any]], **options: Any) -> Any:
+        return diagnose(
+            *from_frame(
+                pa.Table.from_pylist(table),
+                shape="summary",
+                unit="unit",
+                group="arm",
+                metrics={"value": "mean"},
+                **{"design": INDEPENDENT, **options},
+            ),
+            reads=reads,
+            populations=("assigned",),
+        )
+
+    def one_day_without_an_arm() -> Any:
+        """A unit whose arm is missing on its second day only is left out whole."""
+        days = panel_rows(people())
+        days[1] = {**days[1], "arm": None}
+        return diagnose(
+            *from_frame(
+                pa.Table.from_pylist(days),
+                shape="panel",
+                unit="unit",
+                group="arm",
+                date="day",
+                metrics={"value": "mean"},
+                design=INDEPENDENT,
+                on_unassigned="exclude",
+            ),
+            reads=reads,
+            populations=("assigned",),
+        )
+
+    return each(
+        {
+            "panel_one_day_without_an_arm": one_day_without_an_arm,
+            "undated_excluded": lambda: read(
+                undated, exposure_date="exposed", on_unassigned="exclude"
+            ),
+            "undated_column_unused": lambda: read(undated, on_unassigned="exclude"),
+            "integer_labels": lambda: read(
+                numbered,
+                design=Randomized(
+                    control_group="0",
+                    allocation={"0": 0.5, "1": 0.5},
+                    allocation_scheme="independent",
+                ),
+            ),
+            "boolean_labels": lambda: read(
+                flagged,
+                design=Randomized(
+                    control_group="false",
+                    allocation={"false": 0.5, "true": 0.5},
+                    allocation_scheme="independent",
+                ),
+            ),
+            "clusters_and_unassigned": lambda: read(
+                summary_rows(_with_unassigned(people())), cluster="store", on_unassigned="exclude"
+            ),
+        }
+    )
+
+
+@call(
+    "directed.warehouse_enrollment",
+    "which events enroll a unit and which trigger it: dates, order, ties, nulls, a quiet day",
+)
+def _() -> Any:
+    at = datetime(2024, 1, 3, 9)
+    enrolled = [
+        *(_event(f"c{i}", "control", at + timedelta(days=i % 2), "enrolled") for i in range(6)),
+        *(_event(f"t{i}", "treatment", at, "enrolled") for i in range(5)),
+        # Enrolled again later under the same arm: the first event is the enrollment.
+        _event("c0", "control", at + timedelta(days=2), "enrolled"),
+        # Before the first day, after the last day, without a unit, without a time.
+        _event("early", "treatment", datetime(2023, 12, 31, 23), "enrolled"),
+        _event("late", "treatment", datetime(2024, 1, 9), "enrolled"),
+        _event(None, "treatment", at, "enrolled"),
+        _event("untimed", "treatment", None, "enrolled"),
+        # The first day of the experiment, before the hour it is declared to start.
+        _event("first_day", "treatment", datetime(2024, 1, 1, 0), "enrolled"),
+        # Once any row names an experiment, a row that names none or another is not this one's.
+        _event("keyless", "treatment", at, "enrolled", experiment_id=None),
+        _event("elsewhere", "treatment", at, "enrolled", experiment_id="other"),
+    ]
+    triggered = [
+        _event("c0", "control", at, "saw_surface"),  # at the instant of enrollment
+        _event("c1", "control", at, "saw_surface"),  # a day before enrollment
+        _event("c2", "control", datetime(2024, 1, 6), "saw_surface"),  # at the cutoff
+        _event("c3", "control", datetime(2024, 1, 6, 0, 0, 1), "saw_surface"),  # just after it
+        _event("t0", "control", at + timedelta(days=1), "saw_surface"),  # the arm is enrollment's
+        _event("t1", "treatment", at + timedelta(days=2), "saw_surface"),
+        _event("t1", "treatment", at + timedelta(days=1), "saw_surface"),  # earlier, listed later
+        _event("stranger", "control", at + timedelta(days=1), "saw_surface"),  # never enrolled
+        _event("t2", "treatment", at + timedelta(days=1), "saw_surface", experiment_id="other"),
+    ]
+    outcome = [_event("c0", "control", datetime(2024, 1, 5), "revenue")]
+    declared = {
+        "plain": {},
+        "with_end": {"end": "2024-01-08T00:00:00"},
+        "day_boundary": {"day_boundary": "UTC-10:00"},
+    }
+    out = {}
+    for name, extra in declared.items():
+        with native(
+            [*enrolled, *triggered, *outcome],
+            definitions(experiment=extra, **DECLARED),
+            evidence=certified(datetime(2024, 1, 6, tzinfo=UTC)),
+        ) as (experiment, reader, _):
+            out[name] = diagnose(
+                experiment,
+                reader,
+                reads=("srm", "health", "unit_counts", "trigger_rates", "history"),
+            )
+    unkeyed = [{**row, "experiment_id": None} for row in enrolled[:11]]
+    with native([*unkeyed, *outcome], definitions(**DECLARED)) as (experiment, reader, _):
+        out["no_row_names_an_experiment"] = diagnose(experiment, reader, reads=("unit_counts",))
+    other = [{**row, "experiment_id": "other"} for row in enrolled[:11]]
+    with native([*other, *outcome], definitions(**DECLARED)) as (experiment, reader, _):
+        out["no_row_names_this_one"] = diagnose(
+            experiment, reader, reads=("srm", "health", "unit_counts", "trigger_rates", "history")
+        )
+    return out
+
+
+@call(
+    "directed.warehouse_invalid_assignment",
+    "units without an arm only, and a unit under two arms and none, per policy",
+)
+def _() -> Any:
+    unassigned_only = event_rows(_with_unassigned(people()))
+    one = event_rows(_with_unassigned(people(), 1))
+    first = people()[0]
+    both = [
+        *event_rows(people()),
+        _event(first["unit"], "treatment", datetime(2024, 1, 5), "enrolled"),
+        _event(first["unit"], None, datetime(2024, 1, 5), "enrolled"),
+    ]
+    reads = ("srm", "health", "unit_counts")
+    clustered = {"cluster": "store_id"}
+    out = {}
+    for name, rows, policy, more in (
+        ("three_unassigned:error", unassigned_only, "error", {}),
+        ("one_unassigned:error", one, "error", {}),
+        ("three_unassigned:exclude", unassigned_only, "exclude", {}),
+        ("mixed_and_null:error", both, "error", {}),
+        ("mixed_and_null:exclude", both, "exclude", {}),
+        ("clustered:exclude", unassigned_only, "exclude", clustered),
+    ):
+        declared = definitions(**more, **DECLARED)
+        with native(rows, declared, on_mixed_assignment=policy) as (experiment, reader, _):
+            out[name] = diagnose(experiment, reader, reads=(*reads, "integrity") if more else reads)
+    return out
+
+
+@call(
+    "directed.trigger_edges_and_feeds",
+    "maturity of a ratio over two feeds, one uncertified or behind; metrics outside the plan",
+)
+def _() -> Any:
+    second = {
+        "name": "clicks",
+        "sql": "SELECT * FROM events",
+        "timestamp_column": "ts",
+        "entities": ["user_id"],
+        "facts": [{"name": "click", "column": "value"}],
+    }
+    ratio = {
+        "name": "revenue_per_click",
+        "type": "ratio",
+        "entity": "user_id",
+        "numerator": {"fact": "revenue", "aggregation": "sum", "window_days": 7},
+        "denominator": {"fact": "click", "aggregation": "sum", "window_days": 7},
+    }
+    planned = {"secondaries": ["revenue", "revenue_per_click"]}
+    horizon = {"end": "2024-01-06T00:00:00", "observation_end": "2024-01-12T00:00:00"}
+    cases = {
+        "both_certified": (certified(clicks=CUTOFF), planned, None),
+        "one_behind": (certified(clicks=CUTOFF - timedelta(days=3)), planned, None),
+        "one_uncertified": (certified(), planned, None),
+        "outside_the_plan": (certified(), None, None),
+        "capped_by_the_horizon": (certified(), planned, horizon),
+        "behind_the_day_boundary": (
+            certified(clicks=CUTOFF),
+            planned,
+            {"day_boundary": "UTC-05:00"},
+        ),
+    }
+    out = {}
+    for name, (evidence, plan, more) in cases.items():
+        declared = definitions(
+            fact_sources=[second], metrics=[ratio], plan=plan, experiment=more, **DECLARED
+        )
+        with native(event_rows(people()), declared, evidence=evidence) as (experiment, reader, _):
+            out[name] = diagnose(experiment, reader, reads=("health",))
+    return out
+
+
+@call(
+    "directed.trigger_family_guarantee",
+    "the guarantee of a registered triggered family: conversions only, or a mean among them",
+)
+def _() -> Any:
+    def conversion(name: str, fact: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "type": "conversion",
+            "entity": "user_id",
+            "fact": fact,
+            "window_days": 7,
+        }
+
+    bought, returned = conversion("bought", "revenue"), conversion("returned", "enrolled")
+    cases = {
+        "always_valid_conversions": ("always_valid", ["bought", "returned"]),
+        "asymptotic_conversions": ("asymptotic_mean", ["bought", "returned"]),
+        "always_valid_primary_only": ("always_valid", ["bought"]),
+    }
+    out = {}
+    for name, (kind, names) in cases.items():
+        plan = {
+            "primary": names[0],
+            "secondaries": names[1:],
+            "alternative": "two-sided",
+            "inference": {"kind": kind},
+        }
+        try:
+            with native(
+                event_rows(people()),
+                definitions(plan=plan, metrics=[bought, returned], **DECLARED),
+            ) as (experiment, reader, _):
+                out[name] = diagnose(experiment, reader, reads=("health",))
+        except Exception as error:
+            out[name] = {"$raised": raised(error)}
+    return out
+
+
+@call(
+    "directed.history_population_unknown",
+    "allocation_history and an unknown population name",
+)
+def _() -> Any:
+    with native(event_rows(people(3, 2)), definitions(**DECLARED)) as (experiment, reader, _):
+        return each(
+            {
+                "exposed": lambda: allocation_history(experiment, reader, population="exposed"),
+                "none": lambda: allocation_history(experiment, reader, population=None),
+            }
+        )
+
+
+@call(
+    "directed.artifact_history",
+    "an artifact that keeps who was assigned when: assigned history, triggered refused",
+)
+def _() -> Any:
+    ledger = {
+        "sql": (
+            "SELECT user_id, group_id, experiment_id, 1 AS version, 'global' AS period, "
+            "min(ts) AS allocated, min(ts) AS exposed FROM events WHERE event = 'enrolled' "
+            "GROUP BY 1, 2, 3"
+        ),
+        "roles": {
+            "unit": "user_id",
+            "experiment": "experiment_id",
+            "arm": "group_id",
+            "version": "version",
+            "period": "period",
+            "allocated_at": "allocated",
+            "exposed_at": "exposed",
+        },
+    }
+    declared = definitions(experiment={"assignment_ledger": ledger}, **DECLARED)
+    with native(event_rows(people()), declared) as (experiment, reader, con):
+        catalog = unit_day_artifact_extension_catalog(artifact_context(experiment, reader))
+        kinds = sorted({entry.request.kind for entry in catalog})
+        out: dict[str, Any] = {"catalog_kinds": kinds}
+        try:
+            with adopted(experiment, reader, con, kinds) as artifact:
+                out["read"] = diagnose(*artifact)
+        except Exception as error:
+            out["read"] = {"$raised": raised(error)}
+        return out
+
+
+@call(
+    "directed.window_law_several_arms",
+    "a coin per window among three arms: one integrity result per treated arm",
+)
+def _() -> Any:
+    arms = ("control", "a", "b")
+
+    def rows(pick: Callable[[int, int], int]) -> list[dict[str, Any]]:
+        return [
+            {
+                "store": f"s{store:02d}",
+                "window": window,
+                "arm": arms[pick(store, window)],
+                "orders": 10.0 + store + 0.25 * (window % 4) + 0.125 * ((store * 5 + window) % 7),
+            }
+            for store in range(10)
+            for window in range(18)
+        ]
+
+    def read(table: list[dict[str, Any]], shares: Mapping[str, float]) -> Any:
+        return diagnose(
+            *from_switchback_frame(
+                pl.DataFrame(table),
+                unit="store",
+                cycle="window",
+                group="arm",
+                metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+                identification=Randomized(control_group="control"),
+                assignment=SwitchbackAssignment(
+                    sequence=BernoulliWindowOrder(
+                        probability_treated=dict(shares), independence_unit="unit_cycle"
+                    ),
+                    window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+                ),
+                plan=AnalysisPlan(primary="orders"),
+            ),
+            reads=("srm", "health", "integrity"),
+            populations=("assigned",),
+        )
+
+    return each(
+        {
+            "balanced": lambda: read(
+                rows(lambda s, w: (s * 2 + w + s * w) % 3), {"a": 1 / 3, "b": 1 / 3}
+            ),
+            "lopsided": lambda: read(
+                rows(lambda s, w: 1 if (s + w) % 6 > 1 else (s + w) % 6 * 2), {"a": 0.25, "b": 0.25}
+            ),
+        }
+    )
+
+
+@call(
+    "directed.window_law_shared_block",
+    "one coin per window for every unit: each window of the schedule counts once",
+)
+def _() -> Any:
+    rows = [
+        {
+            "store": f"s{store}",
+            "window": window,
+            "arm": "treatment" if (window * window + window // 3) % 4 < 2 else "control",
+            "orders": 5.0 + store + (store * 3 + window * 5) % 7,
+        }
+        for store in range(8)
+        for window in range(30)
+    ]
+    return diagnose(
+        *from_switchback_frame(
+            pl.DataFrame(rows),
+            unit="store",
+            cycle="window",
+            group="arm",
+            metrics=[MetricSpec(name="orders", preferred_direction="increase")],
+            identification=Randomized(control_group="control"),
+            assignment=SwitchbackAssignment(
+                sequence=BernoulliWindowOrder(
+                    probability_treated=0.5, independence_unit="shared_block"
+                ),
+                window=SwitchbackWindow(washout_steps=0, observation_steps=1),
+            ),
+            plan=AnalysisPlan(primary="orders"),
+        ),
+        reads=("health", "integrity"),
+        populations=("assigned",),
+    )
+
+
+@call(
+    "directed.observational_run",
+    "the integrity run records for an observational comparison: nothing to check, no counts",
+)
+def _() -> Any:
+    rows = [
+        {**row, "tenure": float(index % 9)}
+        for index, row in enumerate(summary_rows(people(120, 110)))
+    ]
+    design = Observational(control_group="control", adjustment={"covariates": ("tenure",)})
+    return diagnose(
+        *from_frame(
+            pa.Table.from_pylist(rows),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            metrics={"value": "mean"},
+            design=design,
+        ),
+        reads=("integrity",),
+        populations=("assigned",),
+    )
+
+
+@call(
+    "directed.health_check_copies",
+    "a health check that holds a sample-ratio result: pickled, copied, and with nested context",
+)
+def _() -> Any:
+    held = _check(
+        check="assigned_allocation",
+        analysis_population="assigned",
+        conclusion="not_rejected",
+        srm=sample_ratio_mismatch(LOPSIDED, expected=HALF),
+        context={"nested": [1, {"deep": (2, 3)}], "none": None},
+    )
+    return {
+        "held": held,
+        **each(
+            {
+                "pickle_equal": lambda: pickle.loads(pickle.dumps(held)) == held,
+                "deepcopy_equal": lambda: copy.deepcopy(held) == held,
+                "json_round_trip_equal": lambda: (
+                    HealthCheck.model_validate_json(held.model_dump_json()) == held
+                ),
+            }
+        ),
+    }
+
+
+def _run_warnings(rows: Any, metrics: Any, **options: Any) -> Any:
+    """The warnings of one ``run`` over a unit summary; its table belongs to other units."""
+    experiment, reader = from_frame(
+        rows if isinstance(rows, pa.Table) else pa.Table.from_pylist(rows),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        metrics=metrics,
+        **{"control": "control", **options},
+    )
+    run(experiment, reader)
+    return None
+
+
+@call(
+    "directed.balance_where_checked",
+    "which CUPED cells compare their covariate: ratios, conversions, clusters, arms, LATE, fills",
+)
+def _() -> Any:
+    shifted = [
+        {
+            **row,
+            "visits": 1.0 + index % 4,
+            "bought": int(index % 3 == 0),
+            "store": f"{row['arm'][0]}s{index % 40}",
+            "took_up": int(row["arm"] == "treatment" and index % 4 != 0),
+        }
+        for index, row in enumerate(_covariate_rows(shift=2.0))
+    ]
+    holes = [
+        {**row, "pre": None if index % 5 == 0 else row["pre"]} for index, row in enumerate(shifted)
+    ]
+    third = [
+        {**row, "unit": f"v{index}", "arm": "variant", "pre": row["pre"] - 2.0}
+        for index, row in enumerate(shifted)
+        if row["arm"] == "treatment"
+    ]
+    cuped = Method.cuped(covariates="pre")
+
+    def continuous(missing: str) -> Any:
+        return CupedCovariate(name="pre", kind="continuous", missing=missing)
+
+    def mean(method: Any, **more: Any) -> Any:
+        return [MetricSpec(name="value", decision_method=method, **more)]
+
+    offer = Encouragement(
+        control_group="control",
+        uptake=UPTAKE,
+        one_sided=True,
+        exclusion_restriction=ExclusionRestriction(justification="the offer acts through uptake"),
+    )
+    several = [continuous("refuse"), CupedCovariate(name="country", kind="categorical")]
+    halves = [
+        {
+            **row,
+            "region": ("north", "south")[index % 2],
+            "pre": row["pre"] + 3.0 * (index % 2) * (row["arm"] == "treatment"),
+        }
+        for index, row in enumerate(_covariate_rows())
+    ]
+
+    # The outcome is the same in both arms, so no segment is selected.
+    flat = [{**row, "value": 5.0 + index * 7 % 11} for index, row in enumerate(halves)]
+
+    def by_segment(rows: list[dict[str, Any]]) -> Any:
+        view = View(view="breakout")
+        experiment, reader = from_frame(
+            pa.Table.from_pylist(rows),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            control="control",
+            breakouts=["region"],
+            metrics=mean(cuped),
+        )
+        run(experiment.with_views(view), reader, views=(view,))
+        return None
+
+    cases: dict[str, Callable[[], Any]] = {
+        "ratio": lambda: _run_warnings(
+            shifted,
+            [
+                MetricSpec(
+                    name="per_visit",
+                    type="ratio",
+                    numerator="value",
+                    denominator="visits",
+                    decision_method=cuped,
+                )
+            ],
+        ),
+        "conversion": lambda: _run_warnings(
+            shifted, [MetricSpec(name="bought", type="conversion", decision_method=cuped)]
+        ),
+        "sensitivity_method": lambda: _run_warnings(
+            shifted, [MetricSpec(name="value", sensitivity_methods=[cuped])]
+        ),
+        "clustered": lambda: _run_warnings(shifted, mean(cuped), cluster="store"),
+        "one_arm_of_three": lambda: _run_warnings([*shifted, *third], mean(cuped)),
+        "several_covariates_one_arm_of_three": lambda: _run_warnings(
+            [*shifted, *third], mean(Method.cuped_multicovariate(covariates=several))
+        ),
+        "encouragement": lambda: _run_warnings(shifted, mean(cuped), control=None, design=offer),
+        "filled_with_mean": lambda: _run_warnings(
+            holes, mean(Method.cuped(covariates=continuous("impute")))
+        ),
+        "filled_with_zero": lambda: _run_warnings(
+            holes, mean(Method.cuped(covariates=continuous("zero")))
+        ),
+        "several_with_indicator": lambda: _run_warnings(
+            holes,
+            mean(
+                Method.cuped_multicovariate(covariates=[continuous("impute-indicator"), several[1]])
+            ),
+        ),
+        "one_segment_of_two": lambda: by_segment(halves),
+        "one_segment_not_selected": lambda: by_segment(flat),
+        "two_metrics": lambda: _run_warnings(
+            shifted, [*mean(cuped), MetricSpec(name="visits", decision_method=cuped)]
+        ),
+    }
+    return {name: warned(thunk) for name, thunk in cases.items()}
+
+
+@call(
+    "directed.balance_sequential_edges",
+    "a look's covariate boundary: a negative difference, a constant arm, two units per arm",
+)
+def _() -> Any:
+    plan = AnalysisPlan(primary="value", inference=InferenceSpec(kind="asymptotic_mean"))
+    cases = {
+        "negative": _covariate_rows(shift=-3.0),
+        "constant_in_control": _covariate_rows(pre=lambda a, i: 5.0 + a * (1 + i % 7)),
+        "constant_in_both": _covariate_rows(pre=lambda a, i: 5.0 + a),
+        "three_units_per_arm": _covariate_rows(3, pre=lambda a, i: 5.0 + 9.0 * a + i * 1e-3),
+        "past_float": _covariate_rows(pre=lambda a, i: 1e200 if a else (i % 2) * 1e-120),
+    }
+    return {
+        name: warned(
+            lambda r=rows: _advisories(
+                r,
+                Method.cuped(covariates="pre"),
+                control=None,
+                design=INDEPENDENT,
+                plan=plan,
+                exposure_date="enrolled_on",
+            )
+        )
+        for name, rows in cases.items()
+    }
+
+
+@call(
+    "directed.missing_values_kinds",
+    "which values count as missing: NaN, a ratio's denominator, a conversion, a panel, two metrics",
+)
+def _() -> Any:
+    def rows(missing: Mapping[str, int], *, gone: Any = None) -> list[dict[str, Any]]:
+        out = []
+        for a, arm in enumerate(("control", "treatment")):
+            for i in range(200):
+                lost = i < missing.get(arm, 0)
+                out.append(
+                    {
+                        "unit": f"{arm[0]}{i:04d}",
+                        "arm": arm,
+                        "value": gone if lost else 1.0 + ((i * 7 + a) % 11) * 0.25,
+                        "visits": None if i >= 200 - missing.get(arm, 0) else 1.0 + i % 3,
+                        "bought": None if lost else i % 2,
+                        "other": None if i % 10 == 0 else 1.0 + i % 3,
+                    }
+                )
+        return out
+
+    skip = MetricSpec(name="value", missing="skip")
+    ratio = MetricSpec(
+        name="per_visit", type="ratio", numerator="value", denominator="visits", missing="skip"
+    )
+
+    def panel_run() -> Any:
+        table = [
+            {**row, "day": date(2024, 1, 8 + offset)}
+            for row in rows({"treatment": 40})
+            for offset in (0, 1)
+        ]
+        experiment, reader = from_frame(
+            pa.Table.from_pylist(table),
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            control="control",
+            metrics=[skip],
+        )
+        run(experiment, reader)
+        return None
+
+    cases: dict[str, Callable[[], Any]] = {
+        "nan": lambda: _run_warnings(
+            pl.DataFrame(rows({"treatment": 40}, gone=math.nan)).to_arrow(), [skip]
+        ),
+        "ratio_numerator_and_denominator": lambda: _run_warnings(rows({"treatment": 20}), [ratio]),
+        "conversion": lambda: _run_warnings(
+            rows({"treatment": 40}), [MetricSpec(name="bought", type="conversion", missing="skip")]
+        ),
+        "two_metrics": lambda: _run_warnings(
+            rows({"treatment": 40}), [skip, MetricSpec(name="other", missing="skip")]
+        ),
+        "read_as_zero": lambda: _run_warnings(
+            rows({"treatment": 40}), [MetricSpec(name="value", missing="zero")]
+        ),
+        "panel": panel_run,
+    }
+    return {name: warned(thunk) for name, thunk in cases.items()}
 
 
 if __name__ == "__main__":
