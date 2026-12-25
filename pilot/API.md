@@ -1,6 +1,6 @@
 # What a user writes
 
-**A proposal.** `incr` stands in for the final import name. The page changes how things are written, not what is computed: every default and every printed number is today's package's, run on seeded example tables (journey 6 is today's switchback guide example; 15,597 in journey 7 is the figure in today's power guide). The column names are the proposed ones. Every share, rate and margin is a fraction: `0.05` is 5%. Journeys 1 to 5 use one table, `df`, with one row per user: `user_id`, `variant`, `country`, `enrolled_at`, `revenue`, `orders`, `purchased`, `refunded`, `pre_revenue`.
+**A proposal.** `incr` stands in for the final import name. The page proposes how things are written; what is computed, and every default, is the current package's. The printed numbers come from running that package on seeded example tables. The column names are the proposed ones. Every share, rate and margin is a fraction: `0.05` is 5%. Journeys 1 to 5 use one table, `df`, with one row per user: `user_id`, `variant`, `country`, `enrolled_at`, `revenue`, `orders`, `purchased`, `refunded`, `pre_revenue`.
 
 ## The journeys
 
@@ -24,7 +24,9 @@ revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862     
 revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        lift   0.95   0.416     inconclusive  null
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95   0.0201    higher        null
 ```
-There is one row per metric and treatment arm. `effect` is on the row's `scale`: a `lift` is relative to control (0.0561 is 5.6% higher), a `diff` is in the metric's own units. `level` is the confidence level of that row's interval, and `finding` says in one word what the row concluded. A conversion is tested by a finite-sample method when its counts are small and by the usual large-sample one otherwise, as today; here they are large. To test one side only, pass `alternative="greater"` (treatment above control) or `"less"`. It applies to the whole call; journey 4 says what it does to each role.
+There is one row per metric and treatment arm. `effect` is on the row's `scale`: a `lift` is relative to control (0.0561 is 5.6% higher), a `diff` is in the metric's own units. `level` is the confidence level of that row's interval, and `finding` says in one word what the row concluded. A conversion is tested by a finite-sample method when its counts are small for the level tested, and by the usual large-sample one otherwise; here they are large.
+
+To test one side only, pass `alternative="greater"` (treatment above control) or `"less"`. It applies to the whole call. A one-sided mean or ratio row then shows a two-sided interval at `1 - 2·alpha`, so `level` reads 0.90 at `alpha=0.05` and the bound on the tested side is the one-sided bound; a finite-sample conversion row shows an interval open on the other side. Journey 4 says what a one-sided call does to each role.
 
 ### 2. Adding a pre-experiment covariate (CUPED)
 Last month's spend predicts this month's. Name it on the metric.
@@ -51,7 +53,7 @@ revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        lift  
 revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        lift   0.95   0.0464   higher   null
 revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift   0.95   0.0132   higher   null
 ```
-Each segment is analysed on its own. There is no overall row: that is the call without `by`. A frame never has more than twelve columns, so the extra key moves `treatment` to full detail. Segments are selected together as today: for a randomized design at a false discovery rate of 10% (`segment_fdr=`; `segment_correction=` picks Bonferroni or none), and a selected segment's interval allows for the selection. A `by` call decides nothing: its `result.decision` is `not_evaluated`, reason `incomplete_scope`. The decision is made by the call without `by`.
+Each segment is analysed on its own. There is no overall row: that is the call without `by`. A frame never has more than twelve columns, so the extra key moves `treatment` to full detail. Segments are selected together: for a randomized design at a false discovery rate of 10% (`segment_fdr=`; `segment_correction=` picks Bonferroni or none). `finding` reads `higher` or `lower` only for a selected segment, an unselected one reads `inconclusive`, and full detail has the flag itself, `selected`. A selected segment's interval allows for the selection. A `by` call decides nothing: its `result.decision` is `not_evaluated`, reason `incomplete_scope`. The decision is made by the call without `by`.
 
 ### 4. Guardrails and several metrics deciding together
 Revenue must go up, refunds must not get worse by more than one percentage point, and the purchase rate is worth knowing.
@@ -74,11 +76,11 @@ revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        l
 refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.90   0.000007  no_worse  null
 purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95   0.0236    better    null
 ```
-Primaries share `alpha` between them, and between treatment arms when there are several. A guardrail tests that the metric did not move the wrong way by more than its margin, on the margin's scale: `margin_diff=0.01` is one percentage point, tested and shown as a `diff`; `margin_lift=0.05` would be 5% of the control level, shown as a `lift`. It uses the full `alpha` on one side and, as today, shows the two-sided interval at `1 - 2·alpha`: the upper end, 0.0032, is inside the margin. Secondaries are selected together at `fdr`. The purchase rate's p-value is 0.0236 here against 0.0201 in journey 1: as a secondary it is tested at a stricter level, and there today's routing uses the finite-sample test.
+Primaries share `alpha` between them, and between treatment arms when there are several. A guardrail tests that the metric did not move the wrong way by more than its margin, on the margin's scale: `margin_diff=0.01` is one percentage point, tested and shown as a `diff`; `margin_lift=0.05` would be 5% of the control level, shown as a `lift`. It uses the full `alpha` on one side, so its interval is the one-sided kind described in journey 1: the upper end, 0.0032, is inside the margin. Secondaries are selected together at `fdr`. The purchase rate's p-value is 0.0236 here against 0.0201 in journey 1: as a secondary it is tested at a stricter level, for which its counts are small enough to get the finite-sample test.
 
-`better` never changes a test; it names the good side, so a row reads `better` or `worse` where an undirected metric reads `higher` or `lower`. A primary needs it: without `better` a two-sided primary cannot pass, and the verdict is `not_evaluated` with reason `direction_unspecified`. `alternative` is call-wide. A one-sided `alternative` must point the way every primary's `better` does, or the call is refused; it leaves guardrails alone; and, as today, it treats metrics with no role as secondaries, where a two-sided call reports them unadjusted. A one-sided mean row keeps a two-sided interval at `1 - 2·alpha`, and a finite-sample conversion row has an open one; `level` and the bounds show which.
+`better` never changes a test; it names the good side, so a row reads `better` or `worse` where an undirected metric reads `higher` or `lower`. A primary needs it: without `better` a two-sided primary cannot pass, and the verdict is `not_evaluated` with reason `direction_unspecified`. `alternative` is call-wide. A one-sided `alternative` must point the way every primary's `better` does, or the call is refused; it leaves guardrails alone; and it treats metrics with no role as secondaries, selected together at `fdr`, where a two-sided call reports them unadjusted.
 
-There is one decision, however many arms. It is `pass` when, in every treatment arm, every primary is better and every guardrail no worse, and the arm sizes fit the declared allocation. That last check is today's: a test that stays valid under repeated looks, at 0.001, which needs both `allocation` and `scheme="independent"`; its numbers are in `result.sample_ratio`. Otherwise the verdict is `block`, or `not_evaluated` when no primary is declared or a deciding row is unavailable. `reasons` holds a code per failed requirement: `primary_inconclusive`, `primary_worse`, `direction_unspecified`, `direction_not_established`, `guardrail_inconclusive`, `allocation_mismatch`, `allocation_not_declared`, `incomplete_scope`. A metric with no role is reported and decides nothing.
+There is one decision, however many arms. It is `pass` when, in every treatment arm, every primary is better and every guardrail no worse, and the arm sizes fit the declared allocation. That last check is a sample-ratio test that stays valid under repeated looks, run at 0.001. It needs both `allocation` and `scheme="independent"`, and without them a decision cannot pass: it is `block` with `allocation_not_declared`. Its numbers are in `result.sample_ratio`. Otherwise the verdict is `block`, or `not_evaluated` when no primary is declared or a deciding row is unavailable. `reasons` holds a code per failed requirement: `primary_inconclusive`, `primary_worse`, `direction_unspecified`, `direction_not_established`, `guardrail_inconclusive`, `allocation_mismatch`, `allocation_not_declared`, `incomplete_scope`. A metric with no role is reported and decides nothing.
 
 ### 5. Looking during the experiment
 You want to look every day and stop early without inflating false positives. Write the plan down before the first outcome is read.
@@ -98,9 +100,9 @@ look = incr.analyze(users_so_far, previous=incr.load("checkout.look"))    # ever
 metric     arm        effect  effect_lower  effect_upper  scale  level  finding       reason
 purchased  treatment  0.0214  -0.0231       0.0680        lift   0.95   inconclusive  null
 ```
-A `Spec` is the keywords of `analyze` as one value, checked without data; it is passed after the data, saved with `.save` and changed with `spec.replace(by="country")`. The interval holds at every look, so it is wider than journey 1's on the same 20,000 users, and `look.decision` is `block` with `primary_inconclusive` until it clears zero. Today's sequential methods report no p-value and no arm levels, so the frame has neither. You choose one method for the whole plan, as today. `"exact"` is finite-sample: every metric must be a conversion, with no covariate. `"asymptotic"` takes means, ratios and conversions, for one treatment arm, and is tuned to the users expected at the decision, all arms together: `incr.Sequential(method="asymptotic", expected_units=40_000)`.
+A `Spec` is the keywords of `analyze` as one value, checked without data; it is passed after the data, saved with `.save` and changed with `spec.replace(by="country")`. The interval holds at every look, so it is wider than journey 1's on the same 20,000 users, and `look.decision` is `block` with `primary_inconclusive` until it clears zero. A sequential method reports no p-value and no arm levels, so the frame has neither. You choose one method for the whole plan. `"exact"` is finite-sample: every metric must be a conversion, with no covariate. `"asymptotic"` takes means, ratios and conversions, for one treatment arm, and is tuned to the users expected at the decision, all arms together: `incr.Sequential(method="asymptotic", expected_units=40_000)`.
 
-What today requires, this requires. `unit`, `exposed` and a design with `allocation` and `scheme="independent"` are declared. Each look passes every user whose outcomes are final, with all of that user's metrics together, and a value never changes once a look has read it. Users are taken in the order of `exposed`, then unit id, never row order. `previous` verifies that the plan is unchanged and that the earlier look's users, arms and values are an unchanged beginning of this table; if not it refuses, and that sequence cannot be continued. Leaving `previous` out starts a new sequence, which the package cannot detect on a dataframe. A daily check is a look, not `trend=`.
+A sequential plan makes these demands. `unit`, `exposed` and a design with `allocation` and `scheme="independent"` are declared. Each look passes every user whose outcomes are final, with all of that user's metrics together, and a value never changes once a look has read it. Users are taken in the order of `exposed`, then unit id, never row order. `previous` verifies that the plan is unchanged and that the earlier look's users, arms and values are an unchanged beginning of this table; if not it refuses, and that sequence cannot be continued. Leaving `previous` out starts a new sequence, which the package cannot detect on a dataframe. A daily check is a look, not `trend=`.
 
 ### 6. A switchback
 Two stores switch between control and treatment over time. In each cycle of five periods, four are treated; both stores follow one schedule; the first step of each period is discarded as washout.
@@ -131,7 +133,7 @@ orders             treatment  45.8958  1.5052  -0.1017       3.1121        diff 
 adjusted_orders    treatment  null     2.0668  1.0572        3.0763        diff   0.9833  0.00001  better        unsupported_construction
 refund_per_return  treatment  null     null    null          null          diff   0.9833  null     unavailable   zero_denominator
 ```
-A switchback is tested on `diff`: 1.5 more orders per store per kept window. The design reports a control level only. A forecast-adjusted row has, today, no control level and no `lift`, and `reason` carries today's code for that; the row's effect and finding stand. For the other rows the `lift` is in full detail. Three primaries share `alpha`, which is why `level` is 0.9833 and 0.0244 is inconclusive. `draw` names the columns the analysed table must carry: the unit, the cycle, the period and a step column (`step=`, by default `"step"`). A forecast used as a covariate comes with two clock columns, `forecast_at` and `assigned_at`, and the call is refused unless every forecast was made before the first assignment, as today. The other laws are `incr.switchback.Paired` (each two-period cycle is control-then-treatment or the reverse) and `incr.switchback.Coin` (a coin per window). `incr.switchback.check(observations, design=schedule)` reports what the schedule realised before you read an outcome. For timestamped events, the law takes a calendar and `draw` takes `time=` in place of the step column:
+A switchback is tested on `diff`: 1.5 more orders per store per kept window. The design reports a control level only. A forecast-adjusted row has no control level and no `lift`, and its `reason` says so; the row's effect and finding stand. For the other rows the `lift` is in full detail. Three primaries share `alpha`, which is why `level` is 0.9833 and 0.0244 is inconclusive. `draw` names the columns the analysed table must carry: the unit, the cycle, the period and a step column (`step=`, by default `"step"`). A forecast used as a covariate comes with two clock columns, `forecast_at` and `assigned_at`, and the call is refused unless every forecast was made before the first assignment. The other laws are `incr.switchback.Paired` (each two-period cycle is control-then-treatment or the reverse) and `incr.switchback.Coin` (a coin per window). `incr.switchback.check(observations, design=schedule)` reports what the schedule realised before you read an outcome. For timestamped events, the law takes a calendar and `draw` takes `time=` in place of the step column:
 ```python
 law = incr.switchback.FixedCount(
     periods=4, treated={"treatment": 2}, shared=False, washout=0, observe=1,              # a period lasts washout + observe steps
@@ -155,7 +157,7 @@ Plan(n_control=15597, n_treatment=15597, n_total=31194, lift=0.1, power=0.8, alp
 Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.02, power=0.6087, alpha=0.05, alternative='two-sided')
 Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.0251, power=0.8, alpha=0.05, alternative='two-sided')
 ```
-Every solver takes `power=`, `alpha=`, `alternative=` and `allocation=` (arm to share, equal by default) and returns the same `Plan`. A conversion is sized for the test `analyze` will run on it, the finite-sample one included, as today. Given a spec, a solver sizes one metric for its role in the plan: `incr.sample_size(spend, spec, metric="revenue", lift=0.03)` reads its share of `alpha`, the `alternative` and a sequential plan from the spec. A baseline is numbers you know (`Baseline.mean(mean, sd, rho=0.0)`, `Baseline.conversion(rate)`, `Baseline.ratio(...)`; `rho` is the covariate's correlation with the metric) or a table of past users read with the metric you will use: `incr.Baseline.from_data(last_month, incr.mean("revenue", covariate="pre_revenue"))`. As today, that one widens the measured variance to allow for the pilot's size. On the example table it needs 14,416 users per arm for a 3% lift, against 19,159 without the covariate.
+Every solver takes `power=`, `alpha=`, `alternative=` and `allocation=` and returns the same `Plan`. With no data to name the arms, the keys of `allocation` are the words `"control"` and `"treatment"`: `allocation={"control": 0.3, "treatment": 0.7}`; the default is equal shares. A conversion is sized for the test `analyze` will run on it, the finite-sample one included, which can take a minute. Given a spec, a solver sizes one metric for its role in the plan: `incr.sample_size(spend, spec, metric="revenue", lift=0.03)` reads its share of `alpha`, the `alternative` and a sequential plan from the spec. A baseline is numbers you know (`Baseline.mean(mean, sd, rho=0.0)`, `Baseline.conversion(rate)`, `Baseline.ratio(...)`; `rho` is the covariate's correlation with the metric) or a table of past users read with the metric you will use: `incr.Baseline.from_data(last_month, incr.mean("revenue", covariate="pre_revenue"))`. A baseline from data widens the measured variance a little, to allow for the pilot's size. On the example table it needs 14,416 users per arm for a 3% lift, against 19,159 without the covariate.
 
 ### 8. The same analysis in a warehouse
 The events stay in the warehouse. You declare who was exposed and what is measured on them, as Ibis tables.
@@ -176,12 +178,12 @@ spec = incr.Spec(control="control", metrics=[
 ])
 result = incr.analyze(exposures, spec)                                   # one query; reads as journey 1
 
-summary = incr.summarize(exposures, spec, by=["country", "platform"], trend="cumulative")   # one query for several readings
+summary = incr.summarize(exposures, spec, by=["country", "platform"], trend="cumulative")   # experimental: one query, several readings
 incr.analyze(summary, spec)                                              # overall, with the decision
 incr.analyze(summary, spec.replace(by="country"))                        # by segment
 incr.analyze(summary, spec.replace(trend="cumulative"))                  # day by day
 ```
-Metrics name measures as they name columns. `arm` is not passed: the exposures already say it. `start` and `end` are days, both included. `observed_through` is required: the last day whose events are fully loaded. An events table is matched on the unit column, which must have the same name there (`user_id`). `days=14` is each unit's exposure day and the 13 after it; a unit whose window is not over by `observed_through` is left out of that metric and counted. `incr.measure` also has the other reductions today has (`distinct`, `average`, `daily_average`, `min`, `max`).
+Metrics name measures as they name columns. `arm` is not passed: the exposures already say it. `start` and `end` are days, both included. `observed_through` is required: the last day for which your events tables are complete, usually yesterday, earlier if the pipeline lags. Every unit's window is over once it reaches `end` plus the longest `days`, less one. An events table is matched on the unit column, which must have the same name there (`user_id`). Windows count calendar days from each unit's own exposure: `days=14` is the exposure day and the 13 after it, so "within 7 days" is `days=7`, and `days=8` if seven full days after exposure are meant. A unit whose window is not over by `observed_through` is left out of that metric and counted. `incr.measure` also has `distinct`, `average`, `daily_average`, `min` and `max`.
 
 For means, ratios, conversions and one numeric covariate, only per-arm aggregates leave the warehouse. A quantile, a statistic of your own and a sequential look bring back one row per unit, so a `Summary` cannot serve them: they read `exposures`. A `Summary` holds the readings it was asked for, from one moment of the tables; a reading it lacks is refused with the call that captures it. Definitions kept in YAML load into the same values: `defs = incr.warehouse.load("definitions/", con)`, then `incr.analyze(defs.exposures("checkout"), defs.spec("checkout"))`.
 
@@ -189,16 +191,17 @@ For means, ratios, conversions and one numeric covariate, only per-arm aggregate
 ```python
 print(result)                        # a table for people; in a notebook it renders as HTML
 result.to_frame()                    # at most 12 columns, in the library the data came in; backend="pandas" picks another
-result.to_frame(detail="full")       # everything: arm sizes, lift and diff each with its interval, se, df, role
+result.to_frame(detail="full")       # every column, listed below
 row = result.row(metric="revenue", arm="treatment")   # the one row with these keys (also segment=, date=, estimand=)
-row.effect, row.effect_lower, row.effect_upper, row.scale   # or by scale: row.lift, row.lift_lower, row.diff, ...
+row = result.rows[0]                 # or by position, in the frame's order
+row.lift, row.lift_lower, row.lift_upper              # a row has every full-detail column as an attribute
 result.decision.verdict, result.decision.reasons     # 'pass', ()
 result.sample_ratio                  # SampleRatio(counts={'control': 10084, 'treatment': 9916}, expected={...}, finding='consistent')
 result.notes                         # cautions, such as a skewed ratio denominator
 result.save("checkout.result")
 again = incr.load("checkout.result") # the same Result, with again.spec and again.provenance
 ```
-With arms `control`, `a` and `b` there are two rows per metric: `arm` is `a` or `b`, and `treatment` is that arm's level. Rows without a role are not corrected for the number of arms. A file written by another release raises `StaleArtifact`, naming the release to pin or the call to run again.
+Full detail has the default columns and `treatment`, then `control_arm`, `n_control`, `n_treatment`, `lift`, `lift_lower`, `lift_upper`, `diff`, `diff_lower`, `diff_upper`, `se`, `df`, `role`, `alternative`, `method` and `selected`; a feature that adds numbers adds its columns here. The default frame's `effect`, `effect_lower` and `effect_upper` are whichever of the `lift` or `diff` trio the row's `scale` names, so `row.lift_upper` and `row.diff_upper` are the names to use when you know the scale you want. With arms `control`, `a` and `b` there are two rows per metric: `arm` is `a` or `b`, and `treatment` is that arm's level. Rows without a role are not corrected for the number of arms. A file written by another release raises `StaleArtifact`, naming the release to pin or the call to run again.
 
 ### 10. A refusal, and the fix
 ```python
@@ -208,7 +211,17 @@ incr.analyze(df, arm="variant", control="ctrl", metrics=[incr.mean("revenue")])
 InvalidArgument: unknown_control: control='ctrl'; allowed: ('control', 'treatment'); control names
 the arm that the others are compared with; incr.analyze(..., control=<one of ['control', 'treatment']>)
 ```
-Every refusal is an `incr.IncrError` with five fields: `e.code` (`"unknown_control"`), `e.field` (`"control"`), `e.value` (`"ctrl"`), `e.allowed` (`None` when there is no list to give) and `e.route`, the call that works. Three null revenues raise `InvalidData` `missing_values`, and its route gives the choices: `incr.mean("revenue", missing="zero")` if no value means no purchase, `missing="skip"` if it means not measured. Passing a spec and a keyword the spec already sets raises `InvalidArgument` `conflicting_option`, not a Python error. A refusal comes before any number is computed. Data that is merely thin never raises: journey 6's ratio has no returns under treatment, so that one row is empty with `reason="zero_denominator"` and the others stand. In a default frame a null cell always has a `reason` on its row.
+Every refusal is an `incr.IncrError` with five fields: `e.code` (`"unknown_control"`), `e.field` (`"control"`), `e.value` (`"ctrl"`), `e.allowed` (`None` when there is no list to give) and `e.route`, the call that works. Three null revenues raise `InvalidData` `missing_values`, and its route gives the choices: `incr.mean("revenue", missing="zero")` if no value means no purchase, `missing="skip"` if it means not measured. Passing a spec and a keyword the spec already sets raises `InvalidArgument` `conflicting_option`, not a Python error. Some combinations are refused as `Unsupported`, and the route says what to write instead:
+
+| Refused | `e.route` |
+|---|---|
+| a quantile as a guardrail: `incr.quantile("latency_ms", 0.9, role="guardrail", ...)` | `incr.conversion(<a 0/1 column: latency_ms over your limit>, role="guardrail", better="lower", margin_diff=...)`, and `incr.quantile("latency_ms", 0.9)` with no role to report the quantile |
+| a one-sided `alternative` in a call with a quantile | `alternative="two-sided"`, or the quantile in a call of its own |
+| a covariate on a quantile | `incr.quantile("latency_ms", 0.9)`, without `covariate=` |
+| a percentile cap (`upper_percentile` in loaded definitions) | `cap=<a fixed value>`, for example the 0.99 quantile of the column before the experiment; with no earlier data, a value you can defend before looking |
+| `cap=` or `floor=` on a ratio | cap the numerator column before the call: `df.with_columns(pl.col("revenue").clip(upper_bound=500))` |
+
+In every case a refusal comes before any number is computed. Data that is merely thin never raises: journey 6's ratio has no returns under treatment, so that one row is empty with `reason="zero_denominator"` and the others stand. In a default frame a null cell always has a `reason` on its row.
 
 ## Where everything else attaches
 
@@ -220,7 +233,7 @@ Every refusal is an `incr.IncrError` with five fields: `e.code` (`"unknown_contr
 | Missing values; several covariates; a category such as country; a model's prediction (CUPAC) | `missing="zero"` or `"skip"`; `covariate_missing="zero"` or `"mean"`; `covariate=["pre_revenue", "plan"]`; `covariate="country"`; a prediction column is a covariate | metric option |
 | Days | `incr.analyze(daily, arm="variant", control="control", unit="user_id", date="event_day", exposed="exposed_on", trend="cumulative", metrics=[...])`: one row per `date`, each using all data up to that day; `trend="daily"` uses that day's only. Every such row's `finding` is `monitoring`: it is for watching and is no verdict. A window: `incr.mean("revenue", days=14)` | columns, keyword |
 | Clusters; triggered users | `design=incr.Randomized(cluster="store_id")`; `incr.Exposures(..., trigger=incr.measure.occurred(views))` | design; data declaration |
-| Health and sample-ratio checks | `incr.health.check(df, spec)`: rows of `check`, `finding`, `p_value`, `reason`. The sample-ratio check is today's in every call, sequential or not | submodule |
+| Health and sample-ratio checks | `incr.health.check(df, spec)`: rows of `check`, `finding`, `p_value`, `reason`. The sample-ratio check is the same always-valid test in every call, sequential or not | submodule |
 | Differences across segments, pooling, rollout | `incr.heterogeneity.test(by_result)`, `.contrast(by_result, "us", "eu")`, `.rollout(by_result, cost=...)` | submodule, on a `by` result |
 | Effect models and targeting | `incr.targeting.fit(df, spec, metric="revenue", vary_by=["spend"], seed=7)`, `.validate(...)`, `.rule(..., fraction=0.4).predict(new_users)` | submodule |
 | An encouragement design; an observational comparison | `design=incr.Encouragement(uptake="clicked")`: rows gain the key `estimand`, with `itt` on `lift` and `uptake` and `late` on `diff`, and `treatment` moves to full detail; `design=incr.Observational(adjust=["tenure_days", "plan_tier"], seed=7)`, then `incr.observational.sensitivity(result)` | design |
@@ -247,9 +260,9 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `date`, `trend` | a column of dates; `"daily"` or `"cumulative"` | `None`: one row for the whole table | `date` when rows are per unit and day; `trend` needs `date` |
 | `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | `Randomized(allocation=..., scheme="independent")` with `sequential=`, and for a decision to `pass` |
 | `alpha` | 1e-6 to 0.5 | `0.05` | never |
-| `alternative` | `"two-sided"`, `"greater"`, `"less"`: treatment against control, for every metric but guardrails | `"two-sided"` | never. It has no per-metric form |
-| `fdr` | a fraction: the rate secondaries are selected at | `0.10` | never |
-| `segment_correction`, `segment_fdr` | `"fdr"`, `"bonferroni"`, `"none"`; a fraction | today's, by design: `"fdr"` at `0.10` for a randomized design, `"none"` for an encouragement, `"bonferroni"` under an asymptotic sequential plan | never |
+| `alternative` | `"two-sided"`, `"greater"`, `"less"`: treatment against control, for every metric but guardrails. In the solvers it is the side of the one test being sized | `"two-sided"` | never. It has no per-metric form |
+| `fdr` | a fraction: the false discovery rate secondaries are selected at | `0.10` | never |
+| `segment_correction`, `segment_fdr` | `"fdr"`, `"bonferroni"`, `"none"`; a fraction | by design: `"fdr"` at `0.10` for a randomized design, `"none"` for an encouragement, `"bonferroni"` under an asymptotic sequential plan | never |
 | `sequential` | `incr.Sequential(...)` | `None` | never |
 | `previous` | the `Result` of the look before. It carries the plan, so no spec or other keyword is passed with it | `None` | at every look after the first |
 
@@ -263,10 +276,18 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `missing` | `"refuse"`, `"zero"`, `"skip"` (leave the unit out of this metric) | `"refuse"` | never |
 | `covariate_missing` | `"refuse"`, `"zero"`, `"mean"` | `"refuse"` | never |
 | `cap`, `floor` | fixed upper and lower values, applied after `missing` | `None` | never. `mean` only |
-| `method` | `"exact"`: always the finite-sample test | `None`: today's routing by the counts | never. `conversion` only, and not with a covariate |
+| `method` | `"exact"`: always the finite-sample test | `None`: the finite-sample test when the counts are small for the level tested, the large-sample one otherwise | never. `conversion` only, and not with a covariate |
 | `prior` | `incr.bayes.Normal(mean, sd)`, on the lift | `None` | never |
 | `days` | a whole number: the exposure day and the days after it | `None`: every day | never. Needs `date=` and `exposed=`; in a warehouse the window is the measure's |
-| on `incr.quantile` | `name`, `role`, `better`, `missing` only | | a covariate, a guardrail role or a one-sided `alternative` is refused as `Unsupported`, with a route |
+| on `incr.quantile` | `name`, `role`, `better`, `missing` only | | a covariate, a guardrail role or a one-sided `alternative` is refused as `Unsupported`; journey 10 prints the routes |
+
+| What combines | `covariate` | guardrail with a margin | one-sided `alternative` | `cap`, `floor` | `sequential=` |
+|---|---|---|---|---|---|
+| `mean` | yes | yes | yes | yes | `method="asymptotic"` |
+| `ratio` | yes | yes | yes | no: cap the numerator column before the call | `method="asymptotic"` |
+| `conversion`, `retention` | yes, unless `method="exact"` | yes | yes | nothing to cap | `"exact"` or `"asymptotic"` |
+| `quantile` | no: leave it out | no: guard an `incr.conversion` of a 0/1 "over the limit" column | no: `alternative="two-sided"` | nothing to cap | no: one call at the end |
+| `custom` | no: adjust inside `fn` | no role at all: it is reported and never decides | `fn` chooses its own test | no: cap inside `fn` | no: one call at the end |
 
 | `incr.Randomized(...)`, `incr.Sequential(...)` | Values | Default | Required when |
 |---|---|---|---|
@@ -310,7 +331,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 | 7. Every result reads the same way: `print`, `to_frame()`, `to_frame(detail="full")`, `row(...)`, `save`. A default frame has, in order: the keys (`metric`; `segment`, `date` or `estimand` when the call asks for them; `arm`); the levels `control` and `treatment`; `effect` with `effect_lower` and `effect_upper`, on the `scale` the row was tested on; the interval's `level`; `p_value`; `finding`; `reason`. Levels and `p_value` appear where the method reports them. Twelve columns is the limit: each key beyond `metric` and `arm` moves one column to full detail, `treatment` first, then `p_value`. | Journeys 1 to 6 |
 | 8. A scale has one name everywhere: `lift` is relative, `diff` is in the metric's units, and bounds end in `_lower` and `_upper`. | the `scale` column; `lift*` and `diff*` in full detail; `margin_lift`, `margin_diff`; `lift=`, `diff=` in sizing |
 | 9. Thin data gives a row with a `reason`, and a null cell in a default frame never appears without one; `finding="unavailable"` says the effect itself is missing. A call that cannot be honoured raises, with `code`, `field`, `value`, `allowed`, `route`. | Journeys 6 and 10 |
-| 10. What is computed, and what you get when you leave an option out, is what today's package does. A different default is a results change, decided separately. | `alpha=0.05`, two-sided, 80% power; a conversion's routing; `scheme` undeclared |
+| 10. What you leave out takes a stated default, and every default is in the keyword reference. A stricter or different method is a named option. | `alpha=0.05`, two-sided, 80% power; `method="exact"`; `scheme` undeclared until you declare it |
 
 ## The vocabulary
 
@@ -347,7 +368,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 
 ## The promised names
 
-24 names, all at the top level. Promised with the core (19): `analyze`, the three solvers, the three metric kinds, `Spec`, `Randomized`, `Baseline`, the four result types, and five errors. Arriving later (5): `Exposures` and `InvalidDefinition` with the warehouse unit; `Sequential` with sequential; `load` and `StaleArtifact` with saved results. Promised with them: `Result.row()`, `Result.to_frame()`, `Result.decision`, `Result.sample_ratio`, the default frame's column names, and `Plan.n_total`. Everything else is experimental until its unit lands and its method is supported: `summarize` and `Summary` (until the decisions and segments units fix what a summary carries), the `incr.measure` namespace, the metric kinds `quantile`, `retention` and `custom`, the designs `Encouragement` and `Observational`, and every submodule. A result's row type is not promised; its columns are.
+24 names, all at the top level. Promised with the core (19): `analyze`, the three solvers, the three metric kinds, `Spec`, `Randomized`, `Baseline`, the four result types, and five errors. Arriving later (5): `Exposures` and `InvalidDefinition` with the warehouse unit, and with them the `incr.measure` namespace (`Events`, `total`, `count`, `occurred`), promised as a namespace; `Sequential` with sequential; `load` and `StaleArtifact` with saved results. Promised with them: `Result.row()`, `Result.to_frame()`, `Result.decision`, `Result.sample_ratio`, the default frame's column names, and `Plan.n_total`. Everything else is experimental until its unit lands and its method is supported: `summarize` and `Summary` (until the decisions and segments units fix what a summary carries), the other reductions in `incr.measure`, the metric kinds `quantile`, `retention` and `custom`, the designs `Encouragement` and `Observational`, and every submodule. A result's row type is not promised; its columns are.
 
 | Kind | Names | Count |
 |---|---|---|
