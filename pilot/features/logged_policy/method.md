@@ -365,7 +365,7 @@ When the fields of a record, a tabular policy, a trace (`horizon`) or a result a
 
 1. Every field is read in declared order and every fault collected; unknown field names are faults that come after all declared fields.
 2. If a refusal was raised while a field was being read (the context and table rules of §1.2, §1.3), the first such refusal is raised, whatever other faults there are.
-3. Otherwise, if any fault is of an **uncoded** kind (§1.1: bytes that are not UTF-8, a fractional or oversized float where an integer is wanted, time text that does not parse, a non-finite time), the error is pydantic's own `ValidationError` with no code, even when other faults have codes.
+3. Otherwise, if any fault is of an **uncoded** kind (§1.1: every fault marked uncoded in the §1.1 table, for example a fractional number where an integer is wanted or a time that is not finite or out of range), the error is pydantic's own `ValidationError` with no code, even when other faults have codes.
 4. Otherwise the **first** fault is raised as `model.field.<kind>` (`InvalidRequestError`) with context `model` (`DecisionRecord`, `TabularPolicy`, `LoggedTrace`, `PolicyValueContrast`), `field`, `loc` (the path: field, then a position or key, then `"[key]"` for a mapping key; a key that is neither text nor an integer is written as its text), `value` and `constraint`.
 5. Only if no field is at fault do the rules across fields run (§1.4; the distribution checks of §1.3; §1.5 step 6).
 
