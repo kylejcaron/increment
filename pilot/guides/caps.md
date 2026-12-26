@@ -43,3 +43,17 @@ note: revenue_capped: values above 116.44 cut to it (control 18 of 2000, 0.9%; t
 **The capped row answers another question:** the effect on revenue up to the cap. Here the effect lies above it, and the cap hides it; the note shows that twice as many values were cut in treatment. When the effect really is on ordinary users, the cap makes it far easier to find. Decide beforehand which row you act on.
 
 A cap applies to a user's whole value, after `missing=`. The covariate is not capped. It does not go with `trend=`; for a ratio, cap the numerator's column yourself.
+
+## Where the cap comes from
+
+Choose it from earlier users, before the experiment starts, and write the number into the call:
+
+```python
+past = last_month  # earlier users, the same kind of table
+cap = past["revenue"].quantile(0.999)
+metric = incr.mean("revenue", cap=cap, name="revenue_capped")
+```
+
+Not a percentile of the experiment itself: treatment moves that percentile, so the cap would depend on the result it judges. Taken in each arm, it doubled the false alarms in a simulation: 9.8% against 5% (10,000 users per arm, one in ten buying, 3,000 experiments).
+
+A cap costs accuracy: in a simulation with a true +20% effect, the capped estimate read +17.6%, and the effect was found in 42% of experiments, against 31% without the cap.

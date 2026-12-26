@@ -167,16 +167,20 @@ def public() -> dict[str, object]:
     """Every name a user can call, by its dotted name."""
     found = {f"incr.{name}": getattr(incr, name) for name in incr.__all__}
     for space in _units.NAMESPACES:
-        module = getattr(incr, space)
-        own = [name for name in vars(module) if name not in _units.FUNCTIONS and name[0] != "_"]
-        names = getattr(module, "__all__", None) or [
-            name for name in own if inspect.isfunction(getattr(module, name))
-        ]
-        for name in names:
-            value = getattr(module, name)
-            if getattr(value, "__module__", "").startswith(module.__name__):
-                found[f"incr.{space}.{name}"] = value
+        area = getattr(incr, space)
+        found |= {f"incr.{space}.{name}": getattr(area, name) for name in area.__all__}
     return found
+
+
+@pytest.mark.parametrize("space", _units.NAMESPACES)
+def test_an_area_shows_what_the_pages_name_and_what_that_returns(space):
+    """In a notebook's completion, with none of the names that the file behind it imports."""
+    area, text = getattr(incr, space), "\n".join(page.read_text("utf-8") for page in PAGES)
+    named = set(re.findall(rf"\bincr\.{space}\.([A-Za-z]\w*)", text))
+    calls = [getattr(area, name) for name in named if inspect.isfunction(getattr(area, name))]
+    returned = {inspect.signature(call, eval_str=True).return_annotation for call in calls}
+    returned = {one.__name__ for one in returned if one.__module__.startswith("incr.")}
+    assert set(dir(area)) == set(area.__all__) == named | returned
 
 
 NOTES = sorted((PILOT / "features").glob("*/method.md"))

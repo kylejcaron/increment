@@ -1,35 +1,56 @@
 """The finite-sample comparison of two conversion rates, valid however small the counts are.
 
-The lift is tested by Berger and Boos (1994): the p-value is the largest any control rate gives,
-over an interval that all but surely holds the true one, and the lifts not rejected are the
-confidence set. The difference is tested by the score test of Miettinen and Nurminen (1985).
-Section numbers are those of pilot/features/conversion_exact/method.md. The searches stop early,
-so their order and their stopping rules are part of the result: another search, other digits.
+Words used here, and what the literature calls them:
+
+    counts      the two binomial counts and their sizes, a table; `turned`: with the arms exchanged
+    effect      treatment's rate over control's less 1 ("lift"), or the difference ("diff")
+    far         the test statistic at a null: the score, with its skewness taken out, a Normal score
+    order       the null at which tables are ranked by `far`; one may be ranked at the null of
+                another, and that is what makes an end the tightest its ranking allows
+    allowed     a confidence interval of each arm's own rate, far stricter than any level
+    most        the largest chance of a table ranked as high, over the allowed rates (the nuisance)
+
+Why it holds. Take any ranking of the tables, a true effect and true rates, and of the tables that
+allow those rates the ones whose own largest chance is at most `tail`. The lowest ranked of them has
+all of them ranked as high as itself, and the true rates are among those tried for it, so together
+they have a chance of at most `tail`. A table that does not allow the true rates comes with a chance
+of at most UNSEEN, so that is added (Berger and Boos 1994). A poor ranking costs power, not validity.
+
+- The p-value ranks by `far` at the null (Chan and Zhang 1999). It does not depend on the level.
+- An end of the interval ranks by approximate ends: the effect at which a table is `far` by just the
+  critical value (Miettinen and Nurminen 1985; Gart and Nam 1990). The end is the effect at which
+  `most` is `tail`, and `most` only rises with the effect (Buehler 1957; Kabaila and Lloyd 1997).
+- The two rank a little differently, so an effect is found only where both leave out the null.
+
+Three steps are numerical, and checked by summing over all tables, not proved: `far` falls as the
+null rises, so that a table has one approximate end; the rates tried lie a STEP apart, with a
+parabola between them and ROOM for what it misses; an end is searched to NARROW and reported that
+much outside.
 """
 
-import heapq
 import math
-import sys
-from bisect import bisect_left
 from collections.abc import Callable
-from functools import lru_cache, partial
-from typing import NamedTuple, NoReturn
+from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
-from incr.cells import Test
-from incr.errors import refuse
-from incr.numerics import critical, p_value
-
-EPS = 2.0**-52
-MOST_UNITS = 10**9  # per arm: the count thresholds must fit 64-bit whole numbers
-ALL_COUNTS = 256  # units up to which every control count is summed
-OMITTED = 5e-13  # the most probability a cut end of the control counts leaves out
-KEPT_BYTES = 24 * 2**20  # of each kind of vector, while one cut runs
-GAP, MOST_SPLITS = 2.0**-14, 2048  # when a search over the control rate stops
-FINEST, COARSEST = 2.0**-40, 2.0**-11  # log width at which the search for an end stops
+MOST_UNITS = 10**9  # per arm: up to where the sums were checked
+UNSEEN = 1e-9  # the chance, part of every p-value, that the true rates are not among those allowed
+STEP = 0.3  # between two rates tried, in standard errors
+ROOM = 1.004  # what the largest chance found is raised by, for what lies between two rates
+NARROW = 0.002  # how near an end is found, in standard errors; it is reported that much outside
+SKEWED = 3.0  # skewness beyond which no more is taken out: a ninth of one event expected
+SAME = 1e-9  # two tables are equally far when they differ by less, relative to 1 plus the distance
+LAST = 1e-13  # how near an approximate end is found, in standard errors: to the last digits
+REACH = 7.5, 25.0  # likely counts lie within so many standard deviations plus so many counts
+AT_ONCE = 4_000_000  # chances held in memory together
+KNOTS = 400  # places at which the length of the line of rates is measured
+NOTHING = 1e-60  # the least variance of a difference, below that of any rate told from 0
+WHOLE = 8192  # tables up to which every one is ranked, and not only those that a halving meets
+LOWEST = -36.0  # the logarithm of the lowest ratio of the rates told from 0
 
 
 class Counts(NamedTuple):
@@ -40,486 +61,332 @@ class Counts(NamedTuple):
     x_t: int
     n_t: int
 
+    @property
+    def turned(self) -> "Counts":
+        """The same with the arms exchanged."""
+        return Counts(self.x_t, self.n_t, self.x_c, self.n_c)
 
-class Lift(NamedTuple):
-    """What the exact test says of the lift."""
 
-    point: float | None  # None when control has no conversion
-    lower: float | None  # -1.0: a treatment rate of 0 is not ruled out; None: not asked, by "less"
-    upper: float | None  # None: no upper end
+class Tested(NamedTuple):
+    """The test of one null and the interval on its scale."""
+
     p_value: float
     direction: str | None  # side of the null, "higher" or "lower"; None: the null is not rejected
-    excess: float  # how much too large a p-value can be where a search ran out of steps, else 0.0
+    lower: float | None  # None: not asked for
+    upper: float | None  # None: not asked for, or no lift is too high: control has no conversion
 
 
-class Conversions:
-    """Two arms' counts under the exact test, at any level, side and null.
+def resolves(counts: Counts, tail: float) -> bool:
+    """Whether so small a chance beyond one end can be told."""
+    return tail > 2.0 * UNSEEN and max(counts.n_c, counts.n_t) <= MOST_UNITS
 
-    Keep one for as long as its counts are cut again: it goes on where an earlier search stopped.
+
+def p_value(counts: Counts, scale: str, side: str, null: float) -> float:
+    """The p-value against an effect of `null`."""
+    if side == "two-sided":  # twice that of the side the data lie on, so each keeps half the level
+        return min(1.0, 2.0 * p_value(counts, scale, _nearer(counts, scale, null), null))
+    if side == "less":
+        counts, null = counts.turned, turned(null, scale)
+    seen = float(far(np.float64(counts.x_c), np.float64(counts.x_t), counts, scale, null))
+    return most(counts, scale, null, seen, null)
+
+
+def compare(
+    counts: Counts, scale: str, side: str, null: float, tails: tuple[float | None, float | None]
+) -> Tested:
+    """The interval with these chances beyond its two ends, and the test of `null`.
+
+    The null is rejected where the p-value is below the level and the interval leaves it out. Where
+    only one of the two says so the other gives way to the safe side: the interval is widened to
+    the null, or the p-value raised to just above the level.
     """
-
-    def __init__(self, counts: Counts) -> None:
-        self.counts = counts
-        self._searches: dict[tuple[str, float, float, float], Search] = {}
-        # Two, because the test of a large lift cuts the interval of the control rate short.
-        self._window = lru_cache(maxsize=2)(partial(Window, counts))
-
-    def cut(self, level: float, side: str = "two-sided", null: float = 0.0) -> Lift:
-        """The lifts not rejected at a level, spent on `side`, and the test of `null`.
-
-        OutOfRange when no float can tell so small a level with so many units.
-        """
-        x_c, n_c, x_t, n_t = self.counts
-        test = _RatioTest(self, level, side)
-        ratio = 1.0 + null
-        test.check(ratio)
-        start = (n_c * x_t) / (n_t * x_c) if x_c and x_t else 1.0
-        scale = math.sqrt(
-            (n_c - x_c + 0.5) / ((n_c + 1.0) * (x_c + 0.5))
-            + (n_t - x_t + 0.5) / ((n_t + 1.0) * (x_t + 0.5))
-        )
-        width = min(max(scale * 2.0**-7, FINEST), COARSEST)
-        lower, upper = None if side == "less" else -1.0, None
-        greater = partial(test.p_value, "greater", settle=True)
-        if side != "less" and greater(0.0) < test.tail:
-            bracket = _Bracket(greater, test.tail, rising=True)
-            bracket.close(start, 1e12, width, ratio)
-            if bracket.low:
-                lower = math.nextafter(bracket.low - 1.0, -math.inf)
-        if side != "greater" and x_c:
-            # Past 1 / a the test rejects by the control rate alone, so there is an end below.
-            farthest = min(2.0 / test.rates[0], sys.float_info.max)
-            less = partial(test.p_value, "less", settle=True)
-            bracket = _Bracket(less, test.tail, rising=False)
-            bracket.close(start, farthest, width, ratio)
-            upper = math.nextafter(bracket.high - 1.0, math.inf)
-        p, found = test.at_null(ratio)
-        self._window.cache_clear()
-        point = (n_c * x_t) / (n_t * x_c) - 1.0 if x_c else None
-        direction = None if p >= level else "higher" if found == "greater" else "lower"
-        return Lift(point, lower, upper, p, direction, test.excess)
-
-    def p_value(self, level: float, side: str = "two-sided", null: float = 0.0) -> float:
-        """The p-value of `cut`, read against `level`; OutOfRange as there."""
-        test = _RatioTest(self, level, side)
-        test.check(1.0 + null)
-        p, _ = test.at_null(1.0 + null)
-        self._window.cache_clear()
-        return p
+    lower, upper = interval(counts, scale, tails, null)
+    way = _nearer(counts, scale, null) if side == "two-sided" else side
+    p, tail = p_value(counts, scale, side, null), tails[way == "less"]
+    level = 2.0 * tail if side == "two-sided" else tail
+    beyond = lower > null if way == "greater" else upper is not None and upper < null
+    if p < level and beyond:
+        return Tested(p, "higher" if way == "greater" else "lower", lower, upper)
+    return Tested(max(p, math.nextafter(level, 1.0)), None, *holding(null, lower, upper))
 
 
-# One level of the test (§2.1, §2.2, §2.5)
+def holding(
+    null: float, lower: float | None, upper: float | None
+) -> tuple[float | None, float | None]:
+    """The interval, widened to hold the null."""
+    lower = None if lower is None else min(lower, null)
+    return lower, None if upper is None else max(upper, null)
 
 
-class _RatioTest:
-    """The one-sided p-values of any ratio of the rates, read against one level."""
+def interval(
+    counts: Counts, scale: str, tails: tuple[float | None, float | None], null: float = 0.0
+) -> tuple[float | None, float | None]:
+    """The effects not rejected, with these chances of missing the true one below and above.
 
-    def __init__(self, pair: Conversions, level: float, side: str) -> None:
-        self.pair, self.level, self.side = pair, level, side
-        self.tail = Test(level, side).tail
-        self.beta = min(1e-6, level / 32.0)  # the chance the control rate is not in `rates`
-        self.excess = 0.0
-
-    def check(self, ratio: float) -> None:
-        """Refuse counts and levels the test cannot serve; set the interval of the control rate."""
-        x_c, n_c, _, n_t = self.pair.counts
-        if max(n_c, n_t) > MOST_UNITS:
-            _refuse("units", max(n_c, n_t), "metrics=[incr.mean(...)]")
-        if self.beta < 1e-9 and n_c > 1:  # past what the beta quantile is accurate to
-            self._refuse_level()
-        self.rates = control_rates(x_c, n_c, self.beta)
-        # A sum is known to its margin: where that fills the level only a ratio that the control
-        # rate alone rules out can be rejected.
-        by_control = self.side != "greater" and self._highest(ratio) < self.rates[0]
-        if self.tail - self.beta <= rounding_margin(1, n_c, n_t) and not by_control:
-            self._refuse_level()
-
-    def _refuse_level(self) -> None:
-        _refuse("alpha", self.level, "alpha=<a larger level>")
-
-    def _highest(self, ratio: float) -> float:
-        """The largest control rate for which the treatment rate, ratio times it, is a rate."""
-        return min(self.rates[1], 1.0 / ratio) if ratio > 0.0 else self.rates[1]
-
-    def p_value(
-        self, side: str, ratio: float, *, settle: bool = False, ceiling: float = math.inf
-    ) -> float:
-        """The p-value against treatment's true rate being `ratio` times control's.
-
-        `side` is where the true ratio must lie to be found, "greater" or "less". `settle` asks only
-        which side of the level the p-value is on, and `ceiling` only whether it is below that.
-        """
-        a, b = self.rates
-        if side == "less":
-            b = self._highest(ratio)
-            if b < a:
-                return self.beta
-        window = self.pair._window(a, b)
-        key = side, ratio, a, b
-        search = self.pair._searches.get(key)
-        if search is None:
-            search = self.pair._searches[key] = Search(window, side, ratio, a, b)
-        upper, gap = search.run(window, self.beta, self.tail, settle=settle, ceiling=ceiling)
-        self.excess = max(self.excess, 2.0 * gap if self.side == "two-sided" else gap)
-        return min(1.0, self.beta + upper)
-
-    def at_null(self, ratio: float) -> tuple[float, str]:
-        """The p-value at the null, and the side that has the smaller one."""
-        x_c, n_c, x_t, n_t = self.pair.counts
-        if self.side != "two-sided":
-            return self.p_value(self.side, ratio), self.side
-        sides = ["greater", "less"] if x_t * n_c >= ratio * x_c * n_t else ["less", "greater"]
-        first = self.p_value(sides[0], ratio)
-        second = self.p_value(sides[1], ratio, ceiling=first)  # only the smaller is reported
-        return min(1.0, 2.0 * min(first, second)), sides[second < first]
-
-
-def _refuse(field: str, value: float, route: str) -> NoReturn:
-    reason = "the finite-sample test cannot resolve a level this strict with this many units"
-    refuse("out_of_range", field=field, value=value, route=route, reason=reason)
-
-
-def control_rates(x: int, n: int, beta: float) -> tuple[float, float]:
-    """Clopper and Pearson's interval, a millionth wider for the error of the beta quantiles."""
-
-    def widened(rate: float, way: float) -> float:
-        slack = way * 1e-6
-        wide = rate * (1.0 + slack) if rate < 0.5 else 1.0 - (1.0 - rate) * (1.0 - slack)
-        return min(max(math.nextafter(wide, way * math.inf), 0.0), 1.0)
-
-    half = beta / 2.0
-    if n == 1:  # closed forms
-        return (half, 1.0) if x else (0.0, min(math.nextafter(1.0 - half, math.inf), 1.0))
-    low = widened(float(special.betaincinv(x, n - x + 1, half)), -1.0) if x else 0.0
-    high = widened(float(special.betainccinv(x + 1, n - x, half)), 1.0) if x < n else 1.0
-    return low, high
-
-
-# The tail of K = n_c X_t - n_t X_c, the difference of the two rates in whole numbers (§2.3)
-
-
-def rounding_margin(terms: int, n_c: int, n_t: int) -> float:
-    """The rounding error allowed for in a sum of this many products of binomial numbers."""
-    return (max(2048, n_c) + max(2048, n_t) + terms) * EPS
-
-
-class Window:
-    """P(K >= k) and P(K <= k) for control rates in [a, b], at the observed k.
-
-    They are summed over the control counts such rates can give, and rounded up.
+    An end right beside the null is put on its true side.
     """
-
-    def __init__(self, counts: Counts, a: float, b: float) -> None:
-        self.counts = counts
-        _, n_c, _, n_t = counts
-        first, last = 0, n_c
-        if n_c > ALL_COUNTS:
-            first, last = _likely_counts(n_c, a, b)
-        self.controls = np.arange(first, last + 1, dtype=np.int64)
-        self.omitted = OMITTED * ((first > 0) + (last < n_c))
-        self.margin = rounding_margin(self.controls.size, n_c, n_t)
-        self.noise = self.omitted + 2.0 * self.margin  # the most a tail lies above the true one
-        # No cache holds the window itself, so its vectors are freed the moment it is dropped.
-        kept = KEPT_BYTES // self.controls.nbytes + 1
-        thresholds = lru_cache(maxsize=2)(partial(_thresholds, counts, self.controls))
-        self._weights = lru_cache(maxsize=kept)(partial(binomial_chances, self.controls, n_c))
-        self._tails = lru_cache(maxsize=kept)(partial(_tails, thresholds, self.controls.size))
-
-    def tail(self, side: str, q: float, p: float) -> float:
-        """The tail at a control rate q and a treatment rate p."""
-        total = float(np.dot(self._weights(q), self._tails(side, p)))
-        return min(1.0, (total + self.omitted) + self.margin)
+    below, above = tails
+    lower = None if below is None else _lower_end(counts, scale, below, null)
+    upper = None
+    if above is not None:
+        upper = _lower_end(counts.turned, scale, above, turned(null, scale))
+    if upper is not None:
+        upper = None if scale == "lift" and upper == -1.0 else turned(upper, scale)
+    return lower, upper
 
 
-def binomial_chances(controls: np.ndarray, n: int, q: float) -> np.ndarray:
-    """The probability of each control count."""
-    try:
-        return special._ufuncs._binom_pmf(controls, n, q)  # not public, and `stats` is slow to load
-    except OverflowError:
-        reason = "a margin this large asks for control rates too small to compute with"
-        route = "margin_lift=<a smaller margin>"
-        refuse("not_representable", field="margin_lift", value=None, route=route, reason=reason)
-
-
-class _Thresholds(NamedTuple):
-    """The treatment counts beyond which K is in the tail, one per control count.
-
-    Only those from `start` to `stop` can go either way. Each distinct one is computed once, from
-    the arguments `over` and `under` of its beta integral, and `places` repeats it.
-    """
-
-    start: int
-    stop: int
-    over: np.ndarray
-    under: np.ndarray
-    places: np.ndarray
-
-
-def _thresholds(counts: Counts, controls: np.ndarray, side: str) -> _Thresholds:
+def _nearer(counts: Counts, scale: str, null: float) -> str:
+    """The side of the null that the data lie on."""
     x_c, n_c, x_t, n_t = counts
-    reached = (n_c * x_t - n_t * x_c) + n_t * controls
-    c = -(-reached // n_c) - 1 if side == "greater" else reached // n_c
-    start, stop = map(int, np.searchsorted(c, (0, n_t)))
-    distinct, places = np.unique(c[start:stop], return_inverse=True)
-    return _Thresholds(start, stop, distinct + 1.0, (n_t - distinct).astype(float), places)
+    at_null = x_c / n_c * (1.0 + null) if scale == "lift" else x_c / n_c + null
+    return "greater" if x_t / n_t >= at_null else "less"
 
 
-def _tails(thresholds: Callable[[str], _Thresholds], size: int, side: str, p: float) -> np.ndarray:
-    """For each control count, the probability that treatment's puts K in the tail."""
-    start, stop, over, under, places = thresholds(side)
-    found = np.empty(size)
-    found[:start], found[stop:] = (1.0, 0.0) if side == "greater" else (0.0, 1.0)
-    # The binomial tails as beta integrals: P(X > c) and P(X <= c).
-    integral = special.betainc if side == "greater" else special.betaincc
-    found[start:stop] = integral(over, under, p)[places]
-    return found
+def turned(effect: float, scale: str) -> float:
+    """The effect of control over treatment."""
+    return -effect / (1.0 + effect) if scale == "lift" else -effect
 
 
-def _likely_counts(n: int, a: float, b: float) -> tuple[int, int]:
-    """The first and last count that a rate in [a, b] gives with more than a negligible chance.
+# How far a table lies above an effect
 
-    Chernoff's bound: P(X <= m) and P(X >= m) are at most exp(-n D(m/n || q)) on their sides of q.
+
+def far(i: np.ndarray, j: np.ndarray, arms: Counts, scale: str, null: float) -> np.ndarray:
+    """The Normal score of i conversions in control and j in treatment, under an effect of `null`.
+
+    The score z of the difference has mean 0, spread 1 and a skewness g. By Cornish and Fisher
+    z = y + g(y² - 1)/6 for a Normal y, and this is solved for y.
     """
+    _, n, _, m = arms
+    times = 1.0 + null if scale == "lift" else 1.0
+    q = _likeliest(i, n, j, m, scale, null)
+    p = treated(q, scale, null)
+    gap = j / m - (times * i / n if scale == "lift" else i / n + null)
+    first, second = times**2 * q * (1.0 - q) / n, p * (1.0 - p) / m
+    variance = np.maximum(first + second, NOTHING)  # none is left where both rates are 0 or 1
+    error = np.sqrt(variance)
+    z = gap / error * math.sqrt((n + m - 1.0) / (n + m))
+    third = second * (1.0 - 2.0 * p) / m - times * first * (1.0 - 2.0 * q) / n
+    sixth = np.clip(third / variance / error, -SKEWED, SKEWED) / 6.0
+    return 2.0 * (z + sixth) / (1.0 + np.sqrt(np.maximum(1.0 + 4.0 * sixth * (z + sixth), 0.0)))
 
-    def dropped(m: int, q: float) -> bool:
-        x = m / n
-        entropy = special.rel_entr(x, q) + special.rel_entr(1.0 - x, 1.0 - q)
-        return bool(n * entropy >= -math.log(OMITTED))
 
-    first = bisect_left(range(int(n * a) + 1), True, key=lambda m: not dropped(m, a))
-    beyond = range(int(n * b) + 1, n + 1)
-    last = int(n * b) + bisect_left(beyond, True, key=lambda m: dropped(m, b))
-    return first, last
+def treated(q: np.ndarray, scale: str, effect: np.ndarray | float) -> np.ndarray:
+    """Treatment's rate where control's is q, as near to the effect as a rate can be."""
+    return np.clip(q * (1.0 + effect) if scale == "lift" else q + effect, 0.0, 1.0)
 
 
-# The largest tail over the control rate (§2.4)
+def _likeliest(i: np.ndarray, n: int, j: np.ndarray, m: int, scale: str, null: float) -> np.ndarray:
+    """Control's likeliest rate under the null: a root of Miettinen and Nurminen's polynomials."""
+    if np.ndim(null) == 0 and null == 0.0:
+        return (i + j) / (n + m)
+    if scale == "lift":
+        a, b = (n + m) * (1.0 + null), (1.0 + null) * (m + i) + n + j
+        return 2.0 * (i + j) / (b + np.sqrt(np.maximum(b * b - 4.0 * a * (i + j), 0.0)))
+    # Treatment's rate solves x³ + 3b x² + 3c x + 2d = 0, by the cosine of a third of an angle.
+    share, q, p = n / m, i / n, j / m
+    a = 3.0 * (1.0 + share)
+    b = -(1.0 + share + p + share * q + null * (share + 2.0)) / a
+    c = (null * (null + 2.0 * p + share + 1.0) + p + share * q) / a
+    d = -1.5 * p * null * (1.0 + null) / a
+    v = b**3 - 1.5 * b * c + d
+    u = np.copysign(np.sqrt(np.maximum(b * b - c, 0.0)), v)
+    cosine = np.divide(v, u**3, out=np.zeros(np.shape(v)), where=u != 0.0)
+    third = (math.pi + np.arccos(np.clip(cosine, -1.0, 1.0))) / 3.0
+    return np.clip(2.0 * u * np.cos(third) - b - null, max(0.0, -null), min(1.0, 1.0 - null))
 
 
-class Search:
-    """Bounds on the largest tail for control rates in [a, b] at one ratio, split by split.
+# The largest chance of a table at least so far
 
-    Each piece of [a, b] has an upper bound and the piece with the largest is halved. The order of
-    the splits does not depend on the question asked, only the split at which it is answered, so
-    the bounds after each split are kept and another question reads them again.
+
+def most(counts: Counts, scale: str, order: float, least: float, effect: float) -> float:
+    """The largest chance, under an effect, of tables that lie at least `least` above `order`.
+
+    It only rises with the effect: from allowed rates one arm's can be moved toward the tables
+    summed until the effect is the higher one, or none allowed is as high; then the answer is 1.
     """
+    rates = _tried(counts, scale, effect)
+    if isinstance(rates, float):
+        return rates
+    least -= SAME * (1.0 + abs(least))
 
-    def __init__(self, window: Window, side: str, ratio: float, a: float, b: float) -> None:
-        self.side, self.ratio = side, ratio
-        at_a, at_b = self._tail(window, a, a), self._tail(window, b, b)
-        self.best = max(at_a, at_b)
-        # Pieces as (-bound, start, end, tail at start, tail at end), the largest bound on top.
-        self.pieces = [(-self._bound(window, a, b, at_a, at_b), a, b, at_a, at_b)]
-        self.steps = [self._bounds(window)]
+    def chance(q: np.ndarray) -> np.ndarray:
+        """That of the tables, for each of these rates of control."""
+        p = treated(q, scale, effect)
+        i, j = likely(counts.n_c, q), likely(counts.n_t, p)
+        if q.size > 1 and q.size * (i.size + j.size) > AT_ONCE:  # each half has fewer counts too
+            return np.concatenate([chance(half) for half in np.array_split(q, 2)])
+        first = first_where(i, j, lambda i, j: far(i, j, counts, scale, order) >= least)
+        beyond = np.cumsum(chances(j, counts.n_t, p)[:, ::-1], axis=1)[:, ::-1]
+        beyond = np.pad(beyond, ((0, 0), (0, 1)))  # none lies beyond the last count
+        return np.einsum("ij,ij->i", chances(i, counts.n_c, q), beyond[:, first])
 
-    def run(
-        self, window: Window, beta: float, level: float, *, settle: bool, ceiling: float
-    ) -> tuple[float, float]:
-        """An upper bound on the largest tail, tight enough to compare beta plus it with `level`.
-
-        The second number is the gap left when the splits ran out before that, else 0.0.
-        """
-        for step in range(MOST_SPLITS + 1):
-            if step == len(self.steps) and not self._split(window):
-                break
-            upper, lower = self.steps[step]
-            if (
-                upper - lower <= GAP * max(beta + lower, level) + window.noise
-                or beta + lower >= ceiling
-                or (settle and (beta + upper < level or beta + lower >= level))
-            ):
-                return upper, 0.0
-        return upper, max(0.0, upper - lower)
-
-    def _tail(self, window: Window, q: float, at: float) -> float:
-        """The tail at the control rate q and the treatment rate that goes with the rate `at`."""
-        return window.tail(self.side, q, min(self.ratio * at, 1.0))
-
-    def _bound(self, window: Window, s: float, e: float, at_s: float, at_e: float) -> float:
-        """An upper bound on the tail between s and e."""
-        # The tail is monotone in each rate, so its value at the worst corner bounds it.
-        worst = (s, e) if self.side == "greater" else (e, s)
-        corner = self._tail(window, *worst)
-        # Its second derivative is at most twice the information, which is largest at an end.
-        information = max(self._information(window.counts, s), self._information(window.counts, e))
-        if information == math.inf:
-            return corner
-        return min(1.0, corner, max(at_s, at_e) + information * (e - s) ** 2 / 4.0)
-
-    def _information(self, counts: Counts, q: float) -> float:
-        p = self.ratio * q
-        if not 0.0 < q < 1.0 or p >= 1.0:
-            return math.inf
-        room = q * (1.0 - p)
-        treatment = (counts.n_t * self.ratio) / room if room else math.inf
-        return counts.n_c / (q * (1.0 - q)) + treatment
-
-    def _bounds(self, window: Window) -> tuple[float, float]:
-        upper = min(1.0, max(-self.pieces[0][0], self.best))
-        return upper, max(0.0, self.best - window.noise)
-
-    def _split(self, window: Window) -> bool:
-        """Halve the piece with the largest bound; False when no float lies inside it."""
-        _, s, e, at_s, at_e = self.pieces[0]
-        middle = (s + e) / 2.0
-        if not s < middle < e:
-            return False
-        at_middle = self._tail(window, middle, middle)
-        self.best = max(self.best, at_middle)
-        left = self._bound(window, s, middle, at_s, at_middle)
-        right = self._bound(window, middle, e, at_middle, at_e)
-        heapq.heapreplace(self.pieces, (-left, s, middle, at_s, at_middle))
-        heapq.heappush(self.pieces, (-right, middle, e, at_middle, at_e))
-        self.steps.append(self._bounds(window))
-        return True
+    return min(1.0, UNSEEN + ROOM * _peak(chance(rates)))
 
 
-# The end of the confidence set (§2.6)
+def _peak(values: np.ndarray) -> float:
+    """The largest value, by the parabola through each three in a row.
 
-
-class _Bracket:
-    """Two ratios with the end of the set between them; the outer one is reported.
-
-    The p-value rises with the ratio up to a lower end and falls with it from an upper end.
+    Through all of them, as the highest top need not lie beside the largest value tried. Through the
+    values and not their logarithms, a top is never far above them where the chance falls to nothing.
     """
-
-    def __init__(self, p_value: Callable[[float], float], level: float, *, rising: bool) -> None:
-        self.p_value, self.level, self.rising = p_value, level, rising
-        self.low = self.high = 0.0
-        self.scores: dict[float, float] = {}
-
-    def close(self, start: float, farthest: float, width: float, null: float) -> None:
-        """Find the end from `start` to a log width, and leave the null on its true side."""
-        if self._probe(start):
-            while self.high / 2.0 >= start * FINEST and self._probe(self.high / 2.0):
-                pass
-        else:
-            while not self._probe(min(2.0 * self.low, farthest)):
-                pass
-        if self.low:
-            self._narrow(width)
-        if self.low < null < self.high:
-            self._probe(null)
-        for _ in range(60):
-            if (self.low if self.rising else self.high) != null or not self._halve():
-                break
-
-    def _probe(self, ratio: float) -> bool:
-        """Move one side to this ratio; whether the end is at it or below."""
-        p = self.p_value(ratio)
-        self.scores[ratio] = float(special.ndtri(min(max(p, 1e-300), 1.0 - 2.0**-53)))
-        below = (p >= self.level) == self.rising
-        if below:
-            self.high = ratio
-        else:
-            self.low = ratio
-        return below
-
-    def _halve(self) -> bool:
-        """Probe the middle; False when no float lies inside."""
-        middle = math.sqrt(self.low) * math.sqrt(self.high) if self.low else self.high / 2.0
-        inside = self.low < middle < self.high
-        if inside:
-            self._probe(middle)
-        return inside
-
-    def _log_width(self) -> float:
-        return math.log1p((self.high - self.low) / self.low)
-
-    def _narrow(self, width: float) -> None:
-        """Probe where the normal scores of the p-values cross the level's, on a line in log ratio.
-
-        Each probe also stays so near the middle that plain halving can finish in those left.
-        """
-        target = float(special.ndtri(self.level))
-        probes = max(0, math.ceil(math.log2(self._log_width() / width))) + 2
-        for left in range(probes, 0, -1):
-            if self._log_width() <= width:
-                return
-            a, b = math.log(self.low), math.log(self.high)
-            at_a, at_b = self.scores[self.low] - target, self.scores[self.high] - target
-            middle = 0.5 * (a + b)
-            guess = middle if at_a == at_b else a + (b - a) * (at_a / (at_a - at_b))
-            guess = min(max(guess, a + 0.5 * width), b - 0.5 * width)
-            goal = width - 2.0**-48 * (1.0 + max(abs(a), abs(b)))  # less the rounding of the logs
-            reach = max(0.5 * goal * 2.0**left - 0.5 * (b - a), 0.0)
-            ratio = math.exp(min(max(guess, middle - reach), middle + reach))
-            if self.low < ratio < self.high:
-                self._probe(ratio)
-            elif not self._halve():
-                return
-        while self._log_width() > width and self._halve():
-            pass
+    left, middle, right = values[:-2], values[1:-1], values[2:]
+    slope, bend = (right - left) / 2.0, 2.0 * middle - left - right
+    inside = abs(slope) < bend  # its top lies between the outer two
+    tops = middle[inside] + slope[inside] ** 2 / (2.0 * bend[inside])
+    return max(float(values.max()), float(tops.max(initial=0.0)))
 
 
-# The difference of the rates (§2.8)
+def _tried(counts: Counts, scale: str, effect: float) -> np.ndarray | float:
+    """Control's rates to try: the allowed ones that the effect takes to an allowed one.
 
-
-def difference(counts: Counts, spent: float) -> tuple[float, float | None, float, float]:
-    """Treatment's rate less control's, its standard error, and the two ends of its interval.
-
-    `spent` is the chance the interval may miss, both ends together. The ends are those of the
-    score test and do not use the standard error, which is None when no spread is seen.
+    They lie a STEP apart by the errors of both arms, and the two ends are among them. Where the
+    effect takes a rate past 0 or 1 it is that very end. Without any such rate it is the largest
+    chance itself: 1 if no allowed effect is as high, UNSEEN if none is as low.
     """
-    x_c, n_c, x_t, n_t = counts
-    point, se = _observed(counts), None
-    if min(n_c, n_t) > 1:
-        control, treatment = (x * (n - x) / (n * n * (n - 1)) for x, n in ((x_c, n_c), (x_t, n_t)))
-        se = math.sqrt(control + treatment) or None
-    limit = math.atan(critical(spent / 2.0, None))
-
-    def end(wall: float) -> float:
-        if point == wall:
-            return wall
-        aim = math.copysign(limit, point - wall)
-        # The arctangent keeps the statistic finite at the wall.
-        return brentq(lambda at: math.atan(_score(counts, at)) - aim, wall, point, xtol=2.0**-60)
-
-    return point, se, end(-1.0), end(1.0)
+    (a, b), (c, d) = _allowed(*counts[:2]), _allowed(*counts[2:])
+    times = 1.0 + effect
+    low, high = (c / times, d / times) if scale == "lift" else (c - effect, d - effect)
+    if a > high:
+        return 1.0
+    if b < low:
+        return UNSEEN
+    return line(counts, scale, effect, max(a, low), min(b, high))
 
 
-def difference_p_value(counts: Counts, side: str, null: float) -> float:
-    """The score test's p-value against a difference of the rates."""
-    return p_value(_score(counts, null), None, side)
+def line(
+    arms: Counts, scale: str, effect: float, low: float, high: float, step: float = STEP
+) -> np.ndarray:
+    """Control's rates from low to high, a step apart by the errors of both arms."""
+    ends = [math.asin(math.sqrt(min(rate, 1.0))) for rate in (low, high)]
+    rates = np.sin(np.linspace(*ends, KNOTS)) ** 2
+    # In the arcsine of its root a rate has an error of half over the root of the units.
+    pairs = (arms.n_c, rates), (arms.n_t, treated(rates, scale, effect))
+    moves = sum(units * np.diff(np.arcsin(np.sqrt(at))) ** 2 for units, at in pairs)
+    along = np.append(0.0, np.cumsum(2.0 * np.sqrt(moves)))
+    return np.interp(np.linspace(0.0, along[-1], 3 + math.ceil(along[-1] / step)), along, rates)
 
 
-def _observed(counts: Counts) -> float:
-    """The difference of the observed rates, rounded once so that it can equal a null."""
-    x_c, n_c, x_t, n_t = counts
-    return (x_t * n_c - x_c * n_t) / (n_t * n_c)
+def allowed(x: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """The rates an arm's count allows, by Clopper and Pearson; for both arms UNSEEN is missed."""
+    each = UNSEEN / 4.0
+    low = special.betaincinv(np.maximum(x, 1), n - x + 1, each)
+    high = special.betainccinv(x + 1, np.maximum(n - x, 1), each)
+    return np.where(x > 0, low, 0.0), np.where(x < n, high, 1.0)
 
 
-def _score(counts: Counts, null: float) -> float:
-    """How many standard errors the difference lies above the null, the error taken at the null."""
-    if abs(null) > 1.0:
-        return math.copysign(math.inf, -null)
-    gap = _observed(counts) - null
-    if not gap:
-        return 0.0
-    _, n_c, _, n_t = counts
-    p_c = _rate_under(counts, null)
-    p_t = min(max(p_c + null, 0.0), 1.0)
-    units = n_c + n_t
-    variance = (p_t * (1.0 - p_t) / n_t + p_c * (1.0 - p_c) / n_c) * units / (units - 1)
-    return gap / math.sqrt(variance) if variance > 0.0 else math.copysign(math.inf, gap)
+@lru_cache(maxsize=16)
+def _allowed(x: int, n: int) -> tuple[float, float]:
+    """The same for one count, asked again and again."""
+    return tuple(float(end) for end in allowed(x, n))
 
 
-def _rate_under(counts: Counts, null: float) -> float:
-    """The likeliest control rate when treatment's is `null` above it."""
-    x_c, n_c, x_t, n_t = counts
+def likely(n: int, rates: np.ndarray) -> np.ndarray:
+    """The counts of n that these rates can give, but for a chance of about 1e-13."""
 
-    def pull(count: int, rate: float) -> float:
-        """How hard this many units draw their rate up."""
-        return (count / rate if rate > 0.0 else math.inf) if count else 0.0
+    def reach(q: float) -> float:
+        return REACH[0] * math.sqrt(n * q * (1.0 - q)) + REACH[1]
 
-    def slope(p: float) -> float:
-        """The slope of the log likelihood, which only falls as p rises."""
-        up = pull(x_t, p + null) + pull(x_c, p)
-        return up - pull(n_t - x_t, (1.0 - p) - null) - pull(n_c - x_c, 1.0 - p)
+    first, last = float(rates.min()), float(rates.max())
+    low, high = math.floor(n * first - reach(first)), math.ceil(n * last + reach(last))
+    return np.arange(max(0, low), min(n, high) + 1, dtype=float)
 
-    low, high = max(0.0, -null), min(1.0, 1.0 - null)
-    if not slope(low) > 0.0:
-        return low
-    if not slope(high) < 0.0:
-        return high
-    # atan keeps the slope's sign and bounds its size, so the root is found with no step blowing up
-    return brentq(lambda p: math.atan(slope(p)), low, high, xtol=1e-300, rtol=2.0**-50)
+
+def chances(counts: np.ndarray, n: int, rates: np.ndarray) -> np.ndarray:
+    """The binomial chance of each count, a row for each rate; all likely counts must be there."""
+    rates = np.clip(rates, 1e-300, 1.0 - 2.0**-53)[:, None]
+    ways = np.append(0.0, np.cumsum(np.log((n - counts[:-1]) / (counts[:-1] + 1.0))))
+    logs = ways + (counts - counts[0]) * (np.log(rates) - np.log1p(-rates))
+    found = np.exp(logs - logs.max(axis=1, keepdims=True))
+    return found / found.sum(axis=1, keepdims=True)
+
+
+def first_where(
+    i: np.ndarray, j: np.ndarray, holds: Callable[[np.ndarray, np.ndarray], np.ndarray]
+) -> np.ndarray:
+    """For each count of control, the place in j of the first count of treatment where it holds.
+
+    What holds for some counts holds for more in treatment and for fewer in control. Where an
+    order turns round, at an arm almost without conversions or almost without others, those are
+    taken in all the same: a larger set of tables is on the safe side.
+    """
+    if i.size * j.size <= WHOLE:
+        held = holds(i[:, None], j[None, :])
+        high = np.where(held.any(axis=1), held.argmax(axis=1), j.size)
+    else:
+        low, high = np.full(i.size, -1), np.full(i.size, j.size)
+        middle = np.zeros(i.size, dtype=int)  # the first by itself
+        for _ in range(j.size.bit_length() + 1):
+            inside = middle > low
+            reached = inside & holds(i, j[np.maximum(middle, 0)])
+            low, high = np.where(inside & ~reached, middle, low), np.where(reached, middle, high)
+            middle = (low + high) // 2
+    return np.minimum.accumulate(high[::-1])[::-1]
+
+
+# The end of an interval
+
+
+def _lower_end(counts: Counts, scale: str, tail: float, null: float) -> float:
+    """The effect up to which every one is rejected as too low: -1.0 when none is."""
+    x, n, y, m = counts
+    q, p = (x + 0.5) / (n + 1.0), (y + 0.5) / (m + 1.0)
+    if scale == "lift":
+        point, into, back, limits = math.log(p / q), math.log1p, math.expm1, (LOWEST, -LOWEST)
+        error = math.sqrt((1.0 - q) / (n * q) + (1.0 - p) / (m * p))
+    else:
+        point, into, back, limits = p - q, float, float, (-1.0, 1.0)
+        error = math.sqrt(q * (1.0 - q) / n + p * (1.0 - p) / m)
+    critical = score(tail)
+    pair = np.float64(x), np.float64(y)
+
+    def approximate(at: float) -> float:
+        return critical - float(far(*pair, counts, scale, back(at)))
+
+    # To the last digits: two tables must never each be ranked before the other.
+    order = crossing(approximate, point - critical * error, error, limits, LAST)
+    if order <= limits[0]:
+        return -1.0
+
+    # The table itself is always summed, also where `far` is good to fewer digits than SAME.
+    own = min(critical, float(far(*pair, counts, scale, back(order))))
+
+    def exact(at: float) -> float:
+        return critical - score(most(counts, scale, back(order), own, back(at)))
+
+    end = crossing(exact, order, error, limits, NARROW) - NARROW * error
+    if abs(end - into(null)) <= 2.0 * NARROW * error:
+        if most(counts, scale, back(order), own, null) < tail:
+            return max(back(end), math.nextafter(null, math.inf))
+        return min(back(end), null)
+    return back(end) if end > limits[0] else -1.0
+
+
+def crossing(
+    rising: Callable[[float], float],
+    at: float,
+    error: float,
+    limits: tuple[float, float],
+    near: float,
+) -> float:
+    """Where a function that rises by about one in an `error` crosses zero; a limit if beyond it.
+
+    It is sought from `at` in steps that double, and half the way to a limit that a step would pass.
+    """
+    span = limits[1] - limits[0]
+    at = min(max(at, limits[0] + span / 64.0), limits[1] - span / 64.0)
+    ends = {rising(at) > 0.0: at}
+    stride = 0.1 * error
+    while len(ends) < 2:
+        limit = limits[0] if True in ends else limits[1]
+        if abs(at - limit) < 1e-12 * span:
+            return limit
+        way = -1.0 if True in ends else 1.0
+        at += way * min(stride, abs(at - limit) / 2.0)
+        ends[rising(at) > 0.0] = at
+        stride *= 2.0
+    return brentq(rising, ends[False], ends[True], xtol=near * error, rtol=1e-15)
+
+
+def score(p: float) -> float:
+    """The Normal score of a chance, within what a float tells from 0 and 1."""
+    return -float(special.ndtri(min(max(p, 1e-300), 1.0 - 2.0**-53)))

@@ -13,6 +13,26 @@ from incr.errors import check_choice, check_count, refuse
 from incr.stored import check_table, name_of
 from incr.warehouse.statement import check_column
 
+__all__ = [
+    "Events",
+    "Measure",
+    "average",
+    "count",
+    "daily_average",
+    "distinct",
+    "latest",
+    "max",
+    "min",
+    "occurred",
+    "total",
+]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 MISSING = ("refuse", "zero", "skip")
 NO_ROWS = ("zero", "missing")
 UNDEFINED = ("average", "latest")  # without a row these have no value, whatever is wished

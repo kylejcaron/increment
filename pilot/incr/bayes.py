@@ -19,9 +19,16 @@ from incr.compare import UNRELIABLE, log_ratio, mean_of
 from incr.errors import check_choice, check_fraction, check_number, keep, refuse
 from incr.metrics import Metric, written
 from incr.moments import bernoulli
-from incr.plan import EXACT
 from incr.result import Result, ResultRow, result_row
 from incr.spec import Spec
+
+__all__ = ["Mixture", "Normal", "Posterior", "StudentT", "posterior"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
 
 SCALES = ("lift", "log_ratio", "diff")
 STEP = 1.0 / 16.0  # between the Normals a Student-t is summed over: enough for every digit (§14)
@@ -304,7 +311,10 @@ def add(row: Row, metric: Metric, test: Test) -> dict[str, object]:
         found = _posterior(result_row(row, ""), metric)
         if isinstance(found, str):
             return shown | {"posterior_reason": found}
-        tail, reason = test.spent() / 2.0, None
+        spent, reason = test.spent(tested=True), None
+        if not row.diff or row.diff.confidence != 1.0 - spent:  # it was not tested on that
+            spent = test.spent()
+        tail = spent / 2.0
         good = found.above if found.better == "higher" else found.below
         ends = found._end(0.5), found._end(tail), found._end(tail, above=True)
         numbers = dict(zip(names, (*ends, found.above(0.0)), strict=True))
@@ -396,7 +406,7 @@ def _estimate(row: ResultRow, on: str) -> tuple[float, float] | None:
     elif "_lift_delta_se" in row.extra:  # its interval is a set, and the error stands beside it
         found = (row.lift, row.extra["_lift_delta_se"]) if on == "lift" else (None, None)
     else:
-        by_counts = row.method in EXACT and row.log_lift_se is None
+        by_counts = row.method == "exact" and row.log_lift_se is None
         ratio, se = _of_counts(row) if by_counts else (row.lift, row.log_lift_se)
         if None in (ratio, se):
             return None

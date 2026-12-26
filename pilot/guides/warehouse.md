@@ -50,7 +50,7 @@ incr.analyze(data, plan)
 ```text
 metric      arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding       reason
 spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        lift   0.95        2.33e-13  higher        null
-paid_later  new  0.8940   0.8935     -0.0006  -0.0270       0.0243        lift   0.95        0.982     inconclusive  null
+paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        lift   0.95        0.982     inconclusive  null
 ```
 
 | Measure | A user's value |
@@ -78,8 +78,8 @@ incr.analyze(summary, plan.replace(by="country", metrics=[incr.conversion("paid_
 ```
 ```text
 metric      segment  arm  control  effect   effect_lower  effect_upper  scale  confidence  p_value  finding       reason
-paid_later  eu       new  0.8935   0.0017   -0.0321       0.0333        lift   0.95        0.936    inconclusive  null
-paid_later  us       new  0.8951   -0.0050  -0.0580       0.0425        lift   0.95        0.856    inconclusive  null
+paid_later  eu       new  0.8935   0.0017   -0.0243       0.0284        lift   0.95        0.924    inconclusive  null
+paid_later  us       new  0.8951   -0.0050  -0.0418       0.0331        lift   0.95        0.815    inconclusive  null
 ```
 
 **Day by day** needs no more than `trend="cumulative"` in the call; the exposures know the days ([what the rows mean](days.md)).
@@ -96,7 +96,7 @@ incr.analyze(saved, plan, arm="arm", unit="user_id")  # the same answer, without
 ```text
 metric      arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding       reason
 spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        lift   0.95        2.33e-13  higher        null
-paid_later  new  0.8940   0.8935     -0.0006  -0.0270       0.0243        lift   0.95        0.982     inconclusive  null
+paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        lift   0.95        0.982     inconclusive  null
 ```
 
 A user whose days are not over is empty in that table, not zero. If there are any, give the metric `missing="skip"`, never `"zero"`; `"skip"` is what the warehouse does by itself. Written into the plan, `arm="arm"` and `missing="skip"` let the one plan read both.

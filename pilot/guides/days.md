@@ -38,8 +38,8 @@ incr.analyze(
 ```text
 metric           arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
 spent_in_week_1  treatment  12.9376  13.6515    0.0552  0.0137        0.0984        lift   0.95        0.00871   higher   null
-active           treatment  0.5566   0.6334     0.1379  0.0769        0.2143        lift   0.95        5.52e-06  higher   null
-active_later     treatment  0.8415   0.8997     0.0691  0.0426        0.1014        lift   0.95        9.51e-06  higher   null
+active           treatment  0.5566   0.6334     0.1379  0.0809        0.1984        lift   0.95        7.87e-07  higher   null
+active_later     treatment  0.8415   0.8997     0.0691  0.0438        0.0955        lift   0.95        4.08e-08  higher   null
 ```
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.

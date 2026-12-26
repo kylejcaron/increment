@@ -191,6 +191,20 @@ def test_the_interval_leaves_out_what_the_rows_own_does():
             levels.add(round(row.confidence, 6))
             tails = found.below(row.posterior_lower), found.above(row.posterior_upper)
             assert tails == pytest.approx([(1.0 - row.confidence) / 2.0] * 2, rel=1e-9)
+    prior_on_diff = Normal(0.0, 1.0, on="diff")
+    options = {"role": "secondary", "better": "higher", "margin_diff": 5.0}
+    result = analyze(incr.mean("spend", prior=prior_on_diff, **options))
+    row, found = result.rows[0], bayes.posterior(result)
+    assert row.selected and row.scale == "diff"
+    assert found.below(row.posterior_lower) == pytest.approx((1.0 - row.confidence) / 2.0, rel=1e-9)
+    # A margin of the lift where control has no conversion: shown on the difference, not tested on it.
+    table = pl.DataFrame({"arm": ["a"] * 90 + ["b"] * 90, "new": [False] * 90 + [True, False] * 45})
+    options = {"role": "secondary", "better": "higher", "margin_lift": 0.2}
+    new = incr.conversion("new", prior=prior_on_diff, **options)
+    result = incr.analyze(table, arm="arm", control="a", metrics=[new])
+    row, found = result.rows[0], bayes.posterior(result)
+    assert (row.selected, row.scale) == (True, "diff")
+    assert found.below(row.posterior_lower) == pytest.approx((1.0 - row.confidence) / 2.0, rel=1e-9)
     alone = analyze(incr.mean("spend", prior=prior), alternative="greater").rows[0]
     assert alone.confidence == pytest.approx(0.9) and len(levels) > 1
     assert alone.posterior_lower == pytest.approx(

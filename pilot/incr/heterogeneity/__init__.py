@@ -9,3 +9,8 @@ from incr.heterogeneity.answers import Answer, Contrast, contrast, rollout, test
 from incr.heterogeneity.sizing import Pair, test_power
 
 __all__ = ["Answer", "Contrast", "Pair", "contrast", "rollout", "test", "test_power"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)

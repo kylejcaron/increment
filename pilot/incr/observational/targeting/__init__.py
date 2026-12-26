@@ -10,3 +10,8 @@ from incr.observational.targeting.rule import Rule, rule
 from incr.observational.targeting.validate import Validation, validate
 
 __all__ = ["Fit", "Rule", "Validation", "fit", "rule", "validate"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)

@@ -603,16 +603,20 @@ def converted(control, treatment, units):
         ((1500, 1586, 10000), {"alternative": "greater"}, None),
         ((1500, 1586, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
         ((1500, 1700, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
+        ((900, 1000, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
+        ((900, 1000, 10000), {"alternative": "greater", "fdr": 0.05}, "on its difference"),
         ((2500, 2629, 9000), {}, "secondary"),
         ((2500, 2800, 9000), {}, None),
     ],
 )
 def test_a_conversion_whose_exact_test_the_covariate_takes_away_is_noted(counts, given, role):
     """It is noted just where the same call without the covariate is tested exactly."""
-    data = converted(*counts)
-    (plain,) = analyze(incr.conversion("won", role=role), data=data, **given).rows
+    data, options = converted(*counts), {"role": role}
+    if role == "on its difference":
+        options = {"role": "secondary", "better": "higher", "margin_diff": 0.001}
+    (plain,) = analyze(incr.conversion("won", **options), data=data, **given).rows
     for covariate, rule in (("x", "refuse"), ("x", "indicator")):
-        metric = incr.conversion("won", covariate=covariate, covariate_missing=rule, role=role)
+        metric = incr.conversion("won", covariate=covariate, covariate_missing=rule, **options)
         result = analyze(metric, data=data, **given)
         found = small(result, "adjusted_small_counts")
         assert len(found) == (plain.method == "exact")

@@ -336,13 +336,13 @@ def test_a_conversion_of_one_unit_still_has_a_test():
 
 @pytest.mark.parametrize("use", ["alone", "member", "selected"])
 @pytest.mark.parametrize("side", ["two-sided", "greater"])
-def test_a_control_without_a_conversion_shows_no_interval_of_another_test(side, use):
-    """The p-value is of the lifts, and the interval of the difference can contradict it."""
+def test_a_control_without_a_conversion_is_tested_on_the_difference(side, use):
+    """There is no lift to show, and the interval shown is the one that decides."""
     cell = compare(KEY, "conversion", rate(0, 200), rate(9, 200))
     row = cell.cut(Test(0.05, side, use=use))
     assert (row.diff.point, row.treatment, row.reason) == (close(0.045), 0.045, "nonpositive_mean")
-    assert (row.diff.lower, row.diff.upper, row.diff.confidence) == (None, None, None)
-    assert row.rejected is (row.p_value < 0.05)
+    assert 0.0 < row.diff.lower < 0.045 < row.diff.upper
+    assert (row.rejected, row.direction, row.p_value < 0.05) == (True, "higher", True)
     margin = cell.cut(Test(0.05, "less", 0.02, "diff"))  # of its own test
     assert margin.diff.lower < 0.045 < margin.diff.upper and margin.p_value > 0.5
 

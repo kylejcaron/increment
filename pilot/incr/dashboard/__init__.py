@@ -20,6 +20,12 @@ from incr.dashboard.text import Words
 
 __all__ = ["Shown", "html", "show"]
 
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 STYLE = Path(__file__).with_name("page.css")
 # Paper has no folds to open.
 PRINTED = (

@@ -16,6 +16,13 @@ from incr.observational.sensitivity import SensitivityRow as SensitivityRow
 from incr.observational.sensitivity import sensitivity as sensitivity
 from incr.spec import Spec
 
+__all__ = ["Sensitivity", "sensitivity"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
 
 def check(spec: Spec) -> None:
     """Refuse what no estimate of units that chose their arm exists for, before data is read."""

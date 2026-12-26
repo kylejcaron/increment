@@ -21,6 +21,14 @@ from incr.errors import check_alpha, check_count, check_text, keep, refuse
 from incr.numerics import interval, p_value
 from incr.tables import aligned, as_frame, as_text
 
+__all__ = ["Comparison", "Table", "Trace", "compare", "read"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 FLOOR = 0.05  # the least chance the logging policy may give an action it ever takes
 LEAST = 20  # units, and effective units at every decision, below which intervals miss too often
 RARE = 10  # units with an uncommon reward under a policy, below which too few show what is rare

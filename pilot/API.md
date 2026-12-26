@@ -73,7 +73,7 @@ revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402     
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
 ```
 
-One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is tested exactly, so its `p_value` is larger than the textbook one, which is that of `incr.mean("purchased")`.
+One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
 
 ## 2. Can I get a sharper answer?
 
@@ -147,8 +147,8 @@ result
 ```text
 metric     arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding   reason
 revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        lift   0.95        0.000139  better    null
-refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         6.59e-06  no_worse  null
-purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0236    better    null
+refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         5.9e-06   no_worse  null
+purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0201    better    null
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
@@ -195,7 +195,7 @@ incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)  # a 10%
 ```text
 Plan(n_control=18570, n_treatment=18570, n_total=37140, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
 Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.0411 (+4.11%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
-Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0.5981, alpha=0.05, alternative='two-sided')
+Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0.6349, alpha=0.05, alternative='two-sided')
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.

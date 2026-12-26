@@ -92,7 +92,6 @@ METHODS = {
     "welch": "each arm's own spread, and Student's t",
     "fieller": "the set of lifts that the joint error of two arms does not rule out",
     "exact": "a conversion's counts, whatever their size",
-    "score": "a conversion's counts against a margin in the metric's units",
     "regression": "a regression on several covariates or on a category",
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",
@@ -344,13 +343,14 @@ class Test:
         """Whether the lift shows one end only: a selected one-sided row."""
         return self.use == "selected" and self.side != "two-sided"
 
-    def spent(self, *, clustered: bool = False) -> float:
+    def spent(self, *, clustered: bool = False, tested: bool = False) -> float:
         """The chance beyond both ends of a central interval together: one minus its confidence.
 
         A one-sided test shows both its bounds, and so spends its level twice. A selected one spends
-        the family's level on both together, except where whole clusters were assigned.
+        the family's level on both together, except where whole clusters were assigned, and where
+        the interval is the `tested` one: each of its ends then has the level the p-value is read at.
         """
-        once = self.side == "two-sided" or (self.opens and not clustered)
+        once = self.side == "two-sided" or (self.opens and not clustered and not tested)
         return self.level if once else 2.0 * self.level
 
     def confidence(self, lower: float | None, upper: float | None, spent: float) -> float | None:

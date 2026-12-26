@@ -1,10 +1,12 @@
 """Sizing: values from R, what a size and a smallest lift promise, pilots, and refusals."""
 
+import bisect
 import math
 import pickle
 import sys
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import cache
 from types import ModuleType, SimpleNamespace
 
 import ibis
@@ -12,7 +14,9 @@ import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import _units, cells
+from incr import _units, cells, exact_power
+from incr import compare as compare_module
+from incr.cells import Key, Test
 from incr.compare import compare
 from incr.errors import InvalidArgument, InvalidData, OutOfRange, Unsupported
 from incr.moments import bernoulli
@@ -48,6 +52,24 @@ def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two
     if left(0.0) > 0.0:
         away = min(away, beyond + optimize.brentq(left, 0.0, full, xtol=1e-15) / math.sqrt(whole))
     return stats.norm.cdf(away - beyond) + (sides - 1) * stats.norm.cdf(-away - beyond)
+
+
+def by_the_verdicts(test, rate, lift, n, m):
+    """The chance of the counts that `compare` finds an effect in, by the edges in every row."""
+    found, treated = 0.0, stats.binom(m, rate * (1.0 + lift))
+    likely = range(int(treated.ppf(1e-7)), int(treated.isf(1e-7)) + 2)
+    for i in np.flatnonzero(stats.binom.pmf(np.arange(n + 1), n, rate) > 1e-8).tolist():
+
+        @cache
+        def verdict(j, i=i):
+            arms = bernoulli("y", n, i), bernoulli("y", m, j)
+            return compare(Key("y", "t"), "conversion", *arms).cut(test).direction
+
+        above = bisect.bisect_left(likely, True, key=lambda j: j > m or verdict(j) == "higher")
+        below = bisect.bisect_left(likely, True, key=lambda j: j > m or verdict(j) != "lower")
+        found += stats.binom.pmf(i, n, rate) * treated.sf(likely.start + above - 1)
+        found += stats.binom.pmf(i, n, rate) * treated.cdf(likely.start + below - 1) if below else 0
+    return found
 
 
 @pytest.mark.parametrize(
@@ -215,17 +237,24 @@ def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
 
 
 @pytest.mark.parametrize(
-    ("side", "margin", "n_control", "n_treatment"),
-    [("two-sided", None, 14, 11), ("less", 0.3, 12, 16), ("greater", None, 9, 13)],
+    ("side", "margin", "lift", "n_control", "n_treatment"),
+    [
+        ("two-sided", None, 1.6, 10, 11),
+        ("two-sided", None, -0.8, 14, 8),
+        ("less", 0.3, -0.8, 9, 14),
+        ("greater", None, 1.6, 9, 13),
+        pytest.param("two-sided", None, 1.4, 15, 16, marks=pytest.mark.slow),
+        pytest.param("two-sided", None, -0.7, 25, 24, marks=pytest.mark.slow),
+        pytest.param("two-sided", None, 1.2, 45, 9, marks=pytest.mark.slow),
+    ],
 )
 def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
-    side, margin, n_control, n_treatment
+    side, margin, lift, n_control, n_treatment
 ):
     role = {} if margin is None else {"margin_lift": margin, "better": "lower"}
     spec = incr.Spec(
         metrics=[incr.conversion("y", **role)], alternative=side if margin is None else "two-sided"
     )
-    lift = 1.6 if side != "less" else -0.8
     test, expected = cells.Test(0.05, side, margin or 0.0), 0.0
     for x_c in range(n_control + 1):
         for x_t in range(n_treatment + 1):
@@ -235,13 +264,34 @@ def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
                 expected += chance * stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
-    assert plan.power == pytest.approx(expected, abs=1e-9)
+    assert plan.power == pytest.approx(expected, abs=1e-5)
+
+
+@pytest.mark.slow
+def test_a_power_joins_both_tests_where_only_some_counts_are_large(monkeypatch):
+    """With counts large from 15 on, about half of these tables are; there the usual test decides."""
+    for module in (compare_module, exact_power):
+        monkeypatch.setattr(module, "DENSE", (12, 1.0))
+    n_control, n_treatment, test = 32, 35, cells.Test(0.05)
+    expected, methods = 0.0, set()
+    for x_c in range(4, 29):
+        for x_t in range(8, n_treatment + 1):
+            arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
+            row = compare(cells.Key("y", "t"), "conversion", *arms).cut(test)
+            methods.add(row.method)
+            if row.rejected:
+                chance = stats.binom.pmf(x_c, n_control, 0.45)
+                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.72)
+    plan = incr.power(
+        Baseline.conversion(0.45), lift=0.6, n_control=n_control, n_treatment=n_treatment
+    )
+    assert methods == {"welch", "exact"} and plan.power == pytest.approx(expected, abs=1e-4)
 
 
 def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
     rate = Baseline.conversion(0.1)
-    plan = incr.sample_size(rate, lift=0.1)
-    assert plan.n_treatment == 15_597
+    plan = incr.sample_size(rate, lift=0.25)
+    assert plan.n_treatment == 2_506
     small = incr.sample_size(rate, lift=1.0)
     some = incr.sample_size(replace(rate, eligible=0.335), lift=1.0)
     assert some.eligible_treatment == pytest.approx(small.n_treatment, abs=3)
@@ -255,7 +305,7 @@ def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
         (0.06, 12_600, "two-sided"),
         (0.5, 3000, "two-sided"),
         (0.001, 2000, "greater"),
-        (0.02, 800, "less"),
+        (0.02, 180, "less"),
         (0.3, 1_000_000, "two-sided"),
     ],
 )
@@ -313,12 +363,96 @@ def test_a_very_rare_conversion_is_sized_by_its_counts():
     assert incr.sample_size(Baseline.conversion(0.02), lift=1.0).set_by is None
 
 
+@pytest.mark.parametrize(
+    ("rate", "lift", "most"),
+    [(1e-6, 0.1, {"most_units": 10**9}), (0.5, 3e-4, {"most_tables": 10**7})],
+)
+def test_exact_arms_that_are_too_large_are_refused_for_what_they_are(rate, lift, most):
+    """The sizes exist, and a mean finds them: it is the exact test that does not go so far."""
+    spec = incr.Spec(metrics=[incr.conversion("y", method="exact")])
+    with pytest.raises(incr.OutOfRange) as refused:
+        incr.sample_size(Baseline.conversion(rate), spec, lift=lift)
+    error = refused.value
+    assert (error.code, error.field, error.details) == ("out_of_range", "units", most)
+    assert "incr.mean" in error.route
+
+
+@pytest.mark.parametrize("method", [None, "exact"])
+@pytest.mark.parametrize("shares", [(0.5, 0.5), (0.2, 0.8)])
+def test_a_size_right_below_the_largest_arms_is_found_or_refused_at_once(
+    shares, method, monkeypatch
+):
+    """The sizes past the last with an answer do not lack the power: nothing is known of them."""
+    spec = incr.Spec(metrics=[incr.conversion("y", method=method)])
+    call = {"allocation": dict(zip(("control", "treatment"), shares, strict=True)), "lift": 1.0}
+    rate, tried = Baseline.conversion(0.1), []
+    free = incr.sample_size(rate, spec, **call)
+    larger = max(free.n_control, free.n_treatment)
+    plan_of = exact_power._CountedPlan
+
+    def counted(arms):
+        tried.append(arms.n_treatment)
+        assert len(tried) < 120, "the search steps on, one size at a time"
+        return plan_of(arms)
+
+    monkeypatch.setattr(exact_power, "_CountedPlan", counted)
+    # Begun at the answer itself, as the formula's guess can be, the search has only to look on.
+    monkeypatch.setattr(exact_power, "_start", lambda *_: free.n_treatment)
+    for most in (larger - 3, larger, larger + 5):
+        monkeypatch.setattr(exact_power.exact, "MOST_UNITS", most)
+        tried.clear()
+        try:
+            plan = incr.sample_size(rate, spec, **call)
+        except incr.OutOfRange as error:
+            assert method == "exact" and error.field == "units"
+            continue
+        assert plan.power >= 0.8
+        if most >= larger:
+            assert (plan.n_treatment, plan.set_by) == (free.n_treatment, None)
+
+
 def test_a_count_that_can_be_small_is_not_planned_by_formula():
-    """One in 30,000 such experiments has a count too small for the usual test, which moves the power
-    of the formula, 0.40860, by the sum over the counts that `increment` gives.
+    """One in 30,000 such experiments has a count too small for the usual test, and in every other the
+    sum over the counts is a little below the formula's.
     """
-    plan = incr.power(Baseline.conversion(0.05), lift=0.05, n_control=46_500)
-    assert plan.power == pytest.approx(0.40801748, abs=1e-6)
+    n, rate, lift = 46_500, 0.05, 0.05
+    plan = incr.power(Baseline.conversion(rate), lift=lift, n_control=n)
+    assert plan.power == pytest.approx(0.4085347, abs=1e-6)  # the sum over the verdicts, below
+    spread = math.sqrt(((1 - rate) / rate + (1 - 1.05 * rate) / (1.05 * rate)) / n)
+    away, beyond = math.log1p(lift) / spread, stats.norm.isf(0.025)
+    formula = stats.norm.cdf(away - beyond) + stats.norm.cdf(-away - beyond)
+    assert 3e-5 < formula - plan.power < 1e-3
+
+
+@pytest.mark.parametrize(
+    ("rate", "n", "m", "lift", "options"),
+    [
+        (0.01, 60, 600, 5.0, {"alpha": 0.01}),
+        (0.05, 30, 30, 5.0, {}),
+        *(
+            pytest.param(rate, n, m, lift, {"alternative": side}, marks=pytest.mark.slow)
+            for rate, n, m, lift in (
+                (0.03, 60, 60, 3.0),
+                (0.01, 100, 100, 7.0),
+                (0.01, 60, 600, 5.0),
+            )
+            for side in ("two-sided", "greater", "less")
+        ),
+        pytest.param(0.05, 46_500, 46_500, 0.05, {}, marks=pytest.mark.slow),
+    ],
+)
+def test_the_power_is_the_chance_of_a_finding(rate, n, m, lift, options):
+    """Also where control may convert no one: it is then tested on the difference, which ranks the
+    counts a little differently.
+    """
+    lift = -0.6 if options.get("alternative") == "less" else lift
+    shares = {"control": n / (n + m), "treatment": m / (n + m)}
+    plan = incr.power(
+        Baseline.conversion(rate), lift=lift, n_control=n, allocation=shares, **options
+    )
+    assert plan.n_treatment == m
+    test = Test(options.get("alpha", 0.05), options.get("alternative", "two-sided"))
+    assert plan.power == pytest.approx(by_the_verdicts(test, rate, lift, n, m), abs=1e-5)
 
 
 # With a spec

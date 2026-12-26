@@ -16,7 +16,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | choose a method for one metric in the plan and analyze saved totals | the choice is ignored: p = 0.0260, from a table of the same units 0.0276 | the choice counts, for a table and for totals |
 | set a margin on a secondary metric while the whole plan is one-sided | the margin can be tested on the wrong side, and harm reported as a finding | a margin always asks "is it not worse?" |
-| have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | the difference without an interval; with `margin_diff=` its own test and interval |
+| look one way at a secondary judged on the difference: its margin is in the metric's units, or control's average is not above zero | the end that decides is held to half the level: p = 0.036 at 0.05, selected, and "inconclusive" | the end has the level of the p-value, so the two agree: a finding, beside a 90% interval |
+| have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | both from one exact test of the difference: 2.0 to 8.4 points, p = 0.002, `higher` |
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
 | have a control average at or below zero, with clusters or in an observational design | a lift over a negative base, whose sign contradicts the arm averages | no lift; the difference is shown and tested, reason `nonpositive_mean` |
 | have one arm or one metric with too few units, no spread, a rare category, or a percentile that is not above zero | often the whole call is refused, or every arm loses its row; in an observational design a single unit can give an answer | that row gives its reason, the others stand |
@@ -158,8 +159,12 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | leave a metric out of the plan | it becomes a secondary | a metric without `role=` is reported and decides nothing | what decides is said, not guessed |
 | read an adjusted row, or one whose average is at or below zero | averages, counts or the difference are empty | they are shown | an empty cell without need hides data |
+| have fewer than about 2,100 conversions in an arm | an exact test that wastes power: 3 against 12 of 400 reads p = 0.18 and a lift of -16% to +116,673%; 10% against 14% is found in 70% of experiments of 1,000 per arm | a sharper exact test with the same guarantee: p = 0.019 and +22% to +1,585%; found in 79% | the same power with 10 to 36% fewer users, in eight ordinary experiments; against Fisher's test it is 4 to 7% |
+| read such a conversion at another `alpha` | a stricter level always gives a wider interval, and the p-value moves in its last digits | a finding can also be lost at a looser level: 12 against 22 of 60 is one at 0.05 and none at 0.06; `p_value` is the same at every level, or just above `alpha` where the interval alone decides against a finding | the price of the shorter intervals; [small samples](guides/small-samples.md) |
+| exchange the arms of such a conversion | another p-value: 0.104 one way and 0.159 the other for 12 and 25 of 200 | the same | there is no first arm |
+| set `margin_diff=` on a conversion with few events | an approximate test, which lets a bad change pass 5.4 to 5.8% of the time at a nominal 5% | the exact test, at most 5% | a guardrail keeps its promise |
 | look one way with whole clusters or in an observational design, when the estimate lies the other way | p = 1 | what a comparison of users gives, one half or more | the size of a p-value means the same in every row |
-| ask for a level below 1e-100 with few units, or for the exact test of a conversion on more than 2^53 units | a result | none | no experiment is so strict or so large |
+| ask for a level below 1e-100 with few units, or for the exact test of a conversion below a level of 4e-9 or on more than a billion units an arm | sometimes a result | none | no experiment is so strict or so large |
 | pass a table that holds one arm | some views answer | refused | every row is a comparison |
 | pass numbers as text, `True` as a number, or `days=3.0` | often read as a number | refused, with what to write | a mistake is told where it is made |
 | name columns `n`, `ds`, `metric` or the like | refused | accepted | nothing clashes with them |
@@ -265,13 +270,14 @@ Both answers can be defended; the new one was chosen for the reason given.
 | use a table of past users that holds only the control arm, with a covariate | refused | works | |
 | plan looks where only part of the users are triggered (`eligible=`) | refused | works | |
 | ask for the smallest effect that very small arms can find | a number | refused when no lift is found often enough | |
+| size a conversion with few events | the size where a search happens to stop: 223 per arm, though 218 and 221 reach the power too; the power is summed over a part of the counts when there are many | a size that has the power together with the next eight, for the sharper test: 14,767 per arm for +10% on a rate of 10%, not 15,597; the power is the sum over all counts, right to four digits | a few users more never lose the power; where it wavers, a slightly smaller size can have it too |
 | size arms of unequal shares | sometimes one user too many: 401 for 400 | the exact number | |
 | size a conversion so rare that the exact test has no answer | the size, without a word | the size, and `set_by='counts'` in the plan | that test did not decide |
 | give a baseline over clusters to a plan without them, or the reverse | accepted | refused | it would size another test |
 | have a pilot of few users or clusters, or one in which a few users hold most of the value | nothing is said | the plan prints what it rests on, and carries the note `small_pilot` with the range of sizes | from 1,000 users of whom 5% buy, one plan in three has less than 70% power |
 | have a pilot of fewer than ten users | a size | refused | two rows say nothing of the spread |
 | read a covariate's gain from a small pilot | a column of noise gains, too | the gain that noise would have is taken off | with 5 users, a third of the plans had less than 70% power |
-| ask for more than a million million users an arm, a lift above 1,000,000, or an exact test at a level near 1e-7 with 100 million units an arm | a size | refused; a percentile's size above a billion units can be off by 5 in 200 billion | no experiment is so large |
+| ask for more than a million million users an arm, or a lift above 1,000,000 | a size | refused; a percentile's size above a billion units can be off by 5 in 200 billion | no experiment is so large |
 | ask for a size or power | the smallest effect, a bound on the power and the basis of the plan come with it | call `incr.mde`; the others are gone | saves a search nobody asked for |
 
 ### Segments compared with each other

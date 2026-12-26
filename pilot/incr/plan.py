@@ -28,7 +28,6 @@ from incr.sample_ratio import SampleRatio
 from incr.spec import GOOD, Spec
 
 FAMILY = ("family_size", "family_threshold")  # what a row says of the rows it was judged with
-EXACT = frozenset({"exact", "score"})  # the methods of a row whose test is the finite-sample one
 
 
 # Levels and sides (§2.3, §3.1, §3.2)
@@ -185,7 +184,7 @@ def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
     an effect, as it can a quantile's, has none.
     """
     row = cell.cut(test)
-    if row.method in EXACT or not (row.lift or row.diff):
+    if row.method == "exact" or not (row.lift or row.diff):
         return row
     return replace(row, p_value=first.p_value, method=first.method)
 
