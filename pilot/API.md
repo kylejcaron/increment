@@ -1,0 +1,493 @@
+# incr
+
+You ran an experiment. `incr` tells you what changed, how sure you can be, and whether what you set out to show has been shown.
+
+You give it a table (polars, pandas or pyarrow) and say which columns matter. You get back a small table to read.
+
+1. [Did it work?](#1-did-it-work)
+2. [Can I get a sharper answer?](#2-can-i-get-a-sharper-answer)
+3. [Does it work the same everywhere?](#3-does-it-work-the-same-everywhere)
+4. [Can we ship it?](#4-can-we-ship-it)
+5. [May I look before it ends?](#5-may-i-look-before-it-ends)
+6. [How many users do I need?](#6-how-many-users-do-i-need)
+7. [What if the events are in a warehouse?](#7-what-if-the-events-are-in-a-warehouse)
+8. [What if stores switch back and forth?](#8-what-if-stores-switch-back-and-forth)
+9. [How do I read, keep and share a result?](#9-how-do-i-read-keep-and-share-a-result)
+10. [What if I ask for something wrong?](#10-what-if-i-ask-for-something-wrong)
+
+Then: [everything else it does](#everything-else-it-does), [the options](#the-options), [what combines](#what-combines), [the words in a result](#the-words-in-a-result), and [moving from today's package](MOVING.md).
+
+Outputs are what a Python prompt shows. Shares, rates and margins are fractions: `0.05` is 5%.
+
+<details>
+<summary>The example table, <code>df</code>: 20,000 users, one row each. Run this first to follow along.</summary>
+
+```python
+from datetime import timedelta
+import numpy as np
+import polars as pl
+import incr
+
+rng = np.random.default_rng(7)
+n = 20_000
+treated = rng.random(n) < 0.5
+pre_revenue = rng.gamma(2, 15, n)  # last month's spend, which predicts this month's
+orders = rng.poisson(1.2 + 0.05 * treated)
+spend = 5 + 0.6 * pre_revenue + treated + rng.normal(0, 10, n)
+df = pl.DataFrame(
+    {
+        "user_id": np.arange(n),
+        "variant": np.where(treated, "treatment", "control"),
+        "country": rng.choice(["us", "eu", "apac"], n, p=[0.5, 0.3, 0.2]),
+        "enrolled_on": np.datetime64("2025-03-01") + np.arange(n) // 1000,
+        "revenue": np.where(orders > 0, spend, 0).clip(0),
+        "orders": orders,
+        "purchased": orders > 0,
+        "refunded": rng.random(n) < 0.031,
+        "pre_revenue": pre_revenue,
+    }
+)
+```
+
+</details>
+
+## 1. Did it work?
+
+```python
+incr.analyze(
+    df,
+    arm="variant",
+    control="control",
+    unit="user_id",
+    metrics=[  # without unit=, repeated users are not noticed
+        incr.mean("revenue"),  # average per user
+        incr.ratio("revenue", "orders"),  # total revenue over total orders
+        incr.conversion("purchased"),  # share of users
+    ],
+)
+```
+```text
+metric          arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding       reason
+revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862        lift   0.95        0.000139  higher        null
+revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        lift   0.95        0.416     inconclusive  null
+purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
+```
+
+One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is tested exactly, so its `p_value` is larger than the textbook one, which is that of `incr.mean("purchased")`.
+
+## 2. Can I get a sharper answer?
+
+If you know something about each user from before the experiment, name it as the `covariate` (this is CUPED).
+
+```python
+incr.analyze(
+    df,
+    arm="variant",
+    control="control",
+    metrics=[
+        incr.mean("revenue"),
+        incr.mean("revenue", covariate="pre_revenue", name="revenue_adjusted"),
+    ],
+)
+```
+```text
+metric            arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
+revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        lift   0.95        0.000139  higher   null
+revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher   null
+```
+
+The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
+
+## 3. Does it work the same everywhere?
+
+```python
+by_country = incr.analyze(
+    df,
+    arm="variant",
+    control="control",
+    by="country",
+    metrics=[
+        incr.mean("revenue", better="higher"),  # with a good side, a finding reads better or worse
+    ],
+)
+by_country
+incr.heterogeneity.contrast(by_country, "apac", "us")
+```
+```text
+metric   segment  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
+revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        lift   0.95        0.03     better   null
+revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        lift   0.95        0.0464   better   null
+revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift   0.95        0.0132   better   null
+revenue, treatment: the effect in apac is not shown to differ from that in us, lift 0.0189 (-0.0534 to 0.0966, confidence 0.95)
+```
+
+Each row is a segment on its own. They are selected together, so that about 10% of the ones reported as changed are false alarms, [more with skewed values in unequal arms](guides/segments.md). That `apac` shows the larger lift does not show that it *is* larger: ask for the difference, as in the last line, or for all segments at once with [`incr.heterogeneity.test`](guides/segments.md).
+
+## 4. Can we ship it?
+
+Say beforehand what has to be true: revenue goes up, and refunds do not rise by more than one percentage point.
+
+```python
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
+spec = incr.Spec(
+    arm="variant",
+    control="control",
+    unit="user_id",
+    design=half,
+    metrics=[
+        incr.mean("revenue", role="primary", better="higher"),
+        incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.01),
+        incr.conversion("purchased", role="secondary", better="higher"),
+    ],
+)
+spec.save("plan.spec")  # before the first user enters
+result = incr.analyze(df, incr.load("plan.spec"))  # when the experiment is over
+result
+```
+```text
+metric     arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding   reason
+revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        lift   0.95        0.000139  better    null
+refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         6.59e-06  no_worse  null
+purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0236    better    null
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
+`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one. Picking an arm that passes is honest for the primaries, which share `alpha` over all arms together. A guardrail is tested at `alpha` in each arm, so the more arms there are, the likelier one passes by luck: with four arms that each lose exactly the margin, some arm passed in 15% of experiments. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
+
+The file of a plan holds when it was saved. A result made with the loaded plan, and nothing beside it, keeps that moment, and prints it once you load the result; without such a file it prints that nothing shows when the plan was made. The files say so; they do not prove it.
+
+## 5. May I look before it ends?
+
+Stopping an ordinary result when it looks good gives far more false alarms than 5%. Declare the looks, and you may stop at any of them.
+
+```python
+plan = spec.replace(
+    exposed="enrolled_on",
+    metrics=[incr.mean("revenue", role="primary", better="higher")],
+    sequential=incr.Sequential(method="asymptotic", expected_units=20_000),
+)
+ten_days = df.filter(pl.col("enrolled_on") <= pl.date(2025, 3, 10))  # complete days only
+look = incr.analyze(ten_days, plan)
+look
+look.save("checkout-2025-03-10.look")
+look = incr.analyze(
+    df, previous=incr.load("checkout-2025-03-10.look")
+)  # any later look: the plan comes with it
+```
+```text
+metric   arm        effect  effect_lower  effect_upper  scale  confidence  finding  reason
+revenue  treatment  0.0765  0.0112        0.1462        lift   0.95        better   null
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
+
+The interval is wider than an ordinary one. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and waits longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users. Keep a file for each look: when an order is corrected, [you go back to the one before](guides/looks.md).
+
+## 6. How many users do I need?
+
+```python
+revenue = incr.Baseline.from_data(df, incr.mean("revenue"))  # users like those you will enroll
+incr.sample_size(revenue, lift=0.03)  # to detect +3%, 80% of the time
+incr.mde(revenue, n_control=10_000)  # the smallest lift 10,000 per arm detects
+incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)  # a 10% rate, from memory
+```
+```text
+Plan(n_control=18570, n_treatment=18570, n_total=37140, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
+Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.0411 (+4.11%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
+Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0.5981, alpha=0.05, alternative='two-sided')
+```
+
+`n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
+
+## 7. What if the events are in a warehouse?
+
+Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent, and only totals come back.
+
+<details>
+<summary>The same users as two warehouse tables, in DuckDB</summary>
+
+```python
+import ibis
+
+con = ibis.duckdb.connect()
+day = pl.col("enrolled_on").cast(pl.Datetime) + timedelta(hours=9)
+_ = con.create_table("exposures", df.select("user_id", "variant", "country", exposed_at=day))
+before = df.select("user_id", amount="pre_revenue", purchased_at=day - timedelta(days=5))
+after = (
+    df.filter(pl.col("purchased"))
+    .select(
+        "user_id",
+        amount=pl.col("revenue") / pl.col("orders"),
+        purchased_at=day + timedelta(days=3),
+        copies=pl.int_ranges(0, "orders"),
+    )
+    .explode("copies")
+    .drop("copies")
+)
+visitor = before.head(1).with_columns(
+    user_id=-pl.col("user_id") - 1, purchased_at=pl.datetime(2025, 4, 2)
+)
+_ = con.create_table("purchases", pl.concat([before, after, visitor]))
+```
+
+</details>
+
+```python
+purchases = incr.measure.Events(con.table("purchases"), time="purchased_at")
+exposures = incr.Exposures(
+    con.table("exposures"),
+    unit="user_id",
+    arm="variant",
+    exposed="exposed_at",
+    start="2025-03-01",
+    end="2025-03-20",
+    observed_through="2025-04-02",
+    measures={
+        "revenue": incr.measure.total(purchases, "amount", days=14),
+        "orders": incr.measure.count(purchases, days=14),
+        "purchased": incr.measure.occurred(purchases, days=14),
+        "pre_revenue": incr.measure.total(purchases, "amount", pre_days=14),
+    },
+)
+incr.analyze(
+    exposures,
+    control="control",
+    metrics=[
+        incr.mean("revenue", covariate="pre_revenue"),
+        incr.ratio("revenue", "orders"),
+        incr.conversion("purchased"),
+    ],
+)
+```
+```text
+metric          arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding       reason
+revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher        null
+revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        lift   0.95        0.416     inconclusive  null
+purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
+```
+
+The numbers are those of journeys 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
+
+## 8. What if stores switch back and forth?
+
+When users of one store affect each other, the store takes turns: treated for a while, then not. Draw the schedule before you start, run it, and pass it as the design.
+
+```python
+law = incr.switchback.Paired(
+    shared=False, washout=1, observe=3
+)  # hours: drop 1 after each switch, keep 3
+stores = [f"store-{k}" for k in range(1, 13)]
+schedule = incr.switchback.draw(
+    law, units=stores, cycles=20, seed=7, control="control", unit="store"
+)
+schedule.to_frame().head(2)  # hand this to whoever switches
+```
+```text
+shape: (2, 4)
+┌─────────┬───────┬────────┬───────────┐
+│ store   ┆ cycle ┆ period ┆ arm       │
+│ ---     ┆ ---   ┆ ---    ┆ ---       │
+│ str     ┆ i64   ┆ i64    ┆ str       │
+╞═════════╪═══════╪════════╪═══════════╡
+│ store-1 ┆ 0     ┆ 0      ┆ control   │
+│ store-1 ┆ 0     ┆ 1      ┆ treatment │
+└─────────┴───────┴────────┴───────────┘
+```
+
+<details>
+<summary>What the stores then measured: <code>hours</code>, one row per store and hour</summary>
+
+```python
+hours = schedule.to_frame().join(pl.DataFrame({"step": range(4)}), how="cross")
+usual = 30 + hours["store"].str.slice(6).cast(int)
+hours = hours.with_columns(orders=rng.poisson(usual + 1.5 * (hours["arm"] == "treatment")))
+```
+
+</details>
+
+```python
+incr.analyze(hours, design=schedule, metrics=[incr.mean("orders", better="higher")])
+```
+```text
+metric  arm        control   effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
+orders  treatment  110.6333  2.9792  0.8099        5.1485        diff   0.95        0.0116   better   null
+note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
+```
+
+The effect is a difference: about three more orders per kept window of three hours. [Switchbacks](guides/switchbacks.md) has other schedules, timestamps, and how many stores you need.
+
+## 9. How do I read, keep and share a result?
+
+```python
+row = result.row(metric="revenue")
+row.lift, row.lift_lower, row.lift_upper  # also row.diff, row.p_value, row.n_treatment, ...
+result.decision
+incr.explain("no_worse")  # any column, finding, reason, note or refusal code
+```
+```text
+(0.05608468695155234, 0.026849247394580562, 0.08615248912480689)
+Decision(verdict='pass', reasons=(), metrics={}, arms={'treatment': Verdict(verdict='pass', reasons=(), metrics={})})
+"Any loss is shown to stay within the metric's margin, which proves no gain."
+```
+```python
+frame = result.to_frame()  # at most 12 columns; detail="full" has them all
+result.save("checkout.result")  # incr.load("checkout.result") gives it back, with its spec
+incr.dashboard.html(
+    df, spec, path="checkout.html", parts=["answer", "results"]
+)  # the board: the answer and the effects; .show(df, spec) in a notebook
+```
+
+For a slide, copy the page's Results table, which says `+5.6%` and not `0.0561`; every table there is also a CSV.
+
+To keep every run of an experiment, with what was decided and by whom, use a [store](guides/store.md).
+
+## 10. What if I ask for something wrong?
+
+You get a refusal before any number is computed, and it says what to write.
+
+```python
+incr.analyze(df, arm="variant", control="ctrl", metrics=[incr.mean("revenue")])
+```
+```text
+InvalidArgument: control='ctrl': the control is not one of the arms
+  allowed: 'control', 'treatment'
+  try:     control=<one of 'control', 'treatment'>
+  code:    unknown_control
+```
+Every refusal is an `incr.IncrError` with `code`, `field`, `value`, `allowed`, `reason` and `route`. Thin data is no refusal: that row has no numbers, its `reason` says why, and the other rows stand.
+
+## Everything else it does
+
+| Your question | You write | More |
+|---|---|---|
+| **About a metric** | | |
+| Did the slow requests get faster? | `incr.quantile("latency_ms", 0.9)` | [percentiles](guides/percentiles.md) |
+| Did people come back in week two? | `incr.retention("active", band=(7, 14))` | [days](guides/days.md) |
+| Do a few huge orders drown the rest? | `incr.mean("revenue", cap=500)`, a cap fixed beforehand | [caps](guides/caps.md) |
+| What does an empty value mean? | `missing="zero"` or `missing="skip"` on the metric; without it, a gap refuses the call | [options](#the-options) |
+| Can I use several covariates, a category, a model's prediction? | `incr.mean("revenue", covariate=["pre_revenue", "country"])` | [covariates](guides/covariates.md) |
+| How likely is it that treatment is better? | `incr.mean("revenue", better="higher", prior=incr.bayes.Normal(0, 0.05))` | [priors](guides/priors.md) |
+| Can I use my own statistic? | `incr.custom("orders", my_function)` | [your own statistic](guides/custom.md) |
+| **About the experiment** | | |
+| Whole stores were assigned, not users | `design=incr.Randomized(cluster="store_id")` | [small samples](guides/small-samples.md) |
+| Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
+| We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
+| People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
+| How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
+| Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
+| **Beyond one result** | | |
+| Does the effect differ, and where does it pay? | `incr.heterogeneity.test(by_country)`, `incr.heterogeneity.rollout(by_country, cost_diff=0.60)` | [segments](guides/segments.md) |
+| Whom should we treat? | `incr.targeting.rule(df, spec, metric="revenue", vary_by=["pre_revenue"], fraction=0.4)` | [targeting](guides/targeting.md) |
+| What is it worth for the whole site? | `incr.sitewide.impact(result, metric="revenue", site_total=5_000_000)` | [sitewide](guides/sitewide.md) |
+| Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
+| Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
+| Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
+| Where should a bandit send traffic? | `incr.assignment.bandit_weights(arms, minimize="cost")` | [assignment](guides/assignment.md) |
+| I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
+
+## The options
+
+A unit is what was assigned to an arm: a user, a device, a store. Column names are text. "Required" says when leaving an option out is refused.
+
+**`incr.analyze(data, spec=None, *, ...)`.** `data` is a dataframe or an Ibis table with one row per user (or per user and day), an `incr.Exposures`, or a summary. The other keywords are also those of `incr.Spec(...)`; a keyword the spec already sets is refused.
+
+| Keyword | Values | Default | Required |
+|---|---|---|---|
+| `metrics` | a list of metrics with different names | | always |
+| `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm | | always, unless `data` or `design` names them |
+| `unit` | the column of user ids | every row is one unit | with `date=` or `sequential=` |
+| `by` | one column to split by, known before the experiment | no split | |
+| `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | |
+| `alpha` | the chance of a false alarm, shared by the primaries and arms | `0.05` | |
+| `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
+| `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
+| `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10`; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
+| `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
+| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
+| `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |
+| `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
+| `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
+
+**A metric:** `incr.mean(column)`, `incr.ratio(numerator, denominator)`, `incr.conversion(column)` for true/false or 0/1, `incr.retention(column, band)`, `incr.quantile(column, q)`, `incr.custom(column, fn)`.
+
+| Keyword | Values | Default |
+|---|---|---|
+| `name` | what its row is called | the column, or `numerator/denominator` |
+| `role` | `"primary"` and `"guardrail"` decide, `"secondary"` informs | reported as it is, and decides nothing |
+| `better` | `"higher"` or `"lower"`; required for a guardrail, and for a primary to `pass` | findings read `higher` or `lower` |
+| `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
+| `covariate` | a column known before the experiment, or a list | |
+| `missing` | an empty value `"refuse"`s the call, counts as `"zero"`, or the unit is left out: `"skip"`, and a note counts them | `"refuse"` |
+| `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"zero"`, `"mean"`, `"indicator"` ([which one](guides/covariates.md)) | `"refuse"` |
+| `cap`, `floor` | limits on a unit's value, for a mean | |
+| `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
+| `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
+| `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
+| `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
+
+**`incr.Randomized(...)` and `incr.Sequential(...)`**
+
+| Keyword | Values | Default |
+|---|---|---|
+| `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
+| `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
+| `cluster` | the column of the groups that were assigned as a whole | units were assigned |
+| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
+| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it | required to analyze with `"asymptotic"` |
+| `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
+| `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
+| `looks` | how many looks you plan; read only when sizing | `14` |
+
+## What combines
+
+"no" is refused before any data is read, with the way around it.
+
+| | mean | ratio | conversion | retention | quantile | custom |
+|---|---|---|---|---|---|---|
+| `covariate=` | yes | yes | yes | yes | no | no |
+| `role="primary"` or `"secondary"` | yes | yes | yes | yes | yes | no |
+| `role="guardrail"` | yes | yes | yes | yes | no | no |
+| `alternative="greater"` | yes | yes | yes | yes | no | yes |
+| `cap=` | yes | no | no | no | no | no |
+| `days=` | yes | yes | yes | no | no | yes |
+| `prior=` | yes | yes | yes | yes | yes | no |
+| `by=` | yes | yes | yes | yes | no | yes |
+| `trend=` | yes | yes | yes | yes | no | yes |
+| `Randomized(cluster=)` | yes | yes | yes | yes | no | no |
+| `Sequential(method="exact")` | no | no | yes | yes | no | no |
+| `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no |
+| `Encouragement(...)` | yes | no | yes | no | no | no |
+| `Observational(...)` | yes | no | yes | yes | no | no |
+| a switchback schedule | yes | yes | yes | no | no | no |
+
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+
+## The words in a result
+
+| Word | Means |
+|---|---|
+| `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
+| `effect` | the estimate, on the scale beside it |
+| `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
+| `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
+| `lift` | treatment over control minus one, so 0.05 is 5% more |
+| `diff` | treatment minus control, in the metric's units |
+| `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
+| `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect |
+| `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
+| `reason` | why a number on the row is missing |
+| `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
+| arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
+| `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up; `unadjusted` where people chose their arm and nothing is adjusted for |
+
+`incr.explain(word)` gives a sentence for every column, also those of full detail, and for every finding, reason, note and refusal, with what to do about it.
+
+Four rules hold everywhere:
+
+1. A question is a lowercase call on your data; what you declare and what you get back are capitalized: `incr.analyze`, `incr.Spec`, `incr.Result`.
+2. An option sits on the thing it is about: on the metric, on the design, or on the call.
+3. `lift` is always relative and `diff` always in the metric's units, also in `margin_lift`, `margin_diff` and in sizing.
+4. A row without a number has a `reason`. A call that makes no sense is refused, with what to write.
+
+Moving from today's `increment`? Every public name of the released package has a route in [MOVING.md](MOVING.md).
