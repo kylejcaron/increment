@@ -19,5 +19,6 @@ The rebuild gives today's numbers first. These changes alter a number, an interv
 | 13 | Monitoring with unequal shares and skewed data | Checking after every unit, the large-sample method raises a false alarm in 6 to 16% of null experiments at shares 20/80 with skewed values, instead of 5%; with 200 units in the smaller arm still 5 to 8%. Equal shares hold. The first 20 units per arm are already withheld in the new package (up to 18% without that) | `incr/sequential/`; its report has the simulation |
 | 14 | The interval of one arm's own value | It uses the Normal quantile and covers 93.6% instead of 95% at about 100 units per arm; the t quantile is one line | `days.py` |
 | 15 | One-sided intervals from a custom statistic | SciPy gives an infinite end for every one-sided interval, and an infinite bound empties the whole row, as today. The open end should be shown as open | `statistics.py` |
+| 16 | Power of a switchback with a coin per window and few windows | The formula promises 0.815 where 2,000 simulated experiments find 0.754 (20 windows a unit, 30% treated); 0.824 against 0.807 at 80 windows; right at 200 | `incr/switchback/planning/` |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.
