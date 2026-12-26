@@ -21,5 +21,6 @@ The rebuild gives today's numbers first. These changes alter a number, an interv
 | 15 | One-sided intervals from a custom statistic | SciPy gives an infinite end for every one-sided interval, and an infinite bound empties the whole row, as today. The open end should be shown as open | `statistics.py` |
 | 16 | Power of a switchback with a coin per window and few windows | The formula promises 0.815 where 2,000 simulated experiments find 0.754 (20 windows a unit, 30% treated); 0.824 against 0.807 at 80 windows; right at 200 | `incr/switchback/planning/` |
 | 17 | Percentiles by segment and by day | Refused, as today; nothing in the method stands in the way of one interval per segment | `quantiles.py` |
+| 18 | Weighted comparisons after trimming | The error is 1.4 times the true spread, so a 95% interval covers 99.3%; the `aipw` method does not have the problem | `incr/observational/` |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.
