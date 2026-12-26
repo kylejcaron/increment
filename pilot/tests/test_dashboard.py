@@ -163,6 +163,7 @@ def test_the_results_name_the_arms_values_the_margin_and_the_test():
     assert "$10.00 $11.00 +10.0%" in results
     assert "may rise by at most 8.00 pp" in results
     assert "Within margin Any loss is within its margin. That is no proof of a gain." in results
+    assert "at 95%" in results and "at 90%" in results  # two levels, so each is said
     assert "either side of no change" in results
     assert "Checkout" in page.said["header"]
     assert "new against old · 400 units · entered 2025-03-01 to 2025-03-04" in page.said["header"]
@@ -230,7 +231,7 @@ def test_days_are_drawn_with_a_gap_for_a_day_without_an_effect():
 def test_the_checks_say_whether_the_data_is_in_order():
     page = read(table(), spec())
     said = page.said["checks"]
-    assert "The arm sizes fit the planned shares." in said
+    assert incr.explain("consistent") in said
     assert "new 200 50.0% 50.0%" in said
     assert "Units without an arm In order. 0 units" in said
     assert [row["units_so_far"] for row in page.table("Arm sizes by day")][-2:] == ["200", "200"]
@@ -286,7 +287,10 @@ def logged(users: pl.DataFrame, **given: object) -> incr.Exposures:
         start=START,
         end=START + timedelta(days=3),
         observed_through=START + timedelta(days=5),
-        measures={"spend": incr.measure.total(events, "amount", days=2)},
+        measures={
+            "spend": incr.measure.total(events, "amount", days=2),
+            "back": incr.measure.occurred(events, band=1),
+        },
         **given,
     )
 
@@ -301,6 +305,10 @@ def test_a_warehouse_gives_the_page_its_table_would():
     for part in ("answer", "segments", "checks"):
         assert page.said[part] == alone.said[part]
     assert "Each day by itself" in page.said["days"]
+    back = incr.conversion("back")  # on day 1 or later, which is never complete
+    left = read(logged(table()), plan.replace(metrics=[*metrics, back]), trend="completed")
+    assert "units whose window is over" in left.said["days"]
+    assert "Effects by day, completed: back" in left.said["about"]
     unnamed = table().with_columns(arm=pl.when(pl.col("id") > 2).then("arm"))
     warned = read(logged(unnamed, conflicting="skip"), plan)
     assert "found something to look into: Units without an arm" in warned.said["answer"]

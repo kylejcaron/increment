@@ -154,7 +154,7 @@ class Impact:
         lines += [f"assumed: {ASSUMED[word]}" for word in self.assumes]
         lines.append("the intervals are not corrected for other metrics, arms or looks")
         if self.sample_ratio.finding != "unavailable":
-            lines.append(f"arm sizes: {self.sample_ratio.finding}")
+            lines.append(f"arm sizes: {self.sample_ratio.said}")
         lines += [f"note: {note.message}" for note in self.notes]
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
         return "\n".join([*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)])

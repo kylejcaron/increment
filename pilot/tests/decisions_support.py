@@ -11,6 +11,7 @@ from collections.abc import Mapping
 
 from . import compare_support as shared
 from . import plain_support as plain
+from .days_support import Days
 
 
 def _calls(reason: str, names: str) -> dict[str, str]:
@@ -33,7 +34,8 @@ SKIPPED_CALLS = {
 SKIPPED_CALLS |= {
     **_calls(
         "unit: store",
-        "state.log_three_looks state.memory_and_file_logs state.log_breakout_families",
+        "state.log_three_looks state.memory_and_file_logs state.log_breakout_families "
+        "directed.logged_asof_and_registered_families",
     ),
     **_calls(
         "source: moments file",
@@ -46,6 +48,9 @@ ALLOWED = {  # the margin's own row, and the secondary selected together with it
     "directed.margins_under_a_one_sided_plan": {
         r"^result\.greater:\w+\.readout\.frame\[(latency|sessions)\|": _SIDE,
         r"^result\.less:\w+\.readout\.frame\[(revenue|sessions)\|": _SIDE,
+    },
+    "directed.level_by_arms_and_segments": {
+        r"\]\.thin -> True": "the note on small days names the days, not the arms"
     },
     "directed.entry_method_on_moments": {
         r"^result\.moments\.readout\.frame\[converted\|": _ON_MOMENTS
@@ -79,7 +84,7 @@ OUTSIDE = [
 ]
 
 
-class Decisions(plain.Plain):
+class Decisions(Days):
     name = "decisions"
     rows = re.compile(r"^(.*\.readout(?::[\w:]+)?(?:\.frame)?)\.\$rows\[(\d+)\]\.(.+)$")
     program = "program"

@@ -6,7 +6,7 @@ pilot/features/segments/method.md.
 """
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from typing import NamedTuple
 
 import narwhals as nw
@@ -15,6 +15,7 @@ import numpy as np
 from incr.cells import Note, Row
 from incr.design import in_order, label
 from incr.errors import SHOWN, refuse
+from incr.numerics import SKEWED_GAP, gap_skewness
 from incr.spec import Spec
 
 MISSING = "__null__"  # the segment of units without a value; text that reads so joins them (§1.2)
@@ -76,6 +77,36 @@ def small_segments(rows: Iterable[Row]) -> tuple[Note, ...]:
             f"an arm has fewer than {FEW} units in {_listed(segments)}",
             metric,
             details={"units": dict(segments)},  # segment -> arm -> control's units and the arm's
+        )
+        for metric, segments in found.items()
+    )
+
+
+def skewed_segments(
+    rows: Iterable[Row], skewness: Mapping[tuple[str, str], float], cautions: Iterable[Note]
+) -> tuple[Note, ...]:
+    """A note per metric whose rows by segment raise false alarms more often than their level says:
+    its values are skewed and the arms unequal, or a ratio's denominator is skewed.
+
+    Segments are selected at levels far below `alpha`, where the interval of a skewed mean is off
+    the most.
+    """
+    found: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
+    for note in cautions:
+        if note.code == "skewed_denominator" and note.segment is not None and note.date is None:
+            found[note.metric].setdefault(note.segment, {})
+    for row in rows:
+        beyond, counts = skewness.get(row.key[0:3:2]), (row.n_control, row.n_treatment)
+        noted = beyond is not None and None not in counts
+        if noted and gap_skewness(beyond, *counts) >= SKEWED_GAP:
+            found[row.key.metric][row.key.segment] = {"skewness": beyond}
+    return tuple(
+        Note(
+            "skewed_segments",
+            f"its values are skewed, for arms of these sizes, in {_listed(segments)}: segments "
+            "without any effect can be reported far more often than the level says",
+            metric,
+            details={"segments": dict(segments)},
         )
         for metric, segments in found.items()
     )

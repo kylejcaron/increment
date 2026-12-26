@@ -13,7 +13,8 @@ import polars as pl
 import pytest
 
 from . import compare_support as shared
-from .plain_support import OVERALL, UNIT, Ran
+from .plain_support import UNIT
+from .today_support import OVERALL, Ran
 
 CASES = int(os.environ.get("INCR_RANDOM_CASES", "30"))
 BACKENDS = {
@@ -172,7 +173,8 @@ def recipe(script, seed):
     holes = rng.random() < 0.35 or fault == "a null value"
     metrics = _metrics(script, rng, side, fault, clustered=clustered, holes=holes)
     control = rng.choice(arms) if rng.random() < 0.2 else "control"
-    scheme = rng.choice(("independent", "independent", "blocked", None, "undeclared"))
+    # Shares without a scheme are left out: there today does not check the arm sizes, by a ruling.
+    scheme = rng.choice(("independent", "independent", "blocked", "independent", "undeclared"))
     options = {"control": control}
     if scheme != "undeclared":
         options = _design(script, rng, arms, control, scheme, fault)

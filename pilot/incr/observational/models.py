@@ -16,6 +16,7 @@ from incr.observational.cohort import TooFew
 from incr.observational.covariates import Covariates, Encoding
 
 RIDGE = 1e-6  # keeps the coefficients finite when the covariates tell the arms apart
+SCALED = "adjust=<columns divided or multiplied by a power of ten>"
 MOST_PATTERNS, FEWEST = 20, 30  # patterns of gaps with a model of their own, and units of each
 
 
@@ -40,8 +41,13 @@ class _Linear:
         return np.column_stack([np.ones(len(x)), (x - self.mean) / self.spread])
 
     def _start(self, x: np.ndarray) -> np.ndarray:
-        self.mean, spread = x.mean(axis=0), x.std(axis=0)
-        self.spread = np.where(spread == 0, 1.0, spread)
+        with np.errstate(over="ignore", invalid="ignore"):
+            self.mean, spread = x.mean(axis=0), x.std(axis=0)
+        fixed = spread == 0
+        if not np.isfinite(spread).all() or (x[:, fixed] != x[:1, fixed]).any():
+            reason = "the square of a covariate's values leaves the range of numbers"
+            refuse("not_representable", field="adjust", value=None, route=SCALED, reason=reason)
+        self.spread = np.where(fixed, 1.0, spread)
         return self.columns(x)
 
 
@@ -109,7 +115,7 @@ class Model:
 
     def _refuse(self, reason: str) -> NoReturn:
         own = not isinstance(self.learner, _Linear)
-        route = "adjust=<columns divided by a power of ten>"
+        route = SCALED
         if own:
             given = "one chance" if self.role == "propensity" else "one number"
             route = f"{self.role}=<a class whose predict gives {given} a row>"

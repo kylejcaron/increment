@@ -30,7 +30,8 @@ from incr.spec import Spec
 
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 EPOCH = Date(1970, 1, 1).toordinal()
-LONGEST = 2**62  # days beyond which a window has no end, so that none passes the whole numbers
+MOST_DAYS = 100_000  # 270 years: a number beyond is a date or a time written as one
+LONGEST = 2**62  # days beyond which a window has no end, so that no sum passes the integers
 EXACT = 2.0**53  # below it every whole number is a float, and so is a sum of them
 ONE_IN = 10  # above one unit in so many left out for a window not over, a note says so (§10)
 DAY_COLUMN = "'<a column of dates, whole numbers or labels such as d1, d2>'"
@@ -122,6 +123,22 @@ def _refuse_zone(role: str, column: str) -> NoReturn:
     refuse("invalid_option", field=role, value=column, route=route, reason=reason)
 
 
+def _check_counted(line: Line, role: str, column: str) -> None:
+    """Refuse numbers that count no days, such as 20250301 or seconds since 1970: between two of
+    them lie more days than between the dates, and a window would silently lose some.
+    """
+    number = line.number
+    if line.kind == "dates" or not len(number):
+        return
+    if -MOST_DAYS <= number.min() and number.max() <= MOST_DAYS:
+        return
+    route = (
+        f"data=<the table with {column!r} parsed into dates, or as days counted from a first one>"
+    )
+    reason = f"a number is read as a count of days, and one is beyond {MOST_DAYS:,}"
+    refuse("invalid_option", field=role, value=column, route=route, reason=reason)
+
+
 def day_labels(line: Line, number: np.ndarray) -> tuple[Day, ...]:
     """The days as rows show them: a date whatever spelled it, else the table's own label (§4.6)."""
     if line.kind == "dates":
@@ -183,6 +200,12 @@ class Panel:
                 seen = self.day[~np.isnan(numbers[name])]
                 edge = min(edge, self.line[seen.max()]) if len(seen) else edge
         return _later(self.exposed, last) <= edge
+
+    def cut(self, metric: Metric) -> np.ndarray:
+        """The units with days that count for a metric before the first day of the table."""
+        if self.exposed is None or not self.units:
+            return np.zeros(self.units, dtype=bool)
+        return _later(self.exposed, metric.band[0] if metric.band else 0) < self.line[0]
 
     def _rows(
         self, metric: Metric, numbers: Mapping[str, np.ndarray]
@@ -262,6 +285,7 @@ def read_panel(
     `unit` numbers the units and `first` has a row of each.
     """
     line, enters = read_line(date, "date"), None
+    _check_counted(line, "date", date.name)
     number = line.number
     if trend == "daily" and line.kind != "dates":
         route = "date='<a column of dates>' or trend='cumulative'"
@@ -272,29 +296,19 @@ def read_panel(
         if start.kind != line.kind:
             reason = "it and the date column must both hold dates, numbers or the same labels"
             _refuse_days("exposed", exposed, reason)
+        _check_counted(start, "exposed", exposed.name)
         enters = start.number
-    if _whole(number):
+    if (number == np.floor(number)).all():
         # An exposure within a day counts from the start of that day, as one with a time of day.
-        enters, number = None if enters is None else np.floor(enters), number.astype(np.int64)
-        enters = enters.astype(np.int64) if enters is not None and _whole(enters) else enters
+        number = number.astype(np.int64)
+        enters = None if enters is None else np.floor(enters).astype(np.int64)
     if enters is not None and enters.dtype != number.dtype:
         enters, number = enters.astype(float), number.astype(float)
     days = np.unique(number)
     day = np.searchsorted(days, number)
     labels = day_labels(line, days)
-    if days.dtype != float:  # from the first day on, so that no difference passes the integers
-        least = min(
-            (int(one.min()) for one in (days, enters) if one is not None and len(one)), default=0
-        )
-        days = (days - least).astype(np.uint64)
-        enters = None if enters is None else (enters - least).astype(np.uint64)
     held = None if enters is None else enters[first]
     return Panel(labels, days, day, unit, held, len(first)), enters
-
-
-def _whole(line: np.ndarray) -> bool:
-    """Whether every day is a whole number that an integer holds."""
-    return line.dtype != float or bool(((line == np.floor(line)) & (np.abs(line) < 2.0**63)).all())
 
 
 def _later(line: np.ndarray, days: int) -> np.ndarray:
@@ -335,6 +349,18 @@ def not_over(metric: Metric, left: Mapping[str, int], units: Mapping[str, int]) 
     message += "window to be over, and are left out"
     details = {"left_out": dict(left), "units": dict(units)}
     return Note("window_not_over", message, metric.name, details=details)
+
+
+def cut_off(metric: Metric, cut: Mapping[str, int], units: Mapping[str, int]) -> Note | None:
+    """A note when units entered before the table begins: their first days are counted as 0."""
+    if not any(cut.values()):
+        return None
+    message = (
+        f"{sum(cut.values())} of {sum(units.values())} units entered before the table's first "
+    )
+    message += "day, and the days it lacks count as 0"
+    details = {"entered_before": dict(cut), "units": dict(units)}
+    return Note("table_starts_late", message, metric.name, details=details)
 
 
 def small_days(rows: Iterable[Row]) -> tuple[Note, ...]:

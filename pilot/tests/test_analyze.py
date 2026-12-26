@@ -194,7 +194,10 @@ def test_roles_decide_and_the_table_says_so():
     assert result.sample_ratio.counts == {"a": 1500, "b": 1499}
     lines = repr(result).splitlines()
     assert lines[0].split() == DEFAULT and len(lines[1].split()) == 12
-    assert "decision: pass" in lines and "arm sizes: consistent" in lines
+    assert (
+        "decision: pass" in lines
+        and "arm sizes: consistent with each unit drawn on its own at these shares" in lines
+    )
     assert "decision" not in repr(analyze())
 
 
@@ -411,7 +414,7 @@ def test_statistics_of_your_own_are_analyzed():
     assert spend.diff == pytest.approx(1.0)
     assert spend.diff_upper - spend.diff == pytest.approx(1.9630 * (0.04 + 0.05) ** 0.5, rel=1e-3)
     assert bought.lift == pytest.approx(0.04) and bought.successes_treatment == 2600
-    assert result.sample_ratio.reason == "scheme_not_declared"
+    assert result.sample_ratio.reason == "allocation_not_declared"
 
 
 @pytest.mark.parametrize(

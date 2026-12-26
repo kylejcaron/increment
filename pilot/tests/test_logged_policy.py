@@ -106,6 +106,8 @@ def test_the_finding_says_which_policy_earns_more():
     assert found.diff_lower < 2.0 < found.diff_upper
     turned = answer(logged(200, 1), target=always["A"], reference=always["B"])
     assert (turned.finding, turned.diff) == ("worse", -found.diff)
+    for one, other in ((NEW, OLD), (OLD, NEW)):
+        assert answer(target=one, reference=other).steps[0].min_probability == 0.2
     same = answer(target=OLD, reference=OLD)
     assert (same.finding, same.diff, same.se, same.p_value) == ("inconclusive", 0.0, 0.0, 1.0)
     none = answer(logged(200, 1, reward=lambda x, taken: 0.0))
@@ -182,6 +184,47 @@ def test_thin_data_gives_a_reason_and_what_the_weights_leave():
     gone = answer(never, target=Table("a", "1", default={"A": 1.0}))
     assert [step.target_units for step in gone.steps] == [0.0] * 3
     assert len(gone.to_frame()) == 3
+
+
+def bought(units, taken="AB", index=1):
+    """A log in which so many users bought, at one decision and after one of these actions first."""
+    rows = [row | {"reward": 0.0} for row in logged(400, 2)]
+    able = [row["unit_id"] for row in rows[::2] if row["chosen_action"] in taken][:units]
+    for row in rows:
+        if row["unit_id"] in able and row["decision_index"] == index:
+            row["reward"] = 5.0 + row["unit_id"]
+    return rows
+
+
+def test_a_few_uncommon_rewards_are_not_enough_under_either_policy():
+    equal = {"target": LOGGER, "reference": LOGGER}
+    few = answer(bought(9), **equal)
+    assert (few.finding, few.reason) == ("unavailable", "rare_rewards")
+    assert (few.diff, few.p_value, few.target, few.steps[0].target) == (None,) * 4
+    assert answer(bought(10), **equal).reason is None
+    always = Table("b", "1", default={"B": 1.0})
+    for index in (1, 2):  # after A, the policy that always takes B is no longer followed
+        log = bought(100, "A", index)
+        assert answer(log, **equal).reason is None
+        assert answer(log, target=always, reference=OLD).reason == "rare_rewards"
+        assert answer(log, target=OLD, reference=always).reason == "rare_rewards"
+    by_action = [row | {"reward": float(row["chosen_action"] == "B")} for row in logged(200, 1)]
+    by_action.sort(key=lambda row: row["reward"])
+    for log in (by_action, by_action[:110]):  # B earns 1 for certain, in most rows or in few
+        assert answer(log, target=always, reference=OLD).reason == "rare_rewards"
+
+
+def test_times_are_compared_as_moments_and_a_reward_may_be_final_at_once():
+    west, east = (dt.timezone(dt.timedelta(hours=hours)) for hours in (-9, 9))
+    rows = []
+    for row in ROWS:  # at the second decision the clock shows less than at the first
+        at = row["decision_time"].astimezone(west if row["decision_index"] == 2 else dt.UTC)
+        rows.append(row | {"decision_time": at, "reward_observation_boundary": at})
+    assert numbers(answer(rows)) == numbers(answer())
+    rows[1]["decision_time"] = rows[0]["decision_time"].astimezone(east)  # more, at one moment
+    with pytest.raises(incr.InvalidData) as caught:
+        answer(rows, closed=None)
+    assert caught.value.field == "time"
 
 
 def test_a_table_answers_by_its_context_column():

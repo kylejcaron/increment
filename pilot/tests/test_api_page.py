@@ -132,7 +132,7 @@ def test_every_keyword_of_the_main_calls_is_in_the_reference(call):
     assert not [name for name in keywords if f"`{name}`" not in text]
 
 
-HALF = incr.Randomized(allocation={"control": 1, "treatment": 1}, scheme="independent")
+HALF = incr.Randomized(allocation={"control": 1, "treatment": 1})
 KINDS = {  # a column of "What combines": the metric of that kind
     "mean": lambda **given: incr.mean("y", **given),
     "ratio": lambda **given: incr.ratio("y", "w", **given),

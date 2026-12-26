@@ -58,7 +58,7 @@ def answer(page: Page) -> Section:
 
 def _leads(row: "ResultRow") -> bool:
     """Whether the answer shows a row: the primaries, and the guardrails that hold it back."""
-    if row.estimand not in (None, "itt"):
+    if row.estimand not in (None, "itt", "unadjusted"):
         return False
     return row.role == "primary" or (row.role == "guardrail" and row.finding != "no_worse")
 

@@ -20,13 +20,10 @@ REASONS = {
     "observational": "units chose their arm, so no share was planned",
     "fixed_by_design": "the schedule fixes how often each arm occurs, so the counts test nothing",
     "triggered": "the units were picked after assignment, which the treatment can change",
-    "scheme_not_declared": "the design does not say how units were drawn",
     "scheme_not_independent": "units were not drawn one by one, which the test needs",
     "allocation_not_declared": "the design does not say which shares were planned",
     "not_counted": "the source does not say how many units each arm enrolled",
 }
-# Those a declaration mends: Randomized(allocation=..., scheme="independent").
-UNDECLARED = frozenset({"scheme_not_declared", "scheme_not_independent", "allocation_not_declared"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +40,26 @@ class SampleRatio:
     mixed: int | None = None  # units seen in more than one arm; None: the source cannot say
 
     @property
+    def said(self) -> str:
+        """The finding as it is printed, with what the test assumes."""
+        if self.finding == "unavailable":
+            return self.finding
+        drawn = "cluster" if self.clusters else "unit"
+        return f"{self.finding} with each {drawn} drawn on its own at these shares"
+
+    @property
     def p_value(self) -> float | None:
         """The p-value that holds however often the arms were looked at."""
         return None if self.log_e_value is None else math.exp(min(0.0, -self.log_e_value))
 
 
 def check_arms(arms: Arms) -> SampleRatio:
-    """The check on the arms of a reading, or the first reason it cannot be made (§2.1, §2.8)."""
+    """The check on the arms of a reading, or the first reason it cannot be made (§2.1, §2.8).
+
+    Planned shares are taken to mean that each unit was drawn on its own, at shares that did not
+    change, unless the design names another scheme. Most others hold the counts nearer to the plan,
+    where the test keeps still; quotas and changing shares move them off it, where it alarms.
+    """
     clustered = arms.clusters is not None
     counts = {} if arms.unchecked == "not_counted" else dict(arms.clusters or arms.units)
     expected = None if arms.shares is None else _normalized(arms.shares)
@@ -68,9 +78,7 @@ def check_arms(arms: Arms) -> SampleRatio:
 def _unchecked(arms: Arms, counts: Mapping[str, int]) -> str | None:
     if arms.unchecked not in (None, "not_counted"):
         return arms.unchecked
-    if arms.scheme is None:
-        return "scheme_not_declared"
-    if arms.scheme != "independent":
+    if arms.scheme not in (None, "independent"):
         return "scheme_not_independent"
     if arms.shares is None:
         return "allocation_not_declared"

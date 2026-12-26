@@ -124,6 +124,17 @@ def test_every_unit_gets_what_the_published_protocol_says(target):
             assert compiled.holdout("shopping", unit).to_dict() == record["membership"]
 
 
+def test_the_arms_of_an_experiment_whether_or_not_it_is_in_a_layer():
+    compiled = assignment.compile(CONFIG)
+    for experiment, target in (("cart", "checkout"), ("smart", "checkout"), ("e", "e")):
+        found = [expected(CONFIG, target, unit) for unit in UNITS]
+        wanted = [one["arm"] if one["experiment"] == experiment else None for one in found]
+        assert compiled.arms(experiment, UNITS) == wanted and len({*wanted}) > 2
+    with pytest.raises(incr.InvalidArgument) as caught:
+        compiled.arms("checkout", UNITS)
+    assert caught.value.field == "experiment" and "cart" in str(caught.value)
+
+
 def test_a_word_that_would_favour_low_buckets_is_drawn_again():
     """The published vector: the first draw is refused, the second gives 1168."""
     compiled = assignment.compile(edited(("experiments", 2, "enrollment_bps"), 1169))

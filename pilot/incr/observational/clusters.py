@@ -5,14 +5,13 @@ Section numbers are those of pilot/features/observational/method.md.
 
 import math
 from collections.abc import Sequence
-from dataclasses import replace
 from fractions import Fraction
 from functools import partial
 
 import numpy as np
 
 from incr import compare
-from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test
+from incr.cells import Cell, Key, Note, Reading, Row, Slice
 from incr.metrics import Metric
 from incr.moments import Moments
 
@@ -54,7 +53,7 @@ def _spanning(
         shares.append(np.bincount(cluster, w, count) / total)
         scores.append(np.bincount(cluster, y - float(value) * w, count) / total)
     present = [np.bincount(cluster, minlength=count) > 0 for *_, cluster in arms]
-    held = present[0] | present[1]
+    clusters = int((present[0] | present[1]).sum())
     known = Row(
         key=key,
         method="fieller",
@@ -65,29 +64,19 @@ def _spanning(
         treatment=None if kind == "ratio" else compare.per_unit(sums[1]),
         reason="unsupported_construction" if kind == "ratio" else None,
     )
-    var_c, var_t, cov = _covariances(shares, scores, present, int(held.sum()))
+    var_c, var_t, cov = _covariances(shares, scores, present, clusters)
     var_change = var_t + var_c - 2.0 * cov
     change = values[1] - values[0]
-    if var_c < 0.0 or var_t * var_c - cov * cov < -ROUNDING * abs(var_t * var_c):
-        # Few clusters can leave variances that no numbers have: nothing is tested with them.
-        point = Effect(compare.as_float(change))
-        row = replace(known, scale="diff", diff=point, reason="unresolved_error")
-        cut = partial(_same, row)
-    else:
-        diff = compare.Estimate(compare.as_float(change), math.sqrt(max(var_change, 0.0)), None)
-        joint = change, values[0], *map(Fraction, (var_change, var_c, cov - var_c))
-        cut = partial(compare.joint_row, known, joint, None, diff)
+    df = float(clusters - 1)
+    diff = compare.Estimate(compare.as_float(change), math.sqrt(max(var_change, 0.0)), df)
+    joint = change, values[0], *map(Fraction, (var_change, var_c, cov - var_c))
+    cut = partial(compare.joint_row, known, joint, df, diff)
     notes = ()
-    if held.sum() < compare.FEW_CLUSTERS:
-        clusters = int(held.sum())
+    if clusters < compare.FEW_CLUSTERS:
         message = f"with {clusters} clusters in both arms, intervals can be too narrow"
         details = {"clusters": clusters}
         notes = (Note("few_clusters", message, key.metric, key.arm, details=details),)
     return Cell(key, cut, notes=notes)
-
-
-def _same(row: Row, _: Test) -> Row:
-    return row
 
 
 def _covariances(
@@ -95,15 +84,26 @@ def _covariances(
 ) -> tuple[float, float, float]:
     """The variance of control's value and of the treatment's, and their covariance.
 
-    Each is right on average whatever the clusters' own variances are; where two unequal clusters
-    make an arm no such weights exist, and all three are the usual k / (k - 1).
+    Each is right on average whatever the clusters' own variances are. Where two unequal clusters
+    make an arm no such weights exist, and few clusters can give variances that no numbers have: then
+    all three are the usual k / (k - 1).
     """
     pairs = ((0, 0), (1, 1), (0, 1))
     weights = [_unbiased(shares[i], shares[j], present[i] & present[j]) for i, j in pairs]
+    usual = [np.full(len(shares[0]), clusters / (clusters - 1))] * 3
     if any(one is None for one in weights):
-        weights = [np.full(len(shares[0]), clusters / (clusters - 1))] * 3
-    products = zip(weights, pairs, strict=True)
-    return tuple(float((v * scores[i] * scores[j]).sum()) for v, (i, j) in products)
+        weights = usual
+    for chosen in (weights, usual):
+        products = zip(chosen, pairs, strict=True)
+        found = tuple(float((v * scores[i] * scores[j]).sum()) for v, (i, j) in products)
+        if _possible(*found):
+            break
+    return found
+
+
+def _possible(var_c: float, var_t: float, cov: float) -> bool:
+    """Whether two numbers can have these variances and this covariance."""
+    return var_c >= 0.0 and var_t * var_c - cov * cov >= -ROUNDING * abs(var_t * var_c)
 
 
 def _unbiased(x: np.ndarray, y: np.ndarray, both: np.ndarray) -> np.ndarray | None:

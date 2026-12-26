@@ -3,7 +3,7 @@
 One result is a file: `result.save(path)`, `incr.load(path)`. To keep every run of an experiment with what was decided, use a store: a folder, or a schema of your warehouse with `incr.Store(con, schema="experiments")`.
 
 ```python
-half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}, scheme="independent")
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
 spec = incr.Spec(arm="variant", control="control", design=half, metrics=[incr.mean("revenue", role="primary", better="higher")])
 store = incr.Store("results/")
 _ = store.save(incr.analyze(df.head(2_000), spec), "checkout", run="week 1")

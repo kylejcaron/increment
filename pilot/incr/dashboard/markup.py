@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from html import escape
 
 # Tags with nothing inside, and how each ends.
-EMPTY = {"circle": "/>", "input": ">", "line": "/>", "meta": ">", "path": "/>"}
+EMPTY = {"circle": "/>", "input": ">", "line": "/>", "meta": ">", "path": "/>", "wbr": ">"}
 
 
 class Html(str):
@@ -33,6 +33,12 @@ def joined(parts: Iterable[object]) -> Html:
     """Parts one after the other, each text escaped."""
     shown = (part for part in parts if part is not None)
     return Html("".join(part if isinstance(part, Html) else escape(str(part)) for part in shown))
+
+
+def breakable(name: str) -> Html:
+    """A name that a narrow place breaks after an underscore, before it breaks a word."""
+    first, *others = name.split("_")
+    return joined([first, *(part for one in others for part in ("_", h("wbr"), one))])
 
 
 def table(head: Iterable[object], rows: Iterable[Iterable[object]], **attributes: object) -> Html:
@@ -68,7 +74,9 @@ def folded(title: object, *inside: object) -> Html:
 def facts(named: Iterable[tuple[object, object]]) -> Html:
     """Names with their values; one without a value is left out."""
     held = ((name, value) for name, value in named if value is not None and value != "")
-    return h("dl", *(h("div", h("dt", name), h("dd", value)) for name, value in held))
+    return h(
+        "dl", *(h("div", h("dt", breakable(str(name))), h("dd", value)) for name, value in held)
+    )
 
 
 def listed(items: Iterable[object], **attributes: object) -> Html | None:

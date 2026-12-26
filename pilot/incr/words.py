@@ -15,7 +15,8 @@ FINDINGS = {
     "unavailable": "it could not be tested, which is not the same as finding no effect",
     "monitoring": "a row of one day is for watching and concludes nothing",
     "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
-    "consistent": "the arm sizes fit the planned shares",
+    "consistent": "the arm sizes fit the planned shares, if each unit was drawn on its own at "
+    "shares that did not change",
     "mismatch": "the arm sizes do not fit the planned shares",
 }
 # What the answers of other calls conclude: `incr.health`, `.heterogeneity`, `.targeting`.
@@ -45,12 +46,14 @@ _NUMERATOR = "Compare the numerator by itself with incr.mean, or check the denom
 _DIRECTION = "Add better='higher' or better='lower' to the metric."
 _ASSIGNMENT = "Read the effect of the encouragement itself, the row 'itt'."
 _COMPLETE = "Fill or drop such rows on purpose, or say what they mean with an option of the metric."
-_RANDOMIZED = "Add design=incr.Randomized(allocation={...}, scheme='independent') if it is true."
+_RANDOMIZED = "Add design=incr.Randomized(allocation={...}) with the planned share of each arm."
 _CYCLES = "Run more cycles, or more units."
 
 # What to do, for the codes where something can be done.
 ADVICE = {
     # Reasons
+    "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
+    "chance.",
     "nonpositive_mean": "Read the difference, in the metric's units.",
     "zero_variance": "Check that the column holds what you expect.",
     "unreliable_lift": _BOTH_ENDS,
@@ -58,6 +61,8 @@ ADVICE = {
     "no_units": "Wait for units, or leave out this arm, segment or day.",
     "too_few_units": "Wait for more units, or merge small segments.",
     "weak_denominator": _NUMERATOR,
+    "skewed_for_looks": "Wait for more units, as its note says. Before a first look: plan equal "
+    "arms, or method='exact' for a conversion.",
     "zero_denominator": _NUMERATOR,
     "nonpositive_denominator": _NUMERATOR,
     "too_few_for_quantile": "Wait for more units, or take a quantile nearer the median.",
@@ -90,9 +95,15 @@ ADVICE = {
     "adjusted_small_arm": "Read a result near the edge as inconclusive.",
     "adjusted_small_counts": "Compare without covariate=: such counts are then tested exactly.",
     "missing_differs_by_arm": "Find out why: the treatment may decide who is measured.",
+    "segments_differ_by_arm": "Split by what was known before the experiment. If the shares were "
+    "planned to differ by segment, there is nothing to do.",
+    "skewed_segments": "Read a reported segment as a lead. Arms of equal size help most, and a cap= "
+    "taken from earlier data helps.",
     "small_segments": "Read these segments as rough.",
     "small_days": "Read these days as rough.",
     "window_not_over": "Look again when they are.",
+    "table_starts_late": "Start the table on the day the first unit entered, or leave out the units "
+    "that entered before it.",
     "conflicting_units": "Check the assignment log.",
     "no_events": "Check the events table and its dates.",
     "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
@@ -113,7 +124,6 @@ ADVICE = {
     "allocation_mismatch": "Find out why before you read a result: assignment, logging or the plan "
     "is wrong.",
     "allocation_not_declared": _RANDOMIZED,
-    "scheme_not_declared": _RANDOMIZED,
     # Refusals, whose own route says more
     "missing_values": _COMPLETE,
 }

@@ -69,3 +69,21 @@ revenue  treatment  us       0.1075   True    1.0000  null
 - Estimates from elsewhere work too: pass a table with `segment`, `lift` and `log_lift_se`, or `diff` and `diff_se`. `log_lift_se` is the error of `log(1 + lift)`; from the error of the lift itself it is `se / (1 + lift)`.
 
 To plan for a difference of 10% between two segments, size a pair: `incr.sample_size(incr.heterogeneity.Pair(incr.Baseline.mean(20, 6), shares={"us": 0.4, "eu": 0.3}), lift=0.10)`.
+
+## Rows by segment
+
+What to know of `incr.analyze(..., by=)` itself:
+
+- **Split by what was known before the experiment.** If treatment can move users between segments, as it does when it raises buying and `by=` is "buyer or not", a segment's arms hold unlike users. In 300 experiments where revenue had no effect at all, at least one of the two segments was reported in 95%. A note says so when the arms' shares differ between the segments by more than chance explains (p below 0.001).
+- **Metrics with a `role=` and metrics without one are selected apart.** With one of each, some segment is reported in 16% of experiments without any effect; with two of one kind, in 9%.
+- **Skewed values break the 10%, most of all in arms of unequal size.** The table shows ten segments without any effect: how often at least one is reported, which should be 10% of the time.
+
+| Users per segment, control and treatment | Close to normal | Skewed, like revenue | Zero for 90% |
+|---|---|---|---|
+| 100 and 100 | 9% | 19% | 4% |
+| 2,000 and 2,000 | 10% | 11% | 14% |
+| 180 and 20 | 10% | 50% | 79% |
+| 900 and 100 | 10% | 34% | 41% |
+| 4,500 and 500 | 10% | 22% | 16% |
+
+A note names the metric when skewed values meet unequal arms. It does not come for equal arms, nor for a mean from a saved summary or a warehouse, which hold only sums. What helps: equal arms, more users, and a [cap](caps.md) taken from earlier data, which brings the 34% down to 21%.

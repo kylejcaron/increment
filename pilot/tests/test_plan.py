@@ -184,8 +184,21 @@ def test_selected_secondaries_are_shown_at_the_familys_level():
     assert [level(row) for row in rows] == close([0.05, 0.05, 0.2, 0.2, 0.2])
     assert [row.p_value for row in rows[:4]] == close([*ps.values()])
     assert [row.finding for row in rows] == ["better", "better", *["inconclusive"] * 2, "higher"]
+    # 0.3 is not below 0.2, so its own interval already says it is inconclusive.
+    assert not any(row.reason for row in rows)
     for order in itertools.permutations(range(5)):
         assert settle(spec, [cells[i] for i in order]) == [rows[i] for i in order]
+
+
+@pytest.mark.parametrize("by", [None, "seg"])
+def test_a_row_that_is_not_selected_against_its_own_interval_says_why(by):
+    """A number missing from the row keeps its own reason: there is room for one."""
+    at = {"segment": "x"} if by else {}
+    cells = [cell("a", z_of(0.04), **at), cell("b", z_of(0.9), **at)]
+    cells += [cell("c", z_of(0.04), reason="nonpositive_mean", **at), cell("d", 9.0, **at)]
+    rows = settle(Spec(metrics=FOUR, by=by, fdr=0.05, segment_fdr=0.05 if by else None), cells)
+    assert [row.reason for row in rows] == ["not_selected", None, "nonpositive_mean", None]
+    assert [row.finding for row in rows] == [*["inconclusive"] * 3, "better"]
 
 
 def test_a_selected_row_is_never_shown_at_more_than_alpha():
@@ -422,6 +435,7 @@ def test_a_primary_needs_both_effects_and_a_guardrail_only_that_of_assignment():
 
 BIASED = check_arms(Arms({"c": 700, "t": 300}, shares={"c": 1, "t": 1}, scheme="independent"))
 UNDECLARED = check_arms(Arms({"c": 500, "t": 500}))
+BLOCKED = check_arms(Arms({"c": 500, "t": 500}, shares={"c": 1, "t": 1}, scheme="blocked"))
 WATCHED = check_arms(Arms({"c": 500, "t": 500}, unchecked="observational"))
 NO_SIDE = mean("up", role="primary")
 MISSING = {"g": None, "up": 9.0}
@@ -444,8 +458,10 @@ MISSING = {"g": None, "up": 9.0}
         ([UP, GUARD], MISSING, FAIR, "not_evaluated", ("guardrail_unavailable",)),
         ([UP, GUARD], {"up": 9.0, "g": 0.0}, FAIR, "block", ("guardrail_inconclusive",)),
         ([UP], {"up": 9.0}, BIASED, "block", ("allocation_mismatch",)),
-        ([UP], {"up": 9.0}, UNDECLARED, "block", ("allocation_not_declared",)),
-        ([UP], {"up": 9.0}, WATCHED, "block", ("allocation_not_checked",)),
+        ([UP], {"up": 9.0}, UNDECLARED, "not_evaluated", ("allocation_not_declared",)),
+        ([UP], {"up": 0.1}, UNDECLARED, "block", ("allocation_not_declared", "primary_inconclusive")),
+        ([UP], {"up": 9.0}, BLOCKED, "not_evaluated", ("allocation_not_checked",)),
+        ([UP], {"up": 9.0}, WATCHED, "not_evaluated", ("allocation_not_checked",)),
         ([UP], {"up": None}, BIASED, "not_evaluated", ("allocation_mismatch", "primary_unavailable")),
     ],
 )  # fmt: skip
@@ -504,8 +520,7 @@ def test_a_mismatch_is_called_from_one_in_a_thousand_on():
         ({"unchecked": "triggered"}, "triggered"),
         ({"unchecked": "observational"}, "observational"),
         ({"unchecked": "not_counted"}, "not_counted"),
-        ({"scheme": None, "unchecked": "not_counted"}, "scheme_not_declared"),
-        ({"scheme": "blocked"}, "scheme_not_independent"),
+        ({"scheme": "blocked", "unchecked": "not_counted"}, "scheme_not_independent"),
         ({"shares": None}, "allocation_not_declared"),
     ],
 )
@@ -521,6 +536,14 @@ def test_whole_clusters_are_what_is_counted():
     arms = Arms({"c": 9000, "t": 1000}, {"c": 20, "t": 21}, shares={"c": 1, "t": 1})
     found = check_arms(replace(arms, scheme="independent"))
     assert (found.finding, found.counts, found.clusters) == ("consistent", arms.clusters, True)
+    assert "each cluster drawn on its own" in found.said
+
+
+def test_planned_shares_alone_mean_each_unit_was_drawn_on_its_own():
+    for counts in ({"c": 500, "t": 500}, {"c": 700, "t": 300}):
+        arms = Arms(counts, shares={"c": 1, "t": 1})
+        assert check_arms(arms) == check_arms(replace(arms, scheme="independent"))
+    assert "each unit drawn on its own" in FAIR.said
 
 
 def test_a_share_too_small_to_hold_is_refused():

@@ -203,7 +203,7 @@ class Result:
             reasons = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
             found.append(f"decision: {self.decision.verdict}{reasons}")
         if self.sample_ratio.finding != "unavailable":
-            found.append(f"arm sizes: {self.sample_ratio.finding}")
+            found.append(f"arm sizes: {self.sample_ratio.said}")
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
         for note in self.notes:

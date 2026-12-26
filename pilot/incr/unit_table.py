@@ -14,7 +14,7 @@ import numpy as np
 
 from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from incr.columns import as_labels
-from incr.days import Panel, not_over, read_line, windowed
+from incr.days import Panel, cut_off, not_over, read_line
 from incr.errors import InternalError, refuse
 from incr.metrics import Metric
 from incr.moments import Moments, bernoulli, centred, exact_sum
@@ -333,14 +333,19 @@ class Table:
             now = Groups(groups.order[here], before[groups.stops].tolist(), None)
             yield self.panel.labels[place], now, self._with_uptake(metric, columns, asked, place)
 
-    def not_over(self) -> list[Note]:
-        """A note on each metric that leaves many units out, their window not being over."""
-        notes = []
+    def day_notes(self, trend: str | None = None) -> tuple[Note, ...]:
+        """What to know of units whose days are not all in the table: on each metric that leaves
+        many out, their window not being over, or that counts some without their first days.
+        """
+        notes, units = [], self.count()
         for metric in self.metrics if self.panel is not None else ():
-            if windowed(metric):
-                early = ~self.panel.over(metric, self._by_row(metric))
-                notes.append(not_over(metric, self.count(early), self.count()))
-        return list(filter(None, notes))
+            over = self.panel.over(metric, self._by_row(metric))
+            if trend is None:
+                notes.append(not_over(metric, self.count(~over), units))
+            if trend != "daily":  # a row of one day needs no other
+                counted = self.panel.cut(metric) & (over | (trend == "cumulative"))
+                notes.append(cut_off(metric, self.count(counted), units))
+        return tuple(filter(None, notes))
 
     def fills(self) -> dict[tuple[str, str, str], int]:
         """How many units of each arm had a gap in a covariate that the metric has a rule for, by

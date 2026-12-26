@@ -30,6 +30,7 @@ SKIPPED_CALLS = {
 _ONE_ROW = "CORE.md: one segment never refuses a call"
 _NAMES = "a segment column may have any name: nothing here clashes with it"
 _ONE_ARM = "a table with one arm is refused; today gives no rows and no word"
+_NOISY = "with several covariates too, no lift over a control mean that is mostly noise"
 ALLOWED = {
     "unavailable.family_incomplete": {r"^result\.bh\.run": _ONE_ROW},
     "correction.alpha_tiny": {r"^result\.bh\.run": _ONE_ROW},
@@ -40,6 +41,7 @@ ALLOWED = {
     },
     "directed.covariate_fails_in_one_segment": {r"\.bh\.run\.\$raised": _ONE_ROW},
     "refuse.breakout_declarations": {r"^result\.(reserved_\w+|underscore)\.": _NAMES},
+    "directed.conversion_mixed_methods": {r"\|GB\|linear\]\.": _NOISY},
     "refuse.columns_and_values": {r"^result\.one_arm_only\.": _ONE_ARM},
 }
 

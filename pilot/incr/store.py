@@ -1,8 +1,9 @@
 """The results of many experiments kept together, in a folder or in a warehouse.
 
 What is kept of a run is the text `Result.save` writes, with one key more, `run`: its names, when it
-was kept, and what a person decided on it. In a folder that is a file `incr.load` opens too; in a warehouse it
-is a table of one row, because making a table fails, in every warehouse, when its name is taken.
+was kept, and what a person decided on it. In a folder that is a file `incr.load` opens too; in a
+warehouse it is a table of one row, because making a table fails, in every warehouse, when its name
+is taken.
 """
 
 from collections.abc import Iterator
@@ -16,7 +17,7 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from incr.cells import Day
-from incr.errors import SHOWN, check_text, refuse
+from incr.errors import SHOWN, check_text, hidden, refuse
 from incr.result import MOVED, Result, made_of, rows_with, text_of
 from incr.spec import parse_file
 from incr.tables import as_frame
@@ -73,7 +74,7 @@ class Store:
         decided: str | None = None,
         decided_by: str | None = None,
     ) -> str:
-        """Keep a result and return the run's name: `run`, or the time in UTC when left out.
+        """Keep a result and return the run's name: `run`, or one made of the time in UTC.
 
         A name that is taken is refused, also when two people save at the same moment. `decided` is
         what you made of the result, in your words, and `decided_by` who did. In a warehouse this
@@ -81,15 +82,13 @@ class Store:
         """
         if not isinstance(result, Result):
             refuse("invalid_option", field="result", value=result, route="what incr.analyze gave")
-        check_text("experiment", experiment, "the experiment's name")
-        for name, value in {"run": run, "decided": decided, "decided_by": decided_by}.items():
-            if value is not None:
-                check_text(name, value, "text of your own")
+        _check_names(experiment=experiment)
+        _check_names(optional=True, run=run, decided=decided, decided_by=decided_by)
         if decided_by is not None and decided is None:
             route = "decided='<what was decided>' or without decided_by="
             refuse("missing_option", field="decided", value=None, route=route)
         now = datetime.now(UTC)
-        run = run or f"{now:%Y-%m-%d %H%M%S.%f}"
+        run = run or f"{now:%Y-%m-%d %H%M%S.%f} {uuid4().hex[:6]}"  # two may save at one tick
         kept = {"experiment": experiment, "run": run, "saved": now.isoformat()}
         kept |= {"decided": decided, "decided_by": decided_by}
         self._place.add(experiment, run, text_of(result, run=kept))
@@ -106,6 +105,8 @@ class Store:
 
         A day begins at midnight UTC, and a moment without a zone is in UTC.
         """
+        _check_names(experiment=experiment)
+        _check_names(optional=True, run=run)
         if run is not None and before is not None:
             route = "without before= or without run="
             refuse("conflicting_option", field="before", value=before, route=route)
@@ -124,6 +125,7 @@ class Store:
 
     def runs(self, experiment: str | None = None, *, backend: str | None = None) -> object:
         """A dataframe with a row per run of an experiment, or of all, in the order saved."""
+        _check_names(optional=True, experiment=experiment)
         names = [one.name for one in fields(Run) if one.name != "result"]
         return as_frame(self._read(experiment), names, backend, of=Run)
 
@@ -144,6 +146,7 @@ class Store:
         Its columns are those of `Result.to_frame` after `run` and `saved`, the first two; a run
         without such a row is left out.
         """
+        _check_names(experiment=experiment)
         runs = self._all(experiment)
         rows = [
             replace(row, extra={**row.extra, "run": one.run, "saved": one.saved})
@@ -172,6 +175,19 @@ class Store:
 
     def _refuse_run(self, experiment: str, run: str) -> NoReturn:
         _refuse_unknown("run", run, tuple(one.run for one in self._all(experiment)))
+
+
+def _check_names(*, optional: bool = False, **names: object) -> None:
+    """Refuse anything but text that a file can hold; None too, unless it means "left out"."""
+    for field, value in names.items():
+        if value is None and optional:
+            continue
+        check_text(field, value, "text of your own")
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            reason, route = "it holds half a character", f"{field}='<text of your own>'"
+            refuse("invalid_option", field=field, value=hidden(value), route=route, reason=reason)
 
 
 def _refuse_unknown(field: str, value: str, have: tuple[str, ...]) -> NoReturn:
@@ -252,16 +268,40 @@ class _Folder:
             allowed = f"at most {LONGEST} characters for {name!r}"
             route = "a shorter experiment= or run="
             refuse("out_of_range", field="run", value=run, allowed=allowed, route=route)
-        self.path.mkdir(parents=True, exist_ok=True)
-        # Written whole under another name first: a link fails when its name is taken.
-        written = self.path / f".{uuid4().hex}"
         try:
-            written.write_text(text, encoding="utf-8")
-            link(written, self.path / name)
-        except FileExistsError:
+            self.path.mkdir(parents=True, exist_ok=True)
+            added = self._put(name, text)
+        except OSError as failed:
+            route = "incr.Store('<a folder you can write to>')"
+            reason = failed.strerror or str(failed)
+            refuse(
+                "invalid_option", field="place", value=str(self.path), route=route, reason=reason
+            )
+        if not added:
             _refuse_taken(experiment, run)
+
+    def _put(self, name: str, text: str) -> bool:
+        """Make a file; False when its name is taken."""
+        target, written = self.path / name, self.path / f".{uuid4().hex}"
+        try:
+            # Written whole under another name first: a link fails when its name is taken.
+            written.write_text(text, encoding="utf-8")
+            try:
+                link(written, target)
+            except FileExistsError:
+                raise
+            except OSError:  # a disk without hard links: an empty file takes the name first
+                target.touch(exist_ok=False)
+                try:
+                    written.replace(target)
+                except OSError:
+                    target.unlink()
+                    raise
+        except FileExistsError:
+            return False
         finally:
             written.unlink(missing_ok=True)
+        return True
 
     def read(self, experiment: str | None, run: str | None) -> Iterator[Kept]:
         for path in self.path.glob("*@*.json"):

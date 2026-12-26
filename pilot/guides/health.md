@@ -1,11 +1,11 @@
 # Is the data in order?
 
-Run this before you read an outcome, as often as you like. It needs no metric.
+Run this before you read an outcome, as often as you like. It needs no metric and reads no outcome, so outcomes may still be missing.
 
 ```python
 spec = incr.Spec(
     arm="variant", control="control", unit="user_id", exposed="enrolled_on",
-    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}, scheme="independent"),
+    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
 )
 lossy = df.filter((pl.col("variant") == "control") | (pl.col("country") != "us") | (pl.col("user_id") % 8 > 0))
 incr.health.check(lossy, spec, by="country")
@@ -19,6 +19,8 @@ arm_sizes          us       mismatch    1.09e-12  null
 unassigned_units   null     consistent  null      null
 units_in_two_arms  null     consistent  null      null
 trigger            null     not_asked   null      no_trigger
+arm_sizes: control 10,084, treatment 9,296 units; planned 50%, 50%
+arm_sizes us: control 5,100, treatment 4,325 units; planned 50%, 50%
 no_trigger: no trigger was declared
 ```
 

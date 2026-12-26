@@ -42,6 +42,7 @@ REASONS = {
     "no_units": "no unit of the arm is here",
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
+    "skewed_for_looks": "skewed values in unequal arms, on which looks raise false alarms too often",
     "zero_denominator": "an arm's mean denominator is zero",
     "nonpositive_denominator": "an arm's mean denominator is below zero",
     "too_few_for_quantile": "too few units to bound this quantile at this level",
@@ -50,6 +51,7 @@ REASONS = {
     "not_representable": "a number of the row is too large or too small to hold",
     "disconnected_interval": "the lifts not ruled out lie in two pieces or have no end",
     "one_sided": "a selected one-sided row shows one end only",
+    "not_selected": "of rows selected together at a false discovery rate, this one was left out",
     "missing_covariate": "a unit has no value of the covariate, and covariate_missing= gives no rule",
     "constant_covariate": "the covariate is the same for every unit of each arm",
     "redundant_covariates": "one covariate follows from the others",
@@ -57,7 +59,6 @@ REASONS = {
     "too_many_covariates": "too many covariates or levels for this many units",
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift or arm value for this metric",
-    "unresolved_error": "clusters that hold both arms leave the difference no error above zero",
     # A statistic of your own, which is in no family.
     "not_finite": "your statistic gave NaN or infinity",
     "not_stated": "your statistic does not give every number of the row",
@@ -82,7 +83,7 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable", "unresolved_error"}
+    | {"not_representable"}
 )
 
 # What gave a row its p-value, or its interval when there is none: the words of `Row.method`.
@@ -121,10 +122,13 @@ NOTES = {
     "missing_differs_by_arm": "values are missing more often in one arm than another",
     "values_skipped": "units without a value of a metric are left out of it",
     "values_limited": "how many values `cap` and `floor` moved",
+    "segments_differ_by_arm": "arms are unlike between segments, as if treatment changed the segment",
+    "skewed_segments": "skewed values: segments without an effect are reported too often",
     "small_segments": "a segment has few units in an arm",
     "small_days": "a day has few units in an arm",
     "few_units_posterior": "a posterior from so few units can be too sure",
     "window_not_over": "many units entered too late for their window to be over",
+    "table_starts_late": "units entered before the table's first day, and those days count as 0",
     "conflicting_units": "units were seen in more than one arm, and are left out",
     "no_events": "a measure found no event",
     "late_needs_exclusion": "why an effect on takers is not given",
@@ -135,6 +139,8 @@ NOTES = {
     "covariate_gaps": "what was done with missing covariates",
     "units_left_out": "units that no estimate uses",
     "unbalanced": "covariates still differ between the arms once weighted",
+    "uneven_weights": "unequal weights leave few units' worth of data: intervals can be too narrow",
+    "small_training": "models learned from few units for their columns: intervals can be too narrow",
     "unseen_levels": "a level of a category that a model never saw",
     "weighted_effect": "the effect is not the average over all units",
     "chances_taken_as_known": "the error leaves out that the weights were estimated",
@@ -143,7 +149,6 @@ NOTES = {
     "few_events": "the arm with fewer windows has few with an event, or few without one",
     "small_pilot": "a plan rests on the noise of few units or cycles",
     "unobserved_response": "steps that count have no value",
-    "skewed_for_looks": "skewed values and unequal arms: false alarms can exceed alpha",
     "unplanned_segments": "units in segments the plan of looks does not name",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",
@@ -168,7 +173,7 @@ DECISION_REASONS = {
     "guardrail_unavailable": "a guardrail's row has no test",
     "guardrail_inconclusive": "a guardrail is not shown to stay within its margin",
     "allocation_mismatch": "the arm sizes do not fit the planned shares",
-    "allocation_not_declared": "the arm sizes need allocation= and scheme='independent'",
+    "allocation_not_declared": "the design does not say which shares were planned",
     "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
 }
 
@@ -190,7 +195,8 @@ class Key(NamedTuple):
     arm: str  # the treatment arm; control is the reading's
     segment: str | None = None
     date: Day | None = None
-    estimand: str | None = None  # "itt", "uptake" or "late" under an encouragement, else None
+    estimand: str | None = None
+    # "itt", "uptake" or "late" under an encouragement; "unadjusted" where units chose their arm
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -275,6 +281,9 @@ class Reading:
     # keeps what several metrics share.
     payload: object = None
     trigger: Trigger | None = None  # None: no trigger was declared
+    skewness: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    # (metric, segment) -> that of its values around their arm's average, where it is beyond noise;
+    # only for rows by segment of a table that is read once
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,7 +360,7 @@ class Row:
     n_treatment: int | None = None
     clusters: tuple[int, int] | None = None  # control, treatment; None without clusters
     successes: tuple[int, int] | None = None  # control, treatment; None unless a conversion
-    control: float | None = None  # the arm's plain average, ratio or rate
+    control: float | None = None  # the arm's average, ratio or rate; adjusted, where the lift is
     treatment: float | None = None
     lift: Effect | None = None  # treatment over control, minus one
     diff: Effect | None = None  # treatment minus control

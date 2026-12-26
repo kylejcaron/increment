@@ -552,7 +552,7 @@ GOOD = mean("y", role="primary", better="higher")
 @pytest.mark.parametrize(
     ("enrolled", "finding", "verdict"),
     [
-        (None, "unavailable", "block"),
+        (None, "unavailable", "not_evaluated"),
         ({"c": 1000, "t": 1010}, "consistent", "pass"),
         ({"c": 1000, "t": 700}, "mismatch", "block"),  # though as many of each have a value
     ],

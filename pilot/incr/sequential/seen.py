@@ -5,27 +5,21 @@ look, and units already read stay as they were, in the same places. Nothing else
 is given every unit, so nothing is carried on from one to the next (§5).
 """
 
-import base64
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from itertools import pairwise
 from typing import NamedTuple, NoReturn
-from zlib import crc32
 
 import numpy as np
 
 from incr.errors import refuse
 from incr.spec import Spec
 
-ODD = np.uint64(0x9E3779B97F4A7C15)  # mixes the bits of the values together
-MARK = 3  # numbers of 32 bits kept of each unit: its id, where it belongs, its values
-KEPT = ("units", "digest", "marks", "frozen")  # `frozen`: metric -> the units it keeps to
-CHANGED = {
-    "order": "a unit of the look before now comes later, after one that is new or has moved",
-    "missing": "a unit of the look before is no longer in the data",
-    "arm": "a unit of the look before now has another arm or segment",
-    "values": "a unit of the look before now has another value of a metric or covariate",
-}
+# Units behind each digest that is kept. A digest of one unit gives it away to whoever tries every id
+# and outcome; one of a thousand leaves too many to try, and still says about where a change is.
+BLOCK = 1000
+KEPT = ("units", "frozen", "blocks", "digest")  # `frozen`: metric -> the units it keeps to
 
 
 class Seen(NamedTuple):
@@ -36,61 +30,62 @@ class Seen(NamedTuple):
     group: np.ndarray  # of each unit, a number for its arm and segment
     values: Sequence[np.ndarray]  # each column that a metric reads
 
-    def _digest(self, units: int, frozen: Mapping[str, int]) -> str:
-        """A digest of the plan, of what is frozen and of everything read of the first units."""
-        plan = json.dumps([self.spec.to_dict(), frozen], sort_keys=True)
-        found = hashlib.sha256(json.dumps([plan, self.ids[:units]]).encode())
-        for column in (self.group, *self.values):
-            found.update(column[:units].tobytes())
-        return found.hexdigest()
+    def _blocks(self, units: int) -> list[str]:
+        """A digest of everything read of each block of the first units."""
+        found = []
+        for start, stop in pairwise(_ends(units)):
+            block = hashlib.sha256(json.dumps(self.ids[start:stop]).encode())
+            for column in (self.group, *self.values):
+                block.update(column[start:stop].tobytes())
+            found.append(block.hexdigest())
+        return found
 
-    def _marks(self) -> np.ndarray:
-        """Three numbers per unit, which tell where a change is; that there is one, the digest does."""
-        ids = np.fromiter(map(crc32, map(str.encode, self.ids)), np.uint32, len(self.ids))
-        mixed = np.zeros(len(ids), dtype=np.uint64)
-        for column in self.values:
-            mixed = (mixed ^ column.view(np.uint64)) * ODD
-            mixed ^= mixed >> np.uint64(32)
-        return np.column_stack([ids, self.group.astype(np.uint32), mixed.astype(np.uint32)])
+    def _sealed(self, *kept: object) -> dict[str, object]:
+        """What is kept, with a digest of it and of the plan."""
+        whole = json.dumps([self.spec.to_dict(), *kept], sort_keys=True)
+        return dict(zip(KEPT, (*kept, hashlib.sha256(whole.encode()).hexdigest()), strict=True))
 
     def state(self, frozen: Mapping[str, int]) -> dict[str, object]:
-        """What to save with a look: plain data."""
-        marks = base64.b64encode(self._marks().astype("<u4").tobytes()).decode()
+        """What to save with a look: plain data, and nothing of a single unit."""
         units = len(self.ids)
-        kept = units, self._digest(units, frozen), marks, dict(frozen)
-        return dict(zip(KEPT, kept, strict=True))
+        return self._sealed(units, dict(frozen), self._blocks(units))
 
     def check(self, before: Mapping[str, object]) -> None:
         """Refuse a table that does not begin with the units of an earlier look, unchanged (§5.3)."""
         try:
-            units, digest, marks, frozen = (before[name] for name in KEPT)
-            old = np.frombuffer(base64.b64decode(marks), "<u4").reshape(units, MARK)
-        except (KeyError, TypeError, ValueError):  # a wrong length of the text is one too
-            route = "previous=<a look as incr saved it>"
-            reason = "what it keeps of the units it read is damaged"
-            refuse(
-                "unreadable", field="previous", value="a damaged look", route=route, reason=reason
-            )
-        if units <= len(self.ids) and self._digest(units, frozen) == digest:
-            return
-        new = self._marks()
-        same = min(units, len(new))
-        differs = np.flatnonzero((old[:same] != new[:same]).any(axis=1))
-        if not len(differs) and same == units:
-            route = "previous=<the look as incr saved it>"
-            reason = "the plan in it, or what it keeps frozen, is not what it was made with"
-            value = "an edited look"
-            refuse("changed_look", field="previous", value=value, route=route, reason=reason)
-        at = int(differs[0]) if len(differs) else same
-        if at < len(new) and old[at, 0] == new[at, 0]:
-            _refuse("arm" if old[at, 1] != new[at, 1] else "values", at)
-        _refuse("order" if old[at, 0] in new[:, 0] else "missing", at)
+            units, frozen, blocks, _ = kept = [before[name] for name in KEPT]
+            sealed = self._sealed(*kept[:-1])
+        except (KeyError, TypeError, ValueError):
+            _refuse_file("unreadable", "a damaged look", "what it keeps of its units is damaged")
+        if sealed != before:
+            reason = "the plan in it, or what it keeps of its units, is not what it was made with"
+            _refuse_file("changed_look", "an edited look", reason)
+        for (start, stop), old, new in zip(
+            pairwise(_ends(units)), blocks, self._blocks(units), strict=True
+        ):
+            if old != new:
+                _refuse_table(start + 1, stop)
 
 
-def _refuse(changed: str, at: int) -> NoReturn:
-    """Refuse by the unit's place in the order of arrival; its id stays unsaid."""
-    route = "data=<the table as the look before read it, with the new units after>"
-    route += " or a new sequence of looks, without previous="
-    details = {"changed": changed, "unit_number": at + 1}
-    value, reason = "a changed table", CHANGED[changed]
+def _ends(units: int) -> list[int]:
+    """Where blocks begin and the last one ends, which takes in what does not fill one more."""
+    return [0, *range(BLOCK, units - BLOCK + 1, BLOCK), units]
+
+
+def _refuse_file(code: str, value: str, reason: str) -> NoReturn:
+    route = "previous=<a look as incr saved it>"
+    refuse(code, field="previous", value=value, route=route, reason=reason)
+
+
+def _refuse_table(first: int, last: int) -> NoReturn:
+    """Refuse by places in the order of arrival: no single unit is known, and no id is said."""
+    route = "previous=<an earlier look, to continue from there>, or data=<the table as the look"
+    route += " before read it, with the new units after>, or a new sequence of looks, without"
+    route += " previous=, whose alpha is spent anew"
+    reason = (
+        f"of units {first} to {last} of the look before, by arrival, one has changed or gone or"
+    )
+    reason += " another came between, as when the day of that look was not over"
+    details = {"first_unit": first, "last_unit": last}
+    value = "a changed table"
     refuse("changed_look", field="data", value=value, route=route, reason=reason, details=details)

@@ -29,7 +29,7 @@ from incr.observational.cohort import (
     check_overlap,
     without_gaps,
 )
-from incr.observational.covariates import covariates
+from incr.observational.covariates import Encoding, covariates
 from incr.observational.models import (
     RIDGE,
     Logistic,
@@ -42,6 +42,11 @@ from incr.observational.models import (
 )
 
 FOLDS = 5  # when `folds` is not given
+ARMS = ("control", "treatment")  # as the columns of a row end
+# Below this share of an arm's units, weights worth fewer leave intervals that hold less than 93% of
+# the time instead of 95%.
+UNEVEN = {"iptw": 0.7, "aipw": 0.4}
+TRAINING = 10  # units of an arm for each coefficient, below which they do too
 
 
 class Chances(NamedTuple):
@@ -58,6 +63,9 @@ class Contrast(NamedTuple):
 
     change: float
     base: float
+    treated: (
+        float | None
+    )  # the treatment's mean over the same units; None where the method has none
     moves: np.ndarray  # the change's influence, 0 for units it does not rest on
     moves_base: np.ndarray
     rests_on: np.ndarray  # the units the change rests on
@@ -132,6 +140,7 @@ def _compared(
     unseen, outcome = chances.unseen.copy(), {}
     if design.method != "iptw":
         outcome = _outcomes(cohort, design, origin, chances.fold, unseen)
+        _check_training(cohort, chances.fold, told)
     if units := int(unseen.sum()):
         message = f"{units} units have a level of a category that a model never saw; it counted as"
         told.note("unseen_levels", f"{message} the commonest one", units=units)
@@ -153,17 +162,25 @@ def _compared(
     if design.method == "dml":
         contrasts = _slopes(cohort, q, outcome, weights[0], origin)
         message = "dml weighs units by how uncertain their choice was: where the effect differs"
-        told.note("weighted_effect", f"{message} between units, this is not the average effect")
+        message += (
+            " between units, this is not the average effect; it has no mean of either arm, so"
+        )
+        told.note("weighted_effect", f"{message} none is shown")
     else:
         contrasts = _means(cohort, q, models, outcome, weights, p, origin)
         if design.method == "iptw" and not models:
-            message = "the interval takes the fitted chances of an arm as known"
+            message = (
+                "the interval takes the fitted chances as known, so it is often wider than need be"
+            )
             told.note("chances_taken_as_known", message)
     shares = [{}] * len(weights) if design.method == "dml" else _weighing(cohort, weights)
+    # Trimmed, the largest weights are gone, and the error is not too small (its report, §3).
+    if design.method != "dml" and inside.all():
+        _check_weights(cohort, shares, UNEVEN[design.method], told)
     found = []
     for a, one in zip(treatments, contrasts, strict=True):
         extra: dict[str, object] = {"population": "; ".join(told.who) or "every unit with a value"}
-        for arm, at in (("control", 0), ("treatment", a)):
+        for arm, at in zip(ARMS, (0, a), strict=True):
             extra |= {f"{name}_{arm}": value for name, value in shares[at].items()}
         found.append(_cell(cohort, metric, a, one, extra))
     return found
@@ -224,6 +241,20 @@ def _folds(cohort: Cohort, k: int) -> np.ndarray:
         refuse("missing_option", field="unit", value=None, route=route, reason=reason)
     units = np.bincount(member * arms + cohort.arm, minlength=len(keys) * arms)
     return deal(units.reshape(-1, arms), by_hash(keys), k)[member]
+
+
+def _check_training(cohort: Cohort, fold: np.ndarray, told: Told) -> None:
+    """Note models that learned from few units of an arm for the coefficients they fit."""
+    arms = len(cohort.arms)
+    held = np.bincount(fold * arms + cohort.arm, minlength=arms * (fold.max() + 1)).reshape(
+        -1, arms
+    )
+    learned = int((cohort.sizes() - held.max(axis=0)).min())
+    fitted = len(Encoding(cohort.held).columns) + 1
+    if learned < TRAINING * fitted:
+        message = f"models learned from as few as {learned} units of an arm, for {fitted}"
+        message += " coefficients: with so few, intervals can be too narrow"
+        told.note("small_training", message, units=learned, coefficients=fitted)
 
 
 def _inside(p: np.ndarray, least: float) -> np.ndarray:
@@ -294,8 +325,8 @@ def _means(
     for a in range(1, len(weights)):
         change = math.fsum((*parts[a], *(-part for part in parts[0])))
         on = cohort.pair(a) if known else everyone
-        base = math.fsum((origin, *parts[0]))
-        found.append(Contrast(change, base, moves[a] - moves[0], moves[0], on, on))
+        base, treated = (math.fsum((origin, *parts[b])) for b in (0, a))
+        found.append(Contrast(change, base, treated, moves[a] - moves[0], moves[0], on, on))
     return found
 
 
@@ -334,7 +365,7 @@ def _slopes(
         change = float(surprise @ missed) / size
         moves = n / size * surprise * (missed - change * surprise)
         everyone = np.ones(n, dtype=bool)
-        found.append(Contrast(change, base, moves, moves_base, on, everyone))
+        found.append(Contrast(change, base, None, moves, moves_base, on, everyone))
     return found
 
 
@@ -351,6 +382,21 @@ def _weighing(cohort: Cohort, weights: list[np.ndarray]) -> list[dict[str, float
     return found
 
 
+def _check_weights(
+    cohort: Cohort, shares: list[dict[str, float]], least: float, told: Told
+) -> None:
+    """Note an arm whose weights are worth few of its units, or clusters."""
+    for a, (arm, held) in enumerate(zip(cohort.arms, shares, strict=True)):
+        of = cohort.sizes()[a]
+        if cohort.cluster is not None:
+            of = np.count_nonzero(cohort.by_cluster(a))
+        if held["effective_n"] < least * of:
+            what = "units" if cohort.cluster is None else "clusters"
+            worth = f"the weights of {arm!r} are worth {held['effective_n']:.0f} of its {of} {what}"
+            message = f"{worth}: some count for many, and intervals can be too narrow"
+            told.note("uneven_weights", message, arm, effective_n=held["effective_n"], n=int(of))
+
+
 # From a contrast to a cell (§4)
 
 
@@ -358,13 +404,17 @@ def _cell(
     cohort: Cohort, metric: Metric, a: int, one: Contrast, extra: Mapping[str, object]
 ) -> Cell:
     """An arm against control, from their joint error (§4.1, §4.2)."""
-    key, joint = Key(metric.name, cohort.arms[a]), _joint(cohort, one)
+    key, (joint, df) = Key(metric.name, cohort.arms[a]), _joint(cohort, one)
     sizes, clusters, successes = cohort.sizes(), None, None
     if cohort.cluster is not None:
         clusters = tuple(int(np.count_nonzero(cohort.by_cluster(b))) for b in (0, a))
     plain = [cohort.y[cohort.arm == b] for b in (0, a)]
     if metric.kind == "conversion":
         successes = tuple(int(own.sum()) for own in plain)
+    extra = {
+        **extra,
+        **{f"unadjusted_{n}": float(y.mean()) for n, y in zip(ARMS, plain, strict=True)},
+    }
     if metric.prior is not None:  # it needs an error of the lift, which Fieller's set has not
         extra = {**extra, "_lift_delta_se": _lift_error(joint)}
     known = Row(
@@ -374,14 +424,14 @@ def _cell(
         n_treatment=int(sizes[a]),
         clusters=clusters,
         successes=successes,
-        control=float(plain[0].mean()),
-        treatment=float(plain[1].mean()),
+        control=None if one.treated is None else one.base,
+        treatment=one.treated,
         extra=extra,
     )
     if not joint[2]:
         return compare.unavailable(key, "zero_variance")
-    diff = compare.Estimate(one.change, scaled_root(joint[2]), None)
-    return Cell(key, partial(compare.joint_row, known, joint, None, diff))
+    diff = compare.Estimate(one.change, scaled_root(joint[2]), df)
+    return Cell(key, partial(compare.joint_row, known, joint, df, diff))
 
 
 def _lift_error(joint: tuple[Fraction, ...]) -> float | None:
@@ -396,22 +446,20 @@ def _lift_error(joint: tuple[Fraction, ...]) -> float | None:
     return scaled_root(variance) if variance > 0 else 0.0
 
 
-def _joint(cohort: Cohort, one: Contrast) -> tuple[Fraction, ...]:
+def _joint(cohort: Cohort, one: Contrast) -> tuple[tuple[Fraction, ...], float | None]:
     """The change and control's mean, their variances and their covariance, over units or whole
-    clusters (§4.1).
+    clusters (§4.1); and the degrees of freedom of clusters, None for Normal.
     """
     moves, base = one.moves / len(cohort.y), one.moves_base / len(cohort.y)
-    factors = [1.0, 1.0]
+    factors, df = [1.0, 1.0], None
     if cohort.cluster is not None:
         counts = [len(np.unique(cohort.cluster[on])) for on in (one.rests_on, one.base_rests_on)]
-        factors = [k / (k - 1) for k in counts]
+        factors, df = [k / (k - 1) for k in counts], float(min(counts) - 1)
         moves, base = (np.bincount(cohort.cluster, own) for own in (moves, base))
     # Divided by the largest and multiplied back, so that no square leaves the floats.
     size = float(max(np.abs(moves).max(), np.abs(base).max())) or 1.0
     moves, base = moves / size, base / size
     cov = math.sqrt(factors[0] * factors[1]) * float(moves @ base)
     squares = factors[0] * float(moves @ moves), factors[1] * float(base @ base), cov
-    return (
-        *map(Fraction, (one.change, one.base)),
-        *(Fraction(size) ** 2 * Fraction(own) for own in squares),
-    )
+    errors = (Fraction(size) ** 2 * Fraction(own) for own in squares)
+    return (Fraction(one.change), Fraction(one.base), *errors), df

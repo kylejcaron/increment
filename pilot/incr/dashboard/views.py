@@ -83,14 +83,14 @@ def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequ
     # How segments are corrected says nothing of rows for all units, where it can be refused.
     by_day = plan.replace(segment_correction=None, segment_fdr=None)
     trends = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
-    source = _read_once(data, by_day, list(columns), trends)
+    source, summed = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan))
     for column in columns:
         found = _most(views, f"{SEGMENTS} of {column}", source, plan, by=column)
         if found is not None:
             views.split(found)
-    for at, one in enumerate(trends):
-        held = data if at else source  # one query sums the days of one trend
+    for one in trends:
+        held = source if one == summed else data
         found = _most(views, f"{DAYS}, {one}", held, by_day, trend=one)
         if found is not None:
             views.days.append(found)
@@ -135,18 +135,21 @@ def of_results(results: Sequence[incr.Result]) -> Views:
     return views
 
 
-def _read_once(data: object, plan: incr.Spec, by: list[str], trends: list[str]) -> object:
-    """What a warehouse holds, summed in one query so that every view is of one moment.
+def _read_once(
+    data: object, plan: incr.Spec, by: list[str], trends: list[str]
+) -> tuple[object, str | None]:
+    """What a warehouse holds, summed in one query so that its views are of one moment.
 
+    One query sums the days of one trend, the first if it can; that one is given beside the sums.
     What cannot be summed, such as a quantile, is read again for each view.
     """
-    kept = _logged(data) or type(data).__module__.partition(".")[0] == "ibis"
-    for days in ({"trend": trends[0]} if trends else {}, {}) if kept else ():
-        try:
-            return incr.summarize(data, plan, by=by or None, **days)
-        except incr.IncrError:
-            continue  # the reading itself says what is wrong, if anything is
-    return data
+    if _logged(data) or type(data).__module__.partition(".")[0] == "ibis":
+        for trend in dict.fromkeys([*trends[:1], None]):
+            try:
+                return incr.summarize(data, plan, by=by or None, trend=trend), trend
+            except incr.IncrError:
+                continue  # the reading itself says what is wrong, if anything is
+    return data, None
 
 
 def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str) -> object:

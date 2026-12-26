@@ -93,18 +93,39 @@ class Health:
     def __repr__(self) -> str:
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
         remarks = [f"{reason}: {REASONS[reason]}" for reason in said]
-        return "\n".join([*aligned(as_text(self.rows, self._names())), *remarks])
+        counts = [_counted(row) for row in self.rows if isinstance(row, Check)]
+        return "\n".join(
+            [*aligned(as_text(self.rows, self._names())), *filter(None, counts), *remarks]
+        )
+
+
+def _counted(row: Check) -> str | None:
+    """The numbers behind a "mismatch" or a "warning", as one line."""
+    held, about = row.details, " ".join(filter(None, (row.check, row.segment)))
+    if row.finding not in ("mismatch", "warning"):
+        return None
+    if "rates" in held:
+        rates = (f"{arm} {rate:.3g}" for arm, rate in held["rates"].items())
+        return f"{about}: the trigger fired for this share of {', '.join(rates)}"
+    if "planned" in held:
+        grain = "clusters" if "clusters" in held else "units"
+        counts = ", ".join(f"{arm} {held[grain].get(arm, 0):,}" for arm in held["planned"])
+        planned = ", ".join(f"{100.0 * share:.4g}%" for share in held["planned"].values())
+        return f"{about}: {counts} {grain}; planned {planned}"
+    return f"{about}: {held['units']:,}" if "units" in held else None
 
 
 def check(data: object, spec: Spec | None = None, **given: object) -> Health:
     """Whether the data behind an analysis is in order, before its outcomes are read.
 
-    It takes what `incr.analyze` takes, and needs no metric; the columns of those it is given are
-    checked as `analyze` would. With `by=` every segment's arms are tested too, together at
-    the same chance of a false alarm as one test.
+    It takes what `incr.analyze` takes and leaves the metrics unread, so missing outcomes do not
+    matter. Only with a trigger are they read, for the last day of their events; leave out
+    `metrics=` if they are not in order yet. With `by=` every segment's arms are tested too,
+    together at the same chance of a false alarm as one test.
     """
     spec = (spec or Spec()).adding(**given)
-    spec = unmeasured(spec) if spec.metrics is None else spec
+    if spec.metrics is None or getattr(data, "trigger", None) is None:
+        spec = unmeasured(spec)
     own_read = _units.find(spec.design.kind, "read")
     needs = {metric.name: Needs(moments=False) for metric in spec.metrics or ()}
     reading = (own_read or read)(data, spec, {} if own_read else needs)

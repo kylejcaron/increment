@@ -70,7 +70,7 @@ thead th { color: var(--quiet); font-size: .85rem; font-weight: 500; white-space
 tbody th { font-weight: 600; white-space: nowrap; }
 tbody th small { font-weight: 400; }
 .group th { padding-top: 1.5rem; color: var(--quiet); font-size: .9rem; }
-.effects tbody th { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
+.effects tbody th { min-width: 9rem; white-space: normal; overflow-wrap: break-word; }
 .effects td:last-child { min-width: 11rem; }
 @media screen and (min-width: 60rem) { .effects td:nth-last-child(2) { white-space: nowrap; } }
 
@@ -106,11 +106,15 @@ details { margin: .6rem 0; }
 summary { cursor: pointer; color: var(--found); }
 dl { margin: .5rem 0; }
 dl > div { display: grid; grid-template-columns: 14rem 1fr; gap: .1rem 1rem; padding: .2rem 0; }
-dt { color: var(--quiet); }
+dt { color: var(--quiet); overflow-wrap: anywhere; }
 dd { margin: 0; overflow-wrap: anywhere; }
 .exact { padding: .25rem 0 .75rem; border-bottom: 1px solid var(--rule); }
 
 /* A phone: each result is a small card, its numbers under one another. */
+@media (max-width: 60rem) {
+  .forest { width: 120px; }
+  .effects td:last-child { min-width: 9rem; }
+}
 @media (max-width: 44rem) {
   .effects thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .effects, .effects tbody, .effects tr, .effects th, .effects td { display: block; }

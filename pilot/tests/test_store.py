@@ -1,8 +1,10 @@
 """`incr.Store`: results kept under an experiment's name, in a folder or in a warehouse."""
 
+import errno
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import ibis
@@ -12,6 +14,13 @@ import polars as pl
 import pytest
 
 pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+
+
+def no_links(*names):
+    """What `os.link` does on a disk without hard links."""
+    raise OSError(errno.ENOTSUP, "Operation not supported")
+
+
 METRICS = [incr.mean("y", role="primary", better="higher"), incr.mean("z")]
 BOTH = pytest.mark.parametrize("kind", ["folder", "duckdb", "sqlite", "schema"])
 
@@ -116,7 +125,10 @@ def test_a_name_that_is_taken_is_refused_and_the_kept_run_stays(store):
     assert store.load("checkout") == first and len(store.runs()) == 1
 
 
-def test_of_people_saving_a_name_at_the_same_moment_one_succeeds(tmp_path):
+@pytest.mark.parametrize("links", [True, False])
+def test_of_people_saving_a_name_at_the_same_moment_one_succeeds(tmp_path, monkeypatch, links):
+    if not links:
+        monkeypatch.setattr("incr.store.link", no_links)
     results = [result(float(at)) for at in range(8)]
 
     def save(kept):
@@ -130,6 +142,56 @@ def test_of_people_saving_a_name_at_the_same_moment_one_succeeds(tmp_path):
     assert outcomes.count("duplicate_run") == 7
     assert [incr.Store(tmp_path).load("checkout")] == [o for o in outcomes if o != "duplicate_run"]
     assert len(list(tmp_path.iterdir())) == 1
+
+
+@pytest.mark.parametrize("step", ["mkdir", "write_text", "touch", "replace"])
+def test_a_folder_that_cannot_be_written_is_refused_and_nothing_is_left(
+    tmp_path, monkeypatch, step
+):
+    def full(*args, **options):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("incr.store.link", no_links)
+    with monkeypatch.context() as broken, pytest.raises(incr.InvalidArgument) as raised:
+        broken.setattr(Path, step, full)
+        incr.Store(tmp_path).save(result(), "checkout", run="one")
+    assert raised.value.field == "place" and "No space" in raised.value.reason
+    assert not list(tmp_path.iterdir())
+    assert incr.Store(tmp_path).save(result(), "checkout", run="one") == "one"
+
+
+def test_two_saves_at_one_tick_of_the_clock_get_two_names(tmp_path, monkeypatch):
+    class Stopped(datetime):
+        @classmethod
+        def now(cls, zone):
+            return OFF
+
+    monkeypatch.setattr("incr.store.datetime", Stopped)
+    store = incr.Store(tmp_path)
+    assert store.save(result(), "checkout") != store.save(result(), "checkout")
+
+
+@BOTH
+@pytest.mark.parametrize("name", [None, 7, " ", "\ud800"])
+def test_a_name_that_is_no_text_is_refused_and_never_read_as_all_of_them(store, name):
+    kept = result()
+    store.save(kept, "checkout", run="one")
+    calls = {
+        "experiment": [store.load, store.history, lambda name: store.save(kept, name)],
+        "run": [lambda name: store.load("checkout", run=name)],
+    }
+    calls["run"].append(lambda name: store.save(kept, "checkout", run=name))
+    if name is None:  # left out: the last run, a name made here, and every experiment
+        calls["run"] = []
+    else:
+        calls["experiment"].append(store.runs)
+    for field, asked in calls.items():
+        for call in asked:
+            with pytest.raises(incr.InvalidArgument) as raised:
+                call(name)
+            assert (raised.value.code, raised.value.field) == ("invalid_option", field)
+            str(raised.value).encode()
+    assert len(store.runs()) == 1
 
 
 @pytest.mark.parametrize("created", [True, False])
@@ -265,6 +327,7 @@ OFF = datetime(2020, 1, 1, tzinfo=UTC)
         (lambda s: s.history("checkout", metric="q"), "unknown_metric", "metric"),
         (lambda s: s.history("checkout", metric="y", arm="c"), "invalid_option", "arm"),
         (lambda s: incr.Store(7), "invalid_option", "place"),
+        (lambda s: incr.Store(__file__).save(result(), "x"), "invalid_option", "place"),
         (lambda s: incr.Store("x", schema="y"), "conflicting_option", "schema"),
         (lambda s: incr.Store(POSTGRES, schema="s" * 64), "out_of_range", "schema"),
         (

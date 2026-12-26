@@ -190,7 +190,8 @@ SHARED = {
 @pytest.mark.parametrize("given", SHARED.values(), ids=SHARED)
 def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     given = {"arm": "arm", "control": "a"} | given
-    assert_same(incr.analyze(con.table("users"), **given), incr.analyze(USERS, **given))
+    found = incr.analyze(con.table("users"), **given)
+    assert_same(found, incr.analyze(USERS, **given), but=("skewed_segments",))  # needs every value
 
 
 ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")
@@ -232,7 +233,7 @@ def test_a_summary_made_in_the_warehouse_serves_every_split(con):
     summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
     for by in (None, "plan_known", "shop"):
         expected = incr.analyze(USERS, arm="arm", by=by, **given)
-        assert_same(incr.analyze(summary, by=by, **given), expected)
+        assert_same(incr.analyze(summary, by=by, **given), expected, but=("skewed_segments",))
 
 
 @pytest.mark.parametrize("call", [incr.analyze, incr.summarize])
@@ -764,13 +765,13 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
         incr.conversion("again", role="secondary"),
     ]
     metrics += [] if asked else [incr.quantile("orders", 0.7)]
-    units = data.units(keep=["shop"])
+    spec = incr.Spec(control="a", metrics=metrics, **asked)
+    units = data.units(spec)
     if stored == "table":
         copy = con.create_table("copied", units, overwrite=True)
     else:
         units.to_parquet(tmp_path / "units.parquet")
         copy = pl.read_parquet(tmp_path / "units.parquet")
-    spec = incr.Spec(control="a", metrics=metrics, **asked)
     skipping = spec.replace(metrics=[replace(one, missing="skip") for one in metrics])
     found = incr.analyze(copy, skipping, arm="arm")
     assert_same(found, incr.analyze(data, spec), but=("window_not_over",))
@@ -780,24 +781,52 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
 
 @pytest.mark.parametrize("trigger", [None, measure.occurred], ids=["all", "triggered"])
 @pytest.mark.parametrize("days", [None, 2])
-def test_a_copy_made_for_an_encouragement_has_its_uptake(days, trigger, logs):
+@pytest.mark.parametrize("way", ["frame", "table"])
+def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trigger, con, logs):
     """Some take up at the very instant of exposure, which no other measure counts."""
     events = logs[1]
-    took = measure.occurred(events, where=_.amount > 9.0)
     data = exposures(
         logs,
-        {"orders": measure.count(events, days=4), "took": took},
+        {
+            "orders": measure.count(events, days=4),
+            "took": measure.occurred(events, where=_.amount > 9.0),
+        },
         trigger=trigger and trigger(events, where=_.kind == "seen"),
     )
     design = incr.Encouragement(uptake="took", exclusion="none", cluster="shop", uptake_days=days)
     metric = incr.mean("orders")
-    found = incr.analyze(data, control="a", metrics=[metric], design=design)
-    skipping, design = replace(metric, missing="skip"), replace(design, uptake_days=None)
-    copy = data.units(design=replace(design, uptake_days=days)).to_polars()
-    copied = incr.analyze(copy, arm="arm", control="a", metrics=[skipping], design=design)
-    assert near(copied.rows, found.rows)
-    plain = data.units().to_polars()
-    assert plain["took"].to_list() != copy["took"].to_list()
+    spec = incr.Spec(control="a", metrics=[metric], design=design)
+    reads = spec.replace(
+        metrics=[replace(metric, missing="skip")], design=replace(design, uptake_days=None)
+    )
+
+    def read(units: pl.DataFrame) -> incr.Result:
+        rows = units if way == "frame" else con.create_table("made", units, overwrite=True)
+        return incr.analyze(rows, reads, arm="arm")
+
+    copy, plain = data.units(spec).to_polars(), data.units(keep="shop").to_polars()
+    assert near(read(copy).rows, incr.analyze(data, spec).rows)
+    assert near(read(copy.drop("exposed_day", "taken_day")).rows, read(copy).rows)
+    first = pl.int_range(pl.len()) == 0
+    changed = copy.with_columns(took=pl.when(first).then(1.0 - pl.col("took")).otherwise("took"))
+    counted = [dict(one.select("user", "took").iter_rows()) for one in (plain, copy)]
+    assert counted[0] != counted[1]
+    for wrong in (plain, plain.join(copy.select("user", "taken_day"), on="user"), changed):
+        with pytest.raises(IncrError) as caught:
+            read(wrong)
+        assert (caught.value.code, caught.value.field) == ("conflicting_option", "uptake")
+        assert "exposures.units(" in caught.value.route and "exposed_day" in caught.value.route
+
+
+def test_a_table_of_units_has_what_its_spec_needs(logs):
+    events = logs[1]
+    measures = {name: measure.count(events) for name in ("one", "two", "three")}
+    data = exposures(logs, measures)
+    spec = incr.Spec(control="a", metrics=[incr.mean("one")], by="shop")
+    base = {"user", "arm", "at", "exposed_day"}
+    assert set(data.units().columns) == base | set(measures)
+    assert set(data.units(spec).columns) == base | {"one", "shop"}
+    assert set(data.units(spec, keep=["two", "shop"]).columns) == base | {"one", "two", "shop"}
 
 
 def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
@@ -812,7 +841,8 @@ def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
     data = exposures(logs, measures)
     rows, reads = fetch_units(data, spec)
     assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
-    assert set(rows.column_names) == {"user", "arm", "at", "shop", "spend", "took"}
+    days = {"exposed_day", "taken_day"}
+    assert set(rows.column_names) == {"user", "arm", "at", "shop", "spend", "took"} | days
     given = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y", covariate="before")])
     rows, reads = fetch_units(con.table("users"), given)
     assert set(rows.column_names) == {"arm", "y", "before"}
@@ -849,15 +879,25 @@ def test_a_column_that_cannot_be_kept_is_refused(code, keep, con, logs):
 
 
 def test_units_that_an_analysis_would_refuse_are_not_copied(con, logs):
-    amounts_missing = exposures(logs, {"spend": measure.total(logs[1], "amount")})
-    torn = pl.concat([LOG, LOG[50:53].with_columns(arm=pl.lit("c"))])
-    con.create_table("torn_log", torn.to_arrow(), overwrite=True)
-    two_arms = exposures((con.table("torn_log"), logs[1]), {"n": measure.count(logs[1])})
-    for data, metric in ((amounts_missing, "spend"), (two_arms, "n")):
+    def logged(**other: object) -> tuple:
+        """The log with three units logged once more, otherwise."""
+        again = LOG[50:53].with_columns(**{name: pl.lit(one) for name, one in other.items()})
+        table = pl.concat([LOG, again]).to_arrow()
+        return con.create_table(f"torn_{next(iter(other))}", table, overwrite=True), logs[1]
+
+    count = {"n": measure.count(logs[1])}
+    clustered = incr.Randomized(cluster="shop")
+    two_arms = exposures(logged(arm="c"), count)
+    for data, design in (
+        (exposures(logs, {"n": measure.total(logs[1], "amount")}), incr.Randomized()),
+        (two_arms, incr.Randomized()),
+        (exposures(logged(shop="elsewhere"), count, conflicting="skip"), clustered),
+    ):
+        spec = incr.Spec(control="a", metrics=[incr.mean("n")], design=design)
         with pytest.raises(IncrError) as copying:
-            data.units()
+            data.units(spec)
         with pytest.raises(IncrError) as reading:
-            incr.analyze(data, control="a", metrics=[incr.mean(metric)])
+            incr.analyze(data, spec)
         assert str(copying.value) == str(reading.value)
     assert replace(two_arms, conflicting="skip").units().count().execute() > 100
 

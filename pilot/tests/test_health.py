@@ -1,5 +1,6 @@
 """The arms' sizes by segment, by day and from counts, and what is known of a trigger."""
 
+import dataclasses
 import datetime as dt
 import math
 from fractions import Fraction
@@ -108,8 +109,11 @@ def test_a_summary_answers_as_its_table_does():
 
 
 @pytest.mark.parametrize("library", LIBRARIES)
-def test_the_question_needs_no_metric(library):
+def test_the_question_needs_no_metric_and_no_outcome(library):
     data, spec = LIBRARIES[library](TABLE), SPEC.replace(metrics=None)
+    unread = SPEC.replace(metrics=[incr.mean("spend"), incr.conversion("not there")])
+    early = LIBRARIES[library](TABLE.with_columns(spend=pl.lit(None, pl.Float64)))
+    assert health.check(early, unread).rows == health.check(data, SPEC).rows
     for given in ({}, {"by": "segment"}):
         assert health.check(data, spec, **given).rows == health.check(data, SPEC, **given).rows
     with pytest.raises(incr.InvalidArgument) as caught:
@@ -140,7 +144,14 @@ def test_a_warehouse_needs_no_metric_either():
     days = {"start": DAY, "end": DAY + dt.timedelta(days=5)}
     days |= {"observed_through": DAY + dt.timedelta(days=6)}
     log = incr.Exposures(table, unit="unit", arm="arm", exposed="day", measures={}, **days)
-    assert health.check(log, control="control", design=SOUND).rows[0] == found[0]
+    given = {"control": "control", "design": SOUND}
+    assert health.check(log, **given).rows[0] == found[0]
+    events = incr.measure.Events(table, time="day")
+    seen = {"n": incr.measure.count(events)}
+    log = dataclasses.replace(log, measures=seen, trigger=incr.measure.occurred(events))
+    for metrics, named in ((None, []), ([incr.mean("n")], ["n"])):
+        rows = health.check(log, metrics=metrics, **given).rows
+        assert [row.metric for row in rows if row.check == "trigger_days"] == named
 
 
 def test_a_segments_level_is_its_part_of_a_thousandth():
@@ -166,7 +177,7 @@ def test_a_unit_with_many_days_is_one_unit_and_a_segment_may_be_missing():
 def test_a_question_nobody_raised_is_not_one_without_an_answer():
     undeclared = health.check(TABLE, SPEC.replace(design=None, unit=None))
     assert [(row.check, row.finding, row.reason) for row in undeclared.rows] == [
-        ("arm_sizes", "unavailable", "scheme_not_declared"),
+        ("arm_sizes", "unavailable", "allocation_not_declared"),
         ("unassigned_units", "consistent", None),
         ("units_in_two_arms", "unavailable", "not_recorded"),
         ("trigger", "not_asked", "no_trigger"),
@@ -217,9 +228,10 @@ def test_a_day_with_nobody_in_an_arm_and_a_plan_nobody_declared():
     assert (first.share, first.share_lower, first.units) == (None, None, 0)
 
 
-def triggered(monkeypatch, trigger, shares=HALF, scheme="blocked"):
+def triggered(monkeypatch, trigger, treatment=100):
     """The rows about a trigger, whose source is a warehouse's reader."""
-    assigned = Arms({"control": 100, "treatment": 100}, shares=shares, scheme=scheme, mixed=3)
+    units = {"control": 100, "treatment": treatment}
+    assigned = Arms(units, shares=HALF, scheme="blocked", mixed=3)
     reading = Reading((), "control", assigned, {}, trigger=trigger)
     monkeypatch.setattr(health, "read", lambda data, spec, needs: reading)
     rows = health.check(None).rows
@@ -257,12 +269,29 @@ def test_a_trigger_of_one_arm_and_one_nobody_can_count(monkeypatch):
     assert rows["trigger_rates", None].reason == "silent_arm"
     assert rows["trigger_feed", None].reason == "not_certified"
     lost = Trigger(Arms({}, shares=HALF, unchecked="not_counted"), days={}, feeds={})
+    small = Trigger(Arms({"control": 20}, shares=HALF), days={}, feeds={})
+    rates = triggered(monkeypatch, small, treatment=0)["trigger_rates", None]
+    assert (rates.finding, rates.details) == ("described", {"rates": {"control": 0.2}})
     rows = triggered(monkeypatch, lost)
     for check in ("triggered_arm_sizes", "trigger_rates"):
         assert (rows[check, None].finding, rows[check, None].reason) == (
             "unavailable",
             "not_counted",
         )
+
+
+def test_what_is_wrong_is_printed_with_its_counts(monkeypatch):
+    found = str(health.check(TABLE, SPEC, by="segment"))
+    assert "arm_sizes us: control 360, treatment 240 units; planned 50%, 50%" in found
+    assert "arm_sizes eu:" not in found
+    shops = Arms({"a": 90_000, "b": 9}, {"a": 1_200, "b": 1}, 12, 0, {"a": 0.75, "b": 0.25})
+    silent = Trigger(Arms({"b": 9}, shares=shops.shares), days={}, feeds={})
+    reading = Reading((), "a", shops, {}, trigger=silent)
+    monkeypatch.setattr(health, "read", lambda data, spec, needs: reading)
+    found = str(health.check(None))
+    assert "arm_sizes: a 1,200, b 1 clusters; planned 75%, 25%" in found
+    assert "unassigned_units: 12" in found and "units_in_two_arms:" not in found
+    assert "trigger_rates: the trigger fired for this share of a 0, b 1" in found
 
 
 def by_day(data=TABLE, **given):

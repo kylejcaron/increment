@@ -23,6 +23,7 @@ from incr.tables import aligned, as_frame, as_text
 
 FLOOR = 0.05  # the least chance the logging policy may give an action it ever takes
 LEAST = 20  # units, and effective units at every decision, below which intervals miss too often
+RARE = 10  # units with an uncommon reward under a policy, below which too few show what is rare
 CLOSE = 1e-9  # how far a recorded probability may be from the policy's, relative to it
 # The bookkeeping of a log: roles of `read` whose column may be absent under its usual name.
 BOOKKEEPING = {
@@ -35,6 +36,8 @@ BOOKKEEPING = {
 REASONS = {
     "few_units": f"there are fewer than {LEAST} units",
     "too_uneven_weights": f"at some decision the weights leave fewer than {LEAST} effective units",
+    "rare_rewards": f"under one of the policies fewer than {RARE} units have a reward other than "
+    "the most common one",
 }
 
 
@@ -271,7 +274,8 @@ def compare(trace: Trace, target: Policy, reference: Policy, *, alpha: float = 0
 
     Units are independent, however their own decisions depend on each other. The interval is
     approximate and needs many units: under 20, or weights worth fewer at any decision, it is
-    withheld. It holds for one look at a finished log.
+    withheld, and so it is when fewer than 10 units have an uncommon reward, such as a purchase.
+    Skewed amounts need far more. It holds for one look at a finished log.
     """
     alpha = check_alpha(alpha)
     if not isinstance(trace, Trace):
@@ -294,6 +298,8 @@ def compare(trace: Trace, target: Policy, reference: Policy, *, alpha: float = 0
         reason = "few_units"
     elif min(one.units.min(), other.units.min()) < LEAST:
         reason = "too_uneven_weights"
+    elif min(_uncommon(trace.reward, chance) for chance in chances) < RARE:
+        reason = "rare_rewards"
     values = [centre + size * found.mean for found in (one, other)]
     columns = [*values, one.units, other.units, one.largest, other.largest]
     columns += [trace.propensity.min(axis=0), np.minimum(*chances).min(axis=0)]
@@ -355,6 +361,13 @@ def _weighted(trace: Trace, chance: np.ndarray, reward: np.ndarray) -> _Weighted
         largest = np.exp(top)
     mean = (share * reward).sum(axis=0)
     return _Weighted(mean, units, largest, share * (reward - mean))
+
+
+def _uncommon(reward: np.ndarray, chance: np.ndarray) -> int:
+    """The units a policy could have led to a reward other than its most common one."""
+    reached = np.logical_and.accumulate(chance > 0.0, axis=1)
+    values, counts = np.unique(reward[reached], return_counts=True)
+    return int(((reward != values[counts.argmax()]) & reached).any(axis=1).sum())
 
 
 def _taken(trace: Trace, policy: Policy, who: str) -> np.ndarray:

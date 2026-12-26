@@ -102,6 +102,52 @@ def test_a_window_is_over_by_the_last_day_with_a_value():
     assert arms(completed)[-1] == (2, 3, 2, 6)
 
 
+# Whole-number days -3 to 0, exposures from -3; y ends a day before w, `act` has gaps, and exposures lie within a day.
+UNEVEN = [
+    ("c", 0.5, (4, 6, 6, None), (2, 3, 2, 1), (None, 0, 0, 0)),
+    ("c", 0.5, (8, 4, 1, None), (1, 3, 1, 1), (0, 1, 0, 0)),
+    ("c", 2.5, (9, 9, 9, None), (9, 9, 2, 3), (1, 1, 0, None)),
+    ("c", 9.5, (9, 9, 9, None), (9, 9, 9, 9), (1, 1, 1, 1)),  # after the table ends
+    ("t", 0.5, (3, 5, 2, None), (2, 2, 1, 1), (None, 0, 1, 0)),
+    ("t", 0.5, (7, 2, 2, None), (3, 2, 1, 1), (0, None, 0, 0)),
+    ("t", 2.5, (9, 9, 9, None), (9, 9, 4, 1), (1, 1, 0, 0)),
+]
+
+
+def test_gaps_late_exposures_and_columns_that_end_early_by_hand():
+    rows = [
+        (at, arm, seen - 3, number - 3, *cells)
+        for at, (arm, seen, *columns) in enumerate(UNEVEN)
+        for number, cells in enumerate(zip(*columns, strict=True))
+    ]
+    data = pl.DataFrame(rows, schema=["unit", "arm", "seen", "day", "y", "w", "act"], orient="row")
+    given = {"missing": "zero"}
+    metrics = [
+        incr.mean("w", **given),
+        incr.conversion("act", **given),
+        incr.ratio("y", "w", days=2, **given),
+        incr.ratio("w", "y", days=2, **given),
+    ]
+    third = pytest.approx(1 / 3)
+    whole = incr.analyze(data, metrics=metrics, **KEYS)
+    assert arms(whole) == [
+        (3, pytest.approx(19 / 3), 3, 6),
+        (3, third, 3, third),
+        (
+            2,
+            pytest.approx(22 / 9),
+            2,
+            pytest.approx(17 / 9),
+        ),  # who entered on day -1 lacks a day of y
+        (2, pytest.approx(9 / 22), 2, pytest.approx(9 / 17)),
+    ]
+    last = incr.analyze(data, metrics=metrics, trend="completed", **KEYS).row(metric="y/w", date=0)
+    # Control's totals are 10 over 5 and 12 over 4: residuals of 20/9 about a ratio of 22/9.
+    far = math.exp(1.959963984540054 * (20 / 9) / 11)
+    assert last.control_lower == pytest.approx(22 / 9 / far)
+    assert last.control_upper == pytest.approx(22 / 9 * far)
+
+
 def test_a_units_total_is_exact():
     units = [(arm, 1, days) for arm in "ct" for days in ((2**53, 1, 1), (0, 0, 2))]
     row = incr.analyze(table(units, 1), metrics=[incr.mean("y")], **KEYS).rows[0]
@@ -209,7 +255,7 @@ def test_how_the_table_is_written_does_not_show(change, trend):
 @pytest.mark.parametrize(
     ("write", "shown"),
     [
-        (lambda n: n + 2**62, 2**62),
+        (lambda n: n + 99_993, 99_993),  # the last of them is 100,000
         (lambda n: n.cast(pl.Float64), 0.0),
         (lambda n: n.cast(pl.UInt8), 0),
         (lambda n: pl.format("d{}", n + 9), "d9"),  # d10 comes after d9
@@ -298,6 +344,63 @@ def test_notes_say_what_is_thin_and_what_is_left_out():
     ]
 
 
+@pytest.mark.parametrize("few", ["c", "t"])
+def test_a_day_is_thin_when_either_arm_is(few):
+    units = [(few if at < 49 else {"c": "t", "t": "c"}[few], 1, (at, 2)) for at in range(120)]
+    given = {"metrics": [incr.mean("y")], "trend": "daily"}
+    notes = incr.analyze(table(units, 1), **given, **KEYS).notes
+    assert [(note.code, note.details["days"]) for note in notes] == [
+        ("small_days", [FIRST.isoformat()])  # nothing varies on the second day
+    ]
+    split = incr.analyze(random_table(), **given, by="place", **KEYS).notes
+    assert {note.code for note in split} == {"small_days"}
+
+
+def test_units_who_entered_before_the_table_begins_are_noted():
+    metrics = [incr.mean("y"), incr.mean("y", days=2, name="two"), incr.retention("act", (3, 5))]
+    cut = random_table().filter(pl.col("day") >= day(3))
+    before = random_table().filter(pl.col("seen") < day(3)).unique("unit")["arm"].value_counts()
+    before = {arm: before.filter(pl.col("arm") == arm)["count"].item() for arm in "ct"}
+
+    def noted(result) -> dict:
+        found = [note for note in result.notes if note.code == "table_starts_late"]
+        return {note.metric: note.details for note in found}
+
+    for trend in (None, "cumulative", "completed"):
+        said = noted(incr.analyze(cut, metrics=metrics, trend=trend, **KEYS))
+        # Days 3 and 4 after exposure are all there for retention.
+        assert said.keys() == {"y", "two"}
+        assert said["y"] == {"entered_before": before, "units": {"c": 120, "t": 120}}
+        assert not noted(incr.analyze(random_table(), metrics=metrics, trend=trend, **KEYS))
+    # Of eight days only the first arrivals' are over; a cumulative row counts the others too.
+    for trend, count in ((None, sum(random_table()["seen"] == FIRST) / 8), ("cumulative", None)):
+        said = noted(incr.analyze(cut, metrics=[incr.mean("y", days=8)], trend=trend, **KEYS))
+        assert sum(said["y"]["entered_before"].values()) == (count or sum(before.values()))
+    assert not noted(incr.analyze(cut, metrics=metrics[:2], trend="daily", **KEYS))
+    summary = incr.summarize(cut, metrics=metrics, **KEYS)
+    assert noted(incr.analyze(summary, control="c")).keys() == {"y", "two"}
+
+
+def test_an_arm_no_float_holds_does_not_stop_the_other_rows():
+    huge = [(arm, 1, (value,)) for arm in "ct" for value in (1.0, -1.0, 1e-310)]
+    wide = [(arm, 1, (value,)) for arm in "ct" for value in (1.0, -0.999999)]
+    plain = [(arm, 1, (value,)) for arm in "ct" for value in (4, 5, 7)]
+    parts = [
+        table(units, 1).with_columns(place=pl.lit(place), unit=place + pl.col("unit"))
+        for place, units in {"huge": huge, "wide": wide, "plain": plain}.items()
+    ]
+    metrics = [incr.mean("y")]
+    result = incr.analyze(pl.concat(parts), metrics=metrics, by="place", trend="daily", **KEYS)
+    wide, plain = (result.row(segment=place) for place in ("wide", "plain"))
+    assert wide.control == pytest.approx(5e-7) and wide.control_lower is None
+    assert plain.lift == 0 and plain.control_lower < 16 / 3 < plain.control_upper
+
+
+def test_a_window_longer_than_any_number_of_days_is_over_for_nobody():
+    row = incr.analyze(table(), metrics=[incr.mean("y", days=2**70)], **KEYS).rows[0]
+    assert row.reason == "no_values"
+
+
 def test_a_summary_holds_whole_windows_of_a_table_of_days():
     metrics, days = [incr.mean("y", days=3)], {k: v for k, v in KEYS.items() if k != "control"}
     summary = incr.summarize(random_table(), metrics=metrics, by=["place"], **days, control="c")
@@ -317,6 +420,10 @@ def test_a_summary_holds_whole_windows_of_a_table_of_days():
 
 def changed(**columns):
     return lambda df: df.with_columns(**columns)
+
+
+def as_number(name: str) -> pl.Expr:
+    return pl.col(name).dt.to_string("%Y%m%d").cast(pl.Int64)
 
 
 ROW = pl.int_range(pl.len())
@@ -343,6 +450,21 @@ REFUSED = [
         changed(day=pl.when(SECOND).then(pl.lit("d01")).otherwise(pl.lit("d1"))),
         {},
     ),
+    ("invalid_option", "date", changed(day=pl.format("{}T06:00", "day")), {}),
+    (
+        "invalid_option",
+        "date",
+        changed(day=pl.when(SECOND).then(pl.lit("week1")).otherwise(pl.format("d{}", ROW))),
+        {},
+    ),
+    ("invalid_option", "date", changed(day=pl.lit(2**63, pl.UInt64)), {}),
+    ("invalid_option", "date", changed(day=pl.col("day").dt.epoch("s")), {}),
+    ("invalid_option", "date", changed(day=pl.lit(100_001)), {}),
+    ("invalid_option", "date", changed(day=pl.lit(-(2**63))), {}),
+    ("invalid_option", "date", changed(day=as_number("day")), {}),
+    ("invalid_option", "date", changed(day=as_number("day").cast(pl.Float64)), {}),
+    ("invalid_option", "date", changed(day=pl.format("day{}", as_number("day"))), {}),
+    ("invalid_option", "exposed", changed(day=ROW, seen=as_number("seen")), {}),
     ("invalid_option", "exposed", changed(seen=pl.lit(3)), {}),
     ("missing_option", "exposed", None, {"exposed": None, "trend": "daily"}),
     (

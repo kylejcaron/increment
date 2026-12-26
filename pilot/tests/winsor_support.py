@@ -7,8 +7,9 @@ import functools
 import types
 
 from .compare_support import outside
-from .plain_support import OUTSIDE, Declared, Plain
+from .plain_support import OUTSIDE, Plain
 from .plain_support import _calls as calls
+from .today_support import Declared
 
 SKIPPED_CALLS = {
     **calls(
@@ -47,9 +48,14 @@ SKIPPED_CALLS = {
 }
 
 
+ALLOWED = {
+    "path.mixed_cuped_with_caps": {r"panel_windowed": "a covariate works beside a window"},
+}
+
+
 class Winsor(Plain):
     name = "winsor"
-    skipped, allowed = SKIPPED_CALLS, {}
+    skipped, allowed = SKIPPED_CALLS, ALLOWED
     outside = [
         *outside(
             (

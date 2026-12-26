@@ -14,7 +14,7 @@ from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Cell, Decision, Ke
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.numerics import down, p_value
-from incr.sample_ratio import UNDECLARED, SampleRatio
+from incr.sample_ratio import SampleRatio
 from incr.spec import GOOD, Spec
 
 EXACT = frozenset({"exact", "score"})  # the methods of a row whose test is the finite-sample one
@@ -224,7 +224,7 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
 
 
 def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: bool) -> Row:
-    """The row with the plan's own fields: role, side and finding.
+    """The row with the plan's own fields: role, side, finding, and why it is not selected.
 
     `metric` is None for a row that is about none; `lost`: it was up for selection and not selected.
     """
@@ -245,7 +245,10 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
         finding = "better" if row.direction == better else "worse"
     # A statistic of your own chose its test itself.
     side = None if row.scale == "own" else test.side
-    return replace(row, role=metric and metric.role, alternative=side, finding=finding)
+    # Its own interval says otherwise, so the row must say why it is inconclusive.
+    reason = row.reason or ("not_selected" if lost and row.rejected else None)
+    role = metric and metric.role
+    return replace(row, role=role, alternative=side, finding=finding, reason=reason)
 
 
 # The decision (§4.3)
@@ -275,7 +278,9 @@ def decide(spec: Spec, rows: Sequence[Row], sizes: SampleRatio) -> Decision:
         return _decision("not_evaluated", arms | {"guardrail_unavailable"})
     if any(not row.rejected or row.direction != metrics[row.key.metric].better for row in guards):
         return _decision("block", arms | {"guardrail_inconclusive"})
-    return _decision("block" if arms else "pass", arms)
+    if "allocation_mismatch" in arms:
+        return _decision("block", arms)
+    return _decision("not_evaluated" if arms else "pass", arms)  # unchecked is not broken
 
 
 def _decision(verdict: str, reasons: set[str]) -> Decision:
@@ -301,5 +306,5 @@ def _arm_reasons(sizes: SampleRatio) -> set[str]:
         return set()
     if sizes.finding == "mismatch":
         return {"allocation_mismatch"}
-    declarable = sizes.reason in UNDECLARED
-    return {"allocation_not_declared" if declarable else "allocation_not_checked"}
+    declared = sizes.reason != "allocation_not_declared"
+    return {"allocation_not_checked" if declared else "allocation_not_declared"}

@@ -2,6 +2,7 @@
 what one look owes the next, and every refusal with a route that works.
 """
 
+import json
 import math
 from itertools import product
 
@@ -11,7 +12,7 @@ import polars as pl
 import pytest
 from incr.cells import Test
 from incr.moments import centred
-from incr.sequential.boundary import LEAST, Boundary, contrast
+from incr.sequential.boundary import LEAST, Boundary, contrast, least
 from incr.sequential.counts import Counts
 
 Test.__test__ = False  # not one of pytest's
@@ -108,7 +109,7 @@ def test_the_set_is_every_lift_within_the_boundary(kind, covariate):
     boundary = Boundary.tuned(alpha, expected, units)
     x = boundary.information
     bound = (1 + 1 / x) * (math.log(1 + x) - 2 * math.log(alpha))
-    made = contrast(kind, tuple(map(centred, arms)), covariate, boundary, alpha)
+    made = contrast(kind, tuple(map(centred, arms)), covariate, boundary, alpha, alpha)
     ((lower, upper),) = made.cut(Test(alpha)).pieces
     assert lower < float(made.lift) < upper
     for end in (lower, upper):
@@ -139,24 +140,28 @@ def test_a_ratio_waits_for_the_less_certain_of_its_denominators():
     boundary = Boundary.tuned(0.05, 80, 80)
     assert 4 * 40 > boundary.square(0.05) > 4 * 40 * boundary.square(0.05) / 4000
     for arms in ((steady, shaky), (shaky, steady)):
-        made = contrast("ratio", pair(*((y, w) for w in arms), ("y", "w")), None, boundary, 0.05)
+        made = contrast(
+            "ratio", pair(*((y, w) for w in arms), ("y", "w")), None, boundary, 0.05, 0.05
+        )
         assert float(made.steady) == pytest.approx(4 * 40)
     # Values that follow their denominator tell two ratios apart far better than it is known.
     sharp = pair((shaky + y / 1e3, shaky), (shaky * 2 + y / 1e3, shaky), ("y", "w"))
-    made = contrast("ratio", sharp, None, boundary, 0.05)
+    made = contrast("ratio", sharp, None, boundary, 0.05, 0.05)
     assert made.log_e(Test(0.05)) == boundary.log_e(made.steady)
 
 
 def test_evidence_counts_only_on_the_side_tested():
     lower, higher = np.arange(30.0), np.arange(30.0) + 20
-    made = contrast("mean", pair(lower, higher), None, FAIR, 0.05)
+    made = contrast("mean", pair(lower, higher), None, FAIR, 0.05, 0.05)
     assert made.log_e(Test(0.05, "greater")) == made.log_e(Test(0.05)) > 0
     assert made.log_e(Test(0.05, "less")) == -math.inf
 
 
 def test_a_one_sided_member_of_a_family_spends_its_level_once():
     """Its set must hold the null exactly when its evidence does not reach the level."""
-    made = contrast("mean", pair(np.arange(30.0) + 50, np.arange(30.0) + 58), None, FAIR, 0.05)
+    made = contrast(
+        "mean", pair(np.arange(30.0) + 50, np.arange(30.0) + 58), None, FAIR, 0.05, 0.05
+    )
     for use in ("member", "selected"):
         cut = made.cut(Test(0.04, "greater", use=use))
         assert cut.pieces[0][0] == made.cut(Test(0.04)).pieces[0][0]
@@ -167,20 +172,41 @@ def test_a_one_sided_member_of_a_family_spends_its_level_once():
 
 
 def test_where_control_may_be_negative_only_some_margins_say_which_way_it_moved():
-    made = contrast("mean", pair(np.arange(30.0) - 14, np.arange(30.0) + 30), None, FAIR, 0.05)
+    made = contrast(
+        "mean", pair(np.arange(30.0) - 14, np.arange(30.0) + 30), None, FAIR, 0.05, 0.05
+    )
     ways = [made.cut(Test(0.05, null=null)) for null in (-0.2, 0.0, 0.2)]
     assert all(way.rejected for way in ways)
     assert [way.direction for way in ways] == ["higher", "higher", None]
+
+
+def test_one_end_stays_on_its_side_where_control_is_below_zero():
+    made = contrast(
+        "mean", pair(np.arange(30.0) - 90, np.arange(30.0) - 50), None, FAIR, 0.05, 0.05
+    )
+    both = made.cut(Test(0.1)).pieces[0]  # a higher treatment is a lift below the one estimated
+    assert made.cut(Test(0.05, "greater")).pieces == ((None, both[1]),)
+    assert made.cut(Test(0.05, "less")).pieces == ((both[0], None),)
+
+
+def test_a_look_is_tuned_to_the_units_of_both_arms():
+    row = look(metrics=[SPEND], sequential=ROUGH).row()
+    one, other = (TABLE.filter(arm=arm)["spend"].to_numpy() for arm in "ab")
+    square = 0.0
+    for end in (row.lift_lower, row.lift_upper):
+        error = (one.var() / len(one)) * (1 + end) ** 2 + other.var() / len(other)
+        square = (other.mean() - (1 + end) * one.mean()) ** 2 / error
+        assert square == pytest.approx(float(Boundary.tuned(0.05, N, N).square(0.05)), rel=1e-9)
 
 
 def test_with_nothing_in_control_only_the_side_of_the_gap_is_known():
     """Control's mean is 0, so any lift leaves the gap as it is: above 0, all are ruled out or none."""
     flat, above = np.tile([-1.0, 1.0], 20), np.tile([-1.0, 1.2], 20)
     boundary = Boundary.tuned(0.05, 80, 80)
-    made = contrast("mean", pair(flat, above), None, boundary, 0.05)
+    made = contrast("mean", pair(flat, above), None, boundary, 0.05, 0.05)
     assert made.lift is None
     assert made.cut(Test(0.05, "less")).pieces == made.cut(Test(0.1)).pieces
-    below = contrast("mean", pair(flat, flat - 5), None, boundary, 0.05)
+    below = contrast("mean", pair(flat, flat - 5), None, boundary, 0.05, 0.05)
     assert below.cut(Test(0.05, "greater")).pieces == ((None, None),)
 
 
@@ -210,6 +236,14 @@ def test_a_true_null_is_seldom_rejected_at_any_look(skewed):
     bound = [float(Boundary.tuned(0.05, 200, int(units)).square(0.05)) for units in looks]
     wrong = ((square > bound) & (np.minimum(n0, n1) >= LEAST)).any(axis=1).mean()
     assert wrong <= 0.05 + 3 * math.sqrt(0.05 * 0.95 / paths)
+
+
+def test_a_stricter_level_needs_more_units_before_a_verdict():
+    assert [least(level) for level in (0.5, 0.05, 0.005, 0.0005)] == [20, 20, 40, 80]
+    assert 20 < least(0.02) < 40 and least(5e-324) > least(1e-300)
+    arms = pair(np.arange(39.0), np.arange(39.0))
+    reasons = [contrast("mean", arms, None, FAIR, 0.05, at).reason for at in (0.05, 0.005)]
+    assert reasons == [None, "too_few_units"]
 
 
 def test_an_arm_needs_twenty_units_and_no_look_is_lost_before():
@@ -330,6 +364,11 @@ def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
         )
     assert pair.cut(Test(0.05, "greater")).pieces == ((lower, None),)
     assert pair.cut(Test(0.05, "less")).pieces == ((-1.0, upper),)
+    kept = Counts((300, 1000), (285, 1000), None).cut(Test(0.05, "greater", null=-0.5))
+    assert (kept.rejected, kept.direction) == (
+        True,
+        "higher",
+    )  # lower than control, within a margin
     assert Counts((0, 20), (5, 20), None).cut(Test(0.05)).pieces[0][1] is None
     assert Counts((1, 5), (2, 5), None).cut(Test(1e-9)).pieces[0][1] > 1e9
     assert Counts((5, 20), (0, 20), None).cut(Test(0.05)).pieces[0][0] == -1.0
@@ -450,10 +489,11 @@ IS_FIRST = pl.col("id") == FIRST
 OTHER_ARM = pl.when(pl.col("arm") == "a").then(pl.lit("b")).otherwise(pl.lit("a"))
 CHANGES = {
     "arm": TABLE.with_columns(arm=pl.when(IS_FIRST).then(OTHER_ARM).otherwise("arm")),
-    "values": TABLE.with_columns(bought=pl.col("bought") ^ IS_FIRST),
-    "missing": TABLE.filter(~IS_FIRST),
+    "value": TABLE.with_columns(bought=pl.col("bought") ^ IS_FIRST),
+    "gone": TABLE.filter(~IS_FIRST),
     "renamed": TABLE.with_columns(id=pl.when(IS_FIRST).then(-1).otherwise("id")),
-    "order": pl.concat([TABLE, TABLE.filter(IS_FIRST).with_columns(id=pl.lit(-1, pl.Int64))]),
+    "came before": pl.concat([TABLE, TABLE.filter(IS_FIRST).with_columns(id=pl.lit(-1, pl.Int64))]),
+    "all gone": TABLE.head(0),
 }
 
 
@@ -467,26 +507,69 @@ def test_the_two_zeros_are_one_number():
 
 @pytest.mark.parametrize("change", CHANGES)
 def test_what_a_look_has_read_may_not_change(change):
+    first = look(until(9))
     with pytest.raises(incr.InvalidData) as refused:
-        incr.analyze(CHANGES[change], previous=look(until(9)))
-    said = "missing" if change == "renamed" else change
+        incr.analyze(CHANGES[change], previous=first)
     assert (refused.value.code, refused.value.field) == ("changed_look", "data")
-    assert refused.value.details == {"changed": said, "unit_number": 1} and str(FIRST) not in str(
-        refused.value
-    )
+    assert refused.value.details == {"first_unit": 1, "last_unit": first.look["units"]}
+    assert "previous=<an earlier look" in refused.value.route
+    assert repr(FIRST) not in str(refused.value).replace("first_unit", "")
+
+
+def test_a_change_is_placed_among_a_thousand_units_of_which_the_file_names_none(tmp_path):
+    """The last thousand takes in the units that do not fill another, as few would give each away."""
+    n = 3400
+    table = pl.DataFrame({"id": range(n), "day": range(n), "arm": ["a", "b"] * (n // 2)})
+    table = table.with_columns(bought=pl.col("id") % 7 == 0)
+    first = look(table)
+    for unit, places in ((0, (1, 1000)), (1000, (1001, 2000)), (3399, (2001, 3400))):
+        changed = table.with_columns(bought=pl.col("bought") ^ (pl.col("id") == unit))
+        with pytest.raises(incr.InvalidData) as refused:
+            incr.analyze(changed, previous=first)
+        assert tuple(refused.value.details.values()) == places
+    first.save(tmp_path / "all")
+    look(table.head(1999)).save(tmp_path / "fewer")
+    fewer, whole = (json.loads((tmp_path / name).read_text()) for name in ("fewer", "all"))
+    assert len(str(whole)) - len(str(fewer)) < 200  # it grows with thousands, not with units
+    assert incr.load(tmp_path / "all") == first
+
+
+def test_a_day_that_was_not_over_costs_one_look_and_not_the_sequence():
+    morning = TABLE.filter((pl.col("day") < 9) | (pl.col("day") == 9) & (pl.col("id") % 2 == 1))
+    yesterday = look(until(8))
+    today = incr.analyze(morning, previous=yesterday)
+    with pytest.raises(incr.InvalidData):
+        incr.analyze(until(10), previous=today)
+    assert incr.analyze(until(10), previous=yesterday).rows == look(until(10)).rows
+
+
+def test_a_gap_in_a_covariate_has_a_way_on_at_every_look():
+    metric = incr.mean("spend", covariate="pre")
+    gap = TABLE.with_columns(pre=pl.when(pl.col("day") == 15).then(None).otherwise("pre"))
+    first = look(until(9), [metric], ROUGH)
+    with pytest.raises(incr.InvalidData) as refused:
+        incr.analyze(gap, previous=first)
+    assert refused.value.code == "missing_values" and "data=" in refused.value.route
+    declared = [incr.mean("spend", covariate="pre", covariate_missing="zero")]
+    filled = incr.analyze(gap.with_columns(pl.col("pre").fill_null(0)), previous=first)
+    assert filled.row().lift == look(gap, declared, ROUGH).row().lift
 
 
 def test_an_edited_file_is_noticed(tmp_path):
     path, first = tmp_path / "look", look(until(9), alpha=0.05)
     frozen = incr.analyze(until(9), previous=first, freeze="bought")
-    kept = first.look["marks"]
+    units = str(first.look["units"])
     for saved, old, new, code in (
         (first, '"alpha": 0.05', '"alpha": 0.2', "changed_look"),
-        (frozen, '"bought": ' + str(first.look["units"]), '"bought": 9', "changed_look"),
-        (first, kept, kept[:-8], "unreadable"),
+        (first, f'"units": {units}', '"units": -1', "changed_look"),
+        (first, first.look["blocks"][0], "0" * 64, "changed_look"),
+        (frozen, f'"bought": {units}', '"bought": 9', "changed_look"),
+        (first, '"blocks"', '"block"', "unreadable"),
     ):
         saved.save(path)
-        path.write_text(path.read_text().replace(old, new))
+        text = path.read_text()
+        assert old in text
+        path.write_text(text.replace(old, new))
         with pytest.raises(incr.InvalidData) as refused:
             incr.analyze(TABLE, previous=incr.load(path))
         assert (refused.value.code, refused.value.field) == (code, "previous")
@@ -496,7 +579,7 @@ def test_a_frozen_metric_keeps_its_evidence_while_the_others_go_on():
     metrics = [incr.conversion("bought", role="secondary"), CLICK]
     first = look(until(9), metrics)
     held = incr.analyze(TABLE, previous=first, freeze="click")
-    later = incr.analyze(TABLE, previous=held)
+    later = incr.analyze(TABLE, previous=held, freeze=["click"])  # said again, it changes nothing
     for found in (held, later):
         assert found.row(metric="click").log_evidence == first.row(metric="click").log_evidence
         assert found.row(metric="bought").n_control > first.row(metric="bought").n_control
@@ -543,26 +626,135 @@ def test_an_encouragement_gives_the_effect_of_assignment_and_uptake():
     assert [note.code for note in found.notes] == ["late_not_sequential"]
 
 
-def test_notes_name_what_a_reader_must_know():
-    uneven = {"design": incr.Randomized(allocation={"a": 0.8, "b": 0.2}, scheme="independent")}
-    skewed = TABLE.with_columns(
-        spend=pl.col("spend").exp() ** 0.6,
-        arm=pl.when(pl.col("id") % 5 == 0).then(pl.lit("b")).otherwise(pl.lit("a")),
+FIFTH = {"design": incr.Randomized(allocation={"a": 0.8, "b": 0.2}, scheme="independent")}
+RNG = np.random.default_rng(9)
+UNEVEN = TABLE.with_columns(
+    arm=pl.when(pl.col("id") % 5 == 0).then(pl.lit("b")).otherwise(pl.lit("a")),
+    noise=RNG.lognormal(0.0, 1.0, N),
+    huge=RNG.lognormal(0.0, 1.0, N) * 1e150,
+    normal=RNG.normal(10.0, 1.0, N),
+    pre=RNG.normal(0.0, 1.0, N),
+)
+UNEVEN = UNEVEN.with_columns(
+    hidden=20 + 50 * pl.col("pre") + pl.col("noise"),  # skewed once the covariate is taken out
+    explained=pl.col("noise") * 5 + pl.col("normal"),  # and here no more
+    each=pl.col("visits") * pl.col("noise"),
+    follows=pl.col("noise") * (5 + pl.col("pre") / 9),
+    apart=pl.col("normal") + 90 * (pl.col("land") == "us"),  # skewed over all, not in a segment
+    rare=pl.col("id") % 97 == 0,
+    below=10 + 2 * pl.col("noise") + pl.col("pre"),
+).with_columns(above=5 * pl.col("below") + 20 * pl.col("noise") + pl.col("normal"))
+
+
+@pytest.mark.parametrize(
+    ("metric", "gated"),
+    [
+        (incr.mean("noise"), True),
+        (incr.mean("huge"), True),
+        (incr.mean("normal"), False),
+        (incr.mean("hidden"), False),
+        (incr.mean("hidden", covariate="pre"), True),
+        (incr.mean("explained"), True),
+        (incr.mean("explained", covariate="noise"), False),
+        (incr.ratio("each", "visits"), True),
+        (incr.ratio("follows", "noise"), False),  # both skewed, and what is left of them is not
+        (incr.ratio("above", "below"), True),
+        (incr.ratio("above", "below", covariate="noise"), False),
+        (incr.conversion("rare"), True),
+        (incr.conversion("rare", method="exact"), False),
+    ],
+)
+def test_skewed_values_in_unequal_arms_give_no_verdict(metric, gated):
+    """As the test reads them: after a covariate, and a ratio after its denominator."""
+    found = look(UNEVEN, [metric], ROUGH, **FIFTH)
+    row = found.row()
+    assert (row.reason == "skewed_for_looks") == gated == (row.finding == "unavailable")
+    assert row.lift is not None and (row.lift_lower is None) == gated
+    even = look(TABLE.with_columns(UNEVEN["noise"]), [incr.mean("noise")], ROUGH)
+    assert even.row().reason is None
+
+
+def test_a_withheld_verdict_is_selected_by_nothing():
+    moved = UNEVEN.with_columns(noise=pl.col("noise") * (1 + 8 * (pl.col("arm") == "b")))
+    found = look(moved, [incr.mean("noise", role="secondary"), CLICK], ROUGH, **FIFTH)
+    assert [row.selected for row in found.rows] == [False, False]
+    assert found.rows[0].reason == "skewed_for_looks" and found.rows[0].lift > 1
+
+
+def test_a_withheld_verdict_says_from_how_many_units_it_comes():
+    """The skewness of a mean of two arms' difference, written out from the arms' own numbers."""
+    found = look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH)
+    (note,) = found.notes
+    skewness = float(UNEVEN["noise"].skew())
+    assert note.details["skewness"] == pytest.approx(skewness)
+    assert note.details["units_needed"] == math.ceil(225 * skewness**2)  # .6^2 / (.2 * .8 * .1^2)
+    assert str(note.details["units_needed"]) in note.message
+    many = pl.concat([UNEVEN.with_columns(id=pl.col("id") + N * k, day=k) for k in range(20)])
+    first = int(note.details["units_needed"]) // N + 1
+    for days, reason in ((first - 1, "skewed_for_looks"), (first, None)):
+        assert (
+            look(many.filter(pl.col("day") < days), [incr.mean("noise")], ROUGH, **FIFTH)
+            .row()
+            .reason
+            == reason
+        )
+    rare = look(UNEVEN, [incr.conversion("rare")], ROUGH, **FIFTH)
+    assert "method='exact'" in rare.notes[0].message
+    assert look(UNEVEN, [incr.conversion("rare", method="exact")], ROUGH, **FIFTH).row().finding
+
+
+def test_each_segment_and_each_frozen_metric_is_gated_by_its_own_values():
+    named = incr.Sequential(
+        method="asymptotic", expected_units=N, segments={"land": ["us", "eu", "uk"]}
     )
-    note = look(skewed, [SPEND], ROUGH, **uneven).notes[0]
-    assert (note.code, note.metric) == ("skewed_for_looks", "spend")
-    assert note.details["skewness"] > 2 and note.details["n_control"] > note.details["n_treatment"]
-    even = {
-        note.code
-        for note in look(TABLE.with_columns(pl.col("spend").exp() ** 0.6), [SPEND], ROUGH).notes
-    }
-    assert "skewed_for_looks" not in even
-    moved = TABLE.with_columns(pre=pl.col("pre") + 2.0 * (pl.col("arm") == "b"))
-    assert not look(TABLE, [incr.mean("spend", covariate="pre")], ROUGH).notes
-    codes = [note.code for note in look(moved, [incr.mean("spend", covariate="pre")], ROUGH).notes]
-    assert codes == ["covariate_imbalance"]
+    one = UNEVEN.with_columns(
+        some=pl.when(pl.col("land") == "eu").then("noise").otherwise(pl.col("normal") * 9)
+    )
+    found = look(one, [incr.mean("apart"), incr.mean("some")], named, by="land", **FIFTH)
+    gated = {(row.metric, row.segment) for row in found.rows if row.reason == "skewed_for_looks"}
+    assert gated == {("some", "eu")}
+    said = [note for note in found.notes if note.code == "skewed_for_looks"]
+    assert [(note.metric, note.segment) for note in said] == [("some", "eu")]
+    late = UNEVEN.with_columns(y=pl.col("normal") + (pl.col("day") > 9) * 20 * pl.col("noise"))
+    late = late.with_columns(z="y")
+    first = look(until(9, late), [incr.mean("y"), incr.mean("z")], ROUGH, **FIFTH)
+    then = incr.analyze(late, previous=first, freeze="y")
+    assert [row.reason for row in then.rows] == [None, "skewed_for_looks"]
+
+
+def test_a_conversion_may_be_tested_exactly_beside_means():
+    metrics = [
+        incr.mean("spend", role="secondary"),
+        incr.conversion("bought", role="secondary", method="exact"),
+    ]
+    found = look(metrics=metrics, sequential=ROUGH)
+    alone = look(metrics=[incr.conversion("bought", role="secondary"), CLICK]).rows[0]
+    row = found.row(metric="bought")
+    assert (row.method, row.log_evidence) == ("exact", alone.log_evidence)
+    assert (row.selected, row.lift_lower) == (True, alone.lift_lower)
+    assert found.row(metric="spend").method == "asymptotic"
+
+
+def test_a_covariate_out_of_balance_is_noted():
+    def notes(shift):
+        moved = TABLE.with_columns(pre=pl.col("pre") + shift * (pl.col("arm") == "b"))
+        return moved, look(moved, [incr.mean("spend", covariate="pre")], ROUGH).notes
+
+    assert not notes(0.0)[1] and not notes(0.25)[1]  # the second is past 0.05 and not past 0.001
+    moved, (note,) = notes(0.6)
+    one, other = (moved.filter(arm=arm)["pre"].to_numpy() for arm in "ab")
+    square = (other.mean() - one.mean()) ** 2 / (one.var() / len(one) + other.var() / len(other))
+    x = Boundary.tuned(0.05, N, N).information
+    evidence = (square * x / (1 + x) - math.log(1 + x)) / 2
+    assert note.code == "covariate_imbalance"
+    assert note.details["p_value"] == pytest.approx(math.exp(-evidence), rel=1e-9)
+
+
+def test_units_of_a_segment_the_plan_does_not_name_are_in_no_row():
     plan = incr.Sequential(method="exact", segments={"land": ["us", "uk"]})
-    found = look(by="land", sequential=plan)
+    found = look(by="land", sequential=plan, segment_correction="none")
+    alone = look(TABLE.filter(pl.col("land") == "us")).row()
+    assert found.row(segment="us").log_evidence == alone.log_evidence
     assert found.row(segment="uk").reason == "too_few_units"
     assert "eu" in next(n.message for n in found.notes if n.code == "unplanned_segments")
 
@@ -598,6 +790,11 @@ def test_notes_name_what_a_reader_must_know():
             "zero_variance",
         ),
         (TABLE.with_columns(spend=pl.col("pre")), incr.mean("spend"), "disconnected_interval"),
+        (
+            TABLE.with_columns(visits=-pl.col("visits")),
+            incr.ratio("spend", "visits", name="m"),
+            "nonpositive_denominator",
+        ),
     ],
 )
 def test_a_row_without_a_number_says_why(table, metric, reason):
@@ -608,7 +805,7 @@ def test_a_column_that_never_varies_has_no_error_whatever_its_last_digit():
     rng = np.random.default_rng(1)
     for value in rng.normal(0, 100, 300):
         arms = [{"y": np.full(n, value), "x": rng.normal(size=n)} for n in rng.integers(20, 90, 2)]
-        made = contrast("mean", tuple(map(centred, arms)), "x", FAIR, 0.05)
+        made = contrast("mean", tuple(map(centred, arms)), "x", FAIR, 0.05, 0.05)
         assert made.cut(Test(0.05)).reason == "zero_variance"
 
 
@@ -621,9 +818,6 @@ REFUSED = {
     "a mean, exactly": ({"metrics": [SPEND]}, "metrics", {"sequential": ROUGH}),
     "a covariate, exactly": (
         {"metrics": [incr.conversion("bought", covariate="pre")]}, "covariate", {"sequential": ROUGH}
-    ),
-    "the exact test within a rough plan": (
-        {"metrics": [incr.conversion("bought", method="exact")], "sequential": ROUGH}, "method", {"sequential": EXACT}
     ),
     "two arms, roughly": (PLAN | THREE, "allocation", {"metrics": [BOUGHT], "sequential": EXACT}),
     "a margin in units": (
@@ -643,7 +837,9 @@ REFUSED = {
         PLAN | {"metrics": [incr.mean("spend", covariate="land")]}, "covariate", {"metrics": [incr.mean("spend", covariate="pre")]}
     ),
     "clusters": ({"design": incr.Randomized(cluster="land", **HALVES)}, "cluster", {"design": incr.Randomized(**HALVES)}),
-    "a day's rows": ({"date": "ds", "trend": "cumulative"}, "days", {"date": None, "trend": None}),
+    "a day's rows": (
+        {"date": "ds", "trend": "cumulative", "metrics": [incr.conversion("bought", days=1)]}, "trend", {"trend": None}
+    ),
     "a total without an end": (
         PLAN | {"date": "ds"}, "days", {"metrics": [incr.mean("spend", days=1)]}
     ),

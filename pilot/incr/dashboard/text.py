@@ -27,6 +27,7 @@ ESTIMANDS = {
     "itt": "effect of the encouragement",
     "uptake": "uptake",
     "late": "effect on those it moved",
+    "unadjusted": "units chose their arm, and nothing is adjusted for",
 }
 HUGE, TINY = 1e15, 1e-4  # beyond these a number is written with a power of ten
 

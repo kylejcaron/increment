@@ -10,8 +10,12 @@ from operator import and_, or_
 
 import ibis
 
+from incr.analysis import needs_of
+from incr.cells import TAKEN, UPTAKE
 from incr.errors import refuse
-from incr.stored import connection
+from incr.segments import split_by
+from incr.spec import Spec
+from incr.stored import TAKEN_DAY, connection
 from incr.warehouse.exposures import DAY, LATEST, Exposures
 from incr.warehouse.measure import Events, Measure
 from incr.warehouse.statement import Statement, check_column, local_day
@@ -258,7 +262,7 @@ class Units:
             elif name in self.windows:
                 found, counts = self._value(name, units)
             elif self.uptake and name == self.uptake[0]:
-                found = units[value].coalesce(0.0)
+                found = units[value].cast("float64").coalesce(0.0)
             else:
                 found = units[value]
             columns |= {value: found, f"in_{name}": counts}
@@ -270,7 +274,14 @@ class Units:
             columns["settled"] &= (days >= self.uptake[1]).coalesce(False)
         kept = ["unit", "arm", "exposed", "exposed_day", "start_day", "counted", "horizon"]
         kept += [] if self.cluster is None else ["cluster", "labels"]
-        kept += [name for name in units.columns if name.startswith(("edge_", "gaps_", "taken"))]
+        kept += [name for name in units.columns if name.startswith(("edge_", "gaps_"))]
+        if self.uptake:  # a column of the log says it at exposure
+            told = "taken_day" in units.columns
+            took = columns[f"value_{self.uptake[0]}"].cast("float64") == 1.0
+            day = (
+                units.taken_day if told else ibis.ifelse(took, units.exposed_day, ibis.null("date"))
+            )
+            columns["taken_day"] = day
         return step("units", units.select(*kept, **columns))
 
     def _totals(self, days: object) -> dict[str, object]:
@@ -488,32 +499,50 @@ def refuse_gaps(measure: Measure, name: str, rows: int) -> None:
         refuse("missing_values", field="measures", value=name, route=route, details=details)
 
 
-def unit_table(said: Exposures, keep: Iterable[str], design: object) -> object:
+def refuse_relabelled(cluster: str, units: int) -> None:
+    """Refuse units whose rows name two clusters."""
+    if units:
+        route = f"exposures with one {cluster!r} for every unit"
+        details = {"units": units}
+        refuse("varying_unit", field="cluster", value=cluster, route=route, details=details)
+
+
+def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> object:
     """The table behind `Exposures.units`, its columns under the user's names."""
-    named = (getattr(design, "cluster", None), *(getattr(design, "adjust", None) or ()))
-    keep = [*keep, *(name for name in named if name and name != DAY)]
-    uptake = getattr(design, "uptake", None)
-    if uptake is not None and uptake not in said.measures:
-        keep.append(uptake)
-        uptake = None
-    found = Units(
-        said,
-        (*said.measures, *keep),
-        uptake=uptake and (uptake, getattr(design, "uptake_days", None)),
-    )
+    cluster = uptake = None
+    names = [*said.measures, *keep]
+    if spec is not None:
+        needs = needs_of(said, spec).values()
+        cluster, uptake = (getattr(spec.design, name, None) for name in ("cluster", "uptake"))
+        names = [name for metric in spec.metrics or () for name in metric.columns]
+        names += [name for need in needs for name in need.columns if name not in (UPTAKE, TAKEN)]
+        names += [*split_by(None, spec), *filter(None, [uptake]), *keep]
+    names = [name for name in names if name not in (DAY, cluster)]
+    within = getattr(spec.design, "uptake_days", None) if uptake else None
+    found = Units(said, names, cluster=cluster, uptake=uptake and (uptake, within))
     units = found.table.filter(found.table.counted)
-    gaps = [name for name in said.measures if f"gaps_{name}" in units.columns]
-    if gaps or said.conflicting == "refuse":
-        seen = found.seen.aggregate(
-            mixed=found.seen.mixed.sum(), unassigned=found.seen.unassigned.sum()
-        )
-        rows = {name: units[f"gaps_{name}"].sum() for name in gaps}
-        fact = found.query.look(seen.cross_join(units.aggregate(**rows)) if rows else seen)
-        refuse_conflicting(said, fact)
-        for name in gaps:
-            refuse_gaps(said.measures[name], name, int(fact[name] or 0))
-    names = {said.unit: units.unit, said.arm: units.arm, said.exposed: units.exposed}
-    names |= {DAY: units.exposed_day}
-    names |= {name: units[f"value_{name}"] for name in found.names}
-    found.query.step("result", units.select(**names))
+    _check_copy(found, units)
+    made = {said.unit: units.unit, said.arm: units.arm, said.exposed: units.exposed}
+    made |= {DAY: units.exposed_day}
+    made |= {TAKEN_DAY: units.taken_day} if uptake else {}
+    made |= {cluster: units.cluster} if cluster else {}
+    made |= {name: units[f"value_{name}"] for name in found.names}
+    found.query.step("result", units.select(**made))
     return found.query.table()
+
+
+def _check_copy(found: Units, units: object) -> None:
+    """Refuse what `incr.analyze` would and the rows alone no longer show."""
+    said, seen = found.said, found.seen
+    gaps = [name for name in found.measures if f"gaps_{name}" in units.columns]
+    if not gaps and found.cluster is None and said.conflicting != "refuse":
+        return
+    fact = seen.aggregate(mixed=seen.mixed.sum(), unassigned=seen.unassigned.sum())
+    sums = {name: units[f"gaps_{name}"].sum() for name in gaps}
+    if found.cluster is not None:
+        sums["incr_relabelled"] = units.count(where=units.labels > 1)
+    fact = found.query.look(fact.cross_join(units.aggregate(**sums)) if sums else fact)
+    refuse_conflicting(said, fact)
+    refuse_relabelled(found.cluster, fact.get("incr_relabelled") or 0)
+    for name in gaps:
+        refuse_gaps(said.measures[name], name, int(fact[name] or 0))

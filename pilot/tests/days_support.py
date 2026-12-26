@@ -16,7 +16,11 @@ SKIPPED_CALLS = {
     **calls("today only: a source's own readouts", "directed.source_readout_edges"),
     **calls(
         "unit: warehouse",
-        "warehouse.conversion warehouse.conversion_windowed warehouse.horizon warehouse.mean warehouse.mean_windowed warehouse.moments_parity warehouse.ratio warehouse.ratio_windowed warehouse.refusals warehouse.retention_bounded warehouse.retention_unbounded warehouse.several_metrics_one_run warehouse.stale_and_empty_facts warehouse.triggered",
+        "warehouse.conversion warehouse.conversion_windowed warehouse.horizon warehouse.mean "
+        "warehouse.mean_windowed warehouse.moments_parity warehouse.ratio "
+        "warehouse.ratio_windowed warehouse.refusals warehouse.retention_bounded "
+        "warehouse.retention_unbounded warehouse.several_metrics_one_run "
+        "warehouse.stale_and_empty_facts warehouse.triggered",
     ),
     **calls(
         "unit: sequential",
@@ -28,12 +32,16 @@ SKIPPED_CALLS = {
 NO_UNITS = "a day on which a metric has no unit has a row that says so; today it has none"
 AT_THE_LEVEL = "an arm's own interval is at the call's level; today always 95%"
 _AT_THE_LEVEL = {r"\.value_(lower|upper)\b": AT_THE_LEVEL}
+_FAR = "a number of days beyond 100,000 is a date or a time in disguise, and is refused"
 _ANY_DAY = "days may be numbers or labels; today only its daily view takes them"
 _NAMED = "a metric's column may have any name"
 _WHOLE = "a number of days is a whole number, not text and not 3.0"
 _BY_SEGMENT = "reports/days.md: a declared Bonferroni applies by day too, and fdr is refused there"
 ALLOWED = {
-    "edge.day_index_extremes": {r"\.asof_values\.": _ANY_DAY},
+    "edge.day_index_extremes": {
+        r"\.asof_values\.": _ANY_DAY,
+        r"^result\.(float_days_beyond|near_int64)\w+\.": _FAR,
+    },
     "library.other_inputs": {r"\.period_days\.": "pandas periods are refused: .dt.to_timestamp()"},
     "refuse.columns": {
         r"\.exposure_time_of_day\.": "CORE.md: an exposure within a day counts that day",

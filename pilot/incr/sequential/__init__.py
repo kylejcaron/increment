@@ -17,7 +17,7 @@ from incr.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, T
 from incr.errors import SHOWN, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
-from incr.numerics import down, nearest
+from incr.numerics import SKEWED_GAP, down, gap_skewness, nearest
 from incr.plan import finished, first_test, select
 from incr.sequential.boundary import Answer, Boundary, Contrast, contrast
 from incr.sequential.counts import Counts
@@ -31,7 +31,6 @@ PRICE = (  # sized for 14 looks
     " with baseline_rate="
 )
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
-SKEWED = 0.1  # skewness that unequal arms leave in the gap, from which false alarms are noted
 unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
 
 
@@ -63,9 +62,6 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         route = "sequential=incr.Sequential(method='asymptotic')"
         route += f" or {own} without covariate="
         _refuse("covariate", metric.covariates[0], route, reason)
-    if metric.method is not None and not exact:
-        route = f"sequential=incr.Sequential(method='exact') or {own} without method="
-        _refuse("method", metric.method, route, "one method serves the whole plan of looks")
     if metric.prior is not None:
         _refuse("prior", metric.prior, f"{own} without prior=", "it has no rule for looks")
     if metric.margin_diff is not None:
@@ -208,18 +204,19 @@ def look(
     """
     arms = tuple(reading.arms.units)
     segments = (None,) if spec.by is None else spec.sequential.segments[spec.by]
+    _check_freeze(spec, freeze)
     ids, group, columns = _final(reading, arms, segments)
     # Adding 0 makes the two zeros one: a value is the same if it is the same number.
     values = [column + 0.0 for held in columns.values() for column in held.values()]
     seen, frozen = Seen(spec, ids, group, values), {}
     if previous is not None:
         seen.check(previous)
-        frozen = dict.fromkeys(_known(spec, freeze), previous["units"]) | previous["frozen"]
+        frozen = dict.fromkeys(freeze, previous["units"]) | previous["frozen"]
     sums = _sums(reading.metrics, columns, group, (len(segments) + 1) * len(arms), frozen)
     tests, rate = _tests(spec, len(arms) - 1)
     metrics = {metric.name: metric for metric in reading.metrics}
     encouraged = spec.design.kind == "encouragement"
-    cells = []
+    cells, notes = [], []
     for name, held in sums.items():
         estimand = ("uptake" if name is None else "itt") if encouraged else None
         test = Test(spec.alpha) if name is None else tests[name]
@@ -228,10 +225,16 @@ def look(
             control = here.pop(reading.control)
             for arm, treatment in here.items():
                 key = Key(name, arm, segment, None, estimand)
-                cells.append(_cell(spec, key, metrics.get(name), test, (control, treatment)))
+                cell = _cell(spec, key, metrics.get(name), test, (control, treatment))
+                if isinstance(cell.estimate, Contrast) and cell.estimate.variance is not None:
+                    read = group[: frozen.get(name)] // len(arms) == at
+                    columns_here = {
+                        column: held[: len(read)][read] for column, held in columns[name].items()
+                    }
+                    notes += _gate(cell, columns_here)
+                cells.append(cell)
     _select(spec, cells, rate)
-    notes = [note for cell in cells if (note := _imbalance(cell))]
-    notes += _skewed(cells, columns)
+    notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
     if unplanned := [label for label in reading.segments if label not in segments]:
         message = "no row has the units of segments the plan does not name: "
         message += ", ".join(unplanned) if len(unplanned) <= SHOWN else str(len(unplanned))
@@ -277,14 +280,13 @@ def _final(
     return list(map(str, ids.tolist())), group, columns
 
 
-def _known(spec: Spec, freeze: Sequence[str]) -> Sequence[str]:
-    """The metrics to freeze, refused unless the plan has them all."""
+def _check_freeze(spec: Spec, freeze: Sequence[str]) -> None:
+    """Refuse to freeze a metric that the plan does not have."""
     names = tuple(metric.name for metric in spec.metrics)
     for name in freeze:
         if name not in names:
             route = f"freeze=[<one of {', '.join(map(repr, names))}>]"
             refuse("unknown_metric", field="freeze", value=name, allowed=names, route=route)
-    return freeze
 
 
 def _sums(
@@ -322,13 +324,13 @@ def _cell(
     cell, plan = _Cell(key, metric, test, pair), spec.sequential
     if None in pair:
         cell.reason = "too_few_units"
-    elif metric is None or plan.method == "exact":
+    elif metric is None or "exact" in (plan.method, metric.method):
         counts = [(arm.successes, arm.n) for arm in pair]
         cell.estimate = Counts(*counts, plan.baseline_rate if metric else None)
     else:
         boundary = Boundary.tuned(test.level, plan.expected_units, pair[0].n + pair[1].n)
         covariate = next(iter(metric.covariates), None)
-        found = contrast(metric.kind, pair, covariate, boundary, spec.alpha)
+        found = contrast(metric.kind, pair, covariate, boundary, spec.alpha, test.level)
         if isinstance(found, str):
             cell.reason = found
         else:
@@ -423,37 +425,49 @@ def _imbalance(cell: _Cell) -> Note | None:
     return Note("covariate_imbalance", message, key.metric, key.arm, key.segment, None, details)
 
 
-def _skewed(cells: Sequence[_Cell], columns: Mapping[str, Mapping[str, np.ndarray]]) -> list[Note]:
-    """A note on each metric whose skewed values meet unequal arms: the gap between the arms is then
-    skewed too, and the asymptotic method raises false alarms more often than its level.
+def _gate(cell: _Cell, columns: Mapping[str, np.ndarray]) -> list[Note]:
+    """Withhold the verdict on skewed values in unequal arms, and say until when. The gap between
+    such arms is skewed too, which the asymptotic method takes for a difference too often.
     """
-    found: dict[str, list[tuple[float, int, int]]] = {}
-    for cell in cells:
-        if isinstance(cell.estimate, Contrast) and cell.row.rejected is not None:
-            one, other = (arm.n for arm in cell.arms)
-            uneven = abs(one - other) / math.sqrt(one * other * (one + other))
-            found.setdefault(cell.key.metric, []).append((uneven, one, other))
-    metrics, notes = {cell.key.metric: cell.metric for cell in cells}, []
-    for name, pairs in found.items():
-        (uneven, one, other), skewness = max(pairs), _skewness(metrics[name], columns[name])
-        if uneven * abs(skewness) < SKEWED:
-            continue
-        message = f"its values are skewed ({skewness:.2g}) and the arms unequal ({one} and {other}"
-        message += " units): false alarms can exceed alpha until there are many more units. Equal"
-        message += " shares avoid it"
-        if metrics[name].kind == "conversion":
-            message += f", and so does sequential=incr.Sequential(method='exact'), {PRICE}"
-        details = {"skewness": skewness, "n_control": one, "n_treatment": other}
-        notes.append(Note("skewed_for_looks", message, name, details=details))
-    return notes
+    one, other = (arm.n for arm in cell.arms)
+    if one == other:
+        return []
+    skewness = _skewness(cell.metric, columns, cell.estimate.slopes)
+    left = gap_skewness(skewness, one, other)
+    if left < SKEWED_GAP:
+        return []
+    cell.estimate = replace(cell.estimate, reason="skewed_for_looks", variance=None)
+    cell.row = _row(cell, cell.test)
+    needed = math.ceil((one + other) * (left / SKEWED_GAP) ** 2)
+    message = (
+        f"no verdict yet: its values are skewed ({skewness:.2g}) and the arms unequal ({one} and"
+    )
+    message += (
+        f" {other} units), so false alarms would exceed alpha. At this skewness and these shares"
+    )
+    message += f" one can come from about {needed} units on, in equal arms from the start"
+    if cell.metric.kind == "conversion":
+        route = written(cell.metric, "method='exact'")
+        route += " without covariate=" if cell.metric.adjusted else ""
+        message += f", and with {route} at any look"
+    details = {"skewness": skewness, "n_control": one, "n_treatment": other, "units_needed": needed}
+    key = cell.key
+    return [Note("skewed_for_looks", message, key.metric, key.arm, key.segment, None, details)]
 
 
-def _skewness(metric: Metric, columns: Mapping[str, np.ndarray]) -> float:
-    """The skewness of the outcome, a ratio's after its share of the denominator."""
-    away = columns[metric.outcome] - columns[metric.outcome].mean()
+def _skewness(
+    metric: Metric, columns: Mapping[str, np.ndarray], slopes: Sequence[Fraction]
+) -> float:
+    """The skewness of what the test averages: the outcome, a ratio's less its share of the
+    denominator, less what the covariate explains of it.
+    """
+    outcome, by = columns[metric.outcome], slopes[0]
+    away = outcome - outcome.mean()
     if metric.denominator is not None:
         below = columns[metric.denominator]
-        ratio = columns[metric.outcome].mean() / below.mean()
-        away = away - ratio * (below - below.mean())
-    square = float((away * away).mean())
-    return float((away * away * away).mean()) / square**1.5 if square else 0.0
+        ratio = outcome.mean() / below.mean()
+        away, by = away - ratio * (below - below.mean()), by - Fraction(ratio) * slopes[1]
+    for name in metric.covariates:
+        away = away - float(by) * (columns[name] - columns[name].mean())
+    away = away / np.abs(away).max()  # a cube of large values passes the floats
+    return float((away**3).mean() / (away**2).mean() ** 1.5)

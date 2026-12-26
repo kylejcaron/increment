@@ -502,11 +502,16 @@ class Unit:
             hits = [
                 item for item in out.mismatches if re.search(pattern, f"{item[0]} -> {item[2]}")
             ]
-            out.mismatches = [item for item in out.mismatches if item not in hits]
-            out.compared -= sum(count for *_, count in hits)
-            out.allowed += [(name, ruling) for name, *_ in hits]
+            self.waive(out, hits, ruling)
             if not hits:
                 out.check(pattern, f"differs: {ruling}", "no longer differs")
+
+    @staticmethod
+    def waive(out: Outcome, hits: Sequence[tuple], ruling: str) -> None:
+        """Count these mismatches as allowed by a ruling, and not as compared."""
+        out.mismatches = [item for item in out.mismatches if item not in hits]
+        out.compared -= sum(count for *_, count in hits)
+        out.allowed += [(name, ruling) for name, *_ in hits]
 
     def _answers(self, saved: Mapping, key: str) -> Sequence[str] | None:
         """The classes that may answer today's refusal at a field, by its code, then its class."""

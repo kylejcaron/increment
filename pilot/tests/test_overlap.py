@@ -97,29 +97,36 @@ def test_each_comparison_is_a_weighted_sum_of_group_averages():
     assert (both.off, both.on) == pytest.approx((mean[1] - mean[0], mean[3] - mean[2]))
 
 
+def lift_ends(off, on, level, least=0.0):
+    """Where the data just do not rule out a lift; `least` is the smallest variance allowed."""
+    lift, t = on.mean() / off.mean() - 1, stats.t.isf(level / 2, min(len(off), len(on)) - 1)
+
+    def outside(lift):
+        gap = on.mean() - (1 + lift) * off.mean()
+        noise = max(on.var(ddof=1), least) / len(on)
+        noise += (1 + lift) ** 2 * max(off.var(ddof=1), least) / len(off)
+        return abs(gap) - t * math.sqrt(noise)
+
+    return optimize.brentq(outside, -0.99, lift), optimize.brentq(outside, lift, 9)
+
+
 def test_a_lift_is_every_ratio_the_data_do_not_rule_out():
     result = analyze(compare=everything(None))
-    size = {g: len(VALUES[g]) for g in GROUPS}
     for b, word in enumerate(("off", "on")):
         off, on = VALUES[0, b], VALUES[1, b]
         row = result.row(comparison=f"checkout with banner {word}")
-        t = stats.t.isf(0.05 / 12, min(size[0, b], size[1, b]) - 1)
-
-        def outside(lift, off=off, on=on, t=t):
-            gap = on.mean() - (1 + lift) * off.mean()
-            noise = on.var(ddof=1) / len(on) + (1 + lift) ** 2 * off.var(ddof=1) / len(off)
-            return abs(gap) - t * math.sqrt(noise)
-
         assert row.lift == pytest.approx(on.mean() / off.mean() - 1)
-        ends = optimize.brentq(outside, -0.99, row.lift), optimize.brentq(outside, row.lift, 9)
+        ends = lift_ends(off, on, 0.05 / 6)
         assert (row.lift_lower, row.lift_upper) == pytest.approx(ends, rel=1e-9)
     one, other = result.rows[:2]
     row = result.row(comparison="interaction")
     assert row.lift == pytest.approx(other.lift - one.lift)
     ends = other.lift_lower - one.lift_upper, other.lift_upper - one.lift_lower
     assert (row.lift_lower, row.lift_upper) == pytest.approx(ends)
-    alone = analyze().row(comparison="interaction")  # its effects are not tested, so no ends
-    assert alone.lift == pytest.approx(row.lift) and alone.lift_lower is None
+    # Its ends need all three tested.
+    for tested in (["interaction"], everything(None)[:2]):
+        alone = analyze(compare=tested).row(comparison="interaction")
+        assert alone.lift == pytest.approx(row.lift) and alone.lift_lower is None
 
 
 @pytest.mark.parametrize(
@@ -144,6 +151,7 @@ def test_three_experiments_ask_about_the_first():
         for bits, at in mean.items()
         for y in spread(30, at).tolist()
     ]
+    rows += [("y", "y", None, 1e9), ("x", None, "x", 1e9)]  # not in all three
     table = pl.DataFrame(rows, schema=["a", "b", "c", "y"], orient="row")
     result = overlap.analyze(
         table, arms=["a", "b", "c"], controls=["x"] * 3, metrics=[incr.mean("y")]
@@ -161,6 +169,7 @@ def test_three_experiments_ask_about_the_first():
     assert {row.confidence for row in result.rows} == {1 - 0.05 / 7}
     last = result.rows[-1]
     assert (last.off, last.on, last.n) == (pytest.approx(-3.0), pytest.approx(1.0), 240)
+    assert result.left_out == 2
 
 
 # What is concluded
@@ -178,10 +187,13 @@ def test_only_what_is_compared_shares_the_level():
         incr.mean("orders", name="y"),
     ]
     metrics += [incr.mean("orders", name="z", role="guardrail", better="higher", margin_diff=1.0)]
-    tested = [
-        (row.metric, row.comparison) for row in analyze(metrics=metrics).rows if row.confidence
-    ]
-    assert tested == [("x", "both"), ("x", "interaction"), ("y", "interaction"), ("z", "both")]
+    tested = {
+        (row.metric, row.comparison): row.confidence
+        for row in analyze(metrics=metrics).rows
+        if row.confidence
+    }
+    shared = [("x", "both"), ("x", "interaction"), ("y", "interaction"), ("z", "both")]
+    assert tested == dict.fromkeys(shared, 1 - 0.05 / 4)
     chosen = analyze(metrics=metrics, compare={"y": ["both"]})
     assert [(r.metric, r.comparison, r.confidence) for r in chosen.rows if r.confidence] == [
         ("y", "both", 0.95)
@@ -265,7 +277,7 @@ def test_launching_both():
     assert decided([gain], compare=["interaction"]) == decided([ORDERS]) == none
     small = units(values | {(1, 1): spread(29, 14.0)})
     assert decided([gain], small)[0] == "not_evaluated"
-    assert decided([gain], allocations=None) == ("block", ("allocation_not_declared",))
+    assert decided([gain], allocations=None) == ("not_evaluated", ("allocation_not_declared",))
     skewed = [{"old": 9, "new": 1}, {False: 1, True: 1}]
     assert decided([gain], allocations=skewed) == ("block", ("allocation_mismatch",))
     # Every unit is said to have got the new checkout.
@@ -283,13 +295,17 @@ def test_launching_both():
     assert result.decision.verdict == "pass" and result.delivered[0].nothing == 60
 
 
-def test_the_print_says_what_may_have_been_missed():
+def test_the_print_says_what_a_reader_may_miss():
     values = {g: spread(60, 10.0) for g in GROUPS}
-    result = analyze(units(values))
-    line = next(line for line in repr(result).splitlines() if line.startswith("orders: "))
-    assert f"{result.rows[-1].effect_upper:.4g}" in line and "no proof of none" in line
-    shown = analyze(units(values | {(1, 1): spread(60, 20.0)}))
-    assert "no proof" not in repr(shown)
+    result = analyze(units(values, got=pl.lit("new")), delivered=["got", None])
+    lines = repr(result).splitlines()
+    (line,) = (line for line in lines if "no proof of none" in line)
+    assert line.startswith("orders: ") and f"{result.rows[-1].effect_upper:.4g}" in line
+    assert "checkout: 120 units got another arm" in lines
+    assert "group sizes: not checked, allocations= is not given" in lines
+    even = [{"old": 1, "new": 1}, {False: 1, True: 1}]
+    shown = repr(analyze(units(values | {(1, 1): spread(60, 20.0)}), allocations=even))
+    assert "no proof" not in shown and "group sizes: consistent" in shown
 
 
 # Tables
@@ -332,57 +348,6 @@ def test_limited_values_are_those_limited_by_hand():
     assert planned.rows == overlap.simulate(by_hand, metrics=[ORDERS], **given).rows
 
 
-CONFIG = {
-    "protocol": 1,
-    "revision": "r1",
-    "experiments": [
-        {
-            "key": key,
-            "enrollment_bps": rate,
-            "arms": [{"key": "off", "weight_bps": 7000}, {"key": "on", "weight_bps": 3000}],
-        }
-        for key, rate in (("cart", 10_000), ("search", 8_000), ("price", 10_000))
-    ],
-    "layers": [
-        {
-            "key": "shop",
-            "ranges": [
-                {"experiment": "search", "start_bps": 0, "end_bps": 5_000},
-                {"experiment": "price", "start_bps": 5_000, "end_bps": 10_000},
-            ],
-        }
-    ],
-}
-
-
-def test_arms_worked_out_from_a_configuration():
-    compiled = incr.assignment.compile(CONFIG)
-    ids = [f"user-{n}" for n in range(3000)]
-    table = pl.DataFrame({"id": ids, "y": spread(3000)})
-    given = {"metrics": [incr.mean("y")], "unit": "id"}
-    result = overlap.analyze(
-        table, arms=["cart", "search"], controls=["off"] * 2, assignment=compiled, **given
-    )
-    cart = [one.arm for one in compiled.assign_all("cart", ids)]
-    shop = compiled.assign_all("shop", ids)
-    search = [one.arm if one.experiment == "search" else None for one in shop]
-    drawn = table.with_columns(cart=pl.Series(cart), search=pl.Series(search, dtype=pl.String))
-    shares = [{"off": 7, "on": 3}] * 2
-    assert (
-        result.rows
-        == overlap.analyze(
-            drawn, arms=["cart", "search"], controls=["off"] * 2, allocations=shares, **given
-        ).rows
-    )
-    assert result.sample_ratio.finding == "consistent"
-    names = ["cart", "search", "price"]
-    found = overlap.scan(table, arms=names, controls=["off"] * 3, assignment=compiled, **given)
-    lost = {(row.experiment, row.other) for row in found.rows if row.reason == "same_layer"}
-    assert lost == {("search", "price"), ("price", "search")}
-    with pytest.raises(incr.Unsupported):
-        overlap.analyze(table, arms=names[1:], controls=["off"] * 2, assignment=compiled, **given)
-
-
 # Many experiments
 
 
@@ -399,28 +364,32 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
     assert len(result.rows) == 3 * 12
     assert {row.confidence for row in result.rows if row.p_value} == {1 - 0.05 / 36}
     for one, other in (("a", "b"), ("c", "a")):
-        want = overlap.analyze(
-            table,
-            arms=[one, other],
-            controls=["off"] * 2,
-            alpha=0.05 * 5 / 36,
-            compare=everything_of(one, other),
-            **given,
-        )
-        names = {"other off": f"{one} with {other} off", "other on": f"{one} with {other} on"}
-        for row in result.rows:
-            if (row.experiment, row.other) == (one, other):
-                same = want.row(comparison=names.get(row.comparison, "interaction"))
-                for name in (
-                    "effect",
-                    "effect_lower",
-                    "effect_upper",
-                    "lift",
-                    "lift_lower",
-                    "lift_upper",
-                ):
-                    assert getattr(row, name) == pytest.approx(getattr(same, name), rel=1e-9)
-                assert row.n == same.n and (one != "c" or row.n <= inside.sum())
+        both = table.filter(~pl.col(one).is_null() & ~pl.col(other).is_null())
+        four = [
+            both.filter((pl.col(one) != "off") == a, (pl.col(other) != "off") == b)["y"].to_numpy()
+            for a, b in GROUPS
+        ]
+        least = both["y"].var()  # no group counts as less spread than all units in both
+        noise = np.array([max(y.var(ddof=1), least) / len(y) for y in four])
+        free = np.array([len(y) - 1 for y in four])
+        for word, w in (
+            ("other off", (-1, 1, 0, 0)),
+            ("other on", (0, 0, -1, 1)),
+            ("interaction", (1, -1, -1, 1)),
+        ):
+            row = result.row(experiment=one, other=other, comparison=word)
+            effect = np.dot(w, [y.mean() for y in four])
+            part = np.array(w) ** 2 * noise
+            half = math.sqrt(part.sum()) * stats.t.isf(
+                0.05 / 72, part.sum() ** 2 / (part**2 / free).sum()
+            )
+            have = row.effect, row.effect_lower, row.effect_upper
+            assert have == pytest.approx((effect, effect - half, effect + half), rel=1e-9)
+            assert row.n == sum(len(y) for y, x in zip(four, w, strict=True) if x)
+            if word != "interaction":
+                off, on = (y for y, x in zip(four, w, strict=True) if x)
+                ends = lift_ends(off, on, 0.05 / 36, least)
+                assert (row.lift_lower, row.lift_upper) == pytest.approx(ends, rel=1e-9)
     assert {row.reason for row in result.rows if "d" in (row.experiment, row.other)} == {"no_units"}
     shown = [
         (row.experiment, row.other)
@@ -436,23 +405,28 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
     assert result.to_frame().width == 12
     mirrored = table.with_columns(-pl.col("y"))
     for one in (result, overlap.scan(mirrored, arms=list("abcd"), controls=["off"] * 4, **given)):
-        (line,) = (line for line in repr(one).splitlines() if "2 interactions are" in line)
-        assert f"as large as {max(hidden):.4g}" in line
+        (line,) = (line for line in repr(one).splitlines() if "no proof of none" in line)
+        assert f"{max(hidden):.4g} per unit" in line and "group sizes: not checked" in repr(one)
+    given = {"metrics": [incr.mean("y"), incr.mean("y", name="again")]}
     of_c = overlap.scan(table, arms=list("abcd"), controls=["off"] * 4, experiment="c", **given)
     assert {(row.experiment, row.confidence) for row in of_c.rows if row.p_value} == {
-        ("c", 1 - 0.05 / 9)
+        ("c", 1 - 0.05 / 18)
     }
     assert of_c.decision.verdict == "not_evaluated"
 
 
-def everything_of(one, other):
-    return [
-        f"{one} with {other} off",
-        f"{one} with {other} on",
-        f"{other} with {one} off",
-        "both",
-        "interaction",
-    ]
+def test_a_small_group_that_missed_the_large_values_raises_no_alarm():
+    """Nothing has an effect; one buyer in ten spends, a few of them much."""
+    draws = np.random.default_rng(0)
+    on = draws.random((20_000, 10)) < 0.1
+    y = (draws.random(20_000) < 0.1) * np.exp(draws.normal(3, 1, 20_000))
+    table = pl.DataFrame({f"e{at}": on[:, at] for at in range(10)} | {"y": y})
+    names = [f"e{at}" for at in range(10)]
+    result = overlap.scan(table, arms=names, controls=[False] * 10, metrics=[incr.mean("y")])
+    assert {row.finding for row in result.rows} == {"inconclusive"}
+    # By its own spread alone it did.
+    group = next(g for g in result.groups if g.group == "e7 on, e8 on")
+    assert group.sd < 0.7 * y.std()
 
 
 # Planning
@@ -474,8 +448,10 @@ PLANNED = {
 def test_planning_repeats_the_published_example():
     found = overlap.simulate(IMAGINED, units=1200, seed=321, **PLANNED)
     (row,) = found.rows
-    assert (row.true_effect, row.chance, row.ready, row.chance_of) == (-2.0, 0.068, 0.132, "power")
-    ends = stats.binomtest(136, 2000).proportion_ci(method="exact")
+    assert (row.true_effect, row.chance_of) == (-2.0, "power")
+    for have, published in ((row.chance, 0.068), (row.ready, 0.132)):  # by 2,000 other draws
+        assert have == pytest.approx(published, abs=4 * math.sqrt(2 * 0.132 * 0.868 / 2000))
+    ends = stats.binomtest(round(row.chance * 2000), 2000).proportion_ci(method="exact")
     assert (row.chance_lower, row.chance_upper) == pytest.approx(tuple(ends))
     assert list(found.expected.values()) == [864, 216, 96, 24] and found.launches is None
 
@@ -518,6 +494,16 @@ def test_planning_with_no_effect_counts_false_alarms():
     assert row.chance_lower < 0.05 < row.chance_upper + 0.01
 
 
+@pytest.mark.parametrize(("margin", "of"), [(2.0, "power"), (0.5, "false_alarm")])
+def test_planning_judges_a_guardrail_by_its_margin(margin, of):
+    """The checkout loses 1 beside the banner."""
+    guard = incr.mean("orders", role="guardrail", better="higher", margin_diff=margin)
+    given = PLANNED | {"metrics": [guard], "compare": ["checkout with banner on"]}
+    (row,) = overlap.simulate(IMAGINED, units=16_000, seed=1, runs=100, **given).rows
+    assert (row.true_effect, row.chance_of) == (-1.0, of)
+    assert row.chance > 0.5 if of == "power" else row.chance < 0.05
+
+
 # Refusals
 
 THIRD = TABLE.with_columns(
@@ -531,6 +517,12 @@ REFUSED = {
     "no control": ({"controls": ["old", None]}, "invalid_option", "controls"),
     "no column": ({"arms": ["checkout", "banners"]}, "unknown_column", "arms"),
     "control": ({"controls": ["old", "off"]}, "unknown_control", "controls"),
+    "two spellings": (
+        {"data": TABLE.to_pandas().assign(checkout=[1, "1", "new"] * 105)},
+        "ambiguous_labels",
+        "arm",
+    ),
+    "ids": ({"arms": ["id", "banner"]}, "unknown_control", "controls"),
     "third arm": ({"data": THIRD}, "unsupported", "arms"),
     "one arm": ({"data": TABLE.filter(~pl.col("banner"))}, "too_few_arms", "arms"),
     "nobody": ({"data": TABLE.head(0), "allocations": SHARES}, "too_few_arms", "data"),
@@ -566,6 +558,7 @@ def test_refusals(name):
         analyze(**given)
     for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
         assert (error.code, error.field) == (code, field) and error.route
+        assert "u7" not in str(error)  # a unit's id
 
 
 @pytest.mark.parametrize(
@@ -573,7 +566,7 @@ def test_refusals(name):
     [
         ({"metrics": [incr.mean("orders", role="secondary")]}, "unsupported", "role"),
         ({"experiment": "search"}, "invalid_option", "experiment"),
-        ({"assignment": incr.assignment.compile(CONFIG)}, "invalid_option", "arms"),
+        ({"arms": ["checkout"], "controls": ["old"]}, "invalid_option", "arms"),
     ],
 )
 def test_refusals_of_a_scan(given, code, field):
@@ -607,8 +600,9 @@ def test_refusals_of_planning(given, code, field):
 def test_one_row_by_its_keys():
     result = analyze()
     assert result.row(metric="orders", comparison="both") is result.rows[4]
-    for keys in ({}, {"comparison": "neither"}, {"arm": "new"}):
-        with pytest.raises(incr.InvalidArgument):
+    for keys, code in (({}, "missing_option"), ({"comparison": "neither"}, "invalid_option")):
+        with pytest.raises(incr.InvalidArgument) as caught:
             result.row(**keys)
+        assert caught.value.code == code
     assert result.to_frame("groups")["units"].to_list() == [90, 120, 40, 65]
     assert result.to_frame(detail="full", backend="pandas").shape == (6, 22)

@@ -4,7 +4,7 @@ A table is checked whole before anything is summed, in the order of pilot/featur
 §7.1, whose section numbers these are.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import NoReturn
 
@@ -29,6 +29,7 @@ from incr.errors import SHOWN, refuse
 from incr.metrics import Metric, conversion, written
 from incr.segments import Split, split
 from incr.spec import Spec
+from incr.stored import EXPOSED_DAY, TAKEN_DAY
 from incr.summary import refuse_summed
 from incr.unit_table import Table
 
@@ -53,7 +54,7 @@ def check_table(
     numbers, uptake = {}, None
     if names["uptake"] is not None:
         uptake = conversion(UPTAKE, days=spec.design.uptake_days)
-        numbers[UPTAKE] = _taken_up(frame[names["uptake"]], spec)
+        numbers[UPTAKE] = _taken_up(frame, names["uptake"], spec)
     for metric in metrics:
         for name in metric.columns:
             if name not in metric.measured and holds(frame[name]) == "category":
@@ -251,9 +252,13 @@ def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = Fal
     words = (
         ("mean", "zero") if summed or spec.design.kind != "randomized" else ("mean", "indicator")
     )
-    if spec.sequential is not None:
-        words = ("zero",)
-    elif category:
+    if spec.sequential is not None:  # beside `previous` the metrics stay as they were declared
+        gaps = " and ".join(metric.covariates)
+        route = written(metric, "covariate_missing='zero'")
+        return (
+            f"{route} at the first look, or data=<the table with 0 for each missing {gaps}> later"
+        )
+    if category:
         words = ("indicator",)
     return " or ".join(written(metric, f"covariate_missing={word!r}") for word in words)
 
@@ -285,11 +290,39 @@ def refuse_uptake(name: str, wrong: int) -> None:
         refuse("not_binary", field="uptake", value=name, route=route, details=details)
 
 
-def _taken_up(column: nw.Series, spec: Spec) -> np.ndarray:
+def check_copied(columns: Collection[str], uptake: str) -> bool:
+    """Whether `Exposures.units` made a table, refused if it was not made for this uptake: that
+    counts from the instant of exposure, as no other measure does.
+    """
+    if EXPOSED_DAY in columns and TAKEN_DAY not in columns:
+        refuse_copy(uptake, "the table of units was made without the spec that names it")
+    return EXPOSED_DAY in columns
+
+
+def refuse_copy(uptake: str, reason: str, rows: int | None = None) -> NoReturn:
+    """Refuse a table of units whose column of who took up is another measure."""
+    route = "data=exposures.units(<the spec of this analysis>)"
+    route += f", or your own table without {EXPOSED_DAY!r}"
+    details = None if rows is None else {"rows": rows}
+    refuse(
+        "conflicting_option",
+        field="uptake",
+        value=uptake,
+        route=route,
+        reason=reason,
+        details=details,
+    )
+
+
+def _taken_up(frame: nw.DataFrame, name: str, spec: Spec) -> np.ndarray:
     """The column of who took up an encouragement, refused unless 0 or 1 in every row."""
     check_uptake_days(spec)
-    found = read_numbers(column, "uptake")
-    refuse_uptake(column.name, int(np.count_nonzero((found != 0.0) & (found != 1.0))))
+    found = read_numbers(frame[name], "uptake")
+    refuse_uptake(name, int(np.count_nonzero((found != 0.0) & (found != 1.0))))
+    if spec.date is None and check_copied(frame.columns, name):
+        apart = int(np.count_nonzero(missing(frame[TAKEN_DAY]) == (found == 1.0)))
+        if apart:
+            refuse_copy(name, f"it disagrees with {TAKEN_DAY!r}", apart)
     return found
 
 

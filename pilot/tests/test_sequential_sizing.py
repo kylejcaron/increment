@@ -225,6 +225,28 @@ def test_a_plan_says_what_to_declare():
     assert incr.sample_size(RATE, exact, lift=0.2).sequential == exact.sequential
 
 
+def test_a_conversion_tested_exactly_beside_means_is_sized_by_that_test():
+    """The plan for it is still the asymptotic one, narrowest at the units it asks for."""
+    mixed = spec(incr.conversion("y", method="exact"), others=[incr.mean("z")])
+    size = incr.sample_size(RATE, mixed, metric="y", lift=0.2)
+    exact = incr.sample_size(RATE, spec(method="exact"), lift=0.2)
+    assert (size.n_total, size.n_expected) == (exact.n_total, exact.n_expected)
+    assert size.sequential == incr.Sequential(method="asymptotic", expected_units=size.n_total)
+
+
+def test_no_look_counts_before_the_units_its_level_needs():
+    """At 0.005 that is 40 in each arm, so of two looks at 30 and at 60 only the second does."""
+    strict = [
+        incr.power(MEAN, spec(alpha=0.005, looks=looks), lift=0.2, n_control=60).power
+        for looks in (1, 2)
+    ]
+    assert strict[0] == pytest.approx(strict[1], rel=1e-9)
+    for level, least in ((0.05, 20), (0.005, 40)):
+        with pytest.raises(incr.OutOfRange) as caught:
+            incr.power(MEAN, spec(alpha=level), lift=0.2, n_control=least - 1)
+        assert caught.value.route == f"n_control={least}"
+
+
 def test_only_the_units_analysed_count_for_the_looks():
     whole = incr.sample_size(MEAN, spec(), lift=0.1)
     half = incr.sample_size(incr.Baseline.mean(10.0, 5.0, eligible=0.5), spec(), lift=0.1)

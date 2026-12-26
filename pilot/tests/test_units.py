@@ -74,7 +74,8 @@ NO_DIFF = {"diff": "a quantile is compared by its lift alone"}
 
 def _chosen(method: str, **given: object) -> dict:
     """A call on units that chose their arm."""
-    design = incr.Observational(adjust=["w", "plan"], method=method, **given)
+    adjust = () if method == "unadjusted" else ("w", "plan")
+    design = incr.Observational(adjust=adjust, method=method, **given)
     return {"design": design, "unit": "id"}
 
 

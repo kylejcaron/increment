@@ -2,10 +2,12 @@
 explain the choice. Section numbers are those of pilot/features/observational/method.md.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 
 from incr import compare
-from incr.cells import Cell, Needs, Note, Reading, Schema
+from incr.cells import Cell, Key, Needs, Note, Reading, Row, Schema, Test
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.observational import clusters, estimate
@@ -34,7 +36,7 @@ def check(spec: Spec) -> None:
 def _check_metric(metric: Metric, spec: Spec) -> None:
     call, adjusted = written(metric), spec.design.method != "unadjusted"
     for column in metric.measured:
-        if column in spec.design.adjust and adjusted:
+        if column in spec.design.adjust:
             route = f"adjust=<the list without {column!r}>"
             reason = "an outcome cannot explain a choice made before it"
             refuse("conflicting_option", field="adjust", value=column, route=route, reason=reason)
@@ -81,7 +83,18 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         says += " that also moves the outcome"
     else:
         found = (clusters.cells if design.cluster else compare.cells)(reading, metric)
+        found = [_unadjusted(cell) for cell in found]
         says = "nothing is adjusted for, so a difference need not be the arm's effect"
     message = f"this is not an experiment: units chose their arm, and {says}"
     note = Note("not_randomized", message, details={"adjusted_for": [*design.adjust]})
     return [replace(found[0], notes=(note, *found[0].notes)), *found[1:]]
+
+
+def _unadjusted(cell: Cell) -> Cell:
+    """The cell under a key that no experiment's row has."""
+    key = cell.key._replace(estimand="unadjusted")
+    return replace(cell, key=key, cut=partial(_keyed, cell.cut, key))
+
+
+def _keyed(cut: Callable[[Test], Row], key: Key, test: Test) -> Row:
+    return replace(cut(test), key=key)

@@ -32,7 +32,7 @@ active           treatment  0.5566   0.6334     0.1379  0.0769        0.2143    
 active_later     treatment  0.8415   0.8997     0.0691  0.0426        0.1014        lift   0.95        9.51e-06  higher   null
 ```
 
-A user whose window is not over by the last day in the table is left out of that metric, so every user counted had the same number of days. A note says so when more than one in ten is left out.
+A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
 **Watch it develop**
 
@@ -59,4 +59,9 @@ shape: (2, 5)
 
 Every such row reads `monitoring`: it is for watching and concludes nothing, because looking every day would find something by chance. To stop early, plan [looks](looks.md).
 
-Rows without activity may be left out of the table: no row on a day counts as 0. The last day of the table is taken to be complete; drop today's rows if they are not.
+**What the table must hold**
+
+- **Every user who entered, at least once.** Days without activity may be left out: no row on a day counts as 0. But a user without any row is unknown to the table and is not counted. In a log of active days only, being active at all reads 100% against 100% where the truth is 50% against 61%, and `incr.mean` compares active users only. Add one row for each such user, on the day they entered, with 0 in the metric's column.
+- **The days from the first exposure on.** Users who entered before the table begins are counted, and the days it lacks count as 0, which changes the averages and the effect. A note gives their number per arm.
+- **A complete last day.** Drop today's rows if they are not all in.
+- **Dates as dates.** A number is read as a count of days, so one beyond 100,000, such as `20250301` or the seconds since 1970, is refused; parse it first, in polars with `pl.col("day").cast(pl.String).str.to_date("%Y%m%d")`.

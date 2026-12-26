@@ -27,6 +27,7 @@ orders  banner with checkout off  3.0741  3.1771   0.1030   null          null  
 orders  banner with checkout on   3.5477  3.1605   -0.3872  null          null          diff   null        null      not_tested  not_tested
 orders  both                      3.0741  3.1605   0.0864   null          null          diff   null        null      not_tested  not_tested
 orders  interaction               0.4736  -0.0167  -0.4903  -0.6504       -0.3301       diff   0.95        2.05e-09  lower       null
+group sizes: not checked, allocations= is not given
 not_tested: it is not in compare=, so it has no interval and nothing is concluded
 ```
 
@@ -38,10 +39,11 @@ not_tested: it is not in compare=, so it has no interval and nothing is conclude
 | Which of many experiments clash? | `incr.overlap.scan(df, arms=["checkout", "banner", "search"], controls=["off", "off", "off"], metrics=[incr.mean("orders")])`: every pair |
 | Would we see it? | `incr.overlap.simulate(imagined, units=8000, arms=[...], controls=[...], metrics=[...], allocations=[...], seed=1)`, where `imagined` has rows of the outcome you expect in each of the four groups |
 
-From a warehouse, join `units()` of each experiment's `incr.Exposures` on the user, and pass the joined table.
+Is the assignment a configuration? `compiled.arms("cart", ids)` is the column of an experiment, `compiled` being what `incr.assignment.compile` returns. From a warehouse, join `units()` of each experiment's `incr.Exposures` on the user, and pass the joined table.
 
 **What to know**
 
 - **Not shown is not absent.** Finding an interaction takes far more users than finding an effect; the print says how large a one may still be there.
+- **A scan is careful with small groups.** No group counts as less spread than all users of both experiments, because a small one can miss the few large orders by chance. A true interaction is found a little less often in return.
 - **Name every experiment you would have looked at** in a scan. They share the 5%, and one left out because it looked dull is a hidden second chance.
 - **Take only users whose place in every experiment was settled before any of them could act.** If one experiment changes who enters the other, the groups are no longer alike.

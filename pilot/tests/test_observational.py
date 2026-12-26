@@ -3,12 +3,14 @@ compared, what is said, and what is refused.
 """
 
 import math
+from itertools import permutations
 
 import incr
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
+from scipy import stats
 from scipy.special import expit
 
 RNG = np.random.default_rng(5)
@@ -51,13 +53,12 @@ class Last(First):
     at = -1
 
 
-Z = 1.959963984540054
 KNOWN = {"adjust": ["chance", "guess"], "propensity": First}
 
 
 def analyze(data=USERS, metrics=None, given=None, **design):
     call = {"arm": "arm", "control": "out", "unit": "id"} | (given or {})
-    design = {"adjust": WHOLE} | design
+    design = ({} if design.get("method") == "unadjusted" else {"adjust": WHOLE}) | design
     metrics = metrics or [incr.mean("spend")]
     return incr.analyze(data, metrics=metrics, design=incr.Observational(**design), **call)
 
@@ -76,6 +77,11 @@ def clustered(one, other, cluster):
     found, of = np.unique(cluster, return_inverse=True)
     k, (one, other) = len(found), (np.bincount(of, moves) for moves in (one, other))
     return float(k / (k - 1) * (one @ other))
+
+
+def reach(cluster):
+    """How many errors an interval of 95% extends: Normal, or Student's t over clusters."""
+    return stats.norm.ppf(0.975) if cluster is None else stats.t.ppf(0.975, len(set(cluster)) - 1)
 
 
 def by_hand(method, y, d, e, m, cluster):
@@ -112,12 +118,19 @@ def test_the_estimate_is_the_formula_when_the_models_are_known(method, cluster, 
     assert row.diff == pytest.approx(change, rel=1e-10)
     assert row.diff_se == pytest.approx(math.sqrt(var_change), rel=1e-10)
     assert row.lift == pytest.approx(change / control, rel=1e-10)
-    for end in (row.lift_lower, row.lift_upper):  # where the change less that lift is Z errors
+    z = reach(labels)
+    for end in (row.lift_lower, row.lift_upper):  # where the change less that lift is z errors
         error = math.sqrt(var_change - 2 * end * cov + end**2 * var_control)
-        assert abs(change - end * control) == pytest.approx(Z * error, rel=1e-8)
-    assert row.diff_upper - row.diff == pytest.approx(Z * math.sqrt(var_change), rel=1e-10)
-    assert (row.control, row.n_control) == (pytest.approx(y[d == 0].mean()), int((d == 0).sum()))
-    if method != "dml":  # Kish's size, over units or clusters
+        assert abs(change - end * control) == pytest.approx(z * error, rel=1e-8)
+    assert row.diff_upper - row.diff == pytest.approx(z * math.sqrt(var_change), rel=1e-10)
+    assert (row.unadjusted_control, row.n_control) == (y[d == 0].mean(), (d == 0).sum())
+    assert row.unadjusted_treatment == y[d == 1].mean()
+    if method == "dml":
+        assert (row.control, row.treatment) == (None, None)
+    else:
+        assert row.control == pytest.approx(control, rel=1e-10)
+        assert row.treatment / row.control - 1 == pytest.approx(row.lift, rel=1e-9)
+        # Kish's size, over units or clusters
         w = d / e if labels is None else np.bincount(labels, d / e)
         assert row.effective_n_treatment == pytest.approx(w.sum() ** 2 / (w @ w), rel=1e-10)
         assert row.largest_weight_treatment == pytest.approx(w.max() / w.sum(), rel=1e-10)
@@ -134,30 +147,34 @@ def test_what_happens_in_one_shared_cluster_moves_the_difference_by_its_shares()
     shares = [here[chose].mean() for chose in (CHOSE, ~CHOSE)]
     assert row.diff_se == pytest.approx(3.0 * abs(shares[0] - shares[1]), rel=1e-9)
     assert row.diff == pytest.approx(3.0 * (shares[0] - shares[1]), rel=1e-9)
-    # The one source of noise moves both arms, so the lift ends where it is at its own 1.96 errors.
-    ends = [np.subtract(*(10 + 3 * (1 + z) * share for share in shares)) for z in (-Z, Z)]
-    ends = [end / (10 + 3 * (1 + z) * shares[1]) for end, z in zip(ends, (-Z, Z), strict=True)]
+    # The one source of noise moves both arms, so the lift ends where it lies as many errors off.
+    arms = [[10 + 3 * (1 + z) * share for share in shares] for z in (-reach(shop), reach(shop))]
+    ends = [treatment / control - 1 for treatment, control in arms]
     assert sorted([row.lift_lower, row.lift_upper]) == pytest.approx(sorted(ends), rel=1e-6)
 
 
-def test_two_shared_clusters_of_unequal_size_have_the_plain_error():
-    shop = np.where(np.arange(N) % 5 == 0, 1, 2)
-    row = analyze(USERS.with_columns(shop=shop), method="unadjusted", cluster="shop").row()
+ONE_IN_TEN = np.arange(N) % 10 == 0
+SPLIT = {
+    "two unequal clusters": (np.where(np.arange(N) % 5 == 0, 1, 2), SPEND),
+    # One holds nine tenths of both arms, the others move them against each other.
+    "variances of no two numbers": (
+        shop := np.where(ONE_IN_TEN, 1 + np.arange(N) // 10 % 6, 0),
+        np.where(shop > 0, 10.0 + 2.0 * np.where(CHOSE, 1, -1) * (shop % 2 - 0.5), 10.0),
+    ),
+}
+
+
+@pytest.mark.parametrize("shop, spend", SPLIT.values(), ids=SPLIT)
+def test_shared_clusters_without_an_exact_error_have_the_plain_one(shop, spend):
+    data = USERS.with_columns(shop=shop, spend=spend)
+    row = analyze(data, method="unadjusted", cluster="shop").row()
     moves = 0.0
     for arm, sign in ((CHOSE, 1), (~CHOSE, -1)):
-        moves = moves + sign * np.where(arm, SPEND - SPEND[arm].mean(), 0.0) / arm.sum()
-    assert row.diff_se == pytest.approx(math.sqrt(clustered(moves, moves, shop)), rel=1e-9)
-
-
-def test_nothing_is_tested_where_few_shared_clusters_leave_no_error():
-    """One cluster holds nine tenths of both arms, the others move them against each other."""
-    shop = np.where(np.arange(N) % 10 > 0, 0, 1 + np.arange(N) // 10 % 6)
-    spend = np.where(shop > 0, 10.0 + 2.0 * np.where(CHOSE, 1, -1) * (shop % 2 - 0.5), 10.0)
-    row = analyze(
-        USERS.with_columns(shop=shop, spend=spend), method="unadjusted", cluster="shop"
-    ).row()
-    assert (row.reason, row.finding, row.p_value) == ("unresolved_error", "unavailable", None)
-    assert row.diff == pytest.approx(spend[CHOSE].mean() - spend[~CHOSE].mean(), rel=1e-9)
+        moves = moves + sign * np.where(arm, spend - spend[arm].mean(), 0.0) / arm.sum()
+    error = math.sqrt(clustered(moves, moves, shop))
+    assert row.diff_se == pytest.approx(error, rel=1e-9)
+    assert row.diff_upper - row.diff == pytest.approx(reach(shop) * error, rel=1e-9)
+    assert row.p_value is not None
 
 
 def test_arms_that_share_no_cluster_are_the_cores_comparison():
@@ -222,7 +239,7 @@ def test_the_default_error_counts_the_fitting_of_the_chances(arms, cluster):
         assert row.diff_se == pytest.approx(math.sqrt(clustered(error, error, shops)), rel=1e-4)
 
 
-def three(**design):
+def three(data=THREE, **design):
     """The rows for "a" and "b" when every chance is known."""
 
     class Each(First):
@@ -231,20 +248,36 @@ def three(**design):
         def __init__(self):
             self.at, Each.made = Each.made % 2, Each.made + 1
 
-    result = analyze(THREE, adjust=["to_1", "to_2"], propensity=Each, **design)
+    result = analyze(data, adjust=["to_1", "to_2"], propensity=Each, **design)
     return [result.row(arm=name) for name in ("a", "b")]
 
 
-def test_two_treatments_share_one_population_and_who_is_left_of_it():
+@pytest.mark.parametrize("cluster", [None, "shop"])
+def test_two_treatments_share_one_population_and_who_is_left_of_it(cluster):
+    shop = np.where(THIRD == 2, 100 + np.arange(N) % 9, np.arange(N) % 20)  # "b" has its own
+    data = THREE.with_columns(shop=shop)
     for least in (1e-9, 0.2):
         kept = (AMONG >= least).all(axis=1)
         weights = [(kept & (THIRD == a)) / AMONG[:, a] for a in range(3)]
         means = [np.sum(w * SPEND) / w.sum() for w in weights]
         moves = [w * (SPEND - mean) / w.sum() for w, mean in zip(weights, means, strict=True)]
-        for a, row in enumerate(three(min_overlap=least, trim=True), start=1):
+        rows = three(data, cluster=cluster, min_overlap=least, trim=True)
+        for a, row in enumerate(rows, start=1):
+            pair = kept & (THIRD != 3 - a)
+            own, shops = (moves[a] - moves[0])[pair], None if cluster is None else shop[pair]
             assert row.diff == pytest.approx(means[a] - means[0], rel=1e-9)
-            assert row.diff_se == pytest.approx(np.linalg.norm(moves[a] - moves[0]), rel=1e-9)
-            assert row.n_control + row.n_treatment == (kept & (THIRD != 3 - a)).sum()
+            assert row.diff_se == pytest.approx(math.sqrt(clustered(own, own, shops)), rel=1e-9)
+            assert row.diff_upper - row.diff == pytest.approx(reach(shops) * row.diff_se, rel=1e-9)
+            assert row.n_control + row.n_treatment == pair.sum()
+
+
+@pytest.mark.parametrize("method", ["iptw", "aipw", "dml"])
+def test_what_one_treatment_did_does_not_move_the_other(method):
+    """Every model of the outcome keeps to the arms it is about."""
+    moved = THREE.with_columns(spend=pl.col("spend") + 50.0 * (pl.col("arm") == "b") * PAST**2)
+    rows = [analyze(data, adjust=["age", "past"], method=method) for data in (THREE, moved)]
+    assert rows[0].row(arm="a").diff == pytest.approx(rows[1].row(arm="a").diff, rel=1e-9)
+    assert rows[0].row(arm="b").diff != pytest.approx(rows[1].row(arm="b").diff, rel=0.1)
 
 
 def test_the_slope_of_one_treatment_leaves_the_other_arm_out():
@@ -280,10 +313,12 @@ def test_each_arm_has_an_outcome_model_of_its_own():
 @pytest.mark.parametrize("method", ["iptw", "aipw", "dml", "unadjusted"])
 @pytest.mark.parametrize("cluster", [None, "shop"])
 def test_an_effect_is_found_whatever_the_rows_order_the_library_and_the_level(method, cluster):
-    rows = analyze(method=method, cluster=cluster).rows
-    shuffled = USERS.sample(fraction=1.0, shuffle=True, seed=1)
-    shifted = USERS.with_columns(pl.col("spend") + 2.0**33)
-    for data in (shuffled, USERS.to_pandas(), USERS.to_arrow(), shifted):
+    users = USERS.with_columns((pl.col("spend") * 64).round() / 64)  # exact when shifted, too
+    rows = analyze(users, method=method, cluster=cluster).rows
+    shuffled = users.sample(fraction=1.0, shuffle=True, seed=1)
+    level = 2.0 ** (33 if method == "unadjusted" else 45)  # the core adds up whole clusters
+    shifted = users.with_columns(pl.col("spend") + level)
+    for data in (shuffled, users.to_pandas(), users.to_arrow(), shifted):
         (row,) = analyze(data, method=method, cluster=cluster).rows
         for name in ("diff", "diff_se", "diff_lower"):
             assert getattr(row, name) == pytest.approx(getattr(rows[0], name), rel=1e-6), name
@@ -309,20 +344,34 @@ def test_no_unit_is_judged_by_a_model_that_saw_it_or_its_cluster():
 # Who is compared, and what is said
 
 
-def test_a_result_says_that_it_is_no_experiment_and_never_passes():
+@pytest.mark.parametrize("method", ["iptw", "aipw", "dml", "unadjusted"])
+def test_no_result_can_be_taken_for_an_experiments(method):
     metrics = [incr.mean("spend", role="primary", better="higher"), incr.conversion("bought")]
-    result = analyze(metrics=metrics)
-    assert result.row(metric="spend").finding == "better"
-    assert result.decision.verdict == "block"
+    result = analyze(metrics=metrics, method=method)
+    assert result.decision.verdict != "pass"
     assert result.decision.reasons == ("allocation_not_checked",)
-    assert repr(result).count("not an experiment") == 1
-    assert "weighted_effect" in {note.code for note in analyze(method="dml").notes}
+    assert result.row(metric="spend").finding == "better"
+    (note,) = noted(result, "not_randomized")
+    assert repr(result).count(note.message) == 1 and "not an experiment" in note.message
+    assert note.details["adjusted_for"] == ([] if method == "unadjusted" else WHOLE)
+    row = result.to_frame("full").row(0, named=True)  # and without the note
+    assert row["estimand"] == "unadjusted" if method == "unadjusted" else row["method"] == method
+    assert bool(noted(result, "weighted_effect")) == (method == "dml")
+
+
+@pytest.mark.parametrize("method", ["iptw", "unadjusted"])
+def test_fewer_than_forty_clusters_are_noted(method):
+    for clusters in (39, 40):
+        data = USERS.with_columns(shop=pl.col("id") % clusters)
+        said = noted(analyze(data, method=method, cluster="shop"), "few_clusters")
+        assert [note.details["clusters"] for note in said] == ([39] if clusters == 39 else [])
 
 
 def test_who_trims_reads_who_is_left_and_how_many_are_not():
     with pytest.raises(incr.InvalidData) as refused:
         analyze(min_overlap=0.2)
     assert refused.value.code == "no_overlap" and "trim=True" in refused.value.route
+    assert "min_overlap" not in refused.value.route  # a smaller one covers 64% (its report)
     result = analyze(min_overlap=0.2, trim=True)
     (note,), row = noted(result, "units_left_out"), result.row()
     out = note.details["left_out"]
@@ -442,22 +491,65 @@ def apart(x):
 
 
 def test_balance_with_gaps_is_of_filled_values_and_of_what_the_gaps_change():
+    """Of a category's levels the one furthest apart is told, below or above, but for the commonest,
+    which fills the gaps.
+    """
+    ids = np.arange(N)
+    kind = np.where(ids % 10 < 5, "m", np.where(ids % 10 < np.where(CHOSE, 6, 8), "a", "z"))
+    data = GAPPED.with_columns(plan=pl.when(pl.col("plan").is_not_null()).then(pl.Series(kind)))
     with pytest.raises(incr.InvalidData) as refused:
-        analyze(GAPPED, missing="model", propensity=Flat, max_imbalance=0.0)
-    gone = np.arange(N) % 5 == 0
+        analyze(data, missing="model", propensity=Flat, max_imbalance=0.0)
+    gone, unknown = ids % 5 == 0, ids % 3 == 0
     held = {
         "age": np.where(gone, AGE[~gone].mean(), AGE),
+        "plan": (kind == "a") & ~unknown,
         "age missing": gone * 1.0,
         "age missing x past": gone * PAST,
     }
-    found = {name: refused.value.details[name] for name in held}
-    assert found == pytest.approx({name: apart(x) for name, x in held.items()}, rel=1e-9)
+    found = refused.value.details
+    assert {name: found[name] for name in held} == pytest.approx(
+        {name: apart(x) for name, x in held.items()}, rel=1e-9
+    )
+    assert found["plan"] < 0 < apart((kind == "z") & ~unknown) < -found["plan"]
+    # A limit that the worst of them meets is met.
+    worst = max(map(abs, found.values()))
+    given = {"missing": "model", "propensity": Flat}
+    assert not noted(analyze(data, max_imbalance=worst, **given), "unbalanced")
+    with pytest.raises(incr.InvalidData, match="unbalanced"):
+        analyze(data, max_imbalance=worst * (1 - 1e-9), **given)
 
 
 def test_balance_is_read_after_weighting():
-    (note,) = noted(analyze(propensity=Flat), "unbalanced")
-    assert note.details["differs"]["age"] == pytest.approx(apart(AGE), rel=1e-9)
+    noise = np.random.default_rng(2).normal(size=N)
+    data = USERS.with_columns(slight=noise + 0.2 * CHOSE)
+    assert 0.1 < apart(data["slight"].to_numpy()) < 0.2
+    (note,) = noted(analyze(data, adjust=["age", "slight"], propensity=Flat), "unbalanced")
+    assert note.details["differs"] == pytest.approx(
+        {name: apart(data[name].to_numpy()) for name in ("age", "slight")}, rel=1e-9
+    )
     assert not noted(analyze(), "unbalanced")
+
+
+def test_weights_worth_few_units_are_noted():
+    strong = 3.0 * (AGE - 40.0) / 9.0
+    chose = np.random.default_rng(3).random(N) < expit(strong)
+    data = USERS.with_columns(arm=np.where(chose, "in", "out"))
+    for method in ("iptw", "aipw"):
+        given = {"adjust": ["age"], "min_overlap": 1e-9, "method": method}
+        result = analyze(data, **given)
+        said, row = noted(result, "uneven_weights"), result.row()
+        assert {note.arm: note.details["effective_n"] for note in said} == {
+            "out": row.effective_n_control,
+            "in": row.effective_n_treatment,
+        }
+        assert not noted(analyze(method=method), "uneven_weights")
+
+
+def test_models_that_learn_from_few_units_are_noted():
+    for size, few in ((60, True), (N, False)):
+        for method in ("aipw", "dml"):
+            result = analyze(USERS.head(size), method=method, min_overlap=1e-9)
+            assert bool(noted(result, "small_training")) == few
 
 
 def test_a_rare_level_counts_as_the_commonest_and_is_not_named():
@@ -465,6 +557,12 @@ def test_a_rare_level_counts_as_the_commonest_and_is_not_named():
     result = analyze(data, method="aipw")
     assert noted(result, "unseen_levels")[0].details == {"units": 1}
     assert "x-1" not in repr(result)
+
+    from incr.observational.covariates import Encoding, covariates
+
+    held = covariates(["plan"], {"plan": np.array(["b", "a", "b", "c", "new"], dtype=object)})
+    shown = Encoding(held.rows(held.x[:, 0] < 3)).design(held.x)
+    assert (shown[4] == shown[0]).all() and len({*map(tuple, shown[:4])}) == 3
 
 
 def test_an_arm_too_thin_to_model_fails_alone():
@@ -484,6 +582,60 @@ def test_an_arm_too_thin_to_model_fails_alone():
     )
     result = analyze(two_shops, cluster="shop", missing="skip", propensity=Flat)
     assert result.row(arm="late").reason == "too_few_units"
+
+
+def test_an_arm_of_one_unit_is_not_compared():
+    known, thin = KNOWN["adjust"], np.arange(N) == np.flatnonzero(~CHOSE)[0]
+    given = {"adjust": known, "propensity": First, "trim": True, "min_overlap": 0.2}
+    lone = USERS.with_columns(chance=np.where(CHOSE | thin, 0.5, 0.1))
+    with pytest.raises(incr.InvalidData, match="no_overlap") as refused:
+        analyze(lone, **given)
+    assert "min_overlap" not in refused.value.route
+    gaps = USERS.with_columns(age=pl.when(pl.Series(CHOSE | thin)).then("age"))
+    with pytest.raises(incr.InvalidData, match="missing_values"):
+        analyze(gaps, missing="skip")
+    few = THREE.filter((pl.col("arm") != "out") | (pl.col("id") < 12))
+    assert {row.reason for row in analyze(few, method="aipw").rows} == {"too_few_units"}
+
+
+def test_a_fold_that_leaves_an_arm_nobody_to_learn_from_is_not_used():
+    """Both clusters of the last arm are put in one fold, as each holds others that it lacks."""
+    from incr.observational.cohort import TooFew
+    from incr.observational.models import deal
+
+    units = np.array([[27, 22, 10], [24, 0, 18], [25, 0, 0], [0, 22, 0]])
+    orders = [np.array(order) for order in permutations(range(4))]
+    found = []
+    for order in orders:
+        try:
+            fold = deal(units, order, 2)
+        except TooFew as thin:
+            found.append(thin.arms)
+        else:
+            assert all(units[fold != f].any(axis=0).all() for f in range(2))
+    assert found and all(found)
+
+
+def test_values_all_alike_have_no_error():
+    row = analyze(USERS.with_columns(spend=7.0)).row()
+    assert (row.reason, row.diff, row.p_value) == ("zero_variance", None, None)
+
+
+def test_a_constant_column_changes_nothing():
+    for method in ("iptw", "aipw"):
+        with_one = analyze(USERS.with_columns(same=3.0), adjust=[*WHOLE, "same"], method=method)
+        assert with_one.row().diff == pytest.approx(analyze(method=method).row().diff, rel=1e-6)
+
+
+def test_a_posterior_needs_a_control_mean_four_errors_above_zero():
+    noise = np.random.default_rng(4).normal(size=N)
+    prior = incr.bayes.Normal(0.0, 1.0)
+    for errors in (3.0, 5.0):
+        spend = noise - noise[~CHOSE].mean() + errors * noise[~CHOSE].std() / (~CHOSE).sum() ** 0.5
+        data = USERS.with_columns(spend=spend)
+        metric = [incr.mean("spend", prior=prior)]
+        row = analyze(data, metrics=metric, adjust=["age"], propensity=Flat).row()
+        assert (row.extra["_lift_delta_se"] is None) == (errors < 4)
 
 
 def test_a_difference_stands_where_control_is_not_above_zero():
@@ -521,9 +673,37 @@ class Wrong(First):
         return x[:, 0] * 0.0 + 1.2
 
 
+class Endless(First):
+    def predict(self, x):
+        return np.where(x[:, 0] > 60, np.inf, x[:, 0])
+
+
+DAYS = USERS.with_columns(day=pl.lit(1), entered=pl.lit(1))
 BOUGHT = [incr.conversion("bought")]
 REFUSED = [
     ("unsupported", "by", {"given": {"by": "plan"}}, "without by="),
+    (
+        "unsupported",
+        "trend",
+        {"data": DAYS, "given": {"trend": "daily", "date": "day", "exposed": "entered"}},
+        "without trend=",
+    ),
+    ("conflicting_option", "adjust", {"method": "unadjusted", "adjust": ["agee"]}, "'iptw'"),
+    ("invalid_option", "outcome", {"method": "aipw", "outcome": Endless}, "one number"),
+    (
+        "missing_values",
+        "adjust",
+        {
+            "data": USERS.with_columns(age=pl.when(pl.col("id") > 5).then("age").otherwise(np.inf)),
+            "missing": "model",
+            "propensity": Flat,
+        },
+        "null",
+    ),
+    *(
+        ("not_representable", "adjust", {"data": USERS.with_columns(pl.col("age") * size)}, "ten")
+        for size in (1e200, 1e-200)
+    ),
     ("unsupported", "metrics", {"metrics": [incr.ratio("spend", "guess")]}, "incr.mean('guess')"),
     ("unsupported", "design", {"metrics": [incr.quantile("spend", 0.5)]}, "without"),
     ("unsupported", "covariate", {"metrics": [incr.mean("spend", covariate="past")]}, "adjust="),
@@ -594,7 +774,7 @@ def test_what_is_refused_names_the_way_out(code, field, given, route):
 def test_a_summary_serves_two_arms_side_by_side_only():
     call = {"arm": "arm", "control": "out", "unit": "id"}
     summary = incr.summarize(USERS, metrics=[incr.mean("spend")], **call)
-    side = incr.Observational(adjust=WHOLE, method="unadjusted")
+    side = incr.Observational(method="unadjusted")
     row = incr.analyze(summary, control="out", design=side).row()
     assert row.lift == analyze(method="unadjusted").row().lift
     with pytest.raises(incr.Unsupported):

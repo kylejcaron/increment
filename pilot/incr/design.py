@@ -70,7 +70,9 @@ class Randomized:
 
     allocation: Mapping[str, float] | None = field(default=None, hash=False)
     # planned weight of every arm; only their proportions count. None: arm sizes are not checked
-    scheme: str | None = None  # one of SCHEMES; None: not declared, so arm sizes are not checked
+    # One of SCHEMES. Shares alone mean "independent": each unit, or cluster, drawn on its own at
+    # shares that did not change. Arm sizes are checked, and looks allowed, under that one only.
+    scheme: str = "independent"
     cluster: str | None = None  # the column of the clusters that were assigned; None: units were
 
     kind: ClassVar[str] = "randomized"
@@ -90,7 +92,7 @@ class Encouragement:
     one_sided: bool = False  # True: control had no way to take it up, and data must show none
     min_first_stage_z: float = 4.0  # uptake's z below which the effect on takers is withheld
     allocation: Mapping[str, float] | None = field(default=None, hash=False)  # as in Randomized
-    scheme: str | None = None
+    scheme: str = "independent"
     cluster: str | None = None
 
     kind: ClassVar[str] = "encouragement"
@@ -114,7 +116,7 @@ class Encouragement:
 class Observational:
     """Units chose their arm; the covariates in `adjust` are declared to explain the choice."""
 
-    adjust: tuple[str, ...]
+    adjust: tuple[str, ...] = ()  # columns known before the choice; only "unadjusted" has none
     method: str = "iptw"  # one of ADJUSTMENTS; the slope of "dml" is not the average effect
     missing: str = "refuse"  # what a missing covariate means: one of COVARIATES_MISSING
     min_overlap: float = 0.01  # the smallest chance of an arm that a unit may have
@@ -129,14 +131,18 @@ class Observational:
     __repr__ = _as_given
 
     def __post_init__(self) -> None:
+        check_choice("method", self.method, ADJUSTMENTS)
         columns = self.adjust
         listed = isinstance(columns, Sequence) and not isinstance(columns, str)
+        plain = self.method == "unadjusted"
+        if plain and not (listed and not columns):
+            route, reason = "without adjust= or method='iptw'", "'unadjusted' adjusts for nothing"
+            refuse("conflicting_option", field="adjust", value=columns, route=route, reason=reason)
         named = listed and columns and all(isinstance(one, str) and one.strip() for one in columns)
-        if not named or len(set(columns)) < len(columns):
+        if not plain and (not named or len(set(columns)) < len(columns)):
             route, reason = "adjust=['<column>']", "it is a list of columns, each once"
             refuse("invalid_option", field="adjust", value=columns, route=route, reason=reason)
         _set(self, adjust=tuple(columns))
-        check_choice("method", self.method, ADJUSTMENTS)
         check_choice("missing", self.missing, COVARIATES_MISSING)
         _set(self, min_overlap=check_number("min_overlap", self.min_overlap, above=0.0))
         if self.min_overlap >= 0.5:
@@ -239,8 +245,9 @@ def _check_assignment(design: Randomized | Encouragement) -> None:
     """Check the allocation, the scheme and the cluster; keep the shares under text labels."""
     if design.allocation is not None:
         _set(design, allocation=_shares(design.allocation))
-    if design.scheme is not None:
-        check_choice("scheme", design.scheme, SCHEMES)
+    if design.scheme is None:
+        _set(design, scheme="independent")
+    check_choice("scheme", design.scheme, SCHEMES)
     if design.cluster is not None:
         check_text("cluster", design.cluster)
 

@@ -21,13 +21,16 @@ from incr.design import in_order
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments
-from incr.segments import split_by
+from incr.segments import Split, split_by
 from incr.spec import Spec
 from incr.summary import PER_UNIT, Summary, refuse_summed, summed_as, uptake_of
 from incr.table_checks import as_spelled, check_table, known_arms, known_control
 from incr.unit_table import NO_NEEDS, Table
 
-DIFFERS = 0.001  # p-value below which values missing by arm are noted (§10.3)
+DIFFERS = (
+    0.001  # p-value below which what differs by arm is noted: missing values, segments (§10.3)
+)
+LEAST = 5  # units expected in a cell from which a chi-square is trusted
 FILLED = {  # what became of a covariate's missing values, by `covariate_missing`
     "zero": "were given 0",
     "mean": "were given the mean of the others",
@@ -71,6 +74,10 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
     arms, control = _arms(table.assigned(), spec, control)
     sums = table.moments(_summed(table, needs), by, spec.trend, needs)
     left = {m.name: table.count(table.left_out(m)) for m in table.metrics if m.missing == "skip"}
+    skewness = {}
+    once = spec.trend is None and spec.sequential is None  # else other notes and rules hold
+    if by is not None and once:
+        skewness = _skewness(table, by)
     units = values = None
     if any(need.values for need in needs.values()):
         order = table.arrival()
@@ -88,10 +95,12 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         values=values,
         notes=(
             *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
-            *(() if spec.trend else table.not_over()),
+            *(() if by is None else _segments_by_arm(_in_segments(table, by), arms)),
+            *table.day_notes(spec.trend),
         ),
         backend=str(table.frame.implementation),
         payload={},
+        skewness=skewness,
     )
 
 
@@ -121,6 +130,7 @@ def summary_of(
         table.fills(),
         str(table.frame.implementation),
         uptake_of(spec),
+        notes=table.day_notes(),
     )
 
 
@@ -184,13 +194,14 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
             reason = f"it has no row of {metric.name!r} for control"
             route = "stats=<the table with a row for control under every metric>"
             refuse("too_few_arms", field="control", value=control, route=route, reason=reason)
-    held, segments = summary.moments, ()
+    held, segments, moved = summary.moments, (), []
+    told = (summary.trigger or summary).arms
     if spec.by is not None:
         held = _by_segment(summary, spec.by)
         segments = tuple(in_order({key.segment for key in held}))
+        moved = _segments_by_arm(_counted_in_segments(held, segments, told.units), arms)
     if spec.trend is not None:
         held = _by_day(summary, spec.trend, spec.by)
-    told = (summary.trigger or summary).arms
     left = {
         metric.name: {
             arm: units - _units_of(summary.moments[Slice(metric.name, arm)])
@@ -209,7 +220,11 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         held,
         segments=segments,
         dates=() if spec.trend is None else summary.days,
-        notes=(*summary.notes, *_notes(metrics, arms, left, summary.fills, held, told.units)),
+        notes=(
+            *summary.notes,
+            *_notes(metrics, arms, left, summary.fills, held, told.units),
+            *moved,
+        ),
         backend=summary.backend,
         source=summary.source,
         trigger=triggered(summary.trigger, arms),
@@ -383,10 +398,100 @@ def _moved_by_arm(held: Iterable[tuple[str, Moments]]) -> dict[str, dict[str, in
     return {word: dict(counts) for word, counts in found.items()}
 
 
+@np.errstate(all="ignore")  # a segment without a value, or past the floats, is not beyond noise
+def _skewness(table: Table, by: Split) -> dict[tuple[str, str], float]:
+    """The skewness of the values of each mean or ratio in each segment, around their arm's own, so
+    that an effect does not count as skewness; only where it is more than noise.
+    """
+    group, found = by.place * len(table.arms) + table.arm, {}
+    for metric in table.metrics:
+        if metric.kind not in ("mean", "ratio"):
+            continue
+        columns = table.values(None, metric)
+        kept = ~np.isnan(columns[metric.outcome])
+        arm, segment = group[kept], by.place[kept]
+        away, *below = (columns[name][kept] for name in metric.measured)
+        size = np.bincount(arm)
+        if below:  # what a unit adds to the numerator beyond its share of the denominator
+            away = away - (np.bincount(arm, away) / np.bincount(arm, below[0]))[arm] * below[0]
+        else:
+            away = away - (np.bincount(arm, away) / size)[arm]
+        square = away * away
+        n, square, cube = (
+            np.bincount(segment, weights, len(by.labels))
+            for weights in (None, square, square * away)
+        )
+        skewness = cube / n / (square / n) ** 1.5
+        for at in np.flatnonzero(np.abs(skewness) > 4.0 * np.sqrt(6.0 / n)):  # Normal values' error
+            found[metric.name, by.labels[at]] = float(skewness[at])
+    return found
+
+
+def _in_segments(table: Table, by: Split) -> dict[str, dict[str, int]]:
+    """The units of each segment by arm."""
+    group = by.place * len(table.arms) + table.arm
+    counts = np.bincount(group, minlength=len(by.labels) * len(table.arms))
+    rows = counts.reshape(-1, len(table.arms)).tolist()
+    return {
+        segment: dict(zip(table.arms, row, strict=True))
+        for segment, row in zip(by.labels, rows, strict=True)
+    }
+
+
+def _counted_in_segments(
+    held: Mapping[Slice, Moments], segments: Sequence[str], units: Mapping[str, int]
+) -> dict[str, dict[str, int]]:
+    """The same from the sums of a metric that every unit has a value of; empty if none is so."""
+    found: dict[str | None, dict[str, Counter]] = {}
+    for key, sums in held.items():
+        counts = found.setdefault(key.metric, {segment: Counter() for segment in segments})
+        counts[key.segment][key.arm] += _units_of(sums)
+    every = +Counter(units)
+    return next((one for one in found.values() if sum(one.values(), Counter()) == every), {})
+
+
+def _segments_by_arm(units: Mapping[str, Mapping[str, int]], arms: Arms) -> list[Note]:
+    """A note when segment and arm are related, as they are if treatment moves units between
+    segments: a segment's arms then hold units that were not alike to begin with.
+    """
+    # The units of a cluster share a segment more often than chance.
+    if not units or arms.clusters is not None:
+        return []
+    units = {
+        segment: {arm: held.get(arm, 0) for arm in arms.units} for segment, held in units.items()
+    }
+    table = np.array([list(held.values()) for held in units.values()], float)
+    p = _related(_rare_together(table[:, table.any(axis=0)]))
+    if p is None or p >= DIFFERS:
+        return []
+    message = f"the arms' shares differ between the segments (p = {p:.3g}), by more than chance "
+    message += "explains: if treatment can change a unit's segment, its rows compare unlike units"
+    details = {"units": units, "p_value": p}
+    return [Note("segments_differ_by_arm", message, details=details)]
+
+
+def _rare_together(table: np.ndarray) -> np.ndarray:
+    """The rows of counts, those too small to test added up as one, or left out if still too small."""
+    small = _expected(table).min(axis=1, initial=LEAST) < LEAST
+    if not small.any():
+        return table
+    one = np.vstack([table[~small], table[small].sum(axis=0)])
+    return one if _expected(one)[-1].min() >= LEAST else one[:-1]
+
+
 def _differing(gone: Mapping[str, int], units: Mapping[str, int]) -> float | None:
-    """The chi-square p-value of missing against present by arm; None for counts too small."""
-    table = np.array([(n, units[arm] - n) for arm, n in gone.items()], dtype=float)
-    expected = np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()
-    if len(table) < 2 or expected.min() < 5:
+    """The p-value of missing against present by arm."""
+    return _related(np.array([(n, units[arm] - n) for arm, n in gone.items()], dtype=float))
+
+
+def _related(table: np.ndarray) -> float | None:
+    """The chi-square p-value of rows against columns of counts; None for counts too small."""
+    if min(table.shape) < 2 or (expected := _expected(table)).min() < LEAST:
         return None
-    return float(special.chdtrc(len(table) - 1, ((table - expected) ** 2 / expected).sum()))
+    freedom = (len(table) - 1) * (table.shape[1] - 1)
+    return float(special.chdtrc(freedom, ((table - expected) ** 2 / expected).sum()))
+
+
+def _expected(table: np.ndarray) -> np.ndarray:
+    """What each cell would hold if rows and columns had nothing to do with each other."""
+    return np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()

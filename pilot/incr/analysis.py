@@ -13,7 +13,7 @@ from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
-from incr.segments import small_segments
+from incr.segments import skewed_segments, small_segments
 from incr.spec import Spec
 from incr.summary import Summary
 
@@ -49,6 +49,9 @@ def analyze(  # noqa: PLR0913
     its steps or events, which may lie in a warehouse. The keywords are those of `Spec`, whose
     defaults they take: `arm` is the column of arms and `control` the arm the others are compared
     with. A `spec` holds them as one value; what it leaves out may be given.
+
+    With `date` a day without a row counts as 0, and a unit without any row is not counted at all:
+    give everyone who entered at least one, such as a 0 on the day they did.
 
     With `sequential` a result is a look, and `previous` is the look before: it carries the plan, so
     no spec or keyword is given beside it but `freeze`, the metrics that keep to its units.
@@ -90,7 +93,13 @@ def analyze(  # noqa: PLR0913
         spec=spec,
         decision=decide(spec, rows, sizes),
         sample_ratio=sizes,
-        notes=(*reading.notes, *notes, *small_segments(rows), *small_days(rows)),
+        notes=(
+            *reading.notes,
+            *notes,
+            *skewed_segments(rows, reading.skewness, notes),
+            *small_segments(rows),
+            *small_days(rows),
+        ),
         provenance={"release": __version__, "created": now, "source": reading.source},
         backend=reading.backend,
         unfilled=_units.find(_lead(spec), "unfilled") or (),

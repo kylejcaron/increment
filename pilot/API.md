@@ -102,14 +102,14 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift  
 revenue, treatment: the effect in apac is not shown to differ from that in us, lift 0.0189 (-0.0534 to 0.0966, confidence 0.95)
 ```
 
-Each row is a segment on its own, and the segments are selected together, so that at most about 10% of the ones reported as changed are false alarms. That `apac` shows the larger lift does not show that it *is* larger: ask for the difference, as in the last line, or for all segments at once with [`incr.heterogeneity.test`](guides/segments.md).
+Each row is a segment on its own, and the segments are selected together, so that at most about 10% of the ones reported as changed are false alarms; with skewed values in arms of unequal size [it can be 40%](guides/segments.md). Metrics with a `role=` and metrics without one are selected apart, each group with its own 10%. That `apac` shows the larger lift does not show that it *is* larger: ask for the difference, as in the last line, or for all segments at once with [`incr.heterogeneity.test`](guides/segments.md).
 
 ## 4. Can we ship it?
 
 Say beforehand what has to be true: revenue goes up, and refunds do not rise by more than one percentage point.
 
 ```python
-half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}, scheme="independent")
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
 spec = incr.Spec(
     arm="variant", control="control", unit="user_id", design=half,
     metrics=[
@@ -127,7 +127,7 @@ revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        l
 refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         6.59e-06  no_worse  null
 purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0236    better    null
 decision: pass
-arm sizes: consistent
+arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
 `pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value, to write down and reuse.
@@ -142,19 +142,20 @@ plan = spec.replace(
     metrics=[incr.mean("revenue", role="primary", better="higher")],
     sequential=incr.Sequential(method="asymptotic", expected_units=20_000),
 )
-look = incr.analyze(df.head(10_000), plan)             # halfway
+ten_days = df.filter(pl.col("enrolled_on") <= pl.date(2025, 3, 10))    # complete days only
+look = incr.analyze(ten_days, plan)
 look
-look.save("checkout.look")
-look = incr.analyze(df, previous=incr.load("checkout.look"))   # any later look: the plan comes with it
+look.save("checkout-2025-03-10.look")
+look = incr.analyze(df, previous=incr.load("checkout-2025-03-10.look"))   # any later look: the plan comes with it
 ```
 ```text
 metric   arm        effect  effect_lower  effect_upper  scale  confidence  finding  reason
 revenue  treatment  0.0765  0.0112        0.1462        lift   0.95        better   null
 decision: pass
-arm sizes: consistent
+arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-The interval is wider than an ordinary one: that is the price of looking. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm and needs care with [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users.
+The interval is wider than an ordinary one: that is the price of looking. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and waits longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users.
 
 ## 6. How many users do I need?
 
@@ -350,7 +351,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `metrics` | a list of metrics with different names | | always |
 | `arm`, `control` | the column of arms; the arm the others are compared with, which can be any arm | | always, unless `data` or `design` names them |
 | `unit` | the column of user ids | every row is one unit | with `date=` or `sequential=` |
-| `by` | one column to split by | no split | |
+| `by` | one column to split by, known before the experiment | no split | |
 | `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | |
 | `alpha` | the chance of a false alarm, shared by the primaries and arms | `0.05` | |
 | `alternative` | `"two-sided"`; `"greater"` or `"less"` looks for a change in that direction only, in every metric without a margin | `"two-sided"` | |
@@ -384,7 +385,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | Keyword | Values | Default |
 |---|---|---|
 | `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
-| `scheme` | `"independent"`: each unit drawn on its own. Also `"blocked"`, `"fixed_counts"`, `"quota"`, `"adaptive"`, whose arm sizes no test here can check | not declared, likewise |
+| `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
 | `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
 | `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it | required to analyze with `"asymptotic"` |
@@ -420,14 +421,14 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 
 | Word | Means |
 |---|---|
-| `control`, `treatment` | each arm's plain average, ratio or rate |
+| `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
 | `effect`, `scale` | the estimate, with `effect_lower` and `effect_upper`; `lift` is treatment over control minus one, `diff` is treatment minus control |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05`: 5% on the one side that counts |
 | `finding` | `better`, `worse`; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`. A call with `by=` or `trend=` never decides |
 | arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
-| `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up |
+| `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up; `unadjusted` where people chose their arm and nothing is adjusted for |
 
 `incr.explain(code)` gives a sentence for every finding, reason, note and refusal, and what to do about it.
 
@@ -502,7 +503,7 @@ Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "
 |---|---|
 | `increment.errors`, every name; the same names in `increment.estimators` | `incr.IncrError` with `.code`, `.route`; `InvalidRequestError` is `incr.InvalidArgument`, `CapabilityError` and `UnsupportedRequestError` are `incr.Unsupported`, `DefinitionError` is `incr.InvalidDefinition`, `WireFormatError` is `incr.InvalidData` or `incr.StaleArtifact`; `IdentificationError` is `incr.InvalidData`. Warnings are `result.notes` |
 | `increment.results`, every name | the columns of a row: `row.lift`, `row.lift_lower`, `row.diff`, `row.control`, `row.n_treatment`, `row.reason`, `row.finding`; the answers of `incr.heterogeneity`, `incr.targeting`, `incr.sitewide`, `incr.health` and `incr.logged_policy` have their own |
-| `increment.assignment`: `compile_allocation(config).decide(...)`, `AllocationEvaluator`, `Decision`; `Membership`; `bandit_weights`, `BanditWeights` | `incr.assignment.compile(config).assign(...)`, `.assign_all(...)`; `.holdout(...)`; `incr.assignment.bandit_weights` |
+| `increment.assignment`: `compile_allocation(config).decide(...)`, `AllocationEvaluator`, `Decision`; `Membership`; `bandit_weights`, `BanditWeights` | `incr.assignment.compile(config).assign(...)`, `.assign_all(...)`, `.arms(...)`; `.holdout(...)`; `incr.assignment.bandit_weights` |
 | `increment.dashboard`: `prepare_dashboard`, `render_dashboard`, `dashboard_html` and every other name | `incr.dashboard.show(data, spec, by=)`, `incr.dashboard.html(..., path=)`; `css=` for a look of your own; the page has the tables as CSV |
 | `increment.store`: `ParquetResultsStore`, `WarehouseResultsStore`, `ResultsStore`, `Run`, `RunHandle`, `HistorySelector`; `DecisionLog`, `DecisionEvent`, `DecisionReference` | `incr.Store(folder)`, `incr.Store(con, schema=)` with `.save`, `.load`, `.runs`, `.history`; `.save(..., decided=, decided_by=)` |
 | `increment.artifacts`, every name | not carried; `exposures.units(keep=[...])` gives the table to write, `summary.save(path)` the totals |

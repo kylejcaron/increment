@@ -43,7 +43,7 @@ from scipy import special, stats
 
 Test.__test__ = False  # not one of pytest's
 HALVES = {"control": 0.5, "treatment": 0.5}
-DRAWN = Randomized(allocation=HALVES, scheme="independent")
+DRAWN = Randomized(allocation=HALVES)  # shares alone: each unit drawn on its own
 EXACT = Sequential(method="exact")
 GUARD = {"role": "guardrail", "better": "lower", "margin_diff": 0.01}
 
@@ -122,7 +122,7 @@ REFUSALS = [
         *("conflicting_option", "covariate_missing", "zero"),
         *(mean, {"column": "y", "covariate_missing": "zero"}),
     ),
-    ("conflicting_option", "floor", 9, mean, {"column": "y", "cap": 5, "floor": 9}),
+    ("conflicting_option", "floor", 5, mean, {"column": "y", "cap": 5, "floor": 5}),
     ("out_of_range", "cap", math.inf, mean, {"column": "y", "cap": math.inf}),
     ("out_of_range", "days", 0, mean, {"column": "y", "days": 0}),
     ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
@@ -417,6 +417,14 @@ def test_every_level_between_zero_and_one_is_accepted(alpha):
     assert check_alpha(alpha) == alpha
 
 
+def test_shares_alone_say_that_units_were_drawn_one_by_one():
+    for scheme in (None, "independent"):
+        assert Randomized(allocation=HALVES, scheme=scheme) == DRAWN
+        assert Encouragement(uptake="d", scheme=scheme) == Encouragement(uptake="d")
+    assert "scheme='independent'" in repr(DRAWN)
+    assert Spec(sequential=EXACT, design=DRAWN).design == DRAWN
+
+
 def test_one_metric_needs_no_list():
     assert Spec(metrics=Y) == Spec(metrics=[Y])
 
@@ -435,7 +443,7 @@ def test_a_declaration_prints_as_the_call_that_makes_it():
 def test_a_design_can_be_set_beside_its_unadjusted_comparison():
     for given in ({"missing": "pattern"}, {"missing": "model", "propensity": max}):
         design = Observational(adjust=["age"], **given)
-        assert replace(design, method="unadjusted").missing == design.missing
+        assert replace(design, method="unadjusted", adjust=()).missing == design.missing
 
 
 @pytest.mark.parametrize("size", [10**400, -(10**5000), Fraction(10**5000, 3)], ids=type)

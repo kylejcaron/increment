@@ -18,6 +18,7 @@ from incr.errors import refuse
 DIGITS = 80  # decimal digits of a root before it is rounded to a float
 UNIT = 2.0**-53  # half the spacing of floats at 1
 LOG_LARGEST = math.log(sys.float_info.max)
+SKEWED_GAP = 0.1  # `gap_skewness` from which false alarms exceed their level too much
 
 
 # Exact values and rounding
@@ -347,3 +348,10 @@ def fieller_p_value(
         log_tail = float(np.log(special.stdtr(df, -z))) if near else _log_t_tail(log_z, df)[1]
     sides = math.log(2.0) if side == "two-sided" else 0.0
     return min(1.0, math.nextafter(math.exp(min(0.0, sides + log_tail)), math.inf))
+
+
+def gap_skewness(skewness: float, one: int, other: int) -> float:
+    """How skewed the difference of two arms' means is, for values of this skewness and spread in
+    both: arms of equal size cancel it, whatever the values.
+    """
+    return abs(skewness) * abs(one - other) / math.sqrt(one * other * (one + other))

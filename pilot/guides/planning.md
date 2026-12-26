@@ -25,7 +25,7 @@ Plan(n_control=20432, n_treatment=5108, n_total=25540, lift=0.05, power=0.9, alp
 **The metric in its plan.** With a spec, the size is for the test the metric will get there:
 
 ```python
-half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}, scheme="independent")
+half = incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
 spec = incr.Spec(control="control", arm="variant", design=half, metrics=[
     incr.mean("revenue", role="primary", better="higher"),
     incr.conversion("purchased", role="primary", better="higher"),

@@ -10,6 +10,7 @@ import pyarrow as pa
 import pytest
 from incr.cells import Needs
 from incr.reading import read
+from scipy import stats
 
 SIZES = {"eu": (60, 60, 60), "us": (90, 80, 50), "apac": (60, 49, 60)}  # units of a, b and c
 
@@ -200,11 +201,141 @@ def test_a_segment_without_an_estimate_says_why_and_the_others_stand():
     assert sizes == {4, None}  # three of arm c, and the one whose units have no value
 
 
-def test_segments_with_fewer_than_fifty_units_in_an_arm_are_noted():
-    (note,) = analyze(spec=SPEC.replace(metrics=METRICS[:1])).notes
-    assert (note.code, note.metric) == ("small_segments", "spend")
-    assert note.details == {"units": {"apac": {"b": [60, 49]}}}
-    assert analyze(by=None).notes == ()
+# Cautions
+
+
+def noted(code, result):
+    return [note for note in result.notes if note.code == code]
+
+
+@pytest.mark.parametrize("sizes", [(49, 60, 60), (60, 49, 60)], ids=["control", "treatment"])
+def test_segments_with_fewer_than_fifty_units_in_an_arm_are_noted(sizes):
+    table = users({"eu": sizes, "us": (90, 80, 50)})
+    (note,) = noted("small_segments", analyze(table, ALONE))
+    assert note.metric == "spend"
+    arms = {"b": [sizes[0], sizes[1]]} | ({"c": [49, 60]} if sizes[0] == 49 else {})
+    assert note.details == {"units": {"eu": arms}}
+    assert not analyze(table, ALONE, by=None).notes
+    daily = table.with_columns(
+        on=pl.lit(date(2025, 3, 1)), day=pl.lit([date(2025, 3, 1), date(2025, 3, 2)])
+    ).explode("day")
+    days = {"unit": "user", "date": "day", "exposed": "on", "trend": "daily"}
+    watched = analyze(daily, ALONE.replace(segment_correction=None), **days)
+    assert noted("small_days", watched) and not noted("small_segments", watched)
+
+
+def test_a_note_does_not_list_very_many_segments():
+    many = USERS.with_columns(country=pl.col("user") // 12)
+    (note,) = noted("small_segments", analyze(many, ALONE))
+    assert len(note.details["units"]) > 40 and len(note.message) < 100
+
+
+CROWD = pl.concat([USERS] * 4).with_columns(user=pl.int_range(4 * len(USERS)))
+IN_B = pl.col("variant") == "b"
+FIFTH = pl.col("user") % 5 == 0
+SPLITS = {  # the segment of each unit, and whether the arms' shares differ
+    "bought because of the arm": (
+        pl.when(IN_B).then(FIFTH | (pl.col("user") % 7 == 0)).otherwise(FIFTH),
+        True,
+    ),
+    "beside segments too small to test": (
+        pl.when(pl.col("user") < 9).then(pl.col("user")).otherwise(IN_B & FIFTH).cast(pl.Int64),
+        True,
+    ),
+    "none of it from the arm": (FIFTH, False),
+    "every segment too small": (pl.col("user") // 9, False),
+    "one segment": (pl.lit("all"), False),
+}
+
+
+@pytest.mark.parametrize("split", SPLITS)
+def test_a_segment_that_goes_with_the_arm_is_noted(split):
+    """As it does when treatment moves units between segments."""
+    segment, related = SPLITS[split]
+    table = CROWD.with_columns(segment.alias("tier"))
+    whole = analyze(table, ALONE, by="tier")
+    halves = [incr.summarize(part, ALONE, by="tier") for part in (table[:900], table[900:])]
+    for result in (whole, analyze(halves[0] + halves[1], ALONE, by="tier")):
+        found = noted("segments_differ_by_arm", result)
+        assert bool(found) == related
+        for note in found:
+            units = pl.DataFrame(list(note.details["units"].values()))
+            assert units.sum().row(0, named=True) == whole.sample_ratio.counts
+            large = units.filter(pl.sum_horizontal(pl.all()) > 99)  # the others add up to a few
+            p = stats.chi2_contingency(large.to_numpy(), correction=False).pvalue
+            assert note.metric is None and p < 0.001
+            assert note.details["p_value"] == pytest.approx(p)
+
+
+def test_missing_values_alone_do_not_make_segments_differ_by_arm():
+    lost = pl.when(IN_B & (pl.col("country") == "us")).then(None).otherwise("spend").alias("spend")
+    kept = ALONE.replace(metrics=[incr.mean("spend", missing="skip")])
+    held = incr.summarize(CROWD.with_columns(lost), kept, by="country")
+    assert not noted("segments_differ_by_arm", analyze(held, kept))
+
+
+def spread(control, treatment, values):
+    """Three segments with these units per arm, and values drawn for them."""
+    arm, draw = ["a"] * control + ["b"] * treatment, np.random.default_rng(2)
+    return pl.DataFrame(
+        {
+            "variant": arm * 3,
+            "country": np.repeat(["eu", "us", "apac"], len(arm)),
+            "spend": values(draw, 3 * len(arm)) + 10.0 * (np.array(arm * 3) == "b"),
+            "orders": draw.lognormal(0.0, 0.02, 3 * len(arm)),
+        }
+    )
+
+
+def skewed(draw, n):
+    return draw.lognormal(3.0, 1.5, n)
+
+
+def even(draw, n):
+    return draw.normal(20.0, 1.0, n)
+
+
+def somewhat(draw, n):
+    return draw.gamma(4.0, 5.0, n)  # skewness 1
+
+
+@pytest.mark.parametrize("metric", METRICS[:2], ids=["mean", "ratio"])
+@pytest.mark.parametrize(
+    ("sizes", "values", "cautioned"),
+    [
+        ((900, 100), skewed, True),
+        ((100, 900), skewed, True),
+        ((500, 500), skewed, False),
+        ((900, 60), somewhat, True),
+        ((900, 300), somewhat, False),
+        ((900, 100), even, False),  # the effect in one arm is no skewness
+        ((40, 6), even, False),  # nor is noise
+    ],
+)
+def test_skewed_values_in_unequal_arms_are_noted_once(metric, sizes, values, cautioned):
+    table = spread(*sizes, values)
+    found = noted("skewed_segments", analyze(table, ALONE.replace(metrics=[metric])))
+    assert [(note.metric, len(note.details["segments"])) for note in found] == (
+        [(metric.name, 3)] if cautioned else []
+    )
+    assert not noted("skewed_segments", analyze(table, ALONE.replace(metrics=[metric]), by=None))
+
+
+def test_a_ratio_is_not_skewed_by_what_its_denominator_explains():
+    table = spread(900, 100, even)
+    draw = np.random.default_rng(1)
+    many = draw.gamma(1.5, 2.0, len(table))
+    table = table.with_columns(spend=20.0 * many + even(draw, len(table)) - 20.0, orders=many)
+    result = analyze(table, ALONE.replace(metrics=METRICS[:2]))
+    assert [note.metric for note in noted("skewed_segments", result)] == ["spend"]
+
+
+def test_a_summary_tells_of_a_skewed_denominator():
+    table = spread(60, 60, skewed).with_columns(orders=pl.col("spend"))
+    held = incr.summarize(table, ALONE.replace(metrics=METRICS[1:2]), by="country")
+    for data in (table, held):
+        (note,) = noted("skewed_segments", analyze(data, ALONE.replace(metrics=METRICS[1:2])))
+        assert note.metric == "spend/orders"
 
 
 # The result

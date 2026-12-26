@@ -18,7 +18,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | analyze an arm in which one metric has too few units, no spread, or a quantile that is not above zero | often the whole call is refused | that row gives its reason, the others stand |
 | read only some of the metrics of a plan | the group the secondaries are selected in shrinks, so their verdicts change | a call answers for the metrics it names |
 | pass decimals as covariates of an observational design | an internal error about a digest | they are numbers |
-| adjust a ratio by its own denominator, beside another covariate | accepted: a change of -9.9% reads as -0.17% | refused: a metric is not adjusted by a column it measures |
+| adjust a metric by a column it measures itself, such as a ratio by its denominator | accepted: a change of -9.9% reads as -0.17% | refused |
+| have one arm with too few units or a rare category, beside several covariates | every arm loses its row | that arm gives its reason, the others stand |
 | adjust a conversion with few events by a covariate | the exact test is silently replaced: p = 0.119 becomes 0.024 with pure noise | a note says so; no lift over a control average that is mostly noise |
 | adjust with a covariate and a very small arm | intervals too narrow, 88% instead of 95% at 5 against 50 units, without a word | the same interval, with a note |
 
@@ -38,6 +39,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | give exposures with a time of day | each unit's first day silently drops out | the day of exposure counts, whatever the time |
 | read the arms' own averages by day at another `alpha` | always 95% intervals | intervals at the call's level |
 | declare a Bonferroni correction over segments and read daily rows | the correction is ignored | it applies |
+| write dates as numbers such as 20250301, or as seconds | windows silently lose days: 35.74 for 42.12 | refused: parse them to dates |
+| have a table that begins after some users entered | nothing is said | a note with the number in each arm |
 | have days on which no unit counts | no row for that day | a row that says `no_units`; none before the first exposure |
 
 ### Encouragements
@@ -122,6 +125,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 | pass a table that holds one arm | some views answer | refused | every row is a comparison |
 | pass numbers as text, `True` as a number, or `days=3.0` | often read as a number | refused, with what to write | a mistake is told where it is made |
 | name columns `n`, `ds`, `metric` or the like | refused | accepted | nothing clashes with them |
+| have arms that are numbers | refused in some designs | accepted | |
+| compare percentiles of more than a billion units | a size | off by 5 units in 200 billion | no experiment is so large |
 | give one metric two methods | two rows of one metric | a second metric with its own `name=` | one metric, one answer |
 | read warnings | Python warnings and codes on rows | `result.notes` | they are kept with the result |
 | leave units without a value out with `missing="skip"` | nothing is said | a note with the number in each arm | it changes whom the answer is about |
@@ -131,11 +136,21 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | Today | Here | Why |
 |---|---|---|---|
 | pass a text column as covariate | refused, unless declared a category | a category | the column's type says it |
-| have a covariate with a gap, by segment or arm | it costs the metric | it costs the pairs that use that unit | the others are not touched |
+| have a gap in a covariate and no rule for it | that metric's rows are empty, with a warning | the call is refused, with the rules to choose from | as for a gap in an outcome |
 | mark gaps with `covariate_missing="indicator"` | filled with 0 | filled with the average: the same estimate | no digits lost, and a constant covariate works |
+| adjust a mean close to zero by several covariates | a lift | the difference, reason `unreliable_lift` | as with one covariate |
 | adjust a mean at or below zero by several covariates | no row | the difference and its test | one rule for all rows |
 | have a covariate beside `days=` or a retention band | refused | works | nothing speaks against it |
+| pass the arm, or the column of `by=`, as a covariate | adjusts by it, or says nothing | refused | the column has a part of its own |
 | pass a covariate that changes within a unit, by day | today's daily averages ignore it | refused | it has no one value |
+
+### Decisions
+
+| You | Today | Here | Why |
+|---|---|---|---|
+| have arm sizes that cannot be checked, and nothing else is wrong: no declared shares, another scheme than single draws, units that chose their arm, triggered units | the verdict is `block` | `not_evaluated`, with the reason; arms of the wrong size still block | nothing speaks against the change; one fact is missing |
+| give `allocation=` without `scheme=` | the arm sizes are not checked, and the verdict is `block` | units count as drawn one by one, and the sizes are checked | that is what the shares mean for most users |
+| have a secondary whose own test finds an effect, and which is not selected with the others | no word | reason `not_selected` | |
 
 ### By segment and by day
 
@@ -153,7 +168,9 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | Today | Here | Why |
 |---|---|---|---|
 | do not state why the encouragement works only through taking it up | refused | the effect of being encouraged and the uptake, with a note | the statement is needed for the effect on takers alone |
+| have a ratio metric and state `exclusion=` | refused once the effect on takers is reached | refused before the data are read; leave `exclusion=` out | there is no effect on takers for a ratio |
 | read uptake | its p-value belongs to the lift | to the difference | uptake is a difference of shares |
+| have an uptake effect just above the threshold | a note up to 1 above it | up to 2 above it | a 95% interval can hold the truth in fewer than 80 of 100 experiments |
 | read uptake by segment | a row per metric | one row, over everyone enrolled | it is one fact |
 
 ### Priors, percentiles, your own statistic
@@ -170,7 +187,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | Today | Here | Why |
 |---|---|---|---|
-| read an adjusted row | the arms' plain averages are empty | shown | they show how much the covariates explain |
+| read an adjusted row | the arms' averages are empty | the adjusted averages | the row's effect is between them |
 | set a margin on the lift | refused | works | |
 | trim an arm down to one unit | runs | refused | |
 | use `missing="pattern"` with a method that models the outcome | runs in some cases | refused | |
@@ -179,6 +196,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | Today | Here | Why |
 |---|---|---|---|
+| have skewed data under an uneven split, with the large-sample method | a verdict | a note, and no verdict | false alarms of 6 to 16% |
+| leave out `expected_units` with the large-sample method, also in a definitions file | 5,000 | refused | it decides where the interval is narrowest, and only you know it |
 | look before an arm has a unit | rows or a refusal, depending on the arm | rows with `too_few_units` | a daily job must not fail on day one |
 | have ids that are whole numbers | ordered by spelling: 11 before 3 | by size | |
 | freeze a metric | with `finalized=` and the units | `freeze=["metric"]`: it stays on the units of the look before | |
@@ -193,6 +212,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | give a `Baseline` a covariate that the metric does not have | ignored, or used | refused | it would size another test |
 | give `expected_units` and ask for a size | refused | the size found takes its place, and the plan prints it | |
 | size a plan with looks and the exact method | refused | works | |
+| plan for an effect in the metric's units | a lift only | `diff=` too | |
 | ask for a size or power | the smallest effect comes with it | call `incr.mde` | saves a search nobody asked for |
 
 ### Segments compared with each other
@@ -222,6 +242,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | Today | Here | Why |
 |---|---|---|---|
 | analyze one unit with a schedule of its own | rows without numbers, or refused | refused: two units, a shared schedule or a coin | it has nothing to vary against |
+| ask for the chance that a fixed count gives an unusable schedule | an exact sum | an estimate, good to about half a percentage point | the sum cost more than its digits are worth |
 | run an uneven coin with few events in the rarer arm | nothing is said | a note | coverage was 92% with 4 events there |
 | change the log after a schedule was read | it is read again | the schedule keeps what it read | a saved schedule opens anywhere |
 

@@ -21,6 +21,9 @@ IN_UTC = {
     "bigquery": ("datetime", False),
 }
 EPOCH = datetime(1970, 1, 1)
+# Columns of a table of units that an `Exposures` made: the day of exposure and, for an encouragement,
+# the day of taking it up, null for a unit that did not in time.
+EXPOSED_DAY, TAKEN_DAY = "exposed_day", "taken_day"
 
 
 def check_table(field: str, table: object) -> None:

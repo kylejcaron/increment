@@ -43,7 +43,7 @@ class Spec:
     arm: str | None = None  # the column of each unit's arm
     control: str | None = None  # the arm the others are compared with, as text
     unit: str | None = None  # the column of unit ids; None: every row is a unit
-    by: str | None = None  # the column rows are split by
+    by: str | None = None  # the column rows are split by, known before the experiment
     exposed: str | None = None  # the column of when a unit entered
     date: str | None = None  # the column of each row's day, when rows are per unit and day
     trend: str | None = None  # one of TRENDS: a row for every day
@@ -454,15 +454,13 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
 def _check_sequential(spec: Spec) -> None:
     """What a plan of looks needs declared before the first one."""
     design, reason = spec.design, "looks need each unit drawn on its own, at planned shares"
-    if not hasattr(design, "scheme") or design.scheme not in (None, "independent"):
-        value = getattr(design, "scheme", design.kind)
+    value = getattr(design, "scheme", design.kind)
+    if value != "independent":
         route = "without sequential="
         refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
-    lacking = {"allocation": "allocation={'<arm>': <share>}", "scheme": "scheme='independent'"}
-    lacking = {name: text for name, text in lacking.items() if getattr(design, name) is None}
-    if lacking:
-        route = f"design=incr.{type(design).__name__}(..., {', '.join(lacking.values())})"
-        refuse("missing_option", field=next(iter(lacking)), value=None, route=route, reason=reason)
+    if design.allocation is None:
+        route = f"design=incr.{type(design).__name__}(..., allocation={{'<arm>': <share>}})"
+        refuse("missing_option", field="allocation", value=None, route=route, reason=reason)
     if spec.by is not None and spec.by not in (spec.sequential.segments or {}):
         route = f"sequential=incr.Sequential(..., segments={{{spec.by!r}: ['<value>']}})"
         reason = "segments are fixed before any outcome is read"

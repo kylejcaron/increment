@@ -5,6 +5,7 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | Case | Measured | Do |
 |---|---|---|
 | A skewed mean, 300 users against 60 | coverage 92% | equal arms; a [cap](caps.md); more users |
+| The same skew by segment, ten segments of 900 against 100 users | some segment is reported in 34 to 41% of experiments without an effect, not 10% | equal arms; a cap; see [segments](segments.md) |
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |

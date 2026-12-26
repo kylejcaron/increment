@@ -14,9 +14,11 @@ from decimal import Decimal
 import numpy as np
 
 from . import plain_support as plain
+from . import today_support as today
 from .compare_support import FREE, LeftOut, NotExpressible, Outcome, number, outside
-from .plain_support import BETTER, MISSING, Declared
+from .plain_support import BETTER, MISSING
 from .plain_support import _calls as calls
+from .today_support import Declared
 
 VIEW = "another view of the same rows"
 SKIPPED_CALLS = {
@@ -101,7 +103,7 @@ class Unread:
         self.refused = refused
 
 
-class Row(plain.Row):
+class Row(today.Row):
     """A row that also says in today's words why its lift is withheld."""
 
     @property
@@ -114,7 +116,7 @@ class Row(plain.Row):
         return "estimation.engine.lift_guard" if self["reason"] == "unreliable_lift" else None
 
 
-class Ran(plain.Ran):
+class Ran(today.Ran):
     def __iter__(self) -> Iterator[Row]:
         return map(Row, super().__iter__())
 
@@ -142,17 +144,17 @@ class Today(plain.Today):
         held = method.held if isinstance(method, Declared) else {"method": method}
         if "covariate" in held:
             raise LeftOut("unit: cuped")
-        for today, new, words in (
+        for old, new, words in (
             ("preferred_direction", "better", BETTER),
             ("missing", "missing", MISSING),
         ):
-            if today in given:
-                value = given.pop(today)
+            if old in given:
+                value = given.pop(old)
                 role[new] = words.get(value, value)
         if given.pop("winsorization", None) is not None:
             role["cap"] = 5.0
-        for today in ("window_days", "threshold_days"):
-            if given.pop(today, None) is not None:
+        for old in ("window_days", "threshold_days"):
+            if given.pop(old, None) is not None:
                 role["days"] = 7
         if held.get("method") is not None:
             role["method"] = "exact"

@@ -126,10 +126,10 @@ def check_overlap(cohort: Cohort, design: Observational, p: np.ndarray, inside: 
         ends = (float(known.min()), float(known.max())) if len(known) else None
         outside = int((own & ~inside).sum())
         by_arm[arm] = {"units": int(own.sum()), "outside": outside, "chances": ends}
-    route = "trim=True, for an answer about the other units, or a smaller min_overlap="
+    route = "trim=True, for an answer about the other units"
     reason = "some units had almost no chance of one of the arms, so it has nobody like them"
     if thin:
-        route = "a smaller min_overlap= or other covariates in adjust="
+        route = "data=<the units among whom both arms were common choices>"
         reason = "without the units that had almost no chance of an arm, too few of an arm are left"
     given = {"field": "min_overlap", "value": design.min_overlap}
     details = {"units": len(inside), "outside": int((~inside).sum()), "arms": by_arm}

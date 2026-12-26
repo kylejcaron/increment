@@ -21,9 +21,15 @@ from incr.moments import Moments, covariance, exact_mean
 from incr.numerics import Ends, quadratic_set, up
 
 OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
-LEAST = 20  # units in each arm before a verdict: with fewer, false alarms exceed the level
+LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alarms exceed the level
 DIGIT = Fraction(1, 2**104)  # the square of a float's last digit, relative to it
 ROUNDING = Fraction(1, 2**40)  # a variance this small beside its terms is what rounding left of 0
+
+
+def least(level: float) -> int:
+    """The units in each arm before a verdict: twice as many for each tenth of the level."""
+    tenths = max(math.log10(0.05) - math.log10(level), 0.0)
+    return math.ceil(LEAST * 2.0**tenths - 1e-9)
 
 
 class Answer(NamedTuple):
@@ -72,6 +78,7 @@ class Contrast:
     # when an arm has none of its own.
     variance: tuple[Fraction, Fraction, Fraction] | None = None
     steady: Fraction | None = None  # the least squared mean over variance of a ratio's denominators
+    slopes: tuple[Fraction, ...] = ()  # of the metric's own columns, on the covariate
 
     @property
     def lift(self) -> Fraction | None:
@@ -152,17 +159,16 @@ def contrast(
     covariate: str | None,
     boundary: Boundary,
     alpha: float,
+    level: float,
 ) -> Contrast | str:
-    """Control and treatment compared, each with a unit or more; a reason when not even their values
-    can be given (§3).
+    """Control and treatment compared, each with a unit or more, for a test first made at `level`; a
+    reason when not even their values can be given (§3).
     """
     own, names, n = 2 if kind == "ratio" else 1, arms[0].names, [arm.n for arm in arms]
     means = [[exact_mean(arm, j) for j in range(own)] for arm in arms]
     slopes, x = [Fraction(0)] * own, None
     if covariate is not None:
         x = names.index(covariate)
-        if any(math.isnan(arm.ref[x]) for arm in arms):
-            return "missing_covariate"
         varying = [arm for arm in arms if arm.n > 1]
         found = [slope(varying, x, y) for y in range(own)]
         if found[0] is None:
@@ -189,7 +195,7 @@ def contrast(
             found[1 - arm][x] += pull
         return found
 
-    if min(n) < LEAST:
+    if min(n) < least(level):
         return Contrast(*values, boundary, alpha, "too_few_units")
     if min(bottoms) < 0:
         return Contrast(*values, boundary, alpha, "nonpositive_denominator")
@@ -208,7 +214,7 @@ def contrast(
     if not all(_varies(arm, lead, slopes, x) for arm, lead in zip(arms, leads, strict=True)):
         return Contrast(*values, boundary, alpha, steady=steady)
     variance = _joint(arms, gap, gap), -_joint(arms, gap, control), _joint(arms, control, control)
-    return Contrast(*values, boundary, alpha, None, variance, steady)
+    return Contrast(*values, boundary, alpha, None, variance, steady, tuple(slopes))
 
 
 def _joint(arms: Sequence[Moments], one: Sequence, other: Sequence) -> Fraction:

@@ -30,9 +30,10 @@ result
 ```
 ```text
 metric   arm       control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue  opted_in  30.1646  35.9134    0.0571  0.0453        0.0689        lift   0.95        1.32e-21  higher   null
-renewed  opted_in  0.2345   0.3646     0.4465  0.2771        0.6287        lift   0.95        5.43e-08  higher   null
+revenue  opted_in  31.0931  32.8688    0.0571  0.0453        0.0689        lift   0.95        1.32e-21  higher   null
+renewed  opted_in  0.2381   0.3444     0.4465  0.2771        0.6287        lift   0.95        5.43e-08  higher   null
 note: this is not an experiment: units chose their arm, and a difference is the arm's effect only if 'tenure_days', 'plan' explain every reason for the choice that also moves the outcome
+note: opted_in: the weights of 'opted_in' are worth 689 of its 993 units: some count for many, and intervals can be too narrow
 ```
 
 The plain averages lie 19% apart; what is left after the adjustment is close to the true 5%. Name every column that explains both the choice and the outcome, all known before the choice. No such result ever reads `pass`.

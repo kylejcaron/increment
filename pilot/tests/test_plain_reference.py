@@ -7,15 +7,21 @@ holds the translation, each other unit's ``_support`` where its script differs, 
 
 import pytest
 
-from . import compare_support as shared
 from . import (
+    bayes_support,
     conversion_exact_support,
+    cuped_support,
+    custom_comparisons_support,
+    days_support,
     decisions_support,
+    encouragement_support,
     plain_support,
     quantile_support,
+    segments_support,
     switchback_support,
     winsor_support,
 )
+from . import compare_support as shared
 
 UNITS = {
     module.UNIT.name: module.UNIT
@@ -25,6 +31,12 @@ UNITS = {
         winsor_support,
         conversion_exact_support,
         quantile_support,
+        segments_support,
+        cuped_support,
+        days_support,
+        encouragement_support,
+        custom_comparisons_support,
+        bayes_support,
         switchback_support,
     )
 }

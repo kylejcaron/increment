@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import incr
 from incr.dashboard.charts import BAR, Frame, around, bar
 from incr.dashboard.layout import Page, segment_name
-from incr.dashboard.markup import Html, facts, h, heading, joined, table
+from incr.dashboard.markup import Html, breakable, facts, h, heading, joined, table
 from incr.dashboard.text import LABELS, PERCENT, Words, confidence, count, listing, p_text
 
 if TYPE_CHECKING:
@@ -17,12 +17,12 @@ def by_metric(page: Page, row: "ResultRow") -> Html:
     arm = [f"{row.arm} against {row.control_arm}"] if page.several_arms else []
     notes = [*arm, *page.words.about(row)]
     small = h("small", "; ".join(notes)) if notes else None
-    return joined([row.metric or "Uptake", small])
+    return joined([breakable(row.metric or "Uptake"), small])
 
 
 def by_segment(page: Page, row: "ResultRow") -> Html:
     arm = h("small", row.arm) if page.several_arms else None
-    return joined([segment_name(row.segment), arm])
+    return joined([breakable(segment_name(row.segment)), arm])
 
 
 def effects(page: Page, groups: Mapping[str | None, Sequence["ResultRow"]], name: Callable) -> Html:

@@ -59,7 +59,7 @@ paid_later  new  0.8940   0.8935     -0.0006  -0.0270       0.0243        lift  
 - `observed_through`: the last day for which the events are complete, usually yesterday. Too late a day counts missing events as zeros. `"latest_event"` reads it from the tables.
 - Days are UTC days; `utc_offset=-5` counts them on another clock.
 
-**A user in two arms** refuses the call; `conflicting="leave_out"` drops such users and a note counts them. **Only users who could react:** `trigger=incr.measure.occurred(views)` counts users from the first such event on.
+**A user in two arms** refuses the call; `conflicting="skip"` drops such users and a note counts them. **Only users who could react:** `trigger=incr.measure.occurred(views)` counts users from the first such event on.
 
 **Read once, look several times.** One query can serve the overall reading, segments and days:
 

@@ -78,6 +78,7 @@ class Compiled:
     revision: str
     targets: Mapping[str, Step] = field(repr=False)
     holdouts: Mapping[str, Step] = field(repr=False)
+    placed: Mapping[str, str] = field(repr=False)  # experiment -> the target that draws it
 
     def assign(self, target: str, unit: str) -> Assignment:
         """What the unit gets on a layer, or on an experiment that is in none."""
@@ -88,12 +89,17 @@ class Compiled:
         step = _named("target", self.targets, target)
         return [_walk(step, _framed_unit(unit)) for unit in units]
 
+    def arms(self, experiment: str, units: Iterable[str]) -> list[str | None]:
+        """Each unit's arm of an experiment, in a layer or in none; None when it is not in it."""
+        found = self.assign_all(_named("experiment", self.placed, experiment), units)
+        return [one.arm if one.experiment == experiment else None for one in found]
+
     def holdout(self, holdout: str, unit: str) -> Membership:
         """Whether a holdout keeps the unit out, whatever the target."""
         return _walk(_named("holdout", self.holdouts, holdout), _framed_unit(unit))
 
 
-def _named(name: str, steps: Mapping[str, Step], asked: object) -> Step:
+def _named(name: str, steps: Mapping[str, Step | str], asked: object) -> Step | str:
     if type(asked) is not str or asked not in steps:
         reason = "an experiment inside a layer is reached through its layer"
         refuse(
@@ -180,7 +186,8 @@ def compile(config: dict[str, object]) -> Compiled:
         key: _target(key, ranges, revision, covers.get(key), layered=key in layers)
         for key, ranges in targets.items()
     }
-    return Compiled(revision, steps, holdouts)
+    placed = {part.experiment.key: key for key, ranges in targets.items() for part in ranges}
+    return Compiled(revision, steps, holdouts, placed)
 
 
 def _target(
@@ -389,6 +396,7 @@ def bandit_weights(
     `{"n", "successes"}` for yes or no. The best arm has the lowest or highest average of the
     metric in `minimize` or `maximize`, among the arms that clear the bar in `require`, such as
     `{"clean": {"at_least": 0.9}}`; if none does, it is the one nearest the bar.
+    With few or mostly-zero results the chances are too sure.
     """
     lower, goal, bar = _goal(minimize, maximize, require)
     keys, on_goal, on_bar = _results(arms, "minimize" if lower else "maximize", goal, bar)

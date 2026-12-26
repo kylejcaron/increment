@@ -7,12 +7,13 @@ from numbers import Real
 from typing import ClassVar
 
 from incr.errors import check_choice, refuse
-from incr.stored import check_table, name_of
+from incr.spec import Spec
+from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
 from incr.warehouse.measure import Measure
 from incr.warehouse.statement import check_column
 
 LATEST = "latest_event"
-DAY = "exposed_day"  # a unit's day of exposure, a column that `by=` may name
+DAY = EXPOSED_DAY  # a unit's day of exposure, a column that `by=` may name
 CONFLICTING = ("refuse", "skip")
 
 
@@ -80,40 +81,45 @@ class Exposures:
     def offset(self) -> timedelta:
         return timedelta(minutes=round(self.utc_offset * 60))
 
-    def units(self, *, keep: str | Sequence[str] = (), design: object = None) -> object:
-        """An Ibis table with a row per enrolled unit and a column per measure, to read or to save.
+    def units(self, spec: Spec | None = None, *, keep: str | Sequence[str] = ()) -> object:
+        """An Ibis table with a row per enrolled unit, to read or to save.
 
-        `keep` names columns of the log that a later `by=`, `cluster=` or `covariate=` needs: a unit
-        has the value of its first row. A measure is null for a unit whose window is not over, or
-        whose value is undefined, so an analysis of these rows needs `missing="skip"`. A short query
-        first checks for units and events that `incr.analyze` would refuse.
+        With the spec of a later `incr.analyze(<the table>, spec, arm=...)` it has the columns that
+        analysis needs; without one, every measure. `keep` adds measures, and columns of the log: a
+        unit has the value of its first row. The rows of an encouragement say who took up in time,
+        so they are read without `uptake_days=`, and only if its spec made them.
 
-        Give the `design` of an encouragement: uptake counts from the instant of exposure and within
-        `uptake_days=`, as no other measure does. The columns of the log that a design names, such
-        as its cluster, are kept too. The rows then say who took up in time, and the design that
-        reads them goes without `uptake_days=`.
+        A measure is null for a unit whose window is not over, or whose value is undefined, so an
+        analysis of these rows needs `missing="skip"`. A short query first checks for units and
+        events that `incr.analyze` would refuse.
         """
         from incr.warehouse.units import unit_table  # it reads this file
 
-        if design is not None and not isinstance(getattr(design, "kind", None), str):
-            route = "design=<the design of the analysis, such as spec.design>"
-            refuse("invalid_option", field="design", value=design, route=route)
-        return unit_table(self, self._kept(keep), design)
+        if spec is not None and not isinstance(spec, Spec):
+            route = "exposures.units(<an incr.Spec>, keep=['<another column>'])"
+            refuse("invalid_option", field="spec", value=spec, route=route)
+        return unit_table(self, spec, self._kept(keep))
 
     def _kept(self, keep: object) -> tuple[str, ...]:
         """The names given in `keep`, each once."""
         names = (keep,) if isinstance(keep, str) else keep
         if not isinstance(names, Sequence):
-            route = "keep=['<a column of the exposures>']"
+            route = "keep=['<a measure or a column of the exposures>']"
             refuse("invalid_option", field="keep", value=keep, route=route)
-        taken = (self.unit, self.arm, self.exposed, DAY, *self.measures)
         for name in names:
-            if name in taken:
+            measured = name in tuple(self.measures)
+            if name in self._own or (measured and name in self.table.columns):
                 route = "keep= without it, or the measure under another name"
-                reason = "the table of units has a column of that name"
+                reason = "the table of units has another column of that name"
                 refuse("conflicting_option", field="keep", value=name, route=route, reason=reason)
-            check_column("keep", name, self.table)
+            if not measured:
+                check_column("keep", name, self.table)
         return tuple(dict.fromkeys(names))
+
+    @property
+    def _own(self) -> tuple[str, ...]:
+        """The columns every table of units has, or an encouragement's."""
+        return (self.unit, self.arm, self.exposed, DAY, TAKEN_DAY)
 
     def _check_days(self) -> None:
         if self.observed_through is None:
@@ -148,9 +154,8 @@ class Exposures:
         if not named or not all(isinstance(one, Measure) for one in given.values()):
             refuse("invalid_option", field="measures", value=given, route=route)
         object.__setattr__(self, "measures", dict(given))
-        taken = (self.unit, self.arm, self.exposed, DAY)
         for name in given:
-            if name in taken:
+            if name in self._own:
                 reason = "the table of units has another column of that name"
                 refuse(
                     "conflicting_option", field="measures", value=name, route=route, reason=reason

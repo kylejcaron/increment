@@ -22,14 +22,26 @@ from incr.reading import read as read_table
 from incr.reading import triggered
 from incr.segments import split_by
 from incr.spec import Spec
-from incr.stored import check_table, connection, name_of, union
+from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
 from incr.summary import PER_UNIT, Summary, refuse_summed, uptake_of
-from incr.table_checks import check_uptake_days, gap_routes, refuse_uptake
+from incr.table_checks import (
+    check_copied,
+    check_uptake_days,
+    gap_routes,
+    refuse_copy,
+    refuse_uptake,
+)
 from incr.warehouse.exposures import DAY, LATEST, Exposures
 from incr.warehouse.measure import UNDEFINED
 from incr.warehouse.statement import Statement, check_column, word
 from incr.warehouse.sums import Sums, account, number, requests
-from incr.warehouse.units import Units, is_outcome, refuse_conflicting, refuse_gaps
+from incr.warehouse.units import (
+    Units,
+    is_outcome,
+    refuse_conflicting,
+    refuse_gaps,
+    refuse_relabelled,
+)
 
 
 def schema(data: object) -> dict[str, str]:
@@ -128,6 +140,7 @@ class _Source:
             wanted += [] if self.cluster is None else ["cluster"]
             # A look never reads a value that can still change.
             ready = units.counted if self.spec.sequential is None else units.settled
+            wanted += ["exposed_day", "taken_day"] if self.uptake is not None else []
             rows = units.filter(ready).select("unit", "arm", "exposed", *wanted)
             parts.append(step("rows", rows.mutate(part=ibis.literal("units"))))
         else:
@@ -338,6 +351,9 @@ class _Table(_Source):
         for need in self.needs.values():
             for name in {*need.columns} - {UPTAKE, TAKEN}:
                 check_column("data", name, data)
+        if self.uptake is not None and spec.date is None:
+            if check_copied(data.columns, self.uptake):
+                self.columns |= {"exposed_day": EXPOSED_DAY, "taken_day": TAKEN_DAY}
         self.fetched = self.fetched or spec.date is not None
         if self.fetched:
             return
@@ -356,6 +372,8 @@ class _Table(_Source):
         columns = {"arm": data[spec.arm], "counted": ibis.literal(True)}
         columns |= {} if self.cluster is None else {"cluster": data[self.cluster]}
         columns |= {} if spec.unit is None else {"unit": data[spec.unit]}
+        if "taken_day" in self.columns:
+            columns["taken_day"] = data[TAKEN_DAY]
         for name, value in held.items():
             known = value.nullif(float("nan")) if value.type().is_floating() else value
             columns |= {f"value_{name}": known, f"in_{name}": ibis.literal(True)}
@@ -370,6 +388,8 @@ class _Table(_Source):
         if self.uptake is not None:
             took = number(units, self.uptake)
             found["odd_uptake"] = units.count(where=~took.isin([0.0, 1.0]).coalesce(False))
+            if "taken_day" in units.columns:
+                found["apart"] = units.count(where=units.taken_day.isnull() == (took == 1.0))
         facts = units.aggregate(**found)
         return facts if self.cluster is None else facts.cross_join(_split(units))
 
@@ -390,6 +410,8 @@ class _Table(_Source):
             self._lacking("unit", fact["no_unit"], "a unit in every row")
         if self.uptake is not None:
             refuse_uptake(self.uptake, fact["odd_uptake"])
+            if fact.get("apart"):
+                refuse_copy(self.uptake, f"it disagrees with {TAKEN_DAY!r}", fact["apart"])
         self.check_infinite("a number or a null for each infinite {!r}")
         if fact["no_arm"]:
             self._lacking("arm", fact["no_arm"], "the table without the rows whose arm is null")
@@ -507,12 +529,8 @@ class _Exposed(_Source):
     def check(self) -> None:
         said, fact = self.data, self.fact
         refuse_conflicting(said, fact)
-        if self.cluster is not None and fact["relabelled"]:
-            route = f"exposures with one {self.cluster!r} for every unit"
-            details = {"units": fact["relabelled"]}
-            refuse(
-                "varying_unit", field="cluster", value=self.cluster, route=route, details=details
-            )
+        if self.cluster is not None:
+            refuse_relabelled(self.cluster, fact["relabelled"])
         self.check_clusters()
         for name in self.found.windows:
             refuse_gaps(said.measures[name], name, int(self.total(f"gaps_{name}")))
@@ -604,6 +622,7 @@ class _Exposed(_Source):
         said = self.data
         names = {said.unit: "unit", said.arm: "arm", said.exposed: "exposed"}
         names |= {} if self.cluster is None else {self.cluster: "cluster"}
+        names |= {} if self.uptake is None else {DAY: "exposed_day", TAKEN_DAY: "taken_day"}
         names |= {name: f"value_{name}" for name in self.found.names}
         added = {
             name

@@ -20,7 +20,7 @@ from incr.closed_form import Arms, Shift
 from incr.errors import refuse
 from incr.numerics import LOG_LARGEST
 from incr.planning import Plan, Request, answer, model_for
-from incr.sequential.boundary import LEAST, Boundary
+from incr.sequential.boundary import Boundary, least
 from incr.sequential.counts import Counts
 
 MOST_LOOKS = 256  # beyond, more looks change a size by about 1%, and take seconds each
@@ -53,7 +53,7 @@ def solve(request: Request) -> Plan:
         route = f"sequential=incr.Sequential(..., looks={MOST_LOOKS})"
         reason = "more looks change the size by about 1%"
         refuse("out_of_range", field="looks", value=declared.looks, route=route, reason=reason)
-    exact = declared.method == "exact"
+    exact = "exact" in (declared.method, request.metric.method)
     stop: Callable[[Arms, Shift], Stop]
     if exact:
         stop = partial(_stop_by_counts, looks=declared.looks, expected=declared.baseline_rate)
@@ -65,12 +65,12 @@ def solve(request: Request) -> Plan:
         counted=None,  # looks have a test of their own, and withhold no lift for its error
         guarded=False,
         chance=lambda arms, shift: stop(arms, shift).chance,
-        fewest=1 if exact else LEAST,
+        fewest=1 if exact else least(request.test.level),
         rising=True,
     )
     plan = answer(request, model)
     arms = Arms(model, plan.n_control, plan.n_treatment)
-    if not exact:  # the boundary is narrowest at the units planned (§2)
+    if declared.method == "asymptotic":  # the boundary is narrowest at the units planned (§2)
         declared = replace(declared, expected_units=round(sum(arms.analysed)))
     share = stop(arms, model.shift(plan.lift)).share
     return replace(plan, sequential=declared, n_expected=round(share * plan.n_total))
@@ -81,7 +81,7 @@ def solve(request: Request) -> Plan:
 
 def _stop_by_estimate(arms: Arms, shift: Shift, *, looks: int, member: bool) -> Stop:
     """The asymptotic method: a boundary for the estimate over its standard error (§2)."""
-    first = math.ceil(LEAST * looks / min(arms.analysed) - 1e-9)
+    first = math.ceil(least(arms.model.test.level) * looks / min(arms.analysed) - 1e-9)
     if first > looks:
         return Stop(0.0, 1.0)
     test = arms.model.test
