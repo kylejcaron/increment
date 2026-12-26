@@ -95,7 +95,7 @@ Two lanes in turn per unit, by `recipe/reference.md` then `recipe/method.md`. **
 | 24 | `specification`; `store` |
 | 25 | `warehouse_defs` |
 | 26 | `warehouse_reader`, with the CUPED warehouse routes |
-| 27 | `artifacts` |
+| 27 | `artifacts`: results saved, then retired; the note lists each call's route and loss |
 | 28 | `sitewide` |
 | 29 | `overlap` |
 | 30 | `dashboard`: what each view shows, from the same inputs |

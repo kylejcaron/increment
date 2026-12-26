@@ -129,7 +129,7 @@ A segment's label is the text of the trait; Booleans are `true` and `false`.
 
 ### 3.4 Clusters
 
-Values are summed within a cluster, then §3.1 runs over clusters with the pair (total, size), or (total, total of the denominator) for a ratio (`bld:2480-2540`). Refused: a unit whose rows have two labels, a null label, a cluster with units in two arms (`itg:62-81`, `itg:158-191`).
+Values are summed within a cluster, then §3.1 runs over clusters with the pair (total, size), or (total, total of the denominator) for a ratio (`bld:2480-2540`). The size, or the denominator, always stands second; an encouragement's uptake comes after it. Refused: a unit whose rows have two labels, a null label, a cluster with units in two arms (`itg:62-81`, `itg:158-191`).
 
 ### 3.5 Order of rows
 
@@ -188,4 +188,4 @@ Only DuckDB was run. What would differ, all in `statement.py` or the types Ibis 
 
 ## 9. The comparison
 
-The scripts under `core/code/warehouse/` run each saved call through both packages on the same connection, then random definitions and events. Counts of agreement and of every kind of difference are in `core/reports/warehouse_reader.md`.
+The scripts under `/Users/kylejcaron/.local/share/increment-rebuild/core/code/warehouse/` run each saved call through both packages on the same connection, then random definitions and events. Counts of agreement and of every kind of difference are in `/Users/kylejcaron/.local/share/increment-rebuild/core/reports/warehouse_reader.md`.

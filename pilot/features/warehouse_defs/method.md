@@ -167,4 +167,4 @@ Nothing here produces a number. What a definition cannot serve is refused before
 
 ## 7. The comparison
 
-Of 905 loads and bindings, 401 are refused by both and 504 accepted by both, and the others are counted by kind in `core/reports/warehouse_defs.md`. The refusal words are not compared: today has about 60 codes for a file, here there is one, `invalid_definition`, that names the file, the place and the reason.
+Of 905 loads and bindings, 401 are refused by both and 504 accepted by both, and the others are counted by kind in `/Users/kylejcaron/.local/share/increment-rebuild/core/reports/warehouse_defs.md`. The refusal words are not compared: today has about 60 codes for a file, here there is one, `invalid_definition`, that names the file, the place and the reason.

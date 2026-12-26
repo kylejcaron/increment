@@ -61,7 +61,7 @@ Written first, because every lane builds against them.
 | `exact.py` | the finite-sample conversion test |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
-| `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `reading`; `planning.py` holds the solvers' search |
+| `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
 | `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
 
@@ -83,7 +83,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the four in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
-| `Exposures`, `incr.measure`, `incr.warehouse.load`, `incr.artifacts.publish` | the warehouse unit, through `read` |
+| `Exposures`, `incr.measure`, `incr.warehouse.load` | the warehouse unit, through `read`. There is no artifacts module: a pinned copy is a table the user saves from `exposures.units(keep=)`, or a saved `Summary` |
 | `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
@@ -98,7 +98,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `check(spec)` | the unit's own rules on what may be combined, before data is read |
 | `needs(metric, spec, schema)` | what to collect: extra columns, moments or values, enrolled or kept units. Data is read once. The schema says whether a covariate is a number or a category |
 | `cells(reading, metric, spec)` | `covariate`, `incr.quantile`, `incr.custom`, `Encouragement`, `Observational` |
-| `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table, an artifact. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
+| `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
 | `add(row, metric, test)` | `prior`: extra columns from the row's own point and error, so an adjusted row gets an adjusted answer |
 | `look(reading, spec, previous)` | `sequential=`, `previous=` |
 | `solve(request)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
@@ -127,7 +127,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `sbplan`, `sbplan_sim`, `sb_warehouse` | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
 | `sequential_sizing` | `sequential`: the boundary | one unit, `incr/sequential/` |
 | `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `incr/observational/`, with `incr.targeting` as a namespace |
-| `warehouse_defs`, `warehouse_reader`, `artifacts` | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
+| `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
 | `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
@@ -160,7 +160,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Order of building
 
 1. `cells`, `errors`, `metrics`, `design`, `spec`, `numerics`, and `_units` with an empty table, because `spec` calls a unit's `check` and `load`: the contract, one lane.
-2. Side by side, in separate files: `reading`; `compare`; `exact`; `plan` with `sample_ratio`. Two of every five saved plain calls hold an exact row, so the core cannot be proved without `exact`.
+2. Side by side, in separate files: `reading` (now five files); `compare`; `exact`; `plan` with `sample_ratio`. Two of every five saved plain calls hold an exact row, so the core cannot be proved without `exact`.
 3. `result`, `analyze`; then `segments`, `days`, `planning`.
 
 ## What this does not settle

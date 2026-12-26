@@ -130,7 +130,7 @@ The programme is [REBUILD.md](REBUILD.md) and its tasks are in [REBUILD-PLAN.md]
 | `sequential` | 10,349 | `decisions` | A sequential plan is registered inside the decision plan. Without its sizing. |
 | `custom-comparisons` | 1,112 | `segments` and `days` for comparisons by segment or by day |  |
 | `heterogeneity` | 3,802 | `segments`, `decisions`; `planning` for the pairwise sizing | It works on a segment result. |
-| `warehouse_defs` | 11,898 | `days` for the windows | Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, so that part can wait for `artifacts`. |
+| `warehouse_defs` | 11,898 | `days` for the windows | Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, a part of it was only ever needed for artifacts. |
 
 **Dependencies that remain between two units outside the core.** No unit imports another in the rebuild, so the core's design says how each of these crosses. The code on the left waits for the units it needs:
 
@@ -196,6 +196,8 @@ Both tables cover every import between two such units that the import count find
 - **`simulate`** (6,293 lines) becomes test data beside each unit's known-truth check, with no public place.
 - **Custom data sources** (`evidence.py`, 220 lines, and the request types behind it in the shared readers) become dataframe, warehouse or summary input.
 - **Percentile caps** are retired; `winsor` keeps fixed upper and lower caps.
+- **Artifacts** (`artifacts`, 12,247 lines) are retired: a pinned copy is a table the user saves and analyses later.
+- **The switchback variance envelope** (`switchback-planning`, unit-cycle bounds, 3,045 lines) and **sizing a switchback by simulation** (2,390) are retired; the t formula sizes what the simulation did.
 
 Thin wrappers are not rewritten either: the facade modules (913 lines), `workflows.py` (42), `results.py` (246) and `estimation/_rank_bands.py` (17, re-exports only).
 
