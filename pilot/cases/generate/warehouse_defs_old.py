@@ -2,9 +2,8 @@
 
 Saved at commit 1c259b6eb (tag ``answer-key-2026-12-25``) as
 ``pilot/cases/warehouse_defs_old.json.xz``; a path ending in ``.xz`` is written and read
-compressed. Each immediately-called lambda in a loop is marked for the linter. Recording,
-comparing and the command line are shared with the other reference scripts: ``_record.py``
-beside this file.
+compressed. Recording, comparing and the command line are shared with the other reference
+scripts: ``_record.py`` beside this file.
 
     python warehouse_defs_old.py write <path.json>   record every call's public output
     python warehouse_defs_old.py compare <path>      recompute and print every difference; exit 1 if any
@@ -4517,7 +4516,8 @@ def panel_breakouts() -> Any:
 @call("panel.breakouts.pre_exposure", "a pre-exposure property resolves from rows before exposure")
 def panel_breakouts_pre_exposure() -> Any:
     rows = shop_rows(12)
-    # Every unit changes country at its first purchase; even units have a row before exposure.
+    # A unit's country changes at its first event after exposure that is no page view; even units
+    # have a row before exposure.
     for row in rows:
         if row["event"] != "page_view" and row["ts"] and row["ts"] >= DAY0 and row["country"]:
             row["country"] = "MOVED"
@@ -5305,9 +5305,7 @@ def combined_observational() -> Any:
 # --------------------------------------------------------------------------------------
 
 
-@call(
-    "unavailable.arms", "nobody enrolled, no treatment arm, no control arm, an arm with no outcome"
-)
+@call("unavailable.arms", "nobody enrolled, no treatment arm, no control arm, few units in an arm")
 def unavailable_arms() -> Any:
     def arms(rows: Sequence[Mapping[str, Any]], *metrics: Any, **experiment: Any) -> Any:
         return advised(
@@ -6712,6 +6710,83 @@ def directed_boundaries_again() -> Any:
             )
         ),
         "two_long_metric_names": long_names(),
+    }
+
+
+@call("directed.catalog_payload_edited", "an offline catalog whose saved experiment was edited")
+def directed_catalog_payload_edited() -> Any:
+    def reopened(edit: Callable[[dict[str, Any]], Any]) -> Any:
+        def inside(root: Path) -> Any:
+            directory = write_definitions(root / "definitions", {"shop.yaml": shop()})
+            catalog = root / "cache" / "experiments.json"
+            options = {"experiment_name": "shop", "catalog_path": catalog}
+            online, reader = from_definitions(directory, warehouse(shop_tables()), **options)
+            reader.close()
+            content = json.loads(catalog.read_text())
+            edit(content["experiments"]["shop"])
+            catalog.write_text(json.dumps(content))
+            offline, _reader = from_definitions(directory, **options)
+            return {
+                "experiment_id": offline.experiment_id,
+                "hash_equal": offline.hash() == online.hash(),
+            }
+
+        return attempt(lambda: in_tmp(inside))
+
+    return {
+        "untouched": reopened(lambda _payload: None),
+        "other_experiment_id": reopened(lambda payload: payload.update(experiment_id="x")),
+    }
+
+
+@call("directed.treatment_windows_open", "an arm enrolled in time whose windows are not over")
+def directed_treatment_windows_open() -> Any:
+    late = [
+        {**row, "ts": row["ts"] + timedelta(days=3)} if row["group_id"] == "treatment" else row
+        for row in shop_rows(12)
+    ]
+    return advised(
+        lambda: shop_study(
+            (metric("revenue", window_days=4), metric("purchased", window_days=4), "order_value"),
+            tables={"events": events(late)},
+            experiment={"end": "2025-01-11", "observation_end": "2025-01-11"},
+            reading={"sql": ("summary",)},
+        )
+    )
+
+
+@call("directed.covariate_not_finite", "one infinite or NaN covariate, by method")
+def directed_covariate_not_finite() -> Any:
+    named = {"name": "score", "kind": "continuous"}
+    methods = {
+        "one": {"name": "cuped", "variance_reduction": "cuped", "covariates": [named]},
+        "several": {
+            "name": "linear",
+            "variance_reduction": "cuped_multicovariate",
+            "covariates": [named, {"name": "tier", "kind": "continuous"}],
+        },
+    }
+    properties = [{**item, "as_of": "static"} for item in PROPERTIES]
+    return {
+        f"{method}:{value}": advised(
+            lambda m=method, v=value: shop_study(
+                ("revenue",),
+                source={"properties": properties},
+                plan={"primary": [{"metric": "revenue", "decision_method": methods[m]}]},
+                experiment=SHORT,
+                tables={
+                    "events": events(
+                        [
+                            {**row, "score": float(v)} if row["user_id"] == "u03" else row
+                            for row in shop_rows(12)
+                        ]
+                    )
+                },
+                reading={"sql": ()},
+            )
+        )
+        for method in methods
+        for value in ("inf", "nan")
     }
 
 

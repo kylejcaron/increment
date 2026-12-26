@@ -4119,12 +4119,12 @@ def cuped_with_sequential() -> Any:
 
 @call(
     "state.sequential_cuped_looks",
-    "three looks and one past the end on a growing warehouse, CUPED under the asymptotic plan",
+    "three looks and one past the end, as of moving days on one log, CUPED, the asymptotic plan",
 )
 def state_sequential_cuped_looks() -> Any:
     units = market_units(96)
-    # Units are exposed on 3 to 5 March with 7-day windows: a look as of a day sees the units
-    # whose windows have closed by then.
+    # Units are exposed on 3 and 4 March with 7-day windows, and the log does not change: a look
+    # as of a day sees the units whose windows have closed by then.
     looks = (date(2025, 3, 9), date(2025, 3, 10), date(2025, 3, 11), date(2025, 3, 12))
 
     def inside(root: Path) -> Any:

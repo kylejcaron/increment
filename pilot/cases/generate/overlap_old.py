@@ -11,7 +11,8 @@ line are shared with the other reference scripts: ``_record.py`` beside this fil
 ``compare`` accepts ``--ignore-digests`` to skip fields whose saved and current values are
 both opaque content digests (``sha256:...`` or a 64-hex string).
 
-Only names without a leading underscore are imported, from modules without one. Inputs are
+Only names without a leading underscore are imported, from modules without one. One of them,
+``overlap_digest``, is internal all the same: no page names it and no package exports it. Inputs are
 literal or seeded; nothing touches the network, and the only files are DuckDB databases and
 definitions inside temporary directories.
 
@@ -2472,7 +2473,7 @@ def _numeric_extreme_levels() -> Any:
 # Saved evidence and results: formats 1 and 2
 # --------------------------------------------------------------------------------------
 
-from increment.semantics.overlap import overlap_digest  # noqa: E402  (public, no underscore)
+from increment.semantics.overlap import overlap_digest  # noqa: E402  (internal: exported nowhere)
 
 
 def saved_evidence() -> OverlapEvidence:
@@ -7349,6 +7350,45 @@ def _directed_history_declared_methods() -> Any:
         return out
 
     return in_directory(run)
+
+
+@call("directed.history_one_set_of_three", "One requested set of three beside the pairs")
+def _directed_history_one_set_of_three() -> Any:
+    def run(directory: Path) -> Any:
+        prepared = SharedHistory(directory).prepare("A", (("A", "B", "C"),))
+        return read_attachment(prepared) | {"family": read_plan_family(prepared.value.scan.plan)}
+
+    return in_directory(run)
+
+
+@call(
+    "directed.sdk_layer_sibling_untouched",
+    "A layer's units: those it sends to the sibling experiment get no delivery or outcome here",
+)
+def _directed_sdk_layer_sibling_untouched() -> Any:
+    """``sdk.capture_with_gates`` ``layer_with_sibling`` as it should have been.
+
+    The arms of both experiments of the layer are called ``on``. The older case reads the arm alone,
+    so units assigned to the sibling have deliveries of B: it shows deliveries outside the target,
+    which are a fault of its input and not something the package makes of a layer.
+    """
+    archive = OverlapSdkArchive.from_bytes(B_LAYER)
+    study = sdk_plan(archive, b_target="promo", target="jointly_eligible_and_enrolled")
+    rows = sdk_rows(study, B_LAYER, 900, config=archive)
+    evaluator = compile_allocation(json.loads(B_LAYER))
+    sibling = {
+        unit
+        for unit in (row["unit_id"] for row in rows["roster"])
+        if evaluator.decide("promo", unit)["experiment"] != study.b.experiment
+    }
+    rows["deliveries"] = [
+        row
+        for row in rows["deliveries"]
+        if not (row["target"] == "promo" and row["unit_id"] in sibling)
+    ]
+    rows["outcomes"] = [row for row in rows["outcomes"] if row["unit_id"] not in sibling]
+    evidence = capture_overlap_frame(study, capture=receipt(study), **tables(rows, gates=False))
+    return {"sent_to_the_sibling": len(sibling)} | read_evidence(evidence)
 
 
 if __name__ == "__main__":
