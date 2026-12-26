@@ -4328,5 +4328,522 @@ def _() -> Any:
     return out
 
 
+# --------------------------------------------------------------------------------------
+# Directed cases of the method note: rules that no call above reaches
+# --------------------------------------------------------------------------------------
+
+
+@call("directed.calendar_clock_types", "Event times in seconds, milliseconds and nanoseconds")
+def _() -> Any:
+    study = event_study(metrics=("sales", "events"), complete=("sales", "events"))
+    retype = "ALTER TABLE analytics.observations ALTER event_at TYPE"
+    end = horizon_end(study)
+    late = replace(
+        study,
+        types={"observations": {"event_at": "TIMESTAMP_NS"}},
+        events=(
+            # One nanosecond before a step boundary, before the end, and on the end.
+            stray(study, "2026-03-02 06:59:59.999999999", sales=100),
+            stray(study, "2026-03-02 07:00:00.000000001", sales=1000),
+            stray(study, end.strftime("%Y-%m-%d %H:%M:%S"), sales=10000),
+            stray(study, "2026-03-01 23:59:59.999999999", sales=20000),
+        ),
+    )
+    return {
+        kind: replace(
+            study,
+            types={"observations": {"event_at": "TIMESTAMP"}},
+            sql=(f"{retype} {kind}",),
+        ).in_warehouse()
+        for kind in ("TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS")
+    } | {"nanoseconds_beside_the_boundaries": late.in_warehouse()}
+
+
+@call("directed.calendar_daylight_saving", "Daily steps from a New York midnight, over 8 March")
+def _() -> Any:
+    law = on_calendar(
+        independent(0.5),
+        timedelta(days=1),
+        datetime.fromisoformat("2026-03-06T00:00:00-05:00"),
+    )
+    study = event_study(law, metrics=("sales", "events"), complete=("sales", "events"))
+    new_york = ("SET TimeZone = 'America/New_York'",)
+    # 00:30 New York time on 10 March is 04:30 UTC: the step that began on 9 March still runs.
+    # 02:00 on 9 March is 06:00 UTC, an hour into its step; read without its zone it is a step early.
+    after_the_change = replace(
+        study,
+        events=(
+            stray(study, datetime.fromisoformat("2026-03-10T00:30:00-04:00"), sales=1000),
+            stray(study, datetime.fromisoformat("2026-03-09T02:00:00-04:00"), sales=300),
+        ),
+    )
+    wall_clock = replace(
+        after_the_change,
+        types={"observations": {"event_at": "TIMESTAMP"}},
+        sql=(
+            *new_york,
+            "UPDATE analytics.observations SET event_at = "
+            "(event_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York'",
+        ),
+    )
+    return {
+        "instants": after_the_change.both(),
+        "instants_session_in_new_york": replace(after_the_change, sql=new_york).in_warehouse(),
+        "local_wall_clock_without_a_zone": wall_clock.in_warehouse(),
+    }
+
+
+@call("directed.calendar_step_words", "Steps written as months, years, days and weeks")
+def _() -> Any:
+    study = event_study(metrics=("sales", "events"))
+
+    def stretched(step: str, hours: int) -> Any:
+        """Every event as far into its longer step as it was into its hour."""
+        start = f"epoch_us(TIMESTAMPTZ {literal(START)})"
+        longer = replace(
+            study,
+            sql=(
+                "UPDATE analytics.observations SET event_at = "
+                f"make_timestamptz({start} + (epoch_us(event_at) - {start}) * {hours})",
+            ),
+        )
+        calendar = {"start": "2026-03-02T00:00:00Z", "step": step}
+        return declared(
+            longer, calendar_design(longer, calendar), metrics=longer.metrics, **longer.options
+        )
+
+    return {
+        "P1M_is_30_days": stretched("P1M", 30 * 24),
+        "P1Y_is_365_days": stretched("P1Y", 365 * 24),
+        "P1W": stretched("P1W", 7 * 24),
+        "1_day": stretched("1 day", 24),
+        "1_days_12_hours": stretched("1 days 12:00:00", 36),
+    }
+
+
+@call("directed.calendar_name_clashes", "Value columns named like a role the calendar computes")
+def _() -> Any:
+    study = event_study(metrics=("sales",))
+
+    def named(column: str, *statements: str) -> Any:
+        return replace(
+            study,
+            sql=(f'ALTER TABLE analytics.observations RENAME COLUMN sales TO "{column}"',)
+            + statements,
+            options={"facts": (FACTS[0], {"name": "sale", "column": column}, OCCURRENCE)},
+        ).in_warehouse()
+
+    return {name: named(name) for name in ("cycle", "period", "step", "group", "Cycle", "STEP")} | {
+        "unread_columns_named_like_roles": spoiled(
+            study,
+            "ALTER TABLE analytics.observations ADD COLUMN cycle BIGINT DEFAULT 7",
+            "ALTER TABLE analytics.observations ADD COLUMN step BIGINT DEFAULT 9",
+        )
+    }
+
+
+@call("directed.metric_reads_a_role", "Off a calendar: facts on a role column, or on one column")
+def _() -> Any:
+    study = counts(("sales",))
+
+    def reading(column: str) -> Any:
+        facts = (FACTS[0], {"name": "sale", "column": column})
+        return replace(study, options={"facts": facts}).in_warehouse()
+
+    ratio = replace(study, metrics=("revenue_per_visit",))
+    same_fact = {"revenue_per_visit": {"denominator": {"fact": "revenue", "aggregation": "sum"}}}
+    same_column = (FACTS[0], FACTS[3], {"name": "visit", "column": "revenue"})
+    return {name: reading(name) for name in ("cycle", "period", "step", "unit")} | {
+        "ratio_of_a_fact_to_itself": replace(
+            ratio, options={"metric_changes": same_fact}
+        ).in_warehouse(),
+        "ratio_of_two_facts_on_one_column": replace(
+            ratio, options={"facts": same_column}
+        ).in_warehouse(),
+    }
+
+
+@call("directed.boolean_facts", "Boolean columns behind a ratio, an adjusted mean and a mean")
+def _() -> Any:
+    study = counts(("sales", "revenue_per_visit", "adjusted_sales"))
+    flags = remade(
+        study,
+        sales=lambda row: row["sales"] % 3 == 0,
+        revenue=lambda row: row["revenue"] % 2 == 0,
+        visits=lambda row: row["visits"] % 4 != 0,
+    )
+    return {"every_fact_BOOLEAN": flags.in_warehouse()}
+
+
+@call("directed.facts_without_a_sum", "Text and date columns behind each metric kind")
+def _() -> Any:
+    study = counts(COUNTED)
+    dates = "ALTER TABLE analytics.observations ALTER {0} TYPE DATE USING DATE '2026-01-01'"
+    texts = "ALTER TABLE analytics.observations ALTER {0} TYPE VARCHAR"
+
+    def of(metric: str, statement: str, column: str) -> Any:
+        return spoiled(replace(study, metrics=(metric,)), statement.format(column))
+
+    return {
+        "mean_of_dates": of("sales", dates, "sales"),
+        "conversion_of_dates": of("converted", dates, "converted"),
+        "ratio_with_a_text_denominator": of("revenue_per_visit", texts, "visits"),
+        "text_fact_beside_a_misplaced_response": spoiled(
+            replace(study, metrics=("sales",)), texts.format("sales"), *FAULTS["response_key"]
+        ),
+    }
+
+
+@call("directed.events_off_the_schedule", "On a calendar: events of unknown units, in and out")
+def _() -> Any:
+    study = event_study(metrics=("sales", "events"))
+    end = horizon_end(study)
+
+    def with_events(*events: Mapping[str, Any]) -> Any:
+        return replace(study, events=events).in_warehouse()
+
+    return {
+        "unknown_unit_inside": with_events(stray(study, START + 7 * HOUR, unit="u99")),
+        "unknown_unit_outside": with_events(stray(study, end + HOUR, unit="u99")),
+        "null_unit_inside": with_events(stray(study, START + 7 * HOUR, unit=None)),
+        "null_unit_outside": with_events(stray(study, START - HOUR, unit=None)),
+        "null_unit_and_null_time": with_events({**stray(study, end, unit=None), "event_at": None}),
+        "null_time_beside_none_inside": spoiled(
+            study,
+            "UPDATE analytics.observations SET event_at = CASE WHEN unit = 'u01' THEN NULL "
+            "ELSE event_at + INTERVAL 30 DAY END",
+        ),
+    }
+
+
+@call("directed.unit_names", "Units whose text and quoted text sort differently")
+def _() -> Any:
+    study = counts(("sales",))
+    names = {"u00": "m", "u01": "it's", "u02": "Z", "u03": "\u00e9t\u00e9", "u04": 'say "hi"'}
+    rename = tuple(
+        f"UPDATE analytics.{table} SET unit = {literal(new)} WHERE unit = '{old}'"
+        for table in ("roster", "schedule", "observations")
+        for old, new in names.items()
+    )
+    gaps = (at("u00", 0, 0, 1), at("u01", 2, 1, 1), at("u02", 1, 0, 2))
+    return {
+        "complete": replace(study, sql=rename).in_warehouse(),
+        "three_units_unobserved": replace(absent(study, *gaps), sql=rename).in_warehouse(),
+        "two_units_unassigned": spoiled(
+            study,
+            *rename,
+            f"DELETE FROM {LOG} WHERE unit IN ({literal(names['u01'])}, 'm') AND cycle = 3",
+        ),
+        "blank_unit": spoiled(
+            study,
+            *(
+                f"UPDATE analytics.{table} SET unit = '' WHERE unit = 'u02'"
+                for table in ("roster", "schedule", "observations")
+            ),
+        ),
+    }
+
+
+@call(
+    "directed.total_limits",
+    "The largest period total by declared scale, and large cancelling steps",
+)
+def _() -> Any:
+    study = counts(("sales",), units=4)
+
+    def spiked(kind: str, first: Any, second: Any = 0) -> Any:
+        steps = {1: first, 2: second}
+        hit = at("u02", 1, 1)
+        make = lambda row: steps[row["step"]] if hit(row) and row["step"] else row["sales"]  # noqa: E731
+        return stored_as(remade(study, sales=make), sales=kind).in_warehouse()
+
+    return {
+        "DECIMAL_38_0_below_1e36": spiked("DECIMAL(38,0)", 10**36 - 1),
+        "DECIMAL_38_0_at_1e36": spiked("DECIMAL(38,0)", 10**36),
+        "DECIMAL_38_0_negative_at_1e36": spiked("DECIMAL(38,0)", -(10**36)),
+        "DECIMAL_38_1_at_1e36": spiked("DECIMAL(38,1)", 10**36),
+        "DECIMAL_38_4_below_1e34": spiked("DECIMAL(38,4)", 10**34 - 1),
+        "DECIMAL_38_4_two_steps_at_1e34": spiked("DECIMAL(38,4)", 10**34 - 1, 1),
+        "DECIMAL_38_0_steps_cancel": spiked("DECIMAL(38,0)", 9 * 10**37, -9 * 10**37),
+        "HUGEINT_at_1e38": spiked("HUGEINT", 10**38, -(10**38)),
+        "HUGEINT_just_below_1e38_cancel": spiked("HUGEINT", 10**38 - 1, -(10**38 - 1)),
+        "BIGINT_two_steps_exceed_64_bits_negative": spiked("BIGINT", -(2**63), -(2**63)),
+        # Four rows of one step: the running total passes 2**127, the total is what it was.
+        "DECIMAL_38_0_rows_of_a_step_cancel": spoiled(
+            stored_as(study, sales="DECIMAL(38,0)"),
+            *(
+                f"INSERT INTO analytics.observations VALUES ('u02', 1, 1, 1, {sign}{9 * 10**37}, "
+                "0, 0, 0)"
+                for sign in ("", "", "-", "-")
+            ),
+        ),
+    }
+
+
+@call(
+    "directed.many_thin_units", "Twenty-five units without two windows per arm: how many are named"
+)
+def _() -> Any:
+    arms = {
+        (f"u{unit:02d}", w): (("control", "treatment")[w],) for unit in range(25) for w in (0, 1)
+    }
+    base = small(coin(0.5, "unit_cycle"), allocation(treatment=0.5), arms=arms)
+    return replace(base, rows=whole(without_period(base.rows))).in_warehouse()
+
+
+@call("directed.one_unit", "A roster of one unit by law and metric")
+def _() -> Any:
+    names = ("sales", "revenue_per_visit", "adjusted_sales")
+    study = counts(names, units=1)
+    single = replace(study, metrics=("sales",))
+    windows = window_study(metrics=("sales", "revenue_per_visit"))
+    alone = replace(windows, rows=[row for row in windows.rows if row["unit"] == "u01"])
+    shared = small(shared_order(0.5), arms=paired_orders(1, 10, shared=True, flip=2), units=1)
+    base = three_arm_study()
+    three = replace(base, rows=[row for row in whole(base.rows) if row["unit"] == "u01"])
+    control = next(row for row in three.rows if row["group"] == "A")
+    treated_b = next(row for row in three.rows if row["group"] == "B")
+
+    def lost(row: Mapping[str, Any]) -> Study:
+        return absent(three, at(row["unit"], row["cycle"], row["period"]))
+
+    return {
+        "independent_order.mean": single.in_warehouse(),
+        "independent_order.ratio": replace(study, metrics=("revenue_per_visit",)).in_warehouse(),
+        "independent_order.adjusted_mean": replace(
+            study, metrics=("adjusted_sales",)
+        ).in_warehouse(),
+        "independent_order.ratio_and_mean": replace(study, metrics=names[:2]).in_warehouse(),
+        "independent_order.mean_unobserved": absent(single, at("u00", 1, 0, 1)).in_warehouse(),
+        "shared_order.mean": replace(shared, rows=whole(shared.rows)).in_warehouse(),
+        "coin_per_window": alone.in_warehouse(),
+        "three_arms.every_pair_unobserved": lost(control).both(),
+        "three_arms.one_pair_unobserved": lost(treated_b).both(),
+    }
+
+
+@call("directed.metrics_read_by_a_subset", "run(metrics=): what the other metrics can still refuse")
+def _() -> Any:
+    study = counts(("sales", "converted"))
+    floating = stored_as(study, converted="DOUBLE")
+    gone = replace(study, sql=("ALTER TABLE analytics.observations DROP converted",))
+    only = {"run_options": {"metrics": ["sales"]}}
+    return {
+        "floating_fact_of_an_unread_metric": floating.in_warehouse(**only),
+        "missing_fact_of_an_unread_metric": gone.in_warehouse(**only),
+        "both_read": floating.in_warehouse(),
+    }
+
+
+@call("directed.column_name_case", "A declared column name in another case than the relation's")
+def _() -> Any:
+    study = counts(("sales",))
+    design = declaration(study.assignment, 4)
+
+    def named(design_changes: Mapping[str, Any], *statements: str, **options: Any) -> Any:
+        return declared(replace(study, sql=statements), {**design, **design_changes}, **options)
+
+    upper = (FACTS[0], {"name": "sale", "column": "SALES"})
+    return {
+        "unit_role": named({"columns": {"unit": "Unit"}}),
+        "fact_column": named({}, facts=upper),
+        "relation": named({"roster": "analytics.ROSTER"}),
+        "log_missing_for_a_coin_without_shares": spoiled(
+            window_study(), "DROP TABLE analytics.schedule"
+        ),
+        "stand_in_beside_the_same_name_in_capitals": replace(
+            window_study(),
+            sql=("ALTER TABLE analytics.observations ADD COLUMN PERIOD BIGINT DEFAULT 3",),
+        ).in_warehouse(),
+    }
+
+
+# Statements that each break one thing; a run meets them in the order written here.
+FAULTS = {
+    "roster_column": ("ALTER TABLE analytics.roster RENAME unit TO store",),
+    "log_column": ('ALTER TABLE analytics.schedule RENAME "group" TO arm',),
+    "response_column": ("ALTER TABLE analytics.observations DROP step",),
+    "floating_fact": ("ALTER TABLE analytics.observations ALTER sales TYPE DOUBLE",),
+    "forecast_column": ("ALTER TABLE analytics.forecasts RENAME forecast TO prediction",),
+    "roster_repeat": ("INSERT INTO analytics.roster VALUES ('u01')",),
+    "log_repeat": (f"INSERT INTO {LOG} SELECT * FROM {LOG} LIMIT 1",),
+    "log_gap": (f"DELETE FROM {LOG} WHERE unit = 'u02' AND cycle = 1",),
+    "log_third_arm": (f"UPDATE {LOG} SET \"group\" = 'other' WHERE unit = 'u03' AND cycle = 0",),
+    "log_quota": (f"UPDATE {LOG} SET \"group\" = 'control' WHERE unit = 'u04' AND cycle = 2",),
+    "log_split": (
+        f"UPDATE {LOG} SET \"group\" = CASE period WHEN 0 THEN 'control' ELSE 'treatment' END "
+        "WHERE NOT (unit = 'u04' AND cycle = 2) AND \"group\" <> 'other'",
+    ),
+    "forecast_late": ("UPDATE analytics.forecasts SET forecast_at = assigned_at",),
+    "forecast_gap": ("DELETE FROM analytics.forecasts WHERE unit = 'u05' AND cycle = 1",),
+    "response_key": (
+        "UPDATE analytics.observations SET cycle = 9 WHERE unit = 'u05' AND step = 1",
+    ),
+    "response_overflow": (
+        "ALTER TABLE analytics.observations ALTER sales TYPE DECIMAL(38,0)",
+        "UPDATE analytics.observations SET sales = 99999999999999999999999999999999999999 "
+        "WHERE unit = 'u01' AND cycle = 0 AND period = 0 AND step = 1",
+    ),
+}
+
+
+@call("directed.first_refusal", "Two faults at once in the stored rows: which one is reported")
+def _() -> Any:
+    study = counts(("sales", "adjusted_sales"))
+    names = list(FAULTS)
+    pairs = [*zip(names, names[1:], strict=False), ("roster_column", "forecast_column")]
+    pairs += [("roster_repeat", "log_third_arm"), ("log_split", "response_key")]
+    # The later fault is stored first, so the order of the statements decides nothing.
+    clash = {("response_column", "response_key"), ("floating_fact", "response_overflow")}
+    return {
+        f"{first}+{second}": spoiled(study, *FAULTS[second], *FAULTS[first])
+        for first, second in pairs
+        if (first, second) not in clash
+    }
+
+
+@call("directed.first_refusal_on_a_calendar", "Two faults at once in a feed of timed events")
+def _() -> Any:
+    study = event_study(metrics=("sales", "events"))
+    null_time = "UPDATE analytics.observations SET event_at = NULL WHERE unit = 'u01'"
+    text_time = "ALTER TABLE analytics.observations ALTER event_at TYPE VARCHAR"
+    floating = "ALTER TABLE analytics.observations ALTER sales TYPE DOUBLE"
+    unknown = "UPDATE analytics.observations SET unit = 'u99' WHERE unit = 'u02'"
+    gap = FAULTS["log_gap"][0]
+    return {
+        "text_time+floating_fact": spoiled(study, floating, text_time),
+        "log_gap+null_time": spoiled(study, null_time, gap),
+        "null_time+unknown_unit": spoiled(study, unknown, null_time),
+    }
+
+
+@call("directed.first_refusal_on_load", "Two faults at once in the declaration")
+def _() -> Any:
+    def design(d: dict[str, Any]) -> dict[str, Any]:
+        return exp(d)["design"]
+
+    faults: dict[str, Callable[[dict[str, Any]], Any]] = {
+        "references": lambda d: design(d).update(contrast_references={"sales": "x"}),
+        "washout": lambda d: design(d)["assignment"]["window"].update(washout_steps=-1),
+        "carryover": lambda d: design(d)["assignment"]["window"].update(carryover_order=5),
+        "cycles": lambda d: design(d).update(cycles=0),
+        "overlap": lambda d: design(d).update(columns={"cycle": "period"}),
+        "allocation": lambda d: exp(d)["allocation"].pop("control"),
+        "cluster": lambda d: exp(d).update(cluster="region"),
+        "breakouts": lambda d: exp(d).update(breakouts=[{"property": "region"}]),
+        "winsorization": lambda d: metric_of(d).update(winsorization={"upper_value": 10}),
+        "coverage": lambda d: design(d).update(complete_event_metrics=["other"]),
+        "unknown_metric": lambda d: exp(d)["plan"].update(primary=["sales", "other"]),
+        "q": lambda d: exp(d)["plan"].update(q=0.05),
+        "inference": lambda d: exp(d)["plan"].update(inference={"kind": "always_valid"}),
+        "secondary": lambda d: exp(d)["plan"].update(secondaries=["converted"]),
+        "unequal": lambda d: exp(d).update(allocation={"control": 0.4, "treatment": 0.6}),
+        "fact_missing": lambda d: d["fact_sources"][0]["facts"][1].update(missing="zero"),
+    }
+    names = list(faults)
+
+    def both(first: str, second: str) -> Any:
+        def mutate(written: dict[str, Any]) -> None:
+            written["metrics"].append({"name": "converted", **METRICS["converted"]})
+            faults[second](written)
+            faults[first](written)
+
+        return changed(mutate)
+
+    pairs = [*zip(names, names[1:], strict=False), ("washout", "cycles"), ("washout", "cluster")]
+    return {f"{a}+{b}": both(a, b) for a, b in pairs}
+
+
+@call("directed.allocation_rules", "Written allocations beside each law's own shares")
+def _() -> Any:
+    three = three_arm_study()
+    counted = small(
+        fixed_count(3, 1, "unit_cycle"),
+        allocation(treatment=1 / 3),
+        arms=shuffled(4, 8, ("control", "control", "treatment"), seed=61, shared=False),
+    )
+    windows = small(
+        coin(0.3, "unit_cycle"),
+        allocation(treatment=0.3),
+        arms=flips(5, 16, {"treatment": 0.3}, control="control", shared=False),
+    )
+
+    def shares(study: Study, written: Mapping[str, float], **more: Any) -> Any:
+        return changed(lambda d: exp(d).update(allocation=dict(written), **more), study)
+
+    third, up = 1 / 3, math.nextafter(1 / 3, 1)
+    return {
+        "paired.one_float_up": shares(
+            small(), {"control": 0.5, "treatment": math.nextafter(0.5, 1)}
+        ),
+        "paired.total_past_one": shares(small(), {"control": 0.5, "treatment": 0.5 + 1e-11}),
+        "paired.zero_share": shares(small(), {"control": 1.0, "treatment": 0.0}),
+        "fixed_count.complement_share": shares(counted, {"control": 1 - third, "treatment": third}),
+        "fixed_count.one_float_up": shares(counted, {"control": 2 / 3, "treatment": up}),
+        "per_arm.one_float_up": shares(three, {"A": third, "B": up, "C": third}),
+        "per_arm.two_floats_up": shares(
+            three, {"A": third, "B": math.nextafter(up, 1), "C": third}
+        ),
+        "per_arm.an_arm_left_out": shares(three, {"A": 0.5, "B": 0.5}),
+        "per_arm.control_has_a_count": changed(
+            lambda d: (exp(d).pop("allocation", None), exp(d).update(control_group="B")), three
+        ),
+        "per_arm.control_has_a_count_and_a_share": shares(
+            three, {"A": third, "B": third, "C": third}, control_group="B"
+        ),
+        "coin.shares_total_one_in_floats": shares(windows, {"control": 0.7, "treatment": 0.3}),
+        "coin.one_float_up": shares(windows, {"control": 0.7, "treatment": math.nextafter(0.3, 1)}),
+    }
+
+
+@call("directed.declared_types", "Numbers written as text, flags and fractions in the design")
+def _() -> Any:
+    def edited(mutate: Callable[[dict[str, Any]], Any], study: Study | None = None) -> Any:
+        return changed(lambda d: mutate(exp(d)["design"]["assignment"]), study)
+
+    windows = window_study()
+    return {
+        "washout_true": edited(lambda a: a["window"].update(washout_steps=True)),
+        "carryover_text": edited(lambda a: a["window"].update(carryover_order="0")),
+        "carryover_true": edited(lambda a: a["window"].update(carryover_order=True)),
+        "observation_text": edited(lambda a: a["window"].update(observation_steps="1")),
+        "observation_whole_float": edited(lambda a: a["window"].update(observation_steps=1.0)),
+        "probability_text": edited(lambda a: a["sequence"].update(probability_ct="0.5")),
+        "paired_periods_4": edited(lambda a: a.update(periods_per_cycle=4)),
+        "paired_periods_whole_float": edited(lambda a: a.update(periods_per_cycle=2.0)),
+        "coin_periods_2": edited(lambda a: a.update(periods_per_cycle=2), windows),
+    }
+
+
+@call("directed.snapshot_id_by_metric", "Which metrics' responses move a result's snapshot id")
+def _() -> Any:
+    study = counts(FULL_NAMES)
+    out: dict[str, Any] = {}
+    with warehouse(study.tables()) as con, TemporaryDirectory() as directory:
+        experiment, reader = bound(con, study.definitions(), directory)
+        with reader:
+
+            def ids() -> dict[str, tuple[Any, Any]]:
+                found = {}
+                for name in FULL_NAMES:
+                    readout = run(experiment, reader, metrics=[name]).readout()
+                    row = readout.to_frame(backend="polars").row(0, named=True)
+                    found[name] = row["source_snapshot_id"], row["estimate"]
+                return found
+
+            before = ids()
+            con.raw_sql(
+                "UPDATE analytics.observations SET sales = sales + 1, revenue = revenue + 7, "
+                "converted = 1 - converted WHERE unit = 'u01' AND period = 0"
+            )
+            after = ids()
+    for name in FULL_NAMES:
+        out[name] = {
+            "estimate_changed": before[name][1] != after[name][1],
+            "snapshot_id_changed": before[name][0] != after[name][0],
+        }
+    return out
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
