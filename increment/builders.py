@@ -526,14 +526,19 @@ def _bind_moments(
     from increment._cuped_evidence import invalid_evidence, method_key
     from increment._frame_validation import (
         _coerce_source_metrics,
+        _resolve_uptake_column,
         canonical_control_for_moments,
         canonical_design_for_moments,
         validate_moments_control,
     )
-    from increment.frame import synthesise_metric
+    from increment.frame import _metric_outcome_columns, synthesise_metric
     from increment.query.fact_resolution import _require_design
     from increment.semantics.design import Encouragement, Randomized
-    from increment.sources import MomentsSource, cuped_evidence_items
+    from increment.sources import (
+        MomentsSource,
+        cuped_evidence_items,
+        refuse_measured_moment_covariates,
+    )
 
     design = canonical_design_for_moments(design)
     _require_design(control, design, constructor="from_moments")
@@ -548,6 +553,11 @@ def _bind_moments(
             control_group=control
         )
     specs = _coerce_source_metrics(metrics, design=design)
+    outcome_columns = _metric_outcome_columns(specs, _resolve_uptake_column(design, None)[0])
+    for spec in specs:
+        refuse_measured_moment_covariates(
+            spec.name, outcome_columns[spec.name], spec._methods, caller="from_moments"
+        )
     evidence_items = cuped_evidence_items(rows, require_plan=plan is None)
     evidence = {
         metric: {key: item.kind for key, item in items.items()}
@@ -646,6 +656,7 @@ def _bind_moments(
         plan=plan,
         configs=configs,
         metric_missingness={spec.name: "skip" for spec in specs if spec.missing == "skip"},
+        metric_outcome_columns=outcome_columns,
     )
     return bind_source(source, design)
 

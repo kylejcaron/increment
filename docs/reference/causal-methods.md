@@ -607,7 +607,9 @@ first exposure (`pre_exposure`) or its latest value overall (`static`); a unit
 with no such value gets a missing covariate. Numeric (`dtype: int`, `float`,
 or `bool`) and categorical (`dtype: string`) properties are accepted; date
 properties and `as_of: event_time` refuse when definitions load, naming the
-property. `source:` is optional when exactly one fact source carries the
+property. So does a `static` property on the column a plan metric aggregates
+(`cate.covariate.is_outcome`): its latest value is the outcome, and adjusting
+for it removes the effect. `source:` is optional when exactly one fact source carries the
 property for the experiment's unit, and required to disambiguate otherwise,
 exactly like a breakout.
 

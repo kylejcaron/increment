@@ -1379,7 +1379,7 @@ def test_from_unit_panel_daily_lift_refuses_cuped_without_covariate(
             *panel_breakout_analysis,
             View(view="daily", grain="daily"),
             decision_method=Method.cuped(
-                covariates=CupedCovariate(name="revenue", kind="continuous")
+                covariates=CupedCovariate(name="orders", kind="continuous")
             ),
             metrics=["revenue"],
         )

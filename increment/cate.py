@@ -106,7 +106,6 @@ _REFUSALS = refusals(
         "cate.control_arm_present": "control arm {control!r} is not present in {metric!r}; arms are {arms}",
         "cate.contrasts_exactly_two": "{caller} contrasts exactly two arms, but {metric!r} has {n_arms}: {arms}. Against control {control!r} the treatment indicator would pool {others} into a single arm, which estimates a different quantity. Restrict the source to two arms and call once per contrast",
         "cate.cluster.covariate_conflict": "{caller}: {column!r} is this source's declared cluster identity (source.context.cluster) and cannot also be requested as an interact/adjust covariate or observational adjustment column, even though it may look numeric; cluster identity is metadata, never a model feature.",
-        "cate.covariate.is_outcome": "{caller}: covariate {covariate!r} is the outcome of metric {metric!r}. Covariates must be measured before exposure; remove the outcome from interact, adjust and the design's adjustment set.",
         "cate.cluster.randomization_arm_purity": "{caller}: cluster {cluster!r} contains both treatment arms ({values}) under a declared cluster-randomized source (source.context.design.mechanism == 'randomized' with a declared cluster); randomization at the cluster grain requires every cluster to be a pure arm. An observational design (declaring the dependence honestly) preserves mixed-treatment clusters instead.",
         "cate.cluster.identity_unavailable": "{caller}: source.context.cluster == {column!r} declares a cluster identity, but unit_frame served no aligned cluster_id column; a nonconformant MomentSource implementation. Refusing rather than silently treating this population as unclustered.",
         "cate.cluster.intervention_grain_unavailable": "{caller}: source.context.intervention_grain == 'cluster' declares a whole-cluster policy deployment, but this source resolved no cluster identity (source.context.cluster is None); there is no cluster grain to intervene on.",
@@ -149,15 +148,17 @@ def _fittable_metric(
 ) -> Metric:
     """The declared *metric*, refusing a covariate that is its outcome and a type CATE cannot fit.
 
-    The outcome is the columns the metric's value reads, which only a dataframe
-    source names; as a covariate it makes the design collinear with the outcome.
-    Other sources serve the outcome as ``y`` and covariates as declared properties.
+    As a covariate the outcome makes the design collinear with itself.
     """
+    from increment.semantics.design import refuse_outcome_covariates
+
     resolved = _resolve_metric(source, metric)
-    outcome = source.context.metric_outcome_columns.get(metric, frozenset())
-    for name in covariates:
-        if name in outcome:
-            _raise("cate.covariate.is_outcome", caller=caller, metric=metric, covariate=name)
+    refuse_outcome_covariates(
+        metric,
+        source.context.metric_outcome_columns.get(metric, frozenset()),
+        covariates,
+        caller=caller,
+    )
     if resolved.type == "ratio":
         _raise("cate.does_support_ratio", caller=caller, metric=metric)
     if resolved.type == "quantile":

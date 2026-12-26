@@ -10,7 +10,7 @@ Must not import ibis, build queries, or touch a database.
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
@@ -1952,6 +1952,17 @@ class CupedCovariateBinding(CupedCovariate):
         return self
 
 
+def covariate_properties(
+    covariates: Iterable[CupedCovariate],
+) -> Iterator[tuple[str, str | None]]:
+    """The ``(property, declared source)`` each covariate reads; a pre-period measure reads none."""
+    for covariate in covariates:
+        if not isinstance(covariate, CupedCovariateBinding):
+            yield covariate.name, None
+        elif covariate.property is not None:
+            yield covariate.property, covariate.source
+
+
 class AdjustmentCovariate(_Base):
     """One covariate binding for an observational design's adjustment
     set, named the same way a ``Breakout``/``Factor`` names its dimension:
@@ -3497,6 +3508,7 @@ class Definitions(_Base):
         self._validate_experiments(index, errors, owners)
         self._raise_errors(errors, owners)
         self._refuse_finite_sample_on_unsupported_metrics(index)
+        self._refuse_outcome_covariates(index)
         return self
 
     def _index_sources_and_validate_names(
@@ -3938,6 +3950,27 @@ class Definitions(_Base):
                     and metric.type not in ("conversion", "retention")
                 ):
                     refuse_finite_sample_metric_type(metric.type, metric=name)
+
+    def _refuse_outcome_covariates(self, index: _DefinitionIndex) -> None:
+        """Refuse a CUPED, observational or factor property that a plan metric measures."""
+        for experiment in self.experiments:
+            shared = (*experiment.factors, *getattr(experiment.design, "covariates", ()))
+            for name in map(_plan_entry_name, experiment.plan.entries()):
+                binding = experiment.bindings.get(name)
+                methods = (
+                    ()
+                    if binding is None
+                    else (binding.decision_method, *binding.sensitivity_methods)
+                )
+                refuse_outcome_properties(
+                    self,
+                    index.metric_by_name[name],
+                    (
+                        *((c.property, c.source) for c in shared),
+                        *covariate_properties(c for m in methods if m for c in m.covariates or ()),
+                    ),
+                    caller=f"experiment {experiment.name!r}",
+                )
 
     @staticmethod
     def _validate_experiment_metric(
@@ -4442,6 +4475,47 @@ def _check_unit_in_source_entities(
 
 
 # ── module-level helpers ──────────────────────────────────────────────
+
+
+def outcome_properties(definitions: Definitions, metric: Metric) -> frozenset[tuple[str, str]]:
+    """The ``(source, property)`` pairs that read what *metric* measures.
+
+    A ``static`` property takes a unit's latest value, so on the column a metric
+    aggregates it is the outcome; a ``pre_exposure`` property on it predates exposure.
+    """
+    measures = (
+        (metric.numerator, metric.denominator) if isinstance(metric, RatioMetric) else (metric,)
+    )
+    # A count, conversion or retention reads that an event happened, not its value.
+    facts = {m.fact for m in measures if getattr(m, "aggregation", "count") != "count"}
+    return frozenset(
+        (source.name, prop.name)
+        for source in definitions.fact_sources
+        for fact in source.facts
+        if fact.name in facts and fact.column is not None
+        for prop in source.properties
+        if prop.as_of == "static" and prop.column == fact.column
+    )
+
+
+def refuse_outcome_properties(
+    definitions: Definitions,
+    metric: Metric,
+    properties: Iterable[tuple[str, str | None]],
+    *,
+    caller: str,
+) -> None:
+    """Refuse a covariate, given as ``(property, declared source)``, that *metric* measures."""
+    from increment.semantics.design import refuse_outcome_covariates
+
+    outcome = outcome_properties(definitions, metric)
+    for name, source in properties:
+        refuse_outcome_covariates(
+            metric.name,
+            {prop for owner, prop in outcome if source in (None, owner)},
+            (name,),
+            caller=caller,
+        )
 
 
 def _visit_facts_for_metric(

@@ -729,7 +729,7 @@ def test_run_mixed_prior_method_scales_refuse_before_source_access(monkeypatch):
         {"upper_value": 100.0},
         design=Observational(
             control_group="control",
-            adjustment=AdjustmentSet(covariates=("revenue",)),
+            adjustment=AdjustmentSet(covariates=("tenure",)),
         ),
     )
 
@@ -1357,7 +1357,7 @@ def test_percentile_winsorization_refuses_observational_run():
     source = _winsorized_totals_source(
         {"upper_percentile": 0.99},
         design=Observational(
-            control_group="control", adjustment=AdjustmentSet(covariates=("revenue",))
+            control_group="control", adjustment=AdjustmentSet(covariates=("tenure",))
         ),
     )
     with pytest.raises(CapabilityError) as exc_info:

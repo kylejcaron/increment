@@ -537,7 +537,7 @@ def test_observational_segmented_run_uses_stable_refusal_before_source_dimension
                 breakouts=breakouts,
                 design=Observational(
                     control_group="control",
-                    adjustment=AdjustmentSet(covariates=("metric",)),
+                    adjustment=AdjustmentSet(covariates=("tenure",)),
                 ),
             )
         )

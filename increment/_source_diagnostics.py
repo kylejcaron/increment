@@ -295,8 +295,9 @@ def planning_baseline(
     ``trigger_rate=1.0``. From that population's control arm: mean/var (a ratio
     metric's linearized moments; a quantile metric returns a
     ``QuantileBaseline`` over its per-unit control values); cuped_rho, when the
-    metric declares CUPED, as the control arm's variance reduction under the
-    runtime's own CUPED fit; compliance from the pilot's single treatment-control
+    metric's decision method is CUPED, as the control arm's variance reduction
+    under the runtime's own CUPED fit (CUPED among the sensitivity methods
+    leaves it 0); compliance from the pilot's single treatment-control
     uptake contrast when the design is Encouragement, refusing with
     analysis.planning_baseline.ambiguous_compliance unless every treatment arm
     shows the same exact contrast; and cluster_icc/cluster_size_cv from

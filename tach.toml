@@ -2124,7 +2124,7 @@ depends_on = [
 [[modules]]
 path = "increment.cate"
 layer = "observational"
-depends_on = ["increment._binding", "increment._evidence_refusals", "increment._evidence_types", "increment._identity", "increment._source_admission", "increment._source_types", "increment.errors", "increment.estimation", "increment.readouts", "increment.sources", "increment.estimation.targeting", "increment.estimation._deployment", "increment.estimation._adjust.learners", "increment.estimation.cate"]
+depends_on = ["increment._binding", "increment._evidence_refusals", "increment._evidence_types", "increment._identity", "increment._source_admission", "increment._source_types", "increment.errors", "increment.estimation", "increment.readouts", "increment.semantics", "increment.sources", "increment.estimation.targeting", "increment.estimation._deployment", "increment.estimation._adjust.learners", "increment.estimation.cate"]
 
 [[modules]]
 path = "increment.absorption"

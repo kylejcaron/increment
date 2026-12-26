@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from fractions import Fraction
 from numbers import Integral, Real
@@ -1569,6 +1569,29 @@ def _moments_source_identity(source_record, requested_record, version, study_id)
     return _legacy_moments_source_identity(version, study_id)
 
 
+def refuse_measured_moment_covariates(
+    metric: str, outcome: Collection[str], methods: Sequence[Any], *, caller: str
+) -> None:
+    """Refuse a covariate named as a column *metric*'s moments were reduced from.
+
+    A binding names its own property or pre-period measure, so its label is not a column.
+    """
+    from increment.semantics.design import refuse_outcome_covariates
+    from increment.semantics.models import CupedCovariateBinding
+
+    refuse_outcome_covariates(
+        metric,
+        outcome,
+        (
+            covariate.name
+            for method in methods
+            for covariate in method.covariates or ()
+            if not isinstance(covariate, CupedCovariateBinding)
+        ),
+        caller=caller,
+    )
+
+
 class MomentsSource(SequentialSourceMixin):
     """`MomentSource` over pre-computed `group_summary` rows: a moments cube
     (e.g. exported to parquet) rehydrated with no warehouse or frame, just
@@ -1707,7 +1730,9 @@ class MomentsSource(SequentialSourceMixin):
         _source: Any | None = None,
         _source_identity_record: Mapping[str, object] | None = None,
         metric_missingness: Mapping[str, str] | None = None,
+        metric_outcome_columns: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
+        self._metric_outcome_columns = metric_outcome_columns or {}
         self._source_snapshot_evidence = _source_snapshot_evidence
         self._source = _source
         (
@@ -1892,6 +1917,11 @@ class MomentsSource(SequentialSourceMixin):
         self._evidence = {(item.metric, item.method_key): item for item in evidence}
         self._scalar_evidence_metrics = frozenset(
             item.metric for item in evidence if item.kind == "scalar_moments"
+        )
+
+    def _check_method_covariates(self, metric: str, methods: Sequence[Any]) -> None:
+        refuse_measured_moment_covariates(
+            metric, self._metric_outcome_columns.get(metric, ()), methods, caller="run"
         )
 
     def _require_method_evidence(

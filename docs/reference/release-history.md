@@ -10,6 +10,16 @@ The notes describe behavior at the time each change was made. Later changes may
 supersede them; old names and call forms below are historical, not runnable
 instructions for the current API.
 
+## Corrected results: segments, covariates and planned sizes
+
+- Segments of a summary dataframe with `missing="skip"` and `Method.cuped_multicovariate` were
+  fitted with units without a value counted as 0. Read such results again; unsegmented ones were
+  right.
+- A ratio, mean or conversion adjusted by a column it measures lost its effect. The call is now
+  refused.
+- Sizes planned from a pilot that listed CUPED only as a sensitivity method were too small. Plan
+  such experiments again.
+
 ## Bandit arm weights
 
 - `increment.assignment.bandit_weights` turns each arm's results so far and a goal into
