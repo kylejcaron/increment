@@ -20,10 +20,12 @@ reader. Sizing for exact conversion, quantiles, sequential plans, switchbacks an
 contrasts belongs to those units' own scripts; here each has one call per documented
 combination.
 
-Only public entry points are imported: ``increment``, ``increment.estimators``,
-``increment.power``, ``increment.power.core`` and ``increment.semantics.models`` (for
-``QuantileBaseline`` and the ``QuantileMetric`` its constructor takes, which the public refusal
-text names), ``increment.workflows``, ``increment.artifacts`` and ``increment.errors``.
+Public entry points: ``increment``, ``increment.estimators``, ``increment.power``,
+``increment.workflows``, ``increment.artifacts`` and ``increment.errors``. Three names are not
+public, being exported by no package root: ``QuantileBaseline`` (``increment.power.core``) and
+``QuantileMetric`` (``increment.semantics.models``), which a public refusal tells a user to call,
+and ``planned_enclosure`` (``increment.power.core``), a diagnostic that only
+``directed.planned_enclosure`` calls and that is not carried into the new package.
 Inputs are literal or seeded; the warehouse path runs on an in-memory DuckDB database and
 files are written only inside a temporary directory.
 
@@ -3484,7 +3486,7 @@ def _() -> Any:
 
 @call(
     "edges.solver_numbers",
-    "solver inputs at the edges of float64: tiny lifts, huge sizes, adjacent floats",
+    "solver inputs at the edges of float64; of the sizes at 2**53 only 2**53 + 1 keeps its label",
 )
 def _() -> Any:
     unit = lambda: Baseline(mean=1.0, var=1.0)  # noqa: E731
@@ -4313,7 +4315,7 @@ def _() -> Any:
 
 @call(
     "directed.planned_enclosure",
-    "the diagnostic enclosure of a count-decided plan, and where it refuses",
+    "an internal diagnostic, not carried: the enclosure of a count-decided plan",
 )
 def _() -> Any:
     from increment.power.core import planned_enclosure
@@ -4533,6 +4535,282 @@ def _() -> Any:
         "mde_at_20": mde(20, low),
         "size_passes_over_them": size(3.0, low),
     }
+
+
+@call(
+    "directed.sizes_at_two_to_the_53",
+    "the two sizes edges.solver_numbers loses to a shared label, under exact labels",
+)
+def _() -> Any:
+    unit = lambda: Baseline(mean=1.0, var=1.0)  # noqa: E731
+    return {
+        f"n={n}": {"power": power(n, 1e-9, unit), "mde": mde(n, unit)} for n in (2**53 - 1, 2**53)
+    }
+
+
+@call(
+    "directed.rate_decrease_peak",
+    "the largest detectable decrease of a rare rate, where failures outnumber successes",
+)
+def _() -> Any:
+    rare = lambda: Baseline.from_proportion(0.1, cuped_rho=0.3)  # noqa: E731
+    less = lambda: STD("conversion", alternative="less")  # noqa: E731
+    return {
+        "found": mde(2_000, rare, less),
+        "beyond_the_peak": mde(30, rare, less),
+        "unequal_arms": mde(2_000, rare, less, lambda: PowerDesign(allocation=0.8)),
+    }
+
+
+@call(
+    "directed.quantile_resolved_pilot",
+    "a pilot whose interval spans many repeated values: the last size each arm stays resolved at",
+)
+def _() -> Any:
+    values = np.round(np.random.default_rng(8).lognormal(3.0, 0.5, 4_000), 2)
+    pilot = lambda: coarse_baseline(values)  # noqa: E731
+    return {
+        "beyond_the_pilot": size(0.02, pilot),
+        "below_the_pilot": size(0.05, pilot),
+        "far_beyond": size(0.004, pilot),
+        "unequal_arms": size(0.02, pilot, design=lambda: PowerDesign(allocation=0.3)),
+        "power": {n: power(n, 0.02, pilot) for n in (4_000, 20_000, 200_000)},
+    }
+
+
+def three_arm_pilot(slope: float = 0.5, *, sensitivity: bool = False) -> Any:
+    """Twice as many control units as in either treatment arm; one covariate slope per side."""
+    rng = np.random.default_rng(41)
+    arms = ["control", "a", "control", "b"] * 60
+    x = np.round(rng.gamma(2.0, 5.0, len(arms)), 3)
+    noise = np.round(rng.gamma(2.0, 3.0, len(arms)), 3)
+    y = [
+        round((1.5 if arm == "control" else slope) * float(a) + float(b) + 20.0, 3)
+        for arm, a, b in zip(arms, x, noise, strict=True)
+    ]
+    cuped = Method.cuped(covariates="x")
+    methods = {"sensitivity_methods": [cuped]} if sensitivity else {"decision_method": cuped}
+    return from_frame(
+        pd.DataFrame(
+            {"unit": [f"u{i:04d}" for i in range(len(arms))], "arm": arms, "y": y, "x": x}
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[{"name": "y", "type": "mean", **methods}],
+    )
+
+
+@call(
+    "directed.pilot_cuped_fit",
+    "CUPED credit from three unequal arms, from opposite slopes, and from a sensitivity method",
+)
+def _() -> Any:
+    sensitivity = lambda: planning_baseline(*three_arm_pilot(sensitivity=True), "y")  # noqa: E731
+    return {
+        "three_arms": read_y(three_arm_pilot),
+        "slope_that_adds_variance": read_y(lambda: three_arm_pilot(-9.0)),
+        "sensitivity_only": read_y(lambda: three_arm_pilot(sensitivity=True)),
+        "sensitivity_only_planned_by_default": three(sensitivity, lift=0.05, n=500),
+        "sensitivity_only_declared": three(
+            sensitivity,
+            lambda: procedure_with(sensitivity_methods=(CUPED_METHOD,)),
+            lift=0.05,
+            n=500,
+        ),
+    }
+
+
+def clustered_pilot(values: Any, n_clusters: int = 10) -> Any:
+    n = len(values)
+    return from_frame(
+        pd.DataFrame(
+            {
+                "unit": [f"u{i:04d}" for i in range(n)],
+                "arm": ["control", "treatment"] * (n // 2),
+                "y": values,
+                "store": [f"{'ct'[i % 2]}{(i // 2) % n_clusters}" for i in range(n)],
+            }
+        ),
+        shape="summary",
+        unit="unit",
+        group="arm",
+        control="control",
+        metrics=[{"name": "y", "type": "mean"}],
+        cluster="store",
+    )
+
+
+@call(
+    "directed.pilot_cluster_extremes",
+    "within-cluster correlation at its cap and at zero; a clustered encouragement pilot",
+)
+def _() -> Any:
+    units = pd.DataFrame(encouragement_units())
+    units["store"] = [f"{group[0]}{i % 8}" for i, group in enumerate(units["group"])]
+
+    def encouraged() -> Any:
+        return planning_baseline(
+            *from_frame(
+                units,
+                shape="summary",
+                unit="user_id",
+                group="group",
+                metrics=[MetricSpec(name="revenue", type="mean", preferred_direction="increase")],
+                design=encouragement_design(),
+                uptake="clicked",
+                plan=AnalysisPlan(secondaries=["revenue"]),
+                cluster="store",
+            ),
+            "revenue",
+        )
+
+    return {
+        "constant_within_clusters": read_y(
+            lambda: clustered_pilot([5.0 + (i // 2) % 10 for i in range(200)])
+        ),
+        "same_mean_in_every_cluster": read_y(
+            lambda: clustered_pilot([5.0 + (i // 20) % 10 for i in range(200)])
+        ),
+        "encouragement": described(encouraged),
+        "encouragement_planned": three(encouraged, lift=0.25, n=400),
+    }
+
+
+@call("directed.trigger_silent_arm", "a declared trigger that never fires in one arm")
+def _() -> Any:
+    out: dict[str, Any] = {}
+    for arm in ("control", "treatment"):
+        units = [
+            {**unit, "viewed": unit["viewed"] and unit["variant"] != arm} for unit in pilot_units()
+        ]
+        with warehouse(definitions(trigger=True), event_rows(units, trigger=True)) as (pilot, _con):
+            out[f"silent_in_{arm}"] = pilot_baselines(pilot, ("revenue",))
+    return out
+
+
+@call("directed.two_faults", "requests with two faults: which refusal wins")
+def _() -> Any:
+    mean, rate = mean_baseline(), Baseline.from_proportion(0.8, cuped_rho=0.3)
+    linear = {
+        "name": "cuped_multicovariate",
+        "variance_reduction": "cuped_multicovariate",
+        "covariates": (
+            CupedCovariate(name="pre_revenue", kind="continuous"),
+            CupedCovariate(name="pre_visits", kind="continuous"),
+        ),
+    }
+    return {
+        "procedure_and_lift": size("0.02", mean, "mean"),
+        "design_and_looks_and_lift": size(-2.0, mean, None, {"power": 2.0}, planned_looks=0),
+        "looks_and_lift": size(-2.0, mean, planned_looks=0),
+        "null_rate_and_size": power(1, 9.0, rate, lambda: STD("conversion", null_lift=0.5)),
+        "size_and_lift": power(1, -2.0, mean),
+        "size_and_alternative_rate": power(1, 9.0, rate),
+        "alternative_rate_and_wrong_side": size(
+            9.0, rate, lambda: STD("conversion", alternative="less")
+        ),
+        "lift_and_few_clusters": power(5, -2.0, lambda: mean_baseline(avg_cluster_size=50.0)),
+        "cuped_linear_and_cluster_fields": size(
+            0.05, cluster_baseline, lambda: procedure_with(decision_method=linear)
+        ),
+        "cluster_cuped_and_cluster_prior": size(
+            0.05,
+            lambda: cluster_baseline(cuped_rho=0.5),
+            lambda: procedure_with(STD(clustered=True), prior_present=True),
+        ),
+        "baseline_mean_and_var": attempt(lambda: Baseline(mean=-1.0, var=-1.0)),
+        "baseline_rho_and_compliance": attempt(
+            lambda: Baseline(mean=1.0, var=1.0, cuped_rho=2.0, compliance=2.0)
+        ),
+        "baseline_type_and_missing": attempt(lambda: Baseline(mean="x")),  # type: ignore[call-arg]
+        "role_and_alpha": attempt(lambda: STD(role="secondary", alpha=2.0)),
+        "curve_both_and_empty": curve_rows(
+            n_per_arm=[], relative_lift=[0.1], target_power=[0.8], baseline=mean
+        ),
+        "curve_procedure_and_size": curve_rows(
+            n_per_arm=[1], relative_lift=[0.1], baseline=mean, procedure=["mean"]
+        ),
+        "curve_size_and_empty_lifts": curve_rows(n_per_arm=[1], relative_lift=[], baseline=mean),
+        "curve_rate_and_workers": curve_rows(
+            n_per_arm=[10], relative_lift=[0.1], baseline=mean, units_per_week=0, max_workers=0
+        ),
+        "curve_rate_and_lift": curve_rows(
+            n_per_arm=[10], relative_lift=[-3.0], baseline=mean, units_per_week=0
+        ),
+    }
+
+
+@call("directed.retention_pilot", "a retention pilot from a daily panel: a rate of its own kind")
+def _() -> Any:
+    rows = [
+        {
+            "user_id": f"u{user:03d}",
+            "variant": ("control", "treatment")[user % 2],
+            "date": dt.date(2025, 1, 10) + dt.timedelta(days=day),
+            "exposed": dt.date(2025, 1, 10),
+            "active": int(day == 0 or (user * 7 + day * 3) % 11 < 2),
+        }
+        for user in range(200)
+        for day in range(5)
+    ]
+    return described(
+        lambda: planning_baseline(
+            *from_frame(
+                pd.DataFrame(rows),
+                shape="panel",
+                unit="user_id",
+                group="variant",
+                date="date",
+                exposure_date="exposed",
+                control="control",
+                metrics=[
+                    MetricSpec(
+                        name="returned",
+                        type="retention",
+                        value_column="active",
+                        threshold_days=(1, 3),
+                    )
+                ],
+            ),
+            "returned",
+        )
+    )
+
+
+@call(
+    "directed.participation_rounding",
+    "pilot ratios whose floats fall just short of a whole cluster, or of one unit per cluster",
+)
+def _() -> Any:
+    def triggered(size: float, rate: float, share: float, **fields: Any) -> Callable[[], Any]:
+        return lambda: mean_baseline(
+            avg_cluster_size=size, trigger_rate=rate, cluster_participation=share, **fields
+        )
+
+    # 100 clusters times 0.29 is 28.999999999999996 in floats, and 29 clusters contribute.
+    whole = triggered(10.0, 0.5, 0.29, cluster_icc=0.05)
+    # A of K clusters contribute one unit each out of a * K assigned.
+    a, k, contributing = 3, 7, 5
+    one = triggered(float(a), contributing / (a * k), contributing / k)
+    return {
+        "whole_clusters": power(1_000, 0.2, whole),
+        "one_unit_each": described(one),
+        "one_unit_each_with_icc": described(
+            triggered(float(a), contributing / (a * k), contributing / k, cluster_icc=0.05)
+        ),
+    }
+
+
+@call(
+    "directed.cluster_critical_value_beyond_float64",
+    "two clusters per arm at a level whose t quantile leaves float64",
+)
+def _() -> Any:
+    pair = lambda: mean_baseline(avg_cluster_size=5.0)  # noqa: E731
+    tiny = lambda: STD(clustered=True, alpha=1e-320)  # noqa: E731
+    return {"power": power(10, 0.5, pair, tiny), "mde": mde(10, pair, tiny)}
 
 
 if __name__ == "__main__":

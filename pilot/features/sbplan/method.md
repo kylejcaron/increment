@@ -91,7 +91,7 @@ The bracket is exact, the factor is one float, the product is rounded once and t
 
 ### 2.1 Paired orders: the moment-t model
 
-**Assumptions** stated: the additive effect moves every kept step alike, the replicate moments of the pilot carry over, and the t statistic of the analysis is noncentral t (`pm:1106`, `power_kind = moment_t_approximation`).
+**Assumptions** stated: the additive effect moves every kept step alike, the replicate moments of the pilot carry over, and the t statistic of the analysis is noncentral t (`pm:1110-1115`, `power_kind = moment_t_approximation`).
 
 **2.1.1 Power** (`sbp:795-861`, `sbp:871-911`). With `d = δ - δref`:
 
