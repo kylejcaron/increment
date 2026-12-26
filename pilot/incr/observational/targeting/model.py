@@ -111,7 +111,8 @@ class Predictor:
 
     def predict(self, known: Known) -> np.ndarray:
         """The predicted effect of each unit."""
-        found = self.average + self.away(known) @ np.array(self.slopes)
+        with np.errstate(over="ignore", invalid="ignore"):  # refused below; not every machine warns
+            found = self.average + self.away(known) @ np.array(self.slopes)
         if not np.isfinite(found).all():
             reason = "a unit lies too far from those the model was fitted on"
             route = "data=<the table with values like those of the experiment>"

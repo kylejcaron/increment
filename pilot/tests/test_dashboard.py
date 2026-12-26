@@ -585,7 +585,8 @@ def test_a_phone_shows_the_page_without_scrolling_sideways(tmp_path):
     if browser is None:
         pytest.skip("no browser is installed")
     made = incr.dashboard.html(*panel(), by="country")
-    seen = "<script>document.title=document.documentElement.scrollWidth-innerWidth</script></body>"
+    wide = "(({scrollWidth, clientWidth}) => scrollWidth - clientWidth)(document.documentElement)"
+    seen = f"<script>document.title={wide}</script></body>"
     (tmp_path / "page.html").write_text(made.replace("</body>", seen), encoding="utf-8")
     ran = subprocess.run(
         [browser, "--headless", "--no-sandbox", "--window-size=500,900",

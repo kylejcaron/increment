@@ -343,7 +343,11 @@ def test_a_cap_holds_for_takers_too():
 
 @pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
 def test_a_segment_is_the_analysis_of_its_own_units(side):
-    both = [SPEND, incr.conversion("bought")]
+    both = [
+        SPEND,
+        incr.conversion("bought"),
+        incr.mean("items", role="guardrail", better="higher", margin_lift=0.1),
+    ]
     split_up = analyze(metric=both, by="country", alternative=side)
     for country in ("eu", "us"):
         alone = analyze(TABLE.filter(country=country), both, alternative=side)
@@ -358,6 +362,27 @@ def test_a_segment_is_the_analysis_of_its_own_units(side):
                 wanted = getattr(row, name)
                 assert getattr(found, name) == (wanted if wanted is None else close(wanted))
             assert (found.p_value, found.reason) == (row.p_value, row.reason)
+
+
+def test_a_guardrail_margin_holds_in_each_segment():
+    """Segment eu loses 2.0 on spend beyond its margin of 0.5, us loses nothing: each row is its own."""
+    n = 20000
+    arm = np.arange(n) % 2
+    country = np.where(RNG.random(n) < 0.5, "eu", "us")
+    spend = 10.0 + RNG.normal(0.0, 1.0, n) - 2.0 * ((arm == 1) & (country == "eu"))
+    data = pl.DataFrame(
+        {
+            "user": np.arange(n),
+            "variant": np.where(arm == 1, "t", "a"),
+            "clicked": (arm == 1) & (RNG.random(n) < 0.5),
+            "spend": spend,
+            "country": country,
+        }
+    )
+    guard = incr.mean("spend", role="guardrail", better="higher", margin_diff=0.5)
+    result = analyze(data, metric=guard, by="country")
+    eu, us = (result.row(metric="spend", segment=name, estimand="itt") for name in ("eu", "us"))
+    assert (eu.finding, us.finding) == ("worse", "no_worse")
 
 
 START = date(2025, 1, 1)
@@ -526,7 +551,6 @@ BOUND = incr.mean("spend", role="guardrail", better="higher", margin_lift=0.1)
 REFUSED = [
     ("metrics", {"metrics": [incr.ratio("spend", "items")]}, {"metrics": [SPEND]}),
     ("metrics", {"metrics": [incr.retention("bought", 7)]}, {"metrics": [SPEND]}),
-    ("margin_lift", {"metrics": [BOUND], "by": "country"}, {"by": None}),
     (
         "segment_correction",
         {"by": "country", "segment_correction": "fdr"},

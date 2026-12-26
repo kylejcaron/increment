@@ -61,7 +61,6 @@ def check(spec: Spec) -> None:
         route = "trend='cumulative' or design=incr.Encouragement(...) without exclusion="
         faults.append(("trend", spec.trend, route, reason))
     for metric in spec.metrics or ():
-        margin = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
         if metric.band is not None:
             reason = "it leaves out units by a rule of its own, and uptake is counted on them too"
             faults.append(("metrics", metric.name, f"without {written(metric)}", reason))
@@ -70,10 +69,6 @@ def check(spec: Spec) -> None:
             route = f"metrics=[incr.mean({metric.outcome!r})] or "
             route += "design=incr.Encouragement(...) without exclusion="
             faults.append(("metrics", metric.name, route, reason))
-        if margin is not None and spec.by is not None and spec.trend is None:
-            field = "margin_diff" if metric.margin_lift is None else "margin_lift"
-            reason = "an encouragement's rows by segment are tested against no effect"
-            faults.append((field, margin, "without by=", reason))
     if faults:
         field, value, route, reason = faults[0]
         refuse("unsupported", field=field, value=value, route=route, reason=reason)

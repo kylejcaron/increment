@@ -53,6 +53,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | have an outcome that never changes | the relative effect on takers can read 2e-16 with p = 1e-94, "significant" | `zero_variance` |
 | have an outcome far from zero (around 1e9) | small relative effects on takers lose digits, or read 0 | they keep them |
 | look one way at an encouragement by segment (`alternative="greater"` with `by=`) | the side is ignored: every row is two-sided, without a word | the side holds, as without `by=` |
+| set a margin on a guardrail of an encouragement by segment (`by=`) | refused | the margin holds in each segment, as without `by=` |
 | select a one-sided effect on takers over clusters | its bound is shown at twice the level it was tested at | at the level of the test |
 
 ### Priors
