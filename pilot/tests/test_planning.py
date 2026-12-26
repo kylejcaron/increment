@@ -377,6 +377,40 @@ def test_exact_arms_that_are_too_large_are_refused_for_what_they_are(rate, lift,
     assert "incr.mean" in error.route
 
 
+@pytest.mark.parametrize("method", [None, "exact"])
+@pytest.mark.parametrize("shares", [(0.5, 0.5), (0.2, 0.8)])
+def test_a_size_right_below_the_largest_arms_is_found_or_refused_at_once(
+    shares, method, monkeypatch
+):
+    """The sizes past the last with an answer do not lack the power: nothing is known of them."""
+    spec = incr.Spec(metrics=[incr.conversion("y", method=method)])
+    call = {"allocation": dict(zip(("control", "treatment"), shares, strict=True)), "lift": 1.0}
+    rate, tried = Baseline.conversion(0.1), []
+    free = incr.sample_size(rate, spec, **call)
+    larger = max(free.n_control, free.n_treatment)
+    plan_of = exact_power._CountedPlan
+
+    def counted(arms):
+        tried.append(arms.n_treatment)
+        assert len(tried) < 120, "the search steps on, one size at a time"
+        return plan_of(arms)
+
+    monkeypatch.setattr(exact_power, "_CountedPlan", counted)
+    # Begun at the answer itself, as the formula's guess can be, the search has only to look on.
+    monkeypatch.setattr(exact_power, "_start", lambda *_: free.n_treatment)
+    for most in (larger - 3, larger, larger + 5):
+        monkeypatch.setattr(exact_power.exact, "MOST_UNITS", most)
+        tried.clear()
+        try:
+            plan = incr.sample_size(rate, spec, **call)
+        except incr.OutOfRange as error:
+            assert method == "exact" and error.field == "units"
+            continue
+        assert plan.power >= 0.8
+        if most >= larger:
+            assert (plan.n_treatment, plan.set_by) == (free.n_treatment, None)
+
+
 def test_a_count_that_can_be_small_is_not_planned_by_formula():
     """One in 30,000 such experiments has a count too small for the usual test, and in every other the
     sum over the counts is a little below the formula's.

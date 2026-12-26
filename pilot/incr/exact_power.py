@@ -407,7 +407,9 @@ def smallest_size(
     """A size with the power that the NEXT sizes have too, its power, and its `set_by`.
 
     It is the first such size from where halving crossed the power: where the power wavers, a shorter
-    one can lie before a size that lacks it. None when no arms small enough to find have it.
+    one can lie before a size that lacks it. A run may be shorter where the sizes after it have no
+    answer; the exact test asked for by name is refused there. None when no arms small enough to find
+    have it.
     """
 
     def arms(n: int) -> SizedPlan:
@@ -423,34 +425,68 @@ def smallest_size(
     def enough(n: int) -> bool:
         return found(n) is not None and found(n).power >= model.target
 
+    def answered(n: int) -> bool:
+        """Whether the size has a power at all; the exact test by name is refused where not."""
+        if found(n) is None and model.counted == "exact":
+            refuse_level(_CountedPlan(arms(n)))
+        return found(n) is not None
+
+    def crossing(low: int, high: int) -> int | None:
+        """A size with the power right after one without, sought from `high` on and above `low`."""
+        while True:
+            # The last size the exact test serves comes before any beyond it.
+            high = min(high, last if low < last else MOST_ASSIGNED)
+            if enough(high):
+                break
+            answered(high)
+            if high >= MOST_ASSIGNED:
+                return None
+            low, high = high, _onward(found(high), model, high)
+        halve = False
+        while high - low > 1:
+            middle = (low + high) // 2
+            if low < model.least:
+                middle = _onward(found(high), model, high)
+            elif not halve and found(low) is not None:
+                middle = _between(found(low).power, found(high).power, model.target, low, high)
+            halve = not halve
+            middle = min(max(middle, low + 1), high - 1)
+            low, high = (low, middle) if enough(middle) else (middle, high)
+        return high
+
     _CountedPlan(arms(model.least)).check()
-    low, high = model.least - 1, min(max(_start(model, lift, shift), model.least), MOST_ASSIGNED)
-    while not enough(high):
-        low = high
-        if model.counted == "exact" and found(high) is None:
-            refuse_level(_CountedPlan(arms(high)))
-        if high >= MOST_ASSIGNED:
-            return None
-        high = min(_onward(found(high), model, high), MOST_ASSIGNED)
-    halve = False
-    while high - low > 1:
-        middle = (low + high) // 2
-        if low < model.least:
-            middle = _onward(found(high), model, high)
-        elif not halve and found(low) is not None:
-            middle = _between(found(low).power, found(high).power, model.target, low, high)
-        halve = not halve
-        middle = min(max(middle, low + 1), high - 1)
-        low, high = (low, middle) if enough(middle) else (middle, high)
+    last = _last_served(model)
+    low = crossing(model.least - 1, max(_start(model, lift, shift), model.least))
     # Lattices of counts lift one size and let the next fall: up to the first with a run behind it.
-    low = high  # no run of so many ends before it: the size just below lacks the power
-    while high <= low + NEXT and high <= MOST_ASSIGNED:
-        low, high = (low, high + 1) if enough(high) else (high + 1, high + 1)
+    # No such run ends before the crossing, as the size just below that lacks the power.
+    high = low
+    while low is not None and high <= low + NEXT and high <= MOST_ASSIGNED:
+        if enough(high):
+            high += 1
+        elif answered(high):
+            low = high = high + 1
+        elif high > low:
+            break
+        else:  # no size up to here will do: from where counts are large the formula answers
+            low = high = crossing(high, 2 * high)
+    if low is None:
+        return None
     high = low
     # More units than the test takes give a result only once every count is large.
     if high > model.least and found(high - 1) is None:
         return arms(high), found(high), "counts"
     return arms(high), found(high), None
+
+
+def _last_served(model: PlannedTest) -> int:
+    """The largest size of treatment at which neither arm is too large for the exact test."""
+    most = exact.MOST_UNITS / model.eligible
+    n = max(model.least, math.floor(most * min(1.0, model.share / (1.0 - model.share))))
+    while n > model.least and max(SizedPlan(model, model.control_beside(n), n).analysed) > (
+        exact.MOST_UNITS
+    ):
+        n -= 1
+    return n
 
 
 def _between(below: float, above: float, target: float, low: int, high: int) -> int:
