@@ -147,7 +147,7 @@ def none_inside(outside: tuple[int, int]) -> None:
     refuse("invalid_times", field="time", value=0, route=route, reason=reason, details=details)
 
 
-def _rows(data: nw.DataFrame, schedule: "Schedule") -> Rows:
+def _rows(data: nw.DataFrame, schedule: "Schedule", folded: np.ndarray | None = None) -> Rows:
     """Every row placed on the schedule, the schedule itself read from the rows if there is no log."""
     law, keep, outside = schedule.law, None, None
     if law.first_step is not None:
@@ -162,7 +162,7 @@ def _rows(data: nw.DataFrame, schedule: "Schedule") -> Rows:
         )
     if schedule.arms is None:
         return _dense(data, schedule, cycle, period, step)
-    return _logged(data, schedule, cycle, period, step)._replace(keep=keep, outside=outside)
+    return _logged(data, schedule, cycle, period, step, folded)._replace(keep=keep, outside=outside)
 
 
 def _dense(
@@ -212,8 +212,29 @@ def _dense(
     return Rows(resolved, tuple(units), cycles, arms, None, place, step, None)
 
 
+def one_row_each(held: np.ndarray, keys: Sequence[str]) -> None:
+    """Refuse numbered steps of several rows: a table of orders and a copied row look the same."""
+    if repeated := int((held > 1).sum()):
+        verb = "step has" if repeated == 1 else "steps have"
+        reason = f"{repeated} {verb} more than one row, and rows are added up only by their time"
+        route = (
+            f"data grouped by {', '.join(keys)}: the sum of a value, the maximum of a conversion"
+            "\n            or a Schedule with time=<the column of each row's own time>, "
+            "and a law with first_step= and step_length="
+        )
+        value, details = int(held.sum()), {"repeated": repeated}
+        refuse(
+            "unmatched_rows", field="data", value=value, route=route, reason=reason, details=details
+        )
+
+
 def _logged(
-    data: nw.DataFrame, schedule: "Schedule", cycle: Sequence, period: Sequence, step: Sequence
+    data: nw.DataFrame,
+    schedule: "Schedule",
+    cycle: Sequence,
+    period: Sequence,
+    step: Sequence,
+    folded: np.ndarray | None,
 ) -> Rows:
     """With a log: rows may be absent, and each must fit the period it names (§1.4 rules 2, 3)."""
     law, units, cycles = schedule.law, schedule.units, schedule.cycles
@@ -256,10 +277,10 @@ def _logged(
                 reason=reason,
                 details=details,
             )
-    if law.first_step is None and len(np.unique(place * law.steps + step)) < len(place):
-        reason = "a unit, cycle, period and step has more than one row"
-        value, route = len(place), "data with one row per step"
-        refuse("unmatched_rows", field="data", value=value, route=route, reason=reason)
+    if law.first_step is None:
+        places = [*schedule.places().values(), schedule.arm]
+        keys = [schedule.unit, *(name for name in places if name in data.columns)]
+        one_row_each(np.bincount(place * law.steps + step, weights=folded), keys)
     return Rows(schedule.named, units, cycles, schedule.arms, None, place, step, None)
 
 
@@ -480,15 +501,22 @@ def unobserved_as(
     return found
 
 
-def read_panel(frame: object, schedule: "Schedule", metrics: Iterable[Metric]) -> Panel:
-    """A table in memory as a Panel, forecasts not read yet; every fault of the data is refused."""
+def read_panel(
+    frame: object,
+    schedule: "Schedule",
+    metrics: Iterable[Metric],
+    folded: np.ndarray | None = None,
+) -> Panel:
+    """A table in memory as a Panel, forecasts not read yet; every fault of the data is refused.
+    `folded`: how many rows of a warehouse each row stands for.
+    """
     data, metrics = open_table(frame), tuple(metrics)
     if schedule.arms is None:
         need(data, [schedule.arm], "data")
     need(data, schedule.required(), "data")
     measured = {name: None for m in metrics for name in filter(None, (m.outcome, m.denominator))}
     need(data, measured, "data")
-    rows = _rows(data, schedule)
+    rows = _rows(data, schedule, folded)
     cells = Cells(data, rows, schedule)
     measures = tuple(_measure(metric, cells, schedule) for metric in metrics)
     return Panel(rows.law, rows.units, rows.cycles, rows.arms, measures, rows.outside)

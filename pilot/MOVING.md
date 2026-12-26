@@ -16,6 +16,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `from_unit_day_artifact` | `exposures.units(spec)` written where you like, or `summary.save(path)` |
 | `from_moments` | `incr.Summary.from_stats(stats, metrics=)`, or `incr.load(path)` of a saved summary |
 | `from_switchback_frame`, `draw_switchback_schedule`, `SwitchbackObservationSchedule` | `design=schedule` in `analyze`; `incr.switchback.draw`; `incr.switchback.Schedule(law, log, units=, cycles=, control=)` |
+| a switchback's `observations` in a warehouse with several rows for a step, which were summed, or for a conversion searched for an event | one row per step: a view with `SUM`, or `MAX` for a conversion, grouped by unit, cycle, period, step and arm ([the view](guides/switchbacks.md)); or each row's own time, `incr.switchback.Schedule(..., time=)` |
 | `Metric`, `MetricSpec(type="mean", value_column=)` | `incr.mean(column)` and its siblings: the kind is the function |
 | `Method`, `MethodSpec`, `CupedCovariate`, `CupedCovariateBinding`; `sensitivity_methods` | `covariate=`, `covariate_missing=`; a second metric with its own `name=` |
 | `Winsorization(upper_value=, lower_value=)` | `cap=`, `floor=`. By percentile: not carried; [where the number comes from](guides/caps.md) |
@@ -27,7 +28,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `RunResult`, `render` | `incr.Result`, `print(result)` |
 | `Runnable`, `runnable` | `incr.Spec(...)` refuses what cannot run, before there is data |
 | `EvidenceProvider` | not carried; reduce your source to `incr.Summary.from_stats` |
-| `__version__` | `incr.__version__`; `result.provenance["release"]` says which release made a result |
+| `__version__` | `incr.__version__`, `"unreleased"` from a checkout; `result.provenance["release"]` says which release made a result |
 | `UnverifiedWarehouseWarning` | not carried |
 
 **`increment.estimators`, `increment.power`**

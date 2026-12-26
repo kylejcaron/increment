@@ -103,12 +103,12 @@ def _check_missing(metric: Metric, design: Schedule) -> None:
 
 def panel_of(data: object, design: Schedule, metrics: Sequence[Metric]) -> Panel:
     """The data as a Panel, forecasts included, after every refusal of its schedule."""
-    source = outside = None
+    source = outside = folded = None
     if is_ibis_table(data):
         from incr.switchback.warehouse import gathered  # Ibis takes most of a second to load
 
-        data, metrics, source, outside = gathered(data, design, metrics)
-    panel = read_panel(data, design, metrics)
+        data, metrics, source, outside, folded = gathered(data, design, metrics)
+    panel = read_panel(data, design, metrics, folded)
     admit(panel)
     panel = replace(panel, source=source, outside=outside or panel.outside)
     return with_forecasts(panel, data, design)

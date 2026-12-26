@@ -14,7 +14,7 @@ from incr.dashboard.markup import Html, h, joined
 from incr.dashboard.text import Words
 from incr.dashboard.views import Views
 
-ARM_TONES = 5  # colours for arms; a sixth takes the first again
+ARM_TONES = 5  # colours for arms; a sixth takes the first again, with a broken line
 
 
 class Section(NamedTuple):
@@ -46,7 +46,10 @@ class Page:
         """Each arm and the class that colours it, control first."""
         rows = [row for one in self.views.results for row in one.rows]
         treated = dict.fromkeys(row.arm for row in rows)
-        tones = {arm: f"arm{n % ARM_TONES + 1}" for n, arm in enumerate(treated)}
+        tones = {
+            arm: f"arm{n % ARM_TONES + 1}{' again' if n >= ARM_TONES else ''}"
+            for n, arm in enumerate(treated)
+        }
         return dict.fromkeys((row.control_arm for row in rows[:1]), "control") | tones
 
 

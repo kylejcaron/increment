@@ -14,6 +14,7 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
+from incr.cells import REASONS as OF_ROWS
 from incr.cells import Note, Row, Test
 from incr.compare import UNRELIABLE, log_ratio, mean_of
 from incr.errors import check_choice, check_fraction, check_number, keep, refuse
@@ -36,11 +37,24 @@ DROP = 100.0  # how far the logarithm of a weight may lie below the largest
 FLAT = 1e-6  # density at a quantile, for its tail and the width, below which it is no one's (§14)
 FEW = 30  # units in an arm below which the error is too rough to be taken as known
 
-# Words of `posterior_reason` that name the way out -> that way. Any other is a word of `Row.reason`.
+# Words of `posterior_reason` that name the way out -> that way.
 WAYS = {
     "needs_on_lift": "prior=incr.bayes.<...>(..., on='lift')",
     "needs_on_diff": "prior=incr.bayes.<...>(..., on='diff')",
     "needs_one_covariate": "covariate='<one column of numbers>'",
+}
+# Every word of `posterior_reason` that is not one of `Row.reason`.
+REASONS = {
+    "needs_on_lift": "this row has an error for its lift alone: give the prior on='lift'",
+    "needs_on_diff": "this row has an error for its difference alone: give the prior on='diff'",
+    "needs_one_covariate": "several covariates, or a category, are adjusted for by a regression, "
+    "which takes no prior: name one column of numbers",
+    "two_humps": "the prior and the data disagree so much that the posterior has two humps with "
+    "nothing between them, and one of its numbers would lie there",
+    "margin_needs_on_lift": "the margin is a margin_lift and the prior is on the difference, so "
+    "there is no chance_no_worse: give the prior on='lift'",
+    "margin_needs_on_diff": "the margin is a margin_diff and the prior is on the lift, so there is "
+    "no chance_no_worse: give the prior on='diff'",
 }
 
 
@@ -376,7 +390,8 @@ def posterior(
     found = _posterior(row, declared)
     if isinstance(found, str):
         route = WAYS.get(found, "a row that has an effect")
-        refuse("unsupported", field="metric", value=row.metric, route=route, reason=found)
+        reason = (OF_ROWS | REASONS).get(found, found)
+        refuse("unsupported", field="metric", value=row.metric, route=route, reason=reason)
     return found
 
 

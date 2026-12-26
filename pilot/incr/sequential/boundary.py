@@ -39,6 +39,7 @@ class LiftBounds(NamedTuple):
     rejected: bool | None = None  # None: nothing could be tested
     direction: str | None = None  # "higher" or "lower", of the metric itself; None: not settled
     reason: str | None = None  # why there is no set, a word of REASONS
+    difference: Ends = OPEN[0]  # those not ruled out, where control is 0 or below: no lift there
 
 
 class Boundary(NamedTuple):
@@ -82,8 +83,8 @@ class JointArms:
 
     @property
     def lift(self) -> Fraction | None:
-        """The estimate; None when control's value is 0."""
-        return self.treatment / self.control - 1 if self.control else None
+        """The estimate; None where control's value is 0 or below, which no lift can say the way of."""
+        return self.treatment / self.control - 1 if self.control > 0 else None
 
     def _gap(self, null: float) -> tuple[Fraction, Fraction]:
         """The gap at a lift, and its variance."""
@@ -93,6 +94,8 @@ class JointArms:
     def log_e(self, test: Test) -> float:
         """The evidence against the null, comparable with that of other cells (§2.3)."""
         if self.variance is None or not self._resolved(self.boundary.square(self.alpha)):
+            return -math.inf
+        if test.null and self.control <= 0:
             return -math.inf
         gap, variance = self._gap(test.null)
         wrong_side = gap <= 0 if test.side == "greater" else gap >= 0
@@ -116,6 +119,8 @@ class JointArms:
         gap, variance = self._gap(test.null) if self.variance else (0, 0)
         if variance <= 0:
             return LiftBounds(reason="zero_variance")
+        if self.control <= 0:
+            return self._cut_difference(test, k)
         at_none, cross, base = self.variance
         change, control = self.treatment - self.control, self.control
         try:
@@ -136,14 +141,29 @@ class JointArms:
         settled = control * control > k * base or not test.null or (test.null < 0) == (gap > 0)
         return LiftBounds(pieces, True, ("higher" if gap > 0 else "lower") if settled else None)
 
+    def _cut_difference(self, test: Test, k: Fraction) -> LiftBounds:
+        """The same where control is 0 or below: a lift over it would have the wrong sign, so the
+        difference is tested, and a margin, which is a lift, cannot be.
+        """
+        change, square = self.treatment - self.control, k * self.variance[0]
+        try:
+            ((lower, upper),) = quadratic_set(Fraction(1), -2 * change, change * change - square)
+        except ArithmeticError:  # an end is past the floats
+            lower = upper = None
+        rejected = change * change > square
+        if test.side != "two-sided":
+            rejected = rejected and (change > 0) == (test.side == "greater")
+            lower, upper = (lower, None) if test.side == "greater" else (None, upper)
+        if test.null:
+            return LiftBounds(reason="nonpositive_mean", difference=(lower, upper))
+        direction = ("higher" if change > 0 else "lower") if rejected else None
+        return LiftBounds(OPEN, rejected, direction, difference=(lower, upper))
+
     def _joined(self, pieces: tuple[Ends, ...], side: str) -> tuple[Ends, ...]:
         """The set and every lift on the side that a one-sided test never rules out."""
-        if not self.control:
-            within = self.treatment <= 0 if side == "greater" else self.treatment >= 0
-            return OPEN if within else pieces
         lift = self.lift
         at = next(i for i, piece in enumerate(pieces) if _holds(piece, lift))
-        if (side == "greater") == (self.control > 0):
+        if side == "greater":
             return (*pieces[:at], (pieces[at][0], None))
         return ((None, pieces[at][1]), *pieces[at + 1 :])
 

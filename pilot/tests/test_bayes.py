@@ -197,13 +197,13 @@ def test_the_interval_leaves_out_what_the_rows_own_does():
     row, found = result.rows[0], bayes.posterior(result)
     assert row.selected and row.scale == "diff"
     assert found.below(row.posterior_lower) == pytest.approx((1.0 - row.confidence) / 2.0, rel=1e-9)
-    # A margin of the lift where control has no conversion: shown on the difference, not tested on it.
+    # A margin of the lift where control has no conversion: tested on the lift, with a prior beside it.
     table = pl.DataFrame({"arm": ["a"] * 90 + ["b"] * 90, "new": [False] * 90 + [True, False] * 45})
     options = {"role": "secondary", "better": "higher", "margin_lift": 0.2}
     new = incr.conversion("new", prior=prior_on_diff, **options)
     result = incr.analyze(table, arm="arm", control="a", metrics=[new])
     row, found = result.rows[0], bayes.posterior(result)
-    assert (row.selected, row.scale) == (True, "diff")
+    assert (row.selected, row.scale) == (True, "lift")
     assert found.below(row.posterior_lower) == pytest.approx((1.0 - row.confidence) / 2.0, rel=1e-9)
     alone = analyze(incr.mean("spend", prior=prior), alternative="greater").rows[0]
     assert alone.confidence == pytest.approx(0.9) and len(levels) > 1
@@ -316,7 +316,8 @@ def test_a_row_without_the_priors_scale_says_what_to_do(metric, reason):
     assert other.posterior is not None and "posterior_reason" not in other.extra
     with pytest.raises(incr.Unsupported) as raised:
         bayes.posterior(result, metric=row.metric)
-    assert raised.value.reason == reason and raised.value.route
+    assert raised.value.route and raised.value.reason != reason
+    assert incr.explain(reason)[1:].startswith(raised.value.reason[1:])
 
 
 def test_a_lift_that_no_float_holds_is_the_rows_reason():

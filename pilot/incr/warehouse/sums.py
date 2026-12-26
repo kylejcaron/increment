@@ -217,8 +217,7 @@ class Sums:
         for row in rows:
             segment = None
             if by is not None:
-                value = row[f"value_{by}"]
-                segment = MISSING if value is None or value != value else label(value)
+                segment = segment_of(row[f"value_{by}"])
             for m, one in enumerate(self.asked):
                 if not row[f"on{m}"]:
                     continue
@@ -269,6 +268,11 @@ class Sums:
             route = "the metric's columns divided by a power of ten"
             value = one.metric and one.metric.name
             refuse("not_representable", field="metrics", value=value, route=route, reason=reason)
+
+
+def segment_of(value: object) -> str:
+    """The label of a segment, as a dataframe's is."""
+    return MISSING if value is None or value != value else label(value)
 
 
 def number(units: object, name: str) -> object:

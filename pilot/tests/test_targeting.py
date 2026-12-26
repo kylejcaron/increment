@@ -124,11 +124,43 @@ def test_the_effect_at_a_point_and_between_two():
     assert gap.point == pytest.approx(one.point - other.point)
     assert gap.se < one.se + other.se and gap.lower < gap.point < gap.upper
     assert found.predict(pl.DataFrame(units)) == pytest.approx([one.point, other.point])
-    kiosk = found.effect({"spend": 14.0, "plan": "kiosk"})  # never seen: as the commonest level
-    commonest = UNITS["plan"].value_counts(sort=True)["plan"][0]
-    assert kiosk == found.effect({"spend": 14.0, "plan": commonest})
     same = found.effect(units[0], units[0])
     assert (same.point, same.lower, same.upper) == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("plan", ["kiosk", "Pro", "", None, math.nan, 1])
+def test_the_effect_on_a_level_nobody_had_is_refused(plan):
+    found, known = targeting.fit(UNITS, spec(), vary_by=VARY), {"spend": 14.0, "plan": "pro"}
+    for units in (({"spend": 14.0, "plan": plan},), (known, {"spend": 14.0, "plan": plan})):
+        with pytest.raises(incr.InvalidArgument) as refused:
+            found.effect(*units)
+        assert set(refused.value.allowed) == {"free", "pro", "team"}
+        assert refused.value.field == ("unit" if len(units) == 1 else "other")
+
+
+def test_a_level_is_known_however_it_is_written():
+    """A code may be text in one table, a whole number or a float in another."""
+    codes = pl.col("plan").replace_strict({"free": "1", "pro": "2", "team": "3"})
+    data = UNITS.with_columns(plan=codes)
+    found = targeting.fit(data, spec(), vary_by=["plan"])
+    first = found.predict(data)
+    for kind in (pl.Int64, pl.Float64, pl.Categorical):
+        assert (found.predict(data.with_columns(pl.col("plan").cast(kind))) == first).all()
+    assert found.effect({"plan": 2}) == found.effect({"plan": "2"}) == found.effect({"plan": 2.0})
+
+
+def test_a_prediction_says_how_many_units_have_a_level_the_model_never_saw():
+    new = UNITS.with_columns(
+        plan=pl.when(pl.arange(0, 600) < 7).then(pl.lit("x")).otherwise("plan")
+    )
+    commonest = UNITS["plan"].value_counts(sort=True)["plan"][0]
+    same = new.with_columns(pl.col("plan").replace("x", commonest))
+    fit = targeting.fit(UNITS, spec(), vary_by=VARY)
+    rule = targeting.rule(UNITS, spec(), vary_by=VARY, fraction=0.3)
+    for model in (fit, rule):
+        with pytest.warns(UserWarning, match="7 of 600 units .*'plan'"):
+            found = model.predict(new)
+        assert (found == model.predict(same)).all()
 
 
 @pytest.mark.parametrize("wobble", [0.0, 1e-5])
@@ -366,6 +398,21 @@ def test_a_rule_for_units_that_chose_weighs_them_by_their_chance(cluster):
         assert found.p_value == pytest.approx((draws >= statistic(d)).mean(), abs=0.04)
     assert found.average.clusters == (None if cluster is None else 15)
     assert "'spend' explains every reason" in repr(rule)
+
+
+def test_a_level_that_only_the_held_out_half_has_is_told():
+    rare = pl.Series(part_of(UNITS, 2) == 1) & (pl.arange(0, 600) < 30)
+    data = UNITS.with_columns(plan=pl.when(rare).then(pl.lit("x")).otherwise("plan"))
+    count = data["plan"].eq("x").sum()
+    for given in ({}, {"design": ADJUSTED}):
+        found = targeting.validate(data, spec(**given), vary_by=VARY)
+        assert found.unseen == count and f"{count} units have a level" in repr(found)
+    assert not targeting.validate(UNITS, spec(), vary_by=VARY).unseen
+    shops, given = table(1800, shops=60), {"design": BY_SHOP}
+    own = pl.Series(part_of(shops, 2, "shop") == 1) & (pl.arange(0, 1800) < 60)
+    shops = shops.with_columns(plan=pl.when(own).then(pl.lit("x")).otherwise("plan"))
+    rule = targeting.rule(shops, spec(**given), vary_by=VARY, fraction=0.4)
+    assert rule.validation.unseen == shops["plan"].eq("x").sum() > 0
 
 
 def test_a_confounded_comparison_is_corrected():

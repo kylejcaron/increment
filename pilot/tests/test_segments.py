@@ -311,10 +311,11 @@ def test_a_segment_that_goes_with_the_arm_is_noted(split):
 
 
 def test_missing_values_alone_do_not_make_segments_differ_by_arm():
-    lost = pl.when(IN_B & (pl.col("country") == "us")).then(None).otherwise("spend").alias("spend")
-    kept = ALONE.replace(metrics=[incr.mean("spend", missing="skip")])
-    held = incr.summarize(CROWD.with_columns(lost), kept, by="country")
-    assert not noted("segments_differ_by_arm", analyze(held, kept))
+    lost = pl.when(IN_B & FIFTH).then(None).otherwise("spend").alias("spend")
+    kept = ALONE.replace(metrics=[incr.mean("spend", missing="skip")], by="tier")
+    table = CROWD.with_columns(lost, tier=FIFTH)
+    for data in (table, incr.summarize(table, kept)):
+        assert not noted("segments_differ_by_arm", incr.analyze(data, kept))
 
 
 def spread(control, treatment, values):

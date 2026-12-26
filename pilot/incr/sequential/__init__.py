@@ -19,7 +19,7 @@ from incr.columns import among
 from incr.errors import listed, one_of, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
-from incr.numerics import SKEWED_GAP, down, gap_skewness, nearest
+from incr.numerics import SKEWED_GAP, Ends, down, gap_skewness, nearest
 from incr.plan import beyond_margin, finished, first_test, select
 from incr.sequential.boundary import Boundary, JointArms, LiftBounds, contrast
 from incr.sequential.counts import SeenCounts
@@ -228,11 +228,9 @@ def look(
                 key = Key(name, arm, segment, None, estimand)
                 cell = _cell(spec, key, metrics.get(name), test, (control, treatment))
                 if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
-                    read = group[: frozen.get(name)] // len(arms) == at
-                    columns_here = {
-                        column: held[: len(read)][read] for column, held in columns[name].items()
-                    }
-                    notes += _gate(cell, columns_here)
+                    read, first = group[: frozen.get(name)], at * len(arms)
+                    pair = [read == first + arms.index(one) for one in (reading.control, arm)]
+                    notes += _gate(cell, columns[name], pair)
                 cells.append(cell)
     _select(spec, cells, rate)
     notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
@@ -377,23 +375,30 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
     counted = cell.metric is None or cell.metric.kind == "conversion"
+    difference = None
+    if isinstance(estimate, JointArms) and lift is None:
+        change = nearest(estimate.treatment - estimate.control)
+        difference = _effect(change, found.difference, test)
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
         n_control=control.n if control else 0,
         n_treatment=treatment.n if treatment else 0,
         successes=(control.successes, treatment.successes) if counted and estimate else None,
-        lift=Effect(
-            point,
-            lower=lower,
-            upper=upper,
-            confidence=None if lower is None and upper is None else 1.0 - test.level,
-        ),
+        lift=_effect(point, (lower, upper), test),
+        diff=difference,
+        scale="lift" if difference is None else "diff",
         rejected=found.rejected,
         direction=found.direction,
         reason=reason,
         extra=extra,
     )
+
+
+def _effect(point: float | None, ends: Ends, test: Test) -> Effect:
+    lower, upper = ends
+    confidence = None if lower is None and upper is None else 1.0 - test.level
+    return Effect(point, lower=lower, upper=upper, confidence=confidence)
 
 
 def _imbalance(cell: _PlannedCell) -> Note | None:
@@ -423,14 +428,16 @@ def _imbalance(cell: _PlannedCell) -> Note | None:
     )
 
 
-def _gate(cell: _PlannedCell, columns: Mapping[str, np.ndarray]) -> list[Note]:
+def _gate(
+    cell: _PlannedCell, columns: Mapping[str, np.ndarray], pair: Sequence[np.ndarray]
+) -> list[Note]:
     """Withhold the verdict on skewed values in unequal arms, and say until when. The gap between
     such arms is skewed too, which the asymptotic method takes for a difference too often.
     """
     one, other = (arm.n for arm in cell.arms)
     if one == other:
         return []
-    skewness = _skewness(cell.metric, columns, cell.estimate.slopes)
+    skewness = _skewness(cell.metric, columns, cell.estimate, pair)
     left = gap_skewness(skewness, one, other)
     if left < SKEWED_GAP:
         return []
@@ -451,18 +458,25 @@ def _gate(cell: _PlannedCell, columns: Mapping[str, np.ndarray]) -> list[Note]:
 
 
 def _skewness(
-    metric: Metric, columns: Mapping[str, np.ndarray], slopes: Sequence[Fraction]
+    metric: Metric,
+    columns: Mapping[str, np.ndarray],
+    estimate: JointArms,
+    pair: Sequence[np.ndarray],
 ) -> float:
     """The skewness of what the test averages: the outcome, a ratio's less its share of the
-    denominator, less what the covariate explains of it.
+    denominator, less what the covariate explains of it. Each arm of the pair, a mask of its units,
+    is taken around its own mean, so that an effect does not count as skewness.
     """
-    outcome, by = columns[metric.outcome], slopes[0]
-    away = outcome - outcome.mean()
-    if metric.denominator is not None:
-        below = columns[metric.denominator]
-        ratio = outcome.mean() / below.mean()
-        away, by = away - ratio * (below - below.mean()), by - Fraction(ratio) * slopes[1]
-    for name in metric.covariates:
-        away = away - float(by) * (columns[name] - columns[name].mean())
+    parts = []
+    for mine, value in zip(pair, (estimate.control, estimate.treatment), strict=True):
+        by, *below = estimate.slopes
+        weights = {metric.outcome: 1.0}
+        if metric.denominator is not None:
+            weights[metric.denominator] = -float(value)
+            by -= value * below[0]
+        weights |= dict.fromkeys(metric.covariates, -float(by))
+        away = sum(weight * columns[name][: len(mine)][mine] for name, weight in weights.items())
+        parts.append(away - away.mean())
+    away = np.concatenate(parts)
     away = away / np.abs(away).max()  # a cube of large values passes the floats
     return float((away**3).mean() / (away**2).mean() ** 1.5)

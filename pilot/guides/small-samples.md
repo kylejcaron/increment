@@ -21,7 +21,7 @@ Three things about it can surprise:
 - **A `p_value` that equals `alpha`, with `inconclusive`:** 13 against 22 of 40 reads 0.050. The p-value by itself would be 0.048, but the interval of the lift still holds zero. A finding needs both, so the larger number is shown.
 - **The lift can leave out zero where the difference just holds it,** in very few experiments. The row is decided on the scale it names.
 
-**Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference and is tested on it: 0 against 9 of 200 reads 2.0 to 8.4 points, p = 0.002.
+**Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference and is tested on it: 0 against 9 of 200 reads 2.0 to 8.4 points, p = 0.002. Only with `margin_lift=` it is tested on the lift, and shows the lowest lift that the counts allow.
 
 **Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
 

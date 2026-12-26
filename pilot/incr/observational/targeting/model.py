@@ -64,12 +64,19 @@ class Term:
         return [_level(self.covariate, one) for one in self.levels[1:]] or [self.covariate]
 
     def columns(self, known: Known) -> np.ndarray:
-        """Its columns; a level it never saw reads as the commonest one."""
+        """Its columns; a level it never saw reads as the commonest one, which `unseen` tells."""
         x = known.x[self.covariate]
         if not self.levels:
             return ((x - self.mean) / self.spread)[:, None]
         place = {level: at for at, level in enumerate(known.levels[self.covariate])}
         return np.column_stack([x == place.get(level, -1) for level in self.levels[1:]]) * 1.0
+
+    def unseen(self, known: Known) -> np.ndarray:
+        """The units with a level that no unit of the fit had."""
+        name = self.covariate
+        if not self.levels:
+            return np.zeros(len(known.x[name]), dtype=bool)
+        return np.array([one not in self.levels for one in known.levels[name]])[known.x[name]]
 
 
 def learn(known: Known, name: str) -> Term:
@@ -118,6 +125,10 @@ class Predictor:
             route = "data=<the table with values like those of the experiment>"
             refuse("not_representable", field="data", value=None, route=route, reason=reason)
         return found
+
+    def unseen(self, known: Known) -> np.ndarray:
+        """The units it can only take for the commonest kind, in one covariate or more."""
+        return np.any([term.unseen(known) for term in self.terms], axis=0)
 
     def away(self, known: Known) -> np.ndarray:
         """How far each unit is from the centre, by column."""

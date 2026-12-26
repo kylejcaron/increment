@@ -576,19 +576,28 @@ ACTING = frozenset(
     pg_sleep_for pg_sleep_until benchmark system$cancel_query system$abort_session system$wait
     master_pos_wait wait_for_executed_gtid_set""".split()
 )
+# Functions that read secrets, the machine or a file that is no table, or run text as a query. A file
+# that is one, as of read_parquet, read_csv and read_json, may be a source.
+READING = frozenset(
+    """duckdb_secrets which_secret getenv read_text read_blob glob query query_table
+    json_execute_serialized_sql readfile pg_ls_logdir pg_ls_waldir pg_ls_tmpdir pg_hba_file_rules
+    query_to_xml query_to_xml_and_xmlschema cursor_to_xml external_query""".split()
+)
 LOCKING = frozenset(
     """HOLDLOCK PAGLOCK READCOMMITTEDLOCK ROWLOCK TABLOCK REPEATABLEREAD SERIALIZABLE TABLOCKX
     UPDLOCK XLOCK""".split()
 )
 
 
-def unsafe(sql: str, dialect: str | None) -> str | None:
-    """Why this is not one query that only reads, by the parser of the dialect that will run it."""
+def unsafe(sql: str, dialect: object) -> str | None:
+    """Why this is not one query that only reads tables, by the parser of the dialect that will run
+    it: a name or a class of SQLGlot; None where no warehouse is known yet.
+    """
     import sqlglot  # it comes with Ibis, and only definitions need it
     from sqlglot import exp
 
-    if dialect is not None and dialect not in sqlglot.Dialect.classes:
-        return f"{dialect!r} is no SQL dialect"
+    if isinstance(dialect, str) and dialect not in sqlglot.Dialect.classes:
+        return f"{dialect!r} is no SQL dialect that it can be checked in"
     try:
         found = sqlglot.parse(sql, dialect=dialect)
     except sqlglot.errors.SqlglotError as fault:
@@ -609,6 +618,8 @@ def unsafe(sql: str, dialect: str | None) -> str | None:
         name = (call.name if isinstance(call, exp.Anonymous) else call.sql_name()).lower()
         if name in ACTING:
             return f"{name}() does more than read"
+        if name in READING:
+            return f"{name}() reads what is no table"
     return None
 
 

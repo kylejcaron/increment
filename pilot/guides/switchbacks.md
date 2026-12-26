@@ -52,6 +52,40 @@ note: tests are t approximations on 12 independent units: so few that intervals 
 
 `missing="zero"` says that an hour without events had none. It works for a ratio too: such an hour adds nothing to either column, as a table with a row of zeros for that hour would. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
 
+**From a warehouse, with one row per order.** Orders with their own time go in as they are, as above: pass the table with the same `schedule`. If your log numbers the steps instead, add its rows up in a view first, one row per step:
+
+```python
+import ibis
+
+numbered = incr.switchback.draw(
+    incr.switchback.Paired(shared=False, washout=1, observe=3),
+    units=[f"store-{k}" for k in range(1, 13)],
+    cycles=20,
+    seed=7,
+    control="control",
+    unit="store",
+)
+hour = (pl.col("at") - datetime(2025, 3, 1, tzinfo=UTC)).dt.total_hours()
+order_log = events.select(
+    "store", "orders", cycle=hour // 8, period=hour % 8 // 4, step=hour % 4
+).join(numbered.to_frame("polars"), on=["store", "cycle", "period"])
+
+con = ibis.duckdb.connect()
+_ = con.create_table("order_log", order_log)
+_ = con.raw_sql("""
+CREATE VIEW steps AS SELECT store, cycle, period, step, arm, SUM(orders) AS orders
+FROM order_log GROUP BY store, cycle, period, step, arm
+""")
+incr.analyze(con.table("steps"), design=numbered, metrics=[incr.mean("orders", missing="zero")])
+```
+```text
+metric  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding       reason
+orders  treatment  93.3792  0.7250  -0.9808       2.4308        diff   0.95        0.37     inconclusive  null
+note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
+```
+
+Use `MAX` in place of `SUM` for a conversion of 0 and 1. SQL leaves an empty value out of both, so an order without an amount counts as nothing there. The log itself is refused, with the number of steps that have several rows: nothing tells an order from a row that was copied.
+
 **How many stores, or how many weeks?** Fix one, and the other is found:
 
 ```python

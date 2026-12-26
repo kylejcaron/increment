@@ -21,6 +21,7 @@ COVARIATE_MISSING = ("refuse", "zero", "mean", "indicator")
 TAKES = ("arms", "units")  # of a custom statistic: two arms' values, or every unit of all arms
 
 _MARGINS = ("margin_lift", "margin_diff")
+MOST_LIFT = 1e6  # no lift beyond this is tested against or planned for
 
 
 class Kinded(Protocol):
@@ -469,6 +470,15 @@ def _check_role(metric: Metric) -> dict[str, object]:
         reason = "a loss of all of control's value or more cannot be tested as a lift"
         value = metric.margin_lift
         refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
+    if margins.get("margin_lift", 0.0) > MOST_LIFT:
+        route = f"margin_lift=<a fraction of control's value, at most {MOST_LIFT:,.0f}>"
+        value = metric.margin_lift
+        refuse("out_of_range", field="margin_lift", value=value, route=route)
+    if metric.kind == "conversion" and margins.get("margin_diff", 0.0) >= 1.0:
+        route = "margin_diff=<a share of the units below 1, such as 0.02 for two points>"
+        reason = "a rate cannot move by all of the units or more"
+        value = metric.margin_diff
+        refuse("out_of_range", field="margin_diff", value=value, route=route, reason=reason)
     return margins
 
 

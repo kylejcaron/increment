@@ -61,7 +61,30 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         sums = {arm: reading.moments.get(Slice(metric.name, arm, segment)) for arm in arms}
         keys = [Key(metric.name, arm, segment) for arm in arms if arm != reading.control]
         found += _fitted(metric, keys, reading.control, sums, rows, values)
-    return found
+    return _filled_once(found)
+
+
+def residuals(
+    metric: Metric,
+    sums: Sequence[Moments],
+    rows: Sequence[np.ndarray],
+    values: Mapping[str, np.ndarray],
+) -> tuple[np.ndarray, int]:
+    """What the covariates leave of the first arm's columns, by column and unit, and how many slopes
+    that took; `rows` as in `_fitted`, for the arms of `sums`.
+    """
+    try:
+        _, model = _regression(metric, sums, rows, values)
+    except Unfit as unfit:
+        route = "another covariate=, or a typed baseline with rho="
+        refuse(
+            "out_of_range",
+            field="covariate",
+            value=metric.name,
+            route=route,
+            reason=_why(unfit, metric),
+        )
+    return model.residual[:, : int(model.n[0])], model.q.shape[1]
 
 
 def _fitted(
@@ -98,10 +121,35 @@ def _fitted(
         else:
             at = arms.index(key.arm)
             found.append(compare.apart(key, partial(_cell, key, metric, model, held, at)))
+    if model.filled:
+        found = _noted(found, _filled(about, model.filled))
     if not used.dropped:
         return found
     message = f"{', '.join(map(repr, used.dropped))} adjusts nothing: every unit has the same value"
     return _noted(found, note_on(about, "constant_covariate", message, covariates=used.dropped))
+
+
+def _filled(about: Key, names: list[str], **details: object) -> Note:
+    """What became of gaps that too few units have for an effect of their own."""
+    message = (
+        f"too few units lack {', '.join(map(repr, names))} for the gap to be a covariate of its "
+        "own: they have the average, or a category's most common level"
+    )
+    return note_on(about, "covariate_filled", message, covariates=names, **details)
+
+
+def _filled_once(cells: list[Cell]) -> list[Cell]:
+    """The cells with one note on such gaps for all segments."""
+    notes = [note for cell in cells for note in cell.notes if note.code == "covariate_filled"]
+    if len(notes) < 2:
+        return cells
+    names = list(dict.fromkeys(name for note in notes for name in note.details["covariates"]))
+    others = [
+        replace(cell, notes=tuple(note for note in cell.notes if note not in notes))
+        for cell in cells
+    ]
+    segments = [note.segment for note in notes]
+    return _noted(others, _filled(Key(notes[0].metric, None), names, segments=segments))
 
 
 def _regression(
@@ -182,6 +230,8 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
     diff = contrast(
         compare.as_float(values[1] - values[0]), *((1 / b, -v / b) for _, b, v in by_arm)
     )
+    if not (diff.point or diff.se):  # a lift would still have the error of the common mean
+        return compare.unavailable(key, "zero_variance")
     log, reason = None, "nonpositive_mean"
     if min(tops) > 0:
         point = compare.log_ratio(values[1] / values[0])

@@ -68,7 +68,7 @@ class Validation:
     profile: tuple[Profile, ...]
     fitted_on: int  # units
     left_out: int  # of those held out, without a chance of both arms
-    unseen: int  # units with a level that a model of the choice or the outcome never saw
+    unseen: int  # units held out with a level that a model never saw
     adjusted_for: tuple[str, ...] | None  # by units that chose their arm; None when it was drawn
     arm_sizes: SampleRatio
     notes: tuple[Note, ...]
@@ -184,7 +184,8 @@ def halves(question: Question, learn: np.ndarray, aside: np.ndarray) -> tuple[Ef
     """The model of the units to learn from, and what the units aside say of it."""
     sample = question.sample
     model, other = fit_on(sample.rows(learn), question.recipe), sample.rows(aside)
-    return model, judged(other, model.predictor.predict(other.known), question.design)
+    known, predictor = other.known, model.predictor
+    return model, judged(other, predictor.predict(known), question.design, predictor.unseen(known))
 
 
 def checked(

@@ -28,6 +28,12 @@ def as_frame(
     of = of or (type(rows[0]) if rows else None)
     declared = {one.name: one.type for one in fields(of)} if of else {}
     kinds = {name: _kind(declared.get(name), values) for name, values in columns.items()}
+    columns = {
+        name: [None if one is None else str(one) for one in values]
+        if kinds[name] is str
+        else values
+        for name, values in columns.items()
+    }
     # pandas holds a null in a column of whole numbers or booleans only untyped: left as built.
     typed = [
         nw.col(name).cast(KINDS[kind])
@@ -38,10 +44,14 @@ def as_frame(
 
 
 def _kind(declared: object, values: Iterable[object]) -> type:
-    """What a column holds: the one type its field declares, else that of its values, else numbers."""
+    """What a column holds: the one type its field declares, else that of its values. Numbers of
+    several kinds are floats; any other mix has no one kind, so its values are shown as text.
+    """
     kinds = {*(get_args(declared) or [declared])} & KINDS.keys()
     held = kinds if len(kinds) == 1 else {type(one) for one in values if one is not None}
-    return held.pop() if len(held) == 1 else float
+    if len(held) == 1:
+        return held.pop()
+    return float if held <= {int, float, bool} else str
 
 
 def as_text(rows: Sequence[object], names: Sequence[str]) -> list[list[str]]:

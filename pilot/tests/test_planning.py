@@ -3,10 +3,12 @@
 import bisect
 import math
 import pickle
+import re
 import sys
+import warnings
 from dataclasses import replace
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, partial
 from types import ModuleType, SimpleNamespace
 
 import ibis
@@ -18,7 +20,7 @@ from incr import _units, cells, exact_power
 from incr import compare as compare_module
 from incr.cells import Key, Test
 from incr.compare import compare
-from incr.errors import InvalidArgument, InvalidData, OutOfRange, Unsupported
+from incr.errors import IncrError, InvalidArgument, InvalidData, OutOfRange, Unsupported
 from incr.moments import bernoulli
 from incr.planning import Baseline, Plan
 from scipy import optimize, special, stats
@@ -856,6 +858,237 @@ def test_a_rate_is_known_as_well_as_its_events_are_many():
         plan = incr.sample_size(Baseline.from_data(past, incr.conversion("won")), lift=0.2)
         codes[n] = [note.code for note in plan.notes]
     assert codes == {200: ["small_pilot"], 20_000: []}
+
+
+def _known_before(n=600):
+    """An outcome that two numbers, a category and the lack of a number each explain a part of."""
+    rng = np.random.default_rng(21)
+    one, two = rng.normal(size=(2, n))
+    kind, gone = rng.integers(0, 3, n), rng.random(n) < 0.2
+    y = 30.0 + 2.0 * one + 3.0 * two + np.array([0.0, 2.0, 5.0])[kind] + 4.0 * gone
+    return pl.DataFrame(
+        {
+            "arm": np.where(np.arange(n) % 2 == 0, "c", "t"),
+            "y": y + rng.normal(0.0, 2.0, n),
+            "w": 1.0 + rng.integers(0, 3, n),
+            "one": one,
+            "two": two,
+            "kind": np.array(["a", "b", "d"])[kind],
+            "gappy": pl.Series(np.where(gone, np.nan, one)).fill_nan(None),
+        }
+    )
+
+
+@pytest.mark.parametrize("arms", [{}, {"arm": "arm", "control": "c"}], ids=["alone", "in arms"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"covariate": ["one", "two"]},
+        {"covariate": "kind"},
+        {"covariate": ["one", "kind"]},
+        {"covariate": "gappy", "covariate_missing": "indicator"},
+    ],
+    ids=lambda options: str(options["covariate"]),
+)
+def test_a_baseline_gains_what_the_regression_of_an_analysis_does(options, arms):
+    past = _known_before()
+    columns = {name: past[name].to_numpy() for name in ("one", "two")}
+    levels = [(past["kind"] == level).to_numpy() * 1.0 for level in ("b", "d")]
+    gone = past["gappy"].is_null().to_numpy()
+    held = np.where(gone, np.nanmean(past["gappy"].fill_null(np.nan).to_numpy()), columns["one"])
+    x = {
+        "['one', 'two']": list(columns.values()),
+        "kind": levels,
+        "['one', 'kind']": [columns["one"], *levels],
+        "gappy": [held, gone * 1.0],
+    }[str(options["covariate"])]
+    treated = (past["arm"] == "t").to_numpy() * 1.0
+    design = np.column_stack([np.ones(len(past)), *([treated] if arms else []), *x])
+    y = past["y"].to_numpy()
+    mine = y - design @ np.linalg.lstsq(design, y, rcond=None)[0]
+    if arms:
+        y, mine = y[treated == 0], mine[treated == 0]
+    n, slopes = len(y), len(x)
+    left = mine.var() / y.var() * (n - 1) / (n - 1 - slopes)
+    metric = incr.mean("y", **options)
+    found = Baseline.from_data(past, metric, **arms)
+    assert found.rho**2 == pytest.approx(1.0 - left, abs=1e-3)  # arms are weighed otherwise there
+    plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.05)
+    plain = incr.sample_size(Baseline.from_data(past, incr.mean("y"), **arms), lift=0.05)
+    assert plan.n_control == pytest.approx(plain.n_control * left, rel=0.02)
+    ratio = incr.ratio("y", "w", **options)
+    assert (
+        incr.power(
+            Baseline.from_data(past, ratio, **arms),
+            incr.Spec(metrics=[ratio]),
+            lift=0.1,
+            n_control=99,
+        ).power
+        > 0.0
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metric", [incr.mean, partial(incr.ratio, "y", "w", name="y")])
+def test_several_covariates_in_a_warehouse_are_read_as_from_the_table(metric):
+    past = _known_before()
+    stored = ibis.duckdb.connect().create_table("past", past.to_arrow())
+    make = metric if isinstance(metric, partial) else partial(metric, "y")
+    for options in (
+        {"covariate": ["one", "kind"]},
+        {"covariate": "kind"},
+        {"covariate": "gappy", "covariate_missing": "indicator"},
+    ):
+        read, expected = (Baseline.from_data(one, make(**options)) for one in (stored, past))
+        assert read.rho == pytest.approx(expected.rho) and read.rho > 0.0
+        assert read.pilot.df == pytest.approx(expected.pilot.df)
+
+
+@pytest.mark.parametrize("given", [{"rho": 0.6}, {"absorbed": 0.36}])
+def test_a_typed_gain_sizes_a_plan_with_any_covariates(given):
+    baseline = Baseline.mean(20.0, 20.0, **given)
+    one = incr.Spec(metrics=[incr.mean("y", covariate="x")])
+    whole = incr.sample_size(baseline, one, lift=0.05)
+    for options in (
+        {"covariate": ["x", "z"]},
+        {"covariate": "x", "covariate_missing": "indicator"},
+    ):
+        spec = incr.Spec(metrics=[incr.mean("y", **options)])
+        assert incr.sample_size(baseline, spec, lift=0.05) == whole
+        assert incr.power(baseline, spec, lift=0.05, n_control=900).power > 0.0
+        assert incr.mde(baseline, spec, n_control=900).lift > 0.0
+
+
+def test_a_covariate_that_control_shares_gains_nothing_and_says_so_in_numbers():
+    rng = np.random.default_rng(2)
+    past = pl.DataFrame({"arm": ["c", "t"] * 20, "y": rng.normal(20.0, 5.0, 40)})
+    past = past.with_columns(x=pl.when(pl.col("arm") == "c").then(0.1).otherwise(pl.col("y")))
+    metric = incr.mean("y", covariate="x")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = Baseline.from_data(past, metric, arm="arm", control="c")
+        (note,) = incr.sample_size(found, lift=0.1).notes
+    plain = Baseline.from_data(past, incr.mean("y"), arm="arm", control="c")
+    assert found.rho == 0.0 and found.pilot.df == plain.pilot.df
+    assert all(math.isfinite(note.details[name]) for name in ("factor", "least", "most"))
+
+
+def test_a_size_that_no_unit_moves_is_known_by_its_skewness():
+    """With 1 for 75 units and 3 for 25, more of either moves the variance as the squared mean."""
+    found = Baseline.from_data(pl.DataFrame({"y": [1.0] * 75 + [3.0] * 25}), incr.mean("y"))
+    assert found.pilot.df == pytest.approx(100 / 1.1547005**2, rel=1e-6)
+    assert incr.sample_size(found, lift=0.1).power >= 0.8
+
+
+@pytest.mark.parametrize("size", [1e200, 1e-200])
+@pytest.mark.parametrize("design", [None, incr.Randomized(cluster="g")])
+@pytest.mark.parametrize("metric", [incr.mean("y"), incr.ratio("y", "w")])
+def test_values_whose_variance_no_float_holds_are_refused_as_such(metric, design, size):
+    past = pl.DataFrame({"y": size * (1.0 + np.arange(20) % 7), "w": [1.0, 2.0] * 10})
+    past = past.with_columns(g=np.arange(20) // 4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(OutOfRange) as refused:
+            Baseline.from_data(past, metric, design=design)
+    assert refused.value.code == "not_representable"
+
+
+def test_an_average_that_the_noise_drowns_is_refused():
+    values = np.random.default_rng(1).normal(size=200)
+    past = pl.DataFrame({"y": values - values.mean() + 1e-9})
+    with pytest.raises(OutOfRange, match="near 0"):
+        Baseline.from_data(past, incr.mean("y"))
+    skewed = pl.DataFrame({"y": [0.0] * 999 + [1.0] * 1}).with_columns(y=pl.col("y") * 1e3)
+    (note,) = incr.sample_size(Baseline.from_data(skewed, incr.mean("y")), lift=1.0).notes
+    assert math.isfinite(note.details["most"])
+
+
+def _odd_pilots(n=120):
+    """Outcomes of every awkward kind beside columns known before of every awkward kind."""
+    rng, at = np.random.default_rng(3), np.arange(n)
+    base = rng.gamma(4.0, 2.0, n)
+    outcomes = {
+        "ordinary": base + rng.gamma(4.0, 1.0, n),
+        "two values": np.where(at % 8 < 6, 1.0, 3.0),
+        "zeros and ones": (at % 3 == 0) * 1.0,
+        "one value": np.full(n, 4.0),
+        "zeros": np.zeros(n),
+        "one buyer": (at == 4) * 9.0,
+        "few buyers": np.where(at % 40 < 2, base, 0.0),
+        "gaps": np.where(at % 3 == 1, np.nan, base),
+        "one known": np.where(at == 4, 9.0, np.nan),
+        "around zero": base - base.mean(),
+        "one value in control": np.where(at % 2 == 0, 2.0, base),
+    }
+    known = {
+        "x": base,
+        "same": np.ones(n),
+        "same in control": np.where(at % 2 == 0, 5.0, base),
+        "gappy": np.where(at % 5 == 1, np.nan, base),
+        "level": np.array(["a", "b", "d"])[at % 3],
+        "each its own": np.array([f"u{one}" for one in at]),
+    }
+    beside = {"arm": np.where(at % 2 == 0, "c", "t"), "w": 1.0 * (at % 5), **known}
+    for name, y in outcomes.items():
+        table = pl.DataFrame({"y": y, **beside})
+        yield name, table.with_columns(pl.col("y", "gappy").fill_nan(None))
+
+
+def _every_option():
+    known = [{}, *({"covariate": one} for one in ("x", "same", "level", "each its own"))]
+    known += [{"covariate": "same in control"}, {"covariate": ["x", "level"]}]
+    gaps = ("refuse", "zero", "mean", "indicator")
+    known += [{"covariate": "gappy", "covariate_missing": one} for one in gaps]
+    for missing in ("refuse", "zero", "skip"):
+        for one in known:
+            yield incr.mean("y", missing=missing, **one)
+            yield incr.ratio("y", "w", missing=missing, **one)
+            yield incr.conversion("y", missing=missing, **one)
+        yield incr.mean("y", missing=missing, cap=8.0)
+        yield incr.mean("y", missing=missing, floor=2.0)
+        yield incr.conversion("y", missing=missing, method="exact")
+        yield incr.quantile("y", 0.9, missing=missing)
+    yield incr.retention("y", band=(1, 7))
+    yield incr.custom("y", lambda treatment, control: {"estimate": 0.0})
+
+
+@pytest.mark.parametrize(
+    ("name", "past"), [*_odd_pilots()], ids=lambda one: one if isinstance(one, str) else ""
+)
+def test_every_metric_of_every_pilot_is_planned_or_refused_in_words(name, past):
+    """No other exception, no warning, no number that is none, and no summary where there is none."""
+    asks = (
+        partial(incr.sample_size, lift=0.1),
+        partial(incr.power, lift=0.1, n_control=400),
+        partial(incr.mde, n_control=400),
+    )
+    planned = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for metric in _every_option():
+            for given in ({}, {"arm": "arm", "control": "c"}):
+                try:
+                    baseline = Baseline.from_data(past, metric, **given)
+                except IncrError as refused:
+                    assert not re.search(r"\bnan\b|a summary holds", str(refused)), metric
+                    continue
+                for ask in asks[len(given) and 1 : len(given) or 3]:  # in arms, the power alone
+                    try:
+                        plan = ask(baseline, incr.Spec(metrics=[metric]))
+                    except IncrError as refused:
+                        assert not re.search(r"\bnan\b", str(refused)), metric
+                    else:
+                        told = f"{baseline} {plan} {[note.details for note in plan.notes]}"
+                        assert not re.search(r"\bnan\b", told), metric
+                        planned += 1
+    assert planned or name in ("one value", "zeros", "one known", "around zero")
+
+
+def test_covariates_in_another_order_are_the_same_metric():
+    past = _known_before()
+    baseline = Baseline.from_data(past, incr.mean("y", covariate=["one", "two"]))
+    spec = incr.Spec(metrics=[incr.mean("y", covariate=["two", "one"])])
+    assert incr.sample_size(baseline, spec, lift=0.05).n_control > 0
 
 
 def test_a_covariate_of_noise_gains_nothing():

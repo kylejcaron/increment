@@ -11,6 +11,8 @@ import incr
 import numpy as np
 import polars as pl
 import pytest
+from incr.cuped import residuals
+from incr.moments import centred
 from scipy import stats
 
 RNG = np.random.default_rng(7)
@@ -261,6 +263,80 @@ def test_a_gap_is_filled_as_the_rule_says():
         assert [row.reason for row in result.rows] == ["missing_covariate"] * 2 + [None] * 2
 
 
+def gaps(control, others, **also):
+    """TABLE where so many units of control and of each other arm lack `x`, and `also` shares it."""
+    first = {"c": 0, "a": 100, "b": 160}
+    counts = {"c": control, "a": others, "b": others}
+    gone = pl.int_range(pl.len()).is_in(
+        [first[arm] + at for arm in first for at in range(counts[arm])]
+    )
+    names = [pl.when(~gone).then(name).alias(new) for new, name in {"few": "x", **also}.items()]
+    return TABLE.with_columns(names, gone=gone)
+
+
+def test_marked_gaps_of_a_number_and_of_a_category_are_noted_alike():
+    for column in ("gap", "hole"):
+        metric = incr.mean("y", covariate=column, covariate_missing="indicator")
+        (note,) = analyze(metric).notes
+        counts = {arm: int((Z[arm == ARM] > 1.2).sum()) for arm in ("c", "a", "b")}
+        assert (note.code, note.details["covariate"]) == ("covariate_filled", column)
+        assert note.details["filled"] == counts
+
+
+@pytest.mark.parametrize("counts", [(1, 0), (2, 0), (1, 1)], ids=["one", "two", "one in each"])
+def test_a_gap_of_one_or_two_units_does_not_cost_the_metric(counts):
+    """They keep the average, or a category's most common level, and the result says so."""
+    data = gaps(*counts, rarely="plan").filter(pl.col("arm") != "b")
+    common = data["rarely"].mode()[0]
+    whole = data.with_columns(
+        few=pl.col("few").fill_null(pl.col("few").mean()), rarely=pl.col("rarely").fill_null(common)
+    )
+    for covariate in ("few", "rarely", ["few", "rarely"], ["z", "few"]):
+        metric = incr.mean("y", covariate=covariate, covariate_missing="indicator")
+        found = analyze(metric, data=data)
+        same(found, analyze(metric, data=whole))
+        assert found.rows[0].effect is not None
+        names = [name for name in np.atleast_1d(covariate).tolist() if name != "z"]
+        (told,) = [note for note in found.notes if "covariates" in note.details]
+        assert (told.code, told.details["covariates"]) == ("covariate_filled", names)
+    split = analyze(metric, data=data, by="where", segment_correction="none")
+    assert all(row.effect is not None for row in split.rows)
+    assert len([note for note in split.notes if "covariates" in note.details]) == 1
+
+
+def test_a_gap_has_an_effect_of_its_own_only_where_no_unit_sets_it_alone():
+    """One unit of a small arm sets it, whatever a large arm adds; so does the one unit by which the
+    gaps of two covariates differ.
+    """
+    tiny = TABLE.filter((pl.col("arm") == "c") | pl.int_range(pl.len()).is_between(100, 119))
+    first = pl.int_range(pl.len())
+    beside = [
+        tiny.with_columns(few=pl.when(~first.is_in([*range(8), *others])).then("x"))
+        for others in ([100], [100, 101, 102, 103])
+    ]
+    one_more = (pl.col("z") > 1.2) | (first == np.argmin(Z))
+    differ = TABLE.with_columns(few=pl.when(~one_more).then("z"))
+    for data, covariate, columns, names in (
+        (beside[0], ["few"], 1, [["few"]]),
+        (beside[1], ["few"], 2, []),
+        (differ, ["gap", "few"], 3, [["few"]]),
+    ):
+        metric = incr.mean("y", covariate=covariate, covariate_missing="indicator")
+        found = analyze(metric, data=data)
+        assert found.rows[0].effect is not None
+        assert found.rows[0].covariate_columns == columns
+        told = [note.details["covariates"] for note in found.notes if "covariates" in note.details]
+        assert told == names
+
+
+def test_a_number_and_a_category_that_share_their_gaps_have_one_column_for_them():
+    metric = incr.mean("y", covariate=["gap", "hole"], covariate_missing="indicator")
+    filled = TABLE.with_columns(
+        gap=pl.col("gap").fill_null(0.0), hole=pl.col("hole").fill_null("free"), gone=Z > 1.2
+    )
+    same(analyze(metric), analyze(incr.mean("y", covariate=["gap", "hole", "gone"]), data=filled))
+
+
 LOOKS = {
     "design": incr.Randomized(allocation={"c": 1, "a": 1}, scheme="independent"),
     "sequential": incr.Sequential(method="asymptotic", expected_units=400),
@@ -357,6 +433,7 @@ FEWER = pl.int_range(pl.len()).is_in([0, 1, 2, 100, 101, 170])  # two or more, b
 RARE = TABLE.with_columns(plan=pl.when(FEWER).then(pl.lit("few")).otherwise("plan"))
 FEWEST = pl.int_range(pl.len()).is_in([0, 100, 101, 160, 161])  # one unit in control
 NOWHERE = TABLE.with_columns(plan=pl.when(FEWEST).then(pl.lit("few")).otherwise("plan"))
+FAR = TABLE.with_columns(x=pl.when(pl.int_range(pl.len()) == 3).then(1e4).otherwise("x"))
 MINUS = TABLE.with_columns(down=-pl.col("y"))
 LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w"))
 
@@ -366,12 +443,9 @@ LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w
     [
         (incr.mean("y", covariate="flat"), TABLE, ["constant_covariate"] * 2),
         (incr.mean("y", covariate=["x", "twice"]), TABLE, ["redundant_covariates"] * 2),
-        (  # a gap both share is told by one column
-            incr.mean("y", covariate=["gap", "hole"], covariate_missing="indicator"),
-            *(TABLE, ["redundant_covariates"] * 2),
-        ),
         (incr.mean("y", covariate="id"), TABLE, ["rare_category"] * 2),
         (incr.mean("y", covariate=["x", "z"]), FEW, ["too_many_covariates"] * 2),
+        (incr.mean("y", covariate=["x", "z"]), FAR, ["high_leverage"] * 2),
         (incr.mean("y", covariate="x"), LONE, [None, "too_few_units"]),
         (incr.mean("y", covariate=["x", "z"]), LONE, [None, "too_few_units"]),
         (incr.ratio("y", "w", covariate="x"), LOW, [None, "nonpositive_denominator"]),
@@ -428,7 +502,7 @@ def test_the_regression_answers_only_where_its_coverage_was_simulated():
     for few, want in ((10, None), (9, lost)):  # two columns for the units of the smaller arm
         p, q = np.arange(100 + few) % 2, np.arange(100 + few) // 2 % 2
         assert reason(["c"] * 100 + ["a"] * few, p=p, q=q) == want
-    for far, want in ((3.0, None), (12.0, lost)):  # one unit weighs less than 0.45, or 0.6
+    for far, want in ((3.0, None), (12.0, "high_leverage")):  # one unit weighs under 0.45, or 0.6
         p = np.array([-1.0, 1.0] * 50 + [far])
         assert reason(["c", "c", "a", "a"] * 25 + ["c"], p=p, q=RNG.normal(size=101)) == want
     arm = ["c"] * 1200 + ["a"] * 1200
@@ -439,6 +513,36 @@ def test_the_regression_answers_only_where_its_coverage_was_simulated():
             [f"l{i // step % most}" for i in range(2400)] for step, most in ((1, 150), (7, levels))
         )
         assert reason(arm, p=p, q=q) == want
+
+
+def test_a_unit_that_carries_the_fit_is_named_by_its_covariate_and_costs_one_metric():
+    lost = incr.mean("y", covariate=["z", "x"], name="lost", role="secondary")
+    result = analyze(lost, incr.mean("y", covariate="z", role="secondary"), data=FAR)
+    (note,) = [note for note in result.notes if note.code == "high_leverage"]
+    assert note.details["covariate"] == "x" and note.details["leverage"] > 0.45
+    # Beside another secondary it only counts as one that is not selected.
+    assert [row.selected for row in result.rows] == [None, None, True, False]
+
+
+@pytest.mark.parametrize("covariate", ["x", ["x", "z"]], ids=["one", "several"])
+def test_a_metric_that_its_covariates_give_exactly_has_no_finding(covariate):
+    """What is left of it is rounding, while a small effect in small noise is still found."""
+    arm = np.repeat(["c", "a"], 100)
+    for scale, seed in product([1e-6, 1e-3, 1.0, 1e4, 1e9], range(10)):
+        x, z, noise = scale * np.random.default_rng(seed).normal(size=(3, 200))
+        for far in (0.0, 100.0, 1e8):
+            exact = 2.0 * x + 3.0 * z * (covariate != "x") + far * scale
+            data = pl.DataFrame({"arm": arm, "x": x, "z": z, "y": exact, "w": 2.0 * exact})
+            metric = incr.mean("y", covariate=covariate)
+            (row,) = analyze(metric, data=data).rows
+            assert (row.finding, row.reason, row.p_value) == ("unavailable", "zero_variance", None)
+        ratio = incr.ratio("y", "w", covariate=covariate)
+        (row,) = analyze(ratio, data=data).rows  # the same in every unit
+        assert (row.finding, row.p_value) == ("unavailable", None)
+        exact = 2.0 * x + 3.0 * z * (covariate != "x") + 100.0 * scale
+        small = 1e-5 * (noise + 2.0 * scale * (arm == "a"))
+        (row,) = analyze(metric, data=data.with_columns(y=exact + small)).rows
+        assert row.finding == "higher" and row.diff == close(2e-5 * scale, 0.3)
 
 
 @pytest.mark.parametrize("half", [32, 64])
@@ -625,6 +729,17 @@ def test_a_conversion_whose_exact_test_the_covariate_takes_away_is_noted(counts,
             assert "incr.conversion('won')" in note.message and "method='exact'" in note.message
 
 
+@pytest.mark.parametrize("margin", [{}, {"better": "higher", "margin_diff": 0.1}])
+def test_a_covariate_that_explains_every_conversion_leaves_an_answer(margin):
+    """Beside a shift between the arms the lift alone, or nothing, is left with an error."""
+    data = converted(500, 480, 1000).with_columns(x=2 * pl.col("won") + (pl.col("arm") == "a"))
+    result = analyze(incr.conversion("won", covariate="x", **margin), data=data)
+    row = result.rows[0]
+    assert row.diff_se is None and row.lift_lower < row.lift < row.lift_upper
+    assert (row.p_value is None) == bool(margin)
+    assert len(small(result, "adjusted_small_counts")) == 1
+
+
 def test_a_ratio_is_doubted_for_its_adjusted_denominator():
     result = analyze(incr.ratio("y", "w", covariate="x"), data=NEAR)
     columns = [Y, NEAR["w"].to_numpy(), X]
@@ -668,3 +783,39 @@ def test_a_summary_serves_one_number_and_nothing_else():
         with pytest.raises(incr.Unsupported) as raised:
             incr.summarize(TABLE, metrics=[metric], arm="arm", control="c")
         assert raised.value.route
+
+
+def _arms(data, names):
+    """The arms' moments and unit rows, as planning hands them to `residuals`."""
+    arm = data["arm"].to_numpy()
+    values = {name: data[name].to_numpy() for name in data.columns}
+    rows = [np.flatnonzero(arm == name) for name in names]
+    sums = [centred({"y": values["y"][own]}) for own in rows]
+    return sums, rows, values
+
+
+@pytest.mark.parametrize("names", [("c", "a", "b"), ("c", "a"), ("c",)], ids=["arms", "two", "one"])
+def test_residuals_leave_nothing_that_the_covariates_explain(names):
+    exact = TABLE.with_columns(
+        y=2.0 * pl.col("x") + pl.when(pl.col("arm") == "a").then(1.0).otherwise(0.0)
+    )
+    sums, rows, values = _arms(exact, names)
+    found, slopes = residuals(incr.mean("y", covariate="x"), sums, rows, values)
+    assert found.shape == (1, len(rows[0])) and slopes == 1
+    np.testing.assert_allclose(found, 0.0, atol=1e-9)
+
+
+def test_residuals_follow_the_units_of_the_first_arm_in_their_order():
+    sums, rows, values = _arms(TABLE, ("c", "a"))
+    metric = incr.mean("y", covariate=["x", "z"])
+    found, _ = residuals(metric, sums, rows, values)
+    backwards, _ = residuals(metric, sums, [rows[0][::-1], rows[1]], values)
+    np.testing.assert_allclose(backwards, found[:, ::-1], rtol=1e-9, atol=1e-11)
+
+
+def test_a_covariate_that_cannot_be_fitted_refuses_the_residuals_by_name():
+    sums, rows, values = _arms(RARE, ("c", "a", "b"))
+    with pytest.raises(incr.OutOfRange) as raised:
+        residuals(incr.mean("y", covariate="plan"), sums, rows, values)
+    assert raised.value.code == "out_of_range" and raised.value.field == "covariate"
+    assert "'plan'" in raised.value.reason

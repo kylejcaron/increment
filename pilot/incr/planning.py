@@ -248,8 +248,6 @@ class Baseline:
             refuse("invalid_option", field="metric", value=metric, route=route)
         spec = Spec(metrics=(metric,), arm=arm, control=control, unit=unit, design=design)
         found = _unit((spec.design.kind, metric.kind), "baseline")
-        if found is None and len(metric.covariates) > 1:
-            found = _units.require("covariate", "baseline")
         return found(data, metric, spec) if found else cls(**fields_of(data, metric, spec))
 
 
@@ -666,10 +664,7 @@ def _answer(request: Request) -> Plan:
     """The plan, from the unit that serves the request or from this module."""
     words = [request.baseline.kind, request.spec.design.kind]
     if request.metric is not None:
-        words += [
-            request.metric.kind,
-            *(["covariate"] if len(request.metric.covariates) > 1 else []),
-        ]
+        words += [request.metric.kind]
     words += [request.spec.sequential.kind] if request.spec.sequential is not None else []
     solve = _unit(words, "solve")
     return solve(request) if solve else answer(request, model_for(request))

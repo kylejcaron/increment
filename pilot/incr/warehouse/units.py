@@ -143,7 +143,7 @@ class UnitSteps:
         own |= {} if self.cluster is None else {"cluster": log[self.cluster]}
         at = self.query.instant(log[said.exposed])
         log = step("log", log.select(unit=log[said.unit], arm=log[said.arm], exposed=at, **own))
-        day = local_day(log.exposed, said.offset)
+        self.log, day = log, local_day(log.exposed, said.offset)
         known = [log.unit.notnull(), log.exposed.notnull()]
         known += [] if said.end is None else [day <= ibis.literal(said.end)]
         log = step("exposures", log.filter(*known))
@@ -212,10 +212,11 @@ class UnitSteps:
         for name, one in measures.items():
             columns[f"fits_{name}"] = _fits(one, table)
             if one.column is not None:
-                value = table[one.column]
+                value = without_nan(table[one.column])
                 columns[f"null_{name}"] = value.isnull()
                 if one.kind == "distinct":
-                    columns[f"value_{name}"] = value
+                    zero = ibis.literal(0).cast(value.type()) if one.missing == "zero" else None
+                    columns[f"value_{name}"] = value if zero is None else value.coalesce(zero)
                 elif one.kind not in ("count", "occurred"):
                     columns[f"value_{name}"] = as_float(value)
         at_ = self.query.instant(table[events.time])
@@ -308,7 +309,7 @@ class UnitSteps:
                 counts &= (left >= (self.uptake[1] or 0)).coalesce(False)
                 found = ibis.ifelse(counts, units[value].coalesce(0.0), _NONE)
             else:
-                found = units[value]
+                found = without_nan(units[value])
             columns |= {value: found, f"in_{name}": counts}
         columns["settled"] = reduce(
             and_, [columns[f"in_{name}"] for name in self.names], units.counted
@@ -322,7 +323,7 @@ class UnitSteps:
         columns |= {f"events_{name}": units[f"rows_{name}"].coalesce(0) for name in self.windows}
         if self.uptake:  # a column of the log says it at exposure
             told = "taken_day" in units.columns
-            took = columns[f"value_{self.uptake[0]}"].cast("float64") == 1.0
+            took = as_float(columns[f"value_{self.uptake[0]}"]) == 1.0
             day = (
                 units.taken_day if told else ibis.ifelse(took, units.exposed_day, ibis.null("date"))
             )
@@ -437,11 +438,13 @@ class UnitSteps:
         if not self.uptake:
             return {}, ibis.literal(True)
         name, within = self.uptake
-        edge = days[f"edge_{self.source(self.measures[name])}"]
+        edge = days.horizon  # of a column of the log, which says it at exposure
+        if name in self.measures:
+            edge = days[f"edge_{self.source(self.measures[name])}"]
         shown = (days.date <= edge).coalesce(False)
         if trend == "completed" and within is not None:
             shown = shown & (days.date.delta(days.exposed_day, unit="day") >= within)
-        took = (days.taken_day <= days.date).coalesce(False).cast("float64")
+        took = as_float((days.taken_day <= days.date).coalesce(False))
         return {f"value_{name}": took, f"in_{name}": shown}, shown
 
 
@@ -514,7 +517,7 @@ def _counts(measure: Measure, table: object) -> object:
     fits = _fits(measure, table)
     if measure.column is None or measure.missing == "zero" or measure.kind == "latest":
         return fits
-    return fits & table[measure.column].notnull()
+    return fits & without_nan(table[measure.column]).notnull()
 
 
 def _fits(measure: Measure, table: object) -> object:

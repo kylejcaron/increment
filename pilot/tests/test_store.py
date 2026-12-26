@@ -3,6 +3,7 @@
 import errno
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -390,3 +391,21 @@ def test_a_result_a_file_cannot_hold_leaves_nothing_behind(tmp_path):
     with pytest.raises(incr.Unsupported):
         incr.Store(tmp_path).save(own, "checkout")
     assert not list(tmp_path.iterdir())
+
+
+@EACH
+@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
+def test_history_of_runs_with_calendar_dates_and_with_day_numbers_shows_them_as_text(
+    store, backend
+):
+    def by(day):
+        rows = tuple(replace(row, date=day) for row in result().rows)
+        return replace(result(), rows=rows)
+
+    store.save(by(date(2025, 3, 1)), "checkout", run="calendar")
+    store.save(by(1), "checkout", run="numbered")
+    seen = nw.from_native(
+        store.history("checkout", metric="y", arm="b", detail="full", backend=backend)
+    )
+    assert seen["run"].to_list() == ["calendar", "numbered"]
+    assert seen["date"].to_list() == ["2025-03-01", "1"]

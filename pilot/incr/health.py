@@ -14,7 +14,7 @@ import numpy as np
 from scipy import special
 
 from incr import _units
-from incr.cells import Arms, Day, Needs, Trigger
+from incr.cells import Arms, Day, Needs, Reading, Trigger
 from incr.columns import absent, missing, open_table, spelling_route
 from incr.days import day_labels, read_line
 from incr.design import Randomized, in_order, label
@@ -164,7 +164,7 @@ def check(data: object, spec: Spec | None = None, **given: Unpack[Given]) -> Hea
     arms = reading.arms if armless is None else replace(reading.arms, unassigned=armless)
     rows = [_tested("arm_sizes", arms)]
     if spec.by is not None and rows[0].finding in ("consistent", "mismatch"):
-        rows += _by_segment(data, spec, arms)
+        rows += _by_segment(data, spec, reading, arms)
     rows += [
         _absent("unassigned_units", arms.unassigned),
         _absent("units_in_two_arms", arms.mixed),
@@ -306,14 +306,26 @@ def _tested(
     return Check(name, finding, p, reason, segment, details=details)
 
 
-def _by_segment(data: object, spec: Spec, assigned: Arms) -> list[Check]:
-    """The same test in every segment; each gets its part of the chance of a false alarm."""
-    table = check_table(data, spec, {}, (spec.by,), control=None)
-    segments, rows = table.in_segments(table.splits[spec.by]), []
+def _by_segment(data: object, spec: Spec, reading: Reading, assigned: Arms) -> list[Check]:
+    """The same test in every segment; each gets its part of the chance of a false alarm.
+
+    The counts come from the reading of every source; a table in memory that its design reads
+    itself has none, and is counted here.
+    """
+    segments = reading.segment_arms
+    if not segments and source_of(data) is None and not isinstance(data, Summary):
+        table = check_table(data, spec, {}, (spec.by,), control=None)
+        segments = table.in_segments(table.splits[spec.by])
+    if not segments:
+        return [
+            Check("arm_sizes", "unavailable", reason="not_recorded", segment=label)
+            for label in reading.segments
+        ]
+    rows, level = [], ALPHA / len(segments)
     for segment, held in segments.items():
         counts = dict.fromkeys(assigned.units, 0) | held
         clusters = None if assigned.clusters is None else counts
-        arms, level = replace(assigned, units=counts, clusters=clusters), ALPHA / len(segments)
+        arms = replace(assigned, units=counts, clusters=clusters)
         rows.append(_tested("arm_sizes", arms, alpha=level, segment=segment))
     return rows
 

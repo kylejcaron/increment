@@ -64,10 +64,16 @@ DAYS = (
 )
 LAW = LAWS["paired"](shared=False, washout=0, observe=2)
 SCHEDULE = incr.switchback.draw(LAW, units=[*range(12)], cycles=10, seed=3, control="c")
-STEPS = SCHEDULE.to_frame("polars").join(pl.DataFrame({"step": [0, 1]}), how="cross")
-STEPS = pl.concat(
-    [STEPS, UNITS.sample(len(STEPS), with_replacement=True, seed=1).drop("arm")], how="horizontal"
-).with_columns(forecast_at=-1, assigned_at=0)
+
+
+def _steps(schedule: incr.switchback.Schedule) -> pl.DataFrame:
+    steps = schedule.to_frame("polars").join(pl.DataFrame({"step": [0, 1]}), how="cross")
+    values = UNITS.sample(len(steps), with_replacement=True, seed=1).drop("arm")
+    held = pl.concat([steps, values], how="horizontal")
+    return held.with_columns(forecast_at=-1, assigned_at=0)
+
+
+STEPS = _steps(SCHEDULE)
 
 
 # The options, by where a user writes them
@@ -401,6 +407,35 @@ def test_two_options_of_a_table_are_answered_or_refused():
 
 def test_two_options_of_a_summary_are_answered_as_the_table_or_refused():
     assert not faults(of_summary, PAIRS, of_table)
+
+
+def test_every_word_of_these_answers_is_explained():
+    """The columns, also those a feature adds, and what stands in them for a person to read."""
+    words, results = set(), [asked(of_table, names)[0] for names in PAIRS]
+    for shared in (True, False):  # the other law with columns of its own
+        coin = LAWS["coin"](probability=0.5, shared=shared, washout=0, observe=2)
+        drawn = incr.switchback.draw(coin, units=[*range(12)], cycles=40, seed=3, control="c")
+        results.append(incr.analyze(_steps(drawn), design=drawn, metrics=[incr.mean("y")]))
+    for result in filter(None, results):
+        words |= {*result.columns("full"), *result.decision.reasons, result.decision.verdict}
+        words |= {result.sample_ratio.finding, result.sample_ratio.reason}
+        words |= {note.code for note in result.notes}
+        for row in result.rows:
+            words |= {row.reason, row.finding, row.method, row.role, row.alternative, row.scale}
+            words |= {
+                row.estimand,
+                *(row.extra[one] for one in row.extra if one.endswith("_reason")),
+            }
+    assert {"posterior_reason", "windows_control", "margin_needs_on_diff"} < words
+    unknown = {word for word in words - {None} if not _is_explained(word)}
+    assert not unknown
+
+
+def _is_explained(word: str) -> bool:
+    try:
+        return bool(incr.explain(word))
+    except incr.InvalidArgument:
+        return False
 
 
 def silent(own: str, other: str) -> bool:

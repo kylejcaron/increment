@@ -133,6 +133,11 @@ class Words:
         form = self.effect_format(row.metric, row.scale)
         return between(form, row.effect_lower, row.effect_upper, signed=True)
 
+    def name(self, row: "ResultRow", *, arm: bool = False) -> str:
+        """What a row is of: its metric, which effect where a metric has two, and the arm."""
+        effect = ESTIMANDS[row.estimand] if row.estimand in ("itt", "late") else None
+        return ", ".join(filter(None, [row.metric or "Uptake", effect, row.arm if arm else None]))
+
     def margin(self, row: "ResultRow") -> str | None:
         """What a row's metric may lose, or None when no loss was declared for such a row."""
         name, metric = row.metric, self.metrics.get(row.metric)
@@ -211,6 +216,16 @@ class Words:
     def reason(self, row: "ResultRow") -> str | None:
         """Why a number of the row is missing."""
         return row.reason and explained(row.reason)
+
+
+def off_scale(row: "ResultRow", rows: Iterable["ResultRow"]) -> str | None:
+    """That a row shows a difference, where others of its metric show a lift."""
+    beside = {one.scale for one in rows if one.metric == row.metric and one.effect is not None}
+    return (
+        "difference"
+        if row.scale == "diff" and row.effect is not None and "lift" in beside
+        else None
+    )
 
 
 def explained(code: str) -> str:

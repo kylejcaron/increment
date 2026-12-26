@@ -4,8 +4,10 @@ A new entry of `_units.UNITS` whose module makes cells needs an example here.
 """
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
+import ibis
 import incr
 import numpy as np
 import polars as pl
@@ -258,3 +260,86 @@ def test_a_look_has_no_standard_error():
     row = incr.analyze(TABLE, metrics=[incr.mean("y")], sequential=plan, **given).rows[0]
     assert row.lift_lower < row.lift < row.lift_upper
     assert (row.log_lift_se, row.diff, row.diff_se, row.se) == (None,) * 4
+
+
+# A switchback in a warehouse: its first step of each period is washed out, its second is read.
+ONE_READ = {"shared": False, "washout": 1, "observe": 1}
+START = datetime(2026, 1, 5, tzinfo=UTC)
+CLOCK = {"first_step": START, "step_length": timedelta(hours=1)}
+ROW = pl.int_range(pl.len())
+
+
+def _put(value, kind, row=1):
+    """A conversion with one value changed: row 0 is washed out, row 1 is read."""
+    held = pl.col("w").cast(kind)
+    return lambda table: table.with_columns(w=pl.when(ROW == row).then(value).otherwise(held))
+
+
+# What each table is refused with by numbered steps and by timed events; None where it is read.
+TABLES = {
+    "as it was": (incr.conversion("w"), lambda table: table, None, None),
+    "a step twice": (incr.mean("y"), lambda t: pl.concat([t, t[1:2]]), "unmatched_rows", None),
+    "a 5": (incr.conversion("w"), _put(5, pl.Int64), "not_binary", None),
+    "a -3": (incr.conversion("w"), _put(-3, pl.Int64), "not_binary", None),
+    "a 5 washed out": (incr.conversion("w"), _put(5, pl.Int64, row=0), None, None),
+    "an infinity": (incr.conversion("w"), _put(-np.inf, pl.Float64), *["missing_values"] * 2),
+    "a NaN": (incr.conversion("w"), _put(np.nan, pl.Float64), None, None),
+    "decimals": (
+        incr.conversion("w"),
+        lambda table: table.with_columns(pl.col("w").cast(pl.Decimal(10, 0))),
+        "not_numeric",
+        None,
+    ),
+    "flags in a ratio": (
+        incr.ratio("y", "w"),
+        lambda table: table.with_columns(pl.col("w") > 0),
+        *["not_numeric"] * 2,
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def con():
+    return ibis.duckdb.connect()
+
+
+def _drawn(*, timed):
+    """A schedule and a row for each of its steps."""
+    law = incr.switchback.Paired(**ONE_READ, **CLOCK if timed else {})
+    drawn = {"units": [*range(4)], "cycles": 6, "seed": 3, "control": "c"}
+    schedule = incr.switchback.draw(law, **drawn, **{"time": "at"} if timed else {})
+    table = schedule.to_frame("polars").join(pl.DataFrame({"step": [0, 1]}), how="cross")
+    table = table.with_columns(y=(ROW * 7 % 11).cast(pl.Float64), w=ROW * 5 % 7 % 2)
+    if timed:
+        hours = (pl.col("cycle") * 2 + pl.col("period")) * 2 + pl.col("step")
+        table = table.with_columns(at=START + pl.duration(hours=hours))
+        table = table.drop("cycle", "period", "step")
+    return schedule, table
+
+
+def test_a_log_of_orders_is_told_how_many_steps_to_add_up_and_both_ways(con):
+    schedule, table = _drawn(timed=False)
+    orders = pl.concat([table, table[1:2], table[1:2], table[5:6]])
+    for data in (orders, con.create_table("orders", orders, overwrite=True)):
+        with pytest.raises(incr.InvalidData) as refused:
+            incr.analyze(data, design=schedule, metrics=[incr.mean("y")])
+        assert (refused.value.value, refused.value.details) == (len(orders), {"repeated": 2})
+        grouped, timed = refused.value.route.splitlines()
+        assert "unit, cycle, period, step, arm" in grouped and "time=" in timed
+
+
+@pytest.mark.parametrize("timed", [False, True], ids=["steps", "events"])
+@pytest.mark.parametrize("name", TABLES)
+def test_a_switchback_is_read_or_refused_in_a_warehouse_as_in_a_dataframe(name, timed, con):
+    metric, change, *codes = TABLES[name]
+    schedule, table = _drawn(timed=timed)
+    table = change(table)
+    answers = []
+    for data in (table, con.create_table("steps", table, overwrite=True)):
+        try:
+            row = incr.analyze(data, design=schedule, metrics=[metric]).rows[0]
+            answers.append((None, row.control, row.effect, row.effect_lower, row.reason))
+        except incr.InvalidData as error:
+            answers.append((error.code, error.field, error.value, error.route))
+    assert answers[0] == answers[1]
+    assert answers[0][0] == codes[timed]

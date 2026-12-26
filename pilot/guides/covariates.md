@@ -26,6 +26,7 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 - **Known before exposure.** A column the treatment can change takes part of the effect with it. A note warns when a covariate differs between the arms by more than chance explains; the usual cause is this one.
 - **Decide first.** Declare one row as the primary. Picking the better of two rows afterwards is a second chance at a false alarm.
 - **A category means these levels.** With `covariate="store_id"` the answer is about the stores in the table, not stores in general, and every level needs two users in each arm. Merge rare ones into `"other"`; the reason `rare_category` tells you when.
+- **One extreme value** can carry the whole adjustment. With several covariates such a metric has no answer and the reason `high_leverage`; its note names the covariate. Correct the value, or limit the column yourself: any rule is fine that looks at the column alone.
 - **An empty covariate** refuses the call until you say what a gap means. A category takes `"indicator"` only:
 
 | `covariate_missing=` | The user stays, and |
@@ -33,5 +34,7 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 | `"mean"` | gets the average of the others |
 | `"zero"` | gets 0: right when no row means no spend |
 | `"indicator"` | gets the average, and "was missing" becomes a covariate of its own: safest when gaps are common |
+
+`"indicator"` is safe with few gaps, too. If only one or two users have a gap, or one user of a small arm, "was missing" would be about that user alone. They then keep the average, or the most common level of a category, and a note says so.
 
 Whole clusters, `trend=`, percentiles, and `method="exact"` take no covariate.

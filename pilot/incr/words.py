@@ -58,6 +58,64 @@ _TABLE = {
     ("method",): "how the row was tested; its word can be explained too",
     ("selected",): "whether the row is reported as changed once all rows it was selected with are "
     "weighed together; empty when it stands alone",
+    # Columns that one feature adds, in full detail.
+    ("family_size",): "how many rows this one was selected with, itself among them",
+    ("family_threshold",): "the largest p-value that was selected; empty when none was",
+    ("posterior",): "the median effect after the data, starting from the prior",
+    ("posterior_lower", "posterior_upper"): "the ends of the interval around the posterior",
+    ("posterior_scale",): "what the posterior is about: the lift or the diff",
+    ("posterior_reason",): "why a number of the posterior is missing",
+    ("chance_higher",): "the chance, with this prior, that the effect is above zero",
+    ("chance_better",): "the chance, with this prior, that the effect is on the good side",
+    ("chance_no_worse",): "the chance, with this prior, that any loss stays within the margin",
+    ("expected_loss",): "what shipping costs on average, counting a gain as 0",
+    (
+        "first_stage",
+    ): "how much the encouragement moved uptake: the share in treatment minus that in control",
+    ("first_stage_se",): "the standard error of the first stage",
+    (
+        "first_stage_z",
+    ): "the first stage divided by its error; below min_first_stage_z= there is no "
+    "effect on takers",
+    ("control_lower", "control_upper", "treatment_lower", "treatment_upper"): "the ends of the "
+    "interval around the arm's own value",
+    (
+        "unadjusted_control",
+        "unadjusted_treatment",
+    ): "the arm's plain average, before the adjustment",
+    ("effective_n_control", "effective_n_treatment"): "how many units of equal weight the weighted "
+    "ones of the arm are worth",
+    ("largest_weight_control", "largest_weight_treatment"): "the largest share of the arm's weight "
+    "that one unit has",
+    ("population",): "the units whose average effect this is",
+    ("covariate_columns",): "how many columns the covariates take up in the regression",
+    ("max_leverage",): "how much of the regression hangs on one unit at most, from 0 to 1",
+    ("classical_se",): "the lift's error without the allowance for values that repeat",
+    ("least_units",): "the units per arm from which this quantile has an interval at this level",
+    ("log_evidence",): "the logarithm of the evidence against the null, over all units so far",
+    ("lift_pieces",): "the lifts that are not ruled out, where they lie in two pieces",
+    ("lift_reason",): "why the lift beside a tested difference is missing",
+    # Of a switchback
+    ("units",): "how many units the comparison rests on",
+    ("cycles",): "how many cycles these units ran, added up",
+    ("blocks",): "how many times the shared schedule was drawn",
+    ("windows_control", "windows_treatment"): "the windows of the arm that are compared",
+    ("assigned_control", "assigned_treatment"): "the windows of the arm in the schedule",
+    ("control_first", "treatment_first"): "how many of the draws began a cycle with this arm",
+    ("run",): "the run of the store that the row is from",
+    ("saved",): "when that run was saved",
+    # Words that stand in the cells of a table.
+    ("own",): "the effect is a statistic of your own, on its own scale",
+    ("primary",): "the metric decides, and shares alpha with the other primaries and over the arms",
+    ("guardrail",): "the metric must be shown to lose no more than its margin, in every arm",
+    ("secondary",): "the metric informs and never decides; all secondaries are selected together",
+    ("two-sided",): "the test looks for a change either way",
+    ("greater",): "the test looks for a treatment above control, or above the margin's end",
+    ("less",): "the test looks for a treatment below control, or below the margin's end",
+    ("itt",): "the effect of being encouraged, on everyone assigned",
+    ("late",): "the effect of taking it up, on those whom the encouragement moved",
+    ("uptake",): "how much the encouragement moved the share that takes it up",
+    ("unadjusted",): "the plain comparison of units that chose their arm: nothing is adjusted for",
 }
 COLUMNS = {word: text for words, text in _TABLE.items() for word in words}
 FINDINGS = {
@@ -142,7 +200,7 @@ ADVICE = {
     "missing_forecast": "Give every period a forecast, or leave out covariate=.",
     "too_few_windows": _CYCLES,
     "too_few_repeats": _CYCLES,
-    "high_leverage": "Look at that unit, or leave out covariate=.",
+    "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
     # Notes
     "few_clusters": "Read a result near the edge as inconclusive.",
     "imprecise_denominator": _WAIT,
@@ -167,6 +225,7 @@ ADVICE = {
     "events_end_early": "Load the missing days, or give observed_through= the last full one.",
     "events_in_future": "Check the clock of whatever wrote them.",
     "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",
+    "exposures_torn": "Check the exposure log.",
     "exposed_before_start": "Give start= the first day of the experiment, if they belong to it.",
     "events_skipped": "A unit keeps what its other events say, so its value may be too low.",
     "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
@@ -179,7 +238,8 @@ ADVICE = {
     "unavailable": "The reason beside it says why.",
     "consistent": "The test assumes each unit was drawn on its own, at shares that did not change.",
     "mismatch": "Find out why before you read a result: assignment, logging or the plan is wrong.",
-    "incomplete_scope": "Make the same call without by= and trend=.",
+    "incomplete_scope": "Make the same incr.analyze call without by= and trend=. In "
+    "incr.overlap.analyze name two experiments, and leave out compare= or put 'both' in it.",
     "primary_unavailable": "Give a metric role='primary', or see the reason on its row.",
     "primary_inconclusive": "Read its interval: every effect inside it still fits the data.",
     "direction_unspecified": _DIRECTION,

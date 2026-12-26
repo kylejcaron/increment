@@ -91,12 +91,14 @@ svg { display: block; }
 .arm4 { --tone: var(--arm4); }
 .arm5 { --tone: var(--arm5); }
 .line { fill: none; stroke: var(--tone); stroke-width: 2; }
+.line.again { stroke-dasharray: 5 3; }
 .band { fill: var(--tone); opacity: .16; }
 .days circle { fill: var(--tone); }
 .legend { margin: .25rem 0; font-size: .9rem; }
 .key { margin-right: 1rem; }
 .key::before { content: ""; display: inline-block; width: .8rem; height: .25rem; margin-right: .4rem;
   vertical-align: middle; background: var(--tone); }
+.key.again::before { background: repeating-linear-gradient(90deg, var(--tone) 0 4px, transparent 4px 6px); }
 
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
   gap: 1.5rem 2rem; }

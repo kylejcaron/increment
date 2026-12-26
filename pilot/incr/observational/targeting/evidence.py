@@ -64,7 +64,7 @@ class HeldOut:
     sample: Sample
     predicted: np.ndarray
     chances: ArmChances | None
-    unseen: int = 0  # units with a level that a model of the choice or the outcome never saw
+    unseen: int = 0  # units with a level that a model never saw
     left_out: int = 0  # units without a chance of both arms
 
     def says(self) -> np.ndarray:
@@ -276,14 +276,14 @@ def apart(sample: Sample, k: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         yield fold == f, fold != f
 
 
-def judged(sample: Sample, predicted: np.ndarray, design: object, k: int = FOLDS) -> HeldOut:
+def judged(sample: Sample, predicted: np.ndarray, design: object, unseen: np.ndarray) -> HeldOut:
     """The units with what is needed to read an effect off them: for those that chose their arm,
     models of the choice and the outcome from the other folds, without the units that had no chance
-    of one of the arms (§4).
+    of one of the arms (§4). `unseen`: which have a level that the model of the effect never saw.
     """
     if design.kind == "randomized":
-        return HeldOut(sample, predicted, None)
-    chances, unseen = _chances(sample, design, min(design.folds or k, sample.fewest()))
+        return HeldOut(sample, predicted, None, int(unseen.sum()))
+    chances, new = _chances(sample, design, min(design.folds or FOLDS, sample.fewest()))
     inside = (chances.treated >= design.min_overlap) & (chances.treated <= 1.0 - design.min_overlap)
     if not inside.all() and not design.trim:
         details = {"outside": int((~inside).sum()), "units": len(inside)}
@@ -295,7 +295,7 @@ def judged(sample: Sample, predicted: np.ndarray, design: object, k: int = FOLDS
     if not 0 < np.count_nonzero(left.treated) < len(left.y):
         part = "once those without a chance of both arms are left out"
         too_few(part, "data=<the units among whom both arms were common choices>")
-    counts = int(unseen.sum()), int((~inside).sum())
+    counts = int((unseen | new).sum()), int((~inside).sum())
     return HeldOut(left, predicted[inside], chances.rows(inside), *counts)
 
 

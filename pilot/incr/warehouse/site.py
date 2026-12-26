@@ -19,7 +19,7 @@ from incr.warehouse.api import _Exposed
 from incr.warehouse.exposures import Exposures
 from incr.warehouse.measure import Measure
 from incr.warehouse.statement import local_day
-from incr.warehouse.units import UnitSteps, _counts, _fits, as_float
+from incr.warehouse.units import UnitSteps, _counts, _fits, as_float, without_nan
 
 
 def read_site(
@@ -41,7 +41,7 @@ class _Days(UnitSteps):
         said, one = self.said, super()._loaded()
         last = [one[f"edge_{self.source(measure)}"] for measure in self.measures.values()]
         last += [] if said.end is None else [ibis.literal(said.end)]
-        last = reduce(lambda left, right: ibis.ifelse(left < right, left, right), last)
+        last = reduce(_earlier, last)
         cut = {f"edge_{self.source(measure)}": last for measure in self.measures.values()}
         if said.trigger is not None:
             cut["watched"] = one[f"edge_{self.source(said.trigger)}"]
@@ -56,6 +56,11 @@ class _Days(UnitSteps):
         fired = found.filter(~before, day <= found.watched)
         starts = fired.group_by("unit").aggregate(start=fired.exposed.min())
         return self.query.step("triggered", starts)
+
+
+def _earlier(one: object, other: object) -> object:
+    """The earlier of two days, and none where a table has no day that is over."""
+    return ibis.ifelse(one.isnull() | (one < other), one, other)
 
 
 class _Site(_Exposed):
@@ -95,10 +100,10 @@ class _Site(_Exposed):
         value = ibis.literal(1.0)
         if one.kind == "total":
             held = table[one.column]
-            value = as_float(held).coalesce(0.0)
+            value = as_float(without_nan(held)).coalesce(0.0)
         gap = ibis.literal(False)
         if one.column is not None and one.missing == "refuse":
-            gap = _fits(one, table) & table[one.column].isnull()
+            gap = _fits(one, table) & without_nan(table[one.column]).isnull()
         day = local_day(query.instant(table[one.events.time]), said.offset)
         rows = table.select(day=day, value=value, counts=_counts(one, table), gap=gap)
         rows = query.step(f"site_{at}_rows", rows).cross_join(

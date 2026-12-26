@@ -460,6 +460,14 @@ def test_a_primary_needs_both_effects_and_a_guardrail_only_that_of_assignment():
         cells += [cell("up", late, estimand="late", family="follows", leader="itt")]
         cells += [cell(None, 0.0, estimand="uptake", family="apart")]
         assert decide(spec, settle(spec, cells), FAIR).verdict == verdict
+    # A primary with a margin asks for "no worse" of assignment, and nothing of takers.
+    kept = replace(UP, margin_lift=3.0)
+    for itt, late, verdict in ((0.0, 0.0, "pass"), (0.0, -9.0, "pass"), (-9.0, 0.0, "block")):
+        spec = Spec(metrics=[kept], design=Encouragement(uptake="d"))
+        cells = [cell("up", itt, estimand="itt")]
+        cells += [cell("up", late, estimand="late", family="follows", leader="itt")]
+        found = decide(spec, settle(spec, cells), FAIR)
+        assert (found.verdict, found.arms["t"].verdict) == (verdict, verdict)
     spec, rows = encouraged(replace(KEEP, margin_lift=3.0), 0.0, 0.0)
     rows += settle(Spec(metrics=[UP]), [cell("up", 9.0)])
     assert decide(spec, rows, FAIR).verdict == "pass"

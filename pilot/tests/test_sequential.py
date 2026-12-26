@@ -179,13 +179,52 @@ def test_where_control_may_be_negative_only_some_margins_say_which_way_it_moved(
     assert [way.direction for way in ways] == ["higher", "higher", None]
 
 
-def test_one_end_stays_on_its_side_where_control_is_below_zero():
+def test_one_end_of_a_difference_stays_on_its_side_where_control_is_below_zero():
     made = contrast(
         "mean", pair(np.arange(30.0) - 90, np.arange(30.0) - 50), None, FAIR, 0.05, 0.05
     )
-    both = made.cut(Test(0.1)).pieces[0]  # a higher treatment is a lift below the one estimated
-    assert made.cut(Test(0.05, "greater")).pieces == ((None, both[1]),)
-    assert made.cut(Test(0.05, "less")).pieces == ((both[0], None),)
+    both = made.cut(Test(0.1)).difference  # the difference from control that is not ruled out
+    assert made.cut(Test(0.05, "greater")).difference == (both[0], None)
+    assert made.cut(Test(0.05, "less")).difference == (None, both[1])
+
+
+def test_a_negative_control_has_no_lift_but_a_difference_that_says_which_way_it_moved():
+    made = contrast(
+        "mean", pair(np.tile([-11.0, -9.0], 15), np.tile([-6.0, -4.0], 15)), None, FAIR, 0.05, 0.05
+    )
+    assert made.lift is None
+    found = made.cut(Test(0.05))
+    assert (found.rejected, found.direction) == (True, "higher")
+    half = math.sqrt(FAIR.square(0.05) * 2 / 30)  # each arm's variance, 1, over its units
+    assert found.difference == pytest.approx((5 - half, 5 + half)) and half < 5
+    assert not made.cut(Test(0.05, "less")).rejected
+    margin = made.cut(Test(0.05, "greater", -0.1))
+    assert (margin.rejected, margin.reason) == (None, "nonpositive_mean")
+
+
+def test_a_metric_below_zero_is_judged_by_its_difference_and_shows_no_lift():
+    rng = np.random.default_rng(11)
+    arm = np.where(np.arange(N) % 2 == 1, "b", "a")
+    spend = np.where(arm == "b", -5.0, -10.0) + rng.normal(0.0, 1.0, N)
+    data = pl.DataFrame(
+        {"id": np.arange(N), "arm": arm, "day": np.zeros(N, dtype=int), "drop": spend, "dip": spend}
+    )
+    primary = incr.mean("drop", role="primary", better="higher")
+    rise = look(data, metrics=[primary], sequential=ROUGH).row()
+    assert (rise.finding, rise.lift, rise.reason) == ("better", None, "nonpositive_mean")
+    kept = incr.mean("dip", role="secondary", better="higher", margin_lift=0.1)
+    others = [kept, incr.mean("drop", role="secondary")]
+    assert [row.selected for row in look(data, others, ROUGH).rows] == [False, True]
+    fall = np.where(arm == "b", -15.0, -10.0) + rng.normal(0.0, 1.0, N)
+    data = data.with_columns(drop=pl.Series(fall), dip=pl.Series(fall))
+    assert look(data, metrics=[primary], sequential=ROUGH).row().finding == "worse"
+    guard = incr.mean("dip", role="guardrail", better="higher", margin_lift=0.1)
+    found = look(data, metrics=[primary, guard], sequential=ROUGH)
+    row = found.row(metric="dip")
+    assert (row.finding, row.reason) == ("unavailable", "nonpositive_mean")
+    assert row.scale == "diff" and row.effect_lower < row.effect < -4  # no verdict, yet in sight
+    early = look(data.head(30), metrics=[primary], sequential=ROUGH).row()
+    assert (early.reason, early.scale) == ("too_few_units", "diff") and early.effect < -4
 
 
 def test_a_look_is_tuned_to_the_units_of_both_arms():
@@ -716,6 +755,21 @@ def test_skewed_values_in_unequal_arms_give_no_verdict(metric, gated):
     assert even.row().reason is None
 
 
+@pytest.mark.parametrize("times", [0.5, 2.0])
+@pytest.mark.parametrize(
+    "metric", [incr.mean("y"), incr.mean("y", covariate="x"), incr.ratio("total", "visits")]
+)
+def test_an_effect_in_a_small_arm_is_not_taken_for_skew(metric, times):
+    rng, n = np.random.default_rng(0), 1000
+    x, visits, treated = rng.normal(0.0, 1.0, n), 1 + rng.exponential(3, n), np.arange(n) >= 900
+    y = (10 + x + rng.normal(0.0, 1.0, n)) * np.where(treated, times, 1.0)
+    data = {"id": range(n), "arm": np.where(treated, "b", "a"), "day": range(n), "x": x, "y": y}
+    data = pl.DataFrame(data | {"visits": visits, "total": y * visits})
+    design = incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent")
+    row = look(data, [metric], ROUGH, design=design).row()
+    assert (row.finding, row.reason) == ("higher" if times > 1 else "lower", None)
+
+
 def test_a_withheld_verdict_is_selected_by_nothing():
     moved = UNEVEN.with_columns(noise=pl.col("noise") * (1 + 8 * (pl.col("arm") == "b")))
     found = look(moved, [incr.mean("noise", role="secondary"), CLICK], ROUGH, **FIFTH)
@@ -727,7 +781,8 @@ def test_a_withheld_verdict_says_from_how_many_units_it_comes():
     """The skewness of a mean of two arms' difference, written out from the arms' own numbers."""
     found = look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH)
     (note,) = found.notes
-    skewness = float(UNEVEN["noise"].skew())
+    around = pl.col("noise") - pl.col("noise").mean().over("arm")
+    skewness = float(UNEVEN.select(around)["noise"].skew())
     assert note.details["skewness"] == pytest.approx(skewness)
     assert note.details["units_needed"] == math.ceil(225 * skewness**2)  # .6^2 / (.2 * .8 * .1^2)
     assert str(note.details["units_needed"]) in note.message
