@@ -252,7 +252,7 @@ NaN is `.nonfinite` for a Normal and `.range` for a Student-t.
 | 14 | encouragement: anything but an unwrapped Normal | `estimation.adjust.prior.type` | I N V | `enc:741-744`, `enc:755-758` | `combo.encouragement` |
 | 15 | an unwrapped law that cannot be computed | §6.2 | I R V, or uncoded | `tails:173-192`, `pri:415-440` | `directed.failure_reaches_the_run` |
 
-**Order** (ran: `directed.first_refusal`, `directed.adjusted_contrasts`): 1 to 3 when binding; then 5, 6, 7, 8, 9. So a clustered finite-sample conversion with a prior is refused for its clusters by code 6, a clustered percentile cap by 7, and text as a prior on a clustered design by 8. 10 and 11 come before 12, 12 before 13. The place of 4 is its own: a switchback reaches none of the others.
+**Order** (ran: `directed.first_refusal`, `directed.adjusted_contrasts`): 1 to 3 when binding; then 5, 6, 7, 8, 9. So a clustered finite-sample conversion with a prior is refused by code 6, not for its clusters; a clustered percentile cap by 7, and text as a prior on a clustered design by 8. 10 and 11 come before 12, 12 before 13. The place of 4 is its own: a switchback reaches none of the others.
 
 `infer_lift` called directly (`inf:593-634`, `fh:97-134`): the lift guards, side, level, `dof <= 0`, a prior with `dof` (`estimation.inference.prior_excludes_cluster_robust_t`), a prior with `arm_ns` (`....prior_excludes_welch_reference`), then the nulls (ran: `refusal.cluster`, `option.law_settings`, `edge.law_extremes`). A standard error `<= 0` in `mixture_posterior`: `estimation.priors.standard_error`; in `normal_posterior`: `model.field.range` (ran: `law.*`). `infer_ate` refuses a wrapped or mixture prior with `estimation.adjust.prior.type` and any prior beside a joint reference (`inf:822-823`, `inf:863-865`) (read).
 
@@ -377,7 +377,7 @@ About 620 lines, for 2,060 of its own today and 243 shared; the one finished uni
 | a lift withheld | yes, from `Row.reason` |
 | one-sided and selected | yes, given the **last** test: `spent()` is then the family's level |
 | observational, relative | **no.** `Effect.se` is by contract the error of the log ratio; here it must be the delta-method error of the lift itself (§3) and a Fieller row has none |
-| additive LATE | only if a prior may live on `diff`: the API page says a prior is on the lift. Recommended: refuse there, and list it (defect 12) |
+| additive LATE | yes, with a prior stated `on="diff"`; a prior on the lift gives such a row no posterior and a reason (settled; defect 12) |
 | several covariates or a category | **not from the metric**: `covariate="country"` is one name. Today declines; `add` needs to see it on the row |
 
 **What the core lacks**, exactly:
@@ -389,7 +389,7 @@ About 620 lines, for 2,060 of its own today and 243 shared; the one finished uni
 5. `_units.py` needs `"prior": "incr.bayes"` in `UNITS` and `"bayes"` in `NAMESPACES`; each prior carries `kind = "prior"` and its family inside `to_dict()`.
 6. `Test.spent()` exists and is the right number. `check(spec)` suffices for refusals 3, 5 to 8, 12 and 14.
 
-**For the coordinator to settle.** (a) The API page has priors on the lift only. Today's unwrapped family on the log ratio (59 of the 117 saved calls use it, and it is what the guide calls existing declarations) then has no spelling; `incr.bayes.Normal(mean, sd, on="log")` would keep it, at about 60 lines (the `log` losses and the `k` nodes of §2.4). (b) Where today says `numerical_unavailable` and the sum has a number, the new answer is better but differs; the calls are in §11's last row. (c) A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
+**Settled:** a prior is on the lift; `on="log_ratio"` and `on="diff"` on the prior keep today's two other scales. What led to it: (a) The API page had priors on the lift only. Today's unwrapped family on the log ratio (59 of the 117 saved calls use it, and it is what the guide calls existing declarations) then has no spelling; `incr.bayes.Normal(mean, sd, on="log_ratio")` keeps it, at about 60 lines (the `log` losses and the `k` nodes of §2.4). (b) Where today says `numerical_unavailable` and the sum has a number, the new answer is better but differs; the calls are in §11's last row. (c) A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
 
 ## 15. Today's known-truth checks
 

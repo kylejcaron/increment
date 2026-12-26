@@ -438,6 +438,8 @@ About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: th
 9. `Table.arrival` sorts ids by their own type, today by their text; `Reading.values` gives floats, today an integer above 2^53 stays exact. Two listed differences.
 10. `spec._check_sequential` lacks: a quantile or custom metric, `prior`, `cluster`, `trend`, `missing="skip"`, `margin_diff`, two treatment arms under `"asymptotic"`, a mean, ratio or covariate under `"exact"`. They go in this unit's `check(spec)`.
 
+**One listed departure from today** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with today.
+
 **CORE.md's open points, settled.**
 
 - *Which module leads under an encouragement*: this one. The effect of assignment is an ordinary sequential cell; uptake is a 0/1 metric that is always tested by the exact method, `apart` as the core has it (whole `alpha`, two-sided, decides nothing). The effect on takers has no sequential method: its row is left out and a note `late_not_sequential` says so. This unit reads only `design.uptake`; it imports nothing of the encouragement unit. Today's uptake policy (its own level, null, side, or a place in the family) has no option on the API page: listed as lost.
