@@ -1,0 +1,206 @@
+"""What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from functools import partial
+
+from narwhals.dependencies import is_ibis_table
+
+from incr.cells import Arms, Cell, Key, Needs, Reading
+from incr.columns import open_table
+from incr.errors import refuse
+from incr.metrics import Metric, written
+from incr.numerics import nearest
+from incr.plan import first_test
+from incr.spec import Spec
+from incr.switchback import row, schedule
+from incr.switchback.estimate import estimate
+from incr.switchback.panel import read_panel, with_forecasts
+from incr.switchback.schedule import Schedule, admit, counts, windows
+from incr.switchback.types import Panel, SwitchbackEstimate
+
+# Columns of a default frame that no switchback ever fills (API.md journey 6).
+unfilled = ("treatment",)
+
+# Keywords of `analyze` that ask for an analysis no switchback has.
+UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
+OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "cap": None, "floor": None}
+OPTIONS |= {"method": None}
+
+
+def check(spec: Spec) -> None:
+    """Refuse what a switchback does not combine with, before any data is read (§6)."""
+    for name in UNUSED:
+        value = getattr(spec, name)
+        if value is not None:
+            reason = "a switchback is analysed once, as a whole"
+            shown = value if isinstance(value, str | float) else getattr(value, "kind", None)
+            refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
+    for metric in spec.metrics or ():
+        _check_metric(metric, spec.design)
+
+
+def _check_metric(metric: Metric, design: Schedule) -> None:
+    call = written(metric)
+    if metric.kind not in ("mean", "conversion", "ratio") or metric.band is not None:
+        reason = "a switchback compares means, conversions and ratios"
+        refuse(
+            "unsupported",
+            field="metrics",
+            value=metric.name,
+            route=f"without {call}",
+            reason=reason,
+        )
+    for name, unset in OPTIONS.items():
+        if (value := getattr(metric, name)) != unset:
+            reason = "a switchback has no estimate with it"
+            route, shown = f"{call} without {name}=", getattr(value, "kind", value)
+            refuse("unsupported", field=name, value=shown, route=route, reason=reason)
+    check_judged(metric)
+    if metric.adjusted and (metric.kind != "mean" or len(metric.covariates) > 1):
+        reason = "a forecast adjusts a mean, one forecast each"
+        value, route = ", ".join(metric.covariates), f"{call} without covariate="
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    if metric.kind == "ratio" and metric.outcome == metric.denominator:
+        reason, route = (
+            "a column over itself is always 1",
+            written(metric, other=metric.denominator),
+        )
+        refuse(
+            "conflicting_option", field="metrics", value=metric.outcome, route=route, reason=reason
+        )
+    _check_missing(metric, design)
+    used = {design.unit: "unit", design.arm: "arm"}
+    used |= {design.time: "time"} if design.time else {v: k for k, v in design.places().items()}
+    for column in metric.columns:
+        if column in used:
+            reason, route = f"it is the {used[column]} column", written(metric, other=column)
+            refuse("conflicting_option", field="metrics", value=column, route=route, reason=reason)
+
+
+def check_judged(metric: Metric) -> None:
+    """Refuse a role or a margin that no switchback has a test for."""
+    if metric.margin_lift is not None:
+        route = written(metric, "margin_diff=<a loss in its units>") + " without margin_lift="
+        reason, value = "a switchback is tested on the difference", metric.margin_lift
+        refuse("unsupported", field="margin_lift", value=value, route=route, reason=reason)
+    if metric.role == "secondary":
+        reason = "a switchback selects no metrics together"
+        route = f"{written(metric)} without role=, or as a primary"
+        refuse("unsupported", field="role", value=metric.role, route=route, reason=reason)
+
+
+def _check_missing(metric: Metric, design: Schedule) -> None:
+    """An absent row can mean zero only where a log says that its period was run (§7)."""
+    call, code = f"{written(metric)} without missing=", "unsupported"
+    if metric.missing == "skip":
+        reason = "a period cannot be left out of a schedule"
+        refuse(code, field="missing", value="skip", route=call, reason=reason)
+    if metric.missing == "zero" and design.log is design.arms is None:
+        reason = "without a log an absent row may be a period that was not run"
+        refuse(code, field="missing", value="zero", route=call, reason=reason)
+
+
+def panel_of(data: object, design: Schedule, metrics: Sequence[Metric]) -> Panel:
+    """The data as a Panel, forecasts included, after every refusal of its schedule."""
+    source = outside = None
+    if is_ibis_table(data):
+        from incr.switchback.warehouse import gathered  # Ibis takes most of a second to load
+
+        data, metrics, source, outside = gathered(data, design, metrics)
+    panel = read_panel(data, design, metrics)
+    admit(panel)
+    panel = replace(panel, source=source, outside=outside or panel.outside)
+    return with_forecasts(panel, data, design)
+
+
+def reduced(data: object, metric: Metric, spec: Spec) -> Panel:
+    """A pilot reduced to one metric's exact period values, after every refusal of its data."""
+    spec.names()  # refuses a column declared twice, or a call without a metric
+    return panel_of(data, spec.design, (metric,))
+
+
+def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
+    """The table on its schedule, with every estimate made: a number no float holds is refused
+    here, before any test.
+    """
+    spec.names()  # refuses a column declared twice, or a call without a metric
+    panel = panel_of(data, spec.design, spec.metrics)
+    law = panel.law
+    found = {
+        (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
+    }
+    tested: dict[str, set[str]] = {}
+    for metric in spec.metrics:
+        test = first_test(metric, spec, len(law.treatments))
+        for arm in law.treatments:
+            if row.untested(found[metric.name, arm], test) is None:
+                tested.setdefault(arm, set()).add(found[metric.name, arm].method)
+    remote = is_ibis_table(data)
+    return Reading(
+        metrics=spec.metrics,
+        control=law.control,
+        arms=_arms(panel),
+        moments={},
+        notes=row.notes(panel, tested),
+        backend=None if remote else str(open_table(data).implementation),
+        source=panel.source,
+        payload=(panel, found),
+    )
+
+
+def _arms(panel: Panel) -> Arms:
+    """What the arm-size check reads: only a coin leaves the number of windows to chance."""
+    law = panel.law
+    names = (law.control, *law.treatments)
+    sizes = {arm: windows(panel, arm)[: 1 if law.shared else None] for arm in names}
+    held = {arm: int(size.sum()) for arm, size in sizes.items()}
+    if not law.coin:
+        return Arms(held, unchecked="fixed_by_design")
+    return Arms(
+        held,
+        shares={law.control: law.control_chance, **law.probability_treated},
+        scheme="independent",
+    )
+
+
+def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
+    """A metric's comparison of every treatment arm with control; none belongs to the whole call."""
+    if metric is None:
+        return []
+    panel, estimates = reading.payload
+    (measure,) = (one for one in panel.measures if one.name == metric.name)
+    found = []
+    for arm in panel.law.treatments:
+        one = estimates[metric.name, arm]
+        lacks = [name for name in (panel.law.control, arm) if name in measure.unobserved]
+        notes = [row.gap_note(metric, name, measure.unobserved[name], panel) for name in lacks]
+        if one.reason is None:
+            notes += row.few_events(panel, measure, arm)
+        cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
+        found.append(Cell(Key(metric.name, arm), cut, notes=tuple(notes)))
+    return found
+
+
+def _level(found: SwitchbackEstimate) -> float | None:
+    """Control's average, where the estimate comes with one that a float holds."""
+    return None if found.control is None or found.point is None else nearest(found.control.level)
+
+
+def baseline(data: object, metric: Metric, spec: Spec) -> object:
+    """A pilot on a schedule as what sizing plans from."""
+    from incr.switchback import planning  # an analysis does not load the solvers
+
+    return planning.baseline(data, metric, spec)
+
+
+def solve(request: object) -> object:
+    """The size, the power or the smallest effect of a switchback."""
+    from incr.switchback import planning
+
+    return planning.solve(request)
+
+
+def load(saved: Mapping[str, object]) -> Schedule:
+    """A schedule inside a saved spec or result."""
+    return schedule.from_dict(saved)
