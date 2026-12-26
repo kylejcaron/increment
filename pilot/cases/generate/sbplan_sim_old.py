@@ -3268,5 +3268,415 @@ def _() -> Any:
     )
 
 
+@call("directed.conversion_effect_per_arm", "Conversion arms with different treated risks")
+def _() -> Any:
+    """Arms that share a treated risk draw their windows together; other arms draw in turn."""
+    unit, block = conversion_several_unit(), conversion_several_shared()
+    options = {"metrics": CONVERSION}
+    return {
+        **each(
+            {
+                "unit_different": lambda: size({"B": 0.2, "C": 0.3}, unit, CONVERTED, **options),
+                "unit_equal": lambda: size({"B": 0.2, "C": 0.2}, unit, CONVERTED, **options),
+                "unit_one_number": lambda: size(0.2, unit, CONVERTED, **options),
+                "unit_opposite_arm_C": lambda: size(
+                    {"B": 0.3, "C": -0.2}, unit, CONVERTED, arm="C", **options
+                ),
+                "unit_other_arm_past_one": lambda: size(
+                    {"B": 0.2, "C": 0.9}, unit, CONVERTED, arm="B", **options
+                ),
+            },
+            unit,
+        ),
+        "shared_different": told(
+            lambda: size({"B": 0.3, "C": 0.2}, block, CONVERTED, **options), block
+        ),
+    }
+
+
+@call("directed.paired_sides", "Paired orders judged on one side, and against a shifted null")
+def _() -> Any:
+    unit, block = conversion_paired_unit(), conversion_paired_shared()
+
+    def plan(side: str) -> Any:
+        return AnalysisPlan(primary=["converted"], alternative=side, alpha=0.1)
+
+    guard = AnalysisPlan(
+        primary=["visits"], guardrails=[ExperimentMetric(metric="converted", margin_abs=0.1)]
+    )
+
+    def declared(direction: str) -> list[Any]:
+        metric = MetricSpec(name="converted", type="conversion", preferred_direction=direction)
+        return [metric, OTHER]
+
+    settings = {"sizes": (6, 30), "effects": (-0.2, 0.0, 0.2), "repetitions": 256, "seed": 3}
+    out: dict[str, Any] = {}
+    for name, pilot in (("unit", unit), ("shared", block)):
+        for side in ("greater", "less"):
+            out[f"{name}_{side}"] = curve(pilot, plan(side), metrics=CONVERSION, **settings)
+        for direction in ("increase", "decrease"):
+            out[f"{name}_guardrail_{direction}"] = curve(
+                pilot, guard, metrics=declared(direction), **settings
+            )
+    out["smallest_guardrail"] = told(
+        lambda: smallest(40, unit, guard, metrics=declared("increase")), unit
+    )
+    return out
+
+
+@call("directed.one_replicate_pilots", "Hand-built pilots of one store, one cycle or one block")
+def _() -> Any:
+    """``from_pilot`` needs two replicates; a hand-built pilot does not. A choice among one
+    draws nothing from the stream."""
+    unit, block = fixed(4, 2, "unit_cycle"), fixed(3, 1, "shared_block")
+    options = {"sizes": (3, 12), "effects": (1.0, 3.0), "repetitions": 128, "seed": 5}
+    names = {"control_group": "A", "treatment_group": "B", "delta_ref": {"B": 0.0, "C": 0.0}}
+    several_arms = fixed(4, {"B": 1, "C": 1}, "unit_cycle")
+    one_store = specified(unit, 1, 4)
+    return {
+        "one_store": curve(one_store, ORDERS, **options),
+        "one_store_other_cycles": curve(one_store, ORDERS, cycles=3, **options),
+        "one_cycle_run_for_three": curve(specified(unit, 5, 1), ORDERS, cycles=3, **options),
+        "one_store_one_cycle": curve(specified(unit, 1, 1), ORDERS, cycles=6, **options),
+        "one_store_several_arms": curve(specified(several_arms, 1, 3, **names), ORDERS, **options),
+        "one_block": curve(specified(block, 2, 1), ORDERS, **options),
+        "one_store_size": told(lambda: size(3.0, one_store, ORDERS), one_store),
+    }
+
+
+@call("directed.guardrail_over_arms", "A guardrail keeps the plan's whole level on every arm")
+def _() -> Any:
+    pilot = several_unit_pilot()
+    plan = AnalysisPlan(
+        primary=["visits"], guardrails=[ExperimentMetric(metric="orders", margin_abs=1.0)]
+    )
+    metrics = [MetricSpec(name="orders", preferred_direction="increase"), OTHER]
+    return {
+        "grid": judged(pilot, plan, metrics, sizes=(8, 20)),
+        **each(
+            {
+                "size": lambda: size(0.5, pilot, plan, metrics=metrics),
+                "smallest": lambda: smallest(10, pilot, plan, metrics=metrics),
+            },
+            pilot,
+        ),
+        "split_over_three_primaries_and_two_arms": judged(
+            pilot,
+            AnalysisPlan(primary=["orders", "visits", "basket"], alpha=0.1),
+            [MetricSpec(name="orders"), OTHER, THIRD],
+        ),
+    }
+
+
+@call("directed.small_levels", "Levels near the end of what each step can hold")
+def _() -> Any:
+    """The first effect step takes a normal quantile at one minus the tail, which reads 1.0
+    once the tail is at or below 2**-54; the sizes need no such quantile."""
+    unit, rate = unit_pilot(), conversion_paired_unit()
+
+    def level(alpha: float, side: str = "two-sided", metric: str = "orders") -> Any:
+        return AnalysisPlan(primary=[metric], alpha=alpha, alternative=side)
+
+    out: dict[str, Any] = {
+        f"smallest_{alpha!r}": told(lambda alpha=alpha: smallest(30, unit, level(alpha)), unit)
+        for alpha in (1e-12, 3e-16, 1e-16)
+    }
+    out["smallest_one_sided_1e-16"] = told(
+        lambda: smallest(30, unit, level(1e-16, "greater")), unit
+    )
+    out["size_1e-16"] = told(lambda: size(4.0, unit, level(1e-16)), unit)
+    grid_options = {"sizes": (12, 60), "repetitions": 128, "seed": 2}
+    for alpha in (0.499, 1e-310, 5e-324):
+        for side in ("greater", "less"):
+            effects = (4.0,) if side == "greater" else (-4.0,)
+            out[f"mean_{side}_{alpha!r}"] = curve(
+                unit, level(alpha, side), effects=effects, **grid_options
+            )
+            out[f"paired_{side}_{alpha!r}"] = curve(
+                rate,
+                level(alpha, side, "converted"),
+                metrics=CONVERSION,
+                effects=(0.4,) if side == "greater" else (-0.4,),
+                **grid_options,
+            )
+    out["one_sided_half"] = refused(unit, level(0.5, "greater"))
+    return out
+
+
+@call("directed.named_single_arm", "A one-arm count given by name fails only when a study is drawn")
+def _() -> Any:
+    names = {"control_group": "A", "treatment_group": "B"}
+    design = fixed(4, {"B": 2}, "unit_cycle")
+    mean, rate = specified(design, 6, 5, **names), declared_risk(design, 6, 5, 0.4, **names)
+    converted = {"metrics": CONVERSION}
+    return {
+        "size": told(lambda: size(1.0, mean, ORDERS), mean),
+        "size_not_favorable": told(lambda: size(0.0, mean, ORDERS), mean),
+        "smallest": told(lambda: smallest(12, mean, ORDERS), mean),
+        "conversion_size": told(lambda: size(0.2, rate, CONVERTED, **converted), rate),
+        "conversion_grid": refused(rate, CONVERTED, effects=(0.1,), **converted),
+    }
+
+
+@call("directed.arm_order", "Arms listed in another order give the same plan")
+def _() -> Any:
+    shift = {"B": 0.0, "C": 0.0}
+    names = {"control_group": "A", "treatment_group": "B", "delta_ref": shift}
+    one, other = (
+        specified(fixed(5, counts, "unit_cycle"), 5, 4, **names)
+        for counts in ({"B": 2, "C": 1}, {"C": 1, "B": 2})
+    )
+    late = {"control_group": "Z", "treatment_group": "B", "delta_ref": shift}
+    options = {"sizes": (6, 12), "effects": (1.0, 3.0), "repetitions": 128, "seed": 5}
+    first, second = (curve(b, ORDERS, **options) for b in (one, other))
+    return {
+        "as_listed": first,
+        "same_points": first["points"] == second["points"],
+        # The control's name sorts last here and first above: the draw does not read it.
+        "control_sorts_last": curve(
+            specified(fixed(5, {"B": 2, "C": 1}, "unit_cycle"), 5, 4, **late), ORDERS, **options
+        ),
+        "effects_listed_by_arm": curve(
+            one,
+            ORDERS,
+            sizes=(6,),
+            effects={"C": (3.0, 1.0), "B": (2.0,)},
+            repetitions=128,
+            seed=5,
+        ),
+    }
+
+
+@call("directed.ceilings_by_design", "The window budget counts arms and, for a rate, the roster")
+def _() -> Any:
+    unit, block = several_unit_pilot(), several_shared_pilot()
+    wide = declared_risk(fixed(4, 2, "shared_block"), 2000, 6, 0.4)
+    return {
+        "several_arms_stores": told(lambda: size(0.0001, unit, ORDERS, cycles=8000), unit),
+        "several_arms_cycles": told(lambda: size(0.0001, unit, ORDERS, units=1000), unit),
+        "several_arms_blocks": told(lambda: size(0.0001, block, ORDERS), block),
+        "shared_rate": {
+            key: value
+            for key, value in told(
+                lambda: size(0.0001, wide, CONVERTED, metrics=CONVERSION), wide
+            ).items()
+            if key != "baseline"
+        },
+    }
+
+
+@call("directed.effect_lost_in_a_large_null", "A margin so large that small steps vanish into it")
+def _() -> Any:
+    """At a margin of 1e17 neighbouring effects are 16 apart, so distinct steps can name one
+    effect."""
+    pilot = unit_pilot()
+    plan = AnalysisPlan(
+        primary=["visits"], guardrails=[ExperimentMetric(metric="orders", margin_abs=1e17)]
+    )
+    metrics = [MetricSpec(name="orders", preferred_direction="increase"), OTHER]
+    return told(lambda: smallest(12, pilot, plan, metrics=metrics), pilot)
+
+
+@call("directed.plans_refused", "Plan options the compiled rule cannot follow, and a neutral side")
+def _() -> Any:
+    pilot = unit_pilot()
+    orders = MetricSpec(name="orders")
+    up = MetricSpec(name="orders", preferred_direction="increase")
+    neutral = MetricSpec(name="orders", preferred_direction="neutral")
+    guard = AnalysisPlan(
+        primary=["visits"], guardrails=[ExperimentMetric(metric="orders", margin_abs=1.0)]
+    )
+    override = ExperimentMetric(metric="orders", decision_method={"name": "unadjusted"})
+    return {
+        "q": refused(pilot, AnalysisPlan(primary=["orders"], q=0.2)),
+        "override": refused(pilot, AnalysisPlan(primary=[override])),
+        "against_the_direction": refused(
+            pilot, AnalysisPlan(primary=["orders"], alternative="less"), metrics=[up]
+        ),
+        "neutral_primary_less": judged(
+            pilot, AnalysisPlan(primary=["orders"], alternative="less"), [neutral]
+        ),
+        "neutral_guardrail": refused(pilot, guard, metrics=[neutral, OTHER]),
+        "another_metric_unassigned": refused(pilot, ORDERS, metrics=[orders, OTHER]),
+        "no_plan_duplicate": refused(pilot, None, metrics=[orders, orders]),
+    }
+
+
+@call("directed.which_refusal_wins", "Requests with two faults: the one reported")
+def _() -> Any:
+    unit, block = unit_pilot(), shared_pilot()
+    rate = declared_risk(fixed(4, 2, "unit_cycle"), 6, 5, 0.4)
+    coin_unit = declared_risk(coin("unit_cycle"), 2, 3, 0.4)
+    coin_shared = declared_risk(coin("shared_block"), 2, 3, 0.4)
+    control_as_arm = specified(
+        fixed(4, {"B": 1, "C": 1}, "unit_cycle"), 3, 2, control_group="B", treatment_group="C",
+        delta_ref={"B": 1.0, "C": 1.0},
+    )  # fmt: skip
+    converted = {"metrics": CONVERSION}
+    nan = math.nan
+
+    def sized(*args: Any, **options: Any) -> Any:
+        return attempt(lambda: size(*args, **options).status)
+
+    def least(*args: Any, **options: Any) -> Any:
+        return attempt(lambda: smallest(*args, **options).status)
+
+    def pilot(**changes: Any) -> Any:
+        """A four-store pilot with named faults, as a mean or a conversion."""
+        design = changes.pop("assignment", fixed(4, 2, "unit_cycle"))
+        kind = changes.pop("kind", SwitchbackTrajectoryBaseline)
+        drawn = labels(fixed(4, 2, "unit_cycle"), 4, 3)
+        options = {
+            "assignment": design,
+            "metric": "orders",
+            "control_group": "control",
+            "treatment_group": "treatment",
+            "roster": roster(4),
+            "observed": totals(drawn, UNIT_SHIFTS),
+            "treated": masks(drawn, fixed(4, 2, "unit_cycle")),
+            "delta_ref": 2.0,
+            **changes,
+        }
+        return attempt(lambda: kind.from_pilot(**options))
+
+    drawn = labels(fixed(4, 2, "unit_cycle"), 4, 3)
+    marks, values = masks(drawn, fixed(4, 2, "unit_cycle")), totals(drawn, UNIT_SHIFTS)
+    two = copy.deepcopy(marks)
+    two[0][0][0] = 2
+    three = copy.deepcopy(marks)
+    three[0][0] = [1, 1, 1, 0]
+    text = copy.deepcopy(values)
+    text[0][0][0] = "many"
+    never = [[[1, 1, 0, 0] for _ in range(3)] for _ in range(4)]
+    return {
+        "grid": {
+            "baseline_and_plan": refused(None, "orders"),
+            "plan_and_metrics": refused(unit, "orders", metrics=["visits"]),
+            "metrics_and_cycles_on_shared": refused(block, ORDERS, metrics=["visits"], cycles=3),
+            "coin_and_cycles": refused(coin_unit, CONVERTED, cycles=0, **converted),
+            "coin_shared_and_target": refused(
+                coin_shared, CONVERTED, effects=(0.1,), target_power=2.0, **converted
+            ),
+            "cycles_on_shared_and_target": refused(block, cycles=3, target_power=nan),
+            "cycles_and_control_as_arm": refused(control_as_arm, cycles=0),
+            "control_as_arm_and_target": refused(control_as_arm, target_power=2.0),
+            "target_and_mc_error": refused(unit, target_power=nan, mc_error=nan),
+            "target_range_and_mc_error": refused(unit, target_power=2.0, mc_error=nan),
+            "target_and_repetitions": refused(unit, target_power=2.0, repetitions=0),
+            "repetitions_and_seed": refused(unit, repetitions=0, seed=-1),
+            "seed_and_sizes": refused(unit, seed=-1, sizes=8),
+            "sizes_and_effects": refused(unit, sizes=8, effects=1.0),
+            "effects_and_empty_sizes": refused(unit, sizes=(), effects=(nan,)),
+            "empty_effects_and_size_one": refused(unit, sizes=(1,), effects=()),
+            "size_one_and_budget": refused(unit, sizes=(1, 70000)),
+            "budget_and_repetitions": refused(unit, sizes=(70000,), repetitions=2**53 + 1),
+            "repetitions_and_duplicates": refused(unit, sizes=(8, 8), repetitions=2**53 + 1),
+            "duplicates_and_domain": refused(
+                rate, CONVERTED, sizes=(8, 8), effects=(0.9,), **converted
+            ),
+            "domain_and_mc_error": refused(
+                rate, CONVERTED, effects=(0.9,), mc_error=5e-324, **converted
+            ),
+        },
+        "size": {
+            "plan_and_target": sized(1.0, unit, "orders", target_power=2.0),
+            "target_and_arm": sized(1.0, unit, ORDERS, target_power=2.0, arm="B"),
+            "arm_and_axes": sized(1.0, unit, ORDERS, arm="B", units=6, cycles=4),
+            "axes_and_effect": sized(nan, unit, ORDERS, units=6, cycles=4),
+            "units_and_effect": sized(nan, unit, ORDERS, units=1),
+            "zero_effect_past_budget": sized(0.0, unit, ORDERS, units=40000),
+            "zero_effect_on_a_coin": sized(0.0, coin_unit, CONVERTED, **converted),
+            "wrong_side_outside_domain": sized(
+                0.9, rate, AnalysisPlan(primary=["converted"], alternative="less"), **converted
+            ),
+            "budget_and_domain": sized(0.9, rate, CONVERTED, units=40000, **converted),
+        },
+        "smallest": {
+            "target_and_arm": least(12, unit, ORDERS, target_power=2.0, arm="B"),
+            "arm_and_n": least(1, unit, ORDERS, arm="B"),
+            "n_and_cycles_on_shared": least(1, block, ORDERS, cycles=3),
+            "n_and_cycles": least(1, unit, ORDERS, cycles=0),
+            "budget_outside_domain": least(
+                70000, declared_risk(fixed(4, 2, "unit_cycle"), 6, 5, 1.0), CONVERTED, **converted
+            ),
+        },
+        "from_pilot": {
+            "assignment_and_treated": pilot(assignment=None, treated={"treatment": marks}),
+            "treated_and_named_arm": pilot(
+                assignment=fixed(4, {"B": 2}, "unit_cycle"), treated={"B": marks}
+            ),
+            "ragged_treated_and_coin": pilot(
+                assignment=coin("unit_cycle"), treated=[marks[0], marks[1][:1]]
+            ),
+            "coin_and_shape": pilot(assignment=coin("unit_cycle"), observed=values[:2]),
+            "shape_and_roster": pilot(observed=values[:2], roster="ab"),
+            "roster_and_indicator": pilot(roster="abcd", treated=two),
+            "indicator_and_shift": pilot(treated=two, delta_ref=nan),
+            "counts_and_support": pilot(treated=[three[0], *never[1:]]),
+            "support_and_shift": pilot(treated=never, delta_ref=nan),
+            "shift_and_totals": pilot(observed=text, delta_ref=nan),
+            "totals_and_groups": pilot(observed=text, treatment_group="control"),
+            "groups_and_metric": pilot(treatment_group="control", metric=""),
+            "groups_and_roster": pilot(treatment_group="control", roster=["a", "a", "b", "c"]),
+            "not_binary_and_groups": pilot(
+                kind=SwitchbackConversionBaseline, treatment_group="control"
+            ),
+            "shift_and_not_binary": pilot(kind=SwitchbackConversionBaseline, delta_ref=nan),
+        },
+        "hand_built": {
+            "shift_and_unknown_field": attempt(
+                lambda: specified(fixed(4, 2, "unit_cycle"), 3, 2, delta_ref=nan, note="x")
+            ),
+            "groups_and_roster": attempt(
+                lambda: specified(
+                    fixed(4, 2, "unit_cycle"), 3, 2, treatment_group="control",
+                    roster=("b", "a", "c"),
+                )
+            ),
+            "roster_and_shape": attempt(
+                lambda: specified(fixed(4, 2, "unit_cycle"), 3, 2, roster=("b", "a"))
+            ),
+            "coin_and_shape": attempt(lambda: specified(coin("unit_cycle"), 3, 2, roster=("a",))),
+        },
+    }  # fmt: skip
+
+
+@call("directed.effect_bisection_at_target", "A bisected effect whose power equals the target")
+def _() -> Any:
+    """At an offset of 1e30 the first steps are 1.0 and 2.0 whatever the target. Halfway, 871 of
+    1,024 studies reject: a target of 871/1024 is met there, and one of 872/1024 is not."""
+    assignment = fixed(4, 2, "unit_cycle")
+    arms = labels(assignment, 6, 5)
+    pilot = with_totals(totals(arms, UNIT_SHIFTS, offset=10**30), assignment, arms)
+    return each(
+        {
+            f"target_{hits}_of_1024": (
+                lambda hits=hits: smallest(12, pilot, ORDERS, target_power=hits / 1024)
+            )
+            for hits in (871, 872)
+        },
+        pilot,
+    )
+
+
+@call("directed.ceiling_by_luck", "A ceiling reported although the largest size reaches the target")
+def _() -> Any:
+    """One pass of 256 studies at the sixteen-block limit falls short of 0.72; a grid at the
+    same design clears it."""
+    pilot = short_shared()
+    return {
+        "search": told(lambda: size(2.4, pilot, ORDERS, target_power=0.72), pilot),
+        "grid": curve(
+            pilot,
+            ORDERS,
+            sizes=(16,),
+            effects=(2.4,),
+            target_power=0.72,
+            repetitions=16384,
+            seed=1,
+        ),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
