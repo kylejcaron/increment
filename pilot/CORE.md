@@ -51,6 +51,8 @@ Written first, because every lane builds against them.
 | `metrics.py`, `design.py`, `spec.py` | every option on the API page as plain values; the checks that need no data and belong to no unit; save and load |
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
 | `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
+| `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
+| `statistics.py` | `incr.custom`: a function of the user's own, run on the arms' values |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
 | `reading.py` | dataframes to a `Reading`: clusters, unassigned units, missing values, `cap` and `floor`, a summary the user built |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
