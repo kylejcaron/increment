@@ -21,6 +21,7 @@ How many units an experiment needs when it may stop at any of its looks, what po
 | Input | From | Used for |
 |---|---|---|
 | `m`, `v`, whether the metric is a rate, the covariate's correlation, the absorbed share, uptake, the share analysed | `Baseline`, planning note §1 | `v` after covariate and factor; `r`; the units a look counts |
+| the skewness of what a unit adds to the average | `Baseline.skewness`, from past users or typed; of a rate from the rate | the units a look compares (§2.4) |
 | `K` | `Sequential(looks=)`, 14 | the schedule |
 | method, `baseline_rate` | `Sequential` | which boundary |
 | `α`, side, `x0`, whether the test is a member of a family | the spec, for the metric's role | the boundary |
@@ -40,11 +41,11 @@ The looks note §2.2, read at look `k` with the tuning made for the last look: w
 
 `a` is `α` for a two-sided test and for any member of a family, `2α` for a one-sided test alone (`ps:685-707`, `pc:2058-2078`; ran `guide.one_sided_boundaries`). The boundary has two sides whatever the test's: crossing the one it does not look for stops the experiment and is no detection.
 
-**The schedule.** `t_k = k / K`: looks after equal numbers of units. Both arms grow in proportion, so the share of the units and the share of the information are one number, and the boundary is the one a look will really use. Then `c_k` depends on `α`, `K` and the side alone.
+**The schedule.** `t_k = k / K`: looks after equal numbers of units. Both arms grow in proportion, so where a look compares all units (§2.4 has the other case) the share of the units and the share of the information are one number, and the boundary is the one a look will really use. Then `c_k` depends on `α`, `K` and the side alone.
 
 Today rounds each look up to whole units, `max(2, ⌈k n_t / K⌉)` for treatment and the same rule for control (`ps:136-147`, `sh:44`), merges looks with equal counts, and puts look `j` at `V_K / V_j`, the ratio of the variances (`ps:150-164`). Over 600 random plans the rounding moved the planned size of an arm by one unit in 45 and never by more. Without it power rises with every unit, which §5 needs.
 
-**The floor.** A look with fewer than 20 units in the smaller arm gives no verdict (ruled; the looks report §4), so it is left out: the first look is the smallest `k` with `min(n_c, n_t) · k / K >= 20`, and arms of fewer than 20 units are refused. Today counts looks from 2 units (`pc:1748`).
+**The floor.** A look with fewer than 20 units in the smaller arm gives no verdict (ruled; the looks report §4), twice as many for each tenth of the level: 40 at 0.005 (`boundary.least`). So it is left out: the first look is the smallest `k` with `min(n_c, n_t) · k / K` at that floor, and smaller arms are refused. Today counts looks from 2 units (`pc:1748`).
 
 ### 2.2 The drift
 
@@ -65,6 +66,24 @@ The look tests the gap, not the logarithm. The two agree to first order at equal
 ### 2.3 Metric kinds
 
 A ratio's `v` is that of its unit's linear part, a covariate multiplies `v` by `1 - ρ²`, an absorbed factor by `1 - share`, an encouragement enters through `r`: all planning note §1. Nothing more is special to looks.
+
+### 2.4 Skewed values in unequal arms: new
+
+There a look compares all of the smaller arm with a part of the larger one, since the gap of all units is skewed and gives false alarms (`_level_arms`; the looks report §14). A plan counts what will be compared.
+
+1. **Skewness of both arms together**, each around its own mean, as a look measures it. With `f² = v_t / v` (§2.2), `g_c` and `g_t` the skewness of the arms and `w_c`, `w_t` their shares of `N`:
+
+   `g = (w_c g_c + w_t g_t f³) / (w_c + w_t f²)^1.5`
+
+   For a mean or a ratio `g_c = g_t`, the baseline's; for a rate `p` it is `(1 - 2p) / √(p (1 - p))`, each arm at its own rate.
+2. **Units compared at look `k`** (`_compared`). Let `s = t_k min(n_c, n_t)`. The skewness of the gap between `s` and `m` such units is `|g| (m - s) / √(s m (s + m))`, which rises with `m`. The larger arm gives the `m` at which it is 0.04 (`boundary.ADMITTED`), or all of its `t_k max(n_c, n_t)` when that is fewer. With `h = s (0.04 / g)²`: `m = s (2 + h + √(h (h + 8))) / (2 (1 - h))`, and no limit from `h = 1` on. Equal arms and symmetric values are compared whole.
+3. **Information.** With `a_k`, `u_k` the units of control and treatment compared, a look knows `I_k = 1 / (v_t / u_k + r0² v / a_k)`. Units once compared stay so, but for noise in the measured skewness; then the gap at one look has, with that at a later one, the variance of the later as covariance, and `S` of §4 has independent steps in the share `I_k / I_K`. That share takes the place of `t_k` in §4, steps 1 to 4 (`Limits.shares`).
+4. **Boundary.** `c_k²` of §2.1 with `y = x* (a_k + u_k) / (a_K + u_K)`: read at the units compared, narrowest at those of the last look. The drift is `z = m (r - r0) √I_K`.
+5. **Units on average** count all that have come, compared or not: `t_k` in step 5 of §4 stays (`Limits.came`).
+
+A plan at unequal shares for a mean or a ratio whose baseline has no skewness (typed without it, from a `Summary`, or from a large warehouse table) takes the values to be symmetric, and says so with the note `skewness_unknown`.
+
+Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; and an arm with one value takes the other's spread. §7 has what they amount to.
 
 ## 3. The exact method: new
 
@@ -107,6 +126,7 @@ Today's own numbers carry certificates (interval bounds on the quadrature, `ps:4
 - Two-sided: the paths that never stop fill a set that is convex and symmetric, whose chance falls as the drift grows (Anderson, Proc. AMS 6, 1955, 170-176).
 - One-sided: raising the drift raises every path, so one that first left above still does.
 - The floor only adds looks as arms grow.
+- Where units are held back (§2.4) the larger arm's part rises with the units, but a larger increase also raises the skewness of both arms together and so lowers it. No argument covers that; it was computed: 67,200 powers over skewness -2 to 33, rates 0.01 to 0.9, shares 0.02 to 0.98, 1, 5 and 14 looks and each side, and none falls by more than 3e-12 from one size or lift to the next (`held/rises.py`).
 
 So bisection finds the first size and the smallest lift, by the planning note's search. For the exact method the cost of the prior moves too; there it was checked on each size from 20 to 499 of three plans, where power fell only below 0.0022, less than any level a plan asks for.
 
@@ -116,9 +136,9 @@ So bisection finds the first size and the smallest lift, by the planning note's 
 | power | §4 at the arms given |
 | smallest lift | the first beyond the null with the power, on the tested side; upwards for a two-sided test |
 
-**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units analysed in both arms at the planned size; for the exact method as it was.
+**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units of both arms that the last look compares (§2.4). These are all units analysed at the planned size, but for skewed values in unequal arms, where they are fewer: 220 of 940 for an exponential metric halved in a 10% canary. For the exact method it is as it was; for a conversion with `method="exact"` in an asymptotic plan, all units analysed.
 
-**How much more than one look.** Under §2 the ratio of the sizes with and without looks depends on `α`, side, power and `K` alone. Largest number / average number, over the units of one test at the end, at equal shares and a small lift:
+**How much more than one look.** Where all units are compared, the ratio of the sizes with and without looks depends on `α`, side, power and `K` alone. Largest number / average number, over the units of one test at the end, at equal shares and a small lift:
 
 | `α`, side, power | 1 look | 2 | 4 | 7 | 14 | 28 | 100 | 256 |
 |---|---|---|---|---|---|---|---|---|
@@ -134,13 +154,14 @@ From 256 to 1,000 looks the size falls by another 1.2%, which is why 256 is the 
 
 ## 6. Refusals
 
-The spec's own rules (clusters, a prior, a quantile, several arms under the asymptotic method, several covariates, `margin_diff`, one-sided uptake) are the looks note §7 and come first, when the spec is made. Then the planning note's, then:
+The spec's own rules (clusters, a prior, a quantile, several arms under the asymptotic method, several covariates, `margin_diff` under the exact method or with an encouragement, one-sided uptake) are the looks note §7 and come first, when the spec is made. Then the planning note's, then:
 
 | Condition | Here | Today | |
 |---|---|---|---|
+| `margin_diff` under the asymptotic method: a look tests it, but it cannot be sized yet, with or without looks | `unsupported`, `margin_diff` | the spec is refused | read |
 | `looks` above 256 | `out_of_range`, `looks` | `power.boundary_crossing_quadrature`; answered when the counts merge into fewer looks | ran |
 | a lift above 10^6, or more than 10^12 units an arm | `out_of_range`, the planner's | answered | ran |
-| fewer than 20 units in an arm, asymptotic | `out_of_range`, `n_control` or `n_treatment` | below 2: `power.core.n_per_arm_min` | ran |
+| fewer units in an arm than the floor (§2.1), asymptotic | `out_of_range`, `n_control` or `n_treatment` | below 2: `power.core.n_per_arm_min` | ran |
 | `by=` | `unsupported`; the route drops `segments` too | plans a segment through the full constructor | ran |
 | the target is reached with no effect | `out_of_range`, `power` | `power.sequential_mde.design_search_minimum` | ran |
 | no lift reaches the target | `out_of_range`, `power` | `...unattainable`, `...unrepresentable`, `...decrease_unrepresentable`, `...compliance_unrepresentable` | ran |
@@ -154,7 +175,18 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 
 Units drawn, and read at every look by the unit's own test: the report has the table. Known-variance paths, 100,000 each, 56 plans (a mean and a 10% rate; 50%, 20%, 10%, 80% treated; lifts ±2% to ±50%): planned at 0.80, simulated 0.798 to 0.808.
 
+**Skewed values in unequal arms** (§2.4; `held/planned.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.796 to 0.993. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
+
+| Values, treated, change | Units planned | Power | Planned without the skewness | Power |
+|---|---|---|---|---|
+| exponential, 10%, -50% | 940 | 0.989 | 600 | 0.796 |
+| exponential, 10%, +20% | 6,200 | 0.804 | 5,170 | 0.639 |
+| exponential, 5%, +50% | 3,140 | 0.826 | 2,460 | 0.390 |
+| revenue, 10%, +50% | 42,170 | 0.818 | 32,950 | 0.532 |
+| 10% rate, 10%, -20% | 29,280 | 0.812 | | |
+
 What the plan does not know, and which way it errs:
+- A decrease that multiplies every value shrinks the spread, which the plan does not count on (§2.2): 0.84 to 0.99 for 0.80, with skewed values and without.
 - The variance is estimated at each look, so arms below about 100 units stop a little more often than planned: 0.83 for 0.80 at 63 per arm.
 - Exact method, small arms or few conversions: 0.81 to 0.93 for 0.80.
 - Below about ten units an arm the exact method's number is no guide: at one unit it says 0.05 where no verdict is possible.

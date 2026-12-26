@@ -7,6 +7,7 @@ one row per unit, which `incr.reading` then reads as it reads any table.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import MappingProxyType
 
 import ibis
 import numpy as np
@@ -70,6 +71,24 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
     """The sums for the analysis without `by` and by each of its columns, and for a trend."""
+    return _summed(data, spec, by, needs).summary()
+
+
+def pilot(data: object, spec: Spec) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]]]:
+    """The sums of one metric, and by arm those of the products of three of its columns, for how
+    skewed it is; without the latter by cluster or segment, and for a conversion without a covariate.
+    """
+    source = _summed(data, spec, None, {})
+    (metric,) = source.metrics
+    alone = source.cluster is None and not source.by
+    source.cubed = alone and (metric.kind != "conversion" or bool(metric.covariates))
+    return source.summary(), source.cubes
+
+
+def _summed(
+    data: object, spec: Spec, by: object, needs: Mapping[str, Needs]
+) -> "_LazyTable | _Exposed":
+    """The source of a summary, refused if it needs a value of every unit."""
     source = _source(data, spec, needs, split_by(by, spec), (spec.trend,) if spec.trend else ())
     if source.fetched:
         if spec.sequential is not None:
@@ -81,7 +100,7 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
         route = "incr.summarize(<the table as a dataframe>, ...) or incr.analyze(<the table>, ...)"
         refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
     source.kept = True
-    return source.summary()
+    return source
 
 
 def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
@@ -125,6 +144,8 @@ class _UnitStatement:
     units: object  # the step with a row per unit, its columns those of `UnitSteps.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
+    cubed = False  # whether products of three columns are summed too, and by arm what they came to
+    cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
 
     def __init__(
@@ -199,6 +220,7 @@ class _UnitStatement:
                 clustered=clustered,
                 uptake=self.uptake,
                 units=units,
+                cubed=self.cubed,
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
@@ -340,6 +362,7 @@ class _UnitStatement:
         self.ask()
         parts = self.answer()
         whole = parts["whole"].to_pylist()
+        self.cubes = self.sums.cubes(whole) if self.cubed else {}
         trends = {}
         for trend in self.trends:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]

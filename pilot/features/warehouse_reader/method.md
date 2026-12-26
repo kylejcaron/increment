@@ -133,6 +133,8 @@ With `n` units and values `x_j` (outcome, denominator, covariate, uptake, and up
 
 `c` need not be the mean exactly: `mean = c + r/n`, `Σ(x - mean)(y - mean) = q - r_x r_y / n`. Because residuals are added, an offset of 1e8 costs no digits; adding raw squares would lose all of them (ran: `edges.large_offset`). For 0/1 outcomes the number of ones is also counted, as a whole number.
 
+For the size of a coming experiment (`pilot` in `api.py`) the statement also adds up the products of any three columns' residuals. Each residual is first divided by its column's largest in the arm, and the sum multiplied back in Python: a cube of 1e120 is past every float, on which PostgreSQL ends the statement.
+
 ### 3.2 Limits and gaps
 
 A cap or floor is applied to the unit's total, after §2.4, and the units it touched are counted (note `winsor`). A gap in a covariate becomes 0, or the mean over *all* analysed units with a value, both arms together (`bld:1408-1412`; with a trigger today averages over every unit whose trigger fires before the certified cutoff, also after `H`, when it is not analysed), or withholds the metric.

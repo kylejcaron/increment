@@ -8,6 +8,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import product
 from typing import NoReturn
 
 import narwhals as nw
@@ -35,6 +36,9 @@ UNSURE = 0.57, 1.3  # the sizes needed over that planned, beyond which a plan sa
 MOST_FETCHED = 100_000  # units of a warehouse's table whose values are read to see their skew
 MOST_ALIKE = 0.999  # the largest correlation within clusters read from data
 NEAR_ZERO = 1e-6  # an average over its sd, below which no arms that are planned find a lift
+Cubes = Mapping[tuple[int, int, int], float]
+# by three columns of a `Moments`, in order: the sum over its units of the product of the residuals
+NO_CUBES: Mapping[str, Cubes] = {}
 ALONE = "(all)"  # the one arm of a table without arms
 
 
@@ -133,10 +137,10 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     summary = None
     if source_of(data):
         sums = spec.replace(metrics=(_without_covariates(metric),)) if fitted else spec
-        summary, control = _summed(data, sums)
-        many = summary.arms.units[control] > MOST_FETCHED
-        if many and not (clustered or fitted or uptake is not None):
-            return _of_sums(metric, control, summary.moments, summary)
+        enough = not (clustered or fitted or uptake is not None)  # for what is read of the units
+        summary, control, cubes = _summed(data, sums, cubes=enough)
+        if enough and summary.arms.units[control] > MOST_FETCHED:
+            return _of_sums(metric, control, summary.moments, summary, cubes)
     table, control = _pilot_table(data, spec, needs)
     metric = table.metrics[0]  # a warehouse has its own rule for a unit without a value
     known = _values(metric, table, control)
@@ -161,7 +165,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
             x = known[metric.covariates[0]]
             shared = float(_slope(metric, list(sums.values()), Fraction(found["average"])))
             bottom = known[metric.denominator].mean() if metric.kind == "ratio" else 1.0
-            left = score - (x - x.mean()) * (shared / bottom)
+            left = score - _centred(x) * (shared / bottom)
         skewness = None if metric.kind == "conversion" else _skewness(left)
         df = _settled(found["average"], score, left, skewness)
         found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
@@ -178,22 +182,72 @@ def values_of(data: object, metric: Metric, spec: Spec) -> tuple[np.ndarray, flo
 
 
 def _of_sums(
-    metric: Metric, control: str, sums: Mapping[Slice, Moments], summary: Summary
+    metric: Metric,
+    control: str,
+    sums: Mapping[Slice, Moments],
+    summary: Summary,
+    cubes: Mapping[str, Cubes] = NO_CUBES,
 ) -> dict[str, object]:
-    found = _unclustered(metric, control, _by_arm(sums))
+    arms = _by_arm(sums)
+    found = _unclustered(metric, control, arms)
+    skewness = None if metric.kind == "conversion" else _of_cubes(metric, control, arms, cubes)
+    if skewness is not None:
+        pilot = found["pilot"]
+        df = max(min(pilot.df, pilot.units / max(skewness**2, 1e-9)), 1.0)
+        found |= {"skewness": skewness, "pilot": replace(pilot, df=df)}
     return found | _shares(metric, control, found, summary)
+
+
+def _of_cubes(
+    metric: Metric, control: str, arms: Mapping[str, Moments], cubes: Mapping[str, Cubes]
+) -> float | None:
+    """What `_skewness` is of the scores, from the sums of products of three residuals.
+
+    A score is a weighted sum of the columns, whose cube those products give. None: not summed, or
+    past what a float holds.
+    """
+    held, products = arms[control], cubes.get(control)
+    span = range(len(held.names))
+    if not products or any(one is None or not math.isfinite(one) for one in products.values()):
+        return None
+    if any(not 1e-190 < covariance(held, j, j) < 1e190 for j in span if held.c2[j][j]):
+        return None  # a cube of such values is infinite or 0
+    by = Fraction(0)
+    if metric.kind == "ratio":
+        by = Fraction(mean(held)) / Fraction(mean(held, 1))
+    weights = [Fraction(1), -by][: len(metric.measured)]
+    weights += [-_slope(metric, list(arms.values()), by)] if metric.adjusted else []
+    off = [Fraction(one) / held.n for one in held.c1]  # from the residuals' centre to the mean
+    third = Fraction(0)
+    for i, j, k in product(span, repeat=3):
+        moved = Fraction(products[tuple(sorted((i, j, k)))])
+        moved -= sum(
+            off[a] * Fraction(held.c2[b][c]) for a, b, c in ((i, j, k), (j, i, k), (k, i, j))
+        )
+        moved += 2 * held.n * off[i] * off[j] * off[k]
+        third += weights[i] * weights[j] * weights[k] * moved
+    square = float(_spread(held, weights)) * (held.n - 1) / held.n
+    return round(float(third / held.n) / square**1.5, 9)
 
 
 def _by_arm(sums: Mapping[Slice, Moments]) -> dict[str, Moments]:
     return {key.arm: held for key, held in sums.items()}
 
 
-def _summed(data: object, spec: Spec) -> tuple[Summary, str]:
-    """The sums of a table or log in a warehouse, taken there, and its control arm."""
+def _summed(
+    data: object, spec: Spec, *, cubes: bool = False
+) -> tuple[Summary, str, Mapping[str, Cubes]]:
+    """The sums of a table or log in a warehouse, taken there, its control arm, and with `cubes` by
+    arm the sums that tell a skewness.
+    """
     data, spec = _with_arm(data, spec)
     names = spec.names(data.declares if _is_log(data) else None)
-    summary = summary_of(data, spec)
-    return summary, known_control(names["control"], summary.arms.units, names["arm"])
+    if cubes:
+        summary, products = _units.require(source_of(data), "pilot")(data, spec)
+    else:
+        summary, products = summary_of(data, spec), NO_CUBES
+    control = known_control(names["control"], summary.arms.units, names["arm"])
+    return summary, control, products
 
 
 def _is_log(data: object) -> bool:
@@ -294,10 +348,15 @@ def _values(metric: Metric, table: UnitTable, control: str) -> dict[str, np.ndar
 def _score(metric: Metric, average: float, known: Mapping[str, np.ndarray]) -> np.ndarray:
     """What each unit adds to the average over the others; of a ratio, by the delta method."""
     if metric.kind != "ratio":
-        return known[metric.outcome] - known[metric.outcome].mean()
+        return _centred(known[metric.outcome])
     below = known[metric.denominator]
-    score = (known[metric.outcome] - average * below) / below.mean()
-    return score - score.mean()
+    return _centred((known[metric.outcome] - average * below) / below.mean())
+
+
+def _centred(values: np.ndarray) -> np.ndarray:
+    """The values about their mean, twice: far from 0 the first mean is off by its rounding."""
+    values = values - values.mean()
+    return values - values.mean()
 
 
 def _fitted(

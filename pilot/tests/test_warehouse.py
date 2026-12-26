@@ -19,6 +19,7 @@ from ibis import _
 from incr import measure
 from incr.errors import IncrError
 from incr.result import ResultRow
+from incr.warehouse.api import pilot as sum_pilot
 from incr.warehouse.api import units as fetch_units
 
 from .warehouse_support import connect
@@ -835,6 +836,56 @@ def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
     spec = incr.Spec(control="a", metrics=[incr.mean("spend", covariate="shop")])
     rows, reads = fetch_units(data, spec)  # a category that the log names
     assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("y"),
+        incr.mean("y", covariate="before", cap=12.0),
+        incr.mean("y", covariate="gappy", covariate_missing="mean"),
+        incr.ratio("y", "w", covariate="before"),
+        incr.conversion("often", covariate="before"),
+    ],
+    ids=["mean", "capped", "filled", "ratio", "conversion"],
+)
+def test_the_products_of_three_columns_are_summed_with_the_rest(metric, con):
+    spec = incr.Spec(arm="arm", control="a", metrics=[metric])
+    found, cubes = sum_pilot(con.table("users"), spec)
+    alone = incr.summarize(con.table("users"), spec)
+    assert (found.arms, found.fills) == (alone.arms, alone.fills)
+    for at, held in alone.moments.items():  # a plain sum may end in another digit each time
+        assert (found.moments[at].names, found.moments[at].n) == (held.names, held.n)
+        assert np.array(found.moments[at].c2) == pytest.approx(np.array(held.c2))
+    values = USERS.with_columns(pl.col("gappy").fill_null(pl.col("gappy").mean()))
+    values = values.with_columns(pl.col("y").clip(upper_bound=metric.cap))
+    for at, held in found.moments.items():
+        rows = values.filter(arm=at.arm).select(held.names).cast(pl.Float64).to_numpy()
+        left = rows - np.array(held.ref)
+        size = range(len(held.names))
+        want = {
+            (i, j, k): math.fsum(left[:, i] * left[:, j] * left[:, k])
+            for i in size for j in size for k in size if i <= j <= k
+        }  # fmt: skip
+        assert cubes[at.arm] == pytest.approx(want, rel=1e-9)
+
+
+def test_products_past_every_float_do_not_end_the_statement(con, logs):
+    large = con.table("users").mutate(y=_.y * 1e120, same=3.0)
+    spec = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y")])
+    found, cubes = sum_pilot(large, spec)
+    assert len(found.moments) == 3
+    assert not any(math.isfinite(one) for held in cubes.values() for one in held.values())
+    assert set(sum_pilot(large, spec.replace(metrics=[incr.mean("same")]))[1]["a"].values()) == {
+        0.0
+    }
+    data = exposures(logs, {"n": measure.count(logs[1])})
+    log = incr.Spec(control="a", metrics=[incr.mean("n")])
+    assert sum_pilot(data, log)[1]["a"][0, 0, 0] != 0.0
+    stores = log.replace(design=incr.Randomized(cluster="shop"))
+    rate = spec.replace(metrics=[incr.conversion("often")])
+    for asked, one in ((data, stores), (large, rate), (large, spec.replace(by="plan_known"))):
+        assert sum_pilot(asked, one)[1] == {}
 
 
 def test_a_copy_of_triggered_units_holds_no_others(logs):

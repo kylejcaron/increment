@@ -17,6 +17,7 @@ import polars as pl
 import pytest
 from incr import _units, cells, exact_power
 from incr import compare as compare_module
+from incr import pilot as pilot_module
 from incr.cells import Key, Test
 from incr.compare import compare
 from incr.errors import IncrError, InvalidArgument, InvalidData, OutOfRange, Unsupported
@@ -1137,6 +1138,78 @@ def test_a_baseline_knows_how_skewed_its_values_are():
     ratio = Baseline.from_data(past, incr.ratio("y", "w"))
     assert ratio.skewness == pytest.approx(plain.skewness)
     assert replace(SPEND, skewness=2) == Baseline.mean(20.0, 20.0, skewness=2.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("given", [{}, {"arm": "arm", "control": "c"}], ids=["alone", "in arms"])
+@pytest.mark.parametrize("covariate", [None, "x", "gappy"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        partial(incr.mean, "y"),
+        partial(incr.mean, "y", cap=1e5 + 4.0),
+        partial(incr.ratio, "y", "w"),
+    ],
+)
+def test_a_large_pilot_in_a_warehouse_tells_how_skewed_it_is(make, covariate, given, monkeypatch):
+    """Its values stay there; the sums say it, also where all values lie far from 0."""
+    rng = np.random.default_rng(12)
+    x, noise = rng.normal(size=600), rng.exponential(3.0, 600)
+    past = pl.DataFrame(
+        {
+            "arm": ["c", "t", "c"] * 200,
+            "x": 1e6 + x,
+            "gappy": pl.Series([None if at % 7 == 0 else one for at, one in enumerate(x)]),
+            "w": 1.0 + rng.integers(0, 3, 600),
+            "y": np.where(np.arange(600) % 9 == 0, 0.0, 1e5 + 2.0 * x + noise),
+        }
+    )
+    filled = {"covariate_missing": "mean"} if covariate == "gappy" else {}
+    metric = make(covariate=covariate, **filled)
+    expected = Baseline.from_data(past, metric, **given)
+    stored = connect().create_table("past", past.to_arrow())
+    with monkeypatch.context() as patch:
+        patch.setattr(pilot_module, "MOST_FETCHED", 20)
+        patch.setattr(pilot_module, "_pilot_table", None)  # no value is fetched
+        read = Baseline.from_data(stored, metric, **given)
+    assert read.skewness == pytest.approx(expected.skewness, abs=1e-9, rel=1e-9)
+    assert read.rho == pytest.approx(expected.rho)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("size", [1e120, 1e-120])
+def test_a_skewness_that_no_float_holds_is_not_known(size, monkeypatch):
+    past = pl.DataFrame({"y": size * (1.0 + np.arange(50) % 7)})
+    monkeypatch.setattr(pilot_module, "MOST_FETCHED", 20)
+    stored = connect().create_table("past", past.to_arrow())
+    assert Baseline.from_data(stored, incr.mean("y")).skewness is None
+
+
+@pytest.mark.integration
+def test_looks_at_unequal_arms_are_planned_alike_from_a_large_table(monkeypatch):
+    values = np.random.default_rng(5).lognormal(3.0, 1.2, 400)
+    past = pl.DataFrame({"y": values})
+    stored = connect().create_table("past", past.to_arrow())
+    spec = incr.Spec(
+        control="control",
+        metrics=[incr.mean("y")],
+        sequential=incr.Sequential(method="asymptotic", looks=4),
+        design=incr.Randomized(allocation={"control": 0.9, "treatment": 0.1}),
+    )
+    fetched = incr.sample_size(Baseline.from_data(stored, incr.mean("y")), spec, lift=0.1)
+    monkeypatch.setattr(pilot_module, "MOST_FETCHED", 20)
+    summed = incr.sample_size(Baseline.from_data(stored, incr.mean("y")), spec, lift=0.1)
+    assert summed.n_total == fetched.n_total
+    assert "skewness_unknown" not in [note.code for note in summed.notes]
+
+
+def test_values_far_from_zero_are_as_skewed_as_near_it():
+    near = np.random.default_rng(6).integers(0, 200, 301) ** 2 / 2.0**20  # exact where it is moved
+    both = [
+        Baseline.from_data(pl.DataFrame({"y": near + away}), incr.mean("y")).skewness
+        for away in (1.0, 2.0**24)
+    ]
+    assert both[0] == pytest.approx(both[1], abs=1e-9)
 
 
 def test_a_skewness_that_is_not_known_or_not_used_is_none_or_refused():
