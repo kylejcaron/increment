@@ -171,4 +171,4 @@ No random procedure. The delta method and Satterthwaite's degrees of freedom (*B
 - **A trigger after the last day of observation**: `incr.warehouse.load` ends `observed_through` at the experiment's own last day, so triggers after it are not seen there. An `Exposures` with a later `observed_through` counts them, as today.
 - **Without a warehouse**: the same arithmetic on the sums of a table or a `Summary`, or for two arms of a mean on the row of a `Result`, with the site's total as a number.
 
-Not carried: `delta_cov` and the total number of clusters less two (steps of the calculation), `snapshot_id` and `membership_cutoff` (the reader has no snapshots; the user's own `observed_through` says it), reading from an artifact (its unit does not exist yet), saving a result as JSON (`to_frame()`).
+Not carried: `delta_cov` and the total number of clusters less two (steps of the calculation), `snapshot_id` and `membership_cutoff` (the reader has no snapshots; the user's own `observed_through` says it), reading from an artifact (artifacts are retired), saving a result as JSON (`to_frame()`).

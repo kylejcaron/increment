@@ -130,7 +130,7 @@ The programme is [REBUILD.md](REBUILD.md) and its tasks are in [REBUILD-PLAN.md]
 | `sequential` | 10,349 | `decisions` | A sequential plan is registered inside the decision plan. Without its sizing. |
 | `custom-comparisons` | 1,112 | `segments` and `days` for comparisons by segment or by day |  |
 | `heterogeneity` | 3,802 | `segments`, `decisions`; `planning` for the pairwise sizing | It works on a segment result. |
-| `warehouse_defs` | 11,898 | `days` for the windows | Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, a part of it was only ever needed for artifacts. |
+| `warehouse_defs` | 11,898 | `days` for the windows | Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact and is not rebuilt; the core's own query reads the events. |
 
 **Dependencies that remain between two units outside the core.** No unit imports another in the rebuild, so the core's design says how each of these crosses. The code on the left waits for the units it needs:
 

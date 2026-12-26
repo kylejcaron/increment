@@ -124,7 +124,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 | Unit | Needed from another | Settled as |
 |---|---|---|
-| `sbplan`, `sbplan_sim`, `sb_warehouse` | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
+| `sbplan`, `sb_warehouse` (`sbplan_sim` is retired) | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
 | `sequential_sizing` | `sequential`: the boundary | one unit, `incr/sequential/` |
 | `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `incr/observational/`, with `incr.targeting` as a namespace |
 | `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |

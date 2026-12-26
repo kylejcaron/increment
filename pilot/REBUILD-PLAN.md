@@ -77,8 +77,8 @@ Two lanes in turn per unit, by `recipe/reference.md` then `recipe/method.md`. **
 | 6 | `plain`, with clustered units and triggered populations |
 | 7 | `decisions` |
 | 8 | `planning` |
-| 9 | `sbplan`: switchback planning by closed form, schedule checks, unit-cycle bounds |
-| 10 | `sbplan_sim`: switchback planning by simulation. Seeded through the public argument, so the saved draws compare exactly; the note says which results a different seed would move and by how much |
+| 9 | `sbplan`: switchback planning by closed form, schedule checks; unit-cycle bounds saved, then retired |
+| 10 | `sbplan_sim`: switchback planning by simulation: results saved, then retired for the formula of task 9. Seeded through the public argument, so the saved draws compare exactly; the note says which results a different seed would move and by how much |
 | 11 | `sb_warehouse`: the switchback warehouse source |
 | 12 | `conversion_exact` |
 | 13 | `cuped`: estimators and saved evidence. Its method lane also saves today's `absorb_factor` on a few inputs beside the categorical covariate that replaces it, so the note can say how far the two differ |
