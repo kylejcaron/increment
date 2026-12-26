@@ -167,7 +167,6 @@ The new package gives the first also under `exclude`.
 
 | Here | Today |
 |---|---|
-| clusters by segment and by day are served, as from a dataframe | refused |
 | a trigger with `observed_through` as a plain day | needs a snapshot certificate |
 | whole days only: a cutoff inside a day is not offered | rows up to the instant (ran: `directed.sitewide_incomplete`) |
 | retention by exposure day is a segment, at its own level | the level is divided over primaries and arms |

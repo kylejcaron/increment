@@ -59,7 +59,11 @@
       "pending": true
     },
     {
-      "text": "Confirm, or overrule: artifacts and the switchback variance envelope are not rebuilt (see \"decided for you\").",
+      "text": "Confirm, or overrule: artifacts, the switchback variance envelope and sizing switchbacks by simulation are not rebuilt (see \"decided for you\").",
+      "pending": true
+    },
+    {
+      "text": "The new dashboard is one page instead of four tabs and leaves out four things of today's: adding metrics live in the notebook, switching between all users and triggered users on one page, a chain of monitoring looks on one page, and counts of events and exclusions per arm. Does your team use any of them?",
       "pending": true
     },
     {
