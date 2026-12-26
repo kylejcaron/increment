@@ -12,9 +12,9 @@ import pytest
 from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
 from incr.cells import SIZE, Needs, Slice
 from incr.errors import IncrError
-from incr.numerics import covariance
-from incr.numerics import mean as centre
-from incr.reading import Summary, missing, open_table, read, schema, summarize
+from incr.moments import covariance
+from incr.moments import mean as centre
+from incr.reading import Summary, missing, open_table, read, schema, summary_of
 from scipy import stats
 
 NAN = float("nan")
@@ -167,7 +167,7 @@ def test_summaries_of_parts_add_up_to_the_rows():
     whole = read(table, wanted)
     one = table.filter(arm="c"), table.filter(arm="t").head(500), table.filter(arm="t").tail(-500)
     for parts in (table.iter_slices(700), one, [table, table.clear()]):
-        added = read(reduce(add, [summarize(part, wanted) for part in parts]), wanted)
+        added = read(reduce(add, [summary_of(part, wanted) for part in parts]), wanted)
         assert added.arms.units == whole.arms.units
         assert added.moments.keys() == whole.moments.keys()
         for key, m in added.moments.items():
@@ -180,14 +180,14 @@ def test_summaries_of_parts_add_up_to_the_rows():
 
 
 def test_a_summary_answers_for_the_metrics_it_holds():
-    held = summarize(USERS, spec(mean("spend", missing="zero"), design=STORES))
+    held = summary_of(USERS, spec(mean("spend", missing="zero"), design=STORES))
     judged = mean("spend", missing="zero", role="primary")
     found = read(held, Spec(control="c", metrics=[judged]))
     assert found.metrics == (judged,)
     assert found.arms.clusters == {"c": 2, "t": 2}
     assert found.moments[Slice("spend", "t")].names == ("spend", SIZE)
     halves = [USERS.filter(pl.col("store") > 2), USERS.filter(pl.col("store") <= 2)]
-    added = reduce(add, [summarize(half, spec(judged, design=STORES)) for half in halves])
+    added = reduce(add, [summary_of(half, spec(judged, design=STORES)) for half in halves])
     assert read(added, Spec(control="c")).arms.clusters == {"c": 2, "t": 2}
 
 
@@ -214,7 +214,7 @@ def test_your_own_statistics_read_as_the_rows_do(library):
 
 
 @pytest.mark.parametrize("library", LIBRARIES)
-@pytest.mark.parametrize("labels", [(False, True), (0, 1), ("10", "2")])
+@pytest.mark.parametrize("labels", [(False, True), (0, 1), ("2", "10")])
 def test_arms_are_labelled_as_text_and_the_control_is_found(library, labels):
     table = USERS.with_columns(arm=pl.Series([labels[arm == "t"] for arm in USERS["arm"]]))
     for control in (labels[0], str(labels[0])):
@@ -255,7 +255,7 @@ def test_values_missing_more_in_one_arm_are_noted():
     tenth = pl.col("user") % 10 == 0
     for where, codes in (("arm", ["missing_differs_by_arm"]), ("both", [])):
         gap = table.with_columns(y=pl.when(~(tenth & lost[where])).then("y"))
-        for data in (gap, summarize(gap, spec(mean("y", missing="skip")))):
+        for data in (gap, summary_of(gap, spec(mean("y", missing="skip")))):
             found = read(data, spec(mean("y", missing="skip")))
             assert [note.code for note in found.notes] == codes
             for note in found.notes:
@@ -291,6 +291,15 @@ def changed(**columns):
 
 
 # Each fault: the data and the spec, the code and field of its refusal, and the route followed.
+SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
+LOOK = spec(
+    Y,
+    unit="user",
+    exposed="day",
+    design=SCHEDULED,
+    sequential=Sequential(method="asymptotic"),
+)
+MANY = pl.concat([USERS.with_columns(user=pl.col("user") + f"@{n}") for n in range(4)])
 FAULTS = {
     "lazy": ((USERS.lazy(), spec(Y)), "invalid_option", "data", (USERS, spec(Y))),
     "no column": ((USERS, spec(mean("z"))), "unknown_column", "metrics", (USERS, spec(Y))),
@@ -338,10 +347,10 @@ FAULTS = {
         (changed(arm=["c", "t", None] * 2).drop_nulls("arm"), spec(Y)),
     ),
     "never exposed": (
-        (changed(day=[None, 1, 2, 3, 4, 5]), spec(Y, exposed="day")),
+        (changed(day=[None, 1, 2, 3, 4, 5]), LOOK),
         "missing_values",
         "exposed",
-        (changed(day=[None, 1, 2, 3, 4, 5]).drop_nulls("day"), spec(Y, exposed="day")),
+        (changed(day=[None, 1, 2, 3, 4, 5]).drop_nulls("day"), LOOK),
     ),
     "twice": (
         (pl.concat([USERS, USERS]), spec(Y, unit="user")),
@@ -355,23 +364,30 @@ FAULTS = {
         "control",
         (USERS, spec(Y, control="t")),
     ),
+    "no control among many labels": (
+        (MANY, spec(Y, arm="user")),
+        "unknown_control",
+        "arm",
+        (MANY, spec(Y)),
+    ),
+    "no rows": ((USERS[:0], spec(Y)), "too_few_arms", "data", (USERS, spec(Y))),
     "missing outcome": (
         (USERS, spec(mean("spend"))),
         "missing_values",
         "metrics",
         (USERS, spec(mean("spend", missing="skip"))),
     ),
-    "missing covariate": (
-        (USERS, spec(mean("store", covariate="past"))),
-        "missing_values",
+    "a date for a covariate": (
+        (USERS, spec(mean("store", covariate="day"))),
+        "not_numeric",
         "metrics",
-        (USERS, spec(mean("store", covariate="past", covariate_missing="mean"))),
+        (USERS, spec(mean("store", covariate="store"))),
     ),
-    "no mean to fill with": (
-        (changed(past=[None] * 6), spec(mean("store", covariate="past", covariate_missing="mean"))),
-        "missing_values",
+    "a category without its units": (
+        (USERS, spec(mean("store", covariate="plan"))),
+        "unsupported",
         "metrics",
-        (changed(past=[None] * 6), spec(mean("store", covariate="past", covariate_missing="zero"))),
+        (USERS, spec(mean("store", covariate="store"))),
     ),
     "not binary": (
         (USERS, spec(conversion("store"))),
@@ -404,7 +420,6 @@ FAULTS = {
         "metrics",
         (changed(past=[1.0, 2.0, 1.0, 0.0, 0.0, 1e-200]), spec(Y)),
     ),
-    "segments": ((USERS, spec(Y, by="plan")), "unsupported", "by", (USERS, spec(Y))),
 }
 
 
@@ -421,11 +436,48 @@ def test_a_fault_is_refused_and_its_route_works(fault):
     assert read(*followed).moments
 
 
+def test_a_gap_in_a_covariate_costs_the_sums_of_its_metric_alone():
+    gapped = mean("store", covariate="past", name="gapped")
+    held = read(USERS, spec(gapped, mean("store"))).moments
+    assert np.isnan(held[Slice("gapped", "t")].ref[1])
+    assert held[Slice("store", "t")].ref == held[Slice("gapped", "t")].ref[:1]
+    nothing = mean("store", covariate="past", covariate_missing="mean")
+    found = read(changed(past=[None] * 6), spec(nothing))
+    assert np.isnan(found.moments[Slice("store", "t")].ref[1]) and not found.notes
+
+
 def test_a_refusal_shows_no_unit():
     table = pl.concat([USERS, USERS])
     with pytest.raises(IncrError) as caught:
         read(table, spec(Y, unit="user"))
     assert "u1" not in str(caught.value)
+
+
+@pytest.mark.parametrize("control", ["c", 73])
+def test_a_wrong_column_of_arms_shows_none_of_what_it_holds(control):
+    with pytest.raises(IncrError) as caught:
+        read(MANY, spec(Y, arm="user", control=control))
+    error = caught.value
+    assert (error.value, error.allowed, error.details) == ("user", None, {"labels": 24})
+    assert "@" not in str(error)
+    ids = MANY.to_pandas().assign(user=[*range(23), "7"])
+    with pytest.raises(IncrError) as caught:  # two of many labels read the same
+        read(ids, spec(Y, arm="user"))
+    assert (caught.value.code, caught.value.value) == ("ambiguous_labels", "<str>")
+
+
+def test_a_first_exposure_is_not_asked_for_where_nothing_uses_it():
+    never = changed(day=[None, 1, 2, 3, 4, 5])
+    assert read(never, spec(Y, exposed="day")).moments == read(USERS, spec(Y)).moments
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.parametrize("gap", [None, 1])
+def test_whole_numbers_past_the_floats_are_rounded_in_every_library(library, gap):
+    table = changed(past=[2**53 + 1, 2**60 + 1, gap, 5, 6, 7])
+    found = sums(mean("past", missing="zero"), LIBRARIES[library](table))
+    floats = [float(2**53 + 1), float(2**60 + 1), float(gap or 0), 5.0, 6.0, 7.0]
+    assert found == sums(mean("past"), changed(past=floats))
 
 
 def test_the_first_fault_in_the_order_of_the_table_is_told():
@@ -492,9 +544,6 @@ def test_a_refusal_tells_the_row_and_what_is_wrong_but_no_number(held, column, n
     assert error.reason and "73" not in str(error)
 
 
-SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
-
-
 @pytest.mark.parametrize(
     ("wanted", "code", "field"),
     [
@@ -517,7 +566,7 @@ SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
     ],
 )
 def test_a_summary_refuses_what_it_does_not_hold(wanted, code, field):
-    held = summarize(USERS, spec(Y))
+    held = summary_of(USERS, spec(Y))
     with pytest.raises(IncrError) as caught:
         read(held, wanted)
     assert (caught.value.code, caught.value.field) == (code, field)
@@ -525,8 +574,8 @@ def test_a_summary_refuses_what_it_does_not_hold(wanted, code, field):
 
 def test_parts_that_do_not_make_one_whole_are_not_added():
     own_mean = spec(mean("store", covariate="past", covariate_missing="mean"))
-    parts = [summarize(part, own_mean) for part in USERS.iter_slices(3)]
-    for one, other in (parts, [parts[0], summarize(USERS, spec(Y))]):
+    parts = [summary_of(part, own_mean) for part in USERS.iter_slices(3)]
+    for one, other in (parts, [parts[0], summary_of(USERS, spec(Y))]):
         with pytest.raises(IncrError) as caught:
             one + other
         assert caught.value.field == "summary"

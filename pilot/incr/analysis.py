@@ -1,6 +1,6 @@
-"""The one entry: what was declared and the data go in, a result comes out."""
+"""The one entry: what was declared and the data go in, a result comes out, or first a summary."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import NoReturn
 
@@ -12,9 +12,10 @@ from incr.design import Randomized, Sequential
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.plan import decide, settle
-from incr.reading import Summary, open_table, read, schema
+from incr.reading import Summary, open_table, read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
+from incr.segments import small_segments
 from incr.spec import RELEASE, Spec
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
@@ -77,10 +78,32 @@ def analyze(  # noqa: PLR0913
         spec=spec,
         decision=decide(spec, rows, sizes),
         sample_ratio=sizes,
-        notes=(*reading.notes, *(note for cell in cells for note in cell.notes)),
+        notes=(
+            *reading.notes,
+            *(note for cell in cells for note in cell.notes),
+            *small_segments(rows),
+        ),
         provenance={"release": RELEASE, "created": now, "source": reading.source},
         backend=reading.backend,
     )
+
+
+def summarize(
+    data: object,
+    spec: Spec | None = None,
+    *,
+    by: str | Sequence[str] | None = None,
+    **given: object,
+) -> Summary:
+    """The summary of a table with one row per unit: what `analyze` needs once the rows are gone.
+
+    It takes `analyze`'s spec or keywords, and in `by` one column or several: the summary then
+    serves the analysis without `by` and the one by each of them. The table may be a part of the
+    experiment, even one without its control: summaries of different units add up.
+    """
+    spec = _declared(data, spec, **given)
+    _check_served(data, spec)
+    return summary_of(data, spec, by)
 
 
 def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
@@ -120,13 +143,13 @@ def _cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     return _units.require(word, "cells")(reading, metric, spec)
 
 
-def _check_served(data: object, spec: Spec, previous: object) -> None:
-    """Refuse, before any data is read, what no part of this version serves."""
+def _check_served(data: object, spec: Spec, previous: object = None) -> None:
+    """Refuse, before any data is read, what no part of this version serves: the one place that does."""
     if is_ibis_table(data):
         _not_yet("data", "an Ibis table", "data=<the table in memory, such as .to_polars()>")
     if previous is not None:
         _not_yet("previous", "a result", "without previous=")
-    for name in ("sequential", "by", "date", "trend"):
+    for name in ("sequential", "date", "trend"):
         if getattr(spec, name) is not None:
             _not_yet(name, getattr(spec, name), f"without {name}=")
     if _served_by_none(spec.design.kind):

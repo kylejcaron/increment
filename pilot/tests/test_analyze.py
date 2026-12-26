@@ -313,28 +313,26 @@ PRIOR.kind = "normal"
 SCHEDULE = incr.switchback.SwitchbackObservationSchedule(assignments=None, units=("n",), cycles=2)
 NOT_YET = [
     ("sequential", LOOKS),
-    ("by", {"by": "country"}),
     ("date", {"date": "day", "unit": "user"}),
     ("trend", {"trend": "daily"}),
     ("previous", {"previous": "a result"}),
     ("design", {"design": incr.Encouragement(uptake="clicked")}),
     ("design", {"design": incr.Observational(adjust=["age"])}),
     ("design", {"design": SCHEDULE}),
-    ("metrics", {"metrics": [incr.quantile("spend", 0.9)]}),
     ("metrics", {"metrics": [incr.custom("spend", max)]}),
     ("metrics", {"metrics": [incr.retention("active", 7)]}),
     ("days", {"metrics": [incr.mean("spend", days=7)]}),
     ("prior", {"metrics": [incr.mean("spend", prior=PRIOR)]}),
-    ("covariate", {"metrics": [incr.mean("spend", covariate="before")]}),
-    ("covariate", {"metrics": [incr.mean("spend", covariate=["before", "plan"])]}),
 ]
 
 
 @pytest.mark.parametrize(("field", "given"), NOT_YET, ids=[field for field, _ in NOT_YET])
 def test_what_this_version_does_not_do_is_refused_before_the_data_is_read(field, given):
-    with pytest.raises(incr.Unsupported) as raised:
-        analyze(object(), **given)  # which reading would refuse as no table
-    assert raised.value.field == field and raised.value.route
+    given = {"arm": "variant", "control": "a", "metrics": METRICS} | given
+    for call in (incr.analyze, incr.summarize)[: 1 if field == "previous" else 2]:
+        with pytest.raises(incr.Unsupported) as raised:
+            call(object(), **given)  # which reading would refuse as no table
+        assert raised.value.field == field and raised.value.route
 
 
 def test_a_warehouse_table_is_refused():

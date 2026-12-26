@@ -17,6 +17,7 @@ from incr.errors import check_choice, refuse
 from incr.plan import Decision
 from incr.reading import BACKENDS
 from incr.sample_ratio import SampleRatio
+from incr.segments import SHOWN
 from incr.spec import Spec, read_file, write_file
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
@@ -163,10 +164,11 @@ class Result:
         found = self.rows
         for name, value in given.items():
             have = _labels(found, name)
+            allowed = have if len(have) <= SHOWN else None
             found = [row for row in found if label(getattr(row, name)) == label(value)]
             if not found:
                 code = "unknown_metric" if name == "metric" else "invalid_option"
-                refuse(code, field=name, value=value, allowed=have, route=_one_of(name, have))
+                refuse(code, field=name, value=value, allowed=allowed, route=_one_of(name, have))
         for name in KEYS:
             have = _labels(found, name)
             if len(have) > 1:
@@ -234,7 +236,8 @@ def _labels(rows: Iterable[ResultRow], name: str) -> tuple[str | None, ...]:
 
 
 def _one_of(name: str, values: Sequence[str | None]) -> str:
-    return f"result.row(..., {name}=<one of {', '.join(map(repr, values))}>)"
+    listed = ", ".join(map(repr, values)) if len(values) <= SHOWN else f"{len(values)} labels"
+    return f"result.row(..., {name}=<one of {listed}>)"
 
 
 def _type(name: str, values: Iterable[object]) -> type:

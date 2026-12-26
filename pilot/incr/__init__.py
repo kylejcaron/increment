@@ -7,6 +7,7 @@ from incr import _units
 
 if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and editors
     from incr.analysis import analyze as analyze
+    from incr.analysis import summarize as summarize
     from incr.design import Encouragement as Encouragement
     from incr.design import Observational as Observational
     from incr.design import Randomized as Randomized
@@ -32,7 +33,6 @@ if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and edit
     from incr.planning import power as power
     from incr.planning import sample_size as sample_size
     from incr.reading import Summary as Summary
-    from incr.reading import summarize as summarize
     from incr.result import Result as Result
     from incr.result import load as load
     from incr.spec import Spec as Spec
@@ -68,7 +68,7 @@ _HOMES = {
     "ratio": "incr.metrics",
     "retention": "incr.metrics",
     "sample_size": "incr.planning",
-    "summarize": "incr.reading",
+    "summarize": "incr.analysis",
 }
 
 __all__ = list(_HOMES)

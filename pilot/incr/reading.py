@@ -1,6 +1,6 @@
 """From a table of units, or a summary of one, to a `Reading`: arms, labels and sums per arm.
 
-`read` serves one analysis; `summarize` keeps the same sums without the rows, and two summaries
+`read` serves one analysis; `summary_of` keeps the same sums without the rows, and two summaries
 add up. A table is checked whole before anything is summed, in the order today's refusals come.
 Section numbers are those of pilot/features/plain/method.md.
 """
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date as Date
 from decimal import Decimal
 from functools import partial
-from itertools import pairwise
+from itertools import pairwise, product
 from numbers import Integral, Number, Real
 from typing import NamedTuple, NoReturn
 
@@ -20,11 +20,12 @@ import narwhals as nw
 import numpy as np
 from scipy import special
 
-from incr.cells import SIZE, Arms, Moments, Needs, Note, Reading, Slice, Units, exact_sum
-from incr.design import label
-from incr.errors import InternalError, refuse
+from incr.cells import SIZE, Arms, Moments, Needs, Note, Reading, Slice, Units
+from incr.design import in_order, label
+from incr.errors import InternalError, hidden, refuse
 from incr.metrics import Metric, as_call, written
-from incr.numerics import bernoulli, centred
+from incr.moments import bernoulli, centred, exact_sum
+from incr.segments import SHOWN, Split, split, split_by
 from incr.spec import Spec
 
 BACKENDS = ("polars", "pandas", "pyarrow")
@@ -33,6 +34,15 @@ DIFFERS = 0.001  # p-value below which values missing by arm are noted (§10.3)
 STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
 JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
 # the options of a metric that change how it is judged and none of its sums
+PER_UNIT = {
+    "reason": "it needs a value of every unit, and a summary holds sums per arm",
+    "route": "incr.analyze(<the table>, ...)",
+}
+FILLED = {  # what became of a covariate's missing values, by `covariate_missing`
+    "zero": "were given 0",
+    "mean": "were given the mean of the others",
+    "indicator": "are kept, and the gap is a covariate of its own",
+}
 
 
 # One column
@@ -74,8 +84,10 @@ def holds(column: nw.Series) -> str | None:
         return "time"
     if kind == nw.Object:
         cells = zip(column.to_list(), missing(column), strict=True)
-        numbers = (gone or isinstance(x, Number) and not isinstance(x, bool) for x, gone in cells)
-        return "number" if all(numbers) else "category"
+        values = [value for value, gone in cells if not gone]
+        if all(isinstance(x, Number) and not isinstance(x, bool) for x in values):
+            return "number"
+        return "category" if all(label(x) is not None for x in values) else None
     return "category" if kind in (nw.String, nw.Categorical, nw.Enum) else None
 
 
@@ -88,6 +100,8 @@ def schema(frame: nw.DataFrame) -> dict[str, str]:
 def _numbers(column: nw.Series) -> np.ndarray:
     """A metric's column as floats, NaN where missing; text that spells a number is one (§1.3)."""
     kind, gone = column.dtype, missing(column)
+    if kind.is_integer():  # past 2**53 pyarrow's own cast fails where the others round
+        return column.to_numpy().astype(np.float64)
     if kind.is_numeric() or kind == nw.Boolean:
         return column.cast(nw.Float64).to_numpy()
     values = np.full(len(gone), math.nan)
@@ -113,14 +127,16 @@ def _spelled(cell: object) -> float:
 def _labels(column: nw.Series, role: str) -> dict[str, object]:
     """Each label of a column, as text and in order -> the value of the column that reads so."""
     found: dict[str, object] = {}
-    for value in column.filter(~_absent(column)).unique().to_list():
+    values = column.filter(~_absent(column)).unique().to_list()
+    for value in values:
         text = label(value)
         if text is None or text in found or text in RESERVED:
             reason = "it is reserved" if text in RESERVED else "two values of the column read so"
             route = f"data=<the table with other labels in {column.name!r}>"
+            text = text if len(values) <= SHOWN else hidden(text)
             refuse("ambiguous_labels", field=role, value=text, route=route, reason=reason)
         found[text] = value
-    return dict(sorted(found.items()))
+    return {text: found[text] for text in in_order(found)}
 
 
 def _places(column: nw.Series, values: Sequence) -> np.ndarray:
@@ -183,7 +199,8 @@ def _moments(
         return bernoulli(metric.outcome, len(rows), ones)  # what the sums would give, at once
     third = metric.kind == "ratio" or cluster is not None
     found = centred(held, third=third, successes=ones, units=units, clipped=clipped)
-    if not all(map(math.isfinite, (*found.ref, *found.c1, *(x for row in found.c2 for x in row)))):
+    # Whatever passes the floats makes a column's own squares infinite; NaN is a covariate's gap.
+    if any(map(math.isinf, (*found.ref, *(row[at] for at, row in enumerate(found.c2))))):
         reason = "its values are so large that no float holds the sum of their squares"
         route = "data=<the table with the metric's columns divided by a power of ten>"
         refuse("not_representable", field="metrics", value=metric.name, route=route, reason=reason)
@@ -229,6 +246,7 @@ class Table:
     arms: tuple[str, ...]  # their labels, in order
     arm: np.ndarray  # of each row, as its place in `arms`
     cluster: np.ndarray | None  # of each row, as a number; None without clusters
+    splits: Mapping[str, Split]  # by segment column: the segment of each row
 
     def columns(self, metric: Metric) -> dict[str, np.ndarray]:
         """A metric's columns with its rules for missing values applied (§1.3 step 6).
@@ -253,14 +271,18 @@ class Table:
         return np.logical_or.reduce([np.isnan(self.numbers[name]) for name in _own(metric)])
 
     def _covariate(self, metric: Metric, name: str) -> np.ndarray:
-        """A covariate, a missing value filled from every unit, whatever its arm or outcome."""
+        """A covariate, a missing value filled from every unit, whatever its arm or outcome.
+
+        It stays NaN where no rule fills it, or no unit has a value to take the mean of.
+        """
         column = self.numbers[name]
         gone = np.isnan(column)
-        fill = 0.0
-        if metric.covariate_missing == "mean" and gone.any():
-            seen = column[~gone]
-            fill = exact_sum(seen.tolist()) / len(seen)
-        return _filled(column, gone, fill)
+        if metric.covariate_missing == "zero":
+            return _filled(column, gone, 0.0)
+        if metric.covariate_missing != "mean" or not gone.any() or gone.all():
+            return column
+        seen = column[~gone]
+        return _filled(column, gone, exact_sum(seen.tolist()) / len(seen))
 
     def values(
         self, order: np.ndarray | None, metric: Metric, date: Date | None = None
@@ -272,9 +294,11 @@ class Table:
         found[metric.outcome], _ = _limited(metric, found[metric.outcome])
         return found if order is None else {name: column[order] for name, column in found.items()}
 
-    def units(self, order: np.ndarray | None) -> Units:
+    def units(self, order: np.ndarray | None, by: Split | None) -> Units:
         """One entry per unit, in that order."""
         named = {"arm": np.array(self.arms, dtype=object)[self.arm]}
+        if by is not None:
+            named["segment"] = np.array(by.labels, dtype=object)[by.place]
         for entry, role in (("id", "unit"), ("cluster", "cluster"), ("exposed", "exposed")):
             if self.names[role] is not None:
                 named[entry] = self.frame[self.names[role]].to_numpy()
@@ -306,23 +330,30 @@ class Table:
             zip(self.arms, np.bincount(arm, minlength=len(self.arms)).tolist(), strict=True)
         )
 
-    def moments(self, metrics: Iterable[Metric]) -> dict[Slice, Moments]:
-        """Each metric's moments by arm."""
-        groups = group_rows(self.arm, len(self.arms), self.cluster)
+    def moments(self, metrics: Iterable[Metric], by: Split | None) -> dict[Slice, Moments]:
+        """Each metric's moments by arm, in every segment when there is a split."""
+        segments, group = (None,), self.arm
+        if by is not None:
+            segments, group = by.labels, by.place * len(self.arms) + self.arm
+        slices = list(product(segments, self.arms))
+        groups = group_rows(group, len(slices), self.cluster)
         return {
-            Slice(metric.name, arm): sums
+            Slice(metric.name, arm, segment): sums
             for metric in metrics
-            for arm, sums in zip(
-                self.arms, group_moments(metric, self.columns(metric), groups), strict=True
+            for (segment, arm), sums in zip(
+                slices, group_moments(metric, self.columns(metric), groups), strict=True
             )
             if sums is not None
         }
 
     def fills(self) -> dict[tuple[str, str, str], int]:
-        """How many units of each arm had a covariate filled, by metric, covariate and arm."""
+        """How many units of each arm had a gap in a covariate that the metric has a rule for, by
+        metric, covariate and arm.
+        """
         return {
             (metric.name, name, arm): units
             for metric in self.metrics
+            if metric.covariate_missing != "refuse"
             for name in metric.covariates
             if name in self.numbers
             for arm, units in self.count(np.isnan(self.numbers[name])).items()
@@ -341,7 +372,9 @@ def _filled(column: np.ndarray, gone: np.ndarray, value: float) -> np.ndarray:
 
 def _text(column: nw.Series) -> np.ndarray:
     """A category's labels as text, None where missing."""
-    return np.array([label(cell) for cell in _cells(column)], dtype=object)
+    cells = _cells(column)
+    read_as = {value: label(value) for value in set(cells)}  # a label each, not one per unit
+    return np.array([read_as[cell] for cell in cells], dtype=object)
 
 
 def _cells(column: nw.Series) -> list:
@@ -352,19 +385,28 @@ def _cells(column: nw.Series) -> list:
 # The checks of a table, in the order of §7.1
 
 
-def _checked(data: object, spec: Spec, needs: Mapping[str, Needs], *, control: str | None) -> Table:
+def check_table(
+    data: object,
+    spec: Spec,
+    needs: Mapping[str, Needs],
+    by: Sequence[str],
+    *,
+    control: str | None,
+) -> Table:
     """The table, refused at its first fault; without `control` a part of an experiment will do."""
     frame = open_table(data)
     names = {role: getattr(spec, role) for role in ("unit", "arm", "exposed")}
     names["cluster"] = getattr(spec.design, "cluster", None)
     metrics = spec.metrics
-    _check_columns(frame, names, metrics)
+    _check_columns(frame, names, by, metrics)
     labels = _labels(frame[names["arm"]], "arm")
     numbers = {}
     for metric in metrics:
         for name in metric.columns:
-            asked = name in _own(metric) or needs.get(metric.name, Needs()).moments
-            if name not in numbers and (asked or holds(frame[name]) in ("number", "boolean")):
+            if name not in _own(metric) and holds(frame[name]) == "category":
+                if not needs.get(metric.name, Needs()).values:
+                    _refuse_summed(metric)
+            elif name not in numbers:
                 numbers[name] = _numbers(frame[name])
     _check_present(frame, names, "unit")
     for name, column in numbers.items():
@@ -372,7 +414,8 @@ def _checked(data: object, spec: Spec, needs: Mapping[str, Needs], *, control: s
             route = f"data=<the table with a number or a null for each infinite {name!r}>"
             _refuse_missing("metrics", name, np.isinf(column), route, "it holds infinite values")
     _check_present(frame, names, "arm")
-    _check_present(frame, names, "exposed")
+    if spec.sequential is not None:  # nothing else served here uses the order units came in
+        _check_present(frame, names, "exposed")
     if names["unit"] is not None:
         repeated = len(frame) - frame[names["unit"]].n_unique()
         if repeated:
@@ -381,9 +424,9 @@ def _checked(data: object, spec: Spec, needs: Mapping[str, Needs], *, control: s
             value, details = names["unit"], {"repeated_rows": repeated}
             refuse("duplicate_units", field="unit", value=value, route=route, details=details)
     if control is not None:
-        _known_control(control, labels)
+        _known_control(control, labels, names["arm"])
     for metric in metrics:
-        _check_missing(frame, metric, numbers)
+        _check_missing(metric, numbers)
     for metric in metrics:
         if metric.kind == "conversion":
             _check_binary(metric, numbers[metric.outcome])
@@ -392,14 +435,19 @@ def _checked(data: object, spec: Spec, needs: Mapping[str, Needs], *, control: s
     if names["cluster"] is not None:
         _check_present(frame, names, "cluster")
         cluster = _clusters(frame[names["cluster"]], arm)
-    return Table(frame, metrics, names, numbers, tuple(labels), arm, cluster)
+    splits = {name: split(frame[name], _absent(frame[name])) for name in by}
+    return Table(frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
 
 
 def _check_columns(
-    frame: nw.DataFrame, names: Mapping[str, str | None], metrics: Sequence[Metric]
+    frame: nw.DataFrame,
+    names: Mapping[str, str | None],
+    by: Sequence[str],
+    metrics: Sequence[Metric],
 ) -> None:
     """Refuse a column that is absent, one that cannot tell units apart, or a ratio to itself."""
     named = [(role, column) for role, column in names.items() if column is not None]
+    named += [("by", column) for column in by]
     for field_name, column in [*named, *(("metrics", c) for m in metrics for c in m.columns)]:
         if column not in frame.columns:
             present, route = tuple(frame.columns), f"{field_name}=<one of the table's columns>"
@@ -426,20 +474,13 @@ def _check_present(frame: nw.DataFrame, names: Mapping[str, str | None], role: s
         _refuse_missing(role, column, gone, route)
 
 
-def _check_missing(frame: nw.DataFrame, metric: Metric, numbers: Mapping[str, np.ndarray]) -> None:
-    """Refuse a missing outcome or covariate that the metric has no rule for."""
-    for name in metric.columns:
-        own = name in _own(metric)
-        option = "missing" if own else "covariate_missing"
-        rule, others = getattr(metric, option), ("zero", "skip" if own else "mean")
-        if rule != "refuse" and (own or rule == "zero"):
-            continue
-        gone = np.isnan(numbers[name]) if name in numbers else missing(frame[name])
-        if not gone.any() or (rule == "mean" and not gone.all()):
-            continue
-        ways = [written(metric, f"{option}={word!r}") for word in others if word != rule]
-        reason = None if rule == "refuse" else "no unit has a value to take the mean of"
-        _refuse_missing("metrics", name, gone, " or ".join(ways), reason)
+def _check_missing(metric: Metric, numbers: Mapping[str, np.ndarray]) -> None:
+    """Refuse a missing outcome that the metric has no rule for; a covariate's costs one row."""
+    for name in _own(metric) if metric.missing == "refuse" else ():
+        gone = np.isnan(numbers[name])
+        if gone.any():
+            ways = [written(metric, f"missing={word!r}") for word in ("zero", "skip")]
+            _refuse_missing("metrics", name, gone, " or ".join(ways))
 
 
 def _check_binary(metric: Metric, column: np.ndarray) -> None:
@@ -490,11 +531,13 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
     `needs` holds, by metric name, what its unit asks for; the plain estimator needs moments only.
     """
     needs = needs or {}
-    _check_supported(spec, needs)
+    if any(need.columns or need.units != ("kept",) for need in needs.values()):
+        raise InternalError("this reader sums the metric's own columns over the units it keeps")
     if isinstance(data, Summary):
         return data.reading(spec, needs)
     control = spec.names()["control"]
-    table = _checked(data, spec, needs, control=control)
+    table = check_table(data, spec, needs, split_by(None, spec), control=control)
+    by = table.splits.get(spec.by)
     arms, control = _arms(table.assigned(), spec, control)
     left = {m.name: table.count(table.left_out(m)) for m in table.metrics if m.missing == "skip"}
     per_unit = any(need.values for need in needs.values())
@@ -503,30 +546,43 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         table.metrics,
         control,
         arms,
-        table.moments(m for m in table.metrics if needs.get(m.name, Needs()).moments),
-        units=table.units(order) if per_unit else None,
+        table.moments(_summed(table.metrics, needs), by),
+        segments=() if by is None else by.labels,
+        units=table.units(order, by) if per_unit else None,
         values=partial(table.values, order) if per_unit else None,
         notes=_notes(table.metrics, arms, left, table.fills()),
         backend=str(table.frame.implementation),
     )
 
 
-def _check_supported(spec: Spec, needs: Mapping[str, Needs] | None = None) -> None:
-    """Refuse what `segments.py` and `days.py` will read, rather than leave it out unsaid."""
-    for name in ("by", "date", "trend"):
-        if getattr(spec, name) is not None:
-            route, value = f"without {name}=", getattr(spec, name)
-            reason = "this release does not do this yet"
-            refuse("unsupported", field=name, value=value, route=route, reason=reason)
-    if any(need.columns or need.units != ("kept",) for need in (needs or {}).values()):
-        raise InternalError("this reader sums the metric's own columns over the units it keeps")
+def _summed(metrics: Iterable[Metric], needs: Mapping[str, Needs]) -> list[Metric]:
+    """The metrics to sum; one whose unit takes the values is summed without its covariates."""
+    found = []
+    for metric in metrics:
+        need = needs.get(metric.name, Needs())
+        if need.moments:
+            found.append(replace(metric, columns=_own(metric)) if need.values else metric)
+    return found
 
 
-def _known_control(control: str, arms: Iterable[str]) -> str:
+def _known_control(control: str, arms: Iterable[str], column: str | None) -> str:
     """The control as the arms spell it, refused when it is none of them."""
-    control = _as_spelled(control, arms)
+    control, arms = _as_spelled(control, arms), tuple(arms)
+    if not arms:
+        route, reason = "data=<a table with a row for every unit>", "it has no rows"
+        refuse("too_few_arms", field="data", value="an empty table", route=route, reason=reason)
+    if control not in arms and len(arms) > SHOWN:
+        route = "arm='<the column of each unit's arm>' or control=<one of its labels>"
+        reason, details = f"none of its labels is {control!r}", {"labels": len(arms)}
+        refuse(
+            "unknown_control",
+            field="arm",
+            value=column,
+            route=route,
+            reason=reason,
+            details=details,
+        )
     if control not in arms:
-        arms = tuple(arms)
         route = f"control=<one of {', '.join(map(repr, arms))}>"
         refuse("unknown_control", field="control", value=control, allowed=arms, route=route)
     return control
@@ -540,7 +596,7 @@ def _as_spelled(name: str, arms: Iterable[str]) -> str:
 
 def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
     """The counts beside what was planned, and the control; refused without two arms to compare."""
-    control = _known_control(control, counted.units)
+    control = _known_control(control, counted.units, spec.arm)
     if not any(units for arm, units in counted.units.items() if arm != control):
         route = f"data=<the table with the units of an arm beside {control!r}>"
         reason = "a lift compares another arm with control"
@@ -556,7 +612,7 @@ def _arms(counted: Arms, spec: Spec, control: str) -> tuple[Arms, str]:
                 refuse(
                     "undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route
                 )
-    every = sorted({*counted.units, *(shares or ())})
+    every = in_order({*counted.units, *(shares or ())})
     clusters = counted.clusters
     observed = "observational" if spec.design.kind == "observational" else None
     found = replace(
@@ -589,8 +645,8 @@ def _notes(
             notes.append(Note("missing_differs_by_arm", message, metric.name, details=details))
         for name in metric.covariates:
             filled = {arm: fills.get((metric.name, name, arm), 0) for arm in arms.units}
-            if any(filled.values()):
-                message = f"units without a value of {name!r} were given {metric.covariate_missing}"
+            if any(filled.values()) and filled != arms.units:  # without any value there is no row
+                message = f"units without a value of {name!r} {FILLED[metric.covariate_missing]}"
                 details = {"covariate": name, "filled": filled, "units": dict(arms.units)}
                 notes.append(Note("covariate_filled", message, metric.name, details=details))
     return tuple(notes)
@@ -618,6 +674,8 @@ class Summary:
     metrics: tuple[Metric, ...]
     arms: Arms  # counts only: the shares are the analysis's to declare
     moments: Mapping[Slice, Moments]
+    splits: Mapping[str, Mapping[Slice, Moments]] = field(default_factory=dict)
+    # segment column -> the same moments in each of its segments
     columns: Mapping[str, str] = field(default_factory=dict)  # role -> the column it was read from
     fills: Mapping[tuple[str, str, str], int] = field(default_factory=dict)
     # metric, covariate, arm -> units whose missing covariate was filled
@@ -665,6 +723,7 @@ class Summary:
         if not isinstance(other, Summary):
             return NotImplemented
         same = self.metrics == other.metrics and self.columns == other.columns
+        same = same and self.splits.keys() == other.splits.keys()
         if not same or self.arms.unchecked != other.arms.unchecked:
             route = "summaries made by the same call, each on a part of the units"
             refuse("conflicting_option", field="summary", value=other, route=route)
@@ -676,9 +735,8 @@ class Summary:
                 reason = "each part filled missing values with a mean of its own"
                 value = metric.name
                 refuse("unsupported", field="summary", value=value, route=route, reason=reason)
-        found = dict(self.moments)
-        for key, sums in other.moments.items():
-            found[key] = found[key] + sums if key in found else sums
+        found = _merged(self.moments, other.moments)
+        splits = {name: _merged(held, other.splits[name]) for name, held in self.splits.items()}
         arms = Arms(
             _largest(found) if self.arms.unchecked else _added(self.arms.units, other.arms.units),
             None if self.arms.clusters is None else _added(self.arms.clusters, other.arms.clusters),
@@ -686,11 +744,11 @@ class Summary:
             mixed=None,  # a unit may be in both, under two arms, and no sum shows it
             unchecked=self.arms.unchecked,
         )
-        return replace(self, arms=arms, moments=found, fills=_added(self.fills, other.fills))
+        fills = _added(self.fills, other.fills)
+        return replace(self, arms=arms, moments=found, splits=splits, fills=fills)
 
     def reading(self, spec: Spec, needs: Mapping[str, Needs] | None = None) -> Reading:
         """The reading of the metrics a spec names, or of all of them."""
-        _check_supported(spec, needs)
         _check_summed(spec.metrics or self.metrics, spec, needs or {})
         if spec.control is None:
             route, reason = "control='<the control arm>'", "it is the arm others are compared with"
@@ -710,18 +768,31 @@ class Summary:
                 reason = f"it has no row of {metric.name!r} for control"
                 route = "stats=<the table with a row for control under every metric>"
                 refuse("too_few_arms", field="control", value=control, route=route, reason=reason)
-        kept = {Slice(m.name, a) for m in metrics for a in arms.units} & {*self.moments}
-        found = {key: self.moments[key] for key in self.moments if key in kept}
+        held, segments = self.moments, ()
+        if spec.by is not None:
+            held = self._split(spec.by)
+            segments = tuple(in_order({key.segment for key in held}))
         left = {
             metric.name: {
-                arm: self.arms.units[arm] - found[Slice(metric.name, arm)].n
+                arm: self.arms.units[arm] - self.moments[Slice(metric.name, arm)].n
                 for arm in self.arms.units
             }
             for metric in metrics
             if metric.missing == "skip" and arms.clusters is None
         }
         notes = _notes(metrics, arms, left, self.fills)
-        return Reading(metrics, control, arms, found, notes=notes, backend=self.backend)
+        return Reading(
+            metrics, control, arms, held, segments=segments, notes=notes, backend=self.backend
+        )
+
+    def _split(self, by: str) -> Mapping[Slice, Moments]:
+        """The moments in the segments of a column, refused when they were not kept."""
+        if by not in self.splits:
+            allowed = tuple(self.splits)
+            route = f"incr.summarize(<the table>, ..., by={[*allowed, by]}) or without by="
+            reason = "the summary was not split by it"
+            refuse("unsupported", field="by", value=by, allowed=allowed, route=route, reason=reason)
+        return self.splits[by]
 
     def _held(self, metric: Metric) -> Metric:
         """The metric as the analysis declares it, refused when its sums are not here."""
@@ -741,38 +812,47 @@ class Summary:
         return metric
 
 
-def summarize(data: object, spec: Spec | None = None, **given: object) -> Summary:
-    """The summary of a table with one row per unit: what `analyze` needs once the rows are gone.
-
-    It takes `analyze`'s spec or keywords. The table may be a part of the experiment, even one
-    without its control: summaries of different units add up.
-    """
-    spec = (spec or Spec()).adding(**given)
-    _check_supported(spec)
+def summary_of(data: object, spec: Spec, by: object = None) -> Summary:
+    """The summary of a table with one row per unit, whole and split by each column of `by`."""
     spec.names()
     _check_summed(spec.metrics, spec, {})
-    table = _checked(data, spec, {}, control=None)
-    columns = {role: column for role, column in table.names.items() if column is not None}
-    sums, backend = table.moments(table.metrics), str(table.frame.implementation)
-    return Summary(table.metrics, table.assigned(), sums, columns, table.fills(), backend)
+    table = check_table(data, spec, {}, split_by(by, spec), control=None)
+    return Summary(
+        table.metrics,
+        table.assigned(),
+        table.moments(table.metrics, None),
+        {name: table.moments(table.metrics, segments) for name, segments in table.splits.items()},
+        {role: column for role, column in table.names.items() if column is not None},
+        table.fills(),
+        str(table.frame.implementation),
+    )
 
 
 def _check_summed(metrics: Iterable[Metric], spec: Spec, needs: Mapping[str, Needs]) -> None:
     """Refuse what no sums per arm can answer."""
-    reason = "it needs a value of every unit, and a summary holds sums per arm"
-    route = "incr.analyze(<the table>, ...)"
     for metric in metrics:
-        if metric.kind in ("quantile", "custom") or needs.get(metric.name, Needs()).values:
-            value = metric.name
-            refuse("unsupported", field="metrics", value=value, route=route, reason=reason)
+        by_unit = metric.kind in ("quantile", "custom") or needs.get(metric.name, Needs()).values
+        if by_unit or len(metric.covariates) > 1 or metric.covariate_missing == "indicator":
+            _refuse_summed(metric)
     if spec.sequential is not None:
-        value = spec.sequential.method
-        refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
+        refuse("unsupported", field="sequential", value=spec.sequential.method, **PER_UNIT)
+
+
+def _refuse_summed(metric: Metric) -> NoReturn:
+    refuse("unsupported", field="metrics", value=metric.name, **PER_UNIT)
 
 
 def _summed_as(metric: Metric) -> dict[str, object]:
     """The options of a metric that its sums depend on."""
     return {name: value for name, value in as_call(metric).items() if name not in JUDGED}
+
+
+def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dict[Slice, Moments]:
+    """The moments of two tables of different units, a slice of only one of them kept as it is."""
+    found = dict(one)
+    for key, sums in other.items():
+        found[key] = found[key] + sums if key in found else sums
+    return found
 
 
 def _added(one: Mapping, other: Mapping) -> dict:
