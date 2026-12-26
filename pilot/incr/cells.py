@@ -5,9 +5,10 @@ what the plan asks of it and a Row is the answer. Arm and segment labels are tex
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date as Date
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
@@ -32,8 +33,10 @@ REASONS = {
     "zero_denominator": "an arm's mean denominator is zero",
     "nonpositive_denominator": "an arm's mean denominator is below zero",
     "inconsistent_counts": "a conversion's counts disagree with its sums",
+    "beyond_exact_test": "the exact test cannot resolve a level this strict with this many units",
     "disconnected_interval": "the lifts not ruled out lie in two pieces or have no end",
     "one_sided": "a selected one-sided row shows one end only",
+    "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift or arm value for this metric",
 }
 # A row without a p-value for one of these stays among the metrics selected together, as one that
@@ -41,6 +44,23 @@ REASONS = {
 NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
 )
+
+
+def exact_sum(values: Sequence[float]) -> float:
+    """The correctly rounded sum in any order; an infinity stays one, both signs give NaN."""
+    try:
+        return math.fsum(values)
+    except ValueError:  # infinities of both signs
+        return math.nan
+    except OverflowError:  # a partial sum, perhaps not the sum itself
+        past = [value for value in values if not math.isfinite(value)]
+    if past:
+        return sum(past)
+    total = sum(map(Fraction, values), Fraction(0))
+    try:
+        return float(total)
+    except OverflowError:
+        return math.inf if total > 0 else -math.inf
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,29 +92,27 @@ class Moments:
         ref = []
         for j in columns:
             low = min(self.ref[j], other.ref[j])
-            ref.append(low + math.fsum(p.n * (p.ref[j] - low) + p.c1[j] for p in parts) / n)
-        shift = [[p.ref[j] - ref[j] for j in columns] for p in parts]
-        c1 = tuple(
-            math.fsum(x for p, d in zip(parts, shift, strict=True) for x in (p.c1[j], p.n * d[j]))
-            for j in columns
-        )
+            ref.append(low + exact_sum([p.n * (p.ref[j] - low) + p.c1[j] for p in parts]) / n)
+        # Each part with how far its centre lies from the joint one, by column.
+        moved = [(p, [p.ref[j] - ref[j] for j in columns]) for p in parts]
+        c1 = [exact_sum([x for p, d in moved for x in (p.c1[j], p.n * d[j])]) for j in columns]
         c2 = [[0.0] * len(ref) for _ in ref]
         for i in columns:
             for j in range(i + 1):
                 terms = [
                     x
-                    for p, d in zip(parts, shift, strict=True)
+                    for p, d in moved
                     for x in (p.c2[i][j], d[i] * p.c1[j], d[j] * p.c1[i], p.n * (d[i] * d[j]))
                 ]
-                c2[i][j] = c2[j][i] = math.fsum(terms)
+                c2[i][j] = c2[j][i] = exact_sum(terms)
         c3 = None
         if self.c3 is not None and other.c3 is not None:
             terms = [
                 x
-                for p, d in zip(parts, (one[1] for one in shift), strict=True)
+                for p, (_, d, *_) in moved
                 for x in (p.c3, 3 * d * p.c2[1][1], 3 * d * d * p.c1[1], p.n * d * d * d)
             ]
-            c3 = math.fsum(terms) if all(map(math.isfinite, terms)) else sum(terms)
+            c3 = exact_sum(terms)
             c3 = None if math.isnan(c3) else c3  # cubes past the floats, of both signs
         clipped = None
         if self.clipped is not None and other.clipped is not None:
@@ -103,7 +121,7 @@ class Moments:
             self.names,
             n,
             tuple(ref),
-            c1,
+            tuple(c1),
             tuple(map(tuple, c2)),
             c3,
             _total(self.successes, other.successes),
@@ -161,11 +179,14 @@ class Arms:
 
     units: Mapping[str, int]  # arm -> enrolled units, control included, 0 for a declared arm unseen
     clusters: Mapping[str, int] | None = None  # arm -> clusters; None when units were assigned
-    unassigned: int | None = None  # units left out for having no arm; None: the source cannot say
+    unassigned: int | None = None  # units without an arm, left out; None: the source cannot say
     mixed: int | None = None  # units seen in more than one arm; None: the source cannot say
     shares: Mapping[str, float] | None = None  # arm -> planned weight as declared, any positive sum
     scheme: str | None = None  # how units were drawn, as declared
-    counted: bool = True  # False: `units` is the largest n of any metric, not an enrolment count
+    unchecked: str | None = None
+    # why the arm sizes cannot be tested, whatever was planned: "triggered" (a trigger comes after
+    # assignment), "observational" (nothing was assigned) or "not_counted" (`units` is the largest n
+    # of any metric, not an enrolment count); None: they can
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +209,9 @@ class Reading:
     metrics: tuple[Metric, ...]  # in declared order
     control: str  # the control arm's label
     arms: Arms
-    moments: Mapping[Slice, Moments]  # a missing key: that arm has no such units there
+    moments: Mapping[Slice, Moments]
+    # An arm with units there, none of which this metric keeps, has a Moments with n = 0; a missing
+    # key means the arm has no units there at all. The first stays in a family, the second does not.
     segments: tuple[str, ...] = ()  # the labels rows are given for, in order; empty without `by`
     dates: tuple[Date, ...] = ()  # the days rows are given for, in order; empty without `trend`
     units: Units | None = None  # None: the source keeps aggregates only

@@ -6,10 +6,12 @@ import json
 import math
 import pickle
 import random
+import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from fractions import Fraction
 from types import ModuleType
+from typing import NamedTuple
 
 import incr
 import numpy as np
@@ -19,6 +21,7 @@ from incr import (
     Observational,
     Randomized,
     Sequential,
+    Spec,
     _units,
     conversion,
     custom,
@@ -28,7 +31,10 @@ from incr import (
     ratio,
     retention,
 )
+from incr.cells import Moments
 from incr.errors import CODES, check_alpha, hidden, refuse
+from incr.metrics import as_call
+from scipy import special, stats
 
 HALVES = {"control": 0.5, "treatment": 0.5}
 DRAWN = Randomized(allocation=HALVES, scheme="independent")
@@ -60,295 +66,223 @@ def toy(monkeypatch):
     monkeypatch.setitem(_units.UNITS, "toy", "toy_unit")
 
 
+def names(**given):
+    """The columns of a declaration, as `analyze` asks for them."""
+    return Spec(**given).names()
+
+
+def to_dict(**given):
+    return Spec(**given).to_dict()
+
+
 def spec(*metrics, **given):
-    return incr.Spec(metrics=list(metrics) or [mean("y")], **given)
+    return Spec(metrics=list(metrics) or [mean("y")], **given)
 
 
-def clustered(*metrics, **given):
-    return spec(*metrics, design=Randomized(cluster="store"), **given)
+Y, X = mean("y"), mean("y", covariate="x")
+CLUSTERS = Randomized(cluster="store")
+WHERE = {"metrics": [mean("y", days=7)], "arm": "a", "control": "c", "date": "d", "unit": "u"}
+LOOKS = {"metrics": [Y], "arm": "a", "control": "control", "sequential": EXACT, "design": DRAWN}
+UP = mean("y", role="primary", better="higher")
 
-
-# What is refused: code, field, value, the call, and the call its route leads to.
+# What is refused: code, field, value, the function and its keywords; then what to write for a
+# `<...>` of the route, where 0.5 will not do.
 REFUSALS = [
-    ("invalid_option", "column", 5, lambda: mean(5), lambda: mean("y")),
+    ("invalid_option", "column", "<int>", mean, {"column": 5}),
+    ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
+    ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
+    ("invalid_option", "missing", "drop", mean, {"column": "y", "missing": "drop"}),
     (
-        "invalid_option",
-        "covariate",
-        ("x", "x"),
-        lambda: mean("y", covariate=["x", "x"]),
-        lambda: mean("y", covariate=["x"]),
+        *("conflicting_option", "covariate_missing", "zero"),
+        *(mean, {"column": "y", "covariate_missing": "zero"}),
+    ),
+    ("conflicting_option", "floor", 9, mean, {"column": "y", "cap": 5, "floor": 9}),
+    ("out_of_range", "cap", math.inf, mean, {"column": "y", "cap": math.inf}),
+    ("out_of_range", "days", 0, mean, {"column": "y", "days": 0}),
+    ("invalid_option", "band", 7, retention, {"column": "y", "band": (7, 7)}),
+    ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
+    ("out_of_range", "q", 1, quantile, {"column": "y", "q": 1}),
+    ("invalid_option", "prior", 0.1, mean, {"column": "y", "prior": 0.1}, "Toy()"),
+    ("invalid_option", "prior", "<type>", mean, {"column": "y", "prior": Toy}, "Toy()"),
+    ("invalid_option", "fn", "mean", custom, {"column": "y", "fn": "mean"}, "max"),
+    (
+        *("missing_option", "better", None),
+        *(mean, {"column": "y", "role": "guardrail", "margin_diff": 1}),
     ),
     (
-        "invalid_option",
-        "missing",
-        "drop",
-        lambda: mean("y", missing="drop"),
-        lambda: mean("y", missing="skip"),
+        *("missing_option", "margin_lift", None),
+        *(mean, {"column": "y", "role": "guardrail", "better": "lower"}),
+    ),
+    ("conflicting_option", "margin_lift", 0.1, mean, {"column": "y", "margin_lift": 0.1, **GUARD}),
+    ("conflicting_option", "margin_diff", 0.1, mean, {"column": "y", "margin_diff": 0.1}),
+    (
+        *("out_of_range", "margin_lift", 1.0),
+        *(mean, {"column": "y", "role": "guardrail", "better": "higher", "margin_lift": 1.0}),
+    ),
+    ("unsupported", "covariate", "x", quantile, {"column": "y", "q": 0.9, "covariate": "x"}),
+    ("unsupported", "margin_diff", 0.01, quantile, {"column": "y", "q": 0.9, **GUARD}),
+    ("unsupported", "role", "guardrail", quantile, {"column": "y", "q": 0.9, "role": "guardrail"}),
+    ("unsupported", "cap", 5, ratio, {"numerator": "y", "denominator": "w", "cap": 5}),
+    ("unsupported", "role", "primary", custom, {"column": "y", "fn": max, "role": "primary"}),
+    (
+        *("unsupported", "covariate", "x"),
+        *(retention, {"column": "y", "band": 7, "method": "exact", "covariate": "x"}),
+    ),
+    ("invalid_option", "colour", 1, mean, {"column": "y", "colour": 1}),
+    ("invalid_option", "allocation", "<dict>", Randomized, {"allocation": {True: 1, "true": 1}}),
+    ("out_of_range", "allocation", 0, Randomized, {"allocation": {"a": 0, "b": 1}}),
+    ("invalid_option", "uptake", " ", Encouragement, {"uptake": " "}),
+    ("invalid_option", "adjust", "age", Observational, {"adjust": "age"}),
+    ("invalid_option", "adjust", "<list>", Observational, {"adjust": ["age", 5]}),
+    (
+        *("invalid_option", "segments", "country"),
+        *(Sequential, {"method": "exact", "segments": {"country": "us"}}),
     ),
     (
-        "conflicting_option",
-        "covariate_missing",
-        "zero",
-        lambda: mean("y", covariate_missing="zero"),
-        lambda: mean("y", covariate="x", covariate_missing="zero"),
+        *("conflicting_option", "expected_units", 9),
+        *(Sequential, {"method": "exact", "expected_units": 9}),
     ),
     (
-        "conflicting_option",
-        "floor",
-        9,
-        lambda: mean("y", cap=5, floor=9),
-        lambda: mean("y", cap=5, floor=4),
+        *("out_of_range", "expected_units", 1),
+        *(Sequential, {"method": "asymptotic", "expected_units": 1}),
     ),
-    ("out_of_range", "cap", math.inf, lambda: mean("y", cap=math.inf), lambda: mean("y", cap=1.0)),
-    ("out_of_range", "days", 0, lambda: mean("y", days=0), lambda: mean("y", days=1)),
+    ("out_of_range", "alpha", 1.0, Spec, {"alpha": 1.0}),
+    ("invalid_option", "design", "blocked", Spec, {"design": "blocked"}),
+    ("invalid_option", "design", "<type>", Spec, {"design": Randomized, "control": "c"}),
+    ("conflicting_option", "unit", "id", Spec, {"design": Toy(), "unit": "id"}),
+    ("unknown_control", "control", "ctrl", Spec, {"design": DRAWN, "control": "ctrl"}),
+    ("invalid_option", "metrics", "<str>", Spec, {"metrics": ["y"]}),
+    ("duplicate_metric_name", "metrics", "y", Spec, {"metrics": [Y, Y]}),
+    ("conflicting_option", "alternative", "less", Spec, {"metrics": [UP], "alternative": "less"}),
+    ("out_of_range", "alpha", 0.5, Spec, {"metrics": [mean("y", **GUARD)], "alpha": 0.5}),
+    ("unsupported", "by", "c", Spec, {"design": CLUSTERS, "by": "c"}),
+    ("unsupported", "date", "d", Spec, {"design": CLUSTERS, "date": "d"}),
+    ("unsupported", "covariate", "x", Spec, {"design": CLUSTERS, "metrics": [X]}),
+    ("unsupported", "metrics", "p", Spec, {"design": CLUSTERS, "metrics": [Y, quantile("p", 0.5)]}),
+    ("unsupported", "missing", "skip", Spec, {"date": "d", "metrics": [mean("y", missing="skip")]}),
+    ("conflicting_option", "metrics", "a", Spec, {"arm": "a", "metrics": [mean("a")]}),
+    ("conflicting_option", "metrics", "d", Spec, {"date": "d", "metrics": [ratio("y", "d")]}),
+    ("conflicting_option", "by", "a", Spec, {"arm": "a", "by": "a"}),
+    ("conflicting_option", "by", "u", Spec, {"unit": "u", "by": "u"}),
+    ("conflicting_option", "by", "x", Spec, {"metrics": [X], "by": "x"}),
     (
-        "invalid_option",
-        "band",
-        (7, 7),
-        lambda: retention("y", (7, 7)),
-        lambda: retention("y", (7, 8)),
+        *("conflicting_option", "segment_fdr", 0.2),
+        *(Spec, {"segment_fdr": 0.2, "segment_correction": "none"}),
     ),
-    ("invalid_option", "band", None, lambda: retention("y", None), lambda: retention("y", 7)),
-    ("out_of_range", "q", 1, lambda: quantile("y", 1), lambda: quantile("y", 0.9)),
-    ("invalid_option", "prior", 0.1, lambda: mean("y", prior=0.1), lambda: mean("y", prior=Toy())),
-    ("invalid_option", "fn", "mean", lambda: custom("y", "mean"), lambda: custom("y", max)),
+    ("missing_option", "allocation", None, Spec, {"sequential": EXACT}),
     (
-        "missing_option",
-        "better",
-        None,
-        lambda: mean("y", role="guardrail"),
-        lambda: mean("y", **GUARD),
-    ),
-    (
-        "missing_option",
-        "margin_lift",
-        None,
-        lambda: mean("y", role="guardrail", better="lower"),
-        lambda: mean("y", role="guardrail", better="lower", margin_lift=0.1),
+        *("missing_option", "allocation", None),
+        *(Spec, {"sequential": EXACT, "design": Encouragement(uptake="d")}),
     ),
     (
-        "conflicting_option",
-        "margin_lift",
-        0.1,
-        lambda: mean("y", margin_lift=0.1, **GUARD),
-        lambda: mean("y", **GUARD),
+        *("unsupported", "sequential", "blocked"),
+        *(Spec, {"sequential": EXACT, "design": Randomized(allocation=HALVES, scheme="blocked")}),
     ),
     (
-        "conflicting_option",
-        "margin_diff",
-        0.1,
-        lambda: mean("y", margin_diff=0.1),
-        lambda: mean("y", **GUARD),
+        *("unsupported", "sequential", "observational"),
+        *(Spec, {"sequential": EXACT, "design": Observational(adjust=["x"])}),
     ),
+    ("missing_option", "segments", None, Spec, {"sequential": EXACT, "design": DRAWN, "by": "c"}),
+    ("invalid_option", "level", 0.1, Spec().replace, {"level": 0.1}),
+    ("missing_option", "exposed", None, names, WHERE),
+    ("missing_option", "unit", None, names, {**LOOKS, "exposed": "e"}),
     (
-        "out_of_range",
-        "margin_lift",
-        1.0,
-        lambda: mean("y", role="guardrail", better="higher", margin_lift=1.0),
-        lambda: mean("y", role="guardrail", better="higher", margin_diff=1.0),
-    ),
-    (
-        "unsupported",
-        "covariate",
-        "x",
-        lambda: quantile("y", 0.9, covariate="x"),
-        lambda: quantile("y", 0.9),
-    ),
-    (
-        "unsupported",
-        "role",
-        "guardrail",
-        lambda: quantile("y", 0.9, role="guardrail", better="lower"),
-        lambda: conversion("y_over_limit", **GUARD),
-    ),
-    ("unsupported", "cap", 5, lambda: ratio("y", "w", cap=5), lambda: ratio("y", "w")),
-    (
-        "unsupported",
-        "covariate",
-        ("x",),
-        lambda: conversion("y", method="exact", covariate="x"),
-        lambda: conversion("y", method="exact"),
-    ),
-    ("invalid_option", "colour", 1, lambda: ratio("y", "w", colour=1), lambda: ratio("y", "w")),
-    (
-        "invalid_option",
-        "allocation",
-        {"True": 1, "true": 1},
-        lambda: Randomized(allocation={True: 1, "true": 1}),
-        lambda: Randomized(allocation={True: 1, False: 1}),
-    ),
-    (
-        "out_of_range",
-        "allocation",
-        0,
-        lambda: Randomized(allocation={"a": 0, "b": 1}),
-        lambda: Randomized(allocation={"a": 1, "b": 1}),
-    ),
-    (
-        "invalid_option",
-        "adjust",
-        "age",
-        lambda: Observational(adjust="age"),
-        lambda: Observational(adjust=["age"]),
-    ),
-    (
-        "conflicting_option",
-        "folds",
-        5,
-        lambda: Observational(adjust=["age"], folds=5),
-        lambda: Observational(adjust=["age"], folds=5, method="aipw"),
-    ),
-    (
-        "invalid_option",
-        "segments",
-        {"country": "us"},
-        lambda: Sequential(method="exact", segments={"country": "us"}),
-        lambda: Sequential(method="exact", segments={"country": ["us"]}),
-    ),
-    (
-        "conflicting_option",
-        "expected_units",
-        9,
-        lambda: Sequential(method="exact", expected_units=9),
-        lambda: Sequential(method="asymptotic", expected_units=9),
-    ),
-    ("out_of_range", "alpha", 1.0, lambda: spec(alpha=1.0), lambda: spec(alpha=0.05)),
-    ("invalid_option", "design", "blocked", lambda: spec(design="blocked"), lambda: spec()),
-    (
-        "conflicting_option",
-        "unit",
-        "id",
-        lambda: spec(design=Toy(), unit="id"),
-        lambda: spec(design=Toy()),
-    ),
-    (
-        "unknown_control",
-        "control",
-        "ctrl",
-        lambda: spec(design=DRAWN, control="ctrl"),
-        lambda: spec(design=DRAWN, control="control"),
-    ),
-    ("invalid_option", "metrics", ("y",), lambda: incr.Spec(metrics=["y"]), lambda: spec()),
-    (
-        "duplicate_metric_name",
-        "metrics",
-        "y",
-        lambda: spec(mean("y"), mean("y")),
-        lambda: spec(mean("y"), mean("y", name="again")),
-    ),
-    (
-        "conflicting_option",
-        "alternative",
-        "less",
-        lambda: spec(mean("y", role="primary", better="higher"), alternative="less"),
-        lambda: spec(mean("y", role="primary", better="higher"), alternative="greater"),
-    ),
-    (
-        "out_of_range",
-        "alpha",
-        0.5,
-        lambda: spec(mean("y", **GUARD), alpha=0.5),
-        lambda: spec(mean("y", **GUARD), alpha=0.05),
-    ),
-    ("unsupported", "by", "c", lambda: clustered(by="c"), lambda: clustered()),
-    (
-        "unsupported",
-        "covariate",
-        ("x",),
-        lambda: clustered(mean("y", covariate="x")),
-        lambda: clustered(),
-    ),
-    (
-        "conflicting_option",
-        "metrics",
-        "arm",
-        lambda: spec(mean("arm"), arm="arm"),
-        lambda: spec(mean("y"), arm="arm"),
-    ),
-    (
-        "conflicting_option",
-        "segment_fdr",
-        0.2,
-        lambda: spec(segment_fdr=0.2, segment_correction="none"),
-        lambda: spec(segment_fdr=0.2, segment_correction="fdr"),
-    ),
-    (
-        "missing_option",
-        "allocation",
-        None,
-        lambda: spec(sequential=EXACT),
-        lambda: spec(sequential=EXACT, design=DRAWN),
-    ),
-    (
-        "missing_option",
-        "segments",
-        None,
-        lambda: spec(sequential=EXACT, design=DRAWN, by="c"),
-        lambda: spec(
-            sequential=Sequential(method="exact", segments={"c": ["x"]}), design=DRAWN, by="c"
-        ),
-    ),
-    (
-        "conflicting_option",
-        "alpha",
-        0.1,
-        lambda: spec(alpha=0.05).adding(alpha=0.1),
-        lambda: spec(alpha=0.05).replace(alpha=0.1),
-    ),
-    (
-        "invalid_option",
-        "level",
-        0.1,
-        lambda: spec().replace(level=0.1),
-        lambda: spec().replace(alpha=0.1),
-    ),
-    (
-        "missing_option",
-        "exposed",
-        None,
-        lambda: spec(mean("y", days=7), arm="a", control="c", unit="u", date="d").names(),
-        lambda: spec(
-            mean("y", days=7), arm="a", control="c", unit="u", date="d", exposed="e"
-        ).names(),
-    ),
-    (
-        "unsupported",
-        "fn",
-        "<builtin_function_or_method>",
-        lambda: spec(custom("y", max)).to_dict(),
-        lambda: spec().to_dict(),
-    ),
-    (
-        "not_representable",
-        "tail",
-        1e-320,
-        lambda: numerics.critical(1e-320, 1.0),
-        lambda: numerics.critical(1e-10, 1.0),
+        *("unsupported", "fn", "<builtin_function_or_method>"),
+        *(to_dict, {"metrics": [Y, custom("y", max, name="own")]}),
     ),
 ]
 
 
-@pytest.mark.parametrize(("code", "field", "value", "call", "route"), REFUSALS)
-def test_a_refusal_names_the_fault_and_a_way_that_works(code, field, value, call, route):
+class Said(NamedTuple):
+    """A call as a route writes it."""
+
+    name: str
+    args: tuple
+    keywords: dict
+
+    def made(self, held, dropped):
+        """What the call makes, where `...` is what `held` had."""
+        make = getattr(incr, self.name)
+        if ... not in self.args:
+            return make(*self.args, **self.keywords)
+        if isinstance(held, incr.Metric):
+            given = {name: value for name, value in as_call(held).items() if name != "kind"}
+            given |= zip(given, self.args[:-1], strict=False)
+        else:
+            given = {one.name: getattr(held, one.name) for one in fields(held)}
+        return make(**{k: v for k, v in given.items() if k not in dropped} | self.keywords)
+
+
+class Speaker:
+    """`incr`, as far as reading a route goes."""
+
+    def __getattr__(self, name):
+        return lambda *args, **keywords: Said(name, args, keywords)
+
+
+def ways(route, fill):
+    """Every way a route offers, with its `<...>` filled in."""
+    for way in route.split(" or "):
+        choice = re.search("<one of ([^<>]*)>", way)
+        for word in choice[1].split(", ") if choice else [""]:
+            chosen = way.replace(choice[0], word) if choice else way
+            yield re.sub("<[^<>]*>", fill, re.sub("'<[^<>]*>'", "'z'", chosen))
+
+
+def follow(way, function, given):
+    """The refused call again, changed as the way says."""
+    change, _, without = way.partition("without ")
+    dropped = re.findall(r"(\w+)=", without)
+    told = {"incr": Speaker(), "Toy": Toy}
+    if change.startswith("incr.") or without.startswith("incr."):
+        *others, last = given.get("metrics", [None])
+        if change:
+            others.append(eval(change, told).made(last, dropped))
+        return function(**given | {"metrics": others}) if "metrics" in given else others
+    changed = {name: value for name, value in given.items() if name not in dropped}
+    held = {"design": Randomized(), **given}
+    for name, value in eval(f"dict({change})", told).items():
+        listed = [one.made(None, ()) for one in value] if name == "metrics" else value
+        changed[name] = value.made(held[name], ()) if isinstance(value, Said) else listed
+    return function(**changed)
+
+
+@pytest.mark.parametrize("refusal", REFUSALS, ids=lambda row: f"{row[0]}-{row[1]}")
+def test_a_refusal_names_the_fault_and_each_way_it_offers_works(refusal):
+    code, field, value, function, given, *fill = refusal
     with pytest.raises(incr.IncrError) as raised:
-        call()
+        function(**given)
     error = raised.value
     assert (error.code, error.field, error.value) == (code, field, value)
     assert type(error) is CODES[code][0]
-    assert error.route
-    route()
+    for way in ways(error.route, *(fill or ["0.5"])):
+        follow(way, function, given)
     for same in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
         assert type(same) is type(error) and vars(same) == vars(error)
         assert str(same) == str(error)
 
 
-def test_a_refusal_carries_several_values_and_never_a_unit_id():
+def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():
     with pytest.raises(incr.InvalidData) as raised:
         unit, seen = hidden("user-42"), {"rows": 3, "frame": object()}
         refuse("duplicate_units", field="unit", value=unit, route="one row a unit", details=seen)
     error = pickle.loads(pickle.dumps(raised.value))
     assert error.details == {"rows": 3, "frame": "<object>"}
     assert "3" in str(error) and "<str>" in str(error) and "user-42" not in str(error)
+    data = ["user-42", "user-43"]
+    for call in (
+        lambda: Spec(unit=data),
+        lambda: Spec(control=data),
+        lambda: Spec(alpha=data),
+        lambda: Spec(metrics=data),
+        lambda: Spec(unit="u").adding(unit=data),
+        lambda: mean(data),
+        lambda: mean("y", role=data),
+        lambda: mean("y", covariate=[data]),
+    ):
+        with pytest.raises(incr.InvalidArgument) as raised:
+            call()
+        assert "user-4" not in str(raised.value)
 
 
 @pytest.mark.parametrize("alpha", [5e-324, 1e-12, 0.05, 0.999999, np.float64(0.1)])
@@ -357,7 +291,7 @@ def test_every_level_between_zero_and_one_is_accepted(alpha):
 
 
 SPECS = [
-    incr.Spec(),
+    Spec(),
     spec(
         mean("y", covariate=["x", "plan"], covariate_missing="mean", cap=np.int64(9), days=7),
         ratio("y", "w", role="primary", better="higher"),
@@ -371,7 +305,7 @@ SPECS = [
         design=Randomized(allocation={True: 3, False: 1}),
     ),
     spec(design=Encouragement(uptake="clicked", exclusion="only by the click", scheme="quota")),
-    spec(design=Observational(adjust=["age"], method="dml", seed=7, folds=3)),
+    spec(design=Observational(adjust=["age"], seed=7)),
     spec(
         design=DRAWN,
         by="country",
@@ -383,17 +317,30 @@ SPECS = [
 @pytest.mark.parametrize("declared", SPECS)
 def test_a_saved_spec_is_the_same_spec(declared, tmp_path):
     declared.save(tmp_path / "plan")
-    for same in (incr.load(tmp_path / "plan"), incr.Spec.from_dict(declared.to_dict())):
+    for same in (incr.load(tmp_path / "plan"), Spec.from_dict(declared.to_dict())):
         assert same == declared
         assert same.replace(fdr=0.2) == declared.replace(fdr=0.2)
 
 
-def test_a_saved_spec_still_knows_what_was_declared(tmp_path):
-    spec(alpha=0.05).save(tmp_path / "plan")
-    loaded = incr.load(tmp_path / "plan")
-    assert loaded.adding(fdr=0.2).fdr == 0.2
-    with pytest.raises(incr.InvalidArgument):
-        loaded.adding(alpha=0.1)
+def test_a_saved_spec_still_knows_what_was_declared_and_can_be_edited(tmp_path):
+    path = tmp_path / "plan"
+    spec(alpha=0.05).save(path)
+    with pytest.raises(incr.InvalidArgument) as raised:
+        incr.load(path).adding(alpha=0.1)
+    replaced, dropped = raised.value.route.split(" or ")
+    assert eval(replaced.replace("...", "0.1"), {"spec": incr.load(path)}).alpha == 0.1
+    assert dropped == "without alpha=" and incr.load(path).adding(fdr=0.2).fdr == 0.2
+    saved = json.loads(path.read_text())
+    saved["body"] |= {"alpha": 0.01, "by": "country"}
+    path.write_text(json.dumps(saved))
+    edited = incr.load(path).adding(unit="u").replace(fdr=0.2)
+    assert (edited.alpha, edited.by) == (0.01, "country")
+
+
+def test_the_plain_data_of_a_spec_is_a_copy():
+    declared = spec(design=DRAWN)
+    declared.to_dict()["design"]["allocation"]["control"] = 9.0
+    assert declared == spec(design=Randomized(allocation=HALVES, scheme="independent"))
 
 
 def test_a_units_values_and_rules_reach_a_spec(toy, tmp_path):
@@ -409,20 +356,25 @@ def test_a_units_values_and_rules_reach_a_spec(toy, tmp_path):
     ("change", "error"),
     [
         ({"format": 0}, incr.StaleArtifact),
+        ({"format": True}, incr.StaleArtifact),
         ({"holds": "result"}, incr.InvalidData),
         ({"body": {"colour": 1}}, incr.InvalidData),
         (
-            {"body": {"declared": [], "design": {"kind": "randomized", "colour": 1}}},
+            {"body": {"design": {"kind": "randomized", "colour": 1}}},
             incr.InvalidData,
         ),
-        ({"body": {"declared": [], "design": {"kind": "unheard of"}}}, incr.Unsupported),
-        ({"body": {"declared": ["alpha"], "alpha": 7}}, incr.OutOfRange),
+        ({"body": {"design": {"kind": "unheard of"}}}, incr.Unsupported),
+        ({"body": {"alpha": 7}}, incr.OutOfRange),
+        ({"body": {"metrics": [{"kind": "medain", "column": "y"}]}}, incr.InvalidArgument),
+        ({"body": {"metrics": [{"kind": "mean", "column": ["y"]}]}}, incr.InvalidArgument),
+        ({"body": {"metrics": [{"kind": "mean", "column": "y", "q": 0.5}]}}, incr.Unsupported),
+        ({"body": {"metrics": [{"kind": "mean"}]}}, incr.InvalidData),
         (None, incr.InvalidData),
     ],
 )
 def test_a_file_that_is_not_a_spec_of_this_release_is_refused(change, error, tmp_path):
     path = tmp_path / "plan"
-    spec().save(path)
+    Spec(metrics=[Y]).save(path)
     path.write_text("{" if change is None else json.dumps(json.loads(path.read_text()) | change))
     with pytest.raises(error) as raised:
         incr.load(path)
@@ -455,6 +407,13 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
 )
 def test_segments_are_selected_as_the_design_calls_for(given, rule):
     assert spec(**given).segment_rule == rule
+
+
+def test_a_metric_knows_its_columns_and_its_days():
+    metric = ratio("y", "w", covariate=["x", "plan"])
+    assert (metric.outcome, metric.denominator, metric.covariates) == ("y", "w", ("x", "plan"))
+    assert (Y.denominator, Y.covariates, X.covariates) == (None, (), ("x",))
+    assert (retention("y", 7).band, retention("y", (7, 14)).band) == ((7, None), (7, 14))
 
 
 # Moments
@@ -502,12 +461,37 @@ def test_moments_that_lack_a_sum_lack_it_in_total():
     )
 
 
+def test_moments_past_the_floats_add_up_to_infinity():
+    one, other = (numerics.centred({"y": np.array([at, at])}) for at in (1e154, -1e154))
+    assert (one + other).c2 == ((math.inf,),)
+
+
 def test_counts_give_the_moments_of_their_zeros_and_ones():
     counted = numerics.bernoulli("y", 7, 3)
     listed = numerics.centred({"y": np.array([1.0] * 3 + [0.0] * 4)})
     assert numerics.exact_mean(counted) == Fraction(3, 7)
     assert numerics.covariance(counted) == pytest.approx(numerics.covariance(listed), rel=1e-15)
     assert counted.successes == 3
+
+
+def test_means_and_covariances_are_those_of_the_rows():
+    rows = [[1e6 + 0.1, 3.0], [1e6 + 0.7, 5.0], [1e6 - 0.4, 4.0], [1e6, 1.0]]
+    exact = [[Fraction(x) for x in column] for column in zip(*rows, strict=True)]
+    about = [[x - at for x in column] for column, at in zip(exact, (10**6, 2), strict=True)]
+    held = Moments(  # centred away from the means, so every sum counts
+        ("y", "w"),
+        4,
+        (1e6, 2.0),
+        tuple(float(sum(column)) for column in about),
+        tuple(tuple(float(math.sumprod(one, two)) for two in about) for one in about),
+    )
+    for i, one in enumerate(exact):
+        assert numerics.mean(held, i) == pytest.approx(float(sum(one) / 4), rel=1e-15)
+        assert numerics.exact_mean(held, i) == pytest.approx(sum(one) / 4, rel=1e-15)
+        for j, two in enumerate(exact):
+            pairs = ((x - sum(one) / 4) * (y - sum(two) / 4) for x, y in zip(one, two, strict=True))
+            want = float(sum(pairs) / 3)
+            assert numerics.covariance(held, i, j) == pytest.approx(want, rel=1e-12)
 
 
 # Numerics: the edge cases of pilot/features/plain/method.md, against closed forms
@@ -527,6 +511,25 @@ def test_counts_give_the_moments_of_their_zeros_and_ones():
 def test_sums_are_correctly_rounded(values, total):
     found = numerics.exact_sum(np.array(values, dtype=float))
     assert found == total or (math.isnan(found) and math.isnan(total))
+
+
+@pytest.mark.parametrize("z", [-3.0, -0.5, 0.0, 2.0, 30.0])
+@pytest.mark.parametrize("df", [2.0, None])
+def test_a_p_value_is_the_tail_on_its_side(z, df):
+    def above(z):
+        """The upper tail in closed form."""
+        root = math.sqrt(2.0 + z * z)
+        return special.ndtr(-z) if df is None else 1 / (root * (root + z))
+
+    want = {"greater": above(z), "less": above(-z), "two-sided": 2 * above(abs(z))}
+    for side, tail in want.items():
+        assert numerics.p_value(z, df, side) == pytest.approx(tail, rel=1e-12), side
+
+
+@pytest.mark.parametrize("df", [1.0, 7.5, None])
+def test_an_interval_is_the_reference_s_own(df):
+    law = stats.norm(3.0, 0.5) if df is None else stats.t(df, 3.0, 0.5)
+    assert numerics.interval(3.0, 0.5, df, 0.01) == pytest.approx(law.interval(0.98), rel=1e-12)
 
 
 @pytest.mark.parametrize("tail", [0.4, 0.025, 1e-9, 1e-16, 1e-300, 1e-320, 5e-324])
@@ -589,8 +592,12 @@ def test_a_ratio_is_rejected_exactly_when_it_lies_outside_its_set():
         inside = any((lo is None or lo <= null) and (hi is None or null <= hi) for lo, hi in pieces)
         p = numerics.fieller_p_value(*joint, 9.0, null, "two-sided")
         assert inside == (p > 0.10)
-        ends = (numerics.fieller_p_value(*joint, 9.0, null, side) for side in ("greater", "less"))
-        assert min(ends) >= p / 2 * (1 - 1e-12)
+        # A one-sided null is a half-line: its p-value is the largest of any point on it.
+        for side, away in (("greater", -1), ("less", 1)):
+            p = numerics.fieller_p_value(*joint, 9.0, null, side)
+            points = [null + away * 1.6**k / 50 for k in range(16)] + [null]
+            each = [numerics.fieller_p_value(*joint, 9.0, at, "two-sided") for at in points]
+            assert p >= max(each) / 2 * (1 - 1e-12)
 
 
 def test_a_ratio_far_from_its_null_keeps_a_p_value():
@@ -602,9 +609,10 @@ def test_a_ratio_far_from_its_null_keeps_a_p_value():
 def test_a_lift_and_its_interval():
     lift, lower, upper = numerics.lift_interval(math.log(1.25), 0.1, None, 0.025)
     assert lift == pytest.approx(0.25, rel=1e-15)
-    assert (1 + lower) * (1 + upper) == pytest.approx(1.25**2, rel=1e-14)
-    flat = numerics.near_flat(math.log(1.25), 0.1)
-    assert flat == pytest.approx((math.log(1.25), 0.1), rel=1e-12)
+    ends = (1.25 * math.exp(side * 1.959963984540054 * 0.1) - 1 for side in (-1, 1))
+    assert (lower, upper) == pytest.approx(tuple(ends), rel=1e-12)
+    for log in (0.5, -0.5):  # half as wide as the near-flat centre, so the update shows
+        assert numerics.near_flat(log, 5e5) == pytest.approx((log / 1.25, 2e5 * 5**0.5), rel=1e-12)
     for log in (800.0, -800.0):
         with pytest.raises(incr.OutOfRange):
             numerics.lift_interval(log, 0.1, None, 0.025)

@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import MISSING, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from os import PathLike
 from pathlib import Path
 from typing import Any, NoReturn
@@ -15,9 +15,10 @@ from incr.errors import (
     check_choice,
     check_fraction,
     check_text,
+    hidden,
     refuse,
 )
-from incr.metrics import Metric, checked
+from incr.metrics import Metric, as_call, from_call, has_kind, written
 
 TRENDS = ("daily", "cumulative")
 CORRECTIONS = ("fdr", "bonferroni", "none")
@@ -88,58 +89,57 @@ class Spec:
         given = {name: value for name, value in given.items() if value is not None}
         for name in given:
             if name in self.declared:
-                route = f"spec.replace({name}=...), or the call without {name}="
+                route = f"spec.replace({name}=...) or without {name}="
                 _conflict(name, given[name], route, "the spec already sets it")
         return self.replace(**given) if given else self
 
     def names(self, declares: Mapping[str, str] | None = None) -> dict[str, str | None]:
         """The arm, unit, by, exposed and date columns and the control, wherever each is declared.
 
-        `declares` is what the data itself says, by the same words. A name given twice is refused,
-        and so is one missing that this analysis needs.
+        `declares` is what the data itself says, by the same words; data with its own days, such as
+        an `Exposures`, must say `date` too. A name given twice is refused, and so is one missing
+        that this analysis needs. Metrics the data declares are first put in with `adding`.
         """
         found = {name: getattr(self, name) for name in (*COLUMNS, "control")}
         sources = {"the data": declares or {}, "the design": _declares(self.design)}
         for source, said in sources.items():
             for name, value in said.items():
                 if found.get(name) is not None:
-                    _conflict(name, found[name], f"the call without {name}=", f"{source} says it")
+                    _conflict(name, found[name], f"without {name}=", f"{source} says it")
                 found[name] = value
+        routes = {"metrics": "[incr.mean('<column>')]", "control": "'<the control arm>'"}
         for name, why in _needed(self):
             if (self.metrics if name == "metrics" else found[name]) is None:
-                call = f"incr.analyze(..., {name}=...)"
-                refuse("missing_option", field=name, value=None, route=call, reason=why)
+                route = f"{name}={routes.get(name, "'<column>'")}"
+                refuse("missing_option", field=name, value=None, route=route, reason=why)
         return found
 
     def to_dict(self) -> dict[str, object]:
-        """The spec as plain data, for `from_dict`."""
-        found: dict[str, object] = {"declared": list(self.declared)}
-        for name in KEYWORDS:
+        """The keywords given, as plain data for `from_dict`."""
+        found: dict[str, object] = {}
+        for name in self.declared:
             value = getattr(self, name)
-            if name == "metrics" and value is not None:
+            if name == "metrics":
                 found[name] = [_dump_metric(metric) for metric in value]
-            elif value is not None:
+            else:
                 found[name] = value if isinstance(value, str | float) else dump_value(value)
         return found
 
     @classmethod
     def from_dict(cls, saved: Mapping[str, object]) -> "Spec":
         """The spec `to_dict` described, checked again."""
-        if not isinstance(saved, Mapping) or not {*saved} <= {*KEYWORDS, "declared"}:
+        if not isinstance(saved, Mapping) or not {*saved} <= {*KEYWORDS}:
             _unreadable("saved", saved, "it does not hold the keywords of a spec")
-        given = {name: value for name, value in saved.items() if name != "declared"}
+        given = dict(saved)
         try:
             if "metrics" in given:
                 given["metrics"] = tuple(map(_load_metric, given["metrics"]))
             for name in ("design", "sequential"):
                 if name in given:
                     given[name] = load_value(given[name])
-            declared = tuple(saved["declared"])
         except (TypeError, KeyError, AttributeError, ValueError) as broken:
             _unreadable("saved", type(broken).__name__, "a value in it has the wrong shape")
-        spec = cls(**given)
-        object.__setattr__(spec, "declared", declared)
-        return spec
+        return cls(**given)
 
     def save(self, path: str | PathLike) -> None:
         """Write the spec to a file that `incr.load` reads."""
@@ -168,12 +168,12 @@ def read_file(path: str | PathLike) -> tuple[str, Mapping[str, object]]:
     """What a saved file holds and its data; another format is refused."""
     try:
         saved = json.loads(Path(path).read_text(encoding="utf-8"))
-        written, holds, body = (saved[name] for name in ("format", "holds", "body"))
+        stamp, holds, body = (saved[name] for name in ("format", "holds", "body"))
     except (ValueError, KeyError, TypeError):
         _unreadable("path", str(path), "it is not a file incr saved")
-    if written != FORMAT:
+    if type(stamp) is not int or stamp != FORMAT:
         route = "the release that wrote it, or the same call again and .save(path)"
-        refuse("stale_artifact", field="format", value=written, allowed=FORMAT, route=route)
+        refuse("stale_artifact", field="format", value=stamp, allowed=FORMAT, route=route)
     return holds, body
 
 
@@ -182,7 +182,9 @@ def dump_value(value: Any) -> dict[str, object]:
     if type(value) not in VALUES.values():
         return {**value.to_dict(), "kind": value.kind}
     held = {one.name: getattr(value, one.name) for one in fields(value)}
-    return {"kind": value.kind} | {name: item for name, item in held.items() if item is not None}
+    given = {name: item for name, item in held.items() if item is not None}
+    copied = {name: dict(item) for name, item in given.items() if isinstance(item, Mapping)}
+    return {"kind": value.kind} | given | copied
 
 
 def load_value(saved: Mapping[str, object]) -> object:
@@ -195,21 +197,15 @@ def load_value(saved: Mapping[str, object]) -> object:
 
 def _dump_metric(metric: Metric) -> dict[str, object]:
     if metric.fn is not None:
-        route = "spec.replace(metrics=[...]) without incr.custom, which a file cannot hold"
-        refuse("unsupported", field="fn", value=metric.fn, route=route)
-    found: dict[str, object] = {}
-    for one in fields(metric):
-        value = getattr(metric, one.name)
-        if one.default is MISSING or value != one.default:
-            found[one.name] = dump_value(value) if one.name == "prior" else value
-    return found
+        route, reason = f"without {written(metric)}", "a file cannot hold a function"
+        refuse("unsupported", field="fn", value=metric.fn, route=route, reason=reason)
+    found = as_call(metric)
+    return found | ({"prior": dump_value(metric.prior)} if metric.prior is not None else {})
 
 
 def _load_metric(saved: Mapping[str, object]) -> Metric:
-    given = {name: tuple(v) if isinstance(v, list) else v for name, v in saved.items()}
-    if "prior" in given:
-        given["prior"] = load_value(given["prior"])
-    return checked(Metric(**given))
+    prior = {"prior": load_value(saved["prior"])} if "prior" in saved else {}
+    return from_call({**saved, **prior})
 
 
 # The checks, in the order a spec with several faults reports them
@@ -218,8 +214,8 @@ def _load_metric(saved: Mapping[str, object]) -> Metric:
 def _check_names(given: Mapping[str, object]) -> None:
     for name in given:
         if name not in KEYWORDS:
-            route = f"one of {', '.join(KEYWORDS)}"
-            refuse("invalid_option", field=name, value=given[name], allowed=KEYWORDS, route=route)
+            route, value = f"without {name}=", given[name]
+            refuse("invalid_option", field=name, value=value, allowed=KEYWORDS, route=route)
 
 
 def _check_words(spec: Spec) -> None:
@@ -237,9 +233,9 @@ def _check_words(spec: Spec) -> None:
             check_text(name, getattr(spec, name))
     if spec.trend is not None:
         check_choice("trend", spec.trend, TRENDS)
-    if not isinstance(getattr(spec.design, "kind", None), str) or spec.design.kind == "sequential":
-        route = "design=incr.Randomized(...), or a schedule or another design"
-        refuse("invalid_option", field="design", value=spec.design, route=route)
+    if not has_kind(spec.design) or spec.design.kind == "sequential":
+        route, reason = "design=incr.Randomized()", "a design is a value, with its parentheses"
+        refuse("invalid_option", field="design", value=spec.design, route=route, reason=reason)
     if spec.sequential is not None and not isinstance(spec.sequential, Sequential):
         route = "sequential=incr.Sequential(method='exact')"
         refuse("invalid_option", field="sequential", value=spec.sequential, route=route)
@@ -255,8 +251,7 @@ def _check_design(spec: Spec) -> None:
         object.__setattr__(spec, "control", control)
     for name in _declares(spec.design):
         if name in spec.declared:
-            route = f"the call without {name}="
-            _conflict(name, getattr(spec, name), route, "the design already says it")
+            _conflict(name, getattr(spec, name), f"without {name}=", "the design already says it")
     shares = getattr(spec.design, "allocation", None)
     if shares is not None and spec.control is not None and spec.control not in shares:
         reason = "the allocation needs a share for the control"
@@ -278,14 +273,16 @@ def _check_metrics(spec: Spec) -> None:
         return
     given = spec.metrics
     metrics = tuple(given) if isinstance(given, Iterable) and not isinstance(given, str) else ()
-    if not metrics or not all(isinstance(metric, Metric) for metric in metrics):
-        route = "metrics=[incr.mean('<column>'), ...]"
-        refuse("invalid_option", field="metrics", value=metrics or given, route=route)
+    wrong = [metric for metric in metrics if not isinstance(metric, Metric)]
+    if wrong or not metrics:
+        value = hidden(wrong[0]) if wrong else given
+        route, reason = "metrics=[incr.mean('<column>')]", "it is a list of metrics"
+        refuse("invalid_option", field="metrics", value=value, route=route, reason=reason)
     object.__setattr__(spec, "metrics", metrics)
     seen = set()
     for metric in metrics:
         if metric.name in seen:
-            route = f"incr.{metric.kind}(..., name='<another name>') for one of them"
+            route = written(metric, "name='<another name>'")
             refuse("duplicate_metric_name", field="metrics", value=metric.name, route=route)
         seen.add(metric.name)
 
@@ -312,56 +309,74 @@ def _check_combinations(spec: Spec) -> None:
     metrics, cluster = spec.metrics or (), getattr(spec.design, "cluster", None)
     if cluster is not None:
         _check_clusters(spec, metrics)
-    if spec.by is not None and spec.by == spec.arm:
-        reason = "a segment holding one arm has nothing to compare"
-        _conflict("by", spec.by, "by=<a column other than the arm's>", reason)
-    taken = {name for name in (spec.unit, spec.arm, cluster) if name is not None}
+    _check_columns(spec, metrics, cluster)
     for metric in metrics:
-        for column in metric.columns:
-            if column in taken:
-                route = f"incr.{metric.kind}(<a column that holds an outcome>)"
-                reason = f"{column!r} already names the unit, the arm or the cluster"
-                _conflict("metrics", column, route, reason)
+        if metric.missing == "skip" and spec.date is not None:
+            route = " or ".join(written(metric, f"missing={word!r}") for word in ("refuse", "zero"))
+            reason = "rows are per unit and day, and a unit is left out as a whole"
+            refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
     correction, _ = spec.segment_rule
     pooled = correction == "fdr" or (correction == "bonferroni" and spec.sequential is not None)
     if spec.segment_fdr is not None and not pooled:
-        route = "segment_correction='fdr' beside it, or no segment_fdr="
-        _conflict("segment_fdr", spec.segment_fdr, route, f"the correction is {correction!r}")
+        route, reason = "without segment_fdr=", f"the correction is {correction!r}"
+        if spec.design.kind != "encouragement":
+            route = f"segment_correction='fdr' or {route}"
+        _conflict("segment_fdr", spec.segment_fdr, route, reason)
     if spec.sequential is not None:
         _check_sequential(spec)
 
 
+def _check_columns(spec: Spec, metrics: tuple[Metric, ...], cluster: str | None) -> None:
+    """One column in two roles: an outcome or the segment that is also something else."""
+    roles = {name: getattr(spec, name) for name in ("arm", "unit", "date", "exposed")}
+    taken = {column: role for role, column in (roles | {"cluster": cluster}).items() if column}
+    for metric in metrics:
+        for column in metric.columns[: 2 if metric.kind == "ratio" else 1]:
+            if column in taken:
+                route = written(metric, other=column)
+                _conflict("metrics", column, route, f"it is the {taken[column]} column")
+    taken |= {column: "metric" for metric in metrics for column in metric.columns}
+    taken |= {getattr(spec.design, "uptake", None): "uptake"}
+    if spec.by is not None and spec.by in taken:
+        route = "by='<another column>' or without by="
+        _conflict("by", spec.by, route, f"it is the {taken[spec.by]} column")
+
+
 def _check_clusters(spec: Spec, metrics: tuple[Metric, ...]) -> None:
     """Whole clusters were assigned: what no estimate over clusters exists for."""
-    faults = [("by", spec.by, "by=")] if spec.by is not None else []
+    faults = [
+        (name, getattr(spec, name), f"without {name}=")
+        for name in ("by", "date")
+        if getattr(spec, name) is not None
+    ]
     for metric in metrics:
         if metric.adjusted:
-            faults.append(("covariate", metric.covariates, f"covariate= on {metric.name!r}"))
+            columns = ", ".join(metric.covariates)
+            faults.append(("covariate", columns, f"{written(metric)} without covariate="))
         if metric.kind == "quantile":
-            faults.append(("metrics", metric.name, f"the quantile {metric.name!r}"))
+            faults.append(("metrics", metric.name, f"without {written(metric)}"))
         if metric.method == "exact":
-            faults.append(("method", metric.method, f"method='exact' on {metric.name!r}"))
+            faults.append(("method", metric.method, f"{written(metric)} without method="))
     if faults:
-        name, value, without = faults[0]
-        route = f"the call without {without}"
+        name, value, route = faults[0]
         reason = "it has no estimate when whole clusters were assigned"
         refuse("unsupported", field=name, value=value, route=route, reason=reason)
 
 
 def _check_sequential(spec: Spec) -> None:
     """What a plan of looks needs declared before the first one."""
-    design = spec.design
-    shares, scheme = getattr(design, "allocation", None), getattr(design, "scheme", None)
-    route = "design=incr.Randomized(allocation={...}, scheme='independent')"
-    if shares is None:
-        reason = "looks need the planned shares"
-        refuse("missing_option", field="allocation", value=None, route=route, reason=reason)
-    if scheme != "independent":
-        code = "missing_option" if scheme is None else "unsupported"
-        reason = "looks need each unit drawn on its own"
-        refuse(code, field="scheme", value=scheme, route=route, reason=reason)
+    design, reason = spec.design, "looks need each unit drawn on its own, at planned shares"
+    if not hasattr(design, "scheme") or design.scheme not in (None, "independent"):
+        value = getattr(design, "scheme", design.kind)
+        route = "without sequential="
+        refuse("unsupported", field="sequential", value=value, route=route, reason=reason)
+    lacking = {"allocation": "allocation={'<arm>': <share>}", "scheme": "scheme='independent'"}
+    lacking = {name: text for name, text in lacking.items() if getattr(design, name) is None}
+    if lacking:
+        route = f"design=incr.{type(design).__name__}(..., {', '.join(lacking.values())})"
+        refuse("missing_option", field=next(iter(lacking)), value=None, route=route, reason=reason)
     if spec.by is not None and spec.by not in (spec.sequential.segments or {}):
-        route = f"incr.Sequential(..., segments={{{spec.by!r}: [...]}})"
+        route = f"sequential=incr.Sequential(..., segments={{{spec.by!r}: ['<value>']}})"
         reason = "segments are fixed before any outcome is read"
         refuse("missing_option", field="segments", value=None, route=route, reason=reason)
 

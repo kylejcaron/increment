@@ -122,6 +122,11 @@ def hidden(value: object) -> str:
     return f"<{type(value).__name__}>"
 
 
+def _shown(value: object) -> object:
+    """A single value as it is; anything that holds several, perhaps a column's, as its type."""
+    return hidden(value) if isinstance(value, Mapping | list | tuple) else plain(value)
+
+
 def refuse(
     code: str,
     *,
@@ -132,12 +137,17 @@ def refuse(
     reason: str | None = None,
     details: Mapping[str, object] | None = None,
 ) -> NoReturn:
-    """Raise the class of a code of `CODES`; `route` is the call or keyword that works."""
+    """Raise the class of a code of `CODES`, with `route`, the way that works.
+
+    A route reads as the change to make: keywords for the same call, or `without <name>=`.
+    Alternatives are joined by " or "; `<...>` is for the user to fill in, and `...` inside a
+    call is what it already held. Why goes into `reason`. A refused id is passed as `hidden`.
+    """
     named = None if details is None else {name: plain(item) for name, item in details.items()}
     raise CODES[code][0](
         code,
         field=field,
-        value=plain(value),
+        value=_shown(value),
         allowed=plain(allowed),
         route=route,
         reason=reason,
@@ -149,6 +159,7 @@ def check_choice(field: str, value: object, allowed: Sequence[str]) -> None:
     """Refuse a value that is not one of the words allowed."""
     if not isinstance(value, str) or value not in allowed:
         route = f"{field}=<one of {', '.join(map(repr, allowed))}>"
+        value = value if isinstance(value, str) else hidden(value)
         refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
 
 
@@ -156,17 +167,19 @@ def check_text(field: str, value: object, what: str = "a column's name") -> None
     """Refuse anything but text that is not blank."""
     if not isinstance(value, str) or not value.strip():
         route = f"{field}='<{what}>'"
+        value = value if isinstance(value, str) else hidden(value)
         refuse("invalid_option", field=field, value=value, allowed=f"{what}, as text", route=route)
 
 
-def check_number(field: str, value: object, *, above: float = -math.inf) -> float:
+def check_number(
+    field: str, value: object, *, above: float = -math.inf, route: str | None = None
+) -> float:
     """The value as a float; anything but a finite number greater than `above` is refused."""
     allowed = "a finite number" if above == -math.inf else f"a finite number above {above:g}"
+    route = route or f"{field}=<{allowed}>"
     if isinstance(value, bool) or not isinstance(value, Real):
-        route = f"{field}=<{allowed}>"
         refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
     if not (math.isfinite(value) and value > above):
-        route = f"{field}=<{allowed}>"
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return float(value)
 

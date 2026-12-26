@@ -14,7 +14,7 @@ import numpy as np
 from scipy import special
 from scipy import stats as st
 
-from incr.cells import Moments
+from incr.cells import Moments, exact_sum
 from incr.errors import InternalError, refuse
 
 DIGITS = 80  # decimal digits of a root before it is rounded to a float
@@ -90,22 +90,6 @@ def share(alpha: float, parts: int) -> float:
 # Sums and moments (§1.4)
 
 
-def exact_sum(values: np.ndarray) -> float:
-    """The correctly rounded sum in any order; an infinity stays one, both signs give NaN."""
-    if not np.isfinite(values).all():
-        with np.errstate(invalid="ignore"):
-            return float(np.sum(values[~np.isfinite(values)]))
-    listed = values.tolist()
-    try:
-        return math.fsum(listed)
-    except OverflowError:  # a partial sum, perhaps not the sum itself
-        total = sum(map(Fraction, listed), Fraction(0))
-    try:
-        return float(total)
-    except OverflowError:
-        return math.inf if total > 0 else -math.inf
-
-
 @np.errstate(over="ignore", invalid="ignore")
 def centred(
     columns: Mapping[str, np.ndarray],
@@ -120,18 +104,18 @@ def centred(
     n = len(values[0]) if values else 0
     if any(len(column) != n for column in values):
         raise InternalError("the columns of one group differ in length")
-    ref = tuple(exact_sum(column) / n if n else 0.0 for column in values)
+    ref = tuple(exact_sum(column.tolist()) / n if n else 0.0 for column in values)
     residuals = [column - at for column, at in zip(values, ref, strict=True)]
     c2 = [[0.0] * len(ref) for _ in ref]
     for i, one in enumerate(residuals):
         for j in range(i + 1):
-            c2[i][j] = c2[j][i] = exact_sum(one * residuals[j])
-    c3 = exact_sum(residuals[1] * residuals[1] * residuals[1]) if third else None
+            c2[i][j] = c2[j][i] = exact_sum((one * residuals[j]).tolist())
+    c3 = exact_sum((residuals[1] * residuals[1] * residuals[1]).tolist()) if third else None
     return Moments(
         tuple(columns),
         n,
         ref,
-        tuple(map(exact_sum, residuals)),
+        tuple(exact_sum(column.tolist()) for column in residuals),
         tuple(map(tuple, c2)),
         None if c3 is None or math.isnan(c3) else c3,
         successes,
@@ -293,7 +277,7 @@ def critical(tail: float, df: float | None) -> float:
     except ArithmeticError:
         found = math.nan
     if not 0.0 < found < math.inf:
-        _beyond("tail", tail, "a larger alpha=, or fewer metrics and arms sharing it")
+        _beyond("tail", tail, "alpha=<a larger level>")
     return found
 
 
@@ -419,13 +403,11 @@ def fieller_p_value(
 
         if (c and in_null(a / c)) or (a == 0 and c == 0):
             return 1.0
+        # Past a / c the statistic falls only toward its limit; its other turn is its largest value.
         if var_c:
             least.append(c * c / var_c)
         elif not c:
             least.append(a * a / var_a if var_a else None)
-        bend = a * var_c - c * cov
-        if bend and in_null(turn := (a * cov - c * var_a) / bend):
-            least.append(statistic(turn))
     square = min((value for value in least if value is not None), default=None)
     if not square:
         return 0.0 if square is None else 1.0

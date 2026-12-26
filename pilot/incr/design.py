@@ -16,8 +16,6 @@ from incr.errors import (
 )
 
 SCHEMES = ("independent", "blocked", "fixed_counts", "quota", "adaptive")
-ADJUSTMENTS = ("iptw", "aipw", "dml")
-ADJUST_MISSING = ("refuse", "impute-indicator", "pattern", "complete-case")
 
 
 def label(value: object) -> str | None:
@@ -86,47 +84,20 @@ class Observational:
     """Units chose their arm; the covariates in `adjust` are declared to explain the choice."""
 
     adjust: tuple[str, ...]
-    method: str = "iptw"  # one of ADJUSTMENTS
-    seed: int | None = None  # of the split into folds; the same seed gives the same result
-    folds: int | None = None  # None: the method's own number; not for "iptw", which has none
-    missing: str = "refuse"  # what a missing covariate means: one of ADJUST_MISSING
-    overlap: str = "refuse"  # or "trim": leave out units outside the band of min_propensity
-    min_propensity: float = 0.01  # the band is from this chance of treatment to 1 minus it
-    max_smd: float | None = None  # largest standardized difference allowed; None: only a note
-    cluster: str | None = None
+    seed: int | None = None  # of what the estimate draws; the same seed gives the same result
 
     kind: ClassVar[str] = "observational"
 
     def __post_init__(self) -> None:
         columns = self.adjust
         listed = isinstance(columns, Sequence) and not isinstance(columns, str)
-        if not listed or not columns or len(set(map(str, columns))) < len(columns):
-            route = "adjust=['<column>', ...], each column once"
-            refuse("invalid_option", field="adjust", value=columns, route=route)
-        for column in columns:
-            check_text("adjust", column)
+        named = listed and columns and all(isinstance(one, str) and one.strip() for one in columns)
+        if not named or len(set(columns)) < len(columns):
+            route, reason = "adjust=['<column>']", "it is a list of columns, each once"
+            refuse("invalid_option", field="adjust", value=columns, route=route, reason=reason)
         _set(self, adjust=tuple(columns))
-        check_choice("method", self.method, ADJUSTMENTS)
         if self.seed is not None:
             _set(self, seed=check_count("seed", self.seed, least=0))
-        if self.folds is not None:
-            _set(self, folds=check_count("folds", self.folds, least=2))
-            if self.method == "iptw":
-                route = "folds= with method='aipw' or method='dml'"
-                refuse("conflicting_option", field="folds", value=self.folds, route=route)
-        check_choice("missing", self.missing, ADJUST_MISSING)
-        check_choice("overlap", self.overlap, ("refuse", "trim"))
-        least = check_fraction("min_propensity", self.min_propensity, 0.01)
-        _set(self, min_propensity=least)
-        if self.min_propensity >= 0.5:
-            route, value = "min_propensity=<a number below 0.5>", self.min_propensity
-            refuse("out_of_range", field="min_propensity", value=value, route=route)
-        if self.max_smd is not None:
-            _set(self, max_smd=check_number("max_smd", self.max_smd))
-            if self.max_smd < 0:
-                refuse("out_of_range", field="max_smd", value=self.max_smd, route="max_smd=0.1")
-        if self.cluster is not None:
-            check_text("cluster", self.cluster)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -146,10 +117,10 @@ class Sequential:
         check_choice("method", self.method, ("exact", "asymptotic"))
         for name, method in (("expected_units", "asymptotic"), ("baseline_rate", "exact")):
             if getattr(self, name) is not None and self.method != method:
-                route, value = f"{name}= with method={method!r}, or neither", getattr(self, name)
+                route, value = f"method={method!r} or without {name}=", getattr(self, name)
                 refuse("conflicting_option", field=name, value=value, route=route)
         if self.expected_units is not None:
-            _set(self, expected_units=check_count("expected_units", self.expected_units))
+            _set(self, expected_units=check_count("expected_units", self.expected_units, 2))
         elif self.method == "asymptotic":
             _set(self, expected_units=5000)
         if self.baseline_rate is not None:
@@ -161,15 +132,15 @@ class Sequential:
 
 def _segments(given: object) -> dict[str, tuple[str, ...]]:
     """Segment columns with their values as distinct labels."""
-    route = "segments={'<column>': ['<value>', ...]}, each value once"
+    route, reason = "segments={'<column>': ['<value>']}", "it lists each column's values, each once"
     if not isinstance(given, Mapping) or not given:
-        refuse("invalid_option", field="segments", value=given, route=route)
+        refuse("invalid_option", field="segments", value=given, route=route, reason=reason)
     found = {}
     for column, values in given.items():
-        check_text("segments", column)
         labels = tuple(map(label, values)) if isinstance(values, list | tuple) else ()
-        if not labels or None in labels or len(set(labels)) < len(labels):
-            refuse("invalid_option", field="segments", value=given, route=route)
+        distinct = labels and None not in labels and len(set(labels)) == len(labels)
+        if not distinct or not isinstance(column, str):
+            refuse("invalid_option", field="segments", value=column, route=route, reason=reason)
         found[column] = labels
     return found
 
@@ -186,11 +157,14 @@ def _check_assignment(design: Randomized | Encouragement) -> None:
 
 def _shares(given: object) -> dict[str, float]:
     """An allocation as label to positive weight."""
-    route = "allocation={'<arm>': 0.5, '<other arm>': 0.5}, a share for every arm"
+    route, reason = "allocation={'<arm>': 0.5}", "it is the share of every arm, control included"
     if not isinstance(given, Mapping) or not given:
-        refuse("invalid_option", field="allocation", value=given, route=route)
+        refuse("invalid_option", field="allocation", value=given, route=route, reason=reason)
     shares = {label(arm): weight for arm, weight in given.items()}
     if None in shares or len(shares) < len(given):
-        reason = "every arm needs a label of its own, read as text"
+        reason = "every arm needs a label of its own, and labels are read as text"
         refuse("invalid_option", field="allocation", value=given, route=route, reason=reason)
-    return {arm: check_number("allocation", w, above=0.0) for arm, w in shares.items()}
+    return {
+        arm: check_number("allocation", weight, above=0.0, route=route)
+        for arm, weight in shares.items()
+    }

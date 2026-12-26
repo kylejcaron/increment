@@ -16,9 +16,9 @@ from itertools import product, repeat
 import narwhals as nw
 import numpy as np
 
+from incr.numerics import exact
 from incr.switchback import declare
 from incr.switchback.declare import Spec, SwitchbackAssignment, SwitchbackObservationSchedule, no
-from incr.switchback.numeric import exact
 from incr.switchback.types import Grid, Law, Measure, Panel
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

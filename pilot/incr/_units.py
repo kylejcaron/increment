@@ -23,7 +23,9 @@ NAMESPACES = {"switchback": "incr.switchback"}
 FUNCTIONS: dict[str, tuple[str, ...] | None] = {
     "check": ("spec",),  # -> None, or a refusal
     "needs": ("metric", "spec", "schema"),  # -> Needs
-    "cells": ("reading", "metric", "spec"),  # -> list[Cell]
+    # -> list[Cell]. Called for each metric; the leading design's is called once more, with None for
+    # the metric, for the cells of the whole call, such as each arm's uptake; it may have none.
+    "cells": ("reading", "metric", "spec"),
     "read": ("data", "spec", "needs"),  # needs: metric name -> Needs; -> Reading
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
     "look": ("reading", "spec", "previous"),  # -> (list[Row], state)
@@ -55,9 +57,8 @@ def require(word: str, function: str) -> Callable:
     """A unit's function, refused when there is none."""
     found = find(word, function)
     if found is None:
-        route = f"the same call without {word}"
-        reason = f"this release has no {function} for {word}"
-        refuse("unsupported", field=word, value=function, route=route, reason=reason)
+        reason = "this release does not do this yet"
+        refuse("unsupported", field="feature", value=word, route=f"without {word}", reason=reason)
     return found
 
 

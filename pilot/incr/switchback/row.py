@@ -7,16 +7,9 @@ from fractions import Fraction
 from numbers import Real
 
 from incr.errors import ALTERNATIVES
+from incr.numerics import down, share, t_quantile, up
 from incr.switchback.estimate import fit
-from incr.switchback.numeric import (
-    down,
-    quadratic_interval,
-    share,
-    t_quantile,
-    tail_exact,
-    tail_float,
-    up,
-)
+from incr.switchback.numeric import quadratic_interval, tail_exact, tail_float
 from incr.switchback.schedule import PAIRED, counts, windows
 from incr.switchback.types import Fit, Measure, Panel, Procedure, ReliabilityWarning, Row, refuse
 

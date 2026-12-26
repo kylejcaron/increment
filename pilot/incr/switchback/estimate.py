@@ -4,15 +4,8 @@ import math
 from collections.abc import Sequence
 from fractions import Fraction
 
-from incr.switchback.numeric import (
-    down,
-    envelope_level,
-    nearest,
-    root,
-    root_up,
-    t_quantile,
-    up,
-)
+from incr.numerics import down, nearest, root, t_quantile, up
+from incr.switchback.numeric import envelope_level, root_up
 from incr.switchback.schedule import kept, unsupported_positions
 from incr.switchback.types import Fit, Grid, Measure, Panel, Procedure, refuse
 
