@@ -45,7 +45,7 @@ FOLDS = 5  # when `folds` is not given
 ARMS = ("control", "treatment")  # as the columns of a row end
 # Below this share of an arm's units, weights worth fewer leave intervals that hold less than 93% of
 # the time instead of 95%.
-UNEVEN = {"iptw": 0.7, "aipw": 0.4}
+UNEVEN = {"iptw": 0.8, "aipw": 0.4}
 TRAINING = 10  # units of an arm for each coefficient, below which they do too
 
 
@@ -392,7 +392,7 @@ def _check_weights(
             of = np.count_nonzero(cohort.by_cluster(a))
         if held["effective_n"] < least * of:
             what = "units" if cohort.cluster is None else "clusters"
-            worth = f"the weights of {arm!r} are worth {held['effective_n']:.0f} of its {of} {what}"
+            worth = f"its weights are worth {held['effective_n']:.0f} of its {of} {what}"
             message = f"{worth}: some count for many, and intervals can be too narrow"
             told.note("uneven_weights", message, arm, effective_n=held["effective_n"], n=int(of))
 

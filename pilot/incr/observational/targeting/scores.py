@@ -126,7 +126,7 @@ def of_chosen(
     if not inside[asked].all() and not design.trim:
         out = int((asked & ~inside).sum())
         details = {"outside": out, "units": int(asked.sum())}
-        route = "trim=True, for an answer about the other units, or a smaller min_overlap="
+        route = "trim=True, for an answer about the other units"
         reason = "some units had almost no chance of one of the arms, so it has nobody like them"
         value = design.min_overlap
         refuse(
@@ -145,7 +145,7 @@ def check_whole(sample: Sample, inside: np.ndarray, *, whole: bool) -> None:
     if not whole or inside.all():
         return
     if np.intersect1d(sample.cluster[inside], sample.cluster[~inside]).size:
-        route = "deploy='units' or a smaller min_overlap="
+        route = "deploy='units'"
         reason = "trimming leaves out some units of a cluster, and a rule treats it whole or not"
         refuse("no_overlap", field="trim", value=True, route=route, reason=reason)
 
@@ -205,7 +205,8 @@ def judge(
         )
         if not 0 < np.count_nonzero(held.treated) < len(held.y):
             _too_few(
-                "once those without a chance of both arms are left out", "a smaller min_overlap="
+                "once those without a chance of both arms are left out",
+                "data=<the units among whom both arms were common choices>",
             )
     predicted = model.predictor.predict(held.known)
     return Judged(held, predicted, says, model, int(train.sum()), left, unseen)

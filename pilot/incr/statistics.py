@@ -150,6 +150,7 @@ def _answered(metric: Metric, known: Row, answer: object) -> Row:
     reason = answer.get("reason")
     if reason is not None and not (isinstance(reason, str) and reason.strip()):
         wrong("the reason has to be text")
+    reason = reason and str(reason)  # NumPy's text and numbers become Python's own
     given = {name: answer[name] for name in NUMBERS if answer.get(name) is not None}
     for name, value in given.items():
         if isinstance(value, bool) or not isinstance(value, Real):

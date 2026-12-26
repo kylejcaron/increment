@@ -205,6 +205,14 @@ def test_a_row_without_an_answer_keeps_its_counts_and_reason(answer, reason):
     assert (row.n_control, row.n_treatment, row.control) == (3, 2, 7.0 / 3.0)
 
 
+def test_numpy_values_become_plain_ones():
+    numbers = {name: np.float64(value) for name, value in FULL.items()}
+    row = answered(numbers | {"p_value": np.float32(0.25), "reason": np.str_("why")})
+    shown = (row.effect, row.p_value, row.effect_lower, row.effect_upper, row.confidence)
+    assert {type(value) for value in (*shown, row.control, row.treatment)} == {float}
+    assert (type(row.reason), type(row.n_control)) == (str, int)
+
+
 @pytest.mark.parametrize("takes", ["arms", "units"])
 def test_an_empty_arm_is_not_asked_about(takes):
     def fn(first, second):

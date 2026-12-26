@@ -221,7 +221,6 @@ REFUSALS = [
         *(Spec, {"metrics": [NO_WORSE], "alternative": "greater"}),
     ),
     ("out_of_range", "alpha", 0.5, Spec, {"metrics": [NO_WORSE], "alpha": 0.5}),
-    ("unsupported", "by", "c", Spec, {"design": CLUSTERS, "by": "c"}),
     ("unsupported", "date", "d", Spec, {"design": CLUSTERS, "date": "d"}),
     ("unsupported", "trend", "daily", Spec, {"design": CLUSTERS, "trend": "daily"}),
     ("unsupported", "days", 7, Spec, {"design": CLUSTERS, "metrics": [mean("y", days=7)]}),

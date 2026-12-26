@@ -542,7 +542,7 @@ def test_weights_worth_few_units_are_noted():
             "out": row.effective_n_control,
             "in": row.effective_n_treatment,
         }
-        assert not noted(analyze(method=method), "uneven_weights")
+        assert not noted(analyze(method=method, propensity=Flat), "uneven_weights")
 
 
 def test_models_that_learn_from_few_units_are_noted():

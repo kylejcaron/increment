@@ -373,7 +373,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
 | `covariate` | a column known before the experiment, or a list | |
 | `missing` | an empty value `"refuse"`s the call, counts as `"zero"`, or the unit is left out: `"skip"`, and a note counts them | `"refuse"` |
-| `covariate_missing` | the same for the covariate: `"refuse"`, `"zero"`, `"mean"`, `"indicator"` | `"refuse"`: that metric's rows are empty |
+| `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"zero"`, `"mean"`, `"indicator"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
 | `method` | `"exact"`: the test that holds for any number of conversions | chosen by how many there are |
@@ -415,7 +415,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Observational(...)` | yes | no | yes | yes | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `by=`, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

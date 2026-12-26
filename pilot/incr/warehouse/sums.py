@@ -111,7 +111,11 @@ class Sums:
         """Each request's columns, null for a unit it does not use: `x<m>_<j>` for the j-th column of
         the m-th request, `on<m>` for whether the unit counts and `has<m>` for whether it is used.
         """
-        columns = {key: units[key] for key in keys}
+        # NaN is no segment of its own: a cluster with units in it and in null would count twice.
+        columns = {
+            key: units[key].nullif(math.nan) if units[key].type().is_floating() else units[key]
+            for key in keys
+        }
         if self.clustered:
             columns["cluster"] = units.cluster
         if self.means is not None:

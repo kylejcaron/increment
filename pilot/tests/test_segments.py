@@ -1,5 +1,6 @@
 """What a user notices of `by=`: which segments there are, whose units each holds, and the refusals."""
 
+from dataclasses import replace
 from datetime import date
 
 import incr
@@ -152,6 +153,46 @@ def test_a_summary_serves_every_split_it_was_asked_for_also_in_parts():
             )
     kept = incr.summarize(USERS, SPEC.replace(by="plan"))
     assert incr.analyze(kept, SPEC.replace(by="plan")).rows == analyze(by="plan").rows
+
+
+STORES = pl.concat([USERS] * 3).with_columns(
+    user=pl.int_range(3 * len(USERS)),
+    store=pl.concat_str(pl.lit("s"), pl.int_range(3 * len(USERS)) % 30, "variant"),
+    took=(pl.int_range(3 * len(USERS)) % 10) < pl.when(variant="a").then(2).otherwise(7),
+)
+BY_STORE = {
+    "assigned": incr.Randomized(cluster="store"),
+    "encouraged": incr.Encouragement(uptake="took", exclusion="none", cluster="store"),
+}
+
+
+@pytest.mark.parametrize("design", BY_STORE.values(), ids=BY_STORE)
+def test_whole_clusters_are_counted_within_each_segment(design):
+    """Stores have users of every country; a country's rows are those of its own users."""
+    metrics = METRICS[:2] if design is BY_STORE["assigned"] else METRICS[:1]
+    spec = SPEC.replace(design=design, metrics=metrics, segment_correction="none")
+    result = analyze(STORES, spec)
+    for segment in SIZES:
+        alone = incr.analyze(STORES.filter(country=segment), spec.replace(segment_correction=None))
+        assert [replace(row, segment=None) for row in result.rows if row.segment == segment] == [
+            replace(row, segment=None) for row in alone.rows
+        ]
+    assert {row.clusters_control for row in result.rows} == {30}
+
+
+def test_a_segment_of_one_cluster_says_why_and_few_are_noted_once():
+    shops = {"variant": ["a", "a", "a", "b"] * 15, "store": range(60), "country": "eu"}
+    lone = {"variant": ["a", "b", "b"], "store": [60, 61, 63], "country": "us"}
+    some = {"variant": ["a", "b"] * 5, "store": range(70, 80), "country": "apac"}
+    table = pl.concat([pl.DataFrame(one, strict=False) for one in (shops, lone, some)] * 9)
+    spend = np.random.default_rng(6).lognormal(3.0, 1.5, len(table))  # no `skewed_segments`
+    spec = ALONE.replace(design=BY_STORE["assigned"], segment_correction=None)
+    result = analyze(table.with_columns(spend=spend), spec)
+    found = {row.segment: (row.reason, row.extra.get("family_size")) for row in result.rows}
+    assert found == {"apac": (None, 2), "eu": (None, 2), "us": ("too_few_units", None)}
+    (note,) = result.notes
+    assert (note.code, note.metric) == ("few_clusters", "spend")
+    assert note.details == {"clusters": {"apac": {"b": [5, 5]}}}
 
 
 # Selected together, and what is not there
@@ -357,7 +398,6 @@ TIMES = pa.array(range(len(USERS)), type=pa.time32("s"))
 STATS = pl.DataFrame(
     {"metric": ["y"] * 2, "arm": ["a", "b"], "n": [9, 9], "mean": [1, 2], "sd": [1, 1]}
 )
-STORES = incr.Randomized(cluster="plan")
 FAULTS = {
     "no such column": (
         lambda: analyze(by="region"),
@@ -383,11 +423,6 @@ FAULTS = {
         lambda: analyze(by=["country", "plan"]),
         *("invalid_option", "by"),
         analyze,
-    ),
-    "whole clusters": (
-        lambda: analyze(design=STORES),
-        *("unsupported", "by"),
-        lambda: analyze(by=None),
     ),
     "a split the summary lacks": (
         lambda: analyze(incr.summarize(USERS, SPEC, by="plan")),

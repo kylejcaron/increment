@@ -21,7 +21,7 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 - **Known before exposure.** A column the treatment can change takes part of the effect with it. A note warns when a covariate differs between the arms by more than chance explains; the usual cause is this one.
 - **Decide first.** Declare one row as the primary. Picking the better of two rows afterwards is a second chance at a false alarm.
 - **A category means these levels.** With `covariate="store_id"` the answer is about the stores in the table, not stores in general, and every level needs two users in each arm. Merge rare ones into `"other"`; the reason `rare_category` tells you when.
-- **An empty covariate** makes that metric's rows empty (`missing_covariate`) until you say what a gap means:
+- **An empty covariate** refuses the call until you say what a gap means. A category takes `"indicator"` only:
 
 | `covariate_missing=` | The user stays, and |
 |---|---|

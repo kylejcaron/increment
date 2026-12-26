@@ -136,6 +136,11 @@ SHARED = {
         "metrics": [MEAN, incr.ratio("y", "w"), incr.conversion("often")],
         "design": incr.Randomized(cluster="shop"),
     },
+    "clusters by segment": {
+        "metrics": [MEAN, incr.ratio("y", "w"), incr.conversion("often")],
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan",
+    },
     "shares": {"metrics": [MEAN], "design": incr.Randomized(allocation=SHARES), "unit": "id"},
     "one covariate": {
         "metrics": [
@@ -735,6 +740,17 @@ def test_a_log_alone_gives_the_units_and_their_arms(logs):
     )
     rows = found.units().to_polars()
     assert dict(rows.select("user", "at").iter_rows()) == enrolled()
+
+
+def test_a_cluster_counts_once_in_the_segment_without_a_value(con, logs):
+    third = pl.col("user").str.slice(1).cast(int) % 3
+    held = pl.when(third == 0).then(None).when(third == 1).then(float("nan")).otherwise(1.0)
+    log = con.create_table("log_nan", LOG.with_columns(f=held).to_arrow(), overwrite=True)
+    data = exposures((log, logs[1]), {"n": measure.count(logs[1])})
+    design = incr.Randomized(cluster="shop")
+    spec = incr.Spec(control="a", metrics=[incr.mean("n")], design=design, by="f")
+    copied = incr.analyze(data.units(spec).to_polars(), spec, arm="arm")
+    assert near(incr.analyze(data, spec).rows, copied.rows)
 
 
 COPIED = {

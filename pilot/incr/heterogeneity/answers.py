@@ -479,7 +479,7 @@ def _difference(group: _Group, scale: str, alpha: float) -> tuple[Difference, bo
         return Difference(**known, reason="too_few_segments"), False
     found = spread_of(group.y, group.v, alpha)
     *pooled, varies = pooled_mean(group.y, group.v, found.tau2, alpha)
-    if not all(map(math.isfinite, (found.q, found.tau2, pooled[0]))):
+    if not math.isfinite(pooled[0]):  # nor is it where Q or the spread is not
         return Difference(**known, reason="not_representable"), False
     (pooled, *ends), reason = _shown(pooled, scale)
     if len(group.y) < FEWEST:

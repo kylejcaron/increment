@@ -270,7 +270,7 @@ def test_a_gap_is_filled_as_the_rule_says():
 
 
 LOOKS = {
-    "design": incr.Randomized(allocation={"c": 2, "a": 1, "b": 1}, scheme="independent"),
+    "design": incr.Randomized(allocation={"c": 1, "a": 1}, scheme="independent"),
     "sequential": incr.Sequential(method="asymptotic", expected_units=400),
     "unit": "id",
     "exposed": "enter",
@@ -290,13 +290,13 @@ REMINDED = {"design": incr.Encouragement(uptake="won")}
     ids=["one", "several", "a category", "looks", "an encouragement"],
 )
 def test_a_gap_without_a_rule_refuses_the_call_and_each_way_out_works(covariate, given, ways):
-    data = TABLE.with_columns(enter=pl.int_range(pl.len()) % 7)
+    data = TABLE.filter(pl.col("arm") != "b").with_columns(enter=pl.int_range(pl.len()) % 7)
     with pytest.raises(incr.InvalidData) as raised:
         analyze(incr.mean("y", covariate=covariate), incr.mean("y", name="b"), data=data, **given)
     column = "hole" if covariate == "hole" else "gap"
     error = raised.value
     assert (error.code, error.field, error.value) == ("missing_values", "covariate", column)
-    assert error.details == {"rows": int((Z > 1.2).sum())}
+    assert error.details == {"rows": int((Z[ARM != "b"] > 1.2).sum())}
     assert [word for word in ("mean", "zero", "indicator") if repr(word) in error.route] == sorted(
         ways, key=("mean", "zero", "indicator").index
     )
@@ -307,7 +307,7 @@ def test_a_gap_without_a_rule_refuses_the_call_and_each_way_out_works(covariate,
 
 def test_a_summary_names_the_ways_that_it_can_hold():
     with pytest.raises(incr.InvalidData) as raised:
-        incr.summarize(TABLE, metrics=[incr.mean("y", covariate="gap")], arm="arm")
+        incr.summarize(TABLE, metrics=[incr.mean("y", covariate="gap")], arm="arm", control="c")
     assert "'mean'" in raised.value.route and "'indicator'" not in raised.value.route
 
 

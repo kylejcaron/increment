@@ -168,7 +168,8 @@ def test_a_covariate_adjusts_the_outcome_and_not_uptake():
     assert "near_weak_first_stage" in codes(analyze(metric=metric, design=barely))
     for change, reason in ((None, "missing_covariate"), (4.1, "constant_covariate")):
         lacking = TABLE.with_columns(before=pl.lit(change, dtype=pl.Float64))
-        assert analyze(lacking, metric).row(estimand="late").reason == reason
+        filled = incr.mean("spend", covariate="before", covariate_missing="mean")
+        assert analyze(lacking, filled).row(estimand="late").reason == reason
 
 
 def test_the_effect_on_takers_is_tested_as_that_of_assignment_but_against_no_effect():

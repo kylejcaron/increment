@@ -368,12 +368,14 @@ def _verdict(pieces: tuple[Ends, ...], null: float, side: str) -> tuple[bool, st
 def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) -> Cell:
     """The lift of two totals per unit, from the values their joint error does not rule out."""
     least, both = min(control.n, treatment.n), control.n + treatment.n
+    if least < 2 and key.segment is not None:  # one segment must not take the others with it
+        return unavailable(key, "too_few_units")
     if least < 2:
         reason = "the error is read from how the clusters of an arm differ"
         route = "data with two or more clusters in every arm"
         refuse("too_few_clusters", field="cluster", value=least, route=route, reason=reason)
     notes = ()
-    if both < FEW_CLUSTERS:
+    if both < FEW_CLUSTERS and key.segment is None:  # segments have one note together
         message = f"with {both} clusters in both arms, intervals can be too narrow"
         notes = (_note(key, "few_clusters", message, clusters=both),)
     if reason := _denominator_fault(control, treatment):

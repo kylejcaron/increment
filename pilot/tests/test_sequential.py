@@ -244,6 +244,9 @@ def test_a_stricter_level_needs_more_units_before_a_verdict():
     arms = pair(np.arange(39.0), np.arange(39.0))
     reasons = [contrast("mean", arms, None, FAIR, 0.05, at).reason for at in (0.05, 0.005)]
     assert reasons == [None, "too_few_units"]
+    members = [incr.mean(name, role="secondary") for name in ("visits", "pre")]  # each at 0.005
+    few = look(TABLE.head(60), [SPEND, *members], ROUGH, fdr=0.01)
+    assert [row.reason == "too_few_units" for row in few.rows] == [False, True, True]
 
 
 def test_an_arm_needs_twenty_units_and_no_look_is_lost_before():
@@ -741,7 +744,7 @@ def test_a_covariate_out_of_balance_is_noted():
         return moved, look(moved, [incr.mean("spend", covariate="pre")], ROUGH).notes
 
     assert not notes(0.0)[1] and not notes(0.25)[1]  # the second is past 0.05 and not past 0.001
-    moved, (note,) = notes(0.6)
+    moved, (note,) = notes(0.35)
     one, other = (moved.filter(arm=arm)["pre"].to_numpy() for arm in "ab")
     square = (other.mean() - one.mean()) ** 2 / (one.var() / len(one) + other.var() / len(other))
     x = Boundary.tuned(0.05, N, N).information

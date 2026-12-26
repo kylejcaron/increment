@@ -33,10 +33,10 @@ metric   arm       control  treatment  effect  effect_lower  effect_upper  scale
 revenue  opted_in  31.0931  32.8688    0.0571  0.0453        0.0689        lift   0.95        1.32e-21  higher   null
 renewed  opted_in  0.2381   0.3444     0.4465  0.2771        0.6287        lift   0.95        5.43e-08  higher   null
 note: this is not an experiment: units chose their arm, and a difference is the arm's effect only if 'tenure_days', 'plan' explain every reason for the choice that also moves the outcome
-note: opted_in: the weights of 'opted_in' are worth 689 of its 993 units: some count for many, and intervals can be too narrow
+note: opted_in: its weights are worth 689 of its 993 units: some count for many, and intervals can be too narrow
 ```
 
-The plain averages lie 19% apart; what is left after the adjustment is close to the true 5%. Name every column that explains both the choice and the outcome, all known before the choice. No such result ever reads `pass`.
+`control` and `treatment` are the averages after the adjustment, close to the true 5% apart. The plain ones, `unadjusted_control` and `unadjusted_treatment` in full detail, lie 19% apart. Name every column that explains both the choice and the outcome, all known before the choice. No such result ever reads `pass`.
 
 **What if there is a cause nobody measured?**
 
@@ -50,9 +50,11 @@ renewed: 1.70, and 1.51 for the near end of the interval
 
 A hidden cause that makes both opting in and renewing 1.7 times as likely could explain the whole lift; a weaker one could not. This says how strong it would have to be, not whether it exists. It is given for conversions.
 
+**How far to trust the interval.** Where the choice depends clearly on the columns, the default method's intervals are a little too narrow below a few thousand people: they hold 92% of the time at 200 people and 93% at 1,000, instead of 95%. `method="aipw"` holds 95% at 200. Notes say when the weights are worth few people, when the models learned from few, and when there are few clusters.
+
 | Option | Values | Default |
 |---|---|---|
-| `adjust` | the columns; text is a category | required |
+| `adjust` | the columns; text is a category | required, except with `"unadjusted"` |
 | `method` | `"iptw"` weights people by how likely their choice was; `"aipw"` also models the outcome, and is right if either model is; `"dml"` answers mostly for the undecided; `"unadjusted"` shows the raw difference | `"iptw"` |
 | `min_overlap`, `trim` | the smallest chance of either choice; below it the call is refused, or with `trim=True` those people are left out and the answer is about the rest | `0.01`, `False` |
 | `max_imbalance` | refuse if a column still differs by more, in standard deviations | noted above 0.1 |

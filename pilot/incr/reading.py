@@ -76,7 +76,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
     left = {m.name: table.count(table.left_out(m)) for m in table.metrics if m.missing == "skip"}
     skewness = {}
     once = spec.trend is None and spec.sequential is None  # else other notes and rules hold
-    if by is not None and once:
+    if by is not None and once and table.cluster is None:  # over clusters, their totals decide
         skewness = _skewness(table, by)
     units = values = None
     if any(need.values for need in needs.values()):

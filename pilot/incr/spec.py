@@ -432,8 +432,7 @@ def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -
     """
     if getattr(spec.design, "cluster", None) is None:
         return
-    given = {name: getattr(spec, name) for name in ("by", "date", "trend")}
-    given["by"] = names["by"] if names else spec.by
+    given = {name: getattr(spec, name) for name in ("date", "trend")}
     faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
     for metric in spec.metrics or ():
         if metric.adjusted:

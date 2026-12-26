@@ -13,6 +13,7 @@ import narwhals as nw
 import numpy as np
 
 from incr.cells import Note, Row
+from incr.compare import FEW_CLUSTERS
 from incr.design import in_order, label
 from incr.errors import SHOWN, refuse
 from incr.numerics import SKEWED_GAP, gap_skewness
@@ -63,22 +64,30 @@ def split_by(by: object, spec: Spec) -> tuple[str, ...]:
 
 
 def small_segments(rows: Iterable[Row]) -> tuple[Note, ...]:
-    """A note per metric on the segments whose estimate rests on fewer than FEW units in an arm."""
-    found: dict[str | None, dict[str, dict]] = defaultdict(lambda: defaultdict(dict))
+    """A note per metric on the segments whose estimate rests on fewer than FEW units in an arm, or,
+    where whole clusters were assigned, on fewer than FEW_CLUSTERS in both.
+    """
+    found: dict[tuple[str, str | None], dict[str, dict]] = defaultdict(lambda: defaultdict(dict))
     for row in rows:
-        counts = [row.n_control, row.n_treatment]
+        counts, clusters = [row.n_control, row.n_treatment], row.clusters
         estimated = (row.lift or row.diff) and None not in counts
-        split = row.key.segment is not None and row.key.date is None  # days have their own note
-        if split and estimated and min(counts) < FEW:
-            found[row.key.metric][row.key.segment][row.key.arm] = counts
+        if row.key.segment is None or row.key.date is not None or not estimated:
+            continue  # days have their own note
+        if clusters is None and min(counts) < FEW:
+            found["small_segments", row.key.metric][row.key.segment][row.key.arm] = counts
+        elif clusters is not None and sum(clusters) < FEW_CLUSTERS:
+            found["few_clusters", row.key.metric][row.key.segment][row.key.arm] = list(clusters)
+    said = {
+        "small_segments": (f"an arm has fewer than {FEW} units in", "units"),
+        "few_clusters": (
+            f"intervals can be too narrow, with fewer than {FEW_CLUSTERS} clusters in both arms, in",
+            "clusters",
+        ),
+    }
     return tuple(
-        Note(
-            "small_segments",
-            f"an arm has fewer than {FEW} units in {_listed(segments)}",
-            metric,
-            details={"units": dict(segments)},  # segment -> arm -> control's units and the arm's
-        )
-        for metric, segments in found.items()
+        # The details: segment -> arm -> how many control has and how many the arm has.
+        Note(code, f"{said[code][0]} {_listed(held)}", metric, details={said[code][1]: dict(held)})
+        for (code, metric), held in found.items()
     )
 
 

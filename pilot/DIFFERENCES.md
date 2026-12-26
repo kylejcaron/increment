@@ -66,6 +66,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | have a control average below zero | a lift with its sign turned | no lift; the difference is shown and tested |
 | have an arm with one unit or one cluster | the call is refused, or one method answers from a single unit | that row gives its reason |
+| compare with few clusters | intervals from a Normal curve hold 77 to 80% of the time at 6 clusters, instead of 95% | from Student's t, with one degree of freedom less than clusters: 87 to 90%, and a note below 40 |
+| have units with almost no chance of an arm | the message offers a smaller limit, whose intervals hold 64 to 77% of the time | it offers to leave such units out |
 
 ### Looks while the experiment runs
 
@@ -157,7 +159,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | Today | Here | Why |
 |---|---|---|---|
 | have a segment or a day whose average is at or below zero | an empty row | the difference and its test | the rule without segments |
-| use segments or days with whole clusters assigned, from a warehouse | refused | works | |
+| use segments with whole clusters assigned | refused | works | a segment's units, by cluster, are compared as all units are |
 | read cumulative rows of days that are numbers or labels | refused | works | |
 | have a 0/1 column with more than one 1 in a unit's days | refused on some paths | "did it ever happen" | one meaning on every path |
 | ask for `fdr` over the segments of a daily series | the correction is ignored | refused | it does not hold there |
@@ -190,6 +192,11 @@ Both answers can be defended; the new one was chosen for the reason given.
 | read an adjusted row | the arms' averages are empty | the adjusted averages | the row's effect is between them |
 | set a margin on the lift | refused | works | |
 | trim an arm down to one unit | runs | refused | |
+| read `method="dml"` | the averages are empty | the same, and a note says why | it has no average of either arm |
+| compare without adjustment | rows like an experiment's | `estimand` says `unadjusted` | a frame has no notes beside it |
+| name `adjust=` with `method="unadjusted"` | accepted, and not used | refused | |
+| have weights worth few units, or models that learn from few | nothing | a note | |
+| adjust for a column whose values are beyond 1e154 | the column is ignored without a word | refused | |
 | use `missing="pattern"` with a method that models the outcome | runs in some cases | refused | |
 
 ### Looks while the experiment runs
@@ -201,7 +208,6 @@ Both answers can be defended; the new one was chosen for the reason given.
 | look before an arm has a unit | rows or a refusal, depending on the arm | rows with `too_few_units` | a daily job must not fail on day one |
 | have ids that are whole numbers | ordered by spelling: 11 before 3 | by size | |
 | freeze a metric | with `finalized=` and the units | `freeze=["metric"]`: it stays on the units of the look before | |
-| have a gap in a covariate | the call is refused | that metric's rows give a reason | |
 | change a unit's segment that no row reads | noticed | not noticed | no answer depends on it |
 
 ### Sizes and power
