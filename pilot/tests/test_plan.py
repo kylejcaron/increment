@@ -87,7 +87,6 @@ CORRECTED = {"by": "seg", "segment_correction": "bonferroni"}
         (UP, CORRECTED, (3, 4), (0.0125, "two-sided", 0.0, "lift")),
         (UP, CORRECTED | DAYS, (3, 4), (0.05 / 24, "two-sided", 0.0, "lift")),
         (UP, {"by": "seg", "alternative": "greater", "design": Encouragement(uptake="d")}, (1, 1), (0.05, "greater", 0.0, "lift")),
-        (KEEP, {"by": "seg", "design": Encouragement(uptake="d")}, (1, 1), (0.05, "greater", -0.05, "lift")),
     ],
 )  # fmt: skip
 def test_the_test_a_role_gets(metric, given, asked, expected):

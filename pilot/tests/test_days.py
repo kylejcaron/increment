@@ -451,7 +451,7 @@ REFUSED = [
     ("missing_values", "exposed", changed(seen=pl.when(~SECOND).then("seen")), {}),
     (
         *("missing_values", "date"),
-        changed(day=pl.when(SECOND).then(math.nan).otherwise(ROW), seen=pl.lit(0)),
+        changed(day=pl.when(SECOND).then(math.inf).otherwise(ROW), seen=pl.lit(0)),
         {},
     ),
     ("missing_values", "metrics", changed(y=pl.when(~SECOND).then("y")), {}),
