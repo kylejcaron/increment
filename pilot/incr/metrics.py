@@ -53,9 +53,8 @@ class Metric:
     floor: float | None = None  # values below are raised to it; mean only
     method: str | None = None  # "exact": always the finite-sample test; conversion only
     prior: Kinded | None = None  # a unit's value with a `kind`, on the scale its `on` names
-    band: tuple[int, int | None] | None = (
-        None  # retention: first day, and first day after (None: ever)
-    )
+    band: tuple[int, int | None] | None = None
+    # retention: first day, and first day after (None: ever)
     q: float | None = None  # quantile only: which one, strictly between 0 and 1
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
@@ -381,14 +380,14 @@ def _check_words(metric: Metric) -> None:
     check_choice("covariate_missing", metric.covariate_missing, COVARIATE_MISSING)
     if metric.covariate_missing != "refuse" and not metric.adjusted:
         route = "covariate='<column>' or without covariate_missing="
-        _conflict("covariate_missing", metric.covariate_missing, route)
+        conflict("covariate_missing", metric.covariate_missing, route)
     measured = [column for column in metric.covariates if column in metric.measured]
     if measured:
         others = [column for column in metric.covariates if column not in metric.measured]
         route = "covariate='<a column from before the experiment>' or without covariate="
         if others:
             route = f"covariate={others!r}"
-        _conflict("covariate", measured[0], route, "it is what the metric measures")
+        conflict("covariate", measured[0], route, "it is what the metric measures")
 
 
 def _check_limits(metric: Metric) -> dict[str, object]:
@@ -463,7 +462,7 @@ def _check_role(metric: Metric) -> dict[str, object]:
         route = "margin_lift=<a fraction of control's value> or margin_diff=<a loss in its units>"
         refuse("missing_option", field="margin_lift", value=None, route=route)
     if len(margins) == 2:
-        _conflict("margin_lift", metric.margin_lift, "without margin_lift= or without margin_diff=")
+        conflict("margin_lift", metric.margin_lift, "without margin_lift= or without margin_diff=")
     if metric.better == "higher" and (metric.margin_lift or 0.0) >= 1.0:
         route = "margin_lift=<a number below 1>"
         route += " or margin_diff=<a loss in its units> without margin_lift="
@@ -478,7 +477,8 @@ def has_kind(value: object) -> bool:
     return isinstance(getattr(value, "kind", None), str) and not isinstance(value, type)
 
 
-def _conflict(field: str, value: object, route: str, reason: str | None = None) -> NoReturn:
+def conflict(field: str, value: object, route: str, reason: str | None = None) -> NoReturn:
+    """Refuse an option that repeats or contradicts another one."""
     refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
 
@@ -505,9 +505,9 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
         route += " or without role=" + ("" if option == "role" else f" and {option}=")
     elif made_by == "quantile" and option == "days":
         reason = (
-            "a percentile over a window of days is not built yet; instead, give data= the rows "
+            "a percentile over a window of days is not built yet; instead, give data= the rows of "
+            "those days alone, for the units that have had them all"
         )
-        reason += "of those days alone, for the units that have had them all"
     elif made_by == "ratio" and option in ("cap", "floor"):
         reason = "limit the numerator column before the call"
     elif made_by == "custom":

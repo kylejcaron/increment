@@ -9,10 +9,10 @@ from dataclasses import replace
 from datetime import timedelta
 
 from incr.cells import Note
-from incr.errors import check_number
-from incr.metrics import written
+from incr.errors import check_number, refuse
 from incr.pilot import raised
 from incr.planning import Request
+from incr.switchback.api import check_judged
 from incr.switchback.planning.closed import Design, Point, Sizes
 from incr.switchback.planning.plan import Plan
 from incr.switchback.planning.spread import Baseline, baseline
@@ -24,7 +24,6 @@ from incr.switchback.planning.unusable import (
     unusable_chance,
 )
 from incr.switchback.row import FEW_WINDOWS
-from incr.switchback.types import refuse
 
 FEW_REPEATS = 10  # units or cycles of a pilot, below which a plan says how far off it can be
 
@@ -65,14 +64,7 @@ def _check_metric(request: Request) -> None:
     if measured is not None and (metric.name, metric.kind) != (measured.name, measured.kind):
         reason, route = f"the baseline is of {measured.name!r}", f"metric={measured.name!r}"
         refuse("conflicting_option", field="metric", value=metric.name, route=route, reason=reason)
-    if metric.role == "secondary":
-        reason = "a switchback selects no metrics together"
-        route = f"{written(metric)} without role=, or as a primary"
-        refuse("unsupported", field="role", value=metric.role, route=route, reason=reason)
-    if metric.margin_lift is not None:
-        route = written(metric, "margin_diff=<a loss in its units>") + " without margin_lift="
-        reason, value = "a switchback is tested on the difference", metric.margin_lift
-        refuse("unsupported", field="margin_lift", value=value, route=route, reason=reason)
+    check_judged(metric)
 
 
 def _diffs(request: Request) -> dict[str, float]:

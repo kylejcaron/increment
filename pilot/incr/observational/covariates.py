@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from incr.columns import among
 from incr.errors import refuse
 
 
@@ -42,8 +43,7 @@ def covariates(names: Sequence[str], values: Mapping[str, np.ndarray]) -> Covari
         held, known = values[name], []
         if held.dtype == object:
             known = sorted(set(held.tolist()) - {None})
-            place = {None: np.nan} | {level: at for at, level in enumerate(known)}
-            held = np.fromiter(map(place.__getitem__, held.tolist()), float, len(held))
+            held = np.array([*range(len(known)), np.nan])[among(held, known)]
         x[:, j] = held
         levels.append(len(known))
     return Covariates(tuple(names), tuple(levels), x)

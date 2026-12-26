@@ -6,6 +6,7 @@ Section numbers are those of pilot/features/sitewide/method.md.
 
 import math
 from datetime import date
+from functools import reduce
 
 import ibis
 
@@ -18,7 +19,7 @@ from incr.warehouse.api import _Exposed
 from incr.warehouse.exposures import Exposures
 from incr.warehouse.measure import Measure
 from incr.warehouse.statement import local_day
-from incr.warehouse.units import Units, _counts, _fits, as_float
+from incr.warehouse.units import UnitSteps, _counts, _fits, as_float
 
 
 def read_site(
@@ -30,21 +31,21 @@ def read_site(
     return reading, source.site_totals(), (data.start, source.fact["horizon"])
 
 
-class _Days(Units):
+class _Days(UnitSteps):
     """Units whose outcomes end with the experiment. A trigger says who counts, not from when."""
 
     def _loaded(self) -> object:
-        """The last day that counts is at most `end`; triggers are read as long as events are."""
-        one, end = super()._loaded(), self.said.end
-        one = one.mutate(watched=one.horizon)
-        if end is None:
-            return one
-        cut = {
-            name: ibis.ifelse(one[name] > ibis.literal(end), ibis.literal(end), one[name])
-            for name in one.columns
-            if name == "horizon" or name.startswith("edge_")
-        }
-        return self.query.step("site_days", one.mutate(**cut))
+        """The last day that counts is at most `end`, and one for all measures: a ratio needs the
+        same days, and so the same units, in both totals. A trigger's table has a last day of its own.
+        """
+        said, one = self.said, super()._loaded()
+        last = [one[f"edge_{self.source(measure)}"] for measure in self.measures.values()]
+        last += [] if said.end is None else [ibis.literal(said.end)]
+        last = reduce(lambda left, right: ibis.ifelse(left < right, left, right), last)
+        cut = {f"edge_{self.source(measure)}": last for measure in self.measures.values()}
+        if said.trigger is not None:
+            cut["watched"] = one[f"edge_{self.source(said.trigger)}"]
+        return self.query.step("site_days", one.mutate(horizon=last, **cut))
 
     def _triggered(self, units: object) -> object:
         """The units whose trigger fired, each from its exposure on (§2.1)."""
@@ -64,7 +65,8 @@ class _Site(_Exposed):
 
     def __init__(self, *given: object) -> None:
         said, spec = given[:2]
-        self.names = tuple(name for metric in spec.metrics for name in metric.measured)
+        named = (name for metric in spec.metrics for name in metric.measured)
+        self.names = tuple(dict.fromkeys(named))
         for metric in spec.metrics:
             for name in metric.measured:
                 _check_measure(said, written(metric), name)

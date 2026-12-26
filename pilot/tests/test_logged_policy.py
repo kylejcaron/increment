@@ -39,7 +39,6 @@ def logged(units=120, horizon=3, seed=1, reward=lambda x, taken: x + 2.0 * taken
                     "reward_observation_boundary": decided + dt.timedelta(minutes=5),
                     "logging_policy_id": "logger",
                     "logging_policy_version": "v1",
-                    "update_batch": f"b{index}",
                     "x": x,
                     "law": {"A": 0.4, "B": 0.6},
                 }
@@ -50,12 +49,6 @@ def logged(units=120, horizon=3, seed=1, reward=lambda x, taken: x + 2.0 * taken
 
 ROWS = logged()
 CLOCKS = ("decision_time", "reward_observation_boundary")
-LIBRARIES = {
-    "records": lambda rows: rows,
-    "polars": pl.DataFrame,
-    "pandas": lambda rows: pl.DataFrame(rows).to_pandas(),
-    "pyarrow": lambda rows: pl.DataFrame(rows).to_arrow(),
-}
 
 
 def answer(rows=ROWS, *, target=NEW, reference=OLD, alpha=0.05, **given):
@@ -96,7 +89,7 @@ def test_the_estimate_and_its_error_by_hand():
         assert shown == pytest.approx(other[:3], rel=1e-12)
         assert (step.min_propensity, step.min_probability) == (0.4, 0.2)
     assert (found.n_units, found.horizon, found.logging_policy) == (120, 3, "logger/v1")
-    assert (found.target_policy, found.update_batches) == ("new/v2", ("b1", "b2", "b3"))
+    assert found.target_policy == "new/v2"
 
 
 def test_the_finding_says_which_policy_earns_more():
@@ -114,35 +107,31 @@ def test_the_finding_says_which_policy_earns_more():
     assert none.finding == "inconclusive" and none.p_value > 0.05
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_neither_the_library_the_order_nor_the_way_the_law_is_given_changes_a_number(library):
     mixed = [ROWS[at] for at in np.random.default_rng(3).permutation(len(ROWS))]
-    log = LIBRARIES[library](mixed)
+    log = library(pl.DataFrame(mixed))
     for logging in (LOGGER, "law"):
         found = answer(log, logging=logging)
         assert found.diff == pytest.approx(answer().diff, rel=1e-12)
         assert found.se == pytest.approx(answer().se, rel=1e-12)
-        assert found.update_batches == ("b1", "b2", "b3")
     turned = [row | {"law": {"B": 0.6, "A": 0.4}} for row in ROWS]
     assert answer(turned, logging="law").diff == answer().diff
     listed = [row | {"candidate_actions": "A, B"} for row in ROWS]
-    assert answer(LIBRARIES[library](listed)).diff == answer().diff
+    assert answer(library(pl.DataFrame(listed))).diff == answer().diff
 
 
-def test_the_logger_may_look_at_the_context_and_batches_come_in_order_of_time():
+def test_the_logger_may_look_at_the_context():
     laws = {0: {"A": 0.4, "B": 0.6}, 1: {"A": 0.6, "B": 0.4}}
     late = dt.timedelta(days=9)
     rows = [
         row
         | {"law": laws[row["x"]], "propensity": laws[row["x"]][row["chosen_action"]]}
         | {name: row[name] + late for name in CLOCKS if row["unit_id"] == 0}
-        | ({"update_batch": "late"} if row["unit_id"] == 0 else {})
         for row in ROWS
     ]
     found = answer(rows, logging=Table("logger", "v1", laws))
     assert found.target == pytest.approx(np.mean([s[0] for s in by_hand(rows, NEW)]), rel=1e-12)
     assert found.diff == answer(rows, logging="law").diff
-    assert found.update_batches == ("b1", "b2", "b3", "late")
 
 
 def test_an_offset_and_a_unit_of_measure_cost_no_digits():
@@ -286,7 +275,7 @@ BAD_LOGS = [
     (without("reward"), {}, "unknown_column", "reward"),
     (without("x"), {}, "unknown_column", "context"),
     (ROWS, {"unit": "user"}, "unknown_column", "unit"),
-    (ROWS, {"batch": "wave"}, "unknown_column", "batch"),  # named, so it must be there
+    (ROWS, {"version": "wave"}, "unknown_column", "version"),  # named, so it must be there
     ([], {}, "inconsistent_log", "log"),
     (changed(reward=None), {}, "missing_values", "reward"),
     (changed(reward=math.nan), {}, "missing_values", "reward"),
@@ -348,7 +337,6 @@ NOTED = {
     "closed": "reward_observation_boundary",
     "logger": "logging_policy_id",
     "version": "logging_policy_version",
-    "batch": "update_batch",
 }
 
 
@@ -374,7 +362,7 @@ def test_the_bookkeeping_may_be_absent_and_costs_only_its_checks():
     bare = [{k: v for k, v in row.items() if k not in NOTED.values()} for row in ROWS]
     found = answer(bare)
     assert numbers(found) == numbers(answer())
-    assert (found.logging_policy, found.update_batches) == ("logger/v1", ())
+    assert found.logging_policy == "logger/v1"
     assert answer(bare, logging="law").logging_policy is None
     unversioned = without("logging_policy_version")
     assert answer(unversioned, logging="law").logging_policy == "logger"
@@ -383,7 +371,6 @@ def test_the_bookkeeping_may_be_absent_and_costs_only_its_checks():
         "closed": changed(reward_observation_boundary=START),
         "logger": changed(logging_policy_id="other"),
         "version": changed(logging_policy_version="v2"),
-        "batch": changed(update_batch=None),
     }
     for role, rows in wrong.items():
         with pytest.raises(incr.IncrError) as caught:

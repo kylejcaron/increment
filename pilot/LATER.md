@@ -33,6 +33,5 @@ The numbers, with the scripts and the count of simulated experiments, are in the
 | 23 | Posteriors from few units | A 95% interval misses 11.5% of the time at 3 units per arm and 8.0% at 5; with t tails 5.9 and 5.5%, and 17 and 8% wider. From 30 units on the gain is half a point at most; a note says so until then | `bayes.py` |
 | 24 | Switchback sizes where most windows are zero and the shares uneven | With 90% zeros and 4 of 5 periods treated a plan claims 0.86 to 0.89 where 0.80 is true | `incr/switchback/planning/` |
 | 25 | Weighted comparisons (iptw) of a few hundred units | A 95% interval covers 91.8% at 200 units and 93.2% at 1,000 under a moderately strong confounder; right at 5,000 | `incr/observational/` |
-| 26 | Does the effect vary at all, with few clusters | The test in `incr.targeting.fit` finds variation in 9% of experiments at 20 shops and 8% at 40 where there is none | `incr/observational/targeting/` |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.

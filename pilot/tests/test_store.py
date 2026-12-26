@@ -13,8 +13,6 @@ import narwhals as nw
 import polars as pl
 import pytest
 
-pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
-
 
 def no_links(*names):
     """What `os.link` does on a disk without hard links."""

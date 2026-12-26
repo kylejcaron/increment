@@ -16,15 +16,15 @@ from scipy import special
 from incr.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
-    Arms,
-    Model,
     NoEffect,
+    PlannedTest,
+    SizedPlan,
     chance,
     first_float,
     first_whole,
 )
 from incr.compare import DENSE
-from incr.errors import check_alpha, check_fraction, check_number, refuse
+from incr.errors import check_alpha, check_fraction, check_number, keep, refuse
 from incr.numerics import LOG_LARGEST
 from incr.pilot import Pilot
 from incr.planning import Baseline, Plan, Request, arm_sizes, plan_for, refuse_effect
@@ -67,8 +67,7 @@ class Pair:
                     route = f"a baseline without {name}="
                     reason = "segments are compared on all the units assigned"
                     refuse("unsupported", field=name, value=value, route=route, reason=reason)
-        object.__setattr__(self, "shares", shares)
-        object.__setattr__(self, "baseline", {name: by_segment[name] for name in shares})
+        keep(self, shares=shares, baseline={name: by_segment[name] for name in shares})
 
     @property
     def _least(self) -> Baseline | None:
@@ -92,9 +91,11 @@ def solve(request: Request) -> Plan:
     _check(request)
     pair, test, target = request.baseline, request.test, request.power or 0.8
     share = request.share
-    model = Model(average=1.0, variance=1.0, rate=False, test=test, target=target, share=share)
+    model = PlannedTest(
+        average=1.0, variance=1.0, rate=False, test=test, target=target, share=share
+    )
 
-    def power(arms: Arms, lift: float) -> float | None:
+    def power(arms: SizedPlan, lift: float) -> float | None:
         """None where a cell is too small to be analysed."""
         variance = _variance(pair, arms, test.tail)
         return None if variance is None else _power(math.log1p(lift), variance, request)
@@ -103,7 +104,7 @@ def solve(request: Request) -> Plan:
         lift = _check_lift(request)
 
         def enough(n_treatment: int) -> bool:
-            found = power(Arms(model, model.control_beside(n_treatment), n_treatment), lift)
+            found = power(SizedPlan(model, model.control_beside(n_treatment), n_treatment), lift)
             return found is not None and found >= target
 
         most = math.floor(MOST_UNITS * min(share, 1.0 - share))
@@ -112,9 +113,9 @@ def solve(request: Request) -> Plan:
         if found is None:
             route, reason = "lift=<one further from 0>", "no arms that can be counted find it"
             refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
-        arms = Arms(model, model.control_beside(found), found)
+        arms = SizedPlan(model, model.control_beside(found), found)
         return plan_for(request, arms, lift, power(arms, lift))
-    arms = Arms(model, *arm_sizes(model, request))
+    arms = SizedPlan(model, *arm_sizes(model, request))
     if _variance(pair, arms, test.tail) is None:
         route = "larger n_control= and n_treatment="
         reason = "a segment has too few units or clusters in an arm to be analysed"
@@ -183,7 +184,7 @@ def _unit_variance(baseline: Baseline) -> float:
     return found
 
 
-def _variance(pair: Pair, arms: Arms, tail: float) -> float | None:
+def _variance(pair: Pair, arms: SizedPlan, tail: float) -> float | None:
     """The variance of the log ratio of the two changes; None where a cell is too small (§7.2)."""
     cells = zip(
         *(_divided(n, pair.shares) for n in (arms.n_control, arms.n_treatment)), strict=True

@@ -14,7 +14,7 @@ import numpy as np
 
 from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from incr.columns import as_labels
-from incr.days import Panel, cut_off, not_over, read_line
+from incr.days import DayPanel, cut_off, not_over, read_line
 from incr.errors import InternalError, refuse
 from incr.metrics import Metric
 from incr.moments import Moments, bernoulli, centred, exact_sum
@@ -46,7 +46,7 @@ def group_moments(
 ) -> list[Moments | None]:
     """A metric's moments in each group; None for one without a row.
 
-    `columns` come from `Table.columns`: a unit the metric leaves out has an outcome of NaN.
+    `columns` come from `UnitTable.columns`: a unit the metric leaves out has an outcome of NaN.
     """
     found, start = [], 0
     for stop in groups.stops:
@@ -113,7 +113,7 @@ def _totals(
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Table:
+class UnitTable:
     """A table that passed every check, with one row per unit; nothing in it changes."""
 
     frame: nw.DataFrame
@@ -124,9 +124,8 @@ class Table:
     arm: np.ndarray  # of each row, as its place in `arms`
     cluster: np.ndarray | None  # of each row, as a number; None without clusters
     splits: Mapping[str, Split]  # by segment column: the segment of each row
-    panel: Panel | None = (
-        None  # the rows the table had by unit and day, before one was kept of each
-    )
+    panel: DayPanel | None = None
+    # the rows the table had by unit and day, before one was kept of each
     daily: Mapping[str, np.ndarray] = field(default_factory=dict)
     # by column of a metric's own, on the rows of `panel`: floats, NaN where missing
     uptake: Metric | None = None  # of an encouragement, as a conversion of the column UPTAKE
@@ -285,6 +284,17 @@ class Table:
         return dict(
             zip(self.arms, np.bincount(arm, minlength=len(self.arms)).tolist(), strict=True)
         )
+
+    def in_segments(self, by: Split) -> dict[str, dict[str, int]]:
+        """The units, or where whole clusters were assigned those, of each segment by arm."""
+        cells = by.place * len(self.arms) + self.arm
+        if self.cluster is not None:
+            pairs = self.cluster * len(by.labels) + by.place
+            cells = cells[np.unique(pairs, return_index=True)[1]]
+        counts = np.bincount(cells, minlength=len(by.labels) * len(self.arms))
+        rows = counts.reshape(-1, len(self.arms)).tolist()
+        named = (dict(zip(self.arms, row, strict=True)) for row in rows)
+        return dict(zip(by.labels, named, strict=True))
 
     def moments(
         self,

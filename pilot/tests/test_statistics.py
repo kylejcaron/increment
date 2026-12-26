@@ -39,10 +39,8 @@ def gap(treatment, control):
 # What the function is given
 
 
-@pytest.mark.parametrize("library", ["polars", "pandas", "pyarrow"])
 @pytest.mark.parametrize(("missing", "last"), [("zero", [8.0, 0.0]), ("skip", [8.0])])
 def test_two_arms_are_arrays_in_the_tables_order_without_missing_values(library, missing, last):
-    data = {"polars": UNITS, "pandas": UNITS.to_pandas(), "pyarrow": UNITS.to_arrow()}[library]
     seen = {}
 
     def fn(treatment, control):
@@ -50,7 +48,7 @@ def test_two_arms_are_arrays_in_the_tables_order_without_missing_values(library,
         seen[tuple(treatment)] = tuple(control)
         return gap(treatment, control)
 
-    result = analyze(fn, data, missing=missing)
+    result = analyze(fn, library(UNITS), missing=missing)
     control = (1.0, 2.0, 4.0)
     assert seen == {tuple(last): control, (5.0, 7.0): control}
     a, b = result.rows

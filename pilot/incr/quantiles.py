@@ -9,6 +9,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from functools import cache, cached_property, partial
 from typing import ClassVar, NamedTuple, NoReturn
 
@@ -16,13 +17,12 @@ import numpy as np
 from scipy import special
 
 from incr.cells import REASONS, Cell, Effect, Key, Needs, Reading, Row, Schema, Test
-from incr.closed_form import Arms, Effects, Model, NoEffect, Shift
-from incr.compare import UNRELIABLE
+from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
+from incr.compare import UNRELIABLE, log_ratio
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.numerics import critical, lift_interval
-from incr.pilot import Pilot as Rests
-from incr.pilot import values_of
+from incr.pilot import Pilot, values_of
 from incr.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
 from incr.spec import Spec
 from incr.summary import Summary
@@ -71,7 +71,7 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     values = reading.values(metric, None)[metric.outcome]
     kept = ~np.isnan(values)
     samples = {
-        arm: Sample(values[kept & (reading.units.arm == arm)], metric.q) if units else None
+        arm: SortedValues(values[kept & (reading.units.arm == arm)], metric.q) if units else None
         for arm, units in reading.arms.units.items()
     }
     control = samples.pop(reading.control)
@@ -116,9 +116,8 @@ class Grain(NamedTuple):
 
     gap: float  # from the quantile to the nearest other value, on the log scale
     step: float  # between repeated values, times the share of units whose value is repeated
-    repeated: (
-        int  # how many repeated values lie within the ranks of level 0.05, whatever the test's
-    )
+    repeated: int
+    # how many repeated values lie within the ranks of level 0.05, whatever the test's
 
 
 class Width(NamedTuple):
@@ -129,7 +128,7 @@ class Width(NamedTuple):
     reason: str | None = None  # why there is none, a word of REASONS
 
 
-class Sample:
+class SortedValues:
     """One arm's values in order, and their quantile."""
 
     def __init__(self, values: np.ndarray, q: float) -> None:
@@ -200,7 +199,7 @@ def _log(value: np.ndarray) -> np.ndarray:
 # Two arms
 
 
-def _cell(key: Key, control: Sample | None, treatment: Sample | None) -> Cell:
+def _cell(key: Key, control: SortedValues | None, treatment: SortedValues | None) -> Cell:
     """The comparison of one treatment arm; None for an arm without units."""
     both = (control, treatment)
     known = Row(key=key, method="order_statistic")
@@ -223,7 +222,11 @@ def _cell(key: Key, control: Sample | None, treatment: Sample | None) -> Cell:
 
 
 def _row(
-    known: Row, control: Sample, treatment: Sample, p_value: Callable[[], float], test: Test
+    known: Row,
+    control: SortedValues,
+    treatment: SortedValues,
+    p_value: Callable[[], float],
+    test: Test,
 ) -> Row:
     """The lift at a test's level: always two-sided and against no change, as `check` holds."""
     z = critical(test.tail, None)
@@ -236,7 +239,7 @@ def _row(
     se = math.hypot(other.half / z, one.half / z)
     if se >= UNRELIABLE:
         return replace(known, reason="unreliable_lift")
-    log = _log_ratio(control.point, treatment.point)
+    log = log_ratio(Fraction(treatment.point) / Fraction(control.point))
     try:
         lift, lower, upper = lift_interval(log, se, None, test.tail)
     except OutOfRange:  # one bad arm must not take the other metrics with it
@@ -252,20 +255,13 @@ def _row(
     )
 
 
-def _log_ratio(control: float, treatment: float) -> float:
-    """The log of the ratio of two positive values, to full precision near 1 (§3.5)."""
-    if min(control, treatment) >= max(control, treatment) / 2.0:
-        return math.log1p((treatment - control) / control)
-    return math.log(treatment) - math.log(control)
-
-
-def _p_value(control: Sample, treatment: Sample) -> float:
+def _p_value(control: SortedValues, treatment: SortedValues) -> float:
     """The smallest level at which the interval leaves out no change (§4.3).
 
     Halving the logarithm of the level ends at twice a binomial tail or just above it. So a
     p-value that ties exactly with a family's cut is not selected, as today.
     """
-    away = abs(_log_ratio(control.point, treatment.point))
+    away = abs(log_ratio(Fraction(treatment.point) / Fraction(control.point)))
 
     def left_out(level: float) -> bool:
         return away > math.hypot(control.width(level).half, treatment.width(level).half)
@@ -300,7 +296,7 @@ class QuantileBaseline:
     q: float
     values: np.ndarray
     eligible: float = 1.0  # the share of assigned units that are analysed
-    pilot: Rests | None = None  # what the values tell of the size needed
+    pilot: Pilot | None = None  # what the values tell of the size needed
 
     kind: ClassVar[str] = "quantile"
 
@@ -313,19 +309,19 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
     values, eligible = values_of(data, metric, spec)
     if len(values) < 2:
         _refuse_pilot(metric.name, "control needs two or more units with a value")
-    if reason := Sample(values, metric.q).width(0.05).reason:
+    if reason := SortedValues(values, metric.q).width(0.05).reason:
         _refuse_pilot(metric.name, REASONS[reason])
     low, high = ranks(len(values), metric.q, 0.05)
     # The width is a sum of high - low gaps between values, and the size needed goes with its square:
     # it is as unsure as a Normal variance with half as many degrees of freedom.
-    rests = Rests(variance=1.0, units=len(values), df=(high - low) / 2.0)
+    rests = Pilot(variance=1.0, units=len(values), df=(high - low) / 2.0)
     return QuantileBaseline(metric.q, values, eligible, rests)
 
 
 def solve(request: Request) -> Plan:
     """The size, power or smallest effect of a two-sided test of a quantile."""
     pilot = _pilot(request)
-    model = Model(
+    model = PlannedTest(
         average=pilot.sample.point,
         variance=math.nan,  # never read: the error at each size comes from the pilot's values
         rate=False,
@@ -350,7 +346,7 @@ def solve(request: Request) -> Plan:
     return plan_for(request, arms, lift, found)
 
 
-def _pilot(request: Request) -> "Pilot":
+def _pilot(request: Request) -> "QuantileSpread":
     """The baseline at the level of the test, once what is asked fits it."""
     given, test, metric = request.baseline, request.test, request.metric
     held = getattr(given, "q", None)
@@ -366,10 +362,10 @@ def _pilot(request: Request) -> "Pilot":
         route = "lift=<a fraction of control's quantile>"
         reason = "a quantile is compared by its lift"
         refuse("unsupported", field="diff", value=request.diff, route=route, reason=reason)
-    sample = Sample(given.values, given.q)
+    sample = SortedValues(given.values, given.q)
     if reason := sample.width(test.level).reason:
         _refuse_pilot(None if metric is None else metric.name, REASONS[reason])
-    return Pilot(sample, test.level)
+    return QuantileSpread(sample, test.level)
 
 
 def _refuse_pilot(name: str | None, reason: str) -> NoReturn:
@@ -377,10 +373,10 @@ def _refuse_pilot(name: str | None, reason: str) -> NoReturn:
     refuse("out_of_range", field="data", value=name, route=route, reason=reason)
 
 
-class Pilot:
+class QuantileSpread:
     """How far arms of any size would spread, read from the values of one."""
 
-    def __init__(self, sample: Sample, level: float) -> None:
+    def __init__(self, sample: SortedValues, level: float) -> None:
         self.sample, self.level = sample, level
         self.z = critical(level / 2.0, None)
         self.tied = _tied(sample.within(level))
@@ -390,7 +386,7 @@ class Pilot:
     @cached_property
     def settled(self) -> tuple[float, float]:
         """The gap and step of an arm without end: every value recorded in it is recorded again."""
-        step = Sample(np.repeat(self.sample.values, 2), self.sample.q).grain.step
+        step = SortedValues(np.repeat(self.sample.values, 2), self.sample.q).grain.step
         return math.log1p(step / self.sample.point), step
 
     @cached_property
@@ -464,10 +460,10 @@ class Pilot:
 
 
 @dataclass(frozen=True, slots=True)
-class QuantileArms(Arms):
+class QuantileArms(SizedPlan):
     """A plan of a quantile at its sizes: only the error is its own."""
 
-    pilot: Pilot
+    pilot: QuantileSpread
 
     @property
     def whole(self) -> tuple[int, int]:
@@ -501,7 +497,7 @@ def _check_sizes(arms: QuantileArms) -> None:
 
 
 def _smallest(
-    model: Model, pilot: Pilot, request: Request
+    model: PlannedTest, pilot: QuantileSpread, request: Request
 ) -> tuple[QuantileArms, Shift, str | None]:
     """Arms with the power asked for and a lift that the analysis reports; and `Plan.set_by`.
 
@@ -578,7 +574,7 @@ def _first(least: int, most: int, ok: Callable[[int], bool]) -> int:
 
 
 def _refuse_lift(
-    request: Request, pilot: Pilot, shift: Shift, tried: list[QuantileArms]
+    request: Request, pilot: QuantileSpread, shift: Shift, tried: list[QuantileArms]
 ) -> NoReturn:
     """Say why no size will do, with the most power any has."""
     route = "lift=<one further from the null> or power=<a lower one>"

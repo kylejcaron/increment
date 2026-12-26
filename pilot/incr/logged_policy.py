@@ -17,7 +17,7 @@ from typing import Any, NamedTuple, NoReturn, Protocol
 import numpy as np
 
 from incr.columns import missing, open_table
-from incr.errors import check_alpha, check_count, check_text, refuse
+from incr.errors import check_alpha, check_count, check_text, keep, refuse
 from incr.numerics import interval, p_value
 from incr.tables import aligned, as_frame, as_text
 
@@ -31,7 +31,6 @@ BOOKKEEPING = {
     "closed": "reward_observation_boundary",
     "logger": "logging_policy_id",
     "version": "logging_policy_version",
-    "batch": "update_batch",
 }
 REASONS = {
     "few_units": f"there are fewer than {LEAST} units",
@@ -77,9 +76,9 @@ class Table:
             refuse("invalid_option", field="probabilities", value=given, route=route)
         for key, row in rows.items():
             rows[key] = _checked(row, f"probabilities[{key!r}]")
-        object.__setattr__(self, "probabilities", rows)
+        keep(self, probabilities=rows)
         if self.default is not None:
-            object.__setattr__(self, "default", _checked(self.default, "default"))
+            keep(self, default=_checked(self.default, "default"))
 
     def probability(self, action: str, context: Mapping[str, object]) -> float:
         """The chance of an action in a context."""
@@ -119,7 +118,6 @@ class Trace:
     contexts: tuple[Mapping[str, object], ...]
     context: np.ndarray  # the place in `contexts`
     logging_policy: str | None  # its id and version, as far as the log or you said them
-    update_batches: tuple[str, ...]  # in order of time
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +156,6 @@ class Comparison:
     target_policy: str
     reference_policy: str
     logging_policy: str | None
-    update_batches: tuple[str, ...]
 
     def to_frame(self, backend: str | None = None) -> Any:
         """The decisions as rows: both values, and what their weights leave of the units."""
@@ -189,7 +186,6 @@ def read(  # noqa: PLR0913
     closed: str | None = BOOKKEEPING["closed"],
     logger: str | None = BOOKKEEPING["logger"],
     version: str | None = BOOKKEEPING["version"],
-    batch: str | None = BOOKKEEPING["batch"],
 ) -> Trace:
     """Check a log and arrange it by unit and decision.
 
@@ -210,7 +206,6 @@ def read(  # noqa: PLR0913
     closed : the check that no reward was closed before its decision
     logger : the check that one policy wrote the log, and that it is the one in `logging`
     version : the check that this policy was never updated
-    batch : the names of the batches, which are only shown
     """
     if not isinstance(logging, str):
         _check_policy("logging", logging)
@@ -220,7 +215,7 @@ def read(  # noqa: PLR0913
     roles = {"unit": unit, "decision": decision, "candidates": candidates, "action": action}
     roles |= {"propensity": propensity, "reward": reward}
     roles |= {"logging": logging} if isinstance(logging, str) else {}
-    noted = {"time": time, "closed": closed, "logger": logger, "version": version, "batch": batch}
+    noted = {"time": time, "closed": closed, "logger": logger, "version": version}
     held, contexts, place = _opened(log, roles, noted, names)
     units, index = _numbered(held), held.numbers("decision")
     actions, taken = _actions(held)
@@ -257,8 +252,6 @@ def read(  # noqa: PLR0913
     if decided is not None:
         back = np.diff(decided[order].reshape(shape), axis=1) <= 0
         held.refuse_rows("inconsistent_log", "time", back, f"times that go up with {decision!r}")
-    in_time = np.lexsort((index, units) if decided is None else (index, units, decided))
-    batches = [str(held.cells["batch"][row]) for row in in_time] if "batch" in held.cells else ()
     return Trace(
         actions=actions,
         reward=earned[order].reshape(shape),
@@ -268,7 +261,6 @@ def read(  # noqa: PLR0913
         contexts=contexts,
         context=place[order].reshape(shape),
         logging_policy=label,
-        update_batches=tuple(dict.fromkeys(batches)),
     )
 
 
@@ -319,7 +311,6 @@ def compare(trace: Trace, target: Policy, reference: Policy, *, alpha: float = 0
         "target_policy": _named(target),
         "reference_policy": _named(reference),
         "logging_policy": trace.logging_policy,
-        "update_batches": trace.update_batches,
     }
     if reason is not None:
         return Comparison(finding="unavailable", reason=reason, **known)

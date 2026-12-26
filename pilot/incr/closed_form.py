@@ -49,7 +49,7 @@ class Shift(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Model:
+class PlannedTest:
     """One planned test before its sizes are known, as plain numbers."""
 
     average: float  # control's mean
@@ -67,7 +67,7 @@ class Model:
     target: float = 0.8  # the power asked for
     share: float = 0.5  # treatment's, of the two arms
     fewest: int = 2  # analysed units an arm needs
-    chance: Callable[["Arms", Shift], float] | None = None
+    chance: Callable[["SizedPlan", Shift], float] | None = None
     # The chance to reject at any of a plan's looks; None: one test at the end. The searches need it
     # to rise with the arms, and as the shift moves away from the null
     rising: bool = False
@@ -143,10 +143,10 @@ def _log_complement(log_share: float) -> float:
 
 
 @dataclass(frozen=True, slots=True)
-class Arms:
+class SizedPlan:
     """A plan at its sizes."""
 
-    model: Model
+    model: PlannedTest
     n_control: int  # assigned units
     n_treatment: int
 
@@ -324,14 +324,14 @@ def _gauss() -> tuple[np.ndarray, np.ndarray]:
 # The smallest size (§2.2)
 
 
-def smallest_size(model: Model, shift: Shift) -> Arms | None:
+def smallest_size(model: PlannedTest, shift: Shift) -> SizedPlan | None:
     """The fewest units with the power asked for and a lift the analysis reports; None: none have.
 
     Both improve as the arms grow, so the first size that passes ends the search.
     """
 
-    def arms(n_treatment: int) -> Arms:
-        return Arms(model, model.control_beside(n_treatment), n_treatment)
+    def arms(n_treatment: int) -> SizedPlan:
+        return SizedPlan(model, model.control_beside(n_treatment), n_treatment)
 
     def enough(n_treatment: int) -> bool:
         found = arms(n_treatment)
@@ -341,7 +341,7 @@ def smallest_size(model: Model, shift: Shift) -> Arms | None:
 
     most = math.floor(MOST_UNITS * min(model.share, 1.0 - model.share))
     reach = abs(critical(model.test.tail, None) + float(special.ndtri(model.target)))
-    unit = Arms(model, 1, 1).log_variance(shift.log_ratio) - math.log(max(model.share, 0.5))
+    unit = SizedPlan(model, 1, 1).log_variance(shift.log_ratio) - math.log(max(model.share, 0.5))
     guess = unit + 2.0 * (math.log(max(reach, 1e-3)) - math.log(abs(shift.distance)))
     start = min(max(int(math.exp(min(guess, 50.0))), model.least), most)
     found = first_whole(enough, start, model.least, most)
@@ -374,7 +374,7 @@ def first_whole(ok: Callable[[int], bool], start: int, least: int, most: int) ->
 class Effects:
     """The lifts that arms can be asked to find, from the null outwards."""
 
-    def __init__(self, arms: Arms) -> None:
+    def __init__(self, arms: SizedPlan) -> None:
         self.arms, self.model = arms, arms.model
         model = arms.model
         self.sign = -1 if model.test.side == "less" else 1

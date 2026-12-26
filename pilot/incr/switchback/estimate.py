@@ -10,10 +10,11 @@ from typing import NamedTuple
 
 import numpy as np
 
+from incr.errors import refuse
 from incr.numerics import nearest, root
 from incr.switchback.numeric import Exact
 from incr.switchback.schedule import kept, unsupported_positions
-from incr.switchback.types import Control, Estimate, Measure, Panel, refuse
+from incr.switchback.types import Control, Panel, PeriodValues, SwitchbackEstimate
 
 ZERO = Fraction(0)
 METHODS = {
@@ -25,10 +26,10 @@ METHODS = {
 }
 
 
-def estimate(panel: Panel, measure: Measure, arm: str) -> Estimate:
+def estimate(panel: Panel, measure: PeriodValues, arm: str) -> SwitchbackEstimate:
     """The effect of one arm on one metric, or the reason there is none (§5)."""
     law, adjusts = panel.law, measure.kind == "ratio" or measure.covariate is not None
-    known = Estimate(method_of(panel, measure), adjusts=adjusts)
+    known = SwitchbackEstimate(method_of(panel, measure), adjusts=adjusts)
     if not measure.reads(arm, law.control):
         return _without(known, "unobserved_response")
     if law.coin and not kept(panel, arm).any():
@@ -54,7 +55,7 @@ def estimate(panel: Panel, measure: Measure, arm: str) -> Estimate:
         refuse("not_representable", field="metrics", value=measure.name, route=route, reason=reason)
 
 
-def method_of(panel: Panel, measure: Measure) -> str:
+def method_of(panel: Panel, measure: PeriodValues) -> str:
     """The word for how a metric is estimated under the law."""
     if panel.law.coin:
         return METHODS["windows"]
@@ -65,9 +66,11 @@ def method_of(panel: Panel, measure: Measure) -> str:
     return METHODS["blocks" if panel.law.shared else "units"]
 
 
-def _without(known: Estimate, reason: str, point: float | None = None) -> Estimate:
+def _without(
+    known: SwitchbackEstimate, reason: str, point: float | None = None
+) -> SwitchbackEstimate:
     """No test, and no point either unless one is given."""
-    return Estimate(known.method, point, reason=reason, adjusts=known.adjusts)
+    return SwitchbackEstimate(known.method, point, reason=reason, adjusts=known.adjusts)
 
 
 # Independent units, or blocks of a shared schedule
@@ -101,7 +104,7 @@ class Replicates(NamedTuple):
     controls: list[Fraction]  # control level
 
 
-def replicates(panel: Panel, measure: Measure, arm: str) -> Replicates:
+def replicates(panel: Panel, measure: PeriodValues, arm: str) -> Replicates:
     """The replicates of paired orders or of a fixed count: what sizing plans from (§2.1)."""
     top, bottom, unit = _levels(panel, arm, measure.outcome)
     weights = [1.0] * len(top)
@@ -114,7 +117,9 @@ def replicates(panel: Panel, measure: Measure, arm: str) -> Replicates:
     )
 
 
-def _difference(known: Estimate, top: np.ndarray, bottom: np.ndarray, unit: Fraction) -> Estimate:
+def _difference(
+    known: SwitchbackEstimate, top: np.ndarray, bottom: np.ndarray, unit: Fraction
+) -> SwitchbackEstimate:
     """The mean contrast of the replicates and its Student-t error (§2.1)."""
     contrasts, n = top - bottom, len(top)
     total = int(contrasts.sum())
@@ -128,7 +133,7 @@ def _difference(known: Estimate, top: np.ndarray, bottom: np.ndarray, unit: Frac
         raise OverflowError
     reason = None if spread else "zero_variance"
     control = _control(contrasts, bottom, unit)
-    return Estimate(known.method, point, centre, se, float(n - 1), reason, control)
+    return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason, control)
 
 
 def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction) -> Control:
@@ -147,7 +152,9 @@ def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction) -> Contr
 Arms = tuple[np.ndarray, np.ndarray]
 
 
-def _ratio(known: Estimate, tops: Arms, bottoms: tuple, unit: Fraction) -> Estimate:
+def _ratio(
+    known: SwitchbackEstimate, tops: Arms, bottoms: tuple, unit: Fraction
+) -> SwitchbackEstimate:
     """The difference of two ratios of totals, by the linearised error of each replicate (§3.1)."""
     n, scale = len(tops[0]), unit / bottoms[2]
     totals = [
@@ -173,27 +180,27 @@ def _ratio(known: Estimate, tops: Arms, bottoms: tuple, unit: Fraction) -> Estim
 
 
 def _tested(
-    known: Estimate,
+    known: SwitchbackEstimate,
     centre: Fraction,
     variance: Fraction,
     df: float,
     control: Control | None = None,
     denominators: tuple = (),
-) -> Estimate:
+) -> SwitchbackEstimate:
     """A point with its exact variance; without one, or past the floats, the point alone."""
     point = nearest(centre)
     if point is None:
         return _without(known, "not_representable")
     se = root(variance) if variance else 0.0
     reason = "not_representable" if se is None else None if se else "zero_variance"
-    return Estimate(
+    return SwitchbackEstimate(
         known.method, point, centre, se, df, reason, control, denominators, known.adjusts
     )
 
 
 def _jackknife(
-    known: Estimate, outcome: list[int], forecast: list[int], unit: Fraction
-) -> Estimate:
+    known: SwitchbackEstimate, outcome: list[int], forecast: list[int], unit: Fraction
+) -> SwitchbackEstimate:
     """The intercept of outcome contrasts on forecast contrasts, delete-one jackknife (§3.2)."""
     n = len(outcome)
     if n < 2:
@@ -252,7 +259,9 @@ def _series(panel: Panel, arm: str, grid: Exact) -> Exact:
     return Exact(grid.values[kept(panel, arm), :, 0], grid.unit)
 
 
-def _windows(known: Estimate, panel: Panel, measure: Measure, arm: str) -> Estimate:
+def _windows(
+    known: SwitchbackEstimate, panel: Panel, measure: PeriodValues, arm: str
+) -> SwitchbackEstimate:
     """A per-window metric on the windows of one pair (§2.4, §2.5, §3.3, §3.4)."""
     marks, series = _pair(panel, arm)
     outcome = _series(panel, arm, measure.outcome)
@@ -286,7 +295,9 @@ def _satterthwaite(terms: Sequence[tuple[Fraction, Fraction, Fraction]]) -> tupl
     return variance, float(variance * variance / spent) if variance else 0.0
 
 
-def _window_difference(known: Estimate, marks: Arms, series: list[Series], y: Exact) -> Estimate:
+def _window_difference(
+    known: SwitchbackEstimate, marks: Arms, series: list[Series], y: Exact
+) -> SwitchbackEstimate:
     """The difference of arm means weighted by windows, with Welch's error (§2.5)."""
     levels, terms, by_arm = [], [], []
     for side, mark in enumerate(marks):
@@ -317,7 +328,7 @@ def _window_difference(known: Estimate, marks: Arms, series: list[Series], y: Ex
 
 
 def window_spreads(
-    panel: Panel, measure: Measure, arm: str
+    panel: Panel, measure: PeriodValues, arm: str
 ) -> tuple[list[tuple[int, Fraction]], list[tuple[int, Fraction]]]:
     """By arm, treated first, the windows and their variance in each kept series (§1.4 of sizing).
 
@@ -355,8 +366,8 @@ def _level(series: list[Series], side: int, sums: list[int]) -> Fraction:
 
 
 def _window_ratio(
-    known: Estimate, marks: Arms, series: list[Series], y: Exact, d: Exact
-) -> Estimate:
+    known: SwitchbackEstimate, marks: Arms, series: list[Series], y: Exact, d: Exact
+) -> SwitchbackEstimate:
     """The difference of arm ratios of weighted means (§3.3)."""
     scale, rates, weak, terms = y.unit / d.unit, [], [], []
     for side, (name, mark) in enumerate(zip(("treatment", "control"), marks, strict=True)):
@@ -381,8 +392,8 @@ def _window_ratio(
 
 
 def _adjusted_windows(
-    known: Estimate, marks: Arms, series: list[Series], y: Exact, f: Exact
-) -> Estimate:
+    known: SwitchbackEstimate, marks: Arms, series: list[Series], y: Exact, f: Exact
+) -> SwitchbackEstimate:
     """A forecast-adjusted difference: one slope per arm, heteroscedastic errors (§3.4)."""
     if len(series) == 1 and min(series[0].n) < 3:
         return _without(known, "too_few_repeats")  # a lone series needs three windows per arm

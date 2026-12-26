@@ -49,7 +49,6 @@ _BOTH_ENDS = "Read the difference in the metric's units, or wait for more units.
 _NUMERATOR = "Compare the numerator by itself with incr.mean, or check the denominator's column."
 _DIRECTION = "Add better='higher' or better='lower' to the metric."
 _ASSIGNMENT = "Read the effect of the encouragement itself, the row 'itt'."
-_COMPLETE = "Fill or drop such rows on purpose, or say what they mean with an option of the metric."
 _RANDOMIZED = "Add design=incr.Randomized(allocation={...}) with the planned share of each arm."
 _CYCLES = "Run more cycles, or more units."
 
@@ -109,7 +108,7 @@ ADVICE = {
     "table_starts_late": "Start the table on the day the first unit entered, or leave out the units "
     "that entered before it.",
     "conflicting_units": "Check the assignment log.",
-    "no_events": "Check the events table and its dates.",
+    "no_events": "Check the id column, the filter and the dates of the events table.",
     "events_end_early": "Load the missing days, or give observed_through= the last full one.",
     "events_in_future": "Check the clock of whatever wrote them.",
     "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",

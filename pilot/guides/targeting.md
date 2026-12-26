@@ -1,6 +1,6 @@
 # Targeting: whom should we treat?
 
-When the effect differs between users, treat those who gain. A rule chosen and judged on the same users always looks good, so `incr` fits it on one half and measures it on the other.
+When the effect differs between users, treat those who gain. A rule chosen and judged on the same users always looks good, so `incr` fits it on one half, measures it on the other, and says whether to act on it.
 
 <details>
 <summary>The example: <code>members</code>. The treatment helps frequent visitors and annoys the rest</summary>
@@ -25,25 +25,45 @@ rule
 rule.predict(members.head(3))                 # true: treat this user
 ```
 ```text
-treat the 40% of units with the highest predicted effect of 'treatment' on 'revenue'
-fitted on 3998 units, measured on 4002 others
-confirmed: units ranked higher do gain more (p = 6.95e-11, tested at 0.05)
-effect among the 47.13% of them it treats: 2.241, which is 2.534 more than the average effect
-points without an interval: the same units confirmed the ranking, so both run high when p is close to 0.05
+treat at most 40% of units: those with the highest predicted effect of 'treatment' on 'revenue'
+target: those it treats gain
+fitted on 4000 units, measured on 4000 others
+confirmed: units ranked higher do gain more (p = 0.0002, tested at 0.05)
+group      n     share   predicted  effect   effect_lower  effect_upper  confidence
+treated    1460  0.3650  2.6012     3.0723   2.2085        3.9361        0.95
+others     2540  0.6350  -1.9820    -1.8451  -2.4951       -1.1951       0.95
+everybody  4000  1.0000  -0.3091    0.0329   -0.5538       0.6196        0.95
+it treats 36.5% and not 40%: the next ones all have the same prediction
+the treatment harms the others
+a confirmed ranking looks better than it is: in a small experiment the treated can seem to gain two or three times as much above the average as they do. A new experiment on them settles it
 array([ True,  True, False])
 ```
 
-On average the treatment does nothing here; for those the rule treats, it is worth more than 2 per user. They are 47% and not 40% because visits come in whole numbers, and equal users are treated alike. `vary_by=` takes columns known before the experiment. `rule.save(path)` keeps the rule for new users, and `incr.load(path)` opens it.
+On average the treatment does nothing here. For the users the rule treats it is worth about 3 each, and it harms the others. They are 36.5% and not 40% because visits come in whole numbers: equal users are treated alike, and never more than the share you gave. `vary_by=` takes columns known before the experiment. `rule.save(path)` keeps the rule for new users, and `incr.load(path)` opens it.
+
+`rule.finding` says what to do, and `predict` follows it:
+
+| `finding` | Meaning | `rule.predict(users)` |
+|---|---|---|
+| `target` | the ranking holds, and those it treats are shown to gain more than `cost=` | true for those |
+| `treat_nobody` | even those ranked highest lose, or gain less than the cost | false for all |
+| `treat_alike` | it is not shown that ranking users helps: decide by the row `everybody` | refused |
+| `inconclusive` | the ranking holds, but not that those it treats gain | refused |
+| `unavailable` | something is wrong with the comparison; the print says what | refused |
+
+`rule.predict(users, unconfirmed=True)` applies the cut whatever was found.
 
 | Question | Call |
 |---|---|
 | How does the effect vary? | `incr.targeting.fit(members, spec, vary_by=["visits"])`, then `.effect({"visits": 8})` for one kind of user |
 | Does the ranking hold on users it never saw? | `incr.targeting.validate(members, spec, vary_by=["visits"])`: the effect in five groups, by predicted effect |
-| Which share is best? | `incr.targeting.rule(members, spec, vary_by=["visits"], fraction=[0.2, 0.4, 0.6], cost=1.0, seed=1)`: chosen on one half, for the gain less the cost of treating, and judged once on the other |
+| Which share is best? | `incr.targeting.rule(members, spec, vary_by=["visits"], fraction=[0.2, 0.4, 0.6], cost=1.0)`: chosen on one half, for the gain less the cost of treating, with nobody as one more choice, and judged once on the other |
 
 **What to know**
 
 - **Settle a single `fraction` before you see a result.** Trying several and keeping the best is what the list is for.
-- **An unconfirmed rule does not predict** unless you insist with `rule.predict(new_users, unconfirmed=True)`. "Not confirmed" is what a small effect or a small experiment looks like, too.
-- **The gain of a barely confirmed ranking can read double.** The same half confirmed it and measured it: where the true gain was about 0.3, the one shown was 0.13 to 0.35 too high. With a strong ranking it was at most 0.09 too high, of 1.1. A new experiment on the targeted users settles it.
-- **With few clusters the check seldom confirms:** 6 times in 10 with 20 shops, for a ranking that 80 shops almost always confirm. The test in `fit` that the effect varies at all errs the other way: with 20 to 40 shops it raised a false alarm 8 to 9% of the time, not 5%.
+- **Read the line about the others.** If they gain too, treating everybody gains more than the rule. If you can treat only some, the rule picks the right ones.
+- **A confirmed ranking looks better than it is.** In a small experiment the treated can seem to gain two or three times as much above the average as they do, and a small p-value does not protect you. The intervals hold about as often as they say. A new experiment on the treated settles it.
+- **Take covariates from before the experiment.** What the treatment changes, such as visits during the test, makes a ranking hold although nothing varies. A note and `unavailable` say so when the arms differ in a covariate.
+- **With few clusters the check seldom confirms.** Where the effect rises by 0.6 per standard deviation of a covariate and the noise is 2, it confirmed 6 of 10 experiments with 20 or 40 shops and 1,000 users, and 9 of 10 with 80 shops and 2,000. Where whole shops were assigned a rule picks whole shops, by their mean prediction.
+- **Skewed values and unequal arms,** such as spending with a tenth held out: the check stays right, but the intervals of five groups hold together only 50 to 80% of the time. A note says so.

@@ -9,6 +9,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 import incr
@@ -63,6 +64,12 @@ def analyze(data=None, spec=None, **given):
     return incr.analyze(data, spec, **given)
 
 
+@cache
+def usual():
+    return analyze()
+
+
+@cache
 def decided(library=pl.DataFrame):
     pair = {name: values[1:] for name, values in USERS.items()}
     return analyze(library(pair), metrics=ROLES, design=HALVES)
@@ -85,7 +92,7 @@ def columns(frame):
 
 @pytest.mark.parametrize("library", LIBRARIES.values(), ids=LIBRARIES)
 def test_a_result_comes_back_in_the_datas_own_library(library):
-    result, same = analyze(library(USERS)), analyze()
+    result, same = analyze(library(USERS)), usual()
     assert result.rows == same.rows
     assert isinstance(result.to_frame(), type(library(USERS)))
     assert list(columns(result.to_frame())) == DEFAULT
@@ -99,14 +106,14 @@ def test_a_result_comes_back_in_the_datas_own_library(library):
 
 def test_a_frames_types_do_not_depend_on_what_is_missing():
     """The arm of one user has no interval, and no row a cluster."""
-    for held in (analyze(), analyze(metrics=METRICS[2:])):
+    for held in (usual(), analyze(metrics=METRICS[2:])):
         schema = held.to_frame("full").schema
         assert (schema["effect_lower"], schema["selected"]) == (pl.Float64, pl.Boolean)
         assert (schema["reason"], schema["clusters_control"]) == (pl.String, pl.Int64)
 
 
 def test_rows_are_by_metric_then_arm_and_an_empty_cell_has_its_reason():
-    result = analyze()
+    result = usual()
     assert [(row.metric, row.arm) for row in result.rows] == [
         (metric, arm) for metric in ("spend", "spend/orders", "bought") for arm in "bc"
     ]
@@ -137,7 +144,7 @@ def keyed(**keys):
     lift = Effect(0.1, 0.05, 9.0, 0.0, 0.2, 0.95)
     row = Row(key=key, method="welch", lift=lift, p_value=0.04, finding="higher")
     more = result_row(replace(row, key=key._replace(arm="c"), extra={"posterior": 0.1}), "a")
-    return replace(analyze(), rows=(result_row(row, "a"), more))
+    return replace(usual(), rows=(result_row(row, "a"), more))
 
 
 @pytest.mark.parametrize(
@@ -178,14 +185,14 @@ def test_a_further_key_moves_a_column_to_full_detail(keys, moved, tmp_path):
 )
 def test_a_row_is_asked_for_by_keys_that_leave_one(keys, code, field):
     with pytest.raises(incr.InvalidArgument) as raised:
-        analyze().row(**keys)
+        usual().row(**keys)
     assert (raised.value.code, raised.value.field) == (code, field) and raised.value.route
 
 
 @pytest.mark.parametrize("given", [{"detail": "all"}, {"backend": "r"}])
 def test_a_frame_that_cannot_be_made_is_refused(given):
     with pytest.raises(incr.InvalidArgument) as raised:
-        analyze().to_frame(**given)
+        usual().to_frame(**given)
     assert raised.value.field == next(iter(given))
 
 
@@ -204,7 +211,7 @@ def test_roles_decide_and_the_table_says_so():
         "decision: pass" in lines
         and "arm sizes: consistent with each unit drawn on its own at these shares" in lines
     )
-    assert "decision" not in repr(analyze())
+    assert "decision" not in repr(usual())
 
 
 def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
@@ -240,7 +247,7 @@ def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
 def test_the_table_says_once_what_each_reason_means():
     """Those of the rows, and those of the decision where a role asks for one."""
     lone = f"too_few_units: {REASONS['too_few_units']}"
-    plain = analyze()  # c holds one user, in every metric
+    plain = usual()  # c holds one user, in every metric
     for shown in (repr(plain).splitlines(), plain._repr_html_().split("<p>")):
         assert sum(line.startswith(lone) for line in shown) == 1
     assert "incomplete_scope" not in repr(plain) and "primary_unavailable" not in repr(plain)
@@ -266,7 +273,7 @@ def test_the_table_says_once_what_each_reason_means():
     ],
 )
 def test_a_number_is_printed_with_the_digits_a_reader_can_use(value, shown):
-    row = replace(analyze().rows[0], effect=value)
+    row = replace(usual().rows[0], effect=value)
     assert as_text([row], ["effect"]) == [["effect"], [shown]]
 
 
@@ -406,13 +413,13 @@ def test_every_word_a_result_can_hold_is_known_to_the_file():
             if isinstance(call, ast.Call):
                 name = getattr(call.func, "id", getattr(call.func, "attr", None))
                 given = {one.arg: one.value for one in call.keywords}
-                if name in ("Note", "_note", "note"):
+                if name in ("Note", "note", "note_on"):
                     said = [one for one in call.args[:2] if isinstance(one, ast.Constant)]
                     notes.update(one.value for one in said[:1])
                 elif name in ("Row", "replace") and "method" in given:
                     said = ast.walk(given["method"])
                     methods.update(one.value for one in said if isinstance(one, ast.Constant))
-    assert {"few_clusters", "small_days"} <= notes and {"welch", "exact"} <= methods
+    assert {"few_clusters", "window_not_over"} <= notes and {"welch", "exact"} <= methods
     assert notes <= NOTES.keys() | REASONS.keys()
     assert methods - {""} <= METHODS.keys()
 
@@ -422,7 +429,7 @@ def test_every_word_a_result_can_hold_is_known_to_the_file():
 
 def test_a_spec_a_summary_and_the_table_give_the_same_rows():
     table, spec = pl.DataFrame(USERS), incr.Spec(control="a", metrics=METRICS)
-    want = analyze()
+    want = usual()
     assert analyze(table, spec, arm="variant").rows == want.rows
     summary = incr.summarize(table, spec, arm="variant")
     assert incr.analyze(summary, spec).rows == want.rows
@@ -438,10 +445,10 @@ def test_statistics_of_your_own_are_analyzed():
         {
             "metric": ["spend", "spend", "bought", "bought"],
             "arm": ["a", "b"] * 2,
-            "n": [400, 500, 4000, 5000],
+            "n": [400, 500, 200, 250],
             "mean": [10.0, 11.0, None, None],
             "sd": [4.0, 5.0, None, None],
-            "successes": [None, None, 2000, 2600],
+            "successes": [None, None, 20, 30],
         }
     )
     metrics = [incr.mean("spend"), incr.conversion("bought")]
@@ -449,7 +456,7 @@ def test_statistics_of_your_own_are_analyzed():
     spend, bought = result.rows
     assert spend.diff == pytest.approx(1.0)
     assert spend.diff_upper - spend.diff == pytest.approx(1.9630 * (0.04 + 0.05) ** 0.5, rel=1e-3)
-    assert bought.lift == pytest.approx(0.04) and bought.successes_treatment == 2600
+    assert bought.lift == pytest.approx(0.2) and bought.successes_treatment == 30
     assert result.sample_ratio.reason == "allocation_not_declared"
 
 

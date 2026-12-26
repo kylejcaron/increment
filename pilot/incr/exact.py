@@ -70,7 +70,7 @@ class Conversions:
         OutOfRange when no float can tell so small a level with so many units.
         """
         x_c, n_c, x_t, n_t = self.counts
-        test = _Test(self, level, side)
+        test = _RatioTest(self, level, side)
         ratio = 1.0 + null
         test.check(ratio)
         start = (n_c * x_t) / (n_t * x_c) if x_c and x_t else 1.0
@@ -101,7 +101,7 @@ class Conversions:
 
     def p_value(self, level: float, side: str = "two-sided", null: float = 0.0) -> float:
         """The p-value of `cut`, read against `level`; OutOfRange as there."""
-        test = _Test(self, level, side)
+        test = _RatioTest(self, level, side)
         test.check(1.0 + null)
         p, _ = test.at_null(1.0 + null)
         self._window.cache_clear()
@@ -111,7 +111,7 @@ class Conversions:
 # One level of the test (§2.1, §2.2, §2.5)
 
 
-class _Test:
+class _RatioTest:
     """The one-sided p-values of any ratio of the rates, read against one level."""
 
     def __init__(self, pair: Conversions, level: float, side: str) -> None:

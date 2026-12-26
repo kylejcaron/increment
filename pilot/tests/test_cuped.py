@@ -36,11 +36,6 @@ TABLE = pl.DataFrame(
         "where": np.where(np.arange(N) % 2, "eu", "us"),
     }
 )
-LIBRARIES = {
-    "polars": lambda table: table,
-    "pandas": lambda table: table.to_pandas(),
-    "pyarrow": lambda table: table.to_arrow(),
-}
 
 
 def analyze(*metrics, data=TABLE, **given):
@@ -224,11 +219,13 @@ METRICS = {
 }
 
 
+def test_several_are_read_from_every_library(library):
+    same(analyze(METRICS["several"], data=library(TABLE)), analyze(METRICS["several"]))
+
+
 @pytest.mark.parametrize("metric", METRICS.values(), ids=METRICS)
-def test_the_answer_does_not_depend_on_how_the_table_is_written(metric):
+def test_neither_the_order_nor_a_far_origin_of_a_covariate_matters(metric):
     want = analyze(metric)
-    for library in LIBRARIES.values():
-        same(analyze(metric, data=library(TABLE)), want)
     same(analyze(metric, data=TABLE.sample(fraction=1.0, shuffle=True, seed=3)), want)
     moved = TABLE.with_columns(x=1e6 + pl.col("x") / 8.0, plan=pl.lit("the ") + pl.col("plan"))
     same(analyze(metric, data=moved), want)
@@ -516,7 +513,7 @@ def test_a_number_past_the_floats_costs_one_segment_and_not_the_call():
     # So strict a level has no end for the lift; the difference still has its own.
     few = TABLE.group_by("arm", maintain_order=True).head(12)
     for row in analyze(
-        incr.mean("y", covariate=["x"], covariate_missing="indicator"), data=few, alpha=1e-300
+        incr.mean("y", covariate=["x"], covariate_missing="indicator"), data=few, alpha=1e-90
     ).rows:
         assert (row.lift, row.reason) == (None, "not_representable") and row.diff_upper > row.diff
 

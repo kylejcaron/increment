@@ -115,6 +115,13 @@ def numbered(column: nw.Series) -> np.ndarray:
     return places(column, column.unique().to_list())
 
 
+def among(labels: np.ndarray, known: Sequence[str | None]) -> np.ndarray:
+    """Labels as their places among the known ones; one after the last for any other."""
+    held = labels.tolist()
+    place = dict.fromkeys(held, len(known)) | {label: at for at, label in enumerate(known)}
+    return np.fromiter(map(place.__getitem__, held), np.int64, len(held))
+
+
 def as_labels(column: nw.Series) -> np.ndarray:
     """A category's labels as text, None where missing."""
     cells = as_values(column)

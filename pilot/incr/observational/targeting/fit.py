@@ -9,13 +9,15 @@ from decimal import Decimal
 
 import numpy as np
 
-from incr.cells import Effect
+from incr.cells import Effect, Note
 from incr.design import label
 from incr.errors import check_number, refuse
-from incr.observational.targeting.model import Known, Model
+from incr.observational.targeting.evidence import fit_on
+from incr.observational.targeting.model import EffectModel, Known
 from incr.observational.targeting.options import declared, recipe_of
 from incr.observational.targeting.sample import asked, known_of
-from incr.observational.targeting.scores import fit_on
+from incr.observational.targeting.validate import moved, skewed, told
+from incr.sample_ratio import SampleRatio
 from incr.spec import Spec
 from incr.tables import aligned, as_frame, as_text
 
@@ -24,12 +26,8 @@ from incr.tables import aligned, as_frame, as_text
 class Change:
     """The average effect, or how the effect changes with one column of the model."""
 
-    column: (
-        str  # "average effect", a covariate, "<covariate> above <knot>" or "<covariate>=<level>"
-    )
-    change: (
-        float | None
-    )  # per standard deviation of a number; for a level, against the commonest one
+    column: str  # "average effect", a covariate, or "<covariate>=<level>"
+    change: float | None  # per standard deviation of a number; of a level, against the commonest
     change_lower: float | None = None
     change_upper: float | None = None
     confidence: float | None = None
@@ -38,7 +36,7 @@ class Change:
     reason: str | None = None
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class Fit:
     """A model of the effect."""
 
@@ -50,11 +48,10 @@ class Fit:
     n_treatment: int
     clusters: int | None
     varies_p: float  # the test that the effect is the same for everybody
-    varies_statistic: float
-    df: int  # of the intervals
-    se_without_covariates: float  # of the average effect
+    arm_sizes: SampleRatio
+    notes: tuple[Note, ...]
     backend: str | None  # the library the data came in
-    _model: Model = field(compare=False)
+    _model: EffectModel = field(compare=False)
     _alpha: float = field(compare=False)
 
     def effect(
@@ -101,12 +98,16 @@ class Fit:
         over = "" if self.clusters is None else f" in {self.clusters} clusters"
         head = f"how the effect of {self.treatment!r} on {self.metric!r} varies, on {n} units{over}"
         said = "differs between units" if self.varies_p < self._alpha else "is not shown to differ"
-        tail = [
-            f"the effect {said} by these columns taken together: p = {self.varies_p:.3g}",
-            "a number's change is per standard deviation (per), a level's against the commonest one",
-            "not a ranking to act on: incr.targeting.validate checks it on units it never saw",
-        ]
-        return "\n".join([head, *aligned(as_text(self.rows, self._names())), *tail])
+        return "\n".join(
+            [
+                head,
+                *aligned(as_text(self.rows, self._names())),
+                f"the effect {said} by these columns taken together: p = {self.varies_p:.3g}",
+                "a number's change is per standard deviation (per), a level's against the commonest",
+                "not a ranking to act on: incr.targeting.validate checks it on units it never saw",
+                *told(self.arm_sizes, self.notes),
+            ]
+        )
 
 
 def fit(
@@ -116,52 +117,56 @@ def fit(
     metric: str | None = None,
     vary_by: Sequence[str],
     adjust: Sequence[str] = (),
-    knots: Mapping[str, int | Sequence[float]] | None = None,
-    weigh: str = "units",
     **given: object,
 ) -> Fit:
     """How the effect on a metric varies with covariates known before the experiment.
 
     `data` and `spec`, or the keywords of `Spec`, are those of `incr.analyze`, with control and one
     other arm, drawn at random. The effect may vary with `vary_by`; `adjust` only narrows the error.
-    Text is a category. `knots` lets a number's slope bend: at so many quantiles, or at the values
-    given. With clusters, `weigh="clusters"` counts each alike, whatever its size.
+    Text is a category; a number has one slope, so for a bend give a column that you transformed.
     """
-    recipe = recipe_of(vary_by, adjust, knots)
-    question = asked(data, declared(spec, metric, recipe, weigh, given, ranks=False), recipe, weigh)
+    recipe = recipe_of(vary_by, adjust)
+    question = asked(data, declared(spec, metric, recipe, given, ranks=False), recipe)
     sample, alpha = question.sample, question.alpha
-    model = fit_on(sample, question.recipe)
+    model = fit_on(sample, recipe)
+    rows, varies_p = _rows(model, alpha), model.varies()
     treated = int(np.count_nonzero(sample.treated))
+    notes, name = moved(question), question.metric.name
+    if skewed(sample, treated, len(sample.y) - treated):
+        message = (
+            "skewed values and arms of unequal size: where the effect is the same for all, it "
+        )
+        message += "is said to differ in about 10% of experiments at a level of 5%"
+        notes = (*notes, Note("skewed_segments", message, name))
     return Fit(
-        _rows(model, alpha),
-        question.metric.name,
-        *question.arms,
-        len(sample.y) - treated,
-        treated,
-        None if sample.cluster is None else len(sample.groups()[0]),
-        model.varies[2],
-        model.varies[0],
-        model.df,
-        model.se_plain,
-        question.backend,
-        model,
-        alpha,
+        rows=rows,
+        metric=name,
+        control=question.arms[0],
+        treatment=question.arms[1],
+        n_control=len(sample.y) - treated,
+        n_treatment=treated,
+        clusters=int(sample.cluster.max()) + 1 if sample.clustered else None,
+        varies_p=varies_p,
+        arm_sizes=question.arm_sizes,
+        notes=notes,
+        backend=question.backend,
+        _model=model,
+        _alpha=alpha,
     )
 
 
-def _rows(model: Model, alpha: float) -> tuple[Change, ...]:
+def _rows(model: EffectModel, alpha: float) -> tuple[Change, ...]:
     """The average effect, then every column of the covariates it may vary with."""
-    per = [
-        None if term.levels else term.spread for term in model.predictor.terms for _ in term.names
-    ]
-    loadings = iter(np.eye(len(model.b)))
-    rows = [_row("average effect", model.effect(next(loadings), alpha), None)]
+    terms = model.predictor.terms
+    per = [None if term.levels else term.spread for term in terms for _ in term.names]
+    average, *rest = np.eye(len(model.b))
+    loadings, rows = iter(rest), []
     for name, kept, spread in zip(model.names, model.kept, per, strict=True):
         if kept:
-            rows.append(_row(name, model.effect(next(loadings), alpha), spread))
+            rows.append(_row(name, model.effect(next(loadings), alpha, name), spread))
         else:
             rows.append(Change(column=name, change=None, per=spread, reason="redundant_covariates"))
-    return tuple(rows)
+    return (_row("average effect", model.effect(average, alpha), None), *rows)
 
 
 def _row(name: str, one: Effect, per: float | None) -> Change:

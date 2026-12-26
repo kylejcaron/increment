@@ -2,8 +2,6 @@
 
 What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`pilot/features/plain/method.md`). The calls a user writes are in [API.md](API.md); the units are in [FEATURES.md](FEATURES.md).
 
-**Status:** ready to build from. An independent reviewer walked seven promised calls through the first draft and broke five; its re-check of the second asked for nine edits, all made here.
-
 ## In one paragraph
 
 The core owns every word a user can declare, the plan (roles, the level each test gets, selection, the verdict) and the result. A unit turns data into *cells*: estimates that can be asked for their row again under another test. The plan decides the tests and asks each cell for its row. One core file, `_units.py`, is the only place that names units.
@@ -17,8 +15,6 @@ data + spec
 ```
 
 ## The shared types: `cells.py`
-
-Written first, because every lane builds against them.
 
 | Type | Holds |
 |---|---|
@@ -63,9 +59,8 @@ Written first, because every lane builds against them.
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
 | `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
+| `stored.py`, `words.py` | what a saved file holds and how it is read back; every word a user can read, and the sentence `incr.explain` says for it |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
-
-**Size.** At most 6,000 lines before `exact.py`, `segments.py`, `days.py` and `planning.py`, whose notes set theirs. The notes' own estimates add up to about 3,200, but the one finished unit came to 1.8 times its estimate. This replaces the shared machinery (58,814 lines today) and `plain` and `decisions` (17,287).
 
 ## Where each option on the API page lives
 
@@ -91,19 +86,8 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 
 ## How a unit attaches
 
-The core knows the word; `_units.py` maps the word to a module and imports it when, and only when, the word is used. A module defines those of these functions it needs:
-
-| Function | Called for |
-|---|---|
-| `check(spec)` | the unit's own rules on what may be combined, before data is read |
-| `needs(metric, spec, schema)` | what to collect: extra columns, moments or values, enrolled or kept units. Data is read once. The schema says whether a covariate is a number or a category |
-| `cells(reading, metric, spec)` | `covariate`, `incr.quantile`, `incr.custom`, `Encouragement`, `Observational` |
-| `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
-| `add(row, metric, test)` | `prior`: extra columns from the row's own point and error, so an adjusted row gets an adjusted answer |
-| `look(reading, spec, previous)` | `sequential=`, `previous=` |
-| `solve(request)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
-| `baseline(data, metric, spec)` | `incr.Baseline.from_data` |
-| `load(saved)` | a value or a state of the unit inside a saved spec or result |
+The core knows the word; `_units.py` maps the word to a module and imports it when, and only when, the word is used. A module defines those functions it needs.
+`FUNCTIONS` in `_units.py` lists them, each with its parameters and what it returns; a test holds every unit to it. Two rules are easy to miss: `needs` is asked before the data are read, once, and `read` always returns a `Reading`.
 
 - A design's `cells` is also called once with no metric, for rows that belong to the call and not to a metric, such as uptake per arm.
 - When several modules are named, the design's leads, then the metric's kind, then the covariate's. A design with its own `read` comes before a data source's.
@@ -118,7 +102,9 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
-`pilot/tests/test_boundaries.py` checks that units do not import each other. It must grow to check the rest of 1 and 2 with the first core code.
+4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The two exceptions are public words, `Plan` and `Baseline`, which a switchback has of its own under `incr.switchback`.
+
+`pilot/tests/test_boundaries.py` checks all but the third.
 
 ## The dependencies between units, settled
 
@@ -156,16 +142,3 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
 - **Improvements that change a number** wait in [LATER.md](LATER.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.
-
-## Order of building
-
-1. `cells`, `errors`, `metrics`, `design`, `spec`, `numerics`, and `_units` with an empty table, because `spec` calls a unit's `check` and `load`: the contract, one lane.
-2. Side by side, in separate files: `reading` (now five files); `compare`; `exact`; `plan` with `sample_ratio`. Two of every five saved plain calls hold an exact row, so the core cannot be proved without `exact`.
-3. `result`, `analyze`; then `segments`, `days`, `planning`.
-
-## What this does not settle
-
-- Whether the warehouse can collect everything `needs` names in one statement; a categorical covariate may need its levels read first. The warehouse notes will say.
-- A sequential plan under an encouragement design, which works today: which module leads. The sequential note decides, with the format of a look's saved state.
-- An adjustment fitted before the data arrive (`fit_predeclared_adjustment` today): an option of `Sequential`, or a route in which the user subtracts it and passes the column. The sequential note shows whether the two agree.
-- The sizes of `exact`, `segments`, `days` and `planning`.

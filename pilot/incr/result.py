@@ -10,15 +10,15 @@ from html import escape
 from os import PathLike
 from pathlib import Path
 from types import UnionType
-from typing import Any, NoReturn, get_args, get_origin
+from typing import Any, get_args, get_origin
 
 from incr import _units, cells, sample_ratio
 from incr.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from incr.design import label
-from incr.errors import ALTERNATIVES, SHOWN, check_choice, refuse
+from incr.errors import ALTERNATIVES, SHOWN, check_choice, one_of, refuse
 from incr.metrics import Metric
 from incr.sample_ratio import SampleRatio
-from incr.spec import Spec, file_text, parse_file, write_file
+from incr.spec import Spec, file_text, parse_file, unreadable, write_file
 from incr.tables import aligned, as_frame, as_text
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
@@ -172,7 +172,7 @@ class Result:
             have = _labels(found, name)
             if len(have) > 1:
                 reason = f"{len(found)} rows have the keys given"
-                route = _one_of("result.row", name, have)
+                route = f"result.row(..., {one_of(name, have)})"
                 refuse("missing_option", field=name, value=None, route=route, reason=reason)
         return found[0]
 
@@ -207,11 +207,7 @@ class Result:
             found.append(f"arm sizes: {self.sample_ratio.said}")
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
-        for note in self.notes:
-            day = None if note.date is None else label(note.date)
-            about = " ".join(filter(None, (note.metric, note.segment, day, note.arm)))
-            found.append(f"note: {f'{about}: ' if about else ''}{note.message}")
-        return found
+        return [*found, *map(str, self.notes)]
 
     def _said(self, decided: cells.Verdict) -> str:
         """A verdict with its reasons, their metrics and the margins of these."""
@@ -260,14 +256,9 @@ def rows_with(rows: Sequence[ResultRow], call: str, **keys: object) -> Sequence[
         rows = [row for row in rows if label(getattr(row, name)) == label(value)]
         if not rows:
             code = "unknown_metric" if name == "metric" else "invalid_option"
-            route = _one_of(call, name, have)
+            route = f"{call}(..., {one_of(name, have)})"
             refuse(code, field=name, value=value, allowed=allowed, route=route)
     return rows
-
-
-def _one_of(call: str, name: str, values: Sequence[str | None]) -> str:
-    listed = ", ".join(map(repr, values)) if len(values) <= SHOWN else f"{len(values)} labels"
-    return f"{call}(..., {name}=<one of {listed}>)"
 
 
 # Files
@@ -417,8 +408,3 @@ def _check_whole(result: Result) -> None:
 def _known(what: str, word: str | None, words: Collection[str | None]) -> None:
     if word not in words:
         raise ValueError(f"no {what} of this result can be {word!r}")
-
-
-def unreadable(source: str, reason: str) -> NoReturn:
-    route = "a file that incr saved, or the same call again and .save(path)"
-    refuse("unreadable", field="path", value=source, route=route, reason=reason)

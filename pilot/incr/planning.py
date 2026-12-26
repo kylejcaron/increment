@@ -17,16 +17,16 @@ from incr.closed_form import (
     MOST_LIFT,
     MOST_UNITS,
     NO_EFFECT,
-    Arms,
     Effects,
-    Model,
     NoEffect,
+    PlannedTest,
     Shift,
+    SizedPlan,
     lift_of,
     smallest_size,
 )
 from incr.design import Randomized, Sequential
-from incr.errors import check_count, check_fraction, check_number, percent, refuse
+from incr.errors import check_count, check_fraction, check_number, keep, one_of, percent, refuse
 from incr.metrics import Kinded, Metric, has_kind, written
 from incr.numerics import UNIT
 from incr.pilot import Pilot, fields_of, small_pilot
@@ -73,18 +73,15 @@ class Baseline:
     def __post_init__(self) -> None:
         """Refuse numbers that no metric has, in the order of the fields (§1.4)."""
         if self.kind == "conversion":
-            self._set("average", check_fraction("rate", self.average, 0.1))
+            keep(self, average=check_fraction("rate", self.average, 0.1))
         else:
-            self._set("average", check_number("mean", self.average, above=0.0))
-        self._set("variance", check_number("variance", self.variance, above=0.0))
+            keep(self, average=check_number("mean", self.average, above=0.0))
+        keep(self, variance=check_number("variance", self.variance, above=0.0))
         self._share("rho", above=-1.0, below=1.0)
         self._share("uptake", above=0.0)
         self._share("eligible", above=0.0)
         self._share("absorbed", below=1.0)
         self._check_clusters()
-
-    def _set(self, name: str, value: float) -> None:
-        object.__setattr__(self, name, value)
 
     def _share(self, name: str, *, above: float | None = None, below: float | None = None) -> None:
         """Keep a share as a float, refused outside its range: from 0 to 1 but for open ends."""
@@ -98,7 +95,7 @@ class Baseline:
         )
         if not inside:
             refuse("out_of_range", field=name, value=value, allowed=allowed, route=route)
-        self._set(name, value)
+        keep(self, **{name: value})
 
     def _check_clusters(self) -> None:
         """The cluster keywords together, and the mean size after eligibility (§1.4)."""
@@ -122,13 +119,13 @@ class Baseline:
             refuse("unsupported", field="rho", value=self.rho, route=route, reason=reason)
         route = "cluster_size=<a number above 1> or without cluster_size= and icc="
         size = check_number("cluster_size", self.cluster_size, above=1.0, route=route)
-        self._set("cluster_size", size)
+        keep(self, cluster_size=size)
         self._share("icc", below=1.0)
         cv = check_number("cluster_size_cv", self.cluster_size_cv)
         if cv < 0.0:
             route = "cluster_size_cv=<a number of at least 0>"
             refuse("out_of_range", field="cluster_size_cv", value=cv, route=route)
-        self._set("cluster_size_cv", cv)
+        keep(self, cluster_size_cv=cv)
         if self.clusters_eligible is not None:
             self._share("clusters_eligible", above=0.0)
         elif self.eligible < 1.0:
@@ -500,7 +497,7 @@ def _metric(spec: Spec | None, name: str | None) -> Metric:
     if name in metrics:
         return metrics[name]
     code = "missing_option" if name is None or not metrics else "unknown_metric"
-    route = f"metric=<one of {', '.join(map(repr, metrics))}>"
+    route = one_of("metric", metrics)
     if not metrics:
         route = "spec=incr.Spec(metrics=[...]) or without metric= and spec="
     refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
@@ -638,7 +635,7 @@ def _answer(request: Request) -> Plan:
 # What this module serves: means, ratios and conversions
 
 
-def answer(request: Request, model: Model) -> Plan:
+def answer(request: Request, model: PlannedTest) -> Plan:
     """The plan for a model: that of `model_for`, or one that a unit made of it."""
     if request.question == "size":
         shift = _shift(model, request)
@@ -646,7 +643,7 @@ def answer(request: Request, model: Model) -> Plan:
         plan = replace(plan_for(request, arms, request.lift, found), set_by=set_by)
         fewer = arms.n_treatment - 1
         if model.guarded and fewer >= model.least:
-            if Arms(model, model.control_beside(fewer), fewer).power(shift) >= model.target:
+            if SizedPlan(model, model.control_beside(fewer), fewer).power(shift) >= model.target:
                 return replace(plan, set_by="error")
         return plan
     arms = _given_arms(model, request)
@@ -663,7 +660,7 @@ def answer(request: Request, model: Model) -> Plan:
     return plan_for(request, arms, lift, found)
 
 
-def model_for(request: Request) -> Model:
+def model_for(request: Request) -> PlannedTest:
     """The planned test as numbers, once what is declared fits together (§3.3, §4.2)."""
     metric, spec, test = request.metric, request.spec, request.test
     baseline = request.baseline
@@ -687,7 +684,7 @@ def model_for(request: Request) -> Model:
         reason = "the exact test takes no prior and no absorbed factor"
         refuse("unsupported", field="method", value=method, route=route, reason=reason)
     by_design = spec.design.kind == "randomized" and baseline.uptake == 1.0
-    model = Model(
+    model = PlannedTest(
         average=baseline.average,
         variance=baseline.effective_variance,
         rate=rate,
@@ -729,7 +726,7 @@ def _check_fit(baseline: Baseline, metric: Metric, spec: Spec) -> None:
         refuse("conflicting_option", field="cluster_size", value=value, route=route, reason=reason)
 
 
-def _shift(model: Model, request: Request) -> Shift:
+def _shift(model: PlannedTest, request: Request) -> Shift:
     """Where the lift puts treatment, refused when it takes a rate above 1."""
     lift = request.lift
     shift = model.shift(lift)
@@ -740,7 +737,9 @@ def _shift(model: Model, request: Request) -> Shift:
     return shift
 
 
-def _size(model: Model, request: Request, shift: Shift) -> tuple[Arms, object, str | None]:
+def _size(
+    model: PlannedTest, request: Request, shift: Shift
+) -> tuple[SizedPlan, object, str | None]:
     """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
@@ -767,7 +766,7 @@ def _size(model: Model, request: Request, shift: Shift) -> tuple[Arms, object, s
     return found
 
 
-def arm_sizes(model: Model, request: Request) -> tuple[int, int]:
+def arm_sizes(model: PlannedTest, request: Request) -> tuple[int, int]:
     """Control's and treatment's units as asked about, one left out taken from the shares."""
     n_control, n_treatment = request.n_control, request.n_treatment
     for name, n in (("n_control", n_control), ("n_treatment", n_treatment)):
@@ -780,9 +779,9 @@ def arm_sizes(model: Model, request: Request) -> tuple[int, int]:
     return n_control, n_treatment
 
 
-def _given_arms(model: Model, request: Request) -> Arms:
+def _given_arms(model: PlannedTest, request: Request) -> SizedPlan:
     """The arms asked about, refused when they hold too few clusters to test."""
-    arms = Arms(model, *arm_sizes(model, request))
+    arms = SizedPlan(model, *arm_sizes(model, request))
     if arms.df is not None and arms.df < 1:
         route = "n_control=<units in more clusters>"
         reason = "each arm needs two clusters with an analysed unit"
@@ -791,7 +790,9 @@ def _given_arms(model: Model, request: Request) -> Arms:
     return arms
 
 
-def plan_for(request: Request, arms: Arms, lift: float, found: float | exact_power.Power) -> Plan:
+def plan_for(
+    request: Request, arms: SizedPlan, lift: float, found: float | exact_power.Power
+) -> Plan:
     """The answer with the counts a user can act on."""
     baseline, null = request.baseline, request.test.null
     clusters = arms.clusters or (None, None)

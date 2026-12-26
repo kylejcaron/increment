@@ -6,7 +6,7 @@ from typing import Unpack
 
 from incr import __version__, _units, compare
 from incr.cells import Cell, Needs, Note, Reading, Row
-from incr.days import small_days, with_arms
+from incr.days import with_arms
 from incr.design import Sequential
 from incr.errors import refuse
 from incr.metrics import Kinded, Metric
@@ -14,7 +14,7 @@ from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
-from incr.segments import skewed_segments, small_segments
+from incr.segments import skewed_segments, small_groups
 from incr.spec import Spec, Unsplit
 from incr.summary import Summary
 
@@ -98,8 +98,7 @@ def analyze(  # noqa: PLR0913
             *reading.notes,
             *notes,
             *skewed_segments(rows, reading.skewness, notes),
-            *small_segments(rows),
-            *small_days(rows),
+            *small_groups(rows),
         ),
         provenance={"release": __version__, "created": now, "source": reading.source},
         backend=reading.backend,

@@ -16,7 +16,7 @@ from scipy.optimize import brentq
 
 from incr.cells import Note, Row, Test
 from incr.compare import UNRELIABLE, log_ratio, mean_of
-from incr.errors import check_choice, check_fraction, check_number, refuse
+from incr.errors import check_choice, check_fraction, check_number, keep, refuse
 from incr.metrics import Metric, written
 from incr.moments import bernoulli
 from incr.plan import EXACT
@@ -66,7 +66,8 @@ class Normal(Prior):
     sd: float
 
     def __post_init__(self) -> None:
-        _hold(self, mean=check_number("mean", self.mean), sd=_positive("sd", self.sd))
+        check_choice("on", self.on, SCALES)
+        keep(self, mean=check_number("mean", self.mean), sd=_positive("sd", self.sd))
 
     def updated(self, point: float, se: float) -> "Parts":
         """The prior's Normals once an estimate is in."""
@@ -84,7 +85,8 @@ class StudentT(Prior):
     scale: float
 
     def __post_init__(self) -> None:
-        _hold(self, df=_positive("df", self.df), scale=_positive("scale", self.scale))
+        check_choice("on", self.on, SCALES)
+        keep(self, df=_positive("df", self.df), scale=_positive("scale", self.scale))
         if self.df > 200.0:
             route = f"incr.bayes.Normal(0.0, {self.scale:g})"
             reason = "with this many degrees of freedom it is a Normal"
@@ -125,7 +127,8 @@ class Mixture(Prior):
                 route = f"{name}=[<a number for each Normal>]"
                 refuse("invalid_option", field=name, value=given, route=route)
             checked[name] = tuple(check_number(name, one, above=above) for one in given)
-        _hold(self, **checked)
+        check_choice("on", self.on, SCALES)
+        keep(self, **checked)
         total = math.fsum(self.weights)
         if abs(total - 1.0) > 1e-9:
             route = "weights=<the same divided by their sum>"
@@ -147,12 +150,6 @@ def load(saved: Mapping[str, object]) -> Prior:
 
 def _positive(name: str, value: object) -> float:
     return check_number(name, value, above=0.0)
-
-
-def _hold(prior: Prior, **checked: object) -> None:
-    check_choice("on", prior.on, SCALES)
-    for name, value in checked.items():
-        object.__setattr__(prior, name, value)
 
 
 def check(spec: Spec) -> None:

@@ -2,11 +2,10 @@
 
 import math
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from functools import partial
 from numbers import Integral, Number, Rational, Real
-from types import MappingProxyType
 from typing import NoReturn
 
 LARGEST = sys.float_info.max
@@ -19,8 +18,6 @@ class IncrError(Exception):
 
     `details` holds further named values when one does not tell the whole story.
     """
-
-    details: Mapping[str, object] = MappingProxyType({})
 
     def __init__(
         self,
@@ -35,8 +32,7 @@ class IncrError(Exception):
     ) -> None:
         self.code, self.field, self.value = code, field, value
         self.allowed, self.route, self.reason = allowed, route, reason
-        if details:
-            self.details = dict(details)
+        self.details = dict(details or {})
         super().__init__(self._message())
 
     def _message(self) -> str:
@@ -59,7 +55,7 @@ class IncrError(Exception):
     def __reduce__(self) -> tuple:
         """Rebuild from the fields, so the keyword-only ones survive pickle and deepcopy."""
         names = ("field", "value", "allowed", "route", "reason", "details")
-        fields = {name: getattr(self, name) for name in names if name != "details" or self.details}
+        fields = {name: getattr(self, name) for name in names}
         return partial(type(self), **fields), (self.code,)
 
 
@@ -91,7 +87,7 @@ class InternalError(Exception):
     """A broken internal invariant: a bug in incr, not in the request."""
 
 
-# Every refusal the core raises through `refuse`: code -> (class, what it covers).
+# Every refusal, raised through `refuse`: code -> (class, what it covers).
 CODES: dict[str, tuple[type[IncrError], str]] = {
     "invalid_option": (InvalidArgument, "an option has the wrong type or is not an allowed value"),
     "missing_option": (InvalidArgument, "a keyword this call needs was not given"),
@@ -130,8 +126,18 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
     "impossible_moments": (InvalidData, "sums or counts contradict each other"),
     "incomplete_family": (InvalidData, "a metric selected with others has no usable p-value"),
     "unreadable": (InvalidData, "a saved spec or result is damaged, or is something else"),
+    "invalid_labels": (InvalidData, "a unit or arm of a switchback has no label of its own"),
+    "invalid_steps": (InvalidData, "cycles, periods or steps are not whole numbers without a gap"),
+    "invalid_schedule": (InvalidData, "a schedule has periods too many, too few or of a wrong arm"),
+    "missing_assignment": (InvalidData, "a schedule's log lacks the arm of a period"),
+    "unmatched_rows": (InvalidData, "rows are off their schedule, repeated or of another arm"),
+    "invalid_times": (InvalidData, "event times are missing, no times, or all off the calendar"),
+    "invalid_forecast": (InvalidData, "a forecast is not one a period, made before assignment"),
+    "implausible_split": (InvalidData, "orders do not split like the probability they are said to"),
+    "unsupported_schedule": (InvalidData, "a schedule cannot support the comparison"),
     "unsupported": (Unsupported, "a combination, source or feature incr does not analyze"),
     "out_of_range": (OutOfRange, "a declared number is outside its range"),
+    "too_many_orders": (OutOfRange, "a cycle has more orders than one draw can address"),
     "not_representable": (OutOfRange, "a result is too large or too small to hold as a number"),
     "stale_artifact": (StaleArtifact, "a saved file has the format of another release"),
 }
@@ -142,7 +148,7 @@ def percent(share: float) -> str:
     return f"{100.0 * share:+.4g}%" if share else "0%"
 
 
-def _as_float(value: Real) -> float:
+def to_float(value: Real) -> float:
     """The nearest float; an infinity for a number past them all."""
     try:
         return float(value)
@@ -153,7 +159,7 @@ def _as_float(value: Real) -> float:
 def plain(value: object) -> object:
     """The value as data that can be pickled and printed; anything else as its type, `<Type>`."""
     if isinstance(value, Rational) and max(abs(value.numerator), value.denominator) > LARGEST:
-        return _as_float(value)  # Python may refuse to print so many digits
+        return to_float(value)  # Python may refuse to print so many digits
     if value is None or isinstance(value, Number | str | date | timedelta):
         return value
     if isinstance(value, Mapping):
@@ -166,6 +172,17 @@ def plain(value: object) -> object:
 def hidden(value: object) -> str:
     """A value that must not be printed, such as a unit's id, as its type: `<str>`."""
     return f"<{type(value).__name__}>"
+
+
+def listed(names: Iterable[str], what: str = "labels") -> str:
+    """Names for a message; only how many there are, where a column may hold more than arms."""
+    names = tuple(names)
+    return ", ".join(names) if len(names) <= SHOWN else f"{len(names)} {what}"
+
+
+def one_of(field: str, values: Iterable[object]) -> str:
+    """The route that picks one of the values there are: `field=<one of 'a', 'b'>`."""
+    return f"{field}=<one of {listed(map(repr, values))}>"
 
 
 def _shown(value: object) -> object:
@@ -202,12 +219,23 @@ def refuse(
     )
 
 
+def keep(declaration: object, **checked: object) -> None:
+    """Store checked values on a frozen declaration."""
+    for name, value in checked.items():
+        object.__setattr__(declaration, name, value)
+
+
 def check_choice(field: str, value: object, allowed: Sequence[str]) -> None:
     """Refuse a value that is not one of the words allowed."""
     if not isinstance(value, str) or value not in allowed:
-        route = f"{field}=<one of {', '.join(map(repr, allowed))}>"
         value = value if isinstance(value, str) else hidden(value)
-        refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
+        refuse(
+            "invalid_option",
+            field=field,
+            value=value,
+            allowed=allowed,
+            route=one_of(field, allowed),
+        )
 
 
 def check_text(field: str, value: object, what: str = "a column's name") -> None:
@@ -226,7 +254,7 @@ def check_number(
     route = route or f"{field}=<{allowed}>"
     if isinstance(value, bool) or not isinstance(value, Real):
         refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
-    found = _as_float(value)
+    found = to_float(value)
     if not (math.isfinite(found) and found > above):
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return found
@@ -237,7 +265,7 @@ def check_fraction(field: str, value: object, example: float) -> float:
     allowed, route = "a number strictly between 0 and 1", f"{field}={example}"
     if isinstance(value, bool) or not isinstance(value, Real):
         refuse("invalid_option", field=field, value=value, allowed=allowed, route=route)
-    found = _as_float(value)
+    found = to_float(value)
     if not 0 < found < 1:
         refuse("out_of_range", field=field, value=value, allowed=allowed, route=route)
     return found
@@ -256,8 +284,3 @@ def check_count(field: str, value: object, least: int = 1) -> int:
 def check_alpha(alpha: object) -> float:
     """The level as a float; anything but a number strictly between 0 and 1 is refused."""
     return check_fraction("alpha", alpha, 0.05)
-
-
-def check_alternative(alternative: object) -> None:
-    """Refuse an alternative that is not one of the three options."""
-    check_choice("alternative", alternative, ALTERNATIVES)

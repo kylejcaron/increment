@@ -69,6 +69,8 @@ def con():
     con = ibis.duckdb.connect()
     con.create_table("users", USERS.to_arrow())
     con.create_table("days", DAYS.to_arrow())
+    con.create_table("log", LOG.to_arrow())
+    con.create_table("events", EVENTS.to_arrow())
     return con
 
 
@@ -316,8 +318,6 @@ EVENTS = pl.concat([EVENTS, *(JUST.with_columns(kind=pl.lit(kind)) for kind in (
 
 @pytest.fixture(scope="module")
 def logs(con):
-    con.create_table("log", LOG.to_arrow())
-    con.create_table("events", EVENTS.to_arrow())
     return con.table("log"), measure.Events(con.table("events"), time="ts")
 
 
@@ -875,15 +875,23 @@ def test_what_events_and_their_days_do_to_units_is_told(con, logs):
     assert "values_skipped" not in found  # the same units are told once
 
 
-def test_events_that_can_belong_to_nobody_are_refused(con, logs):
+def test_events_of_nobody_enrolled_are_told_and_ids_of_another_type_refused(con, logs):
+    """A daily job on an experiment's first day has no events of its units yet, and must not fail."""
     other = EVENTS.with_columns(user=pl.format("id-{}", "user"))
+    con.create_table("foreign", other.to_arrow(), overwrite=True)
+    events = measure.Events(con.table("foreign"), time="ts")
+    data = exposures(logs, {"n": measure.count(events), "ever": measure.occurred(events)})
+    metrics = [incr.mean("n"), incr.conversion("ever")]
+    for trend in (None, "cumulative"):
+        found = incr.analyze(data, control="a", metrics=metrics, trend=trend)
+        assert {row.control for row in found.rows if row.metric == "ever"} == {0.0}
+        (note,) = (note for note in found.notes if note.code == "no_events")
+        assert note.details == {"table": "foreign", "events": len(EVENTS)}
     numbered = EVENTS.with_columns(user=pl.int_range(pl.len()))
-    for at, table in enumerate((other, numbered)):
-        events = con.create_table(f"foreign_{at}", table.to_arrow(), overwrite=True)
-        with pytest.raises(IncrError) as caught:
-            data = exposures(logs, {"n": measure.count(measure.Events(events, time="ts"))})
-            incr.analyze(data, control="a", metrics=[incr.mean("n")])
-        assert (caught.value.code, caught.value.field) == ("invalid_option", "unit")
+    numbered = con.create_table("numbered", numbered.to_arrow(), overwrite=True)
+    with pytest.raises(IncrError) as caught:
+        exposures(logs, {"n": measure.count(measure.Events(numbered, time="ts"))})
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "unit")
 
 
 def test_names_that_a_warehouse_reads_as_one_are_refused(con, logs):
@@ -1244,7 +1252,8 @@ def test_rows_of_a_dimension_hold_to_the_instant_before_the_next(tmp_path, con):
         user: None if user not in last else "free" if last[user] < at else "pro"
         for user in enrolled(-5.5)
     }
-    for twice in (("u1", "old", datetime(2024, 1, 1), datetime(2025, 1, 2)), ("u1", *spans[1])):
+    overlap = datetime(2024, 1, 1), datetime(2025, 1, 2)
+    for twice in (("u1", "old", *overlap), ("u1", *spans[1]), ("u1", "never", at, at)):
         with pytest.raises(IncrError) as caught:
             read([*rows, twice])
         assert (caught.value.code, caught.value.field) == ("duplicate_units", "dims")

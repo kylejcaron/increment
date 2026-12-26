@@ -19,11 +19,11 @@ import numpy as np
 
 from incr.columns import missing, open_table
 from incr.design import label
-from incr.errors import hidden
+from incr.errors import hidden, refuse
 from incr.metrics import Metric
 from incr.numerics import exact
 from incr.switchback.numeric import Exact, whole
-from incr.switchback.types import Gap, Law, Measure, Panel, refuse
+from incr.switchback.types import Gap, Law, Panel, PeriodValues
 
 if TYPE_CHECKING:
     from incr.switchback.schedule import Schedule
@@ -65,9 +65,8 @@ def numbered(column: nw.Series, role: str) -> np.ndarray:
         route = f"data with a whole number in every row of {column.name!r}"
         reason = f"a {role} is a whole number, counted from 0"
         refuse("invalid_steps", field=role, value=str(kind), route=route, reason=reason)
-    if (
-        kind == nw.UInt64 or held
-    ):  # as Python's own, so that one past 64 bits is refused, not turned
+    if kind == nw.UInt64 or held:
+        # As Python's own, so that one past 64 bits is refused, not turned.
         return np.array(held or column.to_list())
     return column.to_numpy().astype(np.int64)
 
@@ -218,10 +217,7 @@ def _logged(
 ) -> Rows:
     """With a log: rows may be absent, and each must fit the period it names (§1.4 rules 2, 3)."""
     law, units, cycles = schedule.law, schedule.units, schedule.cycles
-    names, unit = labels(data[schedule.unit], "unit")
-    roster = {label(name): place for place, name in enumerate(units)}
-    unit = np.array([roster.get(name, -1) for name in names], np.int64)[unit] if names else unit
-    known_units("unmatched_rows", schedule.unit, names, list(roster))
+    unit = on_roster(data[schedule.unit], units, "unmatched_rows", schedule.unit)
     sizes = {"cycle": (cycle, cycles), "period": (period, law.periods), "step": (step, law.steps)}
     for role, (column, size) in sizes.items():
         off = (column < 0) | (column >= size)
@@ -273,17 +269,21 @@ def _first(marked: np.ndarray, *keys: np.ndarray) -> int:
     return int(rows[np.lexsort([key[rows] for key in reversed(keys)])[0]])
 
 
-def known_units(code: str, field: str, names: Sequence[str], units: Sequence[str]) -> None:
-    """Refuse units that a schedule does not have, by name, beside the names it has."""
-    known = set(units)
+def on_roster(column: nw.Series, units: Sequence[object], code: str, field: str) -> np.ndarray:
+    """The place of each row's unit among those of a schedule; one it lacks is refused by name,
+    beside the names it has.
+    """
+    names, unit = labels(column, "unit")
+    known = {label(name): place for place, name in enumerate(units)}
     if unknown := [name for name in names if name not in known]:
-        near = get_close_matches(unknown[0], units, 1)
-        has = some([*near, *(name for name in units if name not in near)])
+        near = get_close_matches(unknown[0], known, 1)
+        has = some([*near, *(name for name in known if name not in near)])
         reason = "not in the schedule" + (f"; it has {near[0]!r}" if near else "")
         route = f"the labels of the schedule, which has {has}"
         details = {"unknown_units": len(unknown)}
         value = some(unknown) if unknown[1:] else unknown[0]
         refuse(code, field=field, value=value, route=route, reason=reason, details=details)
+    return np.array([known[name] for name in names], np.int64)[unit] if names else unit
 
 
 def some(names: Sequence[object]) -> str:
@@ -430,11 +430,13 @@ class Cells:
         return Exact(grid.sum(axis=1).reshape(shape), found.unit)
 
 
-def _measure(metric: Metric, cells: Cells, schedule: "Schedule") -> Measure:
+def _measure(metric: Metric, cells: Cells, schedule: "Schedule") -> PeriodValues:
     """One metric's period values, and what each arm lacks of them (§1.2, §7)."""
     names = [metric.outcome, *filter(None, [metric.denominator])]
     use = "joint" if metric.kind == "ratio" or metric.adjusted else metric.kind
-    known = Measure(metric.name, metric.kind, None, covariate=next(iter(metric.covariates), None))
+    known = PeriodValues(
+        metric.name, metric.kind, None, covariate=next(iter(metric.covariates), None)
+    )
     if schedule.arms is None:
         for name in names:
             if gone := int(cells.column(name)[1].sum()):

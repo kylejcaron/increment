@@ -790,15 +790,15 @@ def test_how_strong_an_unmeasured_cause_must_be():
     (found,) = incr.observational.sensitivity(result).rows
     row, root = result.row(), math.sqrt
     bias = root(1.0 + row.lift)
-    assert found.bias == pytest.approx(bias)
     assert found.strength == pytest.approx(bias + root(bias * (bias - 1.0)))
     assert found.nearest == row.lift_lower
     assert 1.0 <= found.strength_nearest < found.strength
     (past,) = incr.observational.sensitivity(result, lift=2.0 * row.lift).rows
     assert past.nearest == row.lift_upper
-    assert past.bias == pytest.approx(root((1.0 + 2.0 * row.lift) / (1.0 + row.lift)))
+    bias = root((1.0 + 2.0 * row.lift) / (1.0 + row.lift))
+    assert past.strength == pytest.approx(bias + root(bias * (bias - 1.0)))
     (inside,) = incr.observational.sensitivity(result, lift=(row.lift + row.lift_lower) / 2).rows
-    assert (inside.bias_nearest, inside.strength_nearest) == (1.0, 1.0)
+    assert inside.strength_nearest == 1.0
 
 
 def test_the_answer_on_an_unmeasured_cause_reads_by_itself():
@@ -811,7 +811,6 @@ def test_the_answer_on_an_unmeasured_cause_reads_by_itself():
     frame = found.to_frame()
     assert frame.columns[:4] == ["metric", "arm", "lift", "strength"]
     assert frame["strength"].to_list() == [up.strength, down.strength]
-    assert found.to_frame("full")["bias"].to_list() == [up.bias, down.bias]
     said = repr(found)
     assert f"{up.strength:.2f} times as likely" in said and f"{down.strength:.2f} times" in said
     assert "both choosing 'in'" in str(up) and "both not choosing 'in'" in str(down)

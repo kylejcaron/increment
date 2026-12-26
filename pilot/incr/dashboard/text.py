@@ -72,9 +72,8 @@ class Format:
 
 PLAIN = Format()
 PERCENT = Format(100.0, after="%", decimals=1)
-POINTS = Format(
-    100.0, after="\u00a0pp", decimals=2
-)  # percentage points: a difference of two shares
+# Percentage points: a difference of two shares.
+POINTS = Format(100.0, after="\u00a0pp", decimals=2)
 
 
 def count(units: int | None) -> str:

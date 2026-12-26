@@ -79,9 +79,9 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         found = estimate.cells(reading, metric, design)
         named = ", ".join(map(repr, design.adjust))
         says = (
-            f"a difference is the arm's effect only if {named} explain every reason for the choice"
+            f"a difference is the arm's effect only if {named} explain every reason for the choice "
+            "that also moves the outcome"
         )
-        says += " that also moves the outcome"
     else:
         found = (clusters.cells if design.cluster else compare.cells)(reading, metric)
         found = [_unadjusted(cell) for cell in found]

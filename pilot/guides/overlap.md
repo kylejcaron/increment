@@ -9,7 +9,6 @@ Users are often in several experiments at once. That is fine as long as one does
 rng = np.random.default_rng(11)
 checkout, banner = rng.random(8000) < 0.5, rng.random(8000) < 0.5
 both = pl.DataFrame({
-    "user_id": np.arange(8000),
     "user_id": [f"u{n}" for n in range(8000)],
     "checkout": np.where(checkout, "on", "off"), "banner": np.where(banner, "on", "off"),
     "orders": rng.poisson(3 + 0.5 * checkout * ~banner + 0.2 * banner),
@@ -39,6 +38,7 @@ not_tested: it is not in compare=, so it has no interval and nothing is conclude
 | Question | Call |
 |---|---|
 | May we launch both? | give a metric `role="primary"`, and the planned shares in `allocations=` |
+| Did everyone get the arm they were assigned? | `delivered=["checkout_seen", "banner_seen"]`, the columns with the arm each user really got, or `None` for an experiment without one. The print counts who got another arm; if anyone did, launching both is `not_evaluated`, because the groups are not what they are called |
 | Which of many experiments clash? | `incr.overlap.scan(df, arms=["checkout", "banner", "search"], controls=["off", "off", "off"], unit="user_id", metrics=[incr.mean("orders")])`: every pair |
 | Would we see it? | `incr.overlap.simulate(imagined, units=8000, arms=[...], controls=[...], metrics=[...], allocations=[...], seed=1)`, where `imagined` has rows of the outcome you expect in each of the four groups |
 

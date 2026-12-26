@@ -11,7 +11,7 @@ from functools import partial
 import numpy as np
 
 from incr import compare
-from incr.cells import Cell, Key, Note, Reading, Row, Slice
+from incr.cells import Cell, Key, Reading, Row, note_on
 from incr.metrics import Metric
 from incr.moments import Moments
 
@@ -25,13 +25,9 @@ def cells(reading: Reading, metric: Metric) -> list[Cell]:
     w = values[metric.denominator] if metric.denominator else np.ones(len(y))
     cluster = np.unique(reading.units.cluster.astype(str), return_inverse=True)[1]
     found = []
-    for arm in reading.arms.units:
-        if arm == reading.control:
-            continue
-        key, arms = Key(metric.name, arm), (reading.control, arm)
-        sums = [reading.moments.get(Slice(metric.name, one)) for one in arms]
+    for key, *sums in reading.pairs(metric.name):
         cell = compare.compare(key, metric.kind, *sums)  # refuses an arm in a single cluster
-        rows = [(reading.units.arm == one) & ~np.isnan(y) for one in arms]
+        rows = [(reading.units.arm == one) & ~np.isnan(y) for one in (reading.control, key.arm)]
         shared = np.intersect1d(*(cluster[own] for own in rows))
         if len(shared) and compare.fault(key, "ratio", *sums) is None:
             cell = _spanning(
@@ -74,8 +70,7 @@ def _spanning(
     notes = ()
     if clusters < compare.FEW_CLUSTERS:
         message = f"with {clusters} clusters in both arms, intervals can be too narrow"
-        details = {"clusters": clusters}
-        notes = (Note("few_clusters", message, key.metric, key.arm, details=details),)
+        notes = (note_on(key, "few_clusters", message, clusters=clusters),)
     return Cell(key, cut, notes=notes)
 
 

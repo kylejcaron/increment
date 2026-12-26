@@ -28,7 +28,7 @@ Weights = Sequence[Sequence[Fraction]]  # of the adjusted means in a contrast, b
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Fit:
+class Regression:
     """The regression; the arrays by unit hold the units arm by arm."""
 
     n: np.ndarray  # units, by arm
@@ -121,7 +121,7 @@ def _roots(n: np.ndarray) -> np.ndarray:
     return 1.0 / np.sqrt(n * (n - 1.0))
 
 
-def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments]) -> Fit:
+def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments]) -> Regression:
     """The regression of each outcome on the covariates' columns, units arm by arm (§3.4).
 
     `sums` holds each arm's moments of the outcomes: their exact means keep a small difference of
@@ -156,7 +156,7 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
         means.append(
             [_less(exact_mean(m, f), *by) for m, *by in zip(sums, moved, size, strict=True)]
         )
-    return Fit(n, means, away, q, r, np.array(explained), np.array(residual), leverage)
+    return Regression(n, means, away, q, r, np.array(explained), np.array(residual), leverage)
 
 
 def _less(mean: Fraction, moved: float, size: float) -> Fraction:

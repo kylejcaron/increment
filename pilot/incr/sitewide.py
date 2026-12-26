@@ -54,7 +54,7 @@ ASSUMED = {
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Row:
+class SitewideRow:
     """One treatment arm given to every enrolled unit, against nobody treated."""
 
     metric: str
@@ -100,7 +100,7 @@ class Part:
 class Impact:
     """The gain by treatment arm, and what it takes for granted."""
 
-    rows: tuple[Row, ...]
+    rows: tuple[SitewideRow, ...]
     parts: tuple[Part, ...]
     first_day: date | None  # the days counted; None: those of the site's total you gave
     last_day: date | None
@@ -121,7 +121,7 @@ class Impact:
         names = list(Part.__dataclass_fields__) if of == "parts" else self._names(detail)
         return as_frame(getattr(self, of), names, backend or self.backend)
 
-    def row(self, *, arm: object = None) -> Row:
+    def row(self, *, arm: object = None) -> SitewideRow:
         """The row of a treatment arm, which may be left out when there is one."""
         rows = {row.arm: row for row in self.rows}
         if arm is None and len(rows) == 1:
@@ -135,7 +135,7 @@ class Impact:
 
     @staticmethod
     def _names(detail: str = "default") -> list[str]:
-        names = list(Row.__dataclass_fields__)
+        names = list(SitewideRow.__dataclass_fields__)
         return names if detail == "full" else names[: names.index("reason") + 1]
 
     def __repr__(self) -> str:
@@ -509,10 +509,10 @@ def _scaled(
     arm: str,
     alpha: float,
     clusters: int | None,
-) -> tuple[Row, list[Part]]:
+) -> tuple[SitewideRow, list[Part]]:
     """One arm given to all units of `arms`, which are control and every arm with a value."""
     now, target = _of_site(site), arms.get(arm)
-    row = Row(
+    row = SitewideRow(
         metric=metric.name,
         arm=arm,
         site_total=None if now is None else as_float(now),
@@ -615,7 +615,7 @@ def _around(
     control: str,
     alpha: float,
 ) -> dict[str, float | None]:
-    """A number, its error and interval by the names of `Row`, from how it moves with each arm's
+    """A number, its error and interval by the names of `SitewideRow`, from how it moves with each arm's
     effect (§3.3, §3.4).
     """
     # Every effect is measured from the same control, whose own error enters with their sum.

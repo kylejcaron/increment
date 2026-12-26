@@ -32,7 +32,7 @@ def least(level: float) -> int:
     return math.ceil(LEAST * 2.0**tenths - 1e-9)
 
 
-class Answer(NamedTuple):
+class LiftBounds(NamedTuple):
     """What a test at one level says of the lift."""
 
     pieces: tuple[Ends, ...] = OPEN  # the lifts not ruled out; None: no end on that side
@@ -66,7 +66,7 @@ class Boundary(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
-class Contrast:
+class JointArms:
     """Two arms' values with their joint error, before the level of a test is known."""
 
     control: Fraction
@@ -104,18 +104,18 @@ class Contrast:
     def _resolved(self, square: Fraction) -> bool:
         return self.steady is None or self.steady > square
 
-    def cut(self, test: Test) -> Answer:
+    def cut(self, test: Test) -> LiftBounds:
         """The lifts not ruled out at the level of a test, and its verdict (§2.2, §4.1)."""
         if self.reason:
-            return Answer(reason=self.reason)
+            return LiftBounds(reason=self.reason)
         # A one-sided test spends one tail of a boundary with two; in a family its set must agree
         # with the evidence it is selected by, which has both.
         k = Fraction(self.boundary.square(test.spent() if test.use == "alone" else test.level))
         if not self._resolved(k):
-            return Answer(reason="weak_denominator")
+            return LiftBounds(reason="weak_denominator")
         gap, variance = self._gap(test.null) if self.variance else (0, 0)
         if variance <= 0:
-            return Answer(reason="zero_variance")
+            return LiftBounds(reason="zero_variance")
         at_none, cross, base = self.variance
         change, control = self.treatment - self.control, self.control
         try:
@@ -131,10 +131,10 @@ class Contrast:
             rejected = rejected and (gap > 0) == (test.side == "greater")
             pieces = self._joined(pieces, test.side)
         if not rejected:
-            return Answer(pieces, False)
+            return LiftBounds(pieces, False)
         # Where control may be negative or positive, only some nulls say which way the metric moved.
         settled = control * control > k * base or not test.null or (test.null < 0) == (gap > 0)
-        return Answer(pieces, True, ("higher" if gap > 0 else "lower") if settled else None)
+        return LiftBounds(pieces, True, ("higher" if gap > 0 else "lower") if settled else None)
 
     def _joined(self, pieces: tuple[Ends, ...], side: str) -> tuple[Ends, ...]:
         """The set and every lift on the side that a one-sided test never rules out."""
@@ -160,7 +160,7 @@ def contrast(
     boundary: Boundary,
     alpha: float,
     level: float,
-) -> Contrast | str:
+) -> JointArms | str:
     """Control and treatment compared, each with a unit or more, for a test first made at `level`; a
     reason when not even their values can be given (§3).
     """
@@ -196,9 +196,9 @@ def contrast(
         return found
 
     if min(n) < least(level):
-        return Contrast(*values, boundary, alpha, "too_few_units")
+        return JointArms(*values, boundary, alpha, "too_few_units")
     if min(bottoms) < 0:
-        return Contrast(*values, boundary, alpha, "nonpositive_denominator")
+        return JointArms(*values, boundary, alpha, "nonpositive_denominator")
     leads = [
         [1 / bottom, -value / bottom][:own] for value, bottom in zip(values, bottoms, strict=True)
     ]
@@ -212,9 +212,9 @@ def contrast(
         held = [b * b / error for b, error in zip(bottoms, errors, strict=True) if error]
         steady = min(held, default=None)
     if not all(_varies(arm, lead, slopes, x) for arm, lead in zip(arms, leads, strict=True)):
-        return Contrast(*values, boundary, alpha, steady=steady)
+        return JointArms(*values, boundary, alpha, steady=steady)
     variance = _joint(arms, gap, gap), -_joint(arms, gap, control), _joint(arms, control, control)
-    return Contrast(*values, boundary, alpha, None, variance, steady, tuple(slopes))
+    return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes))
 
 
 def _joint(arms: Sequence[Moments], one: Sequence, other: Sequence) -> Fraction:

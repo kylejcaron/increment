@@ -13,9 +13,10 @@ from functools import partial
 import numpy as np
 
 from incr import compare
-from incr.cells import REASONS, Cell, Key, Needs, Note, Reading, Row, Schema, Slice, Test
-from incr.cuped.columns import Columns, Unfit, columns, numbered
-from incr.cuped.regression import Fit, fit
+from incr.cells import REASONS, Cell, Key, Needs, Note, Reading, Row, Schema, Slice, Test, note_on
+from incr.columns import among
+from incr.cuped.columns import Columns, Unfit, columns
+from incr.cuped.regression import Regression, fit
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, exact_mean
@@ -49,9 +50,9 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         return compare.cells(reading, metric)
     arms = list(reading.arms.units)
     segments = reading.segments or (None,)
-    group = numbered(reading.units.arm, arms)
+    group = among(reading.units.arm, arms)
     if reading.segments:
-        group += len(arms) * numbered(reading.units.segment, segments)
+        group += len(arms) * among(reading.units.segment, segments)
     order = np.argsort(group, kind="stable")
     places = np.split(order, np.searchsorted(group[order], range(1, len(arms) * len(segments))))
     found, values = [], reading.values(metric, None)
@@ -89,7 +90,7 @@ def _fitted(
             cells = {c.key: c for c in _fitted(metric, others, control, sums, rows, values)}
             return [cells.get(key) or _left_out(key, metric, thin[key.arm]) for key in keys]
         lost = [compare.unavailable(key, faults[key.arm] or unfit.reason) for key in keys]
-        return _noted(lost, _note(about, unfit.reason, _why(unfit, metric), **unfit.details))
+        return _noted(lost, note_on(about, unfit.reason, _why(unfit, metric), **unfit.details))
     found = []
     for key in keys:
         if faults[key.arm]:
@@ -100,7 +101,7 @@ def _fitted(
     if not used.dropped:
         return found
     message = f"{', '.join(map(repr, used.dropped))} adjusts nothing: every unit has the same value"
-    return _noted(found, _note(about, "constant_covariate", message, covariates=used.dropped))
+    return _noted(found, note_on(about, "constant_covariate", message, covariates=used.dropped))
 
 
 def _regression(
@@ -108,7 +109,7 @@ def _regression(
     sums: Sequence[Moments],
     rows: Sequence[np.ndarray],
     values: Mapping[str, np.ndarray],
-) -> tuple[Columns, Fit]:
+) -> tuple[Columns, Regression]:
     """The covariates' columns and the regression on them of some arms, control first."""
     kept = [own[~np.isnan(values[metric.outcome][own])] for own in rows]
     order, numbers = np.concatenate(kept), np.repeat(range(len(kept)), [len(own) for own in kept])
@@ -142,7 +143,7 @@ def _unfit_alone(
 def _left_out(key: Key, metric: Metric, unfit: Unfit) -> Cell:
     """The cell of an arm that would have taken the regression from the others."""
     message = f"{_why(unfit, metric)}; the other arms are adjusted without {key.arm!r}"
-    note = _note(key, unfit.reason, message, **unfit.details)
+    note = note_on(key, unfit.reason, message, **unfit.details)
     return compare.unavailable(key, unfit.reason, (note,))
 
 
@@ -151,9 +152,8 @@ def _why(unfit: Unfit, metric: Metric) -> str:
     if unfit.reason == "unreliable_lift":
         return "a ratio's denominator is too imprecise to adjust the ratio"
     one, rule = unfit.details.get("covariate"), metric.covariate_missing
-    if (
-        unfit.reason == "missing_covariate" and rule != "refuse"
-    ):  # a category, or nothing to average
+    if unfit.reason == "missing_covariate" and rule != "refuse":
+        # A category, or nothing to average.
         return (
             f"{one!r} has no {rule} to fill its gaps with: covariate_missing='indicator' keeps them"
         )
@@ -161,7 +161,7 @@ def _why(unfit: Unfit, metric: Metric) -> str:
     return ": ".join(filter(None, [", ".join(map(repr, names)), REASONS[unfit.reason]]))
 
 
-def _cell(key: Key, metric: Metric, model: Fit, sums: list[Moments], at: int) -> Cell:
+def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: int) -> Cell:
     """An arm against control, the first, from their adjusted means (§3.5, §4.2)."""
     pair, ratio = (0, at), metric.kind == "ratio"
     tops = [model.means[0][a] for a in pair]
@@ -211,9 +211,8 @@ def _cell(key: Key, metric: Metric, model: Fit, sums: list[Moments], at: int) ->
         return cell
     names = list(metric.covariates)
     message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
-    return _noted([cell], _note(key, "covariate_imbalance", message, covariates=names, **differs))[
-        0
-    ]
+    note = note_on(key, "covariate_imbalance", message, covariates=names, **differs)
+    return replace(cell, notes=(note,))
 
 
 def _row(known: Row, log: compare.Estimate | None, diff: compare.Estimate, test: Test) -> Row:
@@ -224,10 +223,6 @@ def _row(known: Row, log: compare.Estimate | None, diff: compare.Estimate, test:
         if log is None:
             raise
         return compare.unit_row(replace(known, reason="not_representable"), None, diff, test)
-
-
-def _note(key: Key, code: str, message: str, **details: object) -> Note:
-    return Note(code, message, key.metric, key.arm, key.segment, details=details)
 
 
 def _noted(cells: list[Cell], note: Note) -> list[Cell]:

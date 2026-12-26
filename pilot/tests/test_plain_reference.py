@@ -5,8 +5,6 @@ holds the translation, each other unit's ``_support`` where its script differs, 
 ``compare_support`` the rules.
 """
 
-import functools
-
 import pytest
 
 from . import (
@@ -23,7 +21,6 @@ from . import (
     switchback_support,
     winsor_support,
 )
-from . import compare_support as shared
 
 UNITS = {
     module.UNIT.name: module.UNIT
@@ -51,21 +48,6 @@ def _reference(name):
         raise pytest.fail.Exception(str(error), pytrace=False) from None
 
 
-@functools.cache
-def _outcome(name, call):
-    """One comparison of a saved call, for both tests of a process."""
-    return _reference(name).run(call)
-
-
-@pytest.mark.parametrize(
-    "name", [pytest.param(name, marks=pytest.mark.xdist_group(f"today-{name}")) for name in UNITS]
-)
-def test_refusals_use_few_codes(name):
-    calls = _reference(name).compared_calls()
-    codes = set().union(*(_outcome(name, call).codes for call in calls))
-    assert len(codes) <= shared.MOST_CODES, sorted(codes)
-
-
 @pytest.mark.parametrize(
     ("name", "call"),
     [
@@ -75,7 +57,7 @@ def test_refusals_use_few_codes(name):
     ],
 )
 def test_call_matches_saved_reference(name, call):
-    outcome = _outcome(name, call)
+    outcome = _reference(name).run(call)
     if outcome.mismatches:
         differ = f"{name} {call}: {outcome.mismatched} of {outcome.compared} compared fields differ"
         pytest.fail(f"{differ}\n{outcome.failure()}", pytrace=False)

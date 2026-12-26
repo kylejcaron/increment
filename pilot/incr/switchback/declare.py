@@ -6,16 +6,10 @@ from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 from incr.design import label
-from incr.errors import check_count, check_fraction, check_text
-from incr.switchback.types import Law, refuse
+from incr.errors import check_count, check_fraction, check_text, keep, refuse
+from incr.switchback.types import Law
 
 TREATMENT = "treatment"  # what a law that does not name its one treatment arm calls it
-
-
-def keep(declaration: object, **values: object) -> None:
-    """Store checked values on a frozen declaration."""
-    for name, value in values.items():
-        object.__setattr__(declaration, name, value)
 
 
 def chosen(declaration: object, *besides: str) -> list[str]:
@@ -191,6 +185,13 @@ class Coin(_Periods):
 
 LAWS = {law.name: law for law in (FixedCount, Paired, Coin)}
 Declared = FixedCount | Paired | Coin
+
+
+def check_law(law: object) -> None:
+    """Refuse anything but a law as a user declares it."""
+    if type(law) not in LAWS.values():
+        route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
+        refuse("invalid_option", field="law", value=law, route=route)
 
 
 def from_dict(saved: Mapping[str, object]) -> Declared:

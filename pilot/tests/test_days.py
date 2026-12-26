@@ -3,7 +3,7 @@
 import copy
 import math
 import pickle
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import incr
 import numpy as np
@@ -189,8 +189,7 @@ def same(one, other):
         assert getattr(one, name) == pytest.approx(getattr(other, name), rel=1e-12, abs=1e-12), name
 
 
-@pytest.mark.parametrize("by", [None, "place"])
-@pytest.mark.parametrize("trend", ["daily", "cumulative"])
+@pytest.mark.parametrize(("trend", "by"), [("daily", "place"), ("cumulative", None)])
 def test_a_day_is_the_plain_comparison_of_that_days_units(trend, by):
     data = random_table()
     metrics = [METRICS[0], METRICS[1], incr.conversion("act", method="exact")]
@@ -229,17 +228,16 @@ def test_the_last_cumulative_day_is_the_whole_window():
             same(days.row(metric=row.metric, date=day(8)), row)
 
 
-@pytest.mark.parametrize("trend", [None, "daily", "completed"])
 @pytest.mark.parametrize(
-    "change",
+    ("change", "trend"),
     [
-        lambda df: df.sample(fraction=1.0, shuffle=True, seed=3),
-        lambda df: df.to_pandas(),
-        lambda df: df.to_arrow(),
-        lambda df: df.with_columns(pl.col("day", "seen").dt.to_string()),
-        lambda df: df.with_columns(pl.col("day", "seen").cast(pl.Datetime("ns"))),
-        lambda df: df.with_columns(seen=pl.col("seen") + pl.duration(hours=17)),
-        lambda df: df.with_columns(unit=pl.format("user {}", "unit")),
+        (lambda df: df.sample(fraction=1.0, shuffle=True, seed=3), "completed"),
+        (lambda df: df.to_pandas(), None),
+        (lambda df: df.to_arrow(), "completed"),
+        (lambda df: df.with_columns(pl.col("day", "seen").dt.to_string()), None),
+        (lambda df: df.with_columns(pl.col("day", "seen").cast(pl.Datetime("ns"))), "completed"),
+        (lambda df: df.with_columns(seen=pl.col("seen") + pl.duration(hours=17)), "daily"),
+        (lambda df: df.with_columns(unit=pl.format("user {}", "unit")), None),
     ],
     ids=["order", "pandas", "pyarrow", "text", "timestamps", "exposed at a time of day", "ids"],
 )
@@ -430,6 +428,12 @@ ROW = pl.int_range(pl.len())
 SECOND = ROW == 1  # the second row of the first unit, on its second day
 REFUSED = [
     ("duplicate_units", "unit", changed(day=pl.lit(FIRST)), {}),
+    (  # two rows a day, at two times of it
+        "duplicate_units",
+        "unit",
+        changed(day=pl.lit(FIRST).cast(pl.Datetime) + pl.duration(hours=ROW % 8)),
+        {},
+    ),
     ("varying_unit", "arm", changed(arm=pl.when(SECOND).then(pl.lit("t")).otherwise("arm")), {}),
     ("varying_unit", "exposed", changed(seen=pl.when(SECOND).then("day").otherwise("seen")), {}),
     ("varying_unit", "by", changed(place=ROW % 2), {"by": "place"}),
@@ -491,11 +495,3 @@ def test_what_cannot_be_read_by_day_is_refused_with_a_route(code, field, change,
     assert (error.code, error.field) == (code, field) and error.route
     for copied in (copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
         assert (type(copied), copied.code, str(copied)) == (type(error), code, str(error))
-
-
-def test_two_rows_a_day_differ_from_two_times_of_day_only_in_the_refusal():
-    stamps = [datetime(2025, 3, 1, hour) for hour in (6, 18)]
-    data = table().with_columns(day=pl.Series(stamps * (len(table()) // 2)))
-    with pytest.raises(incr.InvalidData) as refused:
-        incr.analyze(data, metrics=[incr.mean("y")], **KEYS)
-    assert refused.value.code == "duplicate_units"

@@ -11,7 +11,6 @@ import polars as pl
 import pytest
 from scipy.stats import chi2_contingency
 
-pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 LIMITS = {"cap": 14.0, "floor": 3.0}
 HALVES = incr.Randomized(allocation={"c": 0.5, "t": 0.5}, scheme="independent")
 CALL = {"arm": "arm", "control": "c", "unit": "unit"}

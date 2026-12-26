@@ -12,7 +12,7 @@ import ibis
 import numpy as np
 import pyarrow as pa
 
-from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Trigger
+from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import RESERVED
 from incr.days import ONE_IN
 from incr.design import label
@@ -38,11 +38,12 @@ from incr.warehouse.measure import UNDEFINED
 from incr.warehouse.statement import Statement, check_column, check_spelling, word
 from incr.warehouse.sums import Sums, account, number, requests
 from incr.warehouse.units import (
-    Units,
+    UnitSteps,
     is_outcome,
     refuse_conflicting,
     refuse_gaps,
     refuse_relabelled,
+    without_nan,
 )
 
 
@@ -90,16 +91,16 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
 
 def _source(
     data: object, spec: Spec, needs: Mapping[str, Needs], by: Sequence[str], trends: Sequence[str]
-) -> "_Table | _Exposed":
-    kind = _Exposed if isinstance(data, Exposures) else _Table
+) -> "_LazyTable | _Exposed":
+    kind = _Exposed if isinstance(data, Exposures) else _LazyTable
     return kind(data, spec, needs, by, trends)
 
 
-class _Source:
+class _UnitStatement:
     """A statement over a row per unit, and what is made of its answer."""
 
     query: Statement
-    units: object  # the step with a row per unit, its columns those of `Units.table`
+    units: object  # the step with a row per unit, its columns those of `UnitSteps.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
@@ -308,6 +309,12 @@ class _Source:
             notes=self.notes(),
             source=self.source(),
             trigger=self.trigger(),
+            waiting={
+                Slice(one.metric.name, arm): units
+                for m, one in enumerate(self.asked)
+                if one.metric
+                for arm, units in self.by_arm(f"open{m}").items()
+            },
         )
 
     def arms(self, word: str = "assigned") -> Arms:
@@ -331,7 +338,7 @@ class _Source:
         return ", ".join(dict.fromkeys(map(name_of, self.tables)))
 
 
-class _Table(_Source):
+class _LazyTable(_UnitStatement):
     """An Ibis table with one row per unit, checked as a dataframe is and in that order."""
 
     def __init__(self, *given: object) -> None:
@@ -378,8 +385,7 @@ class _Table(_Source):
         if "taken_day" in self.columns:
             columns["taken_day"] = data[TAKEN_DAY]
         for name, value in held.items():
-            known = value.nullif(float("nan")) if value.type().is_floating() else value
-            columns |= {f"value_{name}": known, f"in_{name}": ibis.literal(True)}
+            columns |= {f"value_{name}": without_nan(value), f"in_{name}": ibis.literal(True)}
         self.units = self.query.step("units", data.select(**columns))
         self.facts = self._facts()
 
@@ -447,10 +453,10 @@ class _Table(_Source):
         return replace(super().arms(word), unassigned=0, mixed=mixed)
 
 
-class _Exposed(_Source):
+class _Exposed(_UnitStatement):
     """An `Exposures`: the units it enrols, each with its measures."""
 
-    reader = Units  # what makes a row per unit; incr/warehouse/site.py has one of its own
+    reader = UnitSteps  # what makes a row per unit; incr/warehouse/site.py has one of its own
 
     def __init__(self, *given: object) -> None:
         super().__init__(*given)
@@ -551,13 +557,6 @@ class _Exposed(_Source):
             route = "start=, end= and exposures that hold this experiment's units"
             refuse("too_few_arms", field="start", value=said.start, route=route, reason=reason)
         self.check_arms()
-        for at in self.found.matched:
-            if fact[f"last_{at}"] is not None and not fact[f"matched_{at}"]:
-                name, unit = name_of(self.found.sources[at].table), said.unit
-                reason = f"no event in {name!r} is of an enrolled unit, now or ever"
-                route = f"events whose {unit!r} is spelled as in the exposures, or without the "
-                route += "measures of that table"
-                refuse("invalid_option", field="unit", value=unit, route=route, reason=reason)
         self.check_infinite("events with finite numbers for the measure {!r}")
         self.check_binary()
         silent = [arm for arm, units in self.by_arm("used").items() if not units]
@@ -640,7 +639,17 @@ class _Exposed(_Source):
                 message += "for their window to be over, and are left out"
                 details = {"left_out": left, "units": units}
                 found.append(Note("window_not_over", message, one.metric.name, details=details))
+        others = [
+            at for at in self.found.matched if fact[f"held_{at}"] > fact[f"matched_{at}"] == 0
+        ]
+        for at in others:
+            table, events = name_of(self.found.sources[at].table), int(fact[f"held_{at}"])
+            message = f"none of the {events:,} events in {table!r} belongs to an enrolled unit: a "
+            message += "wrong id column, a filter, or an experiment too young to have events"
+            found.append(Note("no_events", message, details={"table": table, "events": events}))
         for name, measure in self.found.windows.items():
+            if self.found.source(measure) in others:
+                continue
             if not self.total(f"events_{name}"):
                 empty = fact[f"last_{self.found.source(measure)}"] is None
                 message = f"no event of {name!r} falls into its days for any unit"
@@ -763,7 +772,7 @@ def _split(units: object) -> object:
 def statement(data: object, spec: Spec, needs: Mapping[str, Needs]) -> str:
     """The SQL that `read` sends."""
     source = _source(data, spec, needs, split_by(None, spec), (spec.trend,) if spec.trend else ())
-    if source.fetched and isinstance(source, _Table):
+    if source.fetched and isinstance(source, _LazyTable):
         return source.query.sql()
     source.ask()
     return source.query.sql()

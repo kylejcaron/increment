@@ -312,8 +312,8 @@ def test_the_chances_are_those_of_the_stated_model(lower, side, numbers_first):
 
 
 def test_equal_arms_tie_and_every_arm_keeps_its_share_of_the_even_tenth():
-    same = {f"m{i:02}": {"y": number(20, 3.7, 0.4)} for i in range(50)}
-    assert {arm["weight_bps"] for arm in bandit_weights(same, minimize="y").arms} == {200}
+    same = {f"m{i:02}": {"y": number(20, 3.7, 0.4)} for i in range(10)}
+    assert {arm["weight_bps"] for arm in bandit_weights(same, minimize="y").arms} == {1000}
     flat = {key: {"y": number(n, 5.0, 0.0)} for key, n in {"a": 9, "b": 9, "c": 9}.items()}
     found = bandit_weights(flat, maximize="y").arms
     assert found == arms(a=3334, b=3333, c=3333)  # the odd point goes to the first key

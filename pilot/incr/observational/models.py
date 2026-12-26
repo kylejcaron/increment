@@ -86,7 +86,7 @@ class Ridge(_Linear):
         return self.columns(x) @ self.b + self.centre
 
 
-class Model:
+class FittedLearner:
     """A learner fitted on some units' covariates, encoded by what those units show."""
 
     def __init__(self, role: str, make: Callable[[], Learner], held: Covariates, y: np.ndarray):
@@ -174,7 +174,7 @@ def _check_each(arms: np.ndarray) -> None:
 
 
 def cross_fitted(
-    make: Callable[[Covariates, np.ndarray], Model],
+    make: Callable[[Covariates, np.ndarray], FittedLearner],
     held: Covariates,
     y: np.ndarray,
     learn: np.ndarray,
@@ -195,7 +195,7 @@ def cross_fitted(
 
 
 def by_pattern(
-    make: Callable[[Covariates, np.ndarray], Model],
+    make: Callable[[Covariates, np.ndarray], FittedLearner],
     held: Covariates,
     y: np.ndarray,
     learn: np.ndarray,

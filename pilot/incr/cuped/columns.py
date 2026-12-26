@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from incr.columns import among
+
 # Where the interval's coverage was simulated (§3.4): columns in all, and levels of one category.
 MOST_COLUMNS, MOST_LEVELS = 203, 200
 FEWEST = 2  # units a level needs in every arm
@@ -64,7 +66,7 @@ def columns(covariates: Mapping[str, np.ndarray], arm: np.ndarray, *, marked: bo
 def _levels(name: str, held: np.ndarray, arm: np.ndarray) -> Sequence[np.ndarray]:
     """Whether a unit has each level of a category but the most common; a gap is a level too."""
     known = list(dict.fromkeys(held.tolist()))
-    level, arms = numbered(held, known), int(arm.max()) + 1
+    level, arms = among(held, known), int(arm.max()) + 1
     units = np.bincount(level * arms + arm, minlength=len(known) * arms).reshape(-1, arms)
     # A level is not named: a column of ids taken for a category must not be printed.
     rare = int((units.min(axis=1) < FEWEST).sum())
@@ -74,9 +76,3 @@ def _levels(name: str, held: np.ndarray, arm: np.ndarray) -> Sequence[np.ndarray
         raise Unfit("too_many_covariates", covariate=name, levels=len(known))
     most = int(units.sum(axis=1).argmax())
     return [level == one for one in range(len(known)) if one != most]
-
-
-def numbered(labels: np.ndarray, known: Sequence[str | None]) -> np.ndarray:
-    """Labels as their places among the known ones."""
-    place = {label: at for at, label in enumerate(known)}
-    return np.fromiter(map(place.__getitem__, labels.tolist()), np.int64, len(labels))

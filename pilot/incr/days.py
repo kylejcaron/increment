@@ -8,7 +8,7 @@ pilot/features/days/method.md.
 
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date as Date
 from datetime import datetime, time
@@ -20,12 +20,10 @@ import numpy as np
 
 from incr.cells import NUMBERED, Day, Note, Reading, Row, Slice
 from incr.compare import mean_of, ratio_of
-from incr.design import label
-from incr.errors import SHOWN, OutOfRange, refuse
+from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, exact_sum, mean
 from incr.numerics import LOG_LARGEST, critical
-from incr.segments import FEW
 from incr.spec import Spec
 
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -40,7 +38,7 @@ DAY_COLUMN = "'<a column of dates, whole numbers or labels such as d1, d2>'"
 # The days of a table
 
 
-class Line(NamedTuple):
+class DayLine(NamedTuple):
     """A column of days as numbers on a line where a day is 1."""
 
     kind: str  # "dates", "numbers", or the text before the number of a label such as "d9"
@@ -48,25 +46,25 @@ class Line(NamedTuple):
     text: Mapping[int, str]  # the label at each number, when days are labels
 
 
-def read_line(column: nw.Series, role: str) -> Line:
+def read_line(column: nw.Series, role: str) -> DayLine:
     """A column without nulls as days; a time of day is dropped, so its whole day counts (§1.2)."""
     kind = column.dtype
     if kind == nw.Date or kind == nw.Datetime:
         if getattr(kind, "time_zone", None):
             _refuse_zone(role, column.name)
         dates = column.to_numpy().astype("datetime64[us]").astype("datetime64[D]")
-        return Line("dates", dates.astype(np.int64), {})
+        return DayLine("dates", dates.astype(np.int64), {})
     if kind.is_integer():
         number = column.to_numpy()
         if len(number) and number.max() > np.iinfo(np.int64).max:
             _refuse_days(role, column, "a day lies beyond the whole numbers")
-        return Line("numbers", number.astype(np.int64), {})
+        return DayLine("numbers", number.astype(np.int64), {})
     if kind.is_numeric():
         number = column.cast(nw.Float64).to_numpy()
         if not np.isfinite(number).all():
             route = f"data=<the table with a finite day in every row of {column.name!r}>"
             refuse("missing_values", field=role, value=column.name, route=route)
-        return Line("numbers", number, {})
+        return DayLine("numbers", number, {})
     values = column.unique().to_list()
     if values and all(isinstance(value, Date) for value in values):  # a timestamp is one too
         if any(getattr(value, "tzinfo", None) for value in values):
@@ -78,7 +76,7 @@ def read_line(column: nw.Series, role: str) -> Line:
         _refuse_days(role, column, "it holds neither dates, numbers nor labels")
     text = {} if name == "dates" else dict(zip(places, values, strict=True))
     number = column.replace_strict(values, places, return_dtype=nw.Int64) if values else column
-    return Line(name, number.to_numpy().astype(np.int64), text)
+    return DayLine(name, number.to_numpy().astype(np.int64), text)
 
 
 def _read_text(values: list[str], role: str, column: nw.Series) -> tuple[str, list[int]]:
@@ -123,7 +121,7 @@ def _refuse_zone(role: str, column: str) -> NoReturn:
     refuse("invalid_option", field=role, value=column, route=route, reason=reason)
 
 
-def _check_counted(line: Line, role: str, column: str) -> None:
+def _check_counted(line: DayLine, role: str, column: str) -> None:
     """Refuse numbers that count no days, such as 20250301 or seconds since 1970: between two of
     them lie more days than between the dates, and a window would silently lose some.
     """
@@ -139,7 +137,7 @@ def _check_counted(line: Line, role: str, column: str) -> None:
     refuse("invalid_option", field=role, value=column, route=route, reason=reason)
 
 
-def day_labels(line: Line, number: np.ndarray) -> tuple[Day, ...]:
+def day_labels(line: DayLine, number: np.ndarray) -> tuple[Day, ...]:
     """The days as rows show them: a date whatever spelled it, else the table's own label (§4.6)."""
     if line.kind == "dates":
         return tuple(number.astype("datetime64[D]").tolist())
@@ -150,7 +148,7 @@ def day_labels(line: Line, number: np.ndarray) -> tuple[Day, ...]:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Panel:
+class DayPanel:
     """The rows of a table by unit and day."""
 
     labels: tuple[Day, ...]  # the days some unit has a row on, in order
@@ -279,7 +277,7 @@ def read_panel(
     unit: np.ndarray,
     first: np.ndarray,
     trend: str | None,
-) -> tuple[Panel, np.ndarray | None]:
+) -> tuple[DayPanel, np.ndarray | None]:
     """The panel of a table's columns, and each row's exposure as a number.
 
     `unit` numbers the units and `first` has a row of each.
@@ -308,7 +306,7 @@ def read_panel(
     day = np.searchsorted(days, number)
     labels = day_labels(line, days)
     held = None if enters is None else enters[first]
-    return Panel(labels, days, day, unit, held, len(first)), enters
+    return DayPanel(labels, days, day, unit, held, len(first)), enters
 
 
 def _later(line: np.ndarray, days: int) -> np.ndarray:
@@ -356,33 +354,11 @@ def cut_off(metric: Metric, cut: Mapping[str, int], units: Mapping[str, int]) ->
     if not any(cut.values()):
         return None
     message = (
-        f"{sum(cut.values())} of {sum(units.values())} units entered before the table's first "
+        f"{sum(cut.values())} of {sum(units.values())} units entered before the table's first day, "
+        "and the days it lacks count as 0"
     )
-    message += "day, and the days it lacks count as 0"
     details = {"entered_before": dict(cut), "units": dict(units)}
     return Note("table_starts_late", message, metric.name, details=details)
-
-
-def small_days(rows: Iterable[Row]) -> tuple[Note, ...]:
-    """A note per metric on the days whose estimate rests on fewer than FEW units in an arm."""
-    found: dict[str | None, dict[str, None]] = {}
-    for row in rows:
-        thin = (
-            None not in (row.n_control, row.n_treatment)
-            and min(row.n_control, row.n_treatment) < FEW
-        )
-        if row.key.date is not None and (row.lift or row.diff) and thin:
-            found.setdefault(row.key.metric, {})[label(row.key.date)] = None
-    return tuple(
-        Note(
-            "small_days",
-            f"an arm has fewer than {FEW} units on "
-            + (f"{len(days)} days" if len(days) > SHOWN else f"these days: {', '.join(days)}"),
-            metric,
-            details={"days": list(days)},
-        )
-        for metric, days in found.items()
-    )
 
 
 # The rows of days

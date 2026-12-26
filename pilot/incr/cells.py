@@ -5,12 +5,14 @@ what the plan asks of it and a Row is the answer. Arm and segment labels are tex
 """
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date as Date
 from datetime import datetime
+from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
+from incr.design import label
 from incr.metrics import Metric
 
 if TYPE_CHECKING:  # only named here, so that a saved result opens without NumPy
@@ -27,9 +29,8 @@ NUMBERED = re.compile(r"([^+\-0-9]*)([+-]?\d+)")  # a day as a label: d1, d-1, d
 
 # Columns of moments that no table has, by name.
 SIZE = "(units)"  # the size of each cluster, in the moments of whole clusters
-UPTAKE = (
-    "(uptake)"  # 1.0 for a unit that took up an encouragement, else 0.0; of a cluster, how many
-)
+UPTAKE = "(uptake)"
+# 1.0 for a unit that took up an encouragement, else 0.0; of a cluster, how many
 TAKEN = "(outcome of takers)"  # the metric's outcome where the unit took it up, else 0.0
 
 # Why a number of a row is missing: the words of `Row.reason`, beside a custom statistic's own.
@@ -218,9 +219,8 @@ class Units:
     id: "np.ndarray | None" = None  # unit ids as given; None when the call names no unit column
     cluster: "np.ndarray | None" = None  # cluster labels as given; None without clusters
     segment: "np.ndarray | None" = None  # segment label, text; None without `by`
-    exposed: "np.ndarray | None" = (
-        None  # first exposure: days, timestamps or numbers; None: not named
-    )
+    exposed: "np.ndarray | None" = None
+    # first exposure: days, timestamps or numbers; None: not named
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +261,16 @@ class Note:
     date: Day | None = None
     details: Mapping[str, object] = field(default_factory=dict)  # the numbers behind it
 
+    def __str__(self) -> str:
+        """The line it is printed as, with what it is about first."""
+        about = filter(None, (self.metric, self.segment, label(self.date), self.arm))
+        return ": ".join(filter(None, ("note", " ".join(about), self.message)))
+
+
+def note_on(key: Key, code: str, message: str, **details: object) -> Note:
+    """A caution about one row."""
+    return Note(code, message, key.metric, key.arm, key.segment, key.date, details)
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Reading:
@@ -292,6 +302,13 @@ class Reading:
     skewness: Mapping[tuple[str, str], float] = field(default_factory=dict)
     # (metric, segment) -> that of its values around their arm's average, where it is beyond noise;
     # only for rows by segment of a table that is read once
+
+    def pairs(self, metric: str | None) -> "Iterator[tuple[Key, Moments | None, Moments | None]]":
+        """Each row's key with the moments of control and of its arm: by day, segment, then arm."""
+        arms = [arm for arm in self.arms.units if arm != self.control]
+        for date, segment, arm in product(self.dates or (None,), self.segments or (None,), arms):
+            both = (Slice(metric, one, segment, date) for one in (self.control, arm))
+            yield Key(metric, arm, segment, date), *map(self.moments.get, both)
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,9 +369,8 @@ class Effect:
     df: float | None = None  # of the Student-t reference; None: Normal, or no such reference
     lower: float | None = None  # None: open on this side, or no interval (then upper is None too)
     upper: float | None = None
-    confidence: float | None = (
-        None  # share of the time such an interval covers; may differ by scale
-    )
+    confidence: float | None = None
+    # share of the time such an interval covers; may differ by scale
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

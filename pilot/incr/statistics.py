@@ -14,7 +14,7 @@ from typing import NoReturn
 import numpy as np
 
 from incr.cells import Cell, Effect, Key, Needs, Reading, Row, Schema
-from incr.errors import refuse
+from incr.errors import refuse, to_float
 from incr.metrics import Metric, written
 from incr.spec import Spec
 
@@ -152,7 +152,7 @@ def _answered(metric: Metric, known: Row, answer: object) -> Row:
     for name, value in given.items():
         if isinstance(value, bool) or not isinstance(value, Real):
             wrong(f"{name} is not a number")
-    given = {name: _float(value) for name, value in given.items()}
+    given = {name: to_float(value) for name, value in given.items()}
     if not all(map(math.isfinite, given.values())):
         return replace(known, reason=reason or "not_finite")
     known = replace(known, **{name: given.get(name) for name in ARMS})
@@ -175,13 +175,6 @@ def _answered(metric: Metric, known: Row, answer: object) -> Row:
         reason = "not_stated"
     own = Effect(estimate, lower=lower, upper=upper, confidence=confidence)
     return replace(known, own=own, p_value=p_value, reason=reason)
-
-
-def _float(value: Real) -> float:
-    try:
-        return float(value)
-    except OverflowError:
-        return math.inf
 
 
 def _refuse(metric: Metric, about: Key, route: str, reason: str) -> NoReturn:

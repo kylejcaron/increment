@@ -7,9 +7,11 @@ package loads its own public names when they are first used.
 """
 
 import ast
+import collections
 import inspect
 import subprocess
 import sys
+from functools import cache
 from importlib import import_module
 from pathlib import Path
 
@@ -22,11 +24,16 @@ UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != 
 UNITS |= {name.split(".")[1] for name in (_units.UNITS | _units.NAMESPACES | _units.NAMES).values()}
 
 
+@cache
+def parsed(path: Path) -> ast.Module:
+    return ast.parse(path.read_text())
+
+
 def imported(path: Path) -> set[str]:
     """Every dotted path a file imports: ``from a import b`` is ``a`` and ``a.b``; dots resolved."""
     package = path.relative_to(INCR.parent).parts[:-1]
     found = set()
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(parsed(path)):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -37,6 +44,7 @@ def imported(path: Path) -> set[str]:
     return found
 
 
+@cache
 def imports() -> list[tuple[str, str, list[str]]]:
     """Every import under ``incr/``: the file, the unit or core module it is in, and the path."""
     return [
@@ -63,12 +71,22 @@ def test_no_file_imports_a_unit_but_the_units_own():
     assert not found, found
 
 
+def test_a_class_name_means_one_thing():
+    homes = collections.defaultdict(list)
+    for path in sorted(INCR.rglob("*.py")):
+        for node in parsed(path).body:
+            if isinstance(node, ast.ClassDef):
+                homes[node.name.lstrip("_")].append(str(path.relative_to(INCR)))
+    twice = {name: files for name, files in homes.items() if len(files) > 1}
+    # Words of the API page, under `incr` and under `incr.switchback`.
+    assert twice.keys() == {"Plan", "Baseline"}, twice
+
+
 def test_only_the_two_tables_import_by_name():
     found = {
-        str(path.relative_to(INCR))
-        for path in INCR.rglob("*.py")
-        for name in imported(path)
-        if name in ("importlib", "importlib.import_module")
+        file
+        for file, _, path in imports()
+        if path in (["importlib"], ["importlib", "import_module"])
     }
     calls = {
         str(path.relative_to(INCR))
@@ -92,6 +110,7 @@ def test_a_namespace_is_reached_from_the_package(name):
     assert getattr(import_module("incr"), name) is import_module(_units.NAMESPACES[name])
 
 
+@pytest.mark.integration
 def test_importing_the_package_is_light_and_loads_no_unit_and_nothing_of_today():
     code = "import sys, incr; print(*sys.modules)"
     ran = subprocess.run(
@@ -108,7 +127,7 @@ def test_a_type_checker_sees_the_names_a_user_gets():
     package = import_module("incr")
     shown = {
         (alias.asname, node.module)
-        for block in ast.parse((INCR / "__init__.py").read_text()).body
+        for block in parsed(INCR / "__init__.py").body
         if isinstance(block, ast.If) and ast.unparse(block.test) == "TYPE_CHECKING"
         for node in block.body
         for alias in node.names

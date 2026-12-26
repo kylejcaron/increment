@@ -12,10 +12,10 @@ from itertools import combinations
 
 import numpy as np
 
-from incr.errors import check_count
-from incr.switchback.declare import LAWS, Declared, named
+from incr.errors import check_count, one_of, refuse
+from incr.switchback.declare import Declared, check_law, named
 from incr.switchback.numeric import accepted_counts
-from incr.switchback.types import Law, refuse
+from incr.switchback.types import Law
 
 MOST = 2**53  # units, cycles and draws: whole numbers that a float still counts
 CONTROL = "(control)"  # no law a user writes has a treatment of this name
@@ -36,12 +36,10 @@ def unusable_chance(
     With several treatment arms it is the chance that any of them could not be compared with
     control, or with `arm` that this one could not. Units that share a schedule need no `units`.
     """
-    if type(law) not in LAWS.values():
-        route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
-        refuse("invalid_option", field="law", value=law, route=route)
+    check_law(law)
     law = named(law, CONTROL)
     if arm is not None and arm not in law.treatments:
-        route = f"arm=<one of {', '.join(map(repr, law.treatments))}> or without arm="
+        route = f"{one_of('arm', law.treatments)} or without arm="
         refuse("invalid_option", field="arm", value=arm, route=route)
     units, cycles = check_design(law, units, cycles)
     if law.coin:

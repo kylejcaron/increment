@@ -8,7 +8,7 @@ from incr.cells import Effect, Key, Note, Row, Test
 from incr.metrics import Metric
 from incr.numerics import fieller_set, interval, p_value, t_quantile
 from incr.switchback.schedule import counts, kept
-from incr.switchback.types import Control, Estimate, Gap, Measure, Panel
+from incr.switchback.types import Control, Gap, Panel, PeriodValues, SwitchbackEstimate
 
 FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
 FEW_REPEATS = 20  # and so is a test on fewer units or blocks
@@ -17,7 +17,7 @@ WITHOUT_POINT = "unsupported_construction"
 
 
 def cut(
-    key: Key, found: Estimate, level: float | None, extra: Mapping[str, int], test: Test
+    key: Key, found: SwitchbackEstimate, level: float | None, extra: Mapping[str, int], test: Test
 ) -> Row:
     """The row of an estimate under a test: always of the difference, with the lift beside it.
 
@@ -47,7 +47,7 @@ def cut(
     return Row(diff=diff, p_value=p, rejected=rejected, direction=direction, **known)
 
 
-def untested(found: Estimate, test: Test) -> str | None:
+def untested(found: SwitchbackEstimate, test: Test) -> str | None:
     """Why the estimate has no test; at this level an arm's mean denominator may be too close to
     zero for its own error (§3.1)."""
     for _, relative, df in found.denominators:
@@ -56,7 +56,9 @@ def untested(found: Estimate, test: Test) -> str | None:
     return found.reason
 
 
-def _lift(found: Estimate, test: Test, *, tested: bool) -> tuple[Effect | None, str | None]:
+def _lift(
+    found: SwitchbackEstimate, test: Test, *, tested: bool
+) -> tuple[Effect | None, str | None]:
     """The effect over control's level, with the values of it that are not ruled out (§4.5)."""
     if found.adjusts:
         return None, WITHOUT_POINT
@@ -155,7 +157,7 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
         yield Note("units_left_out", message, arm=arm, details={"units": left})
 
 
-def few_events(panel: Panel, measure: Measure, arm: str) -> Iterable[Note]:
+def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:
     """Of a conversion under an uneven coin: the rarer arm has few windows with an event, or few
     without one, and then the interval misses on one side."""
     if measure.kind != "conversion" or not panel.law.coin:

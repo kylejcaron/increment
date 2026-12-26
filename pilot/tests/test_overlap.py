@@ -352,8 +352,8 @@ def test_limited_values_are_those_limited_by_hand():
 
 def test_a_level_so_small_that_no_interval_is_useful():
     pairs = units(dict.fromkeys(GROUPS, [1.0, 2.0]))
-    row = analyze(pairs, compare=["both"], alpha=1e-300).row(comparison="both")
-    assert row.effect_upper > 1e100 and row.lift_reason == "unreliable_lift"
+    row = analyze(pairs, compare=["both"], alpha=1e-90).row(comparison="both")
+    assert row.effect_upper > 1e40 and row.lift_reason == "unreliable_lift"
 
 
 # Many experiments

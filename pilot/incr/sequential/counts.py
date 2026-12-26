@@ -13,13 +13,13 @@ from scipy import special
 
 from incr.cells import Test
 from incr.numerics import down, up
-from incr.sequential.boundary import Answer
+from incr.sequential.boundary import LiftBounds
 
 WEIGHT = 10.0  # units' worth of trust in the rate a user expects (§12.4)
 WIDTH = 1e-8  # of the bracket around an end, on the ratio of the rates
 
 
-class Counts:
+class SeenCounts:
     """Successes and units of control and treatment, each with a unit or more."""
 
     def __init__(
@@ -62,7 +62,7 @@ class Counts:
         """The evidence against the null; infinite when the null cannot give these counts."""
         return self.log_predicted - self._log_best(1.0 + test.null, test.side)
 
-    def cut(self, test: Test) -> Answer:
+    def cut(self, test: Test) -> LiftBounds:
         """The lifts not ruled out at the level of a test, and its verdict."""
         # Both ends of a two-sided set spend the whole level: at the true ratio one and the same
         # process bounds both (§2.4).
@@ -75,9 +75,9 @@ class Counts:
             upper = up(Fraction(end) - 1) if end < math.inf else None
         pieces = ((lower, upper),)
         if self.log_e(test) < needed:
-            return Answer(pieces, False)
+            return LiftBounds(pieces, False)
         above = self.lift is None or self.lift > test.null
-        return Answer(pieces, True, "higher" if above else "lower")
+        return LiftBounds(pieces, True, "higher" if above else "lower")
 
     def _end(self, needed: float, side: str) -> float:
         """The ratio nearest the estimate that is ruled out as too low ("greater") or too high."""

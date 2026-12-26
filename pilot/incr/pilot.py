@@ -27,7 +27,7 @@ from incr.reading import read, source_of, summary_of
 from incr.spec import Spec
 from incr.summary import Summary
 from incr.table_checks import check_table, known_control
-from incr.unit_table import Table
+from incr.unit_table import UnitTable
 
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
 FEWEST = 10  # units with a value, below which nothing is learned of how units differ
@@ -143,13 +143,13 @@ def _with_arm(data: object, spec: Spec) -> tuple[object, Spec]:
     return data, spec.replace(arm=column, control=ALONE)
 
 
-def _eligible(metric: Metric, control: str, valued: int, source: Summary | Table) -> float:
+def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitTable) -> float:
     """The share of control's units that a trigger picks and that have a value of the metric.
 
     A new experiment is to count its assigned units, whatever became of the others. A unit whose
     window is not over yet would have a value there.
     """
-    if isinstance(source, Table):
+    if isinstance(source, UnitTable):
         return valued / source.assigned().units[control]
     every = source.arms.units[control]
     picked = every if source.trigger is None else source.trigger.arms.units[control]
@@ -158,20 +158,20 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | Table
 
 
 def _shares(
-    metric: Metric, control: str, found: Mapping[str, object], source: Summary | Table
+    metric: Metric, control: str, found: Mapping[str, object], source: Summary | UnitTable
 ) -> dict[str, object]:
     """The share of units and of clusters that are analysed, and the size of a cluster assigned."""
     pilot = found["pilot"]
     share = _eligible(metric, control, pilot.units, source)
     if share == 1.0 or pilot.clusters is None:
         return {"eligible": share}
-    arms = source.assigned() if isinstance(source, Table) else source.arms
+    arms = source.assigned() if isinstance(source, UnitTable) else source.arms
     clusters = pilot.clusters / arms.clusters[control]
     size = found["cluster_size"] * clusters / share
     return {"eligible": share, "clusters_eligible": clusters, "cluster_size": size}
 
 
-def _pilot_table(data: object, spec: Spec) -> tuple[Table, str]:
+def _pilot_table(data: object, spec: Spec) -> tuple[UnitTable, str]:
     """The checked table, with an uptake column as one more metric, and its control arm."""
     data, spec = _with_arm(data, spec)
     uptake, log = getattr(spec.design, "uptake", None), _is_log(data)
@@ -205,7 +205,7 @@ def _gained(left: float, n: int) -> float:
     return math.sqrt(max(0.0, 1.0 - left * (n - 1) / (n - 2)))
 
 
-def _values(metric: Metric, table: Table, control: str) -> dict[str, np.ndarray]:
+def _values(metric: Metric, table: UnitTable, control: str) -> dict[str, np.ndarray]:
     """A metric's columns for the units of control with a value, and which `rows` they are."""
     found = table.values(None, metric)
     rows = np.flatnonzero(
@@ -325,7 +325,7 @@ def _clustered(
     }
 
 
-def _uptake(table: Table, control: str) -> float:
+def _uptake(table: UnitTable, control: str) -> float:
     """The share that took up because of the encouragement, the same in every treatment arm."""
     took = table.columns(table.metrics[-1])[table.metrics[-1].outcome]
     totals = np.bincount(table.arm, weights=took, minlength=len(table.arms))

@@ -19,13 +19,13 @@ from incr.metrics import Metric
 from incr.moments import Moments, bernoulli
 from incr.segments import MISSING
 from incr.warehouse.statement import Statement
-from incr.warehouse.units import as_float
+from incr.warehouse.units import as_float, without_nan
 
 NONE = ibis.null("float64")
 
 
 @dataclass(frozen=True, slots=True)
-class Request:
+class SumRequest:
     """The columns to sum over the units one metric uses; without a name, over all of them."""
 
     metric: Metric | None
@@ -43,17 +43,17 @@ def requests(
     uptake: str | None,
     *,
     clustered: bool,
-) -> list[Request]:
+) -> list[SumRequest]:
     """What to sum for the metrics, and for the uptake of all units. Of clusters, each total is
     divided by their size, which stands second as any denominator does.
     """
     size = (SIZE,) if clustered else ()
-    found = [Request(None, (UPTAKE, *size))] if uptake else []
+    found = [SumRequest(None, (UPTAKE, *size))] if uptake else []
     for metric in metrics:
         need = needs.get(metric.name, Needs())
         first, *others = dict.fromkeys(metric.columns if need.moments else metric.measured)
         own = (first, *(() if metric.kind == "ratio" else size), *others)
-        found.append(Request(metric, (*own, *need.columns)))
+        found.append(SumRequest(metric, (*own, *need.columns)))
     return found
 
 
@@ -63,7 +63,7 @@ class Sums:
     def __init__(
         self,
         query: Statement,
-        asked: Sequence[Request],
+        asked: Sequence[SumRequest],
         *,
         splits: Sequence[str],
         clustered: bool,
@@ -113,10 +113,7 @@ class Sums:
         the m-th request, `on<m>` for whether the unit counts and `has<m>` for whether it is used.
         """
         # NaN is no segment of its own: a cluster with units in it and in null would count twice.
-        columns = {
-            key: units[key].nullif(math.nan) if units[key].type().is_floating() else units[key]
-            for key in keys
-        }
+        columns = {key: without_nan(units[key]) for key in keys}
         if self.clustered:
             columns["cluster"] = units.cluster
         if self.means is not None:
@@ -138,13 +135,13 @@ class Sums:
                 columns |= {f"low{m}": has & low, f"high{m}": has & high}
         return units.select(**columns)
 
-    def _known(self, one: Request, name: str, units: object) -> object:
+    def _known(self, one: SumRequest, name: str, units: object) -> object:
         """Whether a unit has a value of a metric's own column."""
         if one.metric.missing == "zero":
             return ibis.literal(True)
         return units[f"value_{name}"].notnull()
 
-    def _column(self, one: Request, name: str, units: object) -> object:
+    def _column(self, one: SumRequest, name: str, units: object) -> object:
         """A column of a request with the metric's limits and its rule for covariates applied."""
         metric = one.metric
         if name == SIZE:
@@ -205,10 +202,10 @@ class Sums:
                     found[f"{word}{m}"] = moved
         return found
 
-    def _third(self, one: Request) -> bool:
+    def _third(self, one: SumRequest) -> bool:
         return self.clustered or (one.metric is not None and one.metric.kind == "ratio")
 
-    def _counted(self, one: Request) -> bool:
+    def _counted(self, one: SumRequest) -> bool:
         """Whether the first column holds zeros and ones, which are counted."""
         return one.metric is None or one.metric.kind == "conversion"
 
@@ -231,7 +228,7 @@ class Sums:
                 found[key] = found[key] + sums if key in found else sums
         return found
 
-    def _made(self, one: Request, m: int, row: Mapping) -> Moments:
+    def _made(self, one: SumRequest, m: int, row: Mapping) -> Moments:
         """The moments of one request in one group."""
         names, n = one.names, row[f"n{m}"]
         ones = None if self.clustered or not self._counted(one) else row[f"ones{m}"]
@@ -262,7 +259,7 @@ class Sums:
             (int(row[f"low{m}"] or 0), int(row[f"high{m}"] or 0)) if limited else None,
         )
 
-    def _check_held(self, one: Request, ref: tuple, products: tuple) -> None:
+    def _check_held(self, one: SumRequest, ref: tuple, products: tuple) -> None:
         """Refuse values so large that no float holds the sum of their squares."""
         squares = [products[j][j] for j in range(len(ref))]
         # Compensated sums turn an overflow into NaN; a covariate's gap is the only other NaN.
@@ -280,7 +277,7 @@ def number(units: object, name: str) -> object:
 
 
 def account(
-    units: object, asked: Sequence[Request], *, clustered: bool, by_day: bool
+    units: object, asked: Sequence[SumRequest], *, clustered: bool, by_day: bool
 ) -> dict[str, object]:
     """Of a group of units: how many were assigned and count, how many values of each column cannot
     be used, and how many units each request leaves out because their window is not over (§4).

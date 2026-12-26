@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from datetime import date, datetime, timedelta
 from numbers import Real
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from incr.errors import check_choice, refuse
 from incr.spec import Spec
@@ -82,7 +82,7 @@ class Exposures:
     def offset(self) -> timedelta:
         return timedelta(minutes=round(self.utc_offset * 60))
 
-    def units(self, spec: Spec | None = None, *, keep: str | Sequence[str] = ()) -> object:
+    def units(self, spec: Spec | None = None, *, keep: str | Sequence[str] = ()) -> Any:
         """An Ibis table with a row per enrolled unit, to read or to save.
 
         With the spec of a later `incr.analyze(<the table>, spec, arm=...)` it has the columns that

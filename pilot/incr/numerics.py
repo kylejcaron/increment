@@ -10,7 +10,6 @@ from fractions import Fraction
 from functools import partial
 from typing import NoReturn
 
-import numpy as np
 from scipy import special
 
 from incr.errors import refuse
@@ -87,7 +86,7 @@ def welch_df(se_one: float, df_one: float, se_other: float, df_other: float) -> 
     return (one + other) ** 2 / (one * one / df_one + other * other / df_other)
 
 
-# Tails, quantiles and intervals (§4.1, §12.1)
+# Tails, quantiles and intervals (§4.1)
 
 
 def p_value(z: float, df: float | None, side: str) -> float:
@@ -99,114 +98,15 @@ def p_value(z: float, df: float | None, side: str) -> float:
 
 
 def t_quantile(tail: float, df: float) -> float:
-    """The Student-t value with this upper tail: NaN outside the domain, infinity past the floats.
-
-    ArithmeticError in the two corners this procedure does not serve: df below about 1e-8, and a
-    quantile within rounding of the largest float.
+    """The Student-t value with this upper tail, for `df` of 1 or more; infinite for a tail below
+    1e-100, where SciPy can err.
     """
-    if not (0.0 < tail < 1.0 and df > 0.0):
-        return math.nan
-    if tail == 0.5:
-        return 0.0
-    if tail > 0.5:
-        return -t_quantile(1.0 - tail, df)
-    normal = -float(special.ndtri(tail))
-    # Below a quarter of a float's rounding unit the t and normal quantiles are the same float.
-    if math.isinf(df) or (
-        df > 0.5 and 0.5 * (-math.log1p(-0.5 / df) + normal * (normal / (df - 0.5))) <= UNIT / 4.0
-    ):
-        return normal
-    if df <= math.sqrt(UNIT):
-        raise ArithmeticError("t quantile at degrees of freedom this small")
-    if 2.0 * tail >= sys.float_info.min:
-        low = float(special.betaincinv(df / 2.0, 0.5, 2.0 * tail))
-        high = float(special.betainccinv(0.5, df / 2.0, 2.0 * tail))
-        if min(low, high) > sys.float_info.min:
-            quantile = math.sqrt(df) * math.sqrt(high) / math.sqrt(low)
-            if math.isfinite(quantile) and quantile > 0.0:
-                return quantile
-    return _far_quantile(tail, df, normal)
-
-
-def _far_quantile(tail: float, df: float, normal: float) -> float:
-    """The quantile from the logarithm of the tail, where the tail itself is not a normal float.
-
-    Safeguarded Newton steps on w = ln T, between the Normal quantile and the leading-order root.
-    """
-    log_tail = math.log(2.0 * tail)
-    leading = 0.5 * math.log(df) - (log_tail + _log_df_beta(df) - math.log(2.0)) / df
-    if abs(leading - LOG_LARGEST) <= 1e-10:
-        raise ArithmeticError("t quantile at the edge of the floats")
-    past = math.exp(min(math.log(df) - 2.0 * leading, 0.0))  # 1 - df / T^2 is 1 below this
-    if past < 1.0 and -0.5 * math.log1p(-past) <= UNIT:
-        return math.inf if leading > LOG_LARGEST else math.exp(leading)
-    target = math.log(tail)
-    error = UNIT * abs(target)
-    lower = math.log(normal) - 8.0 * UNIT * max(1.0, abs(math.log(normal)))
-    upper = min(leading + 8.0 * UNIT * max(1.0, abs(leading)), LOG_LARGEST)
-    w = min(upper, max(lower, math.log(normal) + 0.5))
-    for _ in range(128):
-        low, high, slope = _log_t_tail(w, df)
-        flattest = df * math.exp(-_softplus(math.log(df) - 2.0 * lower))  # least |slope| from here
-        if high < target - error:
-            upper = w
-        elif low > target + error:
-            lower = w
-        else:
-            radius = (max(target - low, high - target) + error) / flattest
-            lower, upper = max(lower, w - radius), min(upper, w + radius)
-        within = max(8.0 * UNIT * max(1.0, abs(w)), 4.0 * (high - low + 2.0 * error) / flattest)
-        if upper - lower <= within:
-            return math.exp((lower + upper) / 2.0)
-        step = w - ((low + high) / 2.0 - target) / slope
-        inside = lower < step < upper and abs(step - w) > math.ulp(w)
-        w = step if inside else (lower + upper) / 2.0
-    raise ArithmeticError("t quantile did not converge")
-
-
-def _log_t_tail(w: float, df: float) -> tuple[float, float, float]:
-    """Bounds on ln P(T > e^w), and its slope in w, from an alternating series (§12.1 step 3)."""
-    log_df = math.log(df)
-    log_x, log_y = -_softplus(2.0 * w - log_df), -_softplus(log_df - 2.0 * w)
-    base = (df / 2.0) * log_x - _log_df_beta(df) - 0.5 * log_y
-    total = term = upper = 1.0
-    for k in range(1, 128):
-        step = term * ((2.0 * k - 1.0) * math.exp(-2.0 * w)) * (df / (df + 2.0 * k))
-        if step >= term:
-            break
-        term = step
-        total += -term if k % 2 else term
-        if k % 2 == 0:
-            upper = total
-            continue
-        if total > 0.0 and upper - total <= 4.0 * UNIT * total:
-            rounding = 8.0 * UNIT * (abs(base) + abs(log_y) + k + 1.0)
-            spread = abs(log_df) + abs(2.0 * w - log_df)
-            rounding += 2.0 * UNIT * spread * (abs((df / 2.0) * log_x) + 1.0)
-            slope = -df * math.exp(log_y) / ((total + upper) / 2.0)
-            return base + math.log(total) - rounding, base + math.log(upper) + rounding, slope
-    raise ArithmeticError("the series of the t tail does not settle here")
-
-
-def _log_df_beta(df: float) -> float:
-    """ln(df B(df/2, 1/2))."""
-    if df < 128.0:
-        return math.log(df) + float(special.betaln(df / 2.0, 0.5))
-    square = 1.0 / (df * df)
-    series = 0.25 + square * (-1.0 / 24.0 + square * (1.0 / 20.0 - square * 17.0 / 112.0))
-    return 0.5 * (math.log(2.0 * math.pi) + math.log(df)) + series / df
-
-
-def _softplus(value: float) -> float:
-    return max(value, 0.0) + math.log1p(math.exp(-abs(value)))
+    return -float(special.stdtrit(df, tail)) if tail >= 1e-100 else math.inf
 
 
 def critical(tail: float, df: float | None) -> float:
     """The quantile an interval is built with; refused unless finite and positive."""
-    try:
-        found = -float(special.ndtri(tail)) if df is None else t_quantile(tail, df)
-    except ArithmeticError:
-        found = math.nan
+    found = -float(special.ndtri(tail)) if df is None else t_quantile(tail, df)
     if not 0.0 < found < math.inf:
         _beyond("tail", tail, "a larger alpha=, or fewer metrics and arms sharing it")
     return found
@@ -245,7 +145,7 @@ Ends = tuple[float | None, float | None]  # None: unbounded on that side
 def quadratic_set(a: Fraction, b: Fraction, c: Fraction) -> tuple[Ends, ...]:
     """The floats enclosing a x^2 + b x + c <= 0: no, one or two pieces, in order.
 
-    A finite end is the nearest float outside the piece; ArithmeticError when there is none.
+    A finite end is rounded once, out of the piece; ArithmeticError when no float is there.
     """
     if a == 0:
         if b == 0:
@@ -260,29 +160,10 @@ def quadratic_set(a: Fraction, b: Fraction, c: Fraction) -> tuple[Ends, ...]:
         spread = _decimal(discriminant).sqrt()
         # The root on b's side has no cancellation; the other follows from the product c / a.
         stable = -(_decimal(b) + spread.copy_sign(_decimal(b))) / 2
-        guesses = sorted((float(stable / _decimal(a)), float(_decimal(c) / stable)))
-
-    def end(guess: float, side: int) -> float:
-        """The float at or next to the root on that side of the middle, outside the set."""
-
-        def outside(x: float) -> bool:
-            if not math.isfinite(x):
-                raise ArithmeticError("a root is beyond the floats")
-            at = Fraction(x)
-            past = side * (at - middle) > 0  # on this root's side of the middle
-            value = a * at * at + b * at + c
-            return past and value >= 0 if a > 0 else not past or value >= 0
-
-        away = side * math.inf if a > 0 else -side * math.inf
-        while not outside(guess):
-            guess = math.nextafter(guess, away)
-        while outside(inward := math.nextafter(guess, -away)):
-            guess = inward
-        return guess
-
-    low, high = end(guesses[0], -1), end(guesses[1], 1)
+        low, high = sorted((Fraction(stable / _decimal(a)), Fraction(_decimal(c) / stable)))
     if a > 0:
-        return ((low, high),)
+        return ((down(low), up(high)),)
+    low, high = up(low), down(high)
     if low >= high:
         raise ArithmeticError("the two pieces cannot be told apart")
     return ((None, low), (high, None))
@@ -310,7 +191,7 @@ def fieller_p_value(
     null: float,
     side: str,
 ) -> float:
-    """The p-value that matches `fieller_set`, rounded up (§4.2 step 6); `df` None is Normal."""
+    """The p-value that matches `fieller_set` (§4.2 step 6); `df` None is Normal."""
     at = Fraction(null)
 
     def statistic(ratio: Fraction) -> Fraction | None:
@@ -334,20 +215,9 @@ def fieller_p_value(
     square = min((value for value in least if value is not None), default=None)
     if not square:
         return 0.0 if square is None else 1.0
-    near = square < 256 or df is None
     with localcontext(Context(prec=DIGITS)):
-        if not near:
-            log_z = math.nextafter(float(_decimal(square).ln() / 2), -math.inf)
-        else:
-            z = float(_decimal(square).sqrt())
-            z = math.nextafter(z, 0.0) if Fraction(z) ** 2 > square else z
-    # NumPy's logarithm, because the C library's can differ from today's in the last digit.
-    if df is None:
-        log_tail = float(special.log_ndtr(-z))
-    else:
-        log_tail = float(np.log(special.stdtr(df, -z))) if near else _log_t_tail(log_z, df)[1]
-    sides = math.log(2.0) if side == "two-sided" else 0.0
-    return min(1.0, math.nextafter(math.exp(min(0.0, sides + log_tail)), math.inf))
+        z = float(_decimal(square).sqrt())
+    return min(1.0, p_value(z, df, "two-sided" if side == "two-sided" else "greater"))
 
 
 def gap_skewness(skewness: float, one: int, other: int) -> float:

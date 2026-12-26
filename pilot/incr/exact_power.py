@@ -17,7 +17,7 @@ from scipy import special
 from scipy.optimize import brentq
 
 from incr.closed_form import MOST_UNITS as MOST_ASSIGNED
-from incr.closed_form import Arms, Effects, Model, NoEffect, Shift, first_whole
+from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan, first_whole
 from incr.compare import DENSE
 from incr.errors import refuse
 from incr.exact import (
@@ -98,7 +98,9 @@ def _span(n: int, p: float) -> tuple[int, np.ndarray]:
 class _Decisions:
     """The analysis's decisions at two analysed sizes, each pair's found once."""
 
-    def __init__(self, model: Model, control: int, treatment: int, *, rough: bool = False) -> None:
+    def __init__(
+        self, model: PlannedTest, control: int, treatment: int, *, rough: bool = False
+    ) -> None:
         self.model, self.n_c, self.n_t = model, control, treatment
         self.rough = rough  # a Normal law in place of the exact tail, to propose a size
         self.ratio, self.tail = 1.0 + model.test.null, model.test.tail
@@ -108,7 +110,7 @@ class _Decisions:
         if model.counted == "auto":
             needed = DENSE[1] * critical(self.tail, None) ** 4
             self.large = max(DENSE[0], math.ceil(needed))
-        self.rows: dict[tuple[str, int], _Row] = {}
+        self.rows: dict[tuple[str, int], _ControlCount] = {}
         # Whether the exact test can tell a level this strict with this many units.
         known = max(control, treatment) <= MOST_UNITS and (self.beta >= 1e-9 or control == 1)
         filled = self.tail - self.beta <= rounding_margin(1, control, treatment)
@@ -140,7 +142,7 @@ class _Decisions:
         row = self.rows.get((side, x_c))
         near = None
         if row is None:
-            row = self.rows[side, x_c] = _Row(self, side, x_c)
+            row = self.rows[side, x_c] = _ControlCount(self, side, x_c)
             near = self._near(side, x_c)
         return row.rejects(treated, near)
 
@@ -165,7 +167,7 @@ class _Decisions:
         return up & ("greater" in self.sides), down & ("less" in self.sides)
 
 
-class _Row:
+class _ControlCount:
     """The exact test's decisions toward one side at one control count.
 
     The p-value falls (or rises) with treatment's count, so a clear answer at one count settles all
@@ -375,7 +377,7 @@ def _around(n: int, low: float, high: float) -> tuple[int, int]:
 # Power by summing over the counts (§2.10)
 
 
-class _Sums:
+class _Powers:
     """The powers of one plan against any treatment rate, and bounds on them between two."""
 
     def __init__(self, test: _Decisions, rate: float) -> None:
@@ -488,14 +490,14 @@ def _heaviest(
 # One plan
 
 
-class _Plan:
+class _CountedPlan:
     """A conversion's plan at its sizes: by formula where the counts are surely large (§2.9)."""
 
-    def __init__(self, arms: Arms, *, rough: bool = False) -> None:
+    def __init__(self, arms: SizedPlan, *, rough: bool = False) -> None:
         self.arms, self.model = arms, arms.model
         control, treatment = map(int, arms.analysed)
         self.test = _Decisions(arms.model, control, treatment, rough=rough)
-        self.sums: _Sums | None = None
+        self.sums: _Powers | None = None
 
     def treated(self, shift: Shift) -> float:
         """Treatment's true rate."""
@@ -519,14 +521,14 @@ class _Plan:
         """Whether the closed form plans it."""
         return self.large(rate) and self.pairs(rate) > FEW_PAIRS
 
-    def power(self, shift: Shift, sums: _Sums | None = None) -> Power:
+    def power(self, shift: Shift, sums: _Powers | None = None) -> Power:
         """The power against one shift; `sums` holds the pairs a search has decided."""
         rate = self.treated(shift)
         if self.by_formula(rate):
             found = self.arms.power(shift)
             return Power(found, found, "asymptotic")
         if sums is None:
-            sums = self.sums = self.sums or _Sums(self.test, self.model.average)
+            sums = self.sums = self.sums or _Powers(self.test, self.model.average)
         return sums.power(rate)
 
     def check(self) -> None:
@@ -540,7 +542,7 @@ class _Plan:
             refuse_pairs(self.test, pairs)
 
 
-def _by_estimate(model: Model) -> str:
+def _by_estimate(model: PlannedTest) -> str:
     """The route around the exact test: the same rate, planned as a mean."""
     spread = math.sqrt(model.average * (1.0 - model.average))
     return f"incr.Baseline.mean({model.average:g}, {spread:.6g})"
@@ -565,9 +567,9 @@ def refuse_level(test: _Decisions) -> NoReturn:
     refuse("out_of_range", field="alpha", value=test.model.test.level, route=route, reason=reason)
 
 
-def power(arms: Arms, shift: Shift) -> Power:
+def power(arms: SizedPlan, shift: Shift) -> Power:
     """The power of a conversion's plan against one shift."""
-    plan = _Plan(arms)
+    plan = _CountedPlan(arms)
     plan.check()
     try:
         return plan.power(shift)
@@ -578,9 +580,9 @@ def power(arms: Arms, shift: Shift) -> Power:
 # The smallest effect (§2.11)
 
 
-def smallest_effect(arms: Arms) -> tuple[float, Power]:
+def smallest_effect(arms: SizedPlan) -> tuple[float, Power]:
     """The lift nearest the null whose power surely reaches the target."""
-    plan = _Plan(arms)
+    plan = _CountedPlan(arms)
     plan.check()
     search = _EffectSearch(plan)
     lift = search.by_formula()
@@ -595,9 +597,9 @@ class _EffectSearch(Effects):
     Power has steps, so a stretch is left only when no effect in it can reach the target.
     """
 
-    def __init__(self, plan: _Plan) -> None:
+    def __init__(self, plan: _CountedPlan) -> None:
         super().__init__(plan.arms)
-        self.plan, self.sums = plan, _Sums(plan.test, plan.model.average)
+        self.plan, self.sums = plan, _Powers(plan.test, plan.model.average)
         self.steps = 0
         self.unresolved: float | None = None  # where a stretch begins that may hold the answer
         self.passed = False  # a stretch whose power the budget leaves on both sides of the target
@@ -736,7 +738,9 @@ def _apart(effect: float) -> float:
 # The sample size (§2.12)
 
 
-def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power, str | None] | None:
+def smallest_size(
+    model: PlannedTest, lift: float, shift: Shift
+) -> tuple[SizedPlan, Power, str | None] | None:
     """The size where the search first finds the power beside a size without it, and its `set_by`.
 
     None when no arms small enough to find have it.
@@ -746,11 +750,11 @@ def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power,
         return None
     rate = min(1.0, math.exp(math.log(model.average) + shift.log_ratio))
 
-    def arms(n: int) -> Arms:
-        return Arms(model, model.control_beside(n), n)
+    def arms(n: int) -> SizedPlan:
+        return SizedPlan(model, model.control_beside(n), n)
 
-    def plan(n: int) -> _Plan:
-        return _Plan(arms(n))
+    def plan(n: int) -> _CountedPlan:
+        return _CountedPlan(arms(n))
 
     most = _largest_size(model, rate, plan)
     start = min(max(start, model.least), most)
@@ -758,7 +762,7 @@ def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power,
 
     def evaluate(n: int, *, rough: bool = False) -> Power:
         try:
-            return _Plan(arms(n), rough=rough).power(shift)
+            return _CountedPlan(arms(n), rough=rough).power(shift)
         except _Unanswered:
             return UNKNOWN
 
@@ -787,7 +791,7 @@ def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power,
     refuse("out_of_range", field="power", value=model.target, route=route, reason=reason)
 
 
-def _start(model: Model, lift: float, shift: Shift) -> int | None:
+def _start(model: PlannedTest, lift: float, shift: Shift) -> int | None:
     """The closed form's size at the two rates, without the test's smaller refinements."""
     beyond = critical(model.test.tail, None)
     if model.test.side != "two-sided":
@@ -819,7 +823,7 @@ def _start(model: Model, lift: float, shift: Shift) -> int | None:
     return math.ceil(max(2, math.ceil(math.exp(size) * share)) / model.eligible)
 
 
-def _largest_size(model: Model, rate: float, plan: Callable[[int], _Plan]) -> int:
+def _largest_size(model: PlannedTest, rate: float, plan: Callable[[int], _CountedPlan]) -> int:
     """The largest size to try: where counts are surely large, or the last the exact test serves."""
     under_null = min(1.0, (1.0 + model.test.null) * model.average)
 
@@ -836,7 +840,7 @@ def _largest_size(model: Model, rate: float, plan: Callable[[int], _Plan]) -> in
 
 
 def _crossing(
-    model: Model,
+    model: PlannedTest,
     power_at: Callable[[int], tuple[float, bool]],
     n: int,
     most: int,

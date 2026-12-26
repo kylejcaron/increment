@@ -24,6 +24,7 @@ from incr.sample_ratio import ALPHA, check_arms
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
 from incr.spec import Given, Spec, unmeasured
+from incr.table_checks import check_table
 from incr.tables import aligned, as_frame, as_text
 
 MOST = 2**53  # units a count may hold: beyond it a float skips whole numbers
@@ -161,7 +162,8 @@ def arm_sizes(
         route = "allocation=<the share of every arm, control included>"
         refuse("invalid_option", field="allocation", value=allocation, route=route)
     found = _counts(counts, design.allocation)
-    return _tested("arm_sizes", _drawn(found, design.allocation), alpha=alpha, once=once)
+    arms = Arms(found, shares=design.allocation, scheme=design.scheme)
+    return _tested("arm_sizes", arms, alpha=alpha, once=once)
 
 
 def by_day(
@@ -222,10 +224,6 @@ def by_day(
     return Health(tuple(rows), str(frame.implementation))
 
 
-def _drawn(units: Mapping[str, int], shares: Mapping[str, float]) -> Arms:
-    return Arms(units, shares=shares, scheme="independent")
-
-
 def _tested(
     name: str, arms: Arms, *, alpha: float = ALPHA, once: bool = False, segment: str | None = None
 ) -> Check:
@@ -251,23 +249,13 @@ def _tested(
 
 def _by_segment(data: object, spec: Spec, assigned: Arms) -> list[Check]:
     """The same test in every segment; each gets its part of the chance of a false alarm."""
-    frame = open_table(data)
-    if spec.date is not None:  # what a unit's rows say of it was checked to agree
-        frame = frame.select(spec.unit, spec.arm, spec.by).unique()
-    arms = split(frame[spec.arm], frame[spec.arm].is_null())
-    column = frame[spec.by]
-    column = column.fill_nan(None) if column.dtype.is_float() else column
-    segments = split(column, column.is_null())
-    cells = segments.place * len(arms.labels) + arms.place
-    sizes = np.bincount(cells, minlength=len(segments.labels) * len(arms.labels))
-    rows = []
-    for segment, held in zip(segments.labels, sizes.reshape(-1, len(arms.labels)), strict=True):
-        units = dict.fromkeys(assigned.units, 0) | dict(
-            zip(arms.labels, held.tolist(), strict=True)
-        )
-        level = ALPHA / len(segments.labels)
-        drawn = _drawn(units, assigned.shares)
-        rows.append(_tested("arm_sizes", drawn, alpha=level, segment=segment))
+    table = check_table(data, spec, {}, (spec.by,), control=None)
+    segments, rows = table.in_segments(table.splits[spec.by]), []
+    for segment, held in segments.items():
+        counts = dict.fromkeys(assigned.units, 0) | held
+        clusters = None if assigned.clusters is None else counts
+        arms, level = replace(assigned, units=counts, clusters=clusters), ALPHA / len(segments)
+        rows.append(_tested("arm_sizes", arms, alpha=level, segment=segment))
     return rows
 
 

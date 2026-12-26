@@ -317,7 +317,7 @@ def logged(users: pl.DataFrame, **given: object) -> incr.Exposures:
     )
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.integration
 def test_a_warehouse_gives_the_page_its_table_would():
     metrics = [incr.mean("spend", role="primary", better="higher")]
     plan = incr.Spec(control="old", design=HALVES, metrics=metrics, alpha=0.1)

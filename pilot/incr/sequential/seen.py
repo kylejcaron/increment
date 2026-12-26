@@ -84,12 +84,11 @@ def _refuse_table(first: int, last: int, entered: np.ndarray) -> NoReturn:
     """Refuse by places in the order of arrival, and the dates there: no single unit is known, and no
     id is said.
     """
-    route = "previous=<an earlier look, to continue from there>, or data=<the table with what the"
-    route += (
-        " look before read, uncorrected, and the new units after>, or, if the change has nothing"
+    route = (
+        "previous=<an earlier look, to continue from there>, or data=<the table with what the look "
+        "before read, uncorrected, and the new units after>, or, if the change has nothing to do "
+        "with the results, the same plan without previous= (see incr.explain('changed_look'))"
     )
-    route += " to do with the results, the same plan without previous= (see"
-    route += " incr.explain('changed_look'))"
     details = {"first_unit": first, "last_unit": last}
     here, when = entered[first - 1 : last], ""
     days = [DAY.match(str(value)) for value in (*here[:1], *here[-1:])]
@@ -98,8 +97,8 @@ def _refuse_table(first: int, last: int, entered: np.ndarray) -> NoReturn:
         one, other = days[0][0], days[1][0]
         when = f", who entered on {one}" if one == other else f", who entered {one} to {other}"
     reason = (
-        f"of units {first} to {last} of the look before, by arrival{when}, one has changed or gone"
+        f"of units {first} to {last} of the look before, by arrival{when}, one has changed or gone "
+        "or another came between, as when the day of that look was not over"
     )
-    reason += " or another came between, as when the day of that look was not over"
     value = "a changed table"
     refuse("changed_look", field="data", value=value, route=route, reason=reason, details=details)

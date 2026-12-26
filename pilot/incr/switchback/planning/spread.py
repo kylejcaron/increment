@@ -9,18 +9,19 @@ from typing import ClassVar
 
 import numpy as np
 
-from incr.errors import check_fraction, check_number
+from incr.errors import check_fraction, check_number, refuse
 from incr.metrics import Metric
 from incr.numerics import scaled_root
 from incr.pilot import raised
 from incr.spec import Spec
-from incr.switchback.declare import LAWS, Declared, named
+from incr.switchback.api import reduced
+from incr.switchback.declare import Declared, check_law, named
 from incr.switchback.estimate import estimate, replicates, window_spreads
 from incr.switchback.numeric import Exact
 from incr.switchback.planning.closed import Noise, Orders, Windows
 from incr.switchback.planning.unusable import CONTROL, check_size
 from incr.switchback.schedule import unsupported_positions
-from incr.switchback.types import Law, Measure, Panel, refuse
+from incr.switchback.types import Law, Panel, PeriodValues
 
 LAW_WORDS = {"bernoulli_window": "coin per window", "fixed_count": "fixed count"}
 ByArm = float | Mapping[str, float]  # one number for every treatment arm, or arm -> number
@@ -255,8 +256,6 @@ def _schedule(law: Law, arm: str) -> dict[str, object]:
 
 def baseline(data: object, metric: Metric, spec: Spec) -> Baseline:
     """The baseline of a pilot that ran under a schedule: what `incr.Baseline.from_data` gives."""
-    from incr.switchback.api import reduced  # which has this function for the core to find
-
     panel = reduced(data, metric, spec)
     law, measure = panel.law, panel.measures[0]
     if measure.covariate is not None:
@@ -283,7 +282,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> Baseline:
     )
 
 
-def _orders(panel: Panel, measure: Measure, arm: str) -> Orders:
+def _orders(panel: Panel, measure: PeriodValues, arm: str) -> Orders:
     """The spread of the pilot's own contrasts, exactly and as it was measured (§1.3)."""
     law = panel.law
     if len(law.treatments) > 1 and (positions := unsupported_positions(panel, arm)):
@@ -329,7 +328,9 @@ def _with_rate(noise: Noise, law: Law, arm: str, rate: Fraction, averaged: int) 
     return Noise(noise.still, noise.slope + treated * (1 - 2 * rate), noise.curve - treated)
 
 
-def _cycles_apart(panel: Panel, measure: Measure, arm: str) -> tuple[list[Fraction], list[float]]:
+def _cycles_apart(
+    panel: Panel, measure: PeriodValues, arm: str
+) -> tuple[list[Fraction], list[float]]:
     """The contrast and the weight of every cycle, unit after unit."""
     units, cycles, periods = panel.arms.shape
     shape = units * cycles, 1, periods
@@ -352,7 +353,7 @@ def _noise(contrasts: Sequence[Fraction], weights: Sequence[float], groups: int 
     return Noise(square * Fraction(scale) ** 2, 2 * across * Fraction(scale), weight)
 
 
-def _windows(panel: Panel, measure: Measure, arm: str) -> Windows:
+def _windows(panel: Panel, measure: PeriodValues, arm: str) -> Windows:
     """The spread of the pilot's windows about their own series' mean, by arm (§1.4)."""
     found = estimate(panel, measure, arm)
     if found.reason == "too_few_windows":
@@ -409,9 +410,7 @@ def _past_sd(tops: np.ndarray, bottoms: np.ndarray | None, length: int, *, share
 
 def _law(law: object, name: str | None, what: str) -> Law:
     """The law with its arms named, refused when it is of another kind than `name`."""
-    if type(law) not in LAWS.values():
-        route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
-        refuse("invalid_option", field="law", value=law, route=route)
+    check_law(law)
     if name not in (None, law.name):
         others = {
             "coin": "Baseline.windows(law, <sd>)",

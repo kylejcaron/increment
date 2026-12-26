@@ -8,6 +8,7 @@ from narwhals.dependencies import is_ibis_table
 
 from incr.cells import Arms, Cell, Key, Needs, Reading
 from incr.columns import open_table
+from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.numerics import nearest
 from incr.plan import first_test
@@ -16,7 +17,7 @@ from incr.switchback import row, schedule
 from incr.switchback.estimate import estimate
 from incr.switchback.panel import read_panel, with_forecasts
 from incr.switchback.schedule import Schedule, admit, counts, windows
-from incr.switchback.types import Estimate, Panel, refuse
+from incr.switchback.types import Panel, SwitchbackEstimate
 
 # Columns of a default frame that no switchback ever fills (API.md journey 6).
 unfilled = ("treatment",)
@@ -24,7 +25,7 @@ unfilled = ("treatment",)
 # Keywords of `analyze` that ask for an analysis no switchback has.
 UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
 OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "cap": None, "floor": None}
-OPTIONS |= {"method": None, "margin_lift": None}
+OPTIONS |= {"method": None}
 
 
 def check(spec: Spec) -> None:
@@ -53,18 +54,9 @@ def _check_metric(metric: Metric, design: Schedule) -> None:
     for name, unset in OPTIONS.items():
         if (value := getattr(metric, name)) != unset:
             reason = "a switchback has no estimate with it"
-            route = f"{call} without {name}="
-            if name == "margin_lift":
-                route = (
-                    written(metric, "margin_diff=<a loss in its units>") + " without margin_lift="
-                )
-                reason = "a switchback is tested on the difference"
-            shown = getattr(value, "kind", value)
+            route, shown = f"{call} without {name}=", getattr(value, "kind", value)
             refuse("unsupported", field=name, value=shown, route=route, reason=reason)
-    if metric.role == "secondary":
-        reason = "a switchback selects no metrics together"
-        route = f"{call} without role=, or as a primary"
-        refuse("unsupported", field="role", value=metric.role, route=route, reason=reason)
+    check_judged(metric)
     if metric.adjusted and (metric.kind != "mean" or len(metric.covariates) > 1):
         reason = "a forecast adjusts a mean, one forecast each"
         value, route = ", ".join(metric.covariates), f"{call} without covariate="
@@ -84,6 +76,18 @@ def _check_metric(metric: Metric, design: Schedule) -> None:
         if column in used:
             reason, route = f"it is the {used[column]} column", written(metric, other=column)
             refuse("conflicting_option", field="metrics", value=column, route=route, reason=reason)
+
+
+def check_judged(metric: Metric) -> None:
+    """Refuse a role or a margin that no switchback has a test for."""
+    if metric.margin_lift is not None:
+        route = written(metric, "margin_diff=<a loss in its units>") + " without margin_lift="
+        reason, value = "a switchback is tested on the difference", metric.margin_lift
+        refuse("unsupported", field="margin_lift", value=value, route=route, reason=reason)
+    if metric.role == "secondary":
+        reason = "a switchback selects no metrics together"
+        route = f"{written(metric)} without role=, or as a primary"
+        refuse("unsupported", field="role", value=metric.role, route=route, reason=reason)
 
 
 def _check_missing(metric: Metric, design: Schedule) -> None:
@@ -178,7 +182,7 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     return found
 
 
-def _level(found: Estimate) -> float | None:
+def _level(found: SwitchbackEstimate) -> float | None:
     """Control's average, where the estimate comes with one that a float holds."""
     return None if found.control is None or found.point is None else nearest(found.control.level)
 

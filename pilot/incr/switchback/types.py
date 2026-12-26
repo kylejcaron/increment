@@ -1,18 +1,16 @@
-"""What the switchback modules pass to each other, and the refusals only a switchback makes.
+"""What the switchback modules pass to each other.
 
-A table becomes a Panel, one metric and arm of it an Estimate, and a test of that a row. Section
-numbers in this folder are those of pilot/switchback-method.md.
+A table becomes a Panel, one metric and arm of it a SwitchbackEstimate, a test of that a row.
+Section numbers in this folder are those of pilot/switchback-method.md.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import NamedTuple, NoReturn
+from typing import NamedTuple
 
 import numpy as np
 
-from incr import errors
-from incr.errors import IncrError, InvalidData, OutOfRange
 from incr.switchback.numeric import Exact
 
 
@@ -61,7 +59,7 @@ class Gap(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Measure:
+class PeriodValues:
     """One metric as exact period values, each an array over unit, cycle and period (§1.2, §3)."""
 
     name: str
@@ -86,7 +84,7 @@ class Panel:
     units: tuple[str, ...]  # the roster in text order
     cycles: int  # per unit
     arms: np.ndarray  # of each unit, cycle and period: 0 is control, i is treatments[i - 1]
-    measures: tuple[Measure, ...] = ()  # in declared order
+    measures: tuple[PeriodValues, ...] = ()  # in declared order
     outside: tuple[int, int] | None = None  # events before the first step and after the last
     source: str | None = None  # the warehouse tables read; None for tables in memory
 
@@ -107,7 +105,7 @@ class Control(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
-class Estimate:
+class SwitchbackEstimate:
     """One metric and arm against control, before it is known at which level it is tested."""
 
     method: str
@@ -120,35 +118,3 @@ class Estimate:
     denominators: tuple[tuple[str, Fraction, float], ...] = ()
     # of a ratio, by arm: the relative variance of the mean denominator and its df
     adjusts: bool = False  # a ratio or a forecast-adjusted mean: neither gives a lift
-
-
-# The refusals the core has no code for: code -> class. Each names what the data must hold.
-CODES: dict[str, type[IncrError]] = {
-    "invalid_labels": InvalidData,  # a unit or arm label is null, empty or not text
-    "invalid_steps": InvalidData,  # cycles, periods or steps are not the expected whole numbers
-    "invalid_schedule": InvalidData,  # periods repeated, missing, or a cycle with the wrong arms
-    "missing_assignment": InvalidData,  # the log lacks the arm of a declared period
-    "unmatched_rows": InvalidData,  # rows off the schedule, repeated, or with another arm
-    "invalid_times": InvalidData,  # event times are null, no timestamps or all off the calendar
-    "invalid_forecast": InvalidData,  # not one number per period, made before the assignment
-    "too_few_units": InvalidData,  # one unit, where units are what is independent
-    "implausible_split": InvalidData,  # the realised orders contradict the declared probability
-    "unsupported_schedule": InvalidData,  # the schedule cannot support the comparison
-    "too_many_orders": OutOfRange,  # a cycle has more orders than one draw can address
-}
-
-
-def refuse(
-    code: str,
-    *,
-    field: str,
-    value: object,
-    route: str,
-    reason: str | None = None,
-    details: Mapping[str, object] | None = None,
-) -> NoReturn:
-    """Refuse with a code of this unit, or of the core; the rules of `errors.refuse` hold."""
-    if code not in CODES:
-        errors.refuse(code, field=field, value=value, route=route, reason=reason, details=details)
-    shown = errors.plain(value)
-    raise CODES[code](code, field=field, value=shown, route=route, reason=reason, details=details)

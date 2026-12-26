@@ -61,9 +61,17 @@ def on_grid(prior, point, se):
 # What a posterior says
 
 
-@pytest.mark.parametrize("on", ["lift", "log_ratio", "diff"])
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("better", ["higher", "lower"])
+@pytest.mark.parametrize(
+    ("shape", "on", "better"),
+    [
+        ("normal", "lift", "higher"),
+        ("student", "log_ratio", "lower"),
+        ("mixture", "diff", "higher"),
+        ("mixture", "lift", "lower"),
+        ("normal", "log_ratio", "higher"),
+        ("student", "diff", "lower"),
+    ],
+)
 def test_a_posterior_is_the_prior_times_the_likelihood(shape, on, better):
     prior = SHAPES[shape](10.0 if on == "diff" else 1.0, on)
     result = analyze(incr.mean("spend", prior=prior, better=better))

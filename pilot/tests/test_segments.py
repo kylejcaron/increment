@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date
+from functools import cache
 
 import incr
 import numpy as np
@@ -46,15 +47,15 @@ USERS = users()
 METRICS = [incr.mean("spend"), incr.ratio("spend", "orders"), incr.conversion("bought")]
 SPEC = incr.Spec(arm="variant", control="a", metrics=METRICS)
 ALONE = SPEC.replace(metrics=METRICS[:1], segment_correction="none")
-LIBRARIES = {
-    "polars": pl.DataFrame,
-    "pandas": pl.DataFrame.to_pandas,
-    "pyarrow": pl.DataFrame.to_arrow,
-}
 
 
 def analyze(data=USERS, spec=SPEC, **given):
     return incr.analyze(data, spec, **({"by": "country"} | given))
+
+
+@cache
+def usual():
+    return analyze()
 
 
 def changed(where, **values):
@@ -68,43 +69,42 @@ def changed(where, **values):
 # Which segments, and in which order
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
-@pytest.mark.parametrize(
-    ("values", "segments"),
-    [
-        ([10, 9, 2], ["2", "9", "10"]),
-        ([10.0, 2.5, None], ["2.5", "10", "__null__"]),
-        ([10.0, 2.5, float("nan")], ["2.5", "10", "__null__"]),
-        ([True, False, True], ["false", "true"]),
-        (["b", "B", None], ["B", "__null__", "b"]),
-        (["10", "9", "x"], ["9", "10", "x"]),
-        ([date(2025, 2, 1), date(2025, 1, 9), None], ["2025-01-09", "2025-02-01", "__null__"]),
-    ],
-)
-def test_a_segment_is_each_value_in_order_and_no_value_is_one_too(library, values, segments):
-    table = pl.DataFrame({"key": values * 8, "arm": (["a"] * 3 + ["b"] * 3) * 4, "y": range(24)})
-    if isinstance(values[0], date) and library == "pandas":
-        table = table.with_columns(pl.col("key").cast(pl.String))  # pandas has times, no days
-    data = LIBRARIES[library](table)
-    result = incr.analyze(data, arm="arm", control="a", metrics=[incr.mean("y")], by="key")
-    assert [row.segment for row in result.rows] == segments
-    assert sum(row.n_control + row.n_treatment for row in result.rows) == 24
-    assert result.row(segment=values[0]).segment == incr.design.label(values[0])
+SEGMENTS = [
+    ([10, 9, 2], ["2", "9", "10"]),
+    ([10.0, 2.5, None], ["2.5", "10", "__null__"]),
+    ([10.0, 2.5, float("nan")], ["2.5", "10", "__null__"]),
+    ([True, False, None], ["__null__", "false", "true"]),
+    (["b", "B", None], ["B", "__null__", "b"]),
+    (["10", "9", "x"], ["9", "10", "x"]),
+    ([date(2025, 2, 1), date(2025, 1, 9), None], ["2025-01-09", "2025-02-01", "__null__"]),
+]
+
+
+def test_a_segment_is_each_value_in_order_and_no_value_is_one_too(library):
+    for values, segments in SEGMENTS:
+        key = pl.Series("key", values * 8)
+        table = pl.DataFrame({"key": key, "arm": (["a"] * 3 + ["b"] * 3) * 4, "y": range(24)})
+        if key.dtype == pl.Date and not isinstance(library(table), pl.DataFrame | pa.Table):
+            table = table.with_columns(key.cast(pl.String))  # pandas has times, no days
+        given = {"arm": "arm", "control": "a", "metrics": [incr.mean("y")], "by": "key"}
+        result = incr.analyze(library(table), **given)
+        assert [row.segment for row in result.rows] == segments
+        assert sum(row.n_control + row.n_treatment for row in result.rows) == 24
+        assert result.row(segment=values[0]).segment == incr.design.label(values[0])
 
 
 def test_a_category_without_units_is_no_segment():
     countries = pl.Enum(["eu", "us", "apac", "mars"])
     result = analyze(USERS.with_columns(pl.col("country").cast(countries)))
-    assert result.rows == analyze().rows
+    assert result.rows == usual().rows
     assert {row.segment for row in result.rows} == {"apac", "eu", "us"}
 
 
 # Whose units
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
-def test_a_segments_row_is_the_comparison_of_its_own_units(library):
-    result = analyze(LIBRARIES[library](USERS), segment_correction="none")
+def test_a_segments_row_is_the_comparison_of_its_own_units():
+    result = analyze(segment_correction="none")
     keys = [(row.metric, row.segment, row.arm) for row in result.rows]
     assert keys == [
         (metric.name, segment, arm)
@@ -129,7 +129,7 @@ def test_a_unit_that_reads_single_users_gets_the_segment_of_each():
 
 
 def test_neither_the_order_of_rows_nor_a_far_offset_moves_a_difference():
-    assert analyze(USERS.sample(fraction=1.0, shuffle=True, seed=1)).rows == analyze().rows
+    assert analyze(USERS.sample(fraction=1.0, shuffle=True, seed=1)).rows == usual().rows
     spend = pl.col("spend").round(3)
     near, far = (analyze(USERS.with_columns(spend + offset), ALONE).rows for offset in (0, 2**30))
     for row, moved in zip(near, far, strict=True):
@@ -137,22 +137,24 @@ def test_neither_the_order_of_rows_nor_a_far_offset_moves_a_difference():
 
 
 def test_a_summary_serves_every_split_it_was_asked_for_also_in_parts():
-    whole = incr.summarize(USERS, SPEC, by=["country", "plan"])
+    spec = SPEC.replace(metrics=METRICS[:2])
+    whole = incr.summarize(USERS, spec, by=["country", "plan"])
     parts = [
-        incr.summarize(part, SPEC, by=["country", "plan"])
+        incr.summarize(part, spec, by=["country", "plan"])
         for part in (USERS[:100], USERS.filter(country="us")[:0], USERS[100:])
     ]
     added = parts[0] + parts[1] + parts[2]
     for by in ("country", "plan", None):
-        want = analyze(by=by).rows
-        assert analyze(whole, by=by).rows == want
-        for row, same in zip(want, analyze(added, by=by).rows, strict=True):
+        want = analyze(spec=spec, by=by).rows
+        assert analyze(whole, spec, by=by).rows == want
+        for row, same in zip(want, analyze(added, spec, by=by).rows, strict=True):
             assert (row.metric, row.segment, row.arm) == (same.metric, same.segment, same.arm)
             assert (row.effect, row.effect_upper, row.p_value) == pytest.approx(
                 (same.effect, same.effect_upper, same.p_value), rel=1e-10
             )
-    kept = incr.summarize(USERS, SPEC.replace(by="plan"))
-    assert incr.analyze(kept, SPEC.replace(by="plan")).rows == analyze(by="plan").rows
+    spec = spec.replace(by="plan")
+    kept = incr.summarize(USERS, spec)
+    assert incr.analyze(kept, spec).rows == incr.analyze(USERS, spec).rows
 
 
 STORES = pl.concat([USERS] * 3).with_columns(
@@ -383,7 +385,7 @@ def test_a_summary_tells_of_a_skewed_denominator():
 
 
 def test_the_segment_is_a_key_of_the_frame_the_row_and_the_file(tmp_path):
-    result = analyze()
+    result = usual()
     assert result.to_frame().columns[:3] == ["metric", "segment", "arm"]
     assert len(result.to_frame().columns) == 12
     assert result.row(metric="spend", segment="us", arm="b") in result.rows
@@ -402,27 +404,22 @@ FAULTS = {
     "no such column": (
         lambda: analyze(by="region"),
         *("unknown_column", "by"),
-        analyze,
+        usual,
     ),
     "a list in every row": (
         lambda: analyze(USERS.with_columns(tags=pl.concat_list("plan")), by="tags"),
         *("invalid_option", "by"),
-        analyze,
+        usual,
     ),
     "a list in every row of pandas": (
         lambda: analyze(USERS.to_pandas().assign(tags=[["x"]] * len(USERS)), by="tags"),
         *("invalid_option", "by"),
-        analyze,
+        usual,
     ),
     "times of day": (
         lambda: analyze(USERS.to_arrow().append_column("at", TIMES), by="at"),
         *("invalid_option", "by"),
-        analyze,
-    ),
-    "two columns in one analysis": (
-        lambda: analyze(by=["country", "plan"]),
-        *("invalid_option", "by"),
-        analyze,
+        usual,
     ),
     "a split the summary lacks": (
         lambda: analyze(incr.summarize(USERS, SPEC, by="plan")),
@@ -434,7 +431,7 @@ FAULTS = {
             incr.Summary.from_stats(STATS, metrics=[incr.mean("y")]), control="a", by="country"
         ),
         *("unsupported", "by"),
-        analyze,
+        usual,
     ),
     "a column twice": (
         lambda: incr.summarize(USERS, SPEC, by=["plan", "plan"]),

@@ -1,206 +1,209 @@
 # Effect models and targeting: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it models how an effect varies with what is known of a unit before the experiment, checks that model on units it never saw, and turns it into a rule for whom to treat. "Ran" means today's package was run and the result compared; "read" means the code says so. Where a document and the code disagree, the code and the saved results win.
+How `incr.targeting` models what the effect varies with, checks the model on units it never saw, and turns it into a rule that says whom to treat and what that gains. The first version of this note stated today's package (`increment/`, tag `answer-key-2026-12-25`), and the code was shown to match it (`core/reports/targeting.md`, sections 1 to 8). A review then found that its `confirmed` was read as "act on it" when it was not (`core/reports/review-targeting.md`). This version states the method since; §9 says what today does otherwise and §10 what is wrong in today's.
 
-**File keys** (`increment/`): `cat` cate.py · `fit` estimation/cate.py · `tgt` estimation/targeting.py · `dep` estimation/_deployment.py · `cf` estimation/crossfit.py · `enc` estimation/_adjust/encoding.py. "Observational §x" is a section of `pilot/features/observational/method.md`.
+**Notation.** `n` units, `y` the outcome, `d` 1 for treatment and 0 for control, `s` the predicted effect. Every number is in the metric's own units; nothing here is a lift.
 
-**Notation.** `n` units, `y` the outcome, `d` 1 for treatment and 0 for control, `K` clusters, `m_g` units of cluster `g`. `w_i` the weight of a unit: 1, or `1/m_g` when clusters count alike (`weigh="clusters"`; today `cluster_weight="equal"`). `Phi^-1`, `t^-1_df` quantiles by the upper tail. Every number is in the metric's own units; nothing here is a lift.
+**One arithmetic.** Units may have been assigned in clusters. A unit without a cluster is a cluster of its own, `K` of them in all, and every error is that of sums over clusters.
 
 ## 1. The data
 
-One row per unit: `y`, the arm, an id, optionally a cluster, and covariates measured before the experiment. Exactly two arms: control and one other; more are refused, because a second treatment would be pooled into the first (`cat:285-304`). A conversion is its 0 and 1. A ratio and a quantile are refused (`cat:217-221`): the first needs a model of the denominator, and the second would be a mean under another name.
+One row per unit: `y`, the arm, an id, optionally a cluster, and covariates known before the experiment. Exactly two arms; more are refused, because a second treatment would be pooled into the first. A conversion is its 0 and 1. A ratio and a quantile are refused: the effect on them is no mean of effects on units.
 
-A covariate is a number (a truth value is 0 or 1) or a category. It is named to say how the effect varies (`vary_by`, today `interact`) or only to narrow the error (`adjust`). One named in both counts once, as `vary_by`. No covariate may be the outcome's column (`cat:213-216`), the cluster (`cat:265`) or missing in any row. When clusters were randomized each lies in one arm; under an observational design one may hold both.
+A covariate is a number (a truth value is 0 or 1) or a category. It says how the effect varies (`vary_by`) or only narrows the error of the model (`adjust`); one named in both is in `vary_by`. None may be the column of the outcome, the arm, the unit or the cluster, or have a gap. Clusters that were drawn lie in one arm each; where units chose, a cluster may hold both.
 
-## 2. The model (`fit:1290-1533`)
+## 2. The model
 
 Lin's (2013) regression of `y` on the arm, the covariates and their products with the arm:
 
 `y = b0 + b1 d + M b2 + d (B - Bbar) b3 + error`
 
-`M` holds the columns of all covariates, in the order `adjust` then `vary_by`; `B` those of `vary_by`. `Bbar` is their mean weighted by `w`. So `b1` is the average effect, and `b3` how the effect changes with a column.
+`M` holds the columns of `adjust` then `vary_by`; `B` those of `vary_by`; `Bbar` their means. So `b1` is the average effect and `b3` how the effect changes with a column.
 
-**Columns, learned on the rows of the fit only.** A number: `z = (x - mean) / sd`, `sd` with `n - 1`; refused when `sd` is 0. With knots at `k_j` also `max(z - (k_j - mean)/sd, 0)`: the slope may bend at each. A whole number `k` of knots puts them at the quantiles `1/(k+1) ... k/(k+1)` (linear interpolation, numpy's default). A category: a 0/1 column for each level but the commonest, levels by falling frequency, ties by label; one level is refused. A level unseen in the fit reads as the commonest one.
+**Columns, learned on the rows of the fit only.** A number: `(x - mean) / sd`, `sd` with `n - 1`; refused when that is 0. A category: a 0/1 column for each level but the commonest, by falling frequency, then label; one level is refused. A level unseen in the fit reads as the commonest. A number has one slope: for a bend, give a column that you transformed, or a category. Refused when 10 times the columns of `M` and `B` exceed `n`.
 
-**The design may not be too wide:** refused when 10 times the columns of `M` and `B` together exceed `n` (`fit:1382-1384`).
+### 2.1 Columns that say the same
 
-### 2.1 Units assigned one by one: HC2
+From left to right a column stays if its variance given those kept exceeds `1e-8` times its own square sum. One that does not has no coefficient and is named (`redundant_covariates`).
 
-1. `y` less its first value, so that a large level rounds nothing; the level returns to `b0` alone.
-2. *Prune* the Gram matrix `Z'Z` from left to right by an incremental Cholesky factor: a column stays if its variance given those kept exceeds `1e-8` times its own diagonal. `1` and `d` must stay. A pruned column has no coefficient and is named (`fit:264-318`).
-3. *Thin levels* among the kept columns: a level of a product column with fewer than 2 units in either arm is refused; one of `adjust` with fewer than 2 units in all. Otherwise a unit is fitted exactly and its error is far too small.
-4. `b = (Z'Z)^-1 Z'y`, `e = y - Zb`, `h_i` the leverage. Refused when a leverage reaches `1 - 1e-8`, or when every `e` is within the rounding of 2.2.6: a copy of the outcome among the covariates (today answers with an error of about 1e-15).
-5. `V = (Z'Z)^-1 [sum z_i z_i' e_i^2 / (1 - h_i)] (Z'Z)^-1`, on `n - p` degrees of freedom.
-6. Without covariates the error is Welch's: `sqrt(s_1^2/n_1 + s_0^2/n_0)`; refused when it is 0. It is shown so that a reader sees what the covariates bought.
-7. *Does the effect vary at all?* `W = b3' V33^-1 b3`, chi-square on its number of columns.
+### 2.2 The error: HC2, and over clusters CR2
 
-### 2.2 Clusters: scores summed by cluster (`fit:1125-1188`)
+`y` is taken less its first value and divided by its largest, so that neither a high level nor a tiny or huge unit costs digits. With `L L' = Z'Z` and the whitened rows `u_i = L^-1 z_i`, `e = y - Zb`, and for a cluster `g`
 
-1. Weighted least squares with `w`, `y` less its first value. Nothing is pruned: a design without full rank is refused.
-2. `s_g = sum over g of w_i e_i z_i`; `V = K/(K-1) (Z'WZ)^-1 [sum s_g s_g'] (Z'WZ)^-1`; `t` on `K - 1`. Every cluster counts, both arms together.
-3. *A direction one cluster alone supports.* With `L L' = Z'WZ`, an eigenvalue of `L^-1 (sum over g of w z z') L^-T` within `128 eps max(n, p)` of 1 marks a direction of the coefficients that only `g` informs: its error is spurious. Refused when `b1`, any of `b3`, or the effect asked for depends on it (inner product above `1e-9` of the loading's length).
-4. The error without covariates: the same on `[1, d]`.
-5. *Does the effect vary?* `W/q` against `F(q, K-1)`; refused when `V33` has not full rank.
-6. Refused when an error is not above 0, or when all residuals are within the rounding of the solution: `8 max(n,p) eps` times the products that made them.
+`H_g = sum u_i u_i'`, `t_g = (I - H_g)^(-1/2) sum u_i e_i`, `V = L^-T [sum t_g t_g'] L^-1`.
+
+A cluster draws the fit towards itself; the root undoes that. For a unit alone `H_g` is its leverage `h` and `t_g = u e / sqrt(1 - h)`, which is HC2. Degrees of freedom: `n - p`; over clusters `2 k - 2`, `k` those of the arm that has fewer, as they decide how well the error is known.
+
+An eigenvalue of `H_g` within `1e-8` of 1 is a direction of the coefficients that `g` alone informs: its error is spurious. A number that rests on such a direction is refused, and named.
+
+Refused too when every `e` is within `1e-12` of the size of the fit: a covariate copies the outcome.
 
 ### 2.3 Reading it
 
-The effect at a point `x` is `a'b`, `a` having 1 for `d` and `B(x) - Bbar` for the products; its variance is `a'Va`, its interval `t` on the degrees of freedom above. The difference between two points is the same with `a(x) - a(x')`. The *predicted effect* (score) of a unit is `a'b` at its covariates, by the columns learned in the fit.
+The effect at `x` is `a'b`, `a` having 1 for `d` and `B(x) - Bbar` for the products; its variance is `a'Va`. The difference between two points is the same with `a(x) - a(x')`. The *predicted effect* `s` of a unit is `a'b` at its covariates.
+
+### 2.4 Does the effect vary at all?
+
+Hotelling's test: with `W = b3' V33^-1 b3`, `q` slopes and `f` degrees of freedom, `W (f + 1 - q) / (q f)` against `F(q, f + 1 - q)`. Refused when `f < q`. With skewed values and unequal arms it finds variation too often (§8).
 
 ## 3. Two halves
 
-The model that ranks and the units it is judged on must be different units, otherwise the best group looks good by construction: with no heterogeneity at all the top fifth reads 2.9 times the true effect (`cat:813-818`).
+The model that ranks and the units it is judged on must be different units: with no variation at all the best fifth of a model's own units looks 2.9 times as good as the average.
 
-**By id** (`tgt:909-928`). A unit is held out when `crc32(id as UTF-8 text)` is odd; with clusters, when that of its cluster is. No seed. `validate` and a rule with one fixed share use it. Each half needs 2 units of each arm.
+The clusters of each arm, in the order of a hash (`crc32`) of their ids as text, ties by the text, are dealt in turn to the two halves; clusters with both arms are placed by Observational §9. So each half has its share of each arm, the order of the rows changes nothing, and there is no seed to try again with. The model is fitted on one half; what follows uses the other.
 
-The model of §2 is fitted on the other half. What follows uses held-out units only.
+## 4. Units that chose their arm
 
-## 4. What each held-out unit says of the effect
+A held-out unit says `psi = m1 - m0 + d (y - m1)/e - (1 - d)(y - m0)/(1 - e)`: `e` its chance of the treatment and `m1`, `m0` the outcome in each arm, predicted from the design's covariates by the default models of Observational §2.6, or the user's own. They are fitted within the held-out half, on the other folds of `folds` (5), dealt as in §3, or on fewer when an arm has fewer clusters.
 
-**Randomized** (`tgt:949-972`): `psi_i = (y_i - ybar)(d_i - dbar) / (dbar (1 - dbar))`, means weighted by `w`. Its mean given `x` is the effect at `x`, drawn toward the average by `1/(n-1)`, which keeps every ranking.
+A unit with `e` below `min_overlap` or above `1 - min_overlap` refuses the call, or is left out with `trim=True`; then every number is about the others. `missing=` must be `"refuse"` and `max_imbalance` unset.
 
-**Observational** (`tgt:999-1083`): `psi_i = m1 - m0 + d (y - m1)/e - (1 - d)(y - m0)/(1 - e)`, `e` the chance of treatment and `m1`, `m0` the outcome in each arm, all three predicted from the design's covariates by the default models of Observational §2.6. The unit's own row never fits them:
-- without clusters: 5 folds *within the held-out half*, dealt with seed 0 and stratified by arm (§8.2);
-- with clusters: fitted once on the units the effect model was fitted on;
-- while choosing a share (§7): on the other folds.
+## 5. The checks
 
-A unit with `e` below `min_overlap` or above `1 - min_overlap` refuses the call, or is left out with `trim=True`; then every number is about the units left. Refused when trimming empties an arm, or, where whole clusters are treated, takes part of a cluster. The design's own rule for missing covariates must be `"refuse"`, and it may not set `max_imbalance` (`cat:236-256`).
+### 5.1 An effect
 
-## 5. The checks, without clusters
+Among any units: the difference of the arms' means, each with the error `sqrt(k/(k-1) sum_g (sum over g of (y_i - ybar))^2) / m` over its `k` clusters and `m` units, Student's `t` with Welch's degrees of freedom. For units that chose: the mean of `psi`, the same error, `k - 1`. Without two clusters on a side there is a value and no interval, and a reason.
 
-`s` is the predicted effect of a held-out unit, `m` their number, intervals Normal and two-sided.
+*Groups.* A unit's group is `floor(G b / n)`, `b` the units with a lower prediction; equal predictions stay together, and a group may be empty. Level `alpha / G`. *Who they are:* each covariate's mean in the highest and in the lowest group that has someone.
 
-**The average effect:** `mean(y | d=1) - mean(y | d=0)` with Welch's error; observational: `mean(psi)` with `sd(psi)/sqrt(m)`.
+*Equal* means within `1e-12` of the largest prediction: rounding ranks nobody.
 
-**Groups.** Cut at the quantiles `1/G ... (G-1)/G` of `s` (numpy's default); a unit at a cut is in the lower group, so equal predictions stay together and a group may be empty. In each group the average effect as above, at level `alpha/G`.
+### 5.2 Does the ranking hold?
 
-**Does the ranking hold?** (Yadlowsky and others 2021.) Sort by `s` from the top; `TOC(j/m) = mean(psi of the top j) - mean(psi)` says how much more the top `j` gain than all. Its area is
+The weight of a unit is `r = -ln q - 1` averaged over the shares `q` from the top that its block of equal predictions covers. The mean of `r` times the effect is how much more the top of the ranking gains than all, averaged over all cuts (AUTOC; Yadlowsky and others 2021).
 
-`T = (1/m) sum_i m W_i psi_i`,  `W_k = (1/m) (sum_{j>=k} u_j / j - mean(u))`, centred once more,
+*Units that were drawn.* Take the average effect out: `y0 = y - (mean of its arm)`. `T` is the difference of the arms' means of `r y0` over its error by 5.1. **The arms are then drawn again 4,999 times**, as many clusters treated as were, and `p = (1 + #{T* >= T}) / 5000`. If everybody has the same effect this is exact, whatever the values, the shares and the number of clusters; dividing by the error keeps it near its level when the treated also vary more (§8). A normal approximation does not: with nine in ten treated and lognormal values it confirms 15% of rankings that are not there.
 
-with `u_j = 1` (AUTOC) or `u_j = j/m` (Qini); equal predictions share the mean of their `W`. Error: the `sd` of the `m W_i psi_i` over `sqrt(m)`. One-sided: `p = P(Z > T/se)`, and 1 when the error is not above 0. **The check passes when AUTOC's `p < alpha`.** Qini is shown beside it and decides nothing.
+A draw needs sums alone: each cluster's `sum r y0`, its size, and their products. Beyond 1,000 clusters they are first thrown into 1,000 random handfuls, which are then drawn whole: a random union of random handfuls is a random choice of units. So a million units cost what a thousand do.
 
-**Who they are.** For each covariate of the model, and each level of a category among the held-out units, its mean in the top group less that in the bottom group, Welch's error, level `alpha` over the number of such rows.
+*Units that chose.* No draw took place, so nothing can be drawn again as it was. Its place takes the model of the choice: each unit chooses again with its own fitted chance `e`; under the hypothesis that everybody has the average effect its outcome under either choice is known, and so is its `psi`. `T` is the mean of `r (psi - mean)` over its error. Where every cluster chose as one, clusters choose again, by the mean of their chances. It rests on the model of the choice, as every number of such a design does. Re-pairing `psi` with ranks, or turning the sign of clusters, was tried and confirms up to 15%. From 10,000 units on there are fewer draws, 500 at least.
 
-## 6. The checks, over clusters
+**Confirmed: `p < alpha`.** The smallest `p` is 0.0002. With two shops an arm in the held-out half there are 6 ways to draw them, so no ranking can be confirmed at 5%.
 
-### 6.1 A mean, a difference and a ranking
+### 5.3 How far the groups' intervals can be trusted
 
-*Mean* of `v`: `vbar = sum w v / sum w`. Cluster `g` moves it by `u_g = sum over g of w_i (v_i - vbar) / sum w`; `se = sqrt(K/(K-1) sum u_g^2)` on `K - 1`.
+They are less sure than they say in small arms, over few clusters, and above all where values are skewed and the arms unequal: the interval of a mean of few skewed values is too narrow on one side, and at `alpha / G` it matters most. No cheap cure was found, so notes say it: `small_segments` (under 50 units in an arm of a group), `few_clusters` (under 40), `skewed_segments` (the test that segments use).
 
-*Difference of two means* `a - b` (`tgt:2999-3074`): when no cluster is in both, `se^2 = se_a^2 + se_b^2` with Welch's degrees of freedom from `K_a - 1`, `K_b - 1`. When one is, `u_g = u_g^a - u_g^b` over all `K` clusters of either, on `K - 1`.
+## 6. What makes the comparison doubtful
 
-*Ranking.* Distinct predictions, from the top, make blocks of mass `p_b` (sum 1), with `Q_b` the mass up to and with the block and `a_b = Q_b - p_b`. A block's rank weight is the average over its mass of `-ln q - 1` (AUTOC) or `1/2 - q` (Qini):
+1. *A covariate that differs between drawn arms.* It was counted after the treatment began to work, or the assignment is broken. What the treatment moved confirms a ranking although nothing varies (86% of the time in the review's example). For every column of every covariate, on all units: the gap of the arms' means over the error it has if the arms are alike, `s_u sqrt(k1/n1^2 + k0/n0^2)` with `s_u` the spread of the clusters' sums about the common mean, `t` on `K - 2`; noted when `p` times the number of columns is below 0.001.
+2. *Arm sizes* that do not fit the planned shares.
 
-`r_b = -ln Q_b - (a_b/p_b) ln(1 + p_b/a_b)` (the second term 0 for the top block), or `(1 - Q_b - a_b)/2`.
-
-`T = mean of (r_b - rbar)(psi - psibar)`, weighted. This is the integral of the weighted TOC with ties interpolated; copying every unit changes nothing.
-
-*Cuts.* The quantile `q` of the predictions is the least value whose cumulative weight share, raised by the rounding `(4n + 8) eps`, reaches `q`.
-
-### 6.2 How sure: the more careful of two resamplings
-
-The average effect has the plain interval, `t` on the degrees of freedom of 6.1. For AUTOC, Qini, each group and each covariate row, two intervals are made with *everything recomputed*: `psi` (randomized), the cuts, the ranking. Models stay as fitted. The interval shown runs from the lower of the two lower ends to the higher of the two upper ends; the `p` is the larger.
-
-**Bootstrap-t** (`tgt:3403-3492`). Draw held-out clusters with replacement `B` times (§8.3). A cluster drawn `c` times counts as `c` clusters. With `T*`, `s*` of a draw and `T`, `s` of the data (`s` from 6.1; for a ranking the error of the mean of its products): `r* = (T* - T)/s*`, taking `s` where `s*` is missing or 0. Tail `tau = alpha / (2 F)`, `F` the number of rows in the family (1 for the rankings, `G`, the covariate rows), `k = floor((B + 1) tau)`: the interval is `T - s r*_(k-th largest)` to `T - s r*_(k-th smallest)`. `p = (1 + #{r* >= T/s}) / (B + 1)`, one-sided. The error shown is the `sd` of the `T*`.
-
-**Delete a cluster** (CV3): `se = sqrt((K-1)/K sum (T - T_(-g))^2)`, `t` on the smallest stratum's clusters less 1, at the same tail; `p` one-sided.
-
-**No draw is ever thrown away.** If one of them has no value for a row, the row has no interval.
-
-**Many clusters.** Deleting each in turn costs the square of their number. Above 1,000 held-out clusters only the bootstrap is used; the two agree ever closer as clusters grow. Today deletes at any number.
-
-### 6.3 When a number is missing
-
-| Row | Condition, first that holds | What is missing | Today's reason |
-|---|---|---|---|
-| group, covariate | no unit in the group (either end group, for a covariate) | all | `empty_group` |
-| average, group | an arm has fewer than 2 clusters there; observational: fewer than 2 in all | error, interval | `insufficient_clusters` |
-| covariate | either end group has fewer than 2 clusters | error, interval | `insufficient_clusters` |
-| ranking | a held-out arm has none, or 1, cluster; observational: fewer than 2 in all | error, interval, p | `empty_arm`, `insufficient_arm_clusters`, `insufficient_clusters` |
-| ranking | every prediction is the same | the same | `degenerate_rank_distribution` |
-| any | the error of 6.1 is 0 | the same | `degenerate_cluster_variance` |
-| any | a draw leaves an arm (observational: every cluster) out of the row | the same | `bootstrap_empty_arm`, `bootstrap_insufficient_clusters` |
-| any | all draws give the same value | the same | `bootstrap_zero_variance` |
-| any | a stratum has fewer than 2 clusters, or a deletion leaves the row without a value | the same | `insufficient_clusters`, `jackknife_unavailable_replicate` |
-| any | `(B + 1) tau < 1`: the draws cannot resolve the level | interval only | `bootstrap_tail_resolution` |
-
-A ranking without a `p` does not pass. Without clusters a group with fewer than 2 units in an arm has no effect or error; today shows NaN and no reason. A number that has a value but no error, such as a group of one observational unit or a ranking within one cluster, keeps the value.
+Either makes the finding `unavailable` and stops the rule. The reader's other notes, such as values missing more often in one arm, come along and stop nothing, as in `analyze`.
 
 ## 7. The rule
 
-**The cut.** For a share `f`: treat a unit when `s >=` the quantile `1 - f` of the held-out predictions (numpy's; over clusters that of 6.1). `f = 0` treats nobody and `f = 1` everybody. Equal predictions stand together, so the share reached can be larger than `f`; it is shown.
+### 7.1 Whom it treats
 
-**Whole clusters** (`dep:115-159`). Average the predictions in each cluster, sort from the top, ties by id. Means within `1e-12` of the largest are ties: clusters with the same mix of units differ by rounding alone, and today that rounding orders them. Take clusters while the share taken, in units or, when clusters count alike, in clusters, is at most `f`; stop at the first that does not fit, even if a later one would.
+The units from the highest prediction down, block by block of equal ones, while the share is at most `fraction`: it stops before the first that does not fit, and says what share it reached. The cut lies halfway to the next prediction, so that the rounding of another table moves nobody. Where clusters were drawn whole ones are treated: each unit then has the mean prediction of its cluster, for the check as for the cut. New units are treated when their prediction, or their cluster's mean, is at least the cut.
 
-**What it is worth**, on the held-out units, only when the check of §5 or §6 passes: the average effect among those the rule treats, and that less the average effect of all, `mean(psi of the treated) - mean(psi)`. Points only: the same units opened the gate, so given that it opened the values run high, and no interval at `alpha` would hold. When the check fails the answer is to treat all alike. Refused when the treated hold fewer than 2 units of an arm, with clusters fewer than 1 (today then says to treat all alike although the check passed).
+### 7.2 What it says
 
-**On new units.** Predictions by the columns, coefficients and centres of the fit; then the same cut, a number fixed on the held-out units, or for whole clusters the same budget on the new batch.
+Two effects, by 5.1 at `1 - alpha`: on those it treats, which is the choice against treating nobody, and on the others, which is what treating everybody would add. With `c` the cost of treating a unit:
 
-**Choosing the share** (`tgt:2294-2616`). Shares given beforehand, `cost` per treated unit in the metric's units, `J` folds, a seed.
-1. *Outer half:* half of each arm's units (or clusters) is set aside by §8.1.
-2. *Inner folds:* the rest is dealt into `J` folds by §8.2, each with 2 units of each arm.
-3. For each fold: the model of §2 from the other folds predicts its units; the share `f` is cut within the fold; `psi` within the fold (observational: models from the other folds; units trimmed there leave the inner half).
-4. *Net benefit* of `f`: the mean over the inner units (weighted by `w`) of `psi - cost` where treated and 0 elsewhere. The largest wins; the smallest share among equals.
-5. The model is fitted again on the whole inner half, and §4 to §7 run once on the outer half with that share.
-
-Today also gives each share that was *not* chosen an interval, and the chosen one none, because the best of several is too good by being chosen. When every share has a net benefit of 0 or less, today still returns the largest one.
-
-## 8. Draws
-
-All from numpy's `default_rng(seed)`, `Generator.shuffle` and `Generator.choice`. Keys are the ids as text, or the cluster ids, sorted as text; so row order changes nothing.
-
-1. **Halves** (`cf:288-341`). For control, then for treatment: the arm's keys in sorted order, shuffled; the first `round(k/2)` (half to even) are set aside. Then the clusters that hold both arms, shuffled together, each placed by Observational §9's rule for them, on two sides.
-2. **Folds** (`cf:344-405`). The same order of shuffles; the arm's shuffled keys are dealt `0, 1, ..., J-1, 0, ...`; then mixed clusters by the same rule. Refused when an arm has fewer than `J` keys.
-3. **Bootstrap** (`tgt:3266-3274`). Strata: the arms in the order of their first cluster (sorted by id) when units were randomized and every held-out cluster is in one arm; otherwise one. For each draw, for each stratum, `choice(its clusters in order, size=their number, replace=True)`. `B` is 999 and the seed 0 unless given.
-
-The share is chosen with one seed and the clusters drawn with another today; here one `seed` does both. A simpler order, for later: no strata of shuffles, one permutation of all keys, folds by position in each arm; and `rng.multinomial` for the bootstrap, whose draws need no lookup.
-
-## 9. Refusals
-
-| Condition | Today's code | Protects |
+| Finding | When | `predict` |
 |---|---|---|
-| the metric is not declared · a ratio · a quantile | `cate.metric_declared_source` · `cate.does_support_ratio` · `cate.cate_supported_quantile` | request |
-| a rule for a metric whose good side is not higher | `cate.policy.direction` | validity |
-| a design neither randomized nor observational; a model (`fit`) under an observational one | `cate.identification.*` | validity |
-| `max_imbalance` set; missing covariates other than refused | `cate.identification.unsupported_*` | unfinished |
-| control absent; not exactly two arms | `cate.control_arm_present`, `cate.contrasts_exactly_two` | validity |
-| a covariate is the outcome or the cluster | `cate.covariate.is_outcome`, `cate.cluster.covariate_conflict` | validity |
-| a missing or infinite outcome or covariate; a date as a covariate | `estimation.cate.*nulls*`, `estimation.targeting.adjustment_dtype` | hygiene |
-| a covariate that is constant, or has one level, in the rows of a fit | `estimation.cate.design.*` | validity |
-| knots on a category; fewer than 1; not increasing; not finite | `estimation.cate.covariate.*` | request |
-| §2: too wide, thin level, leverage, no variation, rank, one cluster's direction, fewer than 2 units an arm or 2 clusters | `estimation.cate.*` | validity |
-| §3, §7: a half or a fold with fewer than 2 units of an arm | `half_split_holds`, `validation_fold_holds` | validity |
-| §4: overlap | `estimation.targeting.overlap.*` | validity |
-| a share outside 0 to 1; shares empty or repeated; fewer than 2 folds, groups or draws; `alpha` outside 0 to 1 | `estimation.targeting.*` | request |
-| equal weights, or a rule for whole clusters, without clusters | `equal_weighting_without_cluster`, `deployment_cluster_ids_required` | request |
-| units one by one where the intervention is by cluster | `unsupported_unit_deployment` | validity |
+| `unavailable` | §6 | refuses |
+| `treat_nobody` | the interval of the treated lies below `c`; or nobody was the best share | nobody |
+| `treat_alike` | the ranking is not confirmed | refuses |
+| `target` | confirmed, and the interval of the treated lies above `c` | the rule |
+| `inconclusive` | confirmed, and it holds `c`; or no block fits the share | refuses |
 
-Which wins with two faults: the metric and design, then the options, then the data, then the fit; the training half before the held-out one.
+`unconfirmed=True` applies the cut whatever was found. A rule for everybody needs no ranking. Two tests must both pass for `target`, so neither needs a stricter level.
 
-**A note, no refusal:** units with a level that a model of §4 never saw count as its commonest one.
+The others are said to gain too, to lose, or neither. *After a confirmed ranking the distance between the treated and the average runs high*, the more so the less likely the experiment was to confirm at all; for one and the same truth a smaller `p` goes with a higher number, so `p` is no guide. The print says it; the intervals still hold about as they say, except in experiments with hardly any power (§8).
 
-## 10. Numerical care that changes a shown number
+### 7.3 Choosing the share
 
-- Centre the outcome on its first value before any sum (§2, §6.1); at an offset of 1e15 raw sums lose the effect.
-- A set of contributions that is zero but for rounding must read "no error", not a tiny one: today settles it in rational arithmetic when all lie within `(8n + 16) eps` of the absolute sums. Settling it by `8 n eps` times the largest value alone gives the same rows on every saved call.
-- The tail share `k` of 6.2 is exact today (`Fraction`): `(B + 1) alpha / (2F)` can sit on a whole number, such as `200 * 0.05 / 10 = 1`.
-- The `p` of 6.2 is rounded up to the next float today; relative 1e-16, not carried.
+From a list of shares, and nobody. On the half to learn from: models from the other folds (§3, five or as many as an arm has clusters) predict each unit; each share is cut over that half; its net benefit is the share reached times (the effect on those treated less `c`). The largest wins, the smaller share among equals. The model is fitted again on the whole half and the rule judged once on the other half, which had no part in the choice.
 
-## 11. Where documents and code disagree, and today's defects
+## 8. Measured
 
-1. `validate_cate` says a bootstrap's options are "recorded on results"; without clusters they are ignored without a word. Ran: `options.bootstrap`.
-2. The policy's bootstrap over clusters (999 refits of the cut) feeds no number anyone sees: the rule shows points only. Its one trace is a reason code beside a value that stands. Read, `tgt:4010-4133`.
-3. `predict` returns the treated units of a rule whose check failed, without a word. Ran: `four.null`.
-4. Without clusters an empty group is NaN without a reason. Ran: `four.categorical`.
-5. Outcomes near 1e153 end in a model-validation error. Ran: `edges.scales`.
-6. `interact="spend"` is read letter by letter. Ran: `refuse.types`.
-7. A saved rule can be edited to recommend what its own evidence denies. Ran: `saved.rule_refused`.
-8. The array functions and the public ones refuse the same fault under different codes.
-9. A covariate that copies the arm gives every held-out unit the same prediction but for rounding; the check then passes on that rounding, `p = 0.0006`. Ran: `refuse.design_shape#34`, `directed.arm_as_covariate`.
-10. At a level of 1e12 the held-out scores are formed before centring: `p = 0.00433` where exact arithmetic gives `0.00396`. Ran: `edges.offsets#50`, `edges.integers#2`, checked in fractions.
-11. A repeated call on a definitions experiment without an end fails (the reader's; `defects-today.md`).
+By `core/code/targeting2/truth.py`; ± is one Monte Carlo error. About half of the units are held out.
 
-## 12. Not carried
+**No effect on anybody, at 5%** (800 experiments each; the values lean on the covariate, up in half of them and down in the other half)
 
-The list with what a user loses is in the report (`core/reports/targeting.md`): shrinkage of the products (`ard`), scores of one's own, the array functions, models without `vary_by`, the roster of held-out units, counts of failed draws, intervals of the shares not chosen.
+| Values | Units, share treated | Confirmed | Five groups hold together | `fit`: varies |
+|---|---|---|---|---|
+| normal | 400, 50% | 6.5 ± 0.9% | 95.2% | 5.5% |
+| normal | 1,000, 90% | 6.1 ± 0.8% | 93.6% | 7.5% |
+| lognormal | 2,000, 50% | 5.2 ± 0.8% | 96.8% | 4.0% |
+| lognormal | 2,000, 90% · 10% | 5.2 · 6.6 ± 0.9% | 77.9 · 79.1 ± 1.5% | 9.8 · 7.2% |
+| the same, the treated noisier | 2,000, 90% · 10% | 5.6 · 6.8 ± 0.9% | 90.0 · 94.8% | 6.0 · 5.5% |
+| 95% zeros | 2,000, 90% · 10% | 4.1 · 5.5 ± 0.8% | 62.3 · 62.0 ± 1.7% | 5.5 · 7.8% |
+| 3% conversion | 10,000, 90% · 10% | 6.1 · 6.6 ± 0.9% | 67.6 · 69.9 ± 1.7% | 10.0 · 6.8% |
+| normal | 8 shops, 50% | 0.1% | 98.6% | 4.6% |
+| normal | 20 · 40 shops, 50% | 4.4 · 4.8 ± 0.6% | 96.0 · 96.0% | 4.9 · 5.2% |
+| lognormal | 20 · 40 shops, 50% | 5.1 · 4.2 ± 0.8% | 95.6 · 96.8% | not run again |
+| lognormal | 40 shops, 25% | 5.1 ± 0.6% | 94.5% | 4.3% |
+| 95% zeros | 40 shops, 25% | 5.4 ± 0.8% | 94.6% | not run again |
+| normal | 40 shops, 10% | 4.1 ± 0.7% | 72.1 ± 1.6% | 6.4% |
+
+**Confirmed when the effect rises by 0.3 · 0.6 · 1 per standard deviation** (noise 2; 400 experiments; ± up to 2.5)
+
+| Units | Here | Before, by the normal approximation or the bootstrap (199 draws) |
+|---|---|---|
+| 1,000, 50% | 28 · 73 · 97% | 25 · 67 · 97% |
+| 1,000, 90% | 9 · 32 · 68% | 16 · 41 · 76%, with too many false ones |
+| 1,000 in 20 shops | 18 · 60 · 92% | 13 · 51 · 90% |
+| 1,000 in 40 shops | 22 · 61 · 95% | 18 · 56 · 94% |
+| 2,000 in 80 shops | 42 · 92 · 100% | 31 · 87 · 100% |
+
+**Units that chose** (500 experiments each, about ± 1)
+
+| Values | Units, share treated | Confirmed, no effect | Five groups hold together | Average holds |
+|---|---|---|---|---|
+| normal | 1,000, 50% · 2,000, 90% | 3.4 · 4.4% | 94.8 · 94.0% | 95.0 · 94.6% |
+| lognormal | 2,000, 50% · 90% · 10% | 4.6 · 6.0 · 4.2% | 94.6 · 80.4 · 77.4% | 94.8 · 92.0 · 90.2% |
+| 95% zeros | 4,000, 90% · 10% | 4.8 · 6.0% | 59.0 · 56.6% | 85.6 · 88.4% |
+| normal | 20 · 40 shops, units choosing | 6.4 · 4.0% | 94.6 · 93.8% | 95.6 · 94.8% |
+| lognormal | 40 shops, units choosing | 3.8% | 95.6% | 95.2% |
+| normal · lognormal | 40 shops choosing whole | 5.4 · 4.6% | 94.2 · 88.8% | 97.8 · 93.6% |
+
+With an effect that rises by 0.6: 77% and 39% are confirmed in the first row, 65% and 91% with units choosing in shops, 39% with whole shops.
+
+**After a confirmed ranking** (share 0.4, 600 experiments each)
+
+| Effect of a unit, units | Confirmed | Interval of the treated · the others holds | Gain above the average, shown · true | Finding |
+|---|---|---|---|---|
+| 0.2x, 2,000 | 25% | 91.5 ± 2.3 · 92.8% | 0.31 · 0.19 | target 7% |
+| 0.4x, 2,000 | 61% | 95.1 · 94.6% | 0.44 · 0.39 | target 37% |
+| 0.8x, 2,000 | 99% | 95.3 · 94.4% | 0.79 · 0.77 | target 94% |
+| 1 + 0.4x, 2,000 | 65% | 97.7 · 95.4% | 0.45 · 0.39 | target 65% |
+| -1 + 0.4x, 2,000 | 64% | 96.1 · 96.9% | 0.46 · 0.39 | treat_nobody 46%, target never |
+| 0.4x, 2,000, 90% treated | 31% | 93.0 · 93.0% | 0.58 · 0.39 | target 13% |
+| 0.4x, 8,000 | 99% | 94.4 · 93.9% | 0.39 · 0.39 | target 95% |
+| 0.8x, x of the shop, 20 shops | 12% | 91 ± 5 · 88% | 1.73 · 0.81 | target 1% |
+| 0.8x, x of the shop, 40 shops | 20% | 97 · 95% | 1.17 · 0.75 | target 6% |
+
+In no experiment of the table was a treatment that harms those it treats called `target`.
+
+**Seconds, a million units:** `fit` 1.9, `validate` 2.6, `rule` 2.2, choosing among three shares 3.1, units that chose 4.8, 400 clusters 1.1. A thousand: 0.05 to 0.1.
+
+## 9. What today's package does otherwise
+
+| Today | Here |
+|---|---|
+| a bootstrap and a deletion of each cluster, the wider of the two | the arms drawn again; one interval |
+| a Normal approximation without clusters | the same |
+| HC2 without clusters, CR1 with them; chi-square, or F | HC2 and CR2, Hotelling |
+| `crc32(id)` odd is held out; a seed for the choice of a share | dealt by arm in the order of the hash, no seed |
+| cuts at quantiles, so equal predictions can exceed the share | never more than the share |
+| whole clusters by a share of each new batch | by the cut |
+| models of the choice fitted on the other half for clusters | within the held-out half |
+| `gain` without an interval | the effects on the treated and on the others, with intervals |
+| `knots`, equal weights for clusters, treating the units of drawn clusters one by one, folds, draws, Qini | gone; the report has the routes |
+
+## 10. Defects of today's package
+
+1. A rule is `target` although it harms those it treats, costs more than it gains, or leaves out units that gain.
+2. A share of 40% treats everybody when enough units have the same prediction.
+3. Skewed values with unequal arms: 9 to 17% false confirmations at 5%.
+4. A covariate that the treatment moved confirms a ranking, without a word.
+5. A covariate that copies the arm gives every unit the same prediction but for rounding, and the check passes on it, `p = 0.0006`. Ran: `refuse.design_shape#34`, `directed.arm_as_covariate`.
+6. Means of clusters that tie but for rounding are ordered by the rounding: shops a, b, d are treated and c is not. Ran: `directed.tied_store_means`.
+7. `predict` applies a rule whose check failed. Ran: `four.null`.
+8. At a level of 1e12 the held-out scores are formed before centring: `p = 0.00433` where exact arithmetic gives `0.00396`. Ran: `edges.offsets#50`.
+9. Outcomes near 1e153 end in a model-validation error. Ran: `edges.scales`.
+10. The policy's bootstrap over clusters, 999 refits, feeds no number anyone sees. Read.
+11. `interact="spend"` is read letter by letter; a bootstrap's options are ignored without clusters, and said to be recorded; the array functions and the public ones refuse the same fault under different codes.

@@ -14,9 +14,8 @@ import pytest
 from incr.cells import Test
 from incr.moments import centred
 from incr.sequential.boundary import LEAST, Boundary, contrast, least
-from incr.sequential.counts import Counts
+from incr.sequential.counts import SeenCounts
 
-Test.__test__ = False  # not one of pytest's
 RNG = np.random.default_rng(5)
 N = 600
 TREATED = RNG.permutation(N) % 2 == 1
@@ -272,17 +271,13 @@ STARTS = {
 }
 
 
-@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
 @pytest.mark.parametrize(("metric", "plan"), [(BOUGHT, EXACT), (SPEND, ROUGH)])
 @pytest.mark.parametrize("start", STARTS)
-def test_a_first_day_without_an_arm_is_a_look_like_any_other(
-    tmp_path, start, metric, plan, backend
-):
+def test_a_first_day_without_an_arm_is_a_look_like_any_other(tmp_path, start, metric, plan):
     came = STARTS[start]
     early = TABLE.with_columns(day=pl.when(came).then(0).otherwise(pl.col("day") + 1))
     day = early.filter(pl.col("day") == 0 if start != "nobody" else pl.lit(False))
-    data = {"polars": day, "pandas": day.to_pandas(), "pyarrow": day.to_arrow()}[backend]
-    first = look(data, [metric], plan)
+    first = look(day, [metric], plan)
     row = first.row()
     assert (row.arm, row.reason, row.finding) == ("b", "too_few_units", "unavailable")
     assert (row.n_control, row.n_treatment) == tuple((day["arm"] == arm).sum() for arm in "ab")
@@ -308,11 +303,11 @@ def test_the_prior_gives_every_outcome_a_chance_and_all_of_them_one():
         total = sum(
             math.comb(4, x)
             * math.comb(5, y)
-            * math.exp(Counts((x, 4), (y, 5), expected).log_predicted)
+            * math.exp(SeenCounts((x, 4), (y, 5), expected).log_predicted)
             for x, y in product(range(5), range(6))
         )
         assert total == pytest.approx(1.0, rel=1e-12)
-    one = Counts((1, 1), (0, 1), 0.2)  # the rate expected is the chance of a first success
+    one = SeenCounts((1, 1), (0, 1), 0.2)  # the rate expected is the chance of a first success
     assert one.log_predicted == pytest.approx(math.log(0.2 * 0.8))
 
 
@@ -323,7 +318,7 @@ def test_the_evidence_is_the_prior_against_the_best_of_the_null(side):
         [((3, 40), (9, 35)), ((0, 9), (4, 9)), ((9, 9), (7, 9))], (0.0, -0.2)
     ):
         (x, n), (y, m) = counts
-        pair = Counts(*counts, None)
+        pair = SeenCounts(*counts, None)
         control, treatment = np.meshgrid(rates, rates, indexing="ij")
         if side == "two-sided":
             control, treatment = rates, rates * (1 + null)
@@ -352,7 +347,7 @@ def test_every_path_of_looks_counted_out_rarely_rejects_a_true_null(rate):
                 reached[x + a, y + b] = reached.get((x + a, y + b), 0.0) + chance * step
         alive = {}
         for (x, y), chance in reached.items():
-            if Counts((x, n), (y, n), None).cut(test).rejected:
+            if SeenCounts((x, n), (y, n), None).cut(test).rejected:
                 wrong += chance
             else:
                 alive[x, y] = chance
@@ -360,7 +355,7 @@ def test_every_path_of_looks_counted_out_rarely_rejects_a_true_null(rate):
 
 
 def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
-    pair, needed = Counts((30, 200), (55, 210), 0.2), -math.log(0.05)
+    pair, needed = SeenCounts((30, 200), (55, 210), 0.2), -math.log(0.05)
     ((lower, upper),) = pair.cut(Test(0.05)).pieces
     for end, side, inward in ((lower, "greater", 3e-8), (upper, "less", -3e-8)):
         assert (
@@ -368,14 +363,14 @@ def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
         )
     assert pair.cut(Test(0.05, "greater")).pieces == ((lower, None),)
     assert pair.cut(Test(0.05, "less")).pieces == ((None, upper),)
-    kept = Counts((300, 1000), (285, 1000), None).cut(Test(0.05, "greater", null=-0.5))
+    kept = SeenCounts((300, 1000), (285, 1000), None).cut(Test(0.05, "greater", null=-0.5))
     assert (kept.rejected, kept.direction) == (
         True,
         "higher",
     )  # lower than control, within a margin
-    assert Counts((0, 20), (5, 20), None).cut(Test(0.05)).pieces[0][1] is None
-    assert Counts((1, 5), (2, 5), None).cut(Test(1e-9)).pieces[0][1] > 1e9
-    assert Counts((5, 20), (0, 20), None).cut(Test(0.05)).pieces[0][0] == -1.0
+    assert SeenCounts((0, 20), (5, 20), None).cut(Test(0.05)).pieces[0][1] is None
+    assert SeenCounts((1, 5), (2, 5), None).cut(Test(1e-9)).pieces[0][1] > 1e9
+    assert SeenCounts((5, 20), (0, 20), None).cut(Test(0.05)).pieces[0][0] == -1.0
 
 
 # The plan
@@ -484,13 +479,11 @@ def test_a_loss_beyond_its_margin_is_worse_at_a_look_too():
 # From one look to the next
 
 
-@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
-def test_the_next_look_continues_a_saved_one_whatever_the_library_or_the_order(tmp_path, backend):
+def test_the_next_look_continues_a_saved_one_whatever_the_library_or_the_order(tmp_path, library):
     metrics = [SPEND, incr.ratio("spend", "visits", covariate="pre", name="r")]
     look(until(9), metrics, ROUGH).save(tmp_path / "look")
     table = TABLE.sample(fraction=1.0, shuffle=True, seed=1)
-    table = {"polars": table, "pandas": table.to_pandas(), "pyarrow": table.to_arrow()}[backend]
-    again = incr.analyze(table, previous=incr.load(tmp_path / "look"))
+    again = incr.analyze(library(table), previous=incr.load(tmp_path / "look"))
     assert again.rows == look(metrics=metrics, sequential=ROUGH).rows
 
 
@@ -553,8 +546,7 @@ def test_a_change_is_placed_among_a_thousand_units_of_which_the_file_names_none(
     assert incr.load(tmp_path / "all") == first
 
 
-@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
-def test_a_change_is_placed_by_the_dates_its_units_entered(backend):
+def test_a_change_is_placed_by_the_dates_its_units_entered(library):
     """As dates, time stamps or text; a number may be an id, and is not said."""
     stamp = pl.datetime(2025, 3, 1, 9) + pl.duration(days="day")
     for day, said in (
@@ -564,9 +556,8 @@ def test_a_change_is_placed_by_the_dates_its_units_entered(backend):
         (pl.col("day"), ()),
     ):
         before, after = (table.with_columns(day=day) for table in (until(9), CHANGES["value"]))
-        after = {"polars": after, "pandas": after.to_pandas(), "pyarrow": after.to_arrow()}[backend]
         with pytest.raises(incr.InvalidData) as refused:
-            incr.analyze(after, previous=look(before))
+            incr.analyze(library(after), previous=look(before))
         assert tuple(refused.value.details.values())[2:] == said
         assert all(day in refused.value.reason for day in said)
 

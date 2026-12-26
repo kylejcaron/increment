@@ -22,7 +22,7 @@ class Missing(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
-class Split:
+class SegmentEffects:
     """The effects by the segments of one column."""
 
     result: incr.Result
@@ -38,7 +38,7 @@ class Views:
     """Everything the page draws; a view nobody could give is None or empty, and in `missing`."""
 
     whole: incr.Result | None = None
-    splits: list[Split] = field(default_factory=list)
+    splits: list[SegmentEffects] = field(default_factory=list)
     days: list[incr.Result] = field(default_factory=list)
     checks: object = None  # `incr.health.check`
     shares: object = None  # `incr.health.by_day`
@@ -72,7 +72,9 @@ class Views:
     def split(self, result: incr.Result) -> None:
         """Take in a result by segment, and ask whether its segments differ."""
         view = f"Whether effects differ by {result.spec.by}"
-        self.splits.append(Split(result, self.ask(view, lambda: incr.heterogeneity.test(result))))
+        self.splits.append(
+            SegmentEffects(result, self.ask(view, lambda: incr.heterogeneity.test(result)))
+        )
 
 
 def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequence[str]) -> Views:

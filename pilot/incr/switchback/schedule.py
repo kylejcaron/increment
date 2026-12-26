@@ -16,12 +16,12 @@ from narwhals.dependencies import is_ibis_table
 
 from incr.columns import open_table
 from incr.design import label
-from incr.errors import check_choice, check_count, check_text
+from incr.errors import check_choice, check_count, check_text, keep, refuse
 from incr.switchback import declare
-from incr.switchback.declare import LAWS, Declared, arm_label, chosen, keep, named
+from incr.switchback.declare import Declared, arm_label, check_law, chosen, named
 from incr.switchback.numeric import SPLIT_FLOOR, split_p
-from incr.switchback.panel import check_quotas, coded, known_units, labels, need, numbered
-from incr.switchback.types import Law, Panel, refuse
+from incr.switchback.panel import check_quotas, coded, labels, need, numbered, on_roster
+from incr.switchback.types import Law, Panel
 from incr.tables import BACKENDS
 
 COLUMNS = ("unit", "cycle", "period", "arm", "step", "time")
@@ -66,9 +66,7 @@ class Schedule:
     kind: ClassVar[str] = "switchback"
 
     def __post_init__(self) -> None:
-        if type(self.law) not in LAWS.values():
-            route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
-            refuse("invalid_option", field="law", value=self.law, route=route)
+        check_law(self.law)
         keep(self, control=arm_label("control", self.control))
         self._check_columns()
         named(self.law, self.control)
@@ -149,10 +147,7 @@ class Schedule:
 
     def log_places(self, log: nw.DataFrame) -> np.ndarray:
         """The place of each row of the log among all periods; each at most once."""
-        found, unit = labels(log[self.unit], "unit")
-        known = {label(name): place for place, name in enumerate(self.units)}
-        known_units("invalid_schedule", "log", found, list(known))
-        unit = np.array([known.get(name, -1) for name in found], np.int64)[unit] if found else unit
+        unit = on_roster(log[self.unit], self.units, "invalid_schedule", "log")
         cycle = numbered(log[self.cycle], "cycle")
         period = np.zeros_like(cycle)
         if self.period in log.columns:
@@ -466,9 +461,7 @@ def draw(
     is refused. The column names are those of the
     schedule's table and, but for `arm`, of the table to be analysed.
     """
-    if type(law) not in LAWS.values():
-        route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
-        refuse("invalid_option", field="law", value=law, route=route)
+    check_law(law)
     names, cycles = roster(units), check_count("cycles", cycles)
     if check_count("seed", seed, least=0) >= 2**63:
         route = "seed=<a whole number below 2**63>"
@@ -566,12 +559,6 @@ def _cycle(law: Law, words: Iterator[int]) -> tuple[int, ...]:
 def arrangements(law: Law) -> int:
     """How many orders a cycle of a fixed count can have."""
     return _orders([*law.treated_periods.values(), law.controls])
-
-
-def arrangement(law: Law, rank: int) -> tuple[str, ...]:
-    """The order of a cycle at this rank among `arrangements(law)`."""
-    names = (law.control, *law.treatments)
-    return tuple(names[code] for code in _arranged(law, rank))
 
 
 def _orders(sizes: Sequence[int]) -> int:

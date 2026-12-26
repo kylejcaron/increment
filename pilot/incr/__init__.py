@@ -57,39 +57,22 @@ if TYPE_CHECKING:  # every public name and namespace once more, for type checker
 
 # Every public name -> its module, loaded at first use: NumPy and SciPy take most of a second.
 _HOMES = {
-    "Baseline": "incr.planning",
-    "Decision": "incr.cells",
-    "Encouragement": "incr.design",
-    "IncrError": "incr.errors",
-    "InvalidArgument": "incr.errors",
-    "InvalidData": "incr.errors",
-    "InvalidDefinition": "incr.errors",
-    "Metric": "incr.metrics",
-    "Observational": "incr.design",
-    "OutOfRange": "incr.errors",
-    "Plan": "incr.planning",
-    "Randomized": "incr.design",
-    "Result": "incr.result",
-    "Sequential": "incr.design",
-    "Spec": "incr.spec",
-    "StaleArtifact": "incr.errors",
-    "Summary": "incr.summary",
-    "Unsupported": "incr.errors",
-    "analyze": "incr.analysis",
-    "conversion": "incr.metrics",
-    "custom": "incr.metrics",
-    "explain": "incr.words",
-    "load": "incr.result",
-    "mde": "incr.planning",
-    "mean": "incr.metrics",
-    "power": "incr.planning",
-    "quantile": "incr.metrics",
-    "ratio": "incr.metrics",
-    "retention": "incr.metrics",
-    "sample_size": "incr.planning",
-    "summarize": "incr.analysis",
-    **_units.NAMES,
-}
+    name: f"incr.{module}"
+    for module, names in {
+        "analysis": ("analyze", "summarize"),
+        "cells": ("Decision",),
+        "design": ("Encouragement", "Observational", "Randomized", "Sequential"),
+        "errors": ("IncrError", "InvalidArgument", "InvalidData", "InvalidDefinition")
+        + ("OutOfRange", "StaleArtifact", "Unsupported"),
+        "metrics": ("Metric", "conversion", "custom", "mean", "quantile", "ratio", "retention"),
+        "planning": ("Baseline", "Plan", "mde", "power", "sample_size"),
+        "result": ("Result", "load"),
+        "spec": ("Spec",),
+        "summary": ("Summary",),
+        "words": ("explain",),
+    }.items()
+    for name in names
+} | _units.NAMES
 
 __all__ = list(_HOMES)
 
@@ -102,7 +85,7 @@ if not TYPE_CHECKING:  # a type checker that saw this would accept every misspel
             globals()[name] = found = getattr(import_module(_HOMES[name]), name)
             return found
         if name in _units.NAMESPACES:
-            return _units.namespace(name)
+            return import_module(_units.NAMESPACES[name])
         raise AttributeError(f"module 'incr' has no attribute {name!r}")
 
 

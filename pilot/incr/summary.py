@@ -16,12 +16,12 @@ from typing import NoReturn
 from incr.cells import NOTES, Arms, Day, Note, Slice, Trigger
 from incr.columns import RESERVED, as_values, open_table
 from incr.design import in_order, label
-from incr.errors import SHOWN, refuse
+from incr.errors import listed, refuse, to_float
 from incr.metrics import Metric, as_call, written
 from incr.moments import Moments, bernoulli
-from incr.result import as_plain, from_plain, unreadable
+from incr.result import as_plain, from_plain
 from incr.sample_ratio import REASONS
-from incr.spec import TRENDS, Spec, write_file
+from incr.spec import TRENDS, Spec, unreadable, write_file
 
 STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
 JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
@@ -153,14 +153,10 @@ class Summary:
         for arm in in_order(self.arms.units):  # a warehouse gives them in any order
             sizes.append(f"{arm} {self.arms.units[arm]} {word}")
             sizes[-1] += f" in {clusters[arm]} clusters" if arm in clusters else ""
-        parts = [_listed([metric.name for metric in self.metrics], "metrics")]
-        parts += [_listed(sizes, "arms"), *(f"also by {by}" for by in self.splits)]
+        parts = [listed([metric.name for metric in self.metrics], "metrics")]
+        parts += [listed(sizes, "arms"), *(f"also by {by}" for by in self.splits)]
         parts += [f"also {trend} by day" for trend in dict.fromkeys(one for one, _ in self.trends)]
         return f"Summary({'; '.join(parts)})"
-
-
-def _listed(names: list[str], what: str) -> str:
-    return ", ".join(names) if len(names) <= SHOWN else f"{len(names)} {what}"
 
 
 def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dict[Slice, Moments]:
@@ -330,10 +326,7 @@ def _stated_number(name: str, value: object, key: Slice) -> float | int:
         _wrong("missing_values", name, route, "it is empty", key)
     if isinstance(value, bool) or not isinstance(value, Real | Decimal):
         _wrong("not_numeric", name, route, "it is not a number", key)
-    try:
-        found = float(value)
-    except OverflowError:
-        found = math.inf
+    found = to_float(value)
     if not math.isfinite(found):
         _wrong("missing_values", name, route, "it is not finite", key)
     return value if isinstance(value, Integral) else found

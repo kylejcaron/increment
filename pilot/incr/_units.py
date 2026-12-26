@@ -8,7 +8,6 @@ data source that already says which columns are which carries `declares`, such a
 
 from collections.abc import Callable, Iterable
 from importlib import import_module
-from types import ModuleType
 
 from incr.errors import refuse
 
@@ -45,7 +44,6 @@ NAMESPACES = {
     "warehouse": "incr.warehouse",
 }
 
-# Names at the top level of `incr` that a unit defines -> their module, loaded at first use.
 # The modules with a table REASONS of codes that no `analyze` result has.
 VOCABULARIES = (
     "incr.health",
@@ -57,6 +55,7 @@ VOCABULARIES = (
     "incr.switchback.planning.plan",
 )
 
+# Names at the top level of `incr` that a unit defines -> their module, loaded at first use.
 NAMES = {"Exposures": "incr.warehouse.exposures", "Store": "incr.store"}
 
 # What such a module may define, with the parameters it is called with. Each returns what CORE.md
@@ -122,8 +121,3 @@ def vocabularies() -> dict[str, str]:
     for module in VOCABULARIES:
         found |= import_module(module).REASONS
     return found
-
-
-def namespace(name: str) -> ModuleType:
-    """The module behind `incr.<name>`."""
-    return import_module(NAMESPACES[name])

@@ -13,6 +13,7 @@ from incr.errors import (
     check_fraction,
     check_number,
     check_text,
+    keep,
     refuse,
 )
 
@@ -49,12 +50,6 @@ def in_order(labels: Iterable[str]) -> list[str]:
         return (False, number, text) if reads else (True, 0, text)
 
     return sorted(labels, key=place)
-
-
-def _set(design: object, **values: object) -> None:
-    """Store checked values on a frozen declaration."""
-    for name, value in values.items():
-        object.__setattr__(design, name, value)
 
 
 def _as_given(design: object) -> str:
@@ -101,14 +96,14 @@ class Encouragement:
     def __post_init__(self) -> None:
         check_text("uptake", self.uptake)
         if self.uptake_days is not None:
-            _set(self, uptake_days=check_count("uptake_days", self.uptake_days))
+            keep(self, uptake_days=check_count("uptake_days", self.uptake_days))
         if self.exclusion is not None:
             check_text("exclusion", self.exclusion, "the reason, in a sentence")
         if not isinstance(self.one_sided, bool):
             route = "one_sided=True or one_sided=False"
             refuse("invalid_option", field="one_sided", value=self.one_sided, route=route)
         least = check_number("min_first_stage_z", self.min_first_stage_z, above=0.0)
-        _set(self, min_first_stage_z=least)
+        keep(self, min_first_stage_z=least)
         _check_assignment(self)
 
 
@@ -142,9 +137,9 @@ class Observational:
         if not plain and (not named or len(set(columns)) < len(columns)):
             route, reason = "adjust=['<column>']", "it is a list of columns, each once"
             refuse("invalid_option", field="adjust", value=columns, route=route, reason=reason)
-        _set(self, adjust=tuple(columns))
+        keep(self, adjust=tuple(columns))
         check_choice("missing", self.missing, COVARIATES_MISSING)
-        _set(self, min_overlap=check_number("min_overlap", self.min_overlap, above=0.0))
+        keep(self, min_overlap=check_number("min_overlap", self.min_overlap, above=0.0))
         if self.min_overlap >= 0.5:
             value, allowed = self.min_overlap, "a number above 0 and below one half"
             route = "min_overlap=0.01"
@@ -152,7 +147,7 @@ class Observational:
         if not isinstance(self.trim, bool):
             refuse("invalid_option", field="trim", value=self.trim, route="trim=True or trim=False")
         if self.max_imbalance is not None:
-            _set(self, max_imbalance=_limit("max_imbalance", self.max_imbalance))
+            keep(self, max_imbalance=_limit("max_imbalance", self.max_imbalance))
         if self.cluster is not None:
             check_text("cluster", self.cluster)
         _check_models(self)
@@ -173,7 +168,7 @@ def _check_models(design: Observational) -> None:
             route, value = f"method='aipw' or without {name}=", getattr(design, name)
             refuse("conflicting_option", field=name, value=value, route=route)
     if design.folds is not None:
-        _set(design, folds=check_count("folds", design.folds, least=2))
+        keep(design, folds=check_count("folds", design.folds, least=2))
     for name in LEARNED:
         value = getattr(design, name)
         if value is not None and not callable(value):
@@ -218,12 +213,12 @@ class Sequential:
                 route, value = f"method={method!r} or without {name}=", getattr(self, name)
                 refuse("conflicting_option", field=name, value=value, route=route)
         if self.expected_units is not None:
-            _set(self, expected_units=check_count("expected_units", self.expected_units, 2))
+            keep(self, expected_units=check_count("expected_units", self.expected_units, 2))
         if self.baseline_rate is not None:
-            _set(self, baseline_rate=check_fraction("baseline_rate", self.baseline_rate, 0.1))
-        _set(self, looks=check_count("looks", self.looks))
+            keep(self, baseline_rate=check_fraction("baseline_rate", self.baseline_rate, 0.1))
+        keep(self, looks=check_count("looks", self.looks))
         if self.segments is not None:
-            _set(self, segments=_segments(self.segments))
+            keep(self, segments=_segments(self.segments))
 
 
 def _segments(given: object) -> dict[str, tuple[str, ...]]:
@@ -244,9 +239,9 @@ def _segments(given: object) -> dict[str, tuple[str, ...]]:
 def _check_assignment(design: Randomized | Encouragement) -> None:
     """Check the allocation, the scheme and the cluster; keep the shares under text labels."""
     if design.allocation is not None:
-        _set(design, allocation=_shares(design.allocation))
+        keep(design, allocation=_shares(design.allocation))
     if design.scheme is None:
-        _set(design, scheme="independent")
+        keep(design, scheme="independent")
     check_choice("scheme", design.scheme, SCHEMES)
     if design.cluster is not None:
         check_text("cluster", design.cluster)

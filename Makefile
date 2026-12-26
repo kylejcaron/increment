@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := install
-.PHONY: install fmt lint audit-verbosity complexity complexity-diff typecheck typecheck-sync test test-unit test-integration-fast test-tier test-fast test-slow test-exhaustive test-parameter-recovery test-numerical-certification test-scientific test-all test-versions test-examples test-doc-snippets prek check ci-local sim demo examples test-changed test-affected check-items mutate selection-map benchmark
+.PHONY: install fmt lint audit-verbosity complexity complexity-diff typecheck typecheck-sync test test-unit test-integration-fast test-tier test-pilot test-pilot-today test-fast test-slow test-exhaustive test-parameter-recovery test-numerical-certification test-scientific test-all test-versions test-examples test-doc-snippets prek check ci-local sim demo examples test-changed test-affected check-items mutate selection-map benchmark
 
 BENCHMARK_BASELINE ?=
 benchmark:
@@ -48,10 +48,12 @@ lint:
 	uv run ruff check --select PLR0915 --ignore-noqa --config 'lint.pylint.max-statements=100' increment/
 	uv run tach check
 	uv run --directory packages/metric-definitions tach check
+	uv run --directory pilot tach check
 	uv run vulture increment vulture_whitelist.py --min-confidence 80
 	uv run python -m scripts.check_docstring_baseline
 	uv run python scripts/check_public_typing.py
 	uv run python scripts/audit_verbosity.py --gate
+	uv run python scripts/audit_verbosity.py --gate pilot
 	uv run complexipy tests scripts --max-complexity-allowed 40 --quiet
 	uv run python scripts/check_deferred_imports.py
 audit-verbosity:
@@ -75,6 +77,20 @@ test-integration-fast:
 # Fast tiers stop at the first failure; long tiers report every failure.
 test-tier:
 	$(SLOT) $(PYTEST) --benchmark-skip -m '$(TIER_MARKER)' $(if $(filter unit fast integration-fast,$(TIER)),-x) -q $(PYTEST_XDIST_ARGS) $(UNIT_CPU_ARGS) $(PYTEST_ARGS) $(SHARD_ARGS)
+# The rebuilt package, from its own folder, where `increment/` is not on the import path.
+PILOT_PYTEST = uv run --directory pilot --extra demo --extra tables --extra dashboard pytest
+# The only tests that may import today's package. They live on the branch `pilot/core`, not on main;
+# where one of them is present, all must be.
+PILOT_TODAY = tests/test_plain_reference.py tests/test_plain_random.py tests/test_switchback_random.py
+test-pilot: TIER = fast
+test-pilot:
+	$(SLOT) $(PILOT_PYTEST) $(addprefix --ignore=,$(PILOT_TODAY)) -m '$(TIER_MARKER)' -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
+test-pilot-today:
+ifeq ($(wildcard $(addprefix pilot/,$(PILOT_TODAY))),)
+	@echo "No comparisons with today's package here; they are on the branch pilot/core."
+else
+	$(SLOT) $(PILOT_PYTEST) $(PILOT_TODAY) -m "" -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
+endif
 # Functional tests exclude Monte-Carlo calibration, notebook subprocesses and exhaustive grids.
 test-slow:
 	$(MAKE) test-tier TIER=slow

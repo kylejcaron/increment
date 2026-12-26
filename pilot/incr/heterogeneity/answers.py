@@ -18,7 +18,7 @@ from incr.cells import REASONS as ROW_REASONS
 from incr.columns import missing, open_table
 from incr.compare import UNRELIABLE
 from incr.design import label
-from incr.errors import SHOWN, check_alpha, check_choice, check_number, refuse
+from incr.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from incr.heterogeneity.pool import pooled_mean, shrink, spread_of
 from incr.numerics import critical
 from incr.plan import EXACT
@@ -88,9 +88,8 @@ class SegmentEffect:
     effect: float | None = None
     effect_lower: float | None = None
     effect_upper: float | None = None
-    confidence: float | None = (
-        None  # of the interval above, as analysed; the shrunk one's is 1 - alpha
-    )
+    confidence: float | None = None
+    # of the interval above, as analysed; the shrunk one's is 1 - alpha
     shrunk: float | None = None
     shrunk_lower: float | None = None
     shrunk_upper: float | None = None
@@ -179,7 +178,7 @@ class Answer:
         for rows in (self.rows, self.segments):
             cells = as_text(rows, _columns(rows))
             parts.append(aligned([[_plain(one) for one in line] for line in cells]))
-        parts.append(_noted(self.notes))
+        parts.append([*map(str, self.notes)])
         return "\n\n".join("\n".join(lines) for lines in parts if lines)
 
 
@@ -191,14 +190,6 @@ def _columns(rows: Sequence[object], detail: str = "default") -> list[str]:
     split = any(row.estimand is not None for row in rows)
     unused = {"confidence"} if split and detail == "default" else set() if split else {"estimand"}
     return [name for name in names if name not in unused]
-
-
-def _noted(notes: Iterable[Note]) -> list[str]:
-    about = (", ".join(filter(None, (note.metric, note.arm))) for note in notes)
-    return [
-        f"note: {one}: {note.message}" if one else f"note: {note.message}"
-        for one, note in zip(about, notes, strict=True)
-    ]
 
 
 # Reading the result (§1)
@@ -214,7 +205,7 @@ LEVELS = ("control", "confidence")
 COUNTS = ("successes_control", "n_control", "successes_treatment", "n_treatment")
 
 
-class _Source(NamedTuple):
+class _Declared(NamedTuple):
     """Segments' rows and what is declared about them, from a result or a table of estimates."""
 
     rows: Sequence[ResultRow]
@@ -224,7 +215,7 @@ class _Source(NamedTuple):
     backend: str | None
 
 
-def _opened(result: object) -> _Source:
+def _opened(result: object) -> _Declared:
     if not isinstance(result, Result):
         return _from_table(open_table(result, "result"))
     spec, route = result.spec, "incr.analyze(..., by='<column>')"
@@ -248,7 +239,7 @@ def _opened(result: object) -> _Source:
         refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = "better='higher' on the metric in incr.analyze(...)"
-    return _Source(result.rows, better, declare, spec.alpha, result.backend)
+    return _Declared(result.rows, better, declare, spec.alpha, result.backend)
 
 
 def _apart(result: Result) -> bool:
@@ -275,7 +266,7 @@ def _apart(result: Result) -> bool:
     return False
 
 
-def _from_table(frame: nw.DataFrame) -> _Source:
+def _from_table(frame: nw.DataFrame) -> _Declared:
     """Estimates made elsewhere, under the names of a result's full detail."""
     held = [
         name
@@ -318,10 +309,10 @@ def _from_table(frame: nw.DataFrame) -> _Source:
                 refuse("conflicting_option", field="better", value=way, route=route, reason=reason)
             better[row.metric] = way
     declare = "a column better in the table, with 'higher' for a metric that should rise"
-    return _Source(rows, better, declare, DEFAULTS["alpha"], str(frame.implementation))
+    return _Declared(rows, better, declare, DEFAULTS["alpha"], str(frame.implementation))
 
 
-def _groups(source: _Source, metric: str | None) -> dict[tuple, list[ResultRow]]:
+def _groups(source: _Declared, metric: str | None) -> dict[tuple, list[ResultRow]]:
     """The segments' rows of each metric, estimand and treatment arm."""
     if metric is not None and metric not in source.better:
         names = tuple(source.better)
@@ -330,7 +321,7 @@ def _groups(source: _Source, metric: str | None) -> dict[tuple, list[ResultRow]]
             field="metric",
             value=metric,
             allowed=names,
-            route=_one_of("metric", names),
+            route=one_of("metric", names),
         )
     found: dict[tuple, list[ResultRow]] = {}
     for row in source.rows:
@@ -372,7 +363,7 @@ def _from_counts(row: ResultRow) -> tuple[float, float] | None:
 
 
 @dataclass(frozen=True, slots=True)
-class _Group:
+class _Siblings:
     """The segments of one metric, estimand and arm on one scale."""
 
     key: dict[str, str | None]
@@ -383,7 +374,7 @@ class _Group:
     lost: dict[str, int]
 
     @classmethod
-    def of(cls, key: tuple, rows: list[ResultRow], scale: str) -> "_Group":
+    def of(cls, key: tuple, rows: list[ResultRow], scale: str) -> "_Siblings":
         found = [(row, _estimate(row, scale)) for row in rows]
         used = [(row, one) for row, one in found if one is not None]
         y, v = np.array([one for _, one in used]).reshape(-1, 2).T
@@ -435,10 +426,8 @@ def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
     notes = []
     for code, (found, what, words) in said.items():
         if found:
-            some = len(found) <= SHOWN
-            listed = ", ".join(map(_plain, found)) if some else f"{len(found)} segments"
             message = (
-                f"{words} in {listed}: errors measured on so few {what} are themselves uncertain, "
+                f"{words} in {listed(map(_plain, found), 'segments')}: errors measured on so few {what} are themselves uncertain, "
                 "so differences are found too often"
             )
             notes.append(Note(code, message, key[0], key[2], details={what: found}))
@@ -478,7 +467,7 @@ def test(
     for key, members in groups.items():
         notes += _small(key, members)
         for scale in SCALES:
-            group = _Group.of(key, members, scale)
+            group = _Siblings.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
             rows.append(row)
             prior = _prior(group, scale, priors)
@@ -515,7 +504,7 @@ def _checked_priors(given: object) -> dict[str, float]:
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
-def _control_size(group: _Group) -> float | None:
+def _control_size(group: _Siblings) -> float | None:
     """The size of control's mean over the segments, from differences; None at or near zero (§4)."""
     if not len(group.y) or any(row.control is None for row in group.used):
         return None
@@ -529,7 +518,7 @@ def _control_size(group: _Group) -> float | None:
     return None if cancelled or error >= UNRELIABLE * size else size
 
 
-def _prior(group: _Group, scale: str, priors: Mapping[str, float]) -> float | None:
+def _prior(group: _Siblings, scale: str, priors: Mapping[str, float]) -> float | None:
     """How much effects vary on this scale before any is seen; None if control's mean must say."""
     if scale in priors:
         return priors[scale]
@@ -546,7 +535,7 @@ def _no_scale(key: tuple) -> Note:
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
-def _difference(group: _Group, scale: str, alpha: float) -> tuple[Difference, bool]:
+def _difference(group: _Siblings, scale: str, alpha: float) -> tuple[Difference, bool]:
     """The test on one scale, and whether the estimates are all equal."""
     known = {**group.key, "scale": scale, "segments": len(group.y), **group.lost}
     if len(group.y) < 2:
@@ -586,7 +575,9 @@ def _shown(values: Iterable[float], scale: str) -> tuple[list[float | None], str
     return [point, None, None], "not_representable"
 
 
-def _effects(group: _Group, scale: str, alpha: float, prior: float | None) -> list[SegmentEffect]:
+def _effects(
+    group: _Siblings, scale: str, alpha: float, prior: float | None
+) -> list[SegmentEffect]:
     """Every segment by itself and drawn toward the others."""
     drawn, reason, z = {}, "too_few_segments", critical(alpha / 2.0, None)
     if len(group.y) > 1:
@@ -673,7 +664,7 @@ class Contrast:
             said = f"the effect in {one} is not shown to differ from that in {other}"
         ends = f"{self.effect_lower:.3g} to {self.effect_upper:.3g}"
         numbers = f"{self.scale} {self.effect:.3g} ({ends}, confidence {self.confidence:.4g})"
-        return "\n".join([f"{about}: {said}, {numbers}", *_noted(self.notes)])
+        return "\n".join([f"{about}: {said}, {numbers}", *map(str, self.notes)])
 
 
 def contrast(
@@ -705,7 +696,7 @@ def contrast(
         have = list(dict.fromkeys(key[place] for key in groups))
         if (value is None and len(have) > 1) or (value is not None and value not in have):
             code = "missing_option" if value is None else "invalid_option"
-            refuse(code, field=name, value=value, allowed=have, route=_one_of(name, have))
+            refuse(code, field=name, value=value, allowed=have, route=one_of(name, have))
         groups = {key: rows for key, rows in groups.items() if value in (None, key[place])}
     (key, members), *_ = groups.items()
     rows = {row.segment: row for row in members}
@@ -714,7 +705,7 @@ def contrast(
         found = rows.get(label(value))
         if found is None:
             allowed = list(rows) if len(rows) <= SHOWN else None
-            route = _one_of(name, list(rows))
+            route = one_of(name, list(rows))
             refuse("invalid_option", field=name, value=value, allowed=allowed, route=route)
         one = _estimate(found, scale)
         if one is None:
@@ -726,7 +717,7 @@ def contrast(
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
         pair.append(one)
     if label(segment) == label(against):
-        route = _one_of("against", [name for name in rows if name != label(segment)])
+        route = one_of("against", [name for name in rows if name != label(segment)])
         reason = "a segment does not differ from itself"
         refuse("conflicting_option", field="against", value=against, route=route, reason=reason)
     (one, var_one), (other, var_other) = pair
@@ -758,11 +749,6 @@ def _not_arms(result: object, one: str, other: str) -> None:
         reason = "these are two arms, and contrast compares segments"
         route = f"incr.analyze(..., control={other!r}): its rows compare each arm with that one"
         refuse("unsupported", field="against", value=other, route=route, reason=reason)
-
-
-def _one_of(name: str, values: Sequence[str | None]) -> str:
-    listed = ", ".join(map(repr, values)) if len(values) <= SHOWN else f"{len(values)} labels"
-    return f"{name}=<one of {listed}>"
 
 
 # Which segments to pick (§6)
@@ -805,14 +791,14 @@ def rollout(
     for key, members in groups.items():
         notes += _small(key, members)
         scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
-        group = _Group.of(key, members, scale)
+        group = _Siblings.of(key, members, scale)
         prior = _prior(group, scale, priors)
         row, ones, chances = _rollout(group, scale, cost, prior)
         if row.reason == "no_scale":
             notes.append(_no_scale(key))
         rows.append(row)
         segments += ones
-        size = _control_size(_Group.of(key, members, "diff"))
+        size = _control_size(_Siblings.of(key, members, "diff"))
         summary.append(f"{group.name}{_at_cost(scale, cost, size)}: {_advice(row, chances)}")
     return Answer(tuple(rows), tuple(segments), tuple(summary), tuple(notes), source.backend)
 
@@ -860,7 +846,7 @@ def _at_cost(scale: str, cost: float, size: float | None) -> str:
     return f", cost {first}" + "".join(f" ({one})" for one in other)
 
 
-def _check_direction(names: Iterable[str | None], source: _Source) -> None:
+def _check_direction(names: Iterable[str | None], source: _Declared) -> None:
     """Refuse a metric that should fall, or that does not say."""
     for name in names:
         way = source.better.get(name)
@@ -877,7 +863,7 @@ def _check_direction(names: Iterable[str | None], source: _Source) -> None:
 
 
 def _rollout(
-    group: _Group, scale: str, cost: float, prior: float | None
+    group: _Siblings, scale: str, cost: float, prior: float | None
 ) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
     """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
     least = math.log1p(cost) if scale == "lift" else cost

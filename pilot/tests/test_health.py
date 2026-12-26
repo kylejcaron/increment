@@ -18,11 +18,6 @@ from scipy import stats
 HALF = {"control": 0.5, "treatment": 0.5}
 SOUND = incr.Randomized(allocation=HALF, scheme="independent")
 DAY = dt.date(2026, 3, 1)
-LIBRARIES = {
-    "polars": lambda table: table,
-    "pandas": lambda table: table.to_pandas(),
-    "pyarrow": lambda table: table.to_arrow(),
-}
 
 
 def units(sizes, **columns):
@@ -89,16 +84,15 @@ def test_an_arm_nobody_got_counts_as_empty_and_few_units_make_one_look_rough():
     assert (empty.finding, empty.reason) == ("unavailable", "not_counted")
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_every_segment_is_tested_and_all_share_one_chance_of_a_false_alarm(library):
-    found = health.check(LIBRARIES[library](TABLE), SPEC, by="segment")
+    found = health.check(library(TABLE), SPEC, by="segment")
     whole, eu, us = found.rows[:3]
     assert [row.segment for row in (whole, eu, us)] == [None, "eu", "us"]
     assert whole.details["units"] == {"control": 560, "treatment": 445}
     assert us.details["units"] == {"control": 360, "treatment": 240}
     assert [row.finding for row in (whole, eu, us)] == ["consistent", "consistent", "mismatch"]
     frame = found.to_frame()
-    assert type(frame) is type(LIBRARIES[library](TABLE))
+    assert type(frame) is type(library(TABLE))
     assert nw.from_native(frame).columns == ["check", "segment", "finding", "p_value", "reason"]
 
 
@@ -108,11 +102,10 @@ def test_a_summary_answers_as_its_table_does():
     assert found.rows == health.check(TABLE, SPEC).rows
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
-def test_the_question_needs_no_metric_and_no_outcome(library):
-    data, spec = LIBRARIES[library](TABLE), SPEC.replace(metrics=None)
+def test_the_question_needs_no_metric_and_no_outcome():
+    data, spec = TABLE, SPEC.replace(metrics=None)
     unread = SPEC.replace(metrics=[incr.mean("spend"), incr.conversion("not there")])
-    early = LIBRARIES[library](TABLE.with_columns(spend=pl.lit(None, pl.Float64)))
+    early = TABLE.with_columns(spend=pl.lit(None, pl.Float64))
     assert health.check(early, unread).rows == health.check(data, SPEC).rows
     for given in ({}, {"by": "segment"}):
         assert health.check(data, spec, **given).rows == health.check(data, SPEC, **given).rows
@@ -135,7 +128,7 @@ def test_a_schedule_needs_no_metric_either():
     assert (first.finding, first.reason) == ("not_asked", "fixed_by_design")
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.integration
 def test_a_warehouse_needs_no_metric_either():
     con = ibis.duckdb.connect()
     con.create_table("units", TABLE.to_arrow())
@@ -164,6 +157,18 @@ def test_a_segments_level_is_its_part_of_a_thousandth():
     assert health.check(units(more), SPEC, by="segment").rows[1].finding == "consistent"
 
 
+def test_whole_clusters_are_counted_in_a_segment_too():
+    """Two stores an arm in each segment, whose units alone would look like a broken assignment."""
+    sizes = {(at, DAY, arm): n for at in "xy" for arm, n in (("control", 90), ("treatment", 300))}
+    table = units(sizes).with_columns(
+        store=pl.format("{}{}{}", "segment", "arm", pl.col("unit") % 2)
+    )
+    design = incr.Randomized(allocation=HALF, cluster="store")
+    _, x, y = health.check(table, SPEC.replace(design=design), by="segment").rows[:3]
+    assert x.finding == y.finding == "consistent"
+    assert x.details["clusters"] == {"control": 2, "treatment": 2}
+
+
 def test_a_unit_with_many_days_is_one_unit_and_a_segment_may_be_missing():
     gap = pl.when(pl.col("segment") == "us").then(2.0).otherwise(math.nan)
     wide = TABLE.with_columns(code=gap, at=pl.lit([DAY, DAY + dt.timedelta(days=1)])).explode("at")
@@ -188,13 +193,11 @@ def test_a_question_nobody_raised_is_not_one_without_an_answer():
     assert (first.finding, first.reason) == ("not_asked", "observational")
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_the_arms_by_day_from_units_and_from_counts(library):
-    make = LIBRARIES[library]
-    found = health.by_day(make(TABLE), SPEC, alpha=0.1)
+    found = health.by_day(library(TABLE), SPEC, alpha=0.1)
     counts = TABLE.group_by("day", "arm").len("new").sort("new")
     given = {"arm": "arm", "exposed": "day", "design": SOUND, "alpha": 0.1}
-    assert health.by_day(make(counts), count="new", **given).rows == found.rows
+    assert health.by_day(library(counts), count="new", **given).rows == found.rows
     assert [(row.date, row.arm, row.units, row.units_so_far) for row in found.rows] == [
         (DAY, "control", 410, 410),
         (DAY, "treatment", 405, 405),
@@ -206,7 +209,7 @@ def test_the_arms_by_day_from_units_and_from_counts(library):
     ends = (last.share_lower, last.share_upper)
     assert ends == pytest.approx((beta.ppf(0.05), beta.isf(0.05)), rel=1e-9)
     assert (last.share, last.planned, last.confidence) == (445 / 1005, 0.5, 0.9)
-    assert health.by_day(make(TABLE), SPEC).rows[0].confidence == 0.95
+    assert health.by_day(TABLE, SPEC).rows[0].confidence == 0.95
     tested = health.arm_sizes({"control": 560, "treatment": 445}, HALF)
     assert (last.p_value, last.finding) == (tested.p_value, tested.finding)
     assert found.rows[0].p_value == 1.0

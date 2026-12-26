@@ -19,7 +19,7 @@ from typing import NamedTuple
 
 from scipy import special
 
-from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test
+from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, note_on
 from incr.errors import OutOfRange, refuse
 from incr.exact import Conversions, Counts, difference, difference_p_value
 from incr.metrics import Metric
@@ -72,19 +72,8 @@ def cells(reading: Reading, metric: Metric) -> list[Cell]:
     """A mean's, ratio's or conversion's cells, adjusted by its one covariate if it has it: by day,
     then segment, then arm, each in the reading's order.
     """
-    found, covariate = [], next(iter(metric.covariates), None)
-    arms = [arm for arm in reading.arms.units if arm != reading.control]
-    for date, segment, arm in product(reading.dates or (None,), reading.segments or (None,), arms):
-        control, treatment = (
-            reading.moments.get(Slice(metric.name, one, segment, date))
-            for one in (reading.control, arm)
-        )
-        key = Key(metric.name, arm, segment, date)
-        exact = metric.method == "exact"
-        found.append(
-            compare(key, metric.kind, control, treatment, exact=exact, covariate=covariate)
-        )
-    return found
+    given = {"exact": metric.method == "exact", "covariate": next(iter(metric.covariates), None)}
+    return [compare(key, metric.kind, *pair, **given) for key, *pair in reading.pairs(metric.name)]
 
 
 def compare(
@@ -324,9 +313,8 @@ def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Ro
         scale, shown, tested, null = "diff", difference, diff, test.null
     else:
         scale, shown, tested, null = "lift", lift, log, math.log1p(test.null)
-    if (
-        not tested.se
-    ):  # a covariate that explains the whole outcome leaves an error to the lift only
+    if not tested.se:
+        # A covariate that explains the whole outcome leaves an error to the lift only.
         return replace(known, scale=scale, reason="zero_variance")
     rejected, direction = _verdict(((shown.lower, shown.upper),), test.null, test.side)
     p = p_value((tested.point - null) / tested.se, tested.df, test.side)
@@ -377,7 +365,7 @@ def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) ->
     notes = ()
     if both < FEW_CLUSTERS and key.segment is None:  # segments have one note together
         message = f"with {both} clusters in both arms, intervals can be too narrow"
-        notes = (_note(key, "few_clusters", message, clusters=both),)
+        notes = (note_on(key, "few_clusters", message, clusters=both),)
     if reason := _denominator_fault(control, treatment):
         return unavailable(key, reason, notes)
     known = Row(
@@ -573,19 +561,15 @@ def _denominator_notes(
     if max(errors) > IMPRECISE:
         message = "a mean denominator is imprecise, so the ratio's interval may be unreliable"
         error = dict(zip(("control", "treatment"), errors, strict=True))
-        notes.append(_note(key, "imprecise_denominator", message, **error))
+        notes.append(note_on(key, "imprecise_denominator", message, **error))
     skew = {"control": _denominator_skew(control), "treatment": _denominator_skew(treatment)}
     if any(one is not None and one > SKEWED for one in skew.values()):
         message = "a denominator is skewed for this many units; the interval may be unreliable"
-        notes.append(_note(key, "skewed_denominator", message, **skew))
+        notes.append(note_on(key, "skewed_denominator", message, **skew))
     if None in skew.values():
         message = "the skew of a denominator could not be checked from its sums"
-        notes.append(_note(key, "unchecked_denominator", message, **skew))
+        notes.append(note_on(key, "unchecked_denominator", message, **skew))
     return tuple(notes)
-
-
-def _note(key: Key, code: str, message: str, **details: object) -> Note:
-    return Note(code, message, key.metric, key.arm, key.segment, key.date, details)
 
 
 # One covariate
@@ -686,7 +670,7 @@ def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note
         return None
     name = control.names[x]
     details = {"covariate": name, "difference": gap, "se": found.se, "p_value": p}
-    return _note(key, "covariate_imbalance", f"{name!r} {DIFFERS}", **details)
+    return note_on(key, "covariate_imbalance", f"{name!r} {DIFFERS}", **details)
 
 
 def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
@@ -721,8 +705,8 @@ def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
         plain = f"incr.conversion({metrics[name].outcome!r}"
         message = (
             "counts this small are tested exactly only without a covariate, and here as large "
+            f"ones: use {plain}), or {plain}, method='exact') whatever the counts"
         )
-        message += f"ones: use {plain}), or {plain}, method='exact') whatever the counts"
         notes.append(_over_keys("adjusted_small_counts", message, found, "successes"))
     return notes
 

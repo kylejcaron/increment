@@ -16,6 +16,7 @@ import numpy as np
 
 from incr import compare
 from incr.cells import Cell, Key, Reading, Row, Slice, Test
+from incr.columns import among
 from incr.design import Observational
 from incr.errors import refuse
 from incr.metrics import Metric
@@ -32,8 +33,8 @@ from incr.observational.cohort import (
 from incr.observational.covariates import Encoding, covariates
 from incr.observational.models import (
     RIDGE,
+    FittedLearner,
     Logistic,
-    Model,
     Ridge,
     by_hash,
     by_pattern,
@@ -49,23 +50,22 @@ UNEVEN = {"iptw": 0.8, "aipw": 0.4}
 TRAINING = 10  # units of an arm for each coefficient, below which they do too
 
 
-class Chances(NamedTuple):
+class Propensities(NamedTuple):
     """What the models of the choice say of each unit; no outcome is in it."""
 
     q: np.ndarray  # the chance of each treatment against control alone, by unit and treatment
-    models: list[Model]  # of the default propensity on all units, else none
+    models: list[FittedLearner]  # of the default propensity on all units, else none
     unseen: np.ndarray  # units with a level a model did not know
     fold: np.ndarray | None  # None under "iptw", where each unit is judged by a model that saw it
 
 
-class Contrast(NamedTuple):
+class TreatmentEffect(NamedTuple):
     """A treatment against control: the change, control's mean, and what each unit moves them by."""
 
     change: float
     base: float
-    treated: (
-        float | None
-    )  # the treatment's mean over the same units; None where the method has none
+    treated: float | None
+    # the treatment's mean over the same units; None where the method has none
     moves: np.ndarray  # the change's influence, 0 for units it does not rest on
     moves_base: np.ndarray
     rests_on: np.ndarray  # the units the change rests on
@@ -108,10 +108,8 @@ def _cohort(
     used: list[str],
 ) -> Cohort:
     """The units of these arms with a value of the metric."""
-    arm = np.full(len(reading.units.arm), -1)
-    for a, name in enumerate(used):
-        arm[reading.units.arm == name] = a
-    rows = np.flatnonzero((arm >= 0) & ~np.isnan(values[metric.outcome]))
+    arm = among(reading.units.arm, used)
+    rows = np.flatnonzero((arm < len(used)) & ~np.isnan(values[metric.outcome]))
     held = covariates(design.adjust, {name: values[name][rows] for name in design.adjust})
     ids, cluster, labels = reading.units.id, reading.units.cluster, ()
     if cluster is not None:
@@ -161,9 +159,9 @@ def _compared(
         check_clusters(cohort, a, told)
     if design.method == "dml":
         contrasts = _slopes(cohort, q, outcome, weights[0], origin)
-        message = "dml weighs units by how uncertain their choice was: where the effect differs"
-        message += (
-            " between units, this is not the average effect; it has no mean of either arm, so"
+        message = (
+            "dml weighs units by how uncertain their choice was: where the effect differs between "
+            "units, this is not the average effect; it has no mean of either arm, so"
         )
         told.note("weighted_effect", f"{message} none is shown")
     else:
@@ -189,24 +187,24 @@ def _compared(
 # The models
 
 
-def _chances(cohort: Cohort, design: Observational) -> Chances:
+def _chances(cohort: Cohort, design: Observational) -> Propensities:
     """The chance of every treatment against control, for all units (§2.1, §2.2)."""
     treatments = range(1, len(cohort.arms))
-    make = partial(Model, "propensity", design.propensity or Logistic)
+    make = partial(FittedLearner, "propensity", design.propensity or Logistic)
     unseen, held = np.zeros(len(cohort.y), dtype=bool), cohort.held
     ways = [((cohort.arm == a).astype(float), cohort.pair(a)) for a in treatments]
     if design.method != "iptw":
         fold = _folds(cohort, FOLDS if design.folds is None else design.folds)
         q = [cross_fitted(make, held, chose, learn, fold, unseen) for chose, learn in ways]
-        return Chances(np.column_stack(q), [], unseen, fold)
+        return Propensities(np.column_stack(q), [], unseen, fold)
     if design.missing == "pattern" and held.gaps.any():
         q = [by_pattern(make, held, chose, learn, unseen) for chose, learn in ways]
-        return Chances(np.column_stack(q), [], unseen, None)
+        return Propensities(np.column_stack(q), [], unseen, None)
     models = [make(held.rows(learn), chose[learn]) for chose, learn in ways]
     for model in models:
         unseen |= model.encoding.unseen(held.x)
     q = np.column_stack([model.predict(held.x) for model in models])
-    return Chances(q, models if design.propensity is None else [], unseen, None)
+    return Propensities(q, models if design.propensity is None else [], unseen, None)
 
 
 def _outcomes(
@@ -219,7 +217,7 @@ def _outcomes(
     # effect small beside the outcome keeps its digits (§11).
     own = design.outcome is not None
     y, less = (cohort.y, origin) if own else (cohort.y - origin, 0.0)
-    make, arms = partial(Model, "outcome", design.outcome or Ridge), range(len(cohort.arms))
+    make, arms = partial(FittedLearner, "outcome", design.outcome or Ridge), range(len(cohort.arms))
     learn = {a: cohort.arm == a for a in arms}
     if design.method == "dml":
         learn = {0: learn[0]} | {-a: cohort.pair(a) for a in arms if a}
@@ -304,12 +302,12 @@ def _arm_mean(
 def _means(
     cohort: Cohort,
     q: np.ndarray,
-    models: list[Model],
+    models: list[FittedLearner],
     outcome: Mapping[int, np.ndarray],
     weights: list[np.ndarray],
     p: np.ndarray,
     origin: float,
-) -> list[Contrast]:
+) -> list[TreatmentEffect]:
     """Every arm's mean over the same population, each against control's."""
     y, everyone = cohort.y - origin, np.ones(len(cohort.y), dtype=bool)
     nothing = np.zeros(len(y))
@@ -326,12 +324,12 @@ def _means(
         change = math.fsum((*parts[a], *(-part for part in parts[0])))
         on = cohort.pair(a) if known else everyone
         base, treated = (math.fsum((origin, *parts[b])) for b in (0, a))
-        found.append(Contrast(change, base, treated, moves[a] - moves[0], moves[0], on, on))
+        found.append(TreatmentEffect(change, base, treated, moves[a] - moves[0], moves[0], on, on))
     return found
 
 
 def _with_fitting(
-    cohort: Cohort, q: np.ndarray, models: list[Model], p: np.ndarray, moves: np.ndarray
+    cohort: Cohort, q: np.ndarray, models: list[FittedLearner], p: np.ndarray, moves: np.ndarray
 ) -> np.ndarray:
     """The influences with what each unit moves the means by through the chances that were fitted
     on it too (§2.1 step 6).
@@ -352,7 +350,7 @@ def _with_fitting(
 
 def _slopes(
     cohort: Cohort, q: np.ndarray, outcome: Mapping[int, np.ndarray], w: np.ndarray, origin: float
-) -> list[Contrast]:
+) -> list[TreatmentEffect]:
     """Each treatment's slope of the outcome on its own surprise (§2.3), beside control's mean."""
     y, n = cohort.y - origin, len(cohort.y)
     level, moves_base = _arm_mean(w, y, outcome[0])
@@ -365,7 +363,7 @@ def _slopes(
         change = float(surprise @ missed) / size
         moves = n / size * surprise * (missed - change * surprise)
         everyone = np.ones(n, dtype=bool)
-        found.append(Contrast(change, base, None, moves, moves_base, on, everyone))
+        found.append(TreatmentEffect(change, base, None, moves, moves_base, on, everyone))
     return found
 
 
@@ -401,7 +399,7 @@ def _check_weights(
 
 
 def _cell(
-    cohort: Cohort, metric: Metric, a: int, one: Contrast, extra: Mapping[str, object]
+    cohort: Cohort, metric: Metric, a: int, one: TreatmentEffect, extra: Mapping[str, object]
 ) -> Cell:
     """An arm against control, from their joint error (§4.1, §4.2)."""
     key, (joint, df) = Key(metric.name, cohort.arms[a]), _joint(cohort, one)
@@ -446,7 +444,7 @@ def _lift_error(joint: tuple[Fraction, ...]) -> float | None:
     return scaled_root(variance) if variance > 0 else 0.0
 
 
-def _joint(cohort: Cohort, one: Contrast) -> tuple[tuple[Fraction, ...], float | None]:
+def _joint(cohort: Cohort, one: TreatmentEffect) -> tuple[tuple[Fraction, ...], float | None]:
     """The change and control's mean, their variances and their covariance, over units or whole
     clusters (§4.1); and the degrees of freedom of clusters, None for Normal.
     """

@@ -14,7 +14,6 @@ from incr import _units, compare
 from incr.cells import Row, Test
 from incr.reading import read, schema
 
-Test.__test__ = False  # not one of pytest's
 SIDES = ("greater", "less")
 RNG = np.random.default_rng(11)
 TREATED = np.repeat([0, 1], 240)
@@ -34,10 +33,10 @@ TABLE = pl.DataFrame(
         "took": np.arange(480) % 10 < np.where(TREATED, 7, 1),
     }
 )
-MANY = pl.DataFrame(
+MANY = pl.DataFrame(  # so many that no level below calls for the exact test
     {
-        "arm": np.repeat(["a", "b"], 10_000),
-        "often": np.tile(np.arange(10_000), 2) < np.repeat([5_000, 5_130], 10_000),
+        "arm": np.repeat(["a", "b"], 20_000),
+        "often": np.tile(np.arange(20_000), 2) < np.repeat([10_000, 10_185], 20_000),
     }
 )
 # Eighty shops that run "a" and "b" in one of the two orders, for one cycle of two periods.

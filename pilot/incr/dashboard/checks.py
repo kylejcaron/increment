@@ -32,8 +32,8 @@ def checks(page: Page) -> Section:
         text = incr.explain(sizes.finding)
         why = (
             "This check may be repeated every day: a sound experiment fails it once in a thousand "
+            f"(p = {p_text(sizes.p_value)})."
         )
-        why += f"(p = {p_text(sizes.p_value)})."
     tone = {"consistent": "good", "mismatch": "bad"}.get(sizes.finding, "open")
     parts = [h("p", text, class_=f"verdict {tone}"), h("p", why), _sizes(sizes)]
     if shares is not None and shares.rows:

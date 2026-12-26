@@ -15,7 +15,6 @@ from incr.moments import Moments, bernoulli, centred
 from scipy import stats
 
 KEY = Key("m", "t")
-Test.__test__ = False  # not one of pytest's
 
 RNG = np.random.default_rng(3)
 Y = [RNG.normal(at, 2.0, n) for at, n in ((5.0, 40), (6.0, 55))]

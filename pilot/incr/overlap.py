@@ -19,8 +19,7 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
-from incr.cells import DECISION_REASONS, Arms, Decision, Key, Needs, Note, Slice
-from incr.cells import Row as Judged
+from incr.cells import Arms, Decision, Key, Needs, Note, Row, Slice
 from incr.columns import open_table, read_labels
 from incr.design import Randomized, label
 from incr.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
@@ -39,6 +38,7 @@ MOST = 5  # experiments compared at once: with six, 64 groups
 # Nothing is concluded from a group with fewer units, or with fewer conversions or misses.
 FEW, SPARSE = 30, 10
 INTERACTION, BOTH = "interaction", "both"
+DELIVERED = "delivered_other_arm"
 REASONS = {
     "no_units": "no unit is in one of the groups",
     "no_values": "no unit of one of the groups has a value",
@@ -48,6 +48,8 @@ REASONS = {
     "not_representable": "it is too large a number to hold",
     "small_group": f"a group has fewer than {FEW} units: read the interval as rough",
     "few_conversions": f"a group has fewer than {SPARSE} conversions or misses: read the interval as rough",
+    # Of the decision alone.
+    DELIVERED: "units got another arm than the one assigned",
     # Of a lift alone.
     "nonpositive_mean": "the average it is relative to is zero or below",
     "unreliable_lift": "the average it is relative to is too close to zero for its noise",
@@ -55,12 +57,10 @@ REASONS = {
 _NO_KEYS: Mapping[str, str] = {}
 NO_EFFECT = ("no_units", "no_values")
 NO_ERROR = (*NO_EFFECT, "too_few_units", "zero_variance")
-DELIVERED = "delivered_other_arm"
-VERDICT_REASONS = DECISION_REASONS | {DELIVERED: "units got another arm than the one assigned"}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Row:
+class OverlapRow:
     """One comparison of one metric. `effect` is `on` less `off`, in the metric's own units."""
 
     metric: str
@@ -117,10 +117,10 @@ class DeliveredRow:
 class Overlap:
     """The comparisons, the groups behind them, and whether all experiments can launch together."""
 
-    rows: tuple[Row, ...]
+    rows: tuple[OverlapRow, ...]
     groups: tuple[GroupRow, ...]
     delivered: tuple[DeliveredRow, ...] = ()  # empty when `delivered` names no column
-    decision: Decision  # about launching both; its reasons are words of VERDICT_REASONS
+    decision: Decision  # about launching both
     sample_ratio: SampleRatio | None  # the groups' sizes beside the planned shares; None: a scan
     left_out: int  # units that are not in enough of the experiments
     notes: tuple[Note, ...] = ()
@@ -136,7 +136,7 @@ class Overlap:
         """
         check_choice("of", of, ("rows", "groups", "delivered"))
         check_choice("detail", detail, ("default", "full"))
-        kind = {"rows": Row, "groups": GroupRow, "delivered": DeliveredRow}[of]
+        kind = {"rows": OverlapRow, "groups": GroupRow, "delivered": DeliveredRow}[of]
         names = list(kind.__dataclass_fields__) if of != "rows" else self._names(detail)
         return as_frame(getattr(self, of), names, backend or self.backend)
 
@@ -147,7 +147,7 @@ class Overlap:
         experiment: str | None = None,
         other: str | None = None,
         comparison: str | None = None,
-    ) -> Row:
+    ) -> OverlapRow:
         """The one row with these keys; one may be left out when every row it leaves shares it."""
         given = {"metric": metric, "experiment": experiment, "other": other}
         found = rows_with(self.rows, "result.row", **given, comparison=comparison)
@@ -160,7 +160,7 @@ class Overlap:
 
     def _names(self, detail: str = "default") -> list[str]:
         """Twelve columns, or all of them; a scan's two further keys move two to full detail."""
-        names = list(Row.__dataclass_fields__)
+        names = list(OverlapRow.__dataclass_fields__)
         scanned = any(row.experiment for row in self.rows)
         if detail == "default":
             names = names[: names.index("reason") + 1]
@@ -188,12 +188,12 @@ class Overlap:
             lines.append(
                 f"{self.left_out:,} units are in too few of the experiments and are left out"
             )
-        lines += [f"note: {note.metric}: {note.message}" for note in self.notes]
+        lines += map(str, self.notes)
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
         return "\n".join([*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)])
 
 
-def _not_shown(rows: Iterable[Row]) -> list[str]:
+def _not_shown(rows: Iterable[OverlapRow]) -> list[str]:
     """How large the interactions that were not shown may still be, by metric."""
     largest: dict[str, float] = {}
     for row in rows:
@@ -246,8 +246,8 @@ def analyze(
         planned = {_group_name(names, bits): float(_chance(shares, bits)) for bits in places}
         spec = spec.replace(design=Randomized(allocation=planned))
     frame, left_out = _joined(frame, sides, least=len(sides))
-    held = _Held.of(frame, spec, names)
-    test = _Test.of(alpha, sum(map(len, tested.values())))
+    held = _GroupSums.of(frame, spec, names)
+    test = _SharedTest.of(alpha, sum(map(len, tested.values())))
     rows, groups = [], []
     for metric in spec.metrics:
         found = [held.group(metric, dict(enumerate(bits))) for bits in places]
@@ -295,7 +295,7 @@ def scan(
     if experiment is not None:
         check_choice("experiment", experiment, names)
     frame, left_out = _joined(frame, sides, least=2)
-    held = _Held.of(frame, spec, names)
+    held = _GroupSums.of(frame, spec, names)
     pairs = [
         (one, other)
         for one, other in permutations(range(len(names)), 2)
@@ -304,10 +304,10 @@ def scan(
     contrasts = _pair_contrasts()
     asked = [contrast.name for contrast in contrasts]
     places = [_bits(place, 2) for place in range(4)]
-    test = _Test.of(alpha, len(contrasts) * len(pairs) * len(spec.metrics))
+    test = _SharedTest.of(alpha, len(contrasts) * len(pairs) * len(spec.metrics))
     rows, groups = [], []
     for metric in spec.metrics:
-        known: dict[tuple[int, int], list[Group]] = {}
+        known: dict[tuple[int, int], list[GroupValues]] = {}
         for one, other in pairs:
             keys = {"experiment": names[one], "other": names[other]}
             if (other, one) in known:  # the same groups, named the other way round
@@ -413,7 +413,7 @@ def simulate(
         for contrast in contrasts
         if contrast.name in tested[metric.name]
     ]
-    test, rng = _Test.of(alpha, len(asked)), np.random.default_rng(seed)
+    test, rng = _SharedTest.of(alpha, len(asked)), np.random.default_rng(seed)
     found, ready, launched = [0] * len(asked), [0] * len(asked), 0
     for _ in range(runs):
         drawn = [
@@ -469,7 +469,9 @@ def _imagined(
     return found, reading.backend
 
 
-def _repeated(metrics: Sequence[Metric], values: np.ndarray, many: np.ndarray) -> list["Group"]:
+def _repeated(
+    metrics: Sequence[Metric], values: np.ndarray, many: np.ndarray
+) -> list["GroupValues"]:
     """The group by metric, when each unit occurs so many times."""
     units, none = int(many.sum()), np.zeros(len(many))
     return [
@@ -478,7 +480,7 @@ def _repeated(metrics: Sequence[Metric], values: np.ndarray, many: np.ndarray) -
     ]
 
 
-def _sought(metric: Metric, contrast: "Contrast") -> tuple[str, ...]:
+def _sought(metric: Metric, contrast: "GroupWeights") -> tuple[str, ...]:
     """The findings a run is hoped to give (§7 step 6)."""
     if metric.margin_diff is not None:
         return ("no_worse",)
@@ -489,8 +491,8 @@ def _sought(metric: Metric, contrast: "Contrast") -> tuple[str, ...]:
 
 def _chance_row(
     metric: Metric,
-    contrast: "Contrast",
-    groups: Sequence["Group"],
+    contrast: "GroupWeights",
+    groups: Sequence["GroupValues"],
     hits: int,
     ready: float,
     runs: int,
@@ -519,7 +521,7 @@ def _chance_row(
 # The comparisons (§2)
 
 
-class Contrast(NamedTuple):
+class GroupWeights(NamedTuple):
     """A comparison, as weights on the groups' averages: what `on` adds up to less what `off` does."""
 
     name: str
@@ -541,7 +543,7 @@ def _bits(place: int, count: int) -> tuple[int, ...]:
     return tuple(place >> at & 1 for at in range(count))
 
 
-def _signed(name: str, count: int, fixed: Mapping[int, int]) -> Contrast:
+def _signed(name: str, count: int, fixed: Mapping[int, int]) -> GroupWeights:
     """The effect of the experiments not fixed on each other's effect; of one alone, its effect."""
     free = [at for at in range(count) if at not in fixed]
     off, on = [], []
@@ -552,12 +554,12 @@ def _signed(name: str, count: int, fixed: Mapping[int, int]) -> Contrast:
         last = bits[free[-1]]  # the two sides: with the last free experiment on, and off
         on.append(weight if last else 0.0)
         off.append(0.0 if last else 0.0 - weight)
-    return Contrast(name, tuple(off), tuple(on))
+    return GroupWeights(name, tuple(off), tuple(on))
 
 
 def _contrasts(
     names: Sequence[str], shares: Sequence[tuple[Fraction, Fraction]] | None
-) -> list[Contrast]:
+) -> list[GroupWeights]:
     """Everything two experiments are asked, or three to five about the first of them."""
     count, found = len(names), []
     word = ("off", "on")
@@ -573,9 +575,9 @@ def _contrasts(
                 tuple(float(shares[other][bits[other]]) * (bits[at] == arm) for bits in places)
                 for arm in (0, 1)
             )
-            found.append(Contrast(f"{names[at]} with {names[other]} as planned", off, on))
+            found.append(GroupWeights(f"{names[at]} with {names[other]} as planned", off, on))
     if count == 2:
-        found.append(Contrast(BOTH, (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
+        found.append(GroupWeights(BOTH, (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
     else:
         last = count - 1
         for bit in (0, 1):
@@ -584,14 +586,14 @@ def _contrasts(
     return [*found, _signed(INTERACTION, count, {})]
 
 
-def _pair_contrasts() -> list[Contrast]:
+def _pair_contrasts() -> list[GroupWeights]:
     """What a scan asks of each pair."""
     found = [_signed(f"other {word}", 2, {1: bit}) for bit, word in enumerate(("off", "on"))]
     return [*found, _signed(INTERACTION, 2, {})]
 
 
 def _tested(
-    metrics: Sequence[Metric], contrasts: Sequence[Contrast], compare: object
+    metrics: Sequence[Metric], contrasts: Sequence[GroupWeights], compare: object
 ) -> dict[str, list[str]]:
     """The comparisons that are tested, by metric."""
     known = [one.name for one in contrasts]
@@ -625,7 +627,7 @@ def _tested(
 # From groups to rows (§3, §4)
 
 
-class Group(NamedTuple):
+class GroupValues(NamedTuple):
     """One metric in one combination of arms. The average is `base + rest`: kept apart, a large
     offset takes no digits from a difference (§9).
     """
@@ -638,7 +640,7 @@ class Group(NamedTuple):
     successes: int | None = None
 
 
-def _least_spread(groups: Sequence[Group]) -> list[Group]:
+def _least_spread(groups: Sequence[GroupValues]) -> list[GroupValues]:
     """The groups, none with less variance than all units have about their own group's average; one
     without any keeps none, and its rows say so (§3.2).
     """
@@ -650,7 +652,7 @@ def _least_spread(groups: Sequence[Group]) -> list[Group]:
     ]
 
 
-class _Test(NamedTuple):
+class _SharedTest(NamedTuple):
     """What each of the comparisons that share `alpha` is tested at."""
 
     count: int
@@ -658,7 +660,7 @@ class _Test(NamedTuple):
     confidence: float
 
     @classmethod
-    def of(cls, alpha: float, count: int) -> "_Test":
+    def of(cls, alpha: float, count: int) -> "_SharedTest":
         return cls(count, down(Fraction(alpha) / count), 1.0 - alpha / count)
 
 
@@ -671,12 +673,12 @@ def _null(metric: Metric) -> float:
 
 def _rows(
     metric: Metric,
-    contrasts: Sequence[Contrast],
-    groups: Sequence[Group],
-    test: _Test,
+    contrasts: Sequence[GroupWeights],
+    groups: Sequence[GroupValues],
+    test: _SharedTest,
     tested: Collection[str],
     keys: Mapping[str, str] = _NO_KEYS,
-) -> list[Row]:
+) -> list[OverlapRow]:
     """A metric's rows; the two effects of the first experiment come before their interaction."""
     rows = []
     for contrast in contrasts:
@@ -691,16 +693,16 @@ def _rows(
 
 def _row(
     metric: Metric,
-    contrast: Contrast,
-    groups: Sequence[Group],
-    test: _Test | None,
+    contrast: GroupWeights,
+    groups: Sequence[GroupValues],
+    test: _SharedTest | None,
     keys: Mapping[str, str] = _NO_KEYS,
-) -> Row:
+) -> OverlapRow:
     """One comparison on the metric's own scale; `test` is None when it is not tested."""
     used = [(w, one) for w, one in zip(contrast.weights, groups, strict=True) if w]
     sizes = [one.n for _, one in used]
     reason = _shortfall([one for _, one in used], tested=test is not None)
-    row = Row(
+    row = OverlapRow(
         metric=metric.name,
         comparison=contrast.name,
         finding="unavailable",
@@ -751,11 +753,13 @@ def _row(
     )
 
 
-def _with(weights: Sequence[float], groups: Sequence[Group]) -> Iterable[tuple[float, Group]]:
+def _with(
+    weights: Sequence[float], groups: Sequence[GroupValues]
+) -> Iterable[tuple[float, GroupValues]]:
     return ((w, one) for w, one in zip(weights, groups, strict=True) if w)
 
 
-def _critical(test: _Test, df: float) -> float:
+def _critical(test: _SharedTest, df: float) -> float:
     """The Student-t value of an interval's ends, infinite when no float holds it."""
     try:
         return critical(test.level / 2.0, df)
@@ -763,7 +767,7 @@ def _critical(test: _Test, df: float) -> float:
         return math.inf
 
 
-def _shortfall(groups: Sequence[Group], *, tested: bool) -> str | None:
+def _shortfall(groups: Sequence[GroupValues], *, tested: bool) -> str | None:
     """The first reason these groups give less than a conclusion, the gravest first (§4)."""
     faults = [
         ("no_units", any(one.units == 0 for one in groups)),
@@ -801,7 +805,9 @@ def _finding(null: float, good: str | None, lower: float, upper: float) -> str:
     return "better" if side == good else "worse"
 
 
-def _with_lift(row: Row, contrast: Contrast, groups: Sequence[Group], test: _Test) -> Row:
+def _with_lift(
+    row: OverlapRow, contrast: GroupWeights, groups: Sequence[GroupValues], test: _SharedTest
+) -> OverlapRow:
     """The effect relative to the average without it, by Fieller's set (§3.1)."""
     if row.effect is None:
         return row
@@ -826,7 +832,7 @@ def _with_lift(row: Row, contrast: Contrast, groups: Sequence[Group], test: _Tes
     return replace(row, lift=lift, lift_lower=centre - half, lift_upper=centre + half)
 
 
-def _with_lift_change(row: Row, off: Row, on: Row) -> Row:
+def _with_lift_change(row: OverlapRow, off: OverlapRow, on: OverlapRow) -> OverlapRow:
     """The first experiment's lift with the other on, less its lift with the other off."""
     if row.effect is None:
         return row
@@ -840,7 +846,7 @@ def _with_lift_change(row: Row, off: Row, on: Row) -> Row:
     )
 
 
-def _decision(spec: Spec, rows: Iterable[Row], sizes: SampleRatio) -> Decision:
+def _decision(spec: Spec, rows: Iterable[OverlapRow], sizes: SampleRatio) -> Decision:
     """The core's verdict on launching all together, from the rows that compare it (§3)."""
     metrics, judged = {metric.name: metric for metric in spec.metrics}, []
     for row in rows:
@@ -849,7 +855,7 @@ def _decision(spec: Spec, rows: Iterable[Row], sizes: SampleRatio) -> Decision:
         good, concluded = metrics[row.metric].better, row.effect_lower is not None
         side = {"higher": "lower", "lower": "higher"}.get(good, row.finding)
         judged.append(
-            Judged(
+            Row(
                 key=Key(row.metric, BOTH),
                 method="welch",
                 role=row.role,
@@ -860,7 +866,7 @@ def _decision(spec: Spec, rows: Iterable[Row], sizes: SampleRatio) -> Decision:
     return decide(spec, judged, sizes)
 
 
-def _shown(metric: Metric, name: str, group: Group) -> GroupRow:
+def _shown(metric: Metric, name: str, group: GroupValues) -> GroupRow:
     return GroupRow(
         metric=metric.name,
         group=name,
@@ -886,7 +892,7 @@ class Side(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
-class _Held:
+class _GroupSums:
     """The sums of every metric in every combination of arms."""
 
     arms: Arms
@@ -897,7 +903,7 @@ class _Held:
     backend: str | None
 
     @classmethod
-    def of(cls, frame: nw.DataFrame, spec: Spec, names: Sequence[str]) -> "_Held":
+    def of(cls, frame: nw.DataFrame, spec: Spec, names: Sequence[str]) -> "_GroupSums":
         # No group is the control: a summary only asks that one is named.
         summary = summary_of(frame.to_native(), spec.replace(design=None, control=GROUP))
         some = [name for name, units in summary.arms.units.items() if units]
@@ -917,24 +923,24 @@ class _Held:
         units = np.array([*reading.arms.units.values()])
         return cls(reading.arms, units, bits, sums, reading.notes, reading.backend)
 
-    def group(self, metric: Metric, arms: Mapping[int, int]) -> Group:
+    def group(self, metric: Metric, arms: Mapping[int, int]) -> GroupValues:
         """The units with these arms, by the place of an experiment, whatever their others."""
         which = np.logical_and.reduce([self.bits[:, at] == bit for at, bit in arms.items()])
         return _pooled(metric, int(self.units[which].sum()), self.sums[metric.name][which])
 
 
-def _pooled(metric: Metric, units: int, parts: np.ndarray) -> Group:
+def _pooled(metric: Metric, units: int, parts: np.ndarray) -> GroupValues:
     """Units of several parts together; each is a row as `_summed` makes it."""
     parts = parts[parts[:, 0] > 0]
     if not len(parts):
-        return Group(units, 0)
+        return GroupValues(units, 0)
     n, at, rest, within, ones = parts.T
     total, base = n.sum(), at.min()
     away = at - base + rest
     mean = n @ away / total
     variance = (within.sum() + n @ (away - mean) ** 2) / max(total - 1, 1)
     successes = int(ones.sum()) if metric.kind == "conversion" else None
-    return Group(units, int(total), float(base), float(mean), float(variance), successes)
+    return GroupValues(units, int(total), float(base), float(mean), float(variance), successes)
 
 
 def _summed(one: Moments | None) -> tuple[float, ...]:

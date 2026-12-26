@@ -25,13 +25,13 @@ from incr.columns import (
 )
 from incr.days import check as check_days
 from incr.days import read_panel
-from incr.errors import SHOWN, refuse
+from incr.errors import SHOWN, one_of, refuse
 from incr.metrics import Metric, conversion, written
 from incr.segments import Split, split
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY
 from incr.summary import refuse_summed
-from incr.unit_table import Table
+from incr.unit_table import UnitTable
 
 
 def check_table(
@@ -41,7 +41,7 @@ def check_table(
     by: Sequence[str],
     *,
     control: str | None,
-) -> Table:
+) -> UnitTable:
     """The table, refused at its first fault; without `control` a part of an experiment will do."""
     frame = open_table(data)
     if spec.date is not None:
@@ -95,7 +95,7 @@ def check_table(
             _check_whole(frame, names, cluster, arm)
     splits = {name: split(frame[name], absent(frame[name])) for name in by}
     given = (frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
-    table = Table(*given, uptake=uptake, asked=_asked(frame, needs))
+    table = UnitTable(*given, uptake=uptake, asked=_asked(frame, needs))
     table = table if spec.date is None else _one_per_unit(table, spec)
     for metric in metrics:
         _check_gaps(table, metric, spec, summed=control is None)
@@ -114,7 +114,7 @@ def _asked(frame: nw.DataFrame, needs: Mapping[str, Needs]) -> dict[str, np.ndar
     }
 
 
-def _one_per_unit(table: Table, spec: Spec) -> Table:
+def _one_per_unit(table: UnitTable, spec: Spec) -> UnitTable:
     """A table of unit-days as one of units, each with its days; refused when they do not fit."""
     frame, names, uptake = table.frame, table.names, table.uptake
     own = {c for m in (*table.metrics, *filter(None, [uptake])) for c in m.measured}
@@ -208,7 +208,7 @@ def known_control(control: str, arms: Iterable[str], column: str | None) -> str:
             details=details,
         )
     if control not in arms:
-        route = f"control=<one of {', '.join(map(repr, arms))}>"
+        route = one_of("control", arms)
         refuse("unknown_control", field="control", value=control, allowed=arms, route=route)
     return control
 
@@ -245,7 +245,7 @@ def _check_missing(
             _refuse_missing("metrics", name, gone, *value_routes(metric, columns))
 
 
-def _check_gaps(table: Table, metric: Metric, spec: Spec, *, summed: bool) -> None:
+def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -> None:
     """Refuse a covariate without a value or a rule for it, for a unit that the metric counts."""
     for name in metric.covariates if metric.covariate_missing == "refuse" else ():
         number = name in table.numbers

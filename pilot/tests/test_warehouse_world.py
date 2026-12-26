@@ -288,7 +288,9 @@ def test_a_day_of_a_series_is_an_analysis_that_ends_there(seed, con):
 def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
     """From the instant of exposure, in days of 24 hours; only units whose time to do so is over."""
     world, days = World(200 + seed), [None, 2][seed % 2]
-    data = world.exposures(con, lambda _buys, views: {"took": measure.occurred(views)})
+    data = world.exposures(
+        con, lambda buys, views: {"took": measure.occurred(views), "n": measure.count(buys)}
+    )
     design = incr.Encouragement(uptake="took", uptake_days=days)
     rows = data.units(incr.Spec(control="a", design=design)).to_polars()
     edge, want = world.edge("views"), {}
@@ -308,3 +310,6 @@ def test_who_took_up_in_time_is_what_plain_python_reads(seed, con):
         want[unit] = float(any(within))
     assert dict(rows.select("unit", "took").iter_rows()) == want
     assert (rows["taken_day"].is_not_null() == (rows["took"] == 1.0)).all()
+    summary = incr.summarize(data, control="a", metrics=[incr.mean("n")], design=design)
+    used = sum(held.n for at, held in summary.moments.items() if at.metric == "n")
+    assert used == len(want)  # and whose time is not over counts for no outcome either

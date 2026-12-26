@@ -11,7 +11,6 @@ import math
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from itertools import product
 from typing import NamedTuple
 
 from incr import compare
@@ -27,8 +26,8 @@ from incr.cells import (
     Reading,
     Row,
     Schema,
-    Slice,
     Test,
+    note_on,
 )
 from incr.compare import Estimate
 from incr.design import Encouragement
@@ -99,13 +98,8 @@ def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
 def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     """The cells of a metric, or without one those of uptake: by day, segment and arm."""
     found, design = [], spec.design
-    arms = [arm for arm in reading.arms.units if arm != reading.control]
-    for date, segment, arm in product(reading.dates or (None,), reading.segments or (None,), arms):
-        name = metric and metric.name
-        pair = tuple(
-            reading.moments.get(Slice(name, one, segment, date)) for one in (reading.control, arm)
-        )
-        key = Key(name, arm, segment, date, "itt")
+    for of, *pair in reading.pairs(metric and metric.name):
+        key = of._replace(estimand="itt")
         if metric is None:
             found.append(_uptake(key._replace(estimand="uptake"), *pair, design))
             continue
@@ -191,7 +185,7 @@ def _uptake(
     if not stage.rates[0] and not design.one_sided:
         message = "nobody took up without encouragement, so the effect on takers is that on "
         message += "everyone who took up"
-        notes = (_note(key, "no_uptake_in_control", message),)
+        notes = (note_on(key, "no_uptake_in_control", message),)
     return Cell(key, cut, family="apart", notes=notes)
 
 
@@ -308,17 +302,15 @@ def _late_notes(
     if stage.z < least + NEAR:
         message = (
             "uptake passed min_first_stage_z only narrowly. If it truly moves this little, the "
+            "effect on takers and its interval lean toward the plain difference between takers and "
+            "others, and a 95% interval can hold the truth in fewer than 80 of 100 experiments: "
+            "decide on the effect of assignment, 'itt'"
         )
-        message += (
-            "effect on takers and its interval lean toward the plain difference between takers "
-        )
-        message += "and others, and a 95% interval can hold the truth in fewer than 80 of 100 "
-        message += "experiments: decide on the effect of assignment, 'itt'"
         details = {"first_stage_z": stage.z, "min_first_stage_z": least}
-        notes += (_note(key, "near_weak_first_stage", message, **details),)
+        notes += (note_on(key, "near_weak_first_stage", message, **details),)
     if plain and diff.se > plain.se:
         message = "the covariate widened this interval: it says more of uptake than of the outcome"
-        notes += (_note(key, "covariate_widens", message, se=diff.se, se_without=plain.se),)
+        notes += (note_on(key, "covariate_widens", message, se=diff.se, se_without=plain.se),)
     return notes
 
 
@@ -363,7 +355,3 @@ def _counts(control: Moments, treatment: Moments) -> dict[str, object]:
         return {"n_control": control.n, "n_treatment": treatment.n}
     units = {"n_control": control.units, "n_treatment": treatment.units}
     return units | {"clusters": (control.n, treatment.n)}
-
-
-def _note(key: Key, code: str, message: str, **details: object) -> Note:
-    return Note(code, message, key.metric, key.arm, key.segment, key.date, details)

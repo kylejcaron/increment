@@ -37,17 +37,6 @@ USERS = pl.DataFrame(
 )
 
 
-def as_pandas(table):
-    """A pandas table; one with a null in a boolean column needs pandas' own type for it."""
-    flags = [name for name, kind in table.schema.items() if kind == pl.Boolean]
-    return table.to_pandas().astype(dict.fromkeys(flags, "boolean"))
-
-
-LIBRARIES = {
-    "polars": lambda table: table,
-    "pandas": as_pandas,
-    "pyarrow": lambda table: table.to_arrow(),
-}
 STORES = Randomized(cluster="store")
 
 
@@ -74,7 +63,6 @@ def close(shown):
     return n, pytest.approx(centres, rel=1e-12), spread, counts
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 @pytest.mark.parametrize(
     ("metric", "given", "control", "treatment"),
     [
@@ -119,9 +107,8 @@ def close(shown):
         ),
     ],
 )
-def test_each_option_gives_the_sums_worked_out_by_hand(library, metric, given, control, treatment):
-    found = sums(metric, LIBRARIES[library](USERS), **given)
-    assert found == {"c": close(control), "t": close(treatment)}
+def test_each_option_gives_the_sums_worked_out_by_hand(metric, given, control, treatment):
+    assert sums(metric, **given) == {"c": close(control), "t": close(treatment)}
 
 
 def test_an_arm_with_units_and_no_value_is_there_with_none():
@@ -129,15 +116,16 @@ def test_an_arm_with_units_and_no_value_is_there_with_none():
     assert sums(mean("spend", missing="skip"), empty)["c"] == (0, [], [], None)
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
-def test_a_number_is_read_from_any_column_that_holds_numbers(library):
+def test_a_column_is_read_the_same_from_every_library_and_type(library):
     texts = USERS.with_columns(spend=pl.Series([" 6", None, "3.0", "4", "9e0", "2"]))
     small = USERS.with_columns(pl.col("spend").cast(pl.Float32))
     decimal = USERS.with_columns(pl.col("spend").cast(pl.Decimal(6, 2)))
     unknown = USERS.with_columns(pl.col("spend").fill_null(NAN))
     metric = mean("spend", missing="skip")
     for table in (texts, small, decimal, unknown):
-        assert sums(metric, LIBRARIES[library](table)) == sums(metric)
+        assert sums(metric, library(table)) == sums(metric)
+    for metric in (ratio("spend", "visits", missing="skip"), conversion("bought", missing="skip")):
+        assert sums(metric, library(USERS)) == sums(metric)
 
 
 def big(n=3000):
@@ -195,7 +183,6 @@ def test_a_summary_answers_for_the_metrics_it_holds():
     assert read(added, Spec(control="c")).arms.clusters == {"c": 2, "t": 2}
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_your_own_statistics_read_as_the_rows_do(library):
     rows = big().with_columns(pl.col("y") - 1e9)
     by_arm = rows.group_by("arm")
@@ -207,7 +194,7 @@ def test_your_own_statistics_read_as_the_rows_do(library):
         how="diagonal_relaxed",
     )
     metrics = [mean("y"), conversion("k")]
-    held = read(Summary.from_stats(LIBRARIES[library](table), metrics=metrics), Spec(control="c"))
+    held = read(Summary.from_stats(library(table), metrics=metrics), Spec(control="c"))
     whole = read(rows, spec(*metrics))
     assert held.arms.units == whole.arms.units
     assert held.arms.unchecked == "not_counted"
@@ -217,7 +204,6 @@ def test_your_own_statistics_read_as_the_rows_do(library):
         assert m.successes == whole.moments[key].successes
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 @pytest.mark.parametrize("labels", [(False, True), (0, 1), ("2", "10")])
 def test_arms_are_labelled_as_text_and_the_control_is_found(library, labels):
     table = USERS.with_columns(arm=pl.Series([labels[arm == "t"] for arm in USERS["arm"]]))
@@ -225,7 +211,7 @@ def test_arms_are_labelled_as_text_and_the_control_is_found(library, labels):
         design = Randomized(allocation=dict.fromkeys([control, *labels[1:]], 0.5))
         design = Randomized() if control == "False" else design
         wanted = spec(mean("past", missing="zero"), control=control, design=design)
-        found = read(LIBRARIES[library](table), wanted)
+        found = read(library(table), wanted)
         assert list(found.arms.units) == [str(label).lower() for label in labels]
         assert found.control == str(labels[0]).lower()
 
@@ -246,12 +232,11 @@ def test_a_row_names_the_arm_it_is_compared_with(control, arm):
     assert (row.arm, row.control_arm, row.n_control, row.n_treatment) == (arm, control, 3, 3)
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_values_per_unit_come_in_order_of_arrival(library):
     metric = mean("spend", missing="skip", cap=5, covariate="plan", covariate_missing="zero")
     wanted = spec(metric, unit="user", exposed="day")
     needs = {"spend": Needs(moments=False, values=True)}
-    found = read(LIBRARIES[library](USERS), wanted, needs)
+    found = read(library(USERS), wanted, needs)
     assert list(found.units.id) == ["u2", "u3", "u5", "u1", "u6", "u4"]
     assert list(found.units.arm) == ["c", "t", "t", "c", "t", "c"]
     values = found.values(metric, None)
@@ -296,10 +281,9 @@ def test_values_missing_more_in_one_arm_are_noted():
     assert (note.code, note.details["filled"]) == ("covariate_filled", {"c": 0, "t": 1})
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_what_a_column_holds_is_told_in_the_words_of_the_schema(library):
     table = USERS.with_columns(lists=pl.Series([[1]] * 6), never=pl.Series([None] * 6))
-    table = LIBRARIES[library](table.with_columns(spend=pl.col("spend").fill_null(NAN)))
+    table = library(table.with_columns(spend=pl.col("spend").fill_null(NAN)))
     words = {"spend": "number", "bought": "boolean", "plan": "category", "day": "time"}
     found = schema(table)
     assert {name: found.get(name) for name in words} == words
@@ -466,13 +450,12 @@ def test_a_fault_is_refused_and_its_route_works(fault):
     assert read(*followed).moments
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
 def test_split_clusters_are_counted_and_their_rows_found(library):
     shops = [f"shop {n}" for n in range(6)]
     rows = [(shop, "ct"[at % 2]) for at, shop in enumerate(shops) for _ in range(9)]
     rows += [(shops[at], "tc"[at % 2]) for at in (4, 1, 2, 0)]
     table = pl.DataFrame(rows, schema=["shop", "arm"], orient="row").with_row_index("user")
-    data = LIBRARIES[library](table.with_columns(y=1.0))
+    data = library(table.with_columns(y=1.0))
     with pytest.raises(IncrError) as caught:
         read(data, spec(mean("y"), unit="user", design=Randomized(cluster="shop")))
     error = caught.value
@@ -519,13 +502,12 @@ def test_a_first_exposure_is_not_asked_for_where_nothing_uses_it():
     assert read(never, spec(Y, exposed="day")).moments == read(USERS, spec(Y)).moments
 
 
-@pytest.mark.parametrize("library", LIBRARIES)
-@pytest.mark.parametrize("gap", [None, 1])
-def test_whole_numbers_past_the_floats_are_rounded_in_every_library(library, gap):
-    table = changed(past=[2**53 + 1, 2**60 + 1, gap, 5, 6, 7])
-    found = sums(mean("past", missing="zero"), LIBRARIES[library](table))
-    floats = [float(2**53 + 1), float(2**60 + 1), float(gap or 0), 5.0, 6.0, 7.0]
-    assert found == sums(mean("past"), changed(past=floats))
+def test_whole_numbers_past_the_floats_are_rounded_in_every_library(library):
+    for gap in (None, 1):
+        table = changed(past=[2**53 + 1, 2**60 + 1, gap, 5, 6, 7])
+        floats = [float(2**53 + 1), float(2**60 + 1), float(gap or 0), 5.0, 6.0, 7.0]
+        found = sums(mean("past", missing="zero"), library(table))
+        assert found == sums(mean("past"), changed(past=floats))
 
 
 def test_the_first_fault_in_the_order_of_the_table_is_told():
@@ -731,7 +713,6 @@ SUMMARIES = {
 }
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 @pytest.mark.parametrize("kind", SUMMARIES)
 def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
     make, given = SUMMARIES[kind]
@@ -745,7 +726,7 @@ def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
     assert "person-" not in written and not any(f'"{unit}"' in written for unit in USERS["user"])
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.integration
 def test_units_left_out_are_counted_among_the_triggered_ones():
     data = warehouse()
     events = data.measures["spent"].events
@@ -764,7 +745,7 @@ def test_units_left_out_are_counted_among_the_triggered_ones():
     assert "values_skipped" not in {note.code for note in daily.notes}  # they count on their days
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.integration
 def test_a_summary_prints_what_it_holds_and_no_sums():
     split = SUMMARIES["by segment"][0]()
     assert (

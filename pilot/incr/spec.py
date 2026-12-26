@@ -11,15 +11,17 @@ from typing import Any, NoReturn, TypedDict, Unpack
 from incr import __version__, _units
 from incr.design import Encouragement, Observational, Randomized, Sequential, label
 from incr.errors import (
+    ALTERNATIVES,
     check_alpha,
-    check_alternative,
     check_choice,
     check_fraction,
     check_text,
     hidden,
+    keep,
+    one_of,
     refuse,
 )
-from incr.metrics import Kinded, Metric, as_call, from_call, has_kind, written
+from incr.metrics import Kinded, Metric, as_call, conflict, from_call, has_kind, written
 
 # A row for every day: from that day's data alone; from all data up to it; or from the same, with a
 # unit counted only once its metric's window is over.
@@ -84,10 +86,8 @@ class Spec:
 
     def __post_init__(self) -> None:
         given = tuple(name for name in KEYWORDS if getattr(self, name) is not None)
-        object.__setattr__(self, "declared", given)
-        for name, default in DEFAULTS.items():
-            if getattr(self, name) is None:
-                object.__setattr__(self, name, default)
+        unset = {name: one for name, one in DEFAULTS.items() if getattr(self, name) is None}
+        keep(self, declared=given, **unset)
         _check_words(self)
         _check_design(self)
         _check_metrics(self)
@@ -128,7 +128,7 @@ class Spec:
         for name in given:
             if name in self.declared:
                 route = f"spec.replace({name}=...) or without {name}="
-                _conflict(name, given[name], route, "the spec already sets it")
+                conflict(name, given[name], route, "the spec already sets it")
         return self.replace(**given) if given else self
 
     def names(self, declares: Mapping[str, str] | None = None) -> dict[str, str | None]:
@@ -145,7 +145,7 @@ class Spec:
                 if source == "the data" and found.get(name) == value:
                     continue  # one spec serves a warehouse and the table of units saved from it
                 if found.get(name) is not None:
-                    _conflict(name, found[name], f"without {name}=", f"{source} says it")
+                    conflict(name, found[name], f"without {name}=", f"{source} says it")
                 found[name] = value
         _check_columns(self, found)
         _check_clusters(self, found)
@@ -173,10 +173,10 @@ class Spec:
     def from_dict(cls, saved: Mapping[str, object]) -> "Spec":
         """The spec `to_dict` described, checked again."""
         if not isinstance(saved, Mapping):
-            _unreadable("saved", saved, "it does not hold the keywords of a spec")
+            unreadable(saved, "it does not hold the keywords of a spec", "saved")
         for name in saved:
             if name not in KEYWORDS:
-                _unreadable("saved", name, "a spec has no such keyword")
+                unreadable(name, "a spec has no such keyword", "saved")
         given = dict(saved)
         try:
             if "metrics" in given:
@@ -185,7 +185,7 @@ class Spec:
                 if name in given:
                     given[name] = load_value(given[name])
         except (TypeError, KeyError, AttributeError, ValueError) as broken:
-            _unreadable("saved", type(broken).__name__, "a value in it has the wrong shape")
+            unreadable(type(broken).__name__, "a value in it has the wrong shape", "saved")
         return cls(**given)
 
     def save(self, path: str | PathLike) -> None:
@@ -203,7 +203,7 @@ def unmeasured(spec: Spec) -> Spec:
     It is for reading only: a file could not hold it.
     """
     found = spec.replace(metrics=None)
-    object.__setattr__(found, "metrics", ())
+    keep(found, metrics=())
     return found
 
 
@@ -227,7 +227,7 @@ def parse_file(written: str | bytes, source: str) -> dict[str, object]:
         saved = json.loads(written.decode() if isinstance(written, bytes) else written)
         stamp, _, _ = (saved[name] for name in ("format", "holds", "body"))
     except (ValueError, KeyError, TypeError):
-        _unreadable("path", source, "it is not a file incr saved")
+        unreadable(source, "it is not a file incr saved")
     if type(stamp) is not int or stamp != FORMAT:
         writer = f"incr {saved.get('release', 'of the release that wrote it')}"
         route = f"{writer}, or the same call again and .save(path)"
@@ -283,14 +283,13 @@ def _check_names(given: Mapping[str, object]) -> None:
 
 def _check_words(spec: Spec) -> None:
     """Each keyword by itself."""
-    object.__setattr__(spec, "alpha", check_alpha(spec.alpha))
-    check_alternative(spec.alternative)
-    object.__setattr__(spec, "fdr", check_fraction("fdr", spec.fdr, 0.1))
+    keep(spec, alpha=check_alpha(spec.alpha))
+    check_choice("alternative", spec.alternative, ALTERNATIVES)
+    keep(spec, fdr=check_fraction("fdr", spec.fdr, 0.1))
     if spec.segment_correction is not None:
         check_choice("segment_correction", spec.segment_correction, CORRECTIONS)
     if spec.segment_fdr is not None:
-        rate = check_fraction("segment_fdr", spec.segment_fdr, 0.1)
-        object.__setattr__(spec, "segment_fdr", rate)
+        keep(spec, segment_fdr=check_fraction("segment_fdr", spec.segment_fdr, 0.1))
     if isinstance(spec.by, list | tuple):
         route = "by='<one column>' or by='<a column that joins them>'"
         reason = "a call splits by one column"
@@ -315,23 +314,16 @@ def _check_design(spec: Spec) -> None:
         if control is None or isinstance(spec.control, date):  # today takes a day as text only
             route = f"control={control or '<the control arm>'!r}"
             refuse("invalid_option", field="control", value=spec.control, route=route)
-        object.__setattr__(spec, "control", control)
+        keep(spec, control=control)
     for name in _declares(spec.design):
         if name in spec.declared:
-            _conflict(name, getattr(spec, name), f"without {name}=", "the design already says it")
+            conflict(name, getattr(spec, name), f"without {name}=", "the design already says it")
     shares = getattr(spec.design, "allocation", None)
     if shares is not None and spec.control is not None and spec.control not in shares:
         reason = "the allocation needs a share for the control"
-        route = f"control=<one of {', '.join(map(repr, shares))}>"
-        allowed = tuple(shares)
-        refuse(
-            "unknown_control",
-            field="control",
-            value=spec.control,
-            allowed=allowed,
-            route=route,
-            reason=reason,
-        )
+        value, allowed, route = spec.control, tuple(shares), one_of("control", shares)
+        given = {"value": value, "allowed": allowed, "route": route, "reason": reason}
+        refuse("unknown_control", field="control", **given)
 
 
 def _check_metrics(spec: Spec) -> None:
@@ -350,7 +342,7 @@ def _check_metrics(spec: Spec) -> None:
         route = f"metrics=[incr.mean({column!r})]"
         reason = "a metric is a call that says its kind"
         refuse("invalid_option", field="metrics", value=value, route=route, reason=reason)
-    object.__setattr__(spec, "metrics", metrics)
+    keep(spec, metrics=metrics)
     seen = set()
     for metric in metrics:
         if metric.name in seen:
@@ -371,7 +363,7 @@ def _check_plan(spec: Spec) -> None:
                 other = "less" if good == "higher" else "greater"
                 route = f"alternative={other!r} or {route}"
             reason = f"{metric.name!r} is better when {metric.better}"
-            _conflict("alternative", spec.alternative, route, reason)
+            conflict("alternative", spec.alternative, route, reason)
     if spec.alpha >= 0.5 and (good or margins):
         reason = "a one-sided test, which every margin asks for, needs a level below one half"
         route = "alpha=0.05"
@@ -402,7 +394,7 @@ def _check_combinations(spec: Spec) -> None:
         route, reason = "without segment_fdr=", f"the correction is {correction!r}"
         if spec.design.kind != "encouragement" and spec.trend is None:
             route = f"segment_correction='fdr' or {route}"
-        _conflict("segment_fdr", spec.segment_fdr, route, reason)
+        conflict("segment_fdr", spec.segment_fdr, route, reason)
     if spec.sequential is not None:
         _check_sequential(spec)
 
@@ -437,18 +429,18 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
         for column in metric.measured:
             if column in taken:
                 route = written(metric, other=column)
-                _conflict("metrics", column, route, f"it is the {taken[column]} column")
+                conflict("metrics", column, route, f"it is the {taken[column]} column")
         reasons = {names["arm"]: "it is the arm column"}
         reasons |= {uptake: "it is the uptake column, which is known only after assignment"}
         for column in metric.covariates:
             if column in reasons:
                 route = f"{written(metric)} without covariate="
-                _conflict("covariate", column, route, reasons[column])
+                conflict("covariate", column, route, reasons[column])
     taken |= {column: "metric" for metric in metrics for column in metric.columns}
     taken |= {uptake: "uptake"}
     if by is not None and by in taken:
         route = "by='<another column>' or without by="
-        _conflict("by", by, route, f"it is the {taken[by]} column")
+        conflict("by", by, route, f"it is the {taken[by]} column")
 
 
 def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -> None:
@@ -512,11 +504,11 @@ def _needed(spec: Spec) -> list[tuple[str, str]]:
 def _check_expected(looks: Sequential) -> None:
     """A plan of asymptotic looks says how many units it expects, unless it is only being sized."""
     if looks.method == "asymptotic" and looks.expected_units is None:
-        route = "sequential=incr.Sequential(..., expected_units=<about how many users you expect"
-        route += (
-            " in all>) or sequential=incr.sample_size(<a baseline>, <this spec>, lift=<the lift"
+        route = (
+            "sequential=incr.Sequential(..., expected_units=<about how many users you expect in "
+            "all>) or sequential=incr.sample_size(<a baseline>, <this spec>, lift=<the lift to "
+            "find>).sequential"
         )
-        route += " to find>).sequential"
         reason = "the interval is narrowest at that number of users, all arms together"
         refuse("missing_option", field="expected_units", value=None, route=route, reason=reason)
 
@@ -525,10 +517,7 @@ def _declares(design: object) -> Mapping[str, str]:
     return getattr(design, "declares", {})
 
 
-def _conflict(field: str, value: object, route: str, reason: str) -> NoReturn:
-    refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
-
-
-def _unreadable(field: str, value: object, reason: str) -> NoReturn:
-    route = "a file or data that incr saved, or the same declaration written again"
-    refuse("unreadable", field=field, value=value, route=route, reason=reason)
+def unreadable(source: object, reason: str, field: str = "path") -> NoReturn:
+    """Refuse a file, or data once saved, that does not hold what it should."""
+    route = "a file or data that incr saved, or the same call again and .save(path)"
+    refuse("unreadable", field=field, value=source, route=route, reason=reason)

@@ -25,11 +25,10 @@ from incr.segments import MISSING, Split, split_by
 from incr.spec import Spec
 from incr.summary import PER_UNIT, Summary, refuse_summed, summed_as, units_of, uptake_of
 from incr.table_checks import as_spelled, check_table, known_arms, known_control
-from incr.unit_table import NO_NEEDS, Table
+from incr.unit_table import NO_NEEDS, UnitTable
 
-DIFFERS = (
-    0.001  # p-value below which what differs by arm is noted: missing values, segments (§10.3)
-)
+DIFFERS = 0.001
+# p-value below which what differs by arm is noted: missing values, segments (§10.3)
 LEAST = 5  # units expected in a cell from which a chi-square is trusted
 FILLED = {  # what became of a covariate's missing values, by `covariate_missing`
     "zero": "were given 0",
@@ -95,7 +94,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         values=values,
         notes=(
             *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
-            *(() if by is None else _segments_by_arm(_in_segments(table, by), arms)),
+            *(() if by is None else _segments_by_arm(table.in_segments(by), arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
         ),
@@ -135,7 +134,7 @@ def summary_of(
     )
 
 
-def _summed(table: Table, needs: Mapping[str, Needs]) -> list[Metric]:
+def _summed(table: UnitTable, needs: Mapping[str, Needs]) -> list[Metric]:
     """What to sum: uptake, and each metric, without its covariates if its unit takes the values."""
     found = [] if table.uptake is None else [table.uptake]
     for metric in table.metrics:
@@ -420,7 +419,7 @@ def _moved_by_arm(held: Iterable[tuple[str, Moments]]) -> dict[str, dict[str, in
 
 
 @np.errstate(all="ignore")  # a segment without a value, or past the floats, is not beyond noise
-def _skewness(table: Table, by: Split) -> dict[tuple[str, str], float]:
+def _skewness(table: UnitTable, by: Split) -> dict[tuple[str, str], float]:
     """The skewness of the values of each mean or ratio in each segment, around their arm's own, so
     that an effect does not count as skewness; only where it is more than noise.
     """
@@ -456,21 +455,12 @@ def _without_value(by: str | None, segments: Sequence[str]) -> list[Note]:
     return [Note("segment_without_value", message, details={"by": by})]
 
 
-def _in_segments(table: Table, by: Split) -> dict[str, dict[str, int]]:
-    """The units of each segment by arm."""
-    group = by.place * len(table.arms) + table.arm
-    counts = np.bincount(group, minlength=len(by.labels) * len(table.arms))
-    rows = counts.reshape(-1, len(table.arms)).tolist()
-    return {
-        segment: dict(zip(table.arms, row, strict=True))
-        for segment, row in zip(by.labels, rows, strict=True)
-    }
-
-
 def _counted_in_segments(
     held: Mapping[Slice, Moments], segments: Sequence[str], units: Mapping[str, int]
 ) -> dict[str, dict[str, int]]:
-    """The same from the sums of a metric that every unit has a value of; empty if none is so."""
+    """The units of each segment by arm, from the sums of a metric that every unit has a value of;
+    empty if there is none.
+    """
     found: dict[str | None, dict[str, Counter]] = {}
     for key, sums in held.items():
         counts = found.setdefault(key.metric, {segment: Counter() for segment in segments})

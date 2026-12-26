@@ -45,6 +45,13 @@ def test_a_code_with_two_meanings_is_known_to_have_them():
     assert twice == SHARED
 
 
+@pytest.mark.parametrize(
+    ("code", "says"), [("invalid_schedule", "schedule"), ("delivered_other_arm", "another arm")]
+)
+def test_the_codes_of_a_schedule_and_of_two_experiments_are_known_too(code, says):
+    assert says in incr.explain(code)
+
+
 @pytest.mark.parametrize("code", ["nonpositive_means", "of my own", None, 7, ""])
 def test_an_unknown_code_is_refused_with_the_near_ones(code):
     with pytest.raises(incr.InvalidArgument) as refused:

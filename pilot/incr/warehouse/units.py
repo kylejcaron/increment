@@ -26,7 +26,7 @@ STATES = {"rows": "sum", "sum": "sum", "low": "min", "high": "max"}  # and how d
 SLACK = timedelta(days=1)  # some clock is that far ahead of UTC: an event later than this is wrong
 
 
-class Units:
+class UnitSteps:
     """The steps up to a row per unit: who is enrolled, how far each table is loaded, the values.
 
     `table` has the unit's `unit`, `arm`, `exposed` and `exposed_day`, whether its trigger fired as
@@ -102,6 +102,7 @@ class Units:
         for at, events in enumerate(self.sources):
             day = local_day(self.query.instant(events.table[events.time]), said.offset)
             last = {f"last_{at}": day.max(where=day <= today), f"future_{at}": (day > today).sum()}
+            last[f"held_{at}"] = events.table.count()
             found.append(self.query.step(f"loaded_{at}", events.table.aggregate(**last)))
         if not found:
             return self.query.step(
@@ -452,6 +453,13 @@ def _days_later(day: object, days: int) -> object:
     return (day + ibis.interval(days=days)).cast("timestamp").cast("date")
 
 
+def without_nan(value: object) -> object:
+    """A column with null for NaN, which is no value; not every warehouse holds NaN equal to NaN."""
+    if not value.type().is_floating():
+        return value
+    return ibis.ifelse(value.isnan(), ibis.null(value.type()), value)
+
+
 def as_float(value: object) -> object:
     """A number or a truth value as a float."""
     return (value.cast("int32") if value.type().is_boolean() else value).cast("float64")
@@ -571,7 +579,7 @@ def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> objec
         names += [*split_by(None, spec), *filter(None, [uptake]), *keep]
     names = [name for name in names if name not in (DAY, cluster)]
     within = getattr(spec.design, "uptake_days", None) if uptake else None
-    found = Units(said, names, cluster=cluster, uptake=uptake and (uptake, within))
+    found = UnitSteps(said, names, cluster=cluster, uptake=uptake and (uptake, within))
     units = found.table.filter(found.table.counted)
     _check_copy(found, units)
     if uptake:  # a copy says 0 or 1 of every unit
@@ -586,7 +594,7 @@ def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> objec
     return found.query.table()
 
 
-def _check_copy(found: Units, units: object) -> None:
+def _check_copy(found: UnitSteps, units: object) -> None:
     """Refuse what `incr.analyze` would and the rows alone no longer show."""
     said, seen = found.said, found.seen
     gaps = [name for name in found.measures if f"gaps_{name}" in units.columns]

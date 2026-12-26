@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from incr.errors import check_choice, check_number, refuse
+from incr.errors import check_number, refuse
 from incr.metrics import written
 from incr.result import Result, ResultRow
 from incr.tables import aligned, as_frame, as_text
@@ -27,8 +27,6 @@ class SensitivityRow:
     strength_nearest: float | None = None  # what moves that end; 1 when the interval reaches `to`
     reason: str | None = None  # why a number is missing
     to: float
-    bias: float | None = None  # how many times too high or low each arm's rate would have to be
-    bias_nearest: float | None = None  # the same for the end of the interval
 
     def __str__(self) -> str:
         """The row as a sentence."""
@@ -38,12 +36,10 @@ class SensitivityRow:
         chose = "choosing" if self.lift > self.to else "not choosing"
         level = f"a lift of {self.to:.1%}" if self.to else "no effect"
         says = (
-            f"{about} behind the lift of {self.lift:.1%} there could be {level}, if a cause nobody"
+            f"{about} behind the lift of {self.lift:.1%} there could be {level}, if a cause nobody "
+            f"measured made both {chose} {self.arm!r} and the outcome {self.strength:.2f} times as "
+            "likely; a weaker cause is not enough"
         )
-        says += (
-            f" measured made both {chose} {self.arm!r} and the outcome {self.strength:.2f} times"
-        )
-        says += " as likely; a weaker cause is not enough"
         if self.strength_nearest is None:
             return f"{says}. The interval has no end on that side ({self.reason})"
         if self.strength_nearest == 1.0:
@@ -62,11 +58,9 @@ class Sensitivity:
     without: tuple[str, ...] = ()  # metrics that are no conversion, for which there is no bound
     backend: str | None = None  # the library the data came in
 
-    def to_frame(self, detail: str = "default", backend: str | None = None) -> Any:
+    def to_frame(self, backend: str | None = None) -> Any:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
-        check_choice("detail", detail, ("default", "full"))
-        further = ("to", "bias", "bias_nearest") if detail == "full" else ()
-        return as_frame(self.rows, (*DEFAULT, *further), backend or self.backend)
+        return as_frame(self.rows, (*DEFAULT, "to"), backend or self.backend)
 
     def __repr__(self) -> str:
         """The table, then every row in words."""
@@ -107,24 +101,20 @@ def _of(row: ResultRow, to: float) -> SensitivityRow:
         return SensitivityRow(**known, reason=row.reason or "nonpositive_mean")
     near = row.lift_lower if row.lift > to else row.lift_upper
     reached = near is not None and (near <= to if row.lift > to else near >= to)
-    bias = _bias(row.lift, to)
-    end = None if near is None else 1.0 if reached else _bias(near, to)
+    end = None if near is None else 1.0 if reached else _strength(near, to)
     return SensitivityRow(
         **known,
         nearest=near,
-        bias=bias,
-        strength=_strength(bias),
-        bias_nearest=end,
-        strength_nearest=_strength(end),
+        strength=_strength(row.lift, to),
+        strength_nearest=end,
         reason=row.reason if near is None else None,
     )
 
 
-def _bias(lift: float, to: float) -> float:
-    """Both rates off by this factor, in opposite directions, turn one lift into the other."""
+def _strength(lift: float, to: float) -> float:
+    """The least risk ratio with choice and outcome that turns one lift into the other: both rates
+    are then off by `bias`, in opposite directions.
+    """
     high, low = 1.0 + max(lift, to), 1.0 + min(lift, to)
-    return math.sqrt(high / low)
-
-
-def _strength(bias: float | None) -> float | None:
-    return None if bias is None else bias + math.sqrt(bias * (bias - 1.0))
+    bias = math.sqrt(high / low)
+    return bias + math.sqrt(bias * (bias - 1.0))

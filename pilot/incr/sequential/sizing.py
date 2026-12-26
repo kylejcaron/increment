@@ -16,12 +16,12 @@ import numpy as np
 from scipy import special
 
 from incr.cells import Test
-from incr.closed_form import Arms, Shift
+from incr.closed_form import Shift, SizedPlan
 from incr.errors import refuse
 from incr.numerics import LOG_LARGEST
 from incr.planning import Plan, Request, answer, model_for
 from incr.sequential.boundary import Boundary, least
-from incr.sequential.counts import Counts
+from incr.sequential.counts import SeenCounts
 
 MOST_LOOKS = 256  # beyond, more looks change a size by about 1%, and take seconds each
 FAR = 1e9  # standard errors, at which the first look is certain to stop
@@ -53,7 +53,7 @@ def solve(request: Request) -> Plan:
         reason = "more looks change the size by about 1%"
         refuse("out_of_range", field="looks", value=declared.looks, route=route, reason=reason)
     exact = "exact" in (declared.method, request.metric.method)
-    stop: Callable[[Arms, Shift], Stop]
+    stop: Callable[[SizedPlan, Shift], Stop]
     if exact:
         stop = partial(_stop_by_counts, looks=declared.looks, expected=declared.baseline_rate)
     else:
@@ -68,7 +68,7 @@ def solve(request: Request) -> Plan:
         rising=True,
     )
     plan = answer(request, model)
-    arms = Arms(model, plan.n_control, plan.n_treatment)
+    arms = SizedPlan(model, plan.n_control, plan.n_treatment)
     if declared.method == "asymptotic":  # the boundary is narrowest at the units planned (§2)
         declared = replace(declared, expected_units=round(sum(arms.analysed)))
     share = stop(arms, model.shift(plan.lift)).share
@@ -78,7 +78,7 @@ def solve(request: Request) -> Plan:
 # The two methods: the boundary at each look, and how far the estimate drifts (§2, §3)
 
 
-def _stop_by_estimate(arms: Arms, shift: Shift, *, looks: int, member: bool) -> Stop:
+def _stop_by_estimate(arms: SizedPlan, shift: Shift, *, looks: int, member: bool) -> Stop:
     """The asymptotic method: a boundary for the estimate over its standard error (§2)."""
     first = math.ceil(least(arms.model.test.level) * looks / min(arms.analysed) - 1e-9)
     if first > looks:
@@ -87,7 +87,7 @@ def _stop_by_estimate(arms: Arms, shift: Shift, *, looks: int, member: bool) -> 
     return _stop(_limits(test, looks, first, member=member), _gap(arms, shift), test)
 
 
-def _gap(arms: Arms, shift: Shift) -> float:
+def _gap(arms: SizedPlan, shift: Shift) -> float:
     """How many standard errors from 0 the gap lies that a look tests: treatment less what the null
     makes of control. One test at the end is planned on the log ratio, as it is analysed.
     """
@@ -118,7 +118,7 @@ def _limits(test: Test, looks: int, first: int, *, member: bool) -> Limits:
     return Limits(tuple(shares), tuple(ends))
 
 
-def _stop_by_counts(arms: Arms, shift: Shift, *, looks: int, expected: float | None) -> Stop:
+def _stop_by_counts(arms: SizedPlan, shift: Shift, *, looks: int, expected: float | None) -> Stop:
     """The exact method, by its evidence at the counts expected at each look (§3).
 
     Twice the evidence is the square of a nearly standard Normal less what the prior costs, a cost
@@ -131,7 +131,7 @@ def _stop_by_counts(arms: Arms, shift: Shift, *, looks: int, expected: float | N
     ends = []
     for share in shares:
         control, treatment = (share * n for n in arms.analysed)
-        counts = Counts((control * rate, control), (treatment * treated, treatment), expected)
+        counts = SeenCounts((control * rate, control), (treatment * treated, treatment), expected)
         cost = -counts.log_e(at_truth)
         ends.append(math.sqrt(2.0 * share * max(cost - math.log(test.level), 0.0)))
     square = 2.0 * (counts.log_e(replace(test, side="two-sided")) + cost)

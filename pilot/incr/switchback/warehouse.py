@@ -15,11 +15,11 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from incr.columns import open_table
+from incr.errors import refuse
 from incr.metrics import Metric
 from incr.stored import check_table, like, name_of
 from incr.switchback.panel import CLOCKS, need, none_inside
 from incr.switchback.schedule import Schedule
-from incr.switchback.types import refuse
 
 MICROSECOND = timedelta(microseconds=1)
 
