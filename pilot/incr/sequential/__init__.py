@@ -531,7 +531,8 @@ def _held_note(
         f"units). Compared whole, such arms are called different too often when they are not. So "
         f"this look compares the {sizes[1 - larger]} units of {labels[1 - larger]!r} with "
         f"{cell.arms[larger].n} of {labels[larger]!r}, spread evenly over their arrival; more join "
-        f"as units arrive, {until}. The verdict holds at alpha; it comes later than in equal arms"
+        f"as units arrive, {until}. In simulations false alarms stayed within alpha; the verdict comes "
+        "later than in equal arms"
     )
     if cell.metric.kind == "conversion":
         route = written(cell.metric, "method='exact'")

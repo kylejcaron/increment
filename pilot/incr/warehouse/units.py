@@ -55,7 +55,7 @@ class UnitSteps:
         self.measures = {name: said.measures[name] for name in self.names if name in said.measures}
         took_up = uptake[0] if uptake else None
         if took_up in self.measures:
-            _check_uptake(self.measures[took_up])
+            _check_uptake(took_up, self.measures[took_up])
         # The measures that add up the rows of a window: after the unit's start, or before exposure.
         self.windows = {
             name: one
@@ -563,7 +563,7 @@ def refuse_conflicting(said: Exposures, fact: Mapping[str, object]) -> None:
         refuse(code, field="arm", value=said.arm, route=route, reason=reason, details=details)
 
 
-def _check_uptake(measure: Measure) -> None:
+def _check_uptake(name: str, measure: Measure) -> None:
     """Refuse a measure that does not say when a unit first took up, or that has days of its own."""
     if measure.kind == "occurred" and (measure.first, measure.after, measure.pre_days) == (
         0,
@@ -573,7 +573,10 @@ def _check_uptake(measure: Measure) -> None:
         return
     route = "incr.measure.occurred(<events>, where=...) without days=, band= and pre_days="
     reason = "it is taken up at an event, within uptake_days= of the design"
-    refuse("invalid_option", field="uptake", value=measure, route=route, reason=reason)
+    details = {"kind": measure.kind}
+    refuse(
+        "invalid_option", field="uptake", value=name, route=route, reason=reason, details=details
+    )
 
 
 def refuse_gaps(measure: Measure, name: str, rows: int) -> None:

@@ -230,7 +230,7 @@ ADVICE = {
     "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
     "unbalanced": "Adjust for more covariates, or compare units that are alike.",
     "unplanned_segments": "Name every segment in the plan before the first look.",
-    "skewed_for_looks": "Nothing to do: the verdict holds. For an earlier one, plan equal arms, or add "
+    "skewed_for_looks": "Nothing to do: in simulations such verdicts kept to alpha. For an earlier one, plan equal arms, or add "
     "incr.conversion(..., method='exact') before the first look.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
     "arms_off_plan": "Find out why. If the share was changed on the way, give each share a plan of its "

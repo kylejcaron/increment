@@ -33,7 +33,7 @@ from incr.unit_table import NO_NEEDS, UnitTable
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
 FEWEST = 10  # units with a value, below which nothing is learned of how units differ
 UNSURE = 0.57, 1.3  # the sizes needed over that planned, beyond which a plan says so
-MOST_FETCHED = 100_000  # units of a warehouse's table whose values are read to see their skew
+MOST_FETCHED = 100_000  # units of a warehouse's table whose values are fetched; beyond, sums tell
 MOST_ALIKE = 0.999  # the largest correlation within clusters read from data
 NEAR_ZERO = 1e-6  # an average over its sd, below which no arms that are planned find a lift
 Cubes = Mapping[tuple[int, int, int], float]
