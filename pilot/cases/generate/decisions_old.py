@@ -5380,5 +5380,452 @@ def _directed_older_wire() -> Any:
     )
 
 
+@call(
+    "directed.two_faults_in_a_plan",
+    "which refusal wins when a plan holds two faults, in one declaration and against the metrics",
+)
+def _directed_two_faults() -> Any:
+    faults: dict[str, dict[str, Any]] = {
+        "alpha_and_q": {"alpha": 2.0, "q": 2.0},
+        "q_and_alternative": {"q": 0.0, "alternative": "both"},
+        "alpha_and_unknown_field": {"alpha": 2.0, "holm": True},
+        "alternative_and_repeated_metric": {
+            "alternative": "both",
+            "primary": ("revenue", "revenue"),
+        },
+        "two_roles_and_repeated": {
+            "primary": "revenue",
+            "secondaries": ["sessions", "sessions", "revenue"],
+        },
+        "unknown_metric_and_direction": {
+            "primary": "nope",
+            "guardrails": [ExperimentMetric(metric="sessions", margin=0.05)],
+        },
+        "direction_and_side": {
+            "primary": "latency",
+            "alternative": "greater",
+            "guardrails": [ExperimentMetric(metric="sessions", margin=0.05)],
+        },
+        "side_and_leftovers": {
+            "primary": "latency",
+            "alternative": "greater",
+            "secondaries": ["revenue"],
+        },
+        "prior_and_leftovers": {
+            "primary": ExperimentMetric(metric="revenue", prior={"mu": 0.0, "sigma": 0.1}),
+            "secondaries": ["sessions"],
+        },
+        "leftovers_and_no_margin": {
+            "primary": "revenue",
+            "secondaries": [],
+            "guardrails": ["latency"],
+        },
+        "large_margin_and_no_margin": {
+            "primary": ExperimentMetric(metric="revenue", margin=1.5),
+            "guardrails": ["latency"],
+        },
+        "undirected_margin_and_no_margin": {
+            "primary": "revenue",
+            "secondaries": [ExperimentMetric(metric="sessions", margin=0.05)],
+            "guardrails": ["latency"],
+        },
+        "level_and_no_margin": {
+            "alpha": 0.6,
+            "alternative": "greater",
+            "primary": "revenue",
+            "guardrails": ["latency"],
+        },
+    }
+    return each(
+        {
+            name: lambda fields=fields: analyze(people(), THREE, plan_of(**fields))
+            for name, fields in faults.items()
+        }
+        | {
+            "both_margins_one_negative": lambda: ExperimentMetric(
+                metric="latency", margin=-0.05, margin_abs=2.0
+            ),
+            "unknown_field_and_no_metric": lambda: ExperimentMetric(margin=0.05, tolerance=1.0),
+            "margin_on_a_neutral_metric": lambda: analyze(
+                people(),
+                [
+                    REVENUE,
+                    MetricSpec(name="sessions", type="mean", preferred_direction="neutral"),
+                    LATENCY,
+                ],
+                plan_of(
+                    primary="revenue",
+                    secondaries=["latency", ExperimentMetric(metric="sessions", margin=0.05)],
+                ),
+            ),
+            "margin_abs_without_direction": lambda: analyze(
+                people(),
+                THREE,
+                plan_of(
+                    primary="revenue",
+                    secondaries=["latency", ExperimentMetric(metric="sessions", margin_abs=0.5)],
+                ),
+            ),
+            "bonferroni_with_q_outside": lambda: MultiplicitySpec(correction="bonferroni", q=1.5),
+        }
+    )
+
+
+def late_arrivals() -> list[dict[str, Any]]:
+    """Three arms by day: ``t2`` enrols from the third day on, and country GB from the fourth."""
+    start = dt.date(2025, 1, 1)
+    rows = []
+    for i in range(360):
+        first = i % 5
+        arm = ("control", "t1", "t2")[i % 3]
+        country = ("US", "GB")[(i // 3) % 2]
+        if (arm == "t2" and first < 2) or (country == "GB" and first < 3):
+            continue
+        for d in range(first, 5):
+            rows.append(
+                {
+                    "unit": f"u{i:04d}",
+                    "arm": arm,
+                    "day": start + dt.timedelta(days=d),
+                    "exposed": start + dt.timedelta(days=first),
+                    "country": country,
+                    "revenue": round(2.0 + jitter(21, i, d) + (0.4 if arm == "t1" else 0.0), 3),
+                    "latency": round(20.0 + 3.0 * jitter(22, i, d), 3),
+                }
+            )
+    return rows
+
+
+@call(
+    "directed.level_by_arms_and_segments",
+    "what divides a primary's level: arms without a value, the arms of each as-of date and "
+    "segment, the segments of the whole as-of view, and a level too small to divide",
+)
+def _directed_level_split() -> Any:
+    rows = people(900, arms=("control", "t1", "t2"), shifts=SHIFT3)
+    lost = [{**row, "revenue": None if row["arm"] == "t2" else row["revenue"]} for row in rows]
+    skipped = MetricSpec(
+        name="revenue", type="mean", missing="skip", preferred_direction="increase"
+    )
+
+    def dated(spec: str, view: Any) -> Any:
+        experiment, reader = from_frame(
+            as_frame(late_arrivals()),
+            shape="panel",
+            unit="unit",
+            group="arm",
+            date="day",
+            exposure_date="exposed",
+            design=THIRDS,
+            metrics=[REVENUE, LATENCY],
+            plan=view_plan(SPECS[spec]),
+            breakouts=["country"],
+        )
+        return read(experiment, reader, views=(view,))
+
+    return each(
+        {
+            "arm_without_values": lambda: analyze(
+                lost, [skipped, SESSIONS, LATENCY], PLAN, design=THIRDS
+            ),
+            "asof_arms_arrive": lambda: dated("default", View.asof()),
+            "asof_segments_bonferroni": lambda: dated("bonferroni", ASOF_BY_COUNTRY),
+            "asof_segments_uncorrected": lambda: dated("none", ASOF_BY_COUNTRY),
+            "smallest_alpha_two_primaries": lambda: analyze(
+                people(), THREE, AnalysisPlan(alpha=5e-324, primary=("revenue", "sessions"))
+            ),
+        }
+    )
+
+
+@call(
+    "directed.margins_under_a_one_sided_plan",
+    "under a one-sided plan a margin moves the null of a primary or secondary but not its side, "
+    "even where that side is the metric's bad one",
+)
+def _directed_one_sided_margins() -> Any:
+    slower = people(shifts={"treatment": {"revenue": 0.8, "latency": 9.0}})
+    return each(
+        {
+            f"{alternative}:{scale}": lambda alternative=alternative, scale=scale, value=value: (
+                analyze(
+                    slower,
+                    THREE,
+                    AnalysisPlan(
+                        primary="revenue" if alternative == "greater" else "latency",
+                        secondaries=[
+                            "sessions",
+                            ExperimentMetric(
+                                metric="latency" if alternative == "greater" else "revenue",
+                                **{scale: value},
+                            ),
+                        ],
+                        alternative=alternative,
+                    ),
+                )
+            )
+            for alternative in ("greater", "less")
+            for scale, value in (("margin", 0.02), ("margin_abs", 0.5))
+        }
+    )
+
+
+@call(
+    "directed.entry_method_on_moments",
+    "a plan entry's own method: used on a dataframe, ignored on exported moments of the same units",
+)
+def _directed_entry_method() -> Any:
+    entry = ExperimentMetric(
+        metric="converted",
+        decision_method=MethodSpec(name="unadjusted", conversion_inference="finite_sample"),
+    )
+    counts = {"control": (6000, 2400), "treatment": (6000, 2520)}
+    summaries = [
+        {"metric": "converted", "group_id": arm, "n": n, "successes": x}
+        for arm, (n, x) in counts.items()
+    ]
+    units = [
+        {"unit": f"{arm}{i}", "arm": arm, "converted": i < x}
+        for arm, (n, x) in counts.items()
+        for i in range(n)
+    ]
+    plan = AnalysisPlan(primary=entry)
+    moments = moments_from_summaries(
+        summaries, metrics={"converted": "conversion"}, control="control"
+    )
+    return each(
+        {
+            "summary": lambda: analyze(units, [CONVERTED], plan),
+            "moments": lambda: read(
+                *from_moments(moments, metrics=[CONVERTED], design=HALF, plan=plan)
+            ),
+        }
+    )
+
+
+@call(
+    "directed.finished_one_sided_rows",
+    "one-sided rows selected as a family of finished rows and as secondaries: clustered rows, "
+    "and rows that keep only their additive interval",
+)
+def _directed_finished_one_sided() -> Any:
+    names = ("revenue", "sessions", "latency")
+    plain = [MetricSpec(name=name, type="mean") for name in names]
+    low = [{**row, "revenue": row["revenue"] - 14.0} for row in people()]
+
+    def primaries(rows: Any, alternative: str, **binding: Any) -> Any:
+        return finished(
+            rows, plain, AnalysisPlan(primary=names, alternative=alternative), **binding
+        )
+
+    cases: dict[str, Callable[[], Any]] = {}
+    for side in ("greater", "less"):
+        cases[f"clustered:{side}"] = lambda side=side: explore(
+            lambda: primaries(people(), side, cluster="cluster", control="control")
+        )
+        cases[f"clustered_secondaries:{side}"] = lambda side=side: analyze(
+            people(), plain, AnalysisPlan(alternative=side), cluster="cluster", control="control"
+        )
+        cases[f"additive:{side}"] = lambda side=side: explore(lambda: primaries(low, side))
+        cases[f"additive_secondaries:{side}"] = lambda side=side: analyze(
+            low, plain, AnalysisPlan(alternative=side)
+        )
+    return each(cases)
+
+
+@call(
+    "directed.exact_segments_bonferroni",
+    "predeclared segments of an exact sequential conversion under Bonferroni: one family per "
+    "metric, whose logged level is the sum of its cells' registered levels",
+)
+def _directed_exact_bonferroni() -> Any:
+    from increment.workflows import capture_sequential
+
+    def one(alpha: float) -> Any:
+        with tempfile.TemporaryDirectory() as directory:
+            store = ParquetResultsStore(Path(directory) / "runs")
+            log = DecisionLog(path=Path(directory) / "decisions.jsonl")
+            experiment, reader = from_frame(
+                as_frame(segment_panel()),
+                shape="panel",
+                unit="unit",
+                group="arm",
+                date="day",
+                exposure_date="day",
+                observation_end=DAY + dt.timedelta(days=5),
+                design=HALF,
+                breakouts=["country"],
+                metrics=[
+                    MetricSpec(
+                        name="converted",
+                        type="conversion",
+                        preferred_direction="increase",
+                        window_days=1,
+                    )
+                ],
+                plan=AnalysisPlan(
+                    primary="converted",
+                    alpha=alpha,
+                    view_multiplicity=MultiplicitySpec(correction="bonferroni"),
+                    inference=InferenceSpec(kind="always_valid", segments={"country": COUNTRIES}),
+                ),
+                experiment_id="exp",
+            )
+            experiment = experiment.with_views(BY_COUNTRY)
+            with reader:
+                capture_sequential(
+                    experiment, reader, finalized=True, as_of=DAY + dt.timedelta(days=5)
+                )
+                result = run(
+                    experiment,
+                    reader,
+                    run_id="run-1",
+                    results_store=store,
+                    decision_log=log,
+                    views=(BY_COUNTRY,),
+                )
+                return {
+                    **decided(result),
+                    "events": [event_record(event) for event in log.events],
+                }
+
+    return each({f"alpha={tag(alpha)}": lambda alpha=alpha: one(alpha) for alpha in (0.05, 0.2)})
+
+
+@call(
+    "directed.verdict_with_two_reasons",
+    "which reason decides the program when two apply: a primary without a direction, one that "
+    "does not reject, one without values, and guardrails in the same states",
+)
+def _directed_two_reasons() -> Any:
+    skips = [
+        MetricSpec(name="revenue", type="mean", missing="skip", preferred_direction="increase"),
+        MetricSpec(name="sessions", type="mean", missing="skip"),
+        MetricSpec(name="latency", type="mean", missing="skip", preferred_direction="decrease"),
+    ]
+    directed = [skips[0], skips[1].model_copy(update={"preferred_direction": "increase"}), skips[2]]
+    good = {"treatment": {"revenue": 0.9, "sessions": 0.9}}
+    slow = {"treatment": {"revenue": 0.9, "sessions": 0.9, "latency": 9.0}}
+
+    def without(metric: str, rows: Any) -> Any:
+        return [{**row, metric: None if row["arm"] == "treatment" else row[metric]} for row in rows]
+
+    def of(rows: Any, metrics: Any, primary: Any, guards: Any = (LATENCY_ABS,), **more: Any) -> Any:
+        plan = AnalysisPlan(primary=primary, guardrails=list(guards))
+        return analyze(rows, metrics, plan, **more)
+
+    sessions_guard = ExperimentMetric(metric="sessions", margin_abs=0.5)
+    uneven = Randomized(
+        control_group="control",
+        allocation={"control": 0.2, "treatment": 0.8},
+        allocation_scheme="independent",
+    )
+    return each(
+        {
+            "no_direction_and_guardrail_uncertain": lambda: of(
+                people(shifts=slow), skips, "sessions"
+            ),
+            "no_direction_and_guardrail_missing": lambda: of(
+                without("latency", people(shifts=good)), skips, "sessions"
+            ),
+            "no_direction_beside_not_rejected": lambda: of(
+                people(shifts={"treatment": {"sessions": 0.9}}), skips, ("revenue", "sessions")
+            ),
+            "one_primary_missing_beside_not_rejected": lambda: of(
+                without("sessions", people(shifts={})), directed, ("revenue", "sessions")
+            ),
+            "one_guardrail_missing_beside_uncertain": lambda: of(
+                without("sessions", people(shifts=slow)),
+                directed,
+                "revenue",
+                (LATENCY_ABS, sessions_guard),
+            ),
+            "guardrail_uncertain_and_integrity": lambda: of(
+                people(shifts=slow), directed, "revenue", design=uneven
+            ),
+            "no_direction_and_integrity": lambda: of(
+                people(shifts=good), skips, "sessions", design=uneven
+            ),
+            "two_guardrails_pass": lambda: of(
+                people(shifts=good), directed, "revenue", (LATENCY_ABS, sessions_guard)
+            ),
+        }
+    )
+
+
+@call(
+    "directed.clustered_signs_and_families",
+    "clustered rows whose control mean is negative, in each role; a clustered secondary with a "
+    "margin in the metric's units; a family of finished rows with an arm nobody was enrolled in",
+)
+def _directed_clustered_signs() -> Any:
+    below = [
+        {**row, "revenue": round(row["revenue"] - 14.0, 6), "latency": -row["latency"]}
+        for row in people(shifts={"treatment": {"revenue": 1.5, "latency": 6.0}})
+    ]
+    clustered = {"cluster": "cluster", "control": "control"}
+    unseen = Randomized(
+        control_group="control",
+        allocation={"control": 0.4, "treatment": 0.4, "later": 0.2},
+        allocation_scheme="independent",
+    )
+
+    def of(plan: AnalysisPlan) -> Any:
+        return analyze(below, [REVENUE, LATENCY], plan, **clustered)
+
+    revenue = {
+        side: ExperimentMetric(metric="revenue", **{side: value})
+        for side, value in (("margin", 0.05), ("margin_abs", 0.5))
+    }
+    return each(
+        {
+            "primary": lambda: of(AnalysisPlan(primary=("revenue", "latency"))),
+            "guardrail_relative": lambda: of(
+                AnalysisPlan(primary="latency", guardrails=[revenue["margin"]])
+            ),
+            "guardrail_in_units": lambda: of(
+                AnalysisPlan(primary="latency", guardrails=[revenue["margin_abs"]])
+            ),
+            "secondary_in_units": lambda: of(
+                AnalysisPlan(primary="latency", secondaries=[revenue["margin_abs"]])
+            ),
+            "finished_with_an_unseen_arm": lambda: explore(
+                lambda: finished(
+                    people(),
+                    THREE,
+                    AnalysisPlan(primary=("revenue", "sessions", "latency")),
+                    design=unseen,
+                )
+            ),
+        }
+    )
+
+
+@call(
+    "directed.exploratory_metric_with_a_catalog_margin",
+    "a metric added by run(exploratory_metrics=) that declares a margin of its own, beside a "
+    "two-sided and a one-sided plan",
+)
+def _directed_exploratory_margin() -> Any:
+    units = ingress_units()
+
+    def one(margin: str, *plan: str) -> Any:
+        return through_definitions(
+            units,
+            definitions_yaml(plan_yaml("primary: revenue", *plan), metrics=margin),
+            options={"exploratory_metrics": ["latency"]},
+            compiled=False,
+        )
+
+    return each(
+        {
+            "relative": lambda: one(", margin: 0.05"),
+            "in_units": lambda: one(", margin_abs: 2.0"),
+            "relative_one_sided_plan": lambda: one(", margin: 0.05", "alternative: greater"),
+            "no_margin_one_sided_plan": lambda: one("", "alternative: greater"),
+        }
+    )
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

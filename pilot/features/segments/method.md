@@ -36,7 +36,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 14. **Units in a level that was not declared are dropped silently** by a registered plan (`state.labels`).
 15. Text where a list belongs is read letter by letter: `breakouts="country"` is refused for the letter `n`, `run(metrics="revenue")` for a repeated metric `e` (`refuse.*`).
 16. Uncoded `AttributeError`: `breakouts=[1]`, a method or a view given as text, a prior given as a number. An unknown keyword of `run` is a `TypeError`.
-17. Uncoded errors of the dataframe library: a decimal outcome from polars (`edge.decimals`), a segment column of lists (`directed.segment_labels`).
+17. Uncoded errors of the dataframe library: a decimal outcome from polars (`edge.decimals`), a segment column of lists (`directed.segment_labels`). (A column of lists: run by hand on polars; no saved call holds it.)
 18. Outcomes near 1e-300 give `zero_variance` in every segment although they vary; near 1e154 one segment refuses the whole run (`edge.near_overflow`).
 19. Under encouragement one unusable cell refuses the whole run: an arm with one unit, a covariate constant within one segment (`encouragement.missing_arms`, `directed.covariate_fails_encouragement`).
 20. Registered rows are never flagged `low_reliability`, whatever their counts, and `p_value()` on them raises instead of returning null (`state.*`).
