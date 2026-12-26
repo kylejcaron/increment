@@ -29,7 +29,7 @@ Written first, because every lane builds against them.
 | `Test` | `level`; `side`; the null, on `lift` or `diff`; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
 | `Effect` | point, standard error, degrees of freedom, lower and upper end |
 | `Row` | its keys; the arm values; `lift`, `diff` and `own` (a custom statistic), each an `Effect` or none; `scale`, which names the one shown; the p-value and the method that gave it; the counts of a conversion; `reason`; extra columns |
-| `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; and notes on this pair of arms, given once and not again at a second cut |
+| `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; `reason`, when the counts alone already say there is no estimate; and notes on this pair of arms, given once and not again at a second cut. A unit returns a cell for every arm seen, also where it has no estimate, because families are counted from cells |
 
 **Why `use`.** A level, a side and a null do not fix the row. The same conversion reads p = 0.0201 alone and p = 0.0236 as a secondary, at the same level and with the same interval, because a p-value that a selection will compare at far stricter levels must hold there. A selected one-sided row opens its far end, which no plain cut gives. The plan keeps the p-value of the first cut, unless the second cut used the exact test.
 
@@ -69,15 +69,19 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | Option | File or unit |
 |---|---|
 | `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
-| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)` | `reading.py` |
+| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `reading.py` |
 | `by` | `segments.py` for the moments, `plan.py` for the family |
 | `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
-| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational`, `Sequential` with `previous`, the switchback laws, `Exposures` with `incr.measure` | their units, through the table below |
+| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational` with `incr.observational.sensitivity` | their units, through the table below |
+| `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
+| the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
+| `Exposures`, `incr.measure`, `incr.warehouse.load`, `incr.artifacts.publish` | the warehouse unit, through `read` |
 | `sample_size`, `power`, `mde`, `Baseline` | `planning.py`, and a unit's `solve` and `baseline` |
-| `incr.load`, `Spec.from_dict` | `result.py`, `spec.py`, and a unit's `load` |
+| `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
+| a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
 | `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
 
 ## How a unit attaches
@@ -96,6 +100,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `baseline(data, metric, design)` | `incr.Baseline.from_data` |
 | `load(saved)` | a value or a state of the unit inside a saved spec or result |
 
+- A design's `cells` is also called once with no metric, for rows that belong to the call and not to a metric, such as uptake per arm.
 - When several modules are named, the design's leads, then the metric's kind, then the covariate's. A design with its own `read` comes before a data source's.
 - A value that belongs to a unit, such as a schedule or a prior, carries a `kind` word. The core stores the word and never imports the class.
 - A saved result carries the names and types of its extra columns, so it reads back without the unit.
@@ -124,6 +129,9 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
+| `quantile` | `sequential`: exact bounds on a logarithm | a core function in `numerics.py` |
+| `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
+| `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |
 | `store` | the specification | saving one result is `result.py`. Keeping many runs, their history and the decision log stays a small unit over saved results; the API page still needs its calls |
 
@@ -131,7 +139,9 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 - **Same behaviour first.** The core accepts what today accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
 - **A metric with no role** is tested on the call's side, reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
-- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms, and the segments form one family of their own, as today.
+- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as today.
+- **One segment never refuses a call.** Today a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; the comparison lists these calls.
+- **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
 - **A selected one-sided secondary** shows one end, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.

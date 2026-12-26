@@ -1114,7 +1114,7 @@ def _() -> Any:
             "mde": mde_at(baseline, 20, **option),
             "required": size_at(baseline, 2.0, **option),
             "shared_mde": mde_at(blocks, 20, **option),
-            # At the largest target the shared search scans its whole budget: its own call below.
+            # The largest target scans the whole shared search budget: directed.shared_largest_target.
             "shared_required": None if name == "largest" else size_at(blocks, 2.0, **option),
         }
         for name, option in targets.items()
@@ -2508,8 +2508,12 @@ def paired_pilots() -> dict[str, tuple[Any, list[dict[str, Any]]]]:
     }
 
 
-@call("pilot.paired_orders", "Pilot baselines of paired orders, every metric kind, then solved")
+@call(
+    "pilot.paired_orders",
+    "Pilot baselines of paired orders, every metric kind; only orders has one to solve here",
+)
 def _() -> Any:
+    # The converted pilot is sized by simulation and the other two are refused as baselines.
     plan = AnalysisPlan(primary=["orders"])
     return {
         name: solved(pilots(rows, assignment), plan, metrics=[PILOT_METRICS[0]])
@@ -4275,6 +4279,213 @@ def _() -> Any:
             "pilot": solved(found, AnalysisPlan(primary=["orders"]), n=12, delta=1.0)["orders"],
         }
     return out
+
+
+@call(
+    "directed.shared_size_scan",
+    "Shared size: admission is not monotone in blocks, so the first crossing is looked for in order",
+)
+def _() -> Any:
+    even, skewed = paired_baseline(shared=True), paired_baseline(shared=True, p_ct=0.99)
+    return {
+        # At an effect this large only admission matters: it reaches 1 - 1e-7 at 25 blocks, not at 26.
+        "admission_by_blocks": {
+            str(n): power_at(even, n, 400.0, PLAN) for n in (24, 25, 26, 27, 28)
+        },
+        **{
+            f"{name}:{gap!r}": size_at(baseline, 400.0, PLAN, target_power=1 - gap)
+            for name, baseline in (("p50", even), ("p99", skewed))
+            for gap in (2e-6, 9e-7, 5e-7)
+        },
+        "p50:1e-07": size_at(even, 400.0, PLAN, target_power=1 - 1e-7),
+        # Ordinary targets: the first size of the search, and sizes a little past it.
+        "typical_p99": size_at(skewed, 0.5, PLAN),
+        "many_blocks_p75": size_at(
+            paired_baseline(shared=True, p_ct=0.75), 0.0992, PLAN, target_power=0.999
+        ),
+    }
+
+
+@call(
+    "directed.admission_budget_edge",
+    "Shared blocks on either side of the largest admission today's count window settles",
+)
+def _() -> Any:
+    even = paired_baseline(shared=True)
+    return {str(n): power_at(even, n, 0.001, PLAN) for n in (45_300_923, 45_300_924)}
+
+
+@call(
+    "directed.refused_split_draws",
+    "Simulated units whose orders fail the split check: never admitted, failed draws among them",
+)
+def _() -> Any:
+    # At p = 2**-20 one control-first cycle in one has a p-value below 1e-6; seed 172256 draws one.
+    types = (UnitCycleTypeLaw(weight=1.0, cycles=(cycle(),)),)
+    rare: dict[str, Any] = {"p_ct": 2.0**-20, "types": types, "reuse_probability": 0.0}
+    failing = joint_law(innovation=CenteredGammaInnovation(shape=1e-300), **rare)
+    options = {"repetitions": 4, "seed": 172256}
+    return {
+        "admitted_all_but_one": simulate(joint_law(**rare), 1, 5.0, whole=True, **options),
+        "failed_and_refused": simulate(failing, 1, 5.0, whole=True, **options),
+        "grid": grid_search(failing, (0.0, 5.0), n=1, **options),
+        "sizes": size_search(failing, 5.0, max_n=2, **options),
+    }
+
+
+@call(
+    "directed.report_overflows",
+    "Simulated estimates whose confidence ends have no float, one overflow at a time",
+)
+def _() -> Any:
+    top = sys.float_info.max
+    loud = joint_law(
+        types=(
+            UnitCycleTypeLaw(weight=1.0, cycles=(cycle(1e153, -1e153),)),
+            UnitCycleTypeLaw(weight=1.0, cycles=(cycle(-1e153, 1e153),)),
+        )
+    )
+    return {
+        name: {
+            repr(effect): simulate(law, 3, effect, repetitions=12, rule=fields)
+            for effect in (top, -top, float(np.nextafter(top, 0.0)))
+        }
+        for name, law, fields in (
+            ("end_past_largest_float", joint_law(), {}),
+            ("end_past_largest_float_greater", joint_law(), {"alternative": "greater"}),
+            ("end_past_largest_float_less", joint_law(), {"alternative": "less"}),
+            ("cutoff_past_largest_float", loud, {"alpha": 1e-300}),
+        )
+    }
+
+
+@call(
+    "directed.rare_arm_coin",
+    "Several-arm coin with very rare arms: a pair's kept series computed at growing precision",
+)
+def _() -> Any:
+    out: dict[str, Any] = {}
+    for rare in (1e-3, 1e-9, 1e-30):
+        assignment = coin({"B": 0.25, "C": rare})
+        shared = coin({"B": 0.25, "C": rare}, "shared_block")
+        baseline = several_baseline(assignment, windows_per_unit=2**20)
+        out[repr(rare)] = {
+            "pair": refusal(assignment, 3, cycles_per_unit=40, arm="C"),
+            "design": refusal(assignment, 3, cycles_per_unit=40),
+            "pair_shared": refusal(shared, 400, arm="C"),
+            "power": power_at(baseline, 5, 1.0, PLAN, arm="C"),
+            "mde_every_arm": mde_at(baseline, 5, PLAN),
+        }
+    return out
+
+
+@call(
+    "directed.window_ratio_zero_denominator",
+    "Coin pilots of a ratio whose denominators cancel in one arm: no planning baseline",
+)
+def _() -> Any:
+    ratio = [MetricSpec(name="rate", type="ratio", numerator="revenue", denominator="visits")]
+    out: dict[str, Any] = {}
+    for name in ("unit", "shared", "unit_several_arms"):
+        assignment, rows, design = window_pilots()[name]
+        for arm in sorted({row["group"] for row in rows}):
+            silent = [{**row, "visits": 0} if row["group"] == arm else row for row in rows]
+            found = pilots(silent, assignment, design=design, metrics=ratio, names=("rate",))
+            out[f"{name}:{arm}"] = recorded(found)
+    return out
+
+
+@call(
+    "directed.control_level_overflow",
+    "Paired pilots whose contrasts are all zero: control levels, then their squares, overflow",
+)
+def _() -> Any:
+    # At 75% control-first a treatment-first unit's control level is twice its control period.
+    return {
+        repr(level): _value_pilot(
+            _value_rows(
+                paired_orders(5, 4, shared=False, flip=4),
+                lambda u, c, p, arm, level=level: level * (1.0 + u),
+            ),
+            independent(0.75),
+        )
+        for level in (3e307, 1e200, 1e150)
+    }
+
+
+@call("directed.which_refusal_wins", "Requests with two faults: which one is reported")
+def _() -> Any:
+    units, several = paired_baseline(), several_baseline()
+    law, declared = joint_law(), envelope()
+    procedure, foreign = law_rule(law), rule(envelope(metric="other"), metric="other")
+    settings = {"repetitions": 20, "seed": 11, "mc_error": 0.05}
+    lower, power = unit_cycle_power_lower_bound, unit_cycle_model_power
+    grid, sizes = unit_cycle_model_mde, unit_cycle_model_required_units
+    check = switchback_schedule_refusal_probability
+    solver_power, solver_mde = switchback_achieved_power, switchback_minimum_detectable_effect
+    size = switchback_required_blocks_or_units
+    per_arm = fixed_count(6, {"B": 2, "C": 2}, "unit_cycle")
+    cases: Thunks = {
+        "paired_mde_n_and_target": lambda: solver_mde(1, units, PLAN, target_power=2.0),
+        "paired_size_target_and_delta": lambda: size(float("nan"), units, PLAN, target_power=2.0),
+        "paired_arm_and_plan": lambda: solver_power(20, 2.0, units, {"primary": []}, arm="B"),
+        "paired_cycles_and_baseline": lambda: solver_mde(20, None, PLAN, cycles=3),
+        "paired_mapping_and_baseline": lambda: size({"B": 1.0}, None, PLAN),
+        "window_mde_n_and_target": lambda: solver_mde(0, several, PLAN, target_power=2.0, arm="B"),
+        "window_size_target_and_arm": lambda: size(1.0, several, PLAN, target_power=2.0, arm="D"),
+        "window_size_arm_and_delta": lambda: size(float("nan"), several, PLAN, arm="D"),
+        "window_plan_and_n": lambda: solver_power(0, 1.0, several, {"primary": []}, arm="B"),
+        "schedule_n_and_cycles": lambda: check(per_arm, 1, cycles_per_unit=0),
+        "schedule_cycles_and_arm": lambda: check(per_arm, 5, cycles_per_unit=0, arm="D"),
+        "schedule_coin_arm_and_n": lambda: check(COIN, 0, cycles_per_unit=12, arm="B"),
+        "schedule_coin_cycles_and_n": lambda: check(COIN, 0, cycles_per_unit=3),
+        "bound_n_and_effect": lambda: lower(declared, procedure, n=0, effect_delta="x"),
+        "bound_effect_and_envelope": lambda: lower(None, procedure, n=3, effect_delta="x"),
+        "bound_envelope_and_rule": lambda: lower(None, None, n=3, effect_delta=1.0),
+        "bound_metric_and_envelope": lambda: lower(declared, foreign, n=3, effect_delta=1.0),
+        "model_flag_and_n": lambda: power(
+            law, procedure, n=0, effect_delta=1.0, simultaneous_effects=1, **settings
+        ),
+        "model_repetitions_and_seed": lambda: power(
+            law, procedure, n=3, effect_delta=1.0, **(settings | {"repetitions": 0, "seed": -1})
+        ),
+        "model_batch_and_law": lambda: power(
+            None, procedure, n=3, effect_delta=1.0, batch_size=0, **settings
+        ),
+        "model_law_and_rule": lambda: power(None, None, n=3, effect_delta=1.0, **settings),
+        "model_budget_and_rule": lambda: power(
+            law, None, n=3, effect_delta=1.0, **(settings | {"mc_error": 5e-324})
+        ),
+        "grid_target_and_repetitions": lambda: grid(
+            law, procedure, n=3, effect_grid=(), target_power=2.0, **(settings | {"repetitions": 0})
+        ),
+        "grid_law_and_grid": lambda: grid(
+            None, procedure, n=3, effect_grid=(), target_power=0.5, **settings
+        ),
+        "grid_and_budget": lambda: grid(
+            law,
+            procedure,
+            n=3,
+            effect_grid=(),
+            target_power=0.5,
+            **(settings | {"mc_error": 5e-324}),
+        ),
+        "sizes_effect_and_target": lambda: sizes(
+            law, procedure, effect_delta="x", target_power=2.0, max_n=3, **settings
+        ),
+        "sizes_max_n_and_effect": lambda: sizes(
+            law, procedure, effect_delta="x", target_power=0.5, max_n=0, **settings
+        ),
+    }
+    return verdicts(cases)
+
+
+@call(
+    "directed.shared_largest_target",
+    "Shared size at the largest target below 1: the split check keeps it out of reach",
+)
+def _() -> Any:
+    return size_at(with_control(shared=True), 2.0, target_power=1 - 2**-53)
 
 
 if __name__ == "__main__":
