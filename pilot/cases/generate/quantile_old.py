@@ -3722,5 +3722,271 @@ def _directed_underflow_and_floor() -> Any:
     }
 
 
+# Directed cases of the method lane: rules of pilot/features/quantile/method.md no call above reaches.
+
+
+def geometric_arms(**arms: tuple[int, float, float]) -> dict[str, list[Any]]:
+    """Log-spaced arms from ``(n, step, shift)``, each centred on ``exp(shift)``."""
+    return units(
+        {
+            name: geometric(n, step, shift=shift, centre=(n + 1) // 2)
+            for name, (n, step, shift) in arms.items()
+        }
+    )
+
+
+@call(
+    "directed.level_of_its_own_p_value",
+    "an interval read at the p-value's own tail, one float below it, and a family cut on it",
+)
+def _directed_own_level() -> Any:
+    low, high = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5], [9.0, 9.1, 9.2, 9.3, 9.4, 9.5]
+    arms = units({C: low, T: high})
+    arms["same"] = [1.0 + (i % 7) / 10 for i in range(12)]
+    pair = [P50, MetricSpec(name="same")]
+    tail = 0.03125
+
+    def secondary(q: float, metrics: Any = None) -> Any:
+        return summary(arms, metrics or [P50], plan=AnalysisPlan(q=q))
+
+    return each(
+        {
+            "alpha_is_the_tail": lambda: summary(
+                arms, [P50], plan=AnalysisPlan(primary="latency", alpha=tail)
+            ),
+            "alpha_one_step_below": lambda: summary(
+                arms,
+                [P50],
+                plan=AnalysisPlan(primary="latency", alpha=math.nextafter(tail, 0.0)),
+            ),
+            "family_cut_on_the_tail": lambda: secondary(tail),
+            "family_cut_at_the_p_value": lambda: secondary(0.031250000000000014),
+            "selected_near_the_smallest_level": lambda: secondary(0.07, pair),
+        }
+    )
+
+
+@call(
+    "directed.split_level_below_the_bracket",
+    "six units an arm: readable alone, refused once the plan divides alpha; one arm stops all rows",
+)
+def _directed_split_level() -> Any:
+    small = units({C: draws(6, 41, sigma=0.1), T: draws(6, 42, sigma=0.1, scale=1.3)})
+    small["other"] = [1.0 + v for v in small["latency"]]
+    both = [P50, MetricSpec(name="other")]
+    three = units({C: draws(60, 41), T: draws(60, 42), "small": draws(5, 43)})
+    return each(
+        {
+            "one_primary": lambda: summary(small, [P50], plan=AnalysisPlan(primary="latency")),
+            "two_primaries": lambda: summary(
+                small, both, plan=AnalysisPlan(primary=("latency", "other"))
+            ),
+            "secondary_beside_a_primary": lambda: summary(
+                small, both, plan=AnalysisPlan(primary="other")
+            ),
+            "one_arm_too_small": lambda: summary(three, [P50]),
+            "one_arm_too_small_beside_a_mean": lambda: summary(
+                three,
+                [MetricSpec(name="mean", value_column="latency"), P50],
+                reading={"only": ("latency",)},
+            ),
+        }
+    )
+
+
+@call(
+    "directed.arms_without_a_value",
+    "missing='skip' with no value left in one arm: control, one treatment arm, one value left",
+)
+def _directed_no_value() -> Any:
+    def emptied(arm: str, keep: int = 0) -> dict[str, list[Any]]:
+        out = {name: list(values) for name, values in THREE.items()}
+        seen = 0
+        for index, label in enumerate(out["variant"]):
+            if label == arm:
+                seen += 1
+                if seen > keep:
+                    out["latency"][index] = None
+        return out
+
+    skip = [quantile(0.5, missing="skip")]
+    primary = AnalysisPlan(primary="latency")
+    return each(
+        {
+            "control": lambda: summary(emptied(C), skip, plan=primary),
+            "one_treatment_arm.primary": lambda: summary(emptied(T), skip, plan=primary),
+            "one_treatment_arm.secondary": lambda: summary(emptied(T), skip, plan=AnalysisPlan()),
+            "one_treatment_arm.no_plan": lambda: summary(emptied(T), skip),
+            "one_value_left": lambda: summary(emptied(T, keep=1), skip, plan=primary),
+        }
+    )
+
+
+@call(
+    "directed.selected_with_sensitivity",
+    "a selected secondary with a sensitivity method: only the decision row moves to the cut",
+)
+def _directed_selected_with_sensitivity() -> Any:
+    metric = [quantile(0.5, sensitivity_methods=(Method(name="check"),))]
+    arms = geometric_arms(control=(101, 0.01, 0.0), far=(101, 0.01, 0.5), near=(101, 0.01, 0.02))
+    return {
+        "q0.05": summary(arms, metric, plan=AnalysisPlan(q=0.05)),
+        "q0.05_alpha0.01": summary(arms, metric, plan=AnalysisPlan(q=0.05, alpha=0.01)),
+    }
+
+
+@call(
+    "directed.large_ratios",
+    "arms further than a factor of two apart, and a ratio whose lift has no float",
+)
+def _directed_large_ratios() -> Any:
+    def against(low: float, high: float) -> Any:
+        base = geometric(41, 0.01, centre=21)
+        return summary(units({C: [low * v for v in base], T: [high * v for v in base]}), [P50])
+
+    return {
+        "down_to_a_tenth": against(1.0, 0.1),
+        "exactly_half": against(1.0, 0.5),
+        "exactly_double": against(1.0, 2.0),
+        "up_past_the_floats": against(1e-200, 1e200),
+        "down_to_total_loss": against(1e200, 1e-200),
+    }
+
+
+@call(
+    "directed.panel_totals",
+    "a panel's per-unit total is the exact sum of its days, null days skipped or refused",
+)
+def _directed_panel_totals() -> Any:
+    n = 60
+    days = [dt.date(2024, 1, 3) + dt.timedelta(days=k) for k in range(3)]
+    parts = [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1], [1e16, 1.0, -1e16]]
+
+    def frame(*, hole: bool = False) -> pl.DataFrame:
+        rows = [
+            {
+                "user_id": f"{arm}-{i:03d}",
+                "variant": arm,
+                "date": day,
+                "latency": None if hole and k == 1 and i % 9 == 0 else parts[i % 3][k] + i * scale,
+            }
+            for arm, scale in ((C, 0.01), (T, 0.012))
+            for i in range(n)
+            for k, day in enumerate(days)
+        ]
+        return pl.DataFrame(rows)
+
+    def bound(rows: pl.DataFrame, metric: MetricSpec) -> Any:
+        return summary(rows, [metric], shape="panel", date="date")
+
+    return {
+        "three_days": bound(frame(), P50),
+        "null_day.error": bound(frame(hole=True), P50),
+        "null_day.skip": bound(frame(hole=True), quantile(0.5, missing="skip")),
+        "null_day.zero": bound(frame(hole=True), quantile(0.5, missing="zero")),
+    }
+
+
+@call(
+    "directed.first_refusal",
+    "two faults in one request: which one refuses, at binding, at run and between arms",
+)
+def _directed_first_refusal() -> Any:
+    one_sided = AnalysisPlan(alternative="greater")
+    segments, daily = View(view="breakout"), View(view="daily", grain="daily")
+    short = units({C: draws(5, 41), T: [-v for v in draws(60, 42)]})
+    swapped = units({C: [-v for v in draws(60, 41)], T: draws(5, 42)})
+    late = units({C: draws(60, 41), "b": draws(5, 42), "a": [-v for v in draws(60, 43)]})
+    encouraged = Encouragement(
+        control_group=C,
+        uptake=UptakeSpec(fact="took"),
+        exclusion_restriction=ExclusionRestriction(justification="fixture"),
+    )
+    cuped = run_with(decision_method=CUPED)
+    return each(
+        {
+            "q_and_cuped": lambda: quantile(1.0, decision_method=CUPED),
+            "cuped_and_window": lambda: quantile(0.5, decision_method=CUPED, window_days=3),
+            "window_and_winsorization": lambda: quantile(
+                0.5, window_days=3, winsorization=Winsorization(upper_percentile=0.99)
+            ),
+            "window_and_numerator": lambda: quantile(0.5, window_days=3, numerator="latency"),
+            "cluster_and_one_sided": lambda: summary(RICH, cluster="store", plan=one_sided),
+            "cuped_and_one_sided": lambda: summary(RICH, plan=one_sided, reading=cuped),
+            "breakout_and_cuped": lambda: summary(
+                RICH, breakouts=["country"], reading={"view": segments, **cuped}
+            ),
+            "breakout_and_one_sided": lambda: summary(
+                RICH, plan=one_sided, breakouts=["country"], reading={"view": segments}
+            ),
+            "daily_and_one_sided": lambda: panel(RICH, plan=one_sided, reading={"view": daily}),
+            "encouragement_and_one_sided": lambda: summary(
+                RICH, design=encouraged, uptake="took", plan=one_sided
+            ),
+            "encouragement_and_cuped": lambda: summary(
+                RICH, design=encouraged, uptake="took", reading=cuped
+            ),
+            "observational_and_cuped": lambda: summary(RICH, design=OBSERVED, reading=cuped),
+            "value_scale_and_one_sided": lambda: summary(
+                RICH, plan=one_sided, reading=run_with(value_scale={"latency": "absolute"})
+            ),
+            "estimands_and_one_sided": lambda: summary(
+                RICH, plan=one_sided, reading=run_with(estimands=["late"])
+            ),
+            "finite_sample_and_one_sided": lambda: summary(
+                RICH,
+                plan=one_sided,
+                reading=run_with(
+                    decision_method=Method(name="m", conversion_inference="finite_sample")
+                ),
+            ),
+            "control_before_treatment": lambda: summary(short, [P50]),
+            "values_before_size": lambda: summary(swapped, [P50]),
+            "arms_by_label": lambda: summary(late, [P50]),
+            "one_sided_and_too_small": lambda: summary(short, [P50], plan=one_sided),
+        }
+    )
+
+
+@call(
+    "directed.finished_quantile_rows",
+    "a finished quantile row cannot be cut again: exploratory selection over rows refuses",
+)
+def _directed_finished_rows() -> Any:
+    from increment.estimators import exploratory_family_exclusion, select_exploratory_family
+
+    experiment, reader = bound_frame("summary", BASE, [quantile(0.9), quantile(0.5, "p50")])
+    try:
+        rows = run(experiment, reader).readout()
+    finally:
+        reader.close()
+    return {
+        "select": tried(lambda: select_exploratory_family(rows, q=0.1)),
+        "exclusion_given": tried(lambda: exploratory_family_exclusion(rows[0]) is not None),
+    }
+
+
+@call(
+    "directed.definitions_aggregations",
+    "definitions: how a unit without an outcome event counts under each aggregation",
+)
+def _directed_aggregations() -> Any:
+    seen: dict[str, int] = {}
+    kept = []
+    for row in events(PATH_UNITS).to_pylist():
+        index = seen.setdefault(row["user_id"], len(seen))
+        if row["event"] != "latency" or index % 10 != 0:
+            kept.append(row)
+            if row["event"] == "latency" and index % 4 == 0:
+                kept.append({**row, "value": 0.5 * row["value"]})
+    table = pa.Table.from_pylist(kept)
+    return {
+        aggregation: on_warehouse(
+            read, definitions([warehouse_quantile(q=0.5, aggregation=aggregation)]), table=table
+        )
+        for aggregation in ("sum", "avg_event", "max", "avg_calendar_day")
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

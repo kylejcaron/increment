@@ -57,7 +57,7 @@ Written first, because every lane builds against them.
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `reading`; `planning.py` holds the solvers' search |
-| `result.py`, `analyze.py` | rows to frames, print, save; the one entry |
+| `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
 
 **Size.** At most 6,000 lines before `exact.py`, `segments.py`, `days.py` and `planning.py`, whose notes set theirs. The notes' own estimates add up to about 3,200, but the one finished unit came to 1.8 times its estimate. This replaces the shared machinery (58,814 lines today) and `plain` and `decisions` (17,287).
@@ -96,8 +96,8 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table, an artifact. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
 | `add(row, metric, test)` | `prior`: extra columns from the row's own point and error, so an adjusted row gets an adjusted answer |
 | `look(reading, spec, previous)` | `sequential=`, `previous=` |
-| `solve(...)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
-| `baseline(data, metric, design)` | `incr.Baseline.from_data` |
+| `solve(request)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
+| `baseline(data, metric, spec)` | `incr.Baseline.from_data` |
 | `load(saved)` | a value or a state of the unit inside a saved spec or result |
 
 - A design's `cells` is also called once with no metric, for rows that belong to the call and not to a metric, such as uptake per arm.
@@ -109,7 +109,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 ## Who may import what
 
-1. No core file imports a unit. `_units.py` alone may call `importlib`, on names in its own table. A test loads every entry.
+1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
 2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
@@ -129,7 +129,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
-| `quantile` | `sequential`: exact bounds on a logarithm | a core function in `numerics.py` |
+| `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
 | `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |
@@ -138,15 +138,19 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Rulings
 
 - **Same behaviour first.** The core accepts what today accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
-- **A metric with no role** is tested on the call's side, reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
-- **A margin may sit on any metric that says which way is better**, as today: the null moves and the test is one-sided, for not being worse. One listed difference: under a one-sided plan today keeps the plan's side for a primary or secondary with a margin, so it can test for harm and report it as a discovery (decisions note, defect 3). So a migration can ask "is it no worse?" as its primary question. A guardrail must have one. A one-sided `alternative` against a primary's better side is refused, margin or not.
+- **A metric with no role** is tested on the call's side (with a margin, on its better side), reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
+- **A margin may sit on any metric that says which way is better**, as today: the null moves and the test is one-sided, for not being worse. One listed difference: under a one-sided plan today keeps the plan's side for a secondary with a margin, so it can test for harm and report it as a discovery (decisions note, defect 3). So a migration can ask "is it no worse?" as its primary question. A guardrail must have one. A one-sided `alternative` against a primary's better side is refused, margin or not.
 - **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as today.
 - **One segment never refuses a call.** Today a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; the comparison lists these calls.
+- **One metric never refuses the others** when its trouble shows only in the outcomes: a quantile with too few units, or a CUPED denominator that adjusts to zero or below, gives its own row a reason. A secondary like that still counts in its family and is never selected, which can only make the selection stricter. Today the whole call is refused; the comparison lists these calls. For means, ratios and conversions a secondary with too few units still refuses the selection, as today.
 - **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
 - **A selected one-sided secondary** shows one end, as today.
+- **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. Today shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
+- **Levels below 1e-100** are refused; today answers. A listed difference that removes our own t quantile.
+- **Whole numbers above 2**53** are read as floats in every library, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
-- **Defects in today's behaviour** are fixed after the comparison with today ends, one listed change at a time.
+- **Improvements that change a number** wait in [LATER.md](LATER.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.
 
 ## Order of building
 

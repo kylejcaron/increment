@@ -15,7 +15,7 @@
     },
     "4": {
       "status": "in_progress",
-      "note": "The core's design is written and was corrected after an independent review. Its types, options, plain comparison and exact conversion test are written and match today's results; the reader and the plan are being written now."
+      "note": "The new core runs end to end. For the plain A/B test it gives today's results on every saved call it can express and on 1,000 random inputs, with no mismatch, and starts about four times faster. Two independent reviews are under way; results by segment and sample sizes are being built on it now."
     },
     "5": {
       "status": "waiting"
@@ -36,7 +36,10 @@
     "The rules pull request is merged: the new standard is on the main branch.",
     "What the new API looks like: one `analyze` call for every design, metrics as small functions of a column, a saved spec passed as one value, 24 promised names, and every default the same as today's. The page is `pilot/API.md` in the rebuild workspace.",
     "How features plug into the core: the core owns every option and the plan, a feature hands back estimates, and one small file is the only place that names features. The exact conversion test is part of the core, because ordinary results need it. Three pairs or groups of features become one each: sequential analysis with its sizing, observational with targeting, and the three warehouse parts. The page is `pilot/CORE.md`.",
-    "A metric with no role stays reported and unadjusted, which is today's exploratory metric. A dataframe metric your plan does not name, which today quietly becomes a secondary, is now written `role=\"secondary\"`. No number changes."
+    "A metric with no role stays reported and unadjusted, which is today's exploratory metric. A dataframe metric your plan does not name, which today quietly becomes a secondary, is now written `role=\"secondary\"`. No number changes.",
+    "A margin (\"no worse than\") may sit on any metric that says which way is better, as today, so a migration can still have it as its main question. One change: when a whole call is one-sided, today can report harm on such a metric as a discovery; the new package tests for \"no worse\".",
+    "Not rebuilt: the \"variance envelope\" for switchbacks, an interval based on a variance bound you declare yourself. It is documented but asks for a number nobody can state honestly, and gives intervals about twice as wide. An independent reviewer agreed. What it stood in for is on the list of improvements: with only four units, today's switchback interval covers 59 to 87% instead of 95%, and a test that uses the drawn schedule would fix that.",
+    "The improvements to make once the new package matches today's are listed with their evidence in `pilot/LATER.md`; none is made before you can see it here."
   ],
   "being_decided": [
     "A bug in today's package that can cost you an experiment, already on your November repair list as P01 but still on the main branch and in the last two releases: when a pilot metric lists CUPED only as a sensitivity check, the planner sizes the test as if CUPED decided, for example 544 units where 1,944 are needed, with no warning. I reproduced it on fresh data. I recommend moving that repair to the front; say the word and I will do it. Until then, leave CUPED out of the pilot metric when you size.",

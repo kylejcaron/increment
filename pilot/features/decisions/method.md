@@ -125,6 +125,7 @@ A one-sided level of 1/2 or more is refused (§7.2). A declared arm without unit
 |---|---|
 | has a p-value | the p-value of its first cut, at its own side and null; a conversion in a family reads the composite one (plain §3.3, unit `conversion-exact`) |
 | clustered, margin in units | the additive t tail at the clustered Welch df, which its row does not show (`eng:1789-1851`) |
+| the same, and the difference has no error (constant clusters in both arms) | the run refuses: `family.evidence.incomplete`; without a margin, or with a relative one, the same clusters are a sure non-rejection (ran: `check.constant_clusters` of `decisions/method/corrections.sh`) |
 | failed with a "sure non-rejection" code | never selected, even at `q = 1`; counts in `m` |
 | failed otherwise | the run refuses: `family.evidence.incomplete` |
 
@@ -193,7 +194,7 @@ In no family: rows without a role; an arm without enrolled units; under a correc
 
 The test is the row's own at the level it was finally cut at, not its selection. `discovery` is copied from the row. A selected row can read `retain`.
 
-**Direction**, only for `reject` (`evl:36-41`, `res:2780-2824`): the side of the null the interval lies on. For a clustered relative row that side is turned round when the control ratio is negative, and is open unless the control's sign is resolved: `c² > T²·var_c`, `T` the critical value of the row's level (`res:4077-4092`). Plain §4.5 lacks that condition. A set on both sides of the null is open too. Then: open side `not_established`; no favourable side `unspecified`; else `favorable` or `adverse`. A row judged on the additive scale is never turned round.
+**Direction**, only for `reject` (`evl:36-41`, `res:2780-2824`): the side of the null the interval lies on. For a clustered relative row that side is turned round when the control ratio is negative, and is open unless the control's sign is resolved: `c² > T²·var_c`, `T` the critical value of the row's level (`res:4077-4092`). Plain §4.5 lacks that condition. A set on both sides of the null is open too. Then, in this order: no favourable side `unspecified`, whatever the side; open side `not_established`; else `favorable` or `adverse` (ran: `directed.direction_not_established`; the same data without a direction: `check.open_side` of `decisions/method/corrections.sh`). A row judged on the additive scale is never turned round.
 
 ### 4.2 One family
 

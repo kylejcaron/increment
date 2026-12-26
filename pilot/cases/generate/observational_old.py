@@ -3238,7 +3238,7 @@ def _() -> Any:
 
 @call(
     "prior.threshold",
-    "the weak-baseline guard at exactly four standard errors, and one float inside it",
+    "the weak-baseline guard within a part in a billion of four standard errors, both sides",
 )
 def _() -> Any:
     frame = cohort()
@@ -5567,6 +5567,296 @@ def _() -> Any:
             with warehouse(table) as con, TemporaryDirectory() as directory:
                 experiment, reader = bound(con, mapping, directory)
                 out[f"warehouse.{label}.{name}"] = viewed(experiment, reader, make, name)
+    return out
+
+
+@call(
+    "directed.prior.exactly_four_errors",
+    "the weak-baseline guard where the control mean read back is exactly four of its errors",
+)
+def _() -> Any:
+    # Few units with outcomes near zero, so one float of the shift is one float of the mean.
+    frame = cohort(30, 1).with_columns(((pl.col("revenue") - 20) / 100).alias("revenue"))
+    options = {"run_options": {"prior": Normal(mu=0.0, sigma=0.5)}}
+
+    def shifted(shift: float) -> dict[str, Any]:
+        return analyze(
+            frame.with_columns((pl.col("revenue") - shift).alias("revenue")), reading=options
+        )
+
+    probe = norm(analyze(frame)["rows"][0]["row"])["relative_confidence_set"]["reference"]
+    mean, variance = (float(probe[name].removeprefix("float:")) for name in ("c", "var_c"))
+    shift = mean - 4.0 * math.sqrt(variance)
+    at = above = None
+    # Each reading says what the guard compared when it refuses, and passes just above.
+    for step in range(400):
+        tried = shift + (step // 2 + 1) * (-1) ** step * math.ulp(shift)
+        out = shifted(tried)
+        error = out["run"]["$raised"] if "run" in out else None
+        if error is None:
+            above = above or {"shift": tried, "reading": out}
+        elif at is None:
+            context = error["context"]
+            low, wide = (
+                float(context[name].removeprefix("float:")) for name in ("denominator", "se")
+            )
+            at = {"shift": tried, "reading": out} if low == 4.0 * wide else None
+        if at and above:
+            break
+    return {"at": at, "above": above}
+
+
+@call(
+    "directed.folds.training_without_an_arm",
+    "clusters that leave one fold holding every control unit",
+)
+def _() -> Any:
+    frame = pl.DataFrame(
+        {
+            "user_id": [f"u{i}" for i in range(8)],
+            "variant": [("control", "treat_a", "treat_b")[a] for a in (2, 0, 1, 1, 0, 0, 2, 1)],
+            "geo": [f"g{g}" for g in (2, 2, 0, 1, 0, 0, 1, 2)],
+            "revenue": [3.0, 1.0, 4.0, 1.5, 5.0, 9.0, 2.0, 6.0],
+            "tenure": [0.3, -0.2, 0.1, 0.4, -0.5, 0.2, -0.1, 0.6],
+        }
+    )
+    return {
+        name: analyze(frame, cluster="geo", reading={"run_options": by(name, folds=2)})
+        for name in ("aipw", "dml")
+    }
+
+
+@call(
+    "directed.folds.identities",
+    "unit ids whose checksums tie, and ids beyond ASCII, in two row orders",
+)
+def _() -> Any:
+    names = [
+        "plumless",
+        "buckeroo",
+        "\u00e9t\u00e9",
+        "e\u0301t\u00e9",
+        "\u6771\u4eac",
+        "\U0001f600",
+        "",
+        " ",
+    ]
+    base = cohort(60, 6)
+    treated = base.with_row_index("row").filter(pl.col("variant") == "treatment")["row"].to_list()
+    ids = base["user_id"].to_list()
+    for row, name in zip(treated, names, strict=False):
+        ids[row] = name
+    frame = base.with_columns(pl.Series("user_id", ids))
+    return {
+        f"{label}.{name}": analyze(data, reading={"run_options": by(name, folds=3)})
+        for label, data in (("given", frame), ("reversed", frame.reverse()))
+        for name in ("aipw", "dml")
+    }
+
+
+@call(
+    "directed.gate.three_arm_threshold",
+    "three arms with the window at the smallest marginal propensity, and one float inside it",
+)
+def _() -> Any:
+    frame = cohort(600, 2, arms=THREE)
+    wide = analyze(frame, design=observational(min_propensity=0.4999999))
+    ranges = wide["run"]["$raised"]["context"]["propensity_ranges"]
+    low = min(float(entry[1].removeprefix("float:")) for entry in ranges)
+    out: dict[str, Any] = {"smallest": low}
+    for label, least in (("at", low), ("inside", math.nextafter(low, 1.0))):
+        for overlap in ("refuse", "trim"):
+            out[f"{label}.{overlap}"] = analyze(
+                frame, design=observational(overlap=overlap, min_propensity=least)
+            )
+    return out
+
+
+def apart(gap: float) -> dict[str, Any]:
+    """Two arms of the same shape, ``gap`` apart on tenure, weighted equally."""
+    side = np.tile([-1.0, 1.0], 30)
+    frame = pl.DataFrame(
+        {
+            "user_id": [f"u{i:03d}" for i in range(120)],
+            "variant": ["control"] * 60 + ["treatment"] * 60,
+            "revenue": np.concatenate([10 + side, 11 + 2 * side]),
+            "tenure": np.concatenate([side, side + gap]),
+        }
+    )
+    return analyze(frame, reading={"run_options": by("iptw", propensity_learner=Constant)})
+
+
+# These gaps give 0.1 and the first difference above it, after dividing by the spread.
+for _label, _gap in (("at", 0.10084389681792189), ("above", 0.10084389681792207)):
+    call(
+        f"directed.gate.advisory_threshold.{_label}",
+        f"a standardized difference {_label} a tenth, where the balance warning starts",
+    )(lambda gap=_gap: apart(gap))
+
+
+@call(
+    "directed.learner.huge_covariates",
+    "covariates whose spread or sum is beyond the largest float, default learners",
+)
+def _() -> Any:
+    out: dict[str, Any] = {}
+    for scale in (1e150, 1e200, 1e307):
+        frame = cohort().with_columns((pl.col("tenure") * scale).alias("tenure"))
+        for name in ADJUSTED:
+            out[f"scale={scale!r}.{name}"] = analyze(frame, reading={"run_options": by(name)})
+    return out
+
+
+@call(
+    "directed.covariate.object_columns",
+    "a pandas object column of numbers, words, nulls, a mixture, or things that are neither",
+)
+def _() -> Any:
+    base = cohort().to_pandas()
+    tenure, tier = base["tenure"].tolist(), base["tier"].tolist()
+    columns: dict[str, list[Any]] = {
+        "numbers": tenure,
+        "booleans": [v < 0 for v in tenure],
+        "numbers_and_booleans": [v < 0 if i % 2 else v for i, v in enumerate(tenure)],
+        "words": tier,
+        "words_and_nulls": [None if i % 7 == 0 else v for i, v in enumerate(tier)],
+        "numbers_and_nulls": [None if i % 7 == 0 else v for i, v in enumerate(tenure)],
+        "words_and_numbers": [
+            v if i % 2 else w for i, (v, w) in enumerate(zip(tenure, tier, strict=True))
+        ],
+        "lists": [[v] for v in tenure],
+        "complex": [complex(v, 1.0) for v in tenure],
+        "only_nulls": [None] * len(tenure),
+    }
+    out: dict[str, Any] = {}
+    for label, values in columns.items():
+        frame = base.assign(shape=pd.Series(values, dtype=object))
+        for missing in ("refuse", "impute-indicator"):
+            out[f"{label}.{missing}"] = analyze(
+                frame, design=observational(("shape",), missing=missing)
+            )
+    return out
+
+
+@call(
+    "directed.cluster.far_apart_scales",
+    "clustered unadjusted arms whose ratio, or whose joint covariance, is beyond a float",
+)
+def _() -> Any:
+    out: dict[str, Any] = {}
+    for label, frame in (("pure", rollout()), ("spanning", cohort(300, 3))):
+        for low, high in ((1e-300, 1e10), (1e-160, 1e160), (1e-5, 1e5)):
+            treated = pl.col("variant") == "treatment"
+            scale = pl.when(treated).then(pl.lit(high)).otherwise(pl.lit(low))
+            out[f"{label}.{low!r}.{high!r}"] = analyze(
+                frame.with_columns((pl.col("revenue") * scale).alias("revenue")),
+                cluster="geo",
+                reading={"run_options": by("unadjusted")},
+            )
+    return out
+
+
+@call("directed.order_of_refusals", "requests with two faults: which one is named")
+def _() -> Any:
+    nulls = with_nulls(cohort(), "tenure", 5)
+    thin = cohort(300, 3).with_columns(
+        (pl.col("variant") + (pl.int_range(pl.len()) % 40 == 0).cast(pl.String)).alias("geo")
+    )
+    few = cohort(300, 3).with_columns(pl.col("variant").alias("geo"))
+    normal = {"prior": Normal(mu=0.0, sigma=0.05)}
+    student = {"prior": StudentTPrior(nu=4.0, scale=0.05)}
+    absent = observational(("absent",))
+    strict = observational(max_smd=0.0)
+    capped = [
+        MetricSpec(name="revenue", type="mean", winsorization={"upper_percentile": 0.95}),
+    ]
+    cases: dict[str, dict[str, Any]] = {
+        "missing_and_folds": {"frame": nulls, "run": by("aipw", folds=300)},
+        "missing_and_overlap": {"frame": with_nulls(confounded(), "tenure", 5)},
+        "missing_and_absent": {"frame": nulls, "design": observational(("tenure", "absent"))},
+        "missing_and_learner": {
+            "frame": nulls,
+            "run": by("iptw", propensity_learner=RaisesAlways),
+        },
+        "ratio_and_absent": {"metrics": RATIO, "design": absent},
+        "ratio_and_student": {"metrics": RATIO, "run": student},
+        "student_and_scale": {"run": {**student, "value_scale": {"revenue": "log"}}},
+        "student_and_absent": {"design": absent, "run": student},
+        "scale_and_metric": {
+            "run": {"value_scale": {"revenue": "log"}, "metrics": ["absent"]},
+        },
+        "estimand_and_metric": {"run": {"estimands": ["late"], "metrics": ["absent"]}},
+        "estimand_and_method": {"run": {**by("psm"), "estimands": ["late"]}},
+        "method_and_absent": {"design": absent, "run": by("psm")},
+        "unadjusted_absolute_and_prior": {
+            "cluster": "geo",
+            "run": {**by("unadjusted"), **normal, "value_scale": {"revenue": "absolute"}},
+        },
+        "cluster_prior_and_ratio": {"cluster": "geo", "metrics": RATIO, "run": normal},
+        "cluster_prior_and_scale": {
+            "cluster": "geo",
+            "run": {**normal, "value_scale": {"revenue": "log"}},
+        },
+        "cluster_prior_and_estimand": {"cluster": "geo", "run": {**normal, "estimands": ["late"]}},
+        "cluster_prior_and_method": {"cluster": "geo", "run": {**normal, **by("psm")}},
+        "cluster_prior_and_student": {"cluster": "geo", "run": student},
+        "cluster_prior_and_estimand_of_the_design": {
+            "cluster": "geo",
+            "run": {**normal, "estimands": ["ate"]},
+        },
+        "cluster_prior_and_percentile": {"cluster": "geo", "metrics": capped, "run": normal},
+        "percentile_and_two_covariates": {
+            "metrics": capped,
+            "run": {
+                "decision_method": Method.cuped_multicovariate(covariates=["tenure", "plan_rank"])
+            },
+        },
+        "percentile_and_estimand": {"metrics": capped, "run": {"estimands": ["late"]}},
+        "scale_as_text_and_estimand": {
+            "run": {"value_scale": "absolute", "estimands": ["late"]},
+        },
+        "scale_and_ratio": {
+            "metrics": [*MEAN, *RATIO],
+            "run": {"value_scale": {"revenue": "log"}},
+        },
+        "method_and_student": {"run": {**by("psm"), **student}},
+        "one_arm_and_absent": {
+            "frame": cohort().filter(pl.col("variant") == "control"),
+            "design": absent,
+        },
+        "one_arm_and_ratio": {
+            "frame": cohort().filter(pl.col("variant") == "control"),
+            "metrics": RATIO,
+        },
+        "overlap_and_balance": {"frame": confounded(), "design": strict},
+        "overlap_and_folds": {"frame": confounded(), "run": by("aipw", folds=300)},
+        "overlap_and_clusters": {
+            "frame": confounded().with_columns(pl.col("variant").alias("geo")),
+            "cluster": "geo",
+        },
+        "balance_and_clusters": {"frame": few, "design": strict, "cluster": "geo"},
+        "clusters_and_folds": {"frame": few, "cluster": "geo", "run": by("aipw")},
+        "few_clusters_and_prior": {"frame": thin, "cluster": "geo", "run": normal},
+        "prior_and_balance": {
+            "frame": cohort().with_columns((pl.col("revenue") - 21.5).alias("revenue")),
+            "design": strict,
+            "run": normal,
+        },
+        "dtype_and_missing": {
+            "frame": with_nulls(cohort(), "tenure", 5).with_columns(
+                pl.lit(date(2025, 1, 1)).alias("day")
+            ),
+            "design": observational(("tenure", "day")),
+        },
+    }
+    out: dict[str, Any] = {}
+    for label, case in cases.items():
+        options = {k: case[k] for k in ("metrics", "design", "cluster") if k in case}
+        out[label] = analyze(
+            case.get("frame", cohort()),
+            reading={"run_options": case.get("run", {})},
+            **options,
+        )
     return out
 
 
