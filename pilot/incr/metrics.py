@@ -31,12 +31,13 @@ class Metric:
     name: str
     kind: str  # "mean", "ratio", "conversion" (retention too), "quantile" or "custom"
     columns: tuple[str, ...]  # the outcome, a ratio's denominator, then the covariates
-    adjusted: bool = False  # whether `columns` ends in covariates
     _: KW_ONLY
     role: str | None = None  # one of ROLES; None: reported, decides nothing
     better: str | None = None  # one of BETTER; None: undirected
-    margin_lift: float | None = None  # a guardrail's tolerated loss, a fraction of control's value
-    margin_diff: float | None = None  # the same in the metric's units; a guardrail has one of them
+    # The loss tolerated: a fraction of control's value, or in the metric's units. At most one, and
+    # `better` with it; a guardrail has one. The metric is then tested for being no worse than that.
+    margin_lift: float | None = None
+    margin_diff: float | None = None
     missing: str = "refuse"  # what a missing outcome means: one of MISSING
     covariate_missing: str = "refuse"  # what a missing covariate means: one of COVARIATE_MISSING
     days: int | None = None  # days of outcome counted, the exposure day first; None: all
@@ -63,7 +64,12 @@ class Metric:
     @property
     def covariates(self) -> tuple[str, ...]:
         """The covariate columns, in the order declared."""
-        return self.columns[2 if self.kind == "ratio" else 1 :] if self.adjusted else ()
+        return self.columns[2 if self.kind == "ratio" else 1 :]
+
+    @property
+    def adjusted(self) -> bool:
+        """Whether it has a covariate."""
+        return bool(self.covariates)
 
 
 def mean(  # noqa: PLR0913
@@ -281,7 +287,7 @@ def _metric(
     if made_by == "retention" and not isinstance(options["band"], list | tuple):
         options["band"] = (options["band"], None)
     kind = "conversion" if made_by == "retention" else made_by
-    metric = Metric(name, kind, (*columns, *covariate), bool(covariate), **options)
+    metric = Metric(name, kind, (*columns, *covariate), **options)
     _check_words(metric)
     numbers = _check_limits(metric) | _check_kind(metric) | _check_role(metric)
     return replace(metric, **numbers)
@@ -387,7 +393,7 @@ def _check_kind(metric: Metric) -> dict[str, object]:
 
 
 def _check_role(metric: Metric) -> dict[str, object]:
-    """The margin as a number; a role without what it needs, or a margin without one, is refused."""
+    """The margin as a number; a guardrail without one, or a margin without a side, is refused."""
     if metric.role is not None:
         check_choice("role", metric.role, ROLES)
     if metric.better is not None:
@@ -397,16 +403,13 @@ def _check_role(metric: Metric) -> dict[str, object]:
         for name in _MARGINS
         if getattr(metric, name) is not None
     }
-    if metric.role != "guardrail":
-        if margins:
-            name, value = next(iter(margins.items()))
-            side = "" if metric.better else ", better=<one of 'higher', 'lower'>"
-            _conflict(name, value, f"role='guardrail'{side} or without {name}=")
-        return {}
-    if metric.better is None:
-        route, reason = "better='higher' or better='lower'", "a guardrail needs its good side"
+    guards = metric.role == "guardrail"
+    if metric.better is None and (guards or margins):
+        route, reason = "better='higher' or better='lower'", "a margin needs its good side"
+        if not guards:
+            route += "".join(f" or without {name}=" for name in margins)
         refuse("missing_option", field="better", value=None, route=route, reason=reason)
-    if not margins:
+    if guards and not margins:
         route = "margin_lift=<a fraction of control's value> or margin_diff=<a loss in its units>"
         refuse("missing_option", field="margin_lift", value=None, route=route)
     if len(margins) == 2:

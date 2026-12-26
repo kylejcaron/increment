@@ -102,7 +102,9 @@ def compare(
     if control is None or treatment is None:
         return _unavailable(key, "no_units")
     if not control.n or not treatment.n:
-        return _unavailable(key, "no_values")
+        # By segment, today reads the single value first: that cell leaves the family (segments 3.2).
+        lone = key.segment is not None and kind != "conversion" and 1 in (control.n, treatment.n)
+        return _unavailable(key, "too_few_units" if lone else "no_values")
     if control.units is not None:
         return _over_clusters(key, kind, control, treatment)
     if kind != "conversion":
@@ -188,6 +190,8 @@ def residual_variance(moments: Moments, slope: Fraction, y: int = 0, x: int = 1)
     cross, part = 2 * slope * cov, slope**2 * var_x
     total = var_y - cross + part
     least = max(noise * (square_y + slope**2 * square_x), slack * (var_y + abs(cross) + part))
+    if not possible and not (var_y and var_x):  # tiny values: the squares vanish, not the products
+        _held(None, moments.names[x if var_y else y])
     if not possible or total < -least:
         reason = "no data has this covariance beside these variances"
         route = "the units themselves, or moments made together from the same rows"
@@ -412,7 +416,7 @@ def _cluster_lift(
     if point is None:
         return None, "nonpositive_mean"
     if pieces is None:
-        return Effect(point), "zero_relative_variance"
+        return Effect(point, None, float(df)), "zero_relative_variance"
     lower, upper = pieces[0] if len(pieces) == 1 else (None, None)
     reason = "disconnected_interval" if None in (lower, upper) else None
     if reason is None and _opens(test):

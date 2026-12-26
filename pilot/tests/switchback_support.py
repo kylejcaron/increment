@@ -1,39 +1,31 @@
-"""The reference script's calls, run against an implementation of the switchback surface and compared.
+"""The adapter of the switchback comparison: today's calls in the surface of ``SPEC-switchback.md``.
 
-The implementation is the module named by ``INCR_SWITCHBACK`` (default ``incr.switchback``).
-``cases/generate/switchback_old.py`` is executed unedited: the names it imports from today's
-package are stand-ins that turn each call in today's vocabulary into the surface of
-``SPEC-switchback.md``. No expected value lives here; each comes from the saved output or, for
-random panels, from today's package.
-
-    cd pilot && ../.venv/bin/python tests/switchback_support.py [--json PATH] [CALL ...]
+The implementation is the module named by ``INCR_SWITCHBACK`` (default ``incr.switchback``). The
+rules, the tally and the report are ``compare_support``'s; here are the stand-ins for the names
+``cases/generate/switchback_old.py`` imports, the row key, the compared columns and what only this
+unit compares: advisories, reason codes, warnings and the diagnostic.
 """
 
-import builtins
-import copy
 import functools
 import importlib
-import importlib.util
 import json
-import lzma
-import math
-import os
-import pickle
 import re
-import statistics
-import sys
-import time
 import types
-import warnings
-from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
 
-IMPLEMENTATION = os.environ.get("INCR_SWITCHBACK", "incr.switchback")
-PILOT = Path(__file__).parents[1]
-SCRIPT = PILOT / "cases/generate/switchback_old.py"
-SAVED = PILOT / "cases/switchback_old.json.xz"
+import polars as pl
+
+from . import compare_support as shared
+from .compare_support import (
+    LeftOut,
+    NotExpressible,
+    Option,
+    Outcome,
+    Record,
+    is_null,
+    leave_out,
+    unwrap,
+)
 
 # The ten saved calls outside the comparison.
 SKIPPED_CALLS = dict.fromkeys(
@@ -90,7 +82,6 @@ KINDS = {
     **dict.fromkeys(COUNTS, "count"),
     **dict.fromkeys(LABELS, "label"),
 }
-ROW = re.compile(r"^(.*\.readout)\.\$rows\[(\d+)\]\.(.+)$")
 # Saved columns compared in a derived form: the failure reason code and the advisories of a row.
 DERIVED = re.compile(
     r"^(failure_context(\.\$json\.reason)?|advisories\.\$json(\[\d+\]\.(code|context\.reference))?)$"
@@ -103,107 +94,28 @@ WARNED = re.compile(r"^warnings\[\d+\]\[1\]$")
 DIAGNOSE_ANSWERS_OVERFLOW = ("source.frame.switchback.numeric", "OutOfRange")
 ALONE = {"diagnose": "answered"}  # marks a refusal of ``analyze`` that ``diagnose`` did not share
 REPEATS = re.compile(r"\b14\b")  # the advisory's sentence about fewer than 14 independent repeats
-REFUSED = ".$raised.class"
-REFUSALS = {
-    "InvalidRequestError": ("InvalidArgument", "InvalidData", "OutOfRange"),
-    "ValidationError": ("InvalidArgument", "InvalidData", "OutOfRange"),  # today's unwrapped form
-    "CapabilityError": ("Unsupported",),
-}
 # Saved fields outside the comparison: the first pattern found in the path names the category;
 # True marks what the spec leaves out by design.
-OUTSIDE = [
-    (re.compile(pattern), left_out, category)
-    for pattern, left_out, category in (
-        (r"\.pilot:|\.pilots\b", True, "pilot baseline"),
-        (r"\.health\b", True, "health check"),
-        (r"\.then\b", True, "planning from a pilot"),
-        (r"\.assignment_evidence\b", True, "assignment integrity"),
-        (r"\.(effects|decisions|metadata|cells|result_frame)\b", True, "other result view"),
-        (
-            r"\.(stats|declaration_identity|diagnostic_report|undeclared_metric|metrics"
-            r"|contrast_references)\b",
-            True,
-            "panel source internals",
-        ),
-        (r"\.\$raised\.(code|context)", False, "refusal code and context"),
-        (r"\.readout\.\$columns\[", False, "readout column list"),
-        (r"\.readout\.\$rows\[", False, "other readout column"),
-        (r"\.\$type$", False, "type name"),
-        (r"\.integrity_failures$", False, "integrity_failures"),
-        (r"\.(assignment|identification)\b", False, "declaration echo of a drawn schedule"),
-        (r"procedure$", False, "procedure identifier"),
-    )
-]
-
-
-class LeftOut(Exception):
-    """The script asked for something the spec leaves out by design."""
-
-    def __init__(self, what: str) -> None:
-        super().__init__(what)
-        self.code = what
-
-
-class NotExpressible(Exception):
-    """The script used an option the surface cannot express."""
-
-    def __init__(self, option: str) -> None:
-        super().__init__(option)
-        self.code = option
-
-
-@functools.cache
-def implementation() -> types.ModuleType:
-    """The module under test; one clear error when it cannot be imported."""
-    try:
-        return importlib.import_module(IMPLEMENTATION)
-    except Exception as error:
-        message = f"cannot import the switchback implementation {IMPLEMENTATION!r}"
-        raise RuntimeError(
-            f"{message} (set INCR_SWITCHBACK to choose another): {error!r}"
-        ) from error
-
-
-class Record:
-    """One call in today's vocabulary: its name, its keywords and, for a declaration, the object."""
-
-    def __init__(self, build, called: str, kwargs: dict) -> None:
-        self._build, self.called, self.kwargs = build, called, kwargs
-        self.built = build(called, kwargs)
-
-    def model_copy(self, *, update: Mapping) -> "Record":
-        return Record(self._build, self.called, {**self.kwargs, **update})
-
-    def __getattr__(self, name: str) -> object:
-        if name.startswith("__"):
-            raise AttributeError(name)
-        return self.kwargs.get(name) if self.built is None else getattr(self.built, name)
-
-
-class Option:
-    """A name of today's package without a counterpart of its own; calling it records the call."""
-
-    def __init__(self, called: str) -> None:
-        self.called = called
-
-    def __getattr__(self, name: str) -> "Option":
-        return Option(f"{self.called}.{name}")
-
-    def __call__(self, *args: object, **kwargs: object) -> Record:
-        return Record(lambda *_: None, self.called, {**dict(enumerate(args)), **kwargs})
-
-
-def unwrap(value: object) -> object:
-    """The surface's own objects in place of the records; an unbuilt record is not expressible."""
-    if isinstance(value, Record):
-        if value.built is None:
-            raise NotExpressible(value.called)
-        return value.built
-    if isinstance(value, Mapping):
-        return {key: unwrap(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(map(unwrap, value))
-    return value
+OUTSIDE = shared.outside(
+    (r"\.pilot:|\.pilots\b", True, "pilot baseline"),
+    (r"\.health\b", True, "health check"),
+    (r"\.then\b", True, "planning from a pilot"),
+    (r"\.assignment_evidence\b", True, "assignment integrity"),
+    (r"\.(effects|decisions|metadata|cells|result_frame)\b", True, "other result view"),
+    (
+        r"\.(stats|declaration_identity|diagnostic_report|undeclared_metric|metrics"
+        r"|contrast_references)\b",
+        True,
+        "panel source internals",
+    ),
+    (r"\.\$raised\.(code|context)", False, "refusal code and context"),
+    (r"\.readout\.\$columns\[", False, "readout column list"),
+    (r"\.readout\.\$rows\[", False, "other readout column"),
+    (r"\.\$type$", False, "type name"),
+    (r"\.integrity_failures$", False, "integrity_failures"),
+    (r"\.(assignment|identification)\b", False, "declaration echo of a drawn schedule"),
+    (r"procedure$", False, "procedure identifier"),
+)
 
 
 def _covariate(method: object) -> str | None:
@@ -302,22 +214,12 @@ class Bound:
 
     def __getattr__(self, name: str) -> object:
         if name in SOURCE_METHODS:
-            return functools.partial(_leave_out, f"panel source: {name}")
+            return functools.partial(leave_out, f"panel source: {name}")
         raise AttributeError(name) if name.startswith("__") else LeftOut(f"binding: {name}")
 
 
-def _leave_out(what: str, *args: object, **kwargs: object) -> None:
-    raise LeftOut(what)
-
-
-class Today:
+class Today(shared.Today):
     """What the script imports from today's package, answered by an implementation of the surface."""
-
-    def __init__(self, impl: types.ModuleType) -> None:
-        self.impl = impl
-        self.errors: list[Exception] = []  # what the implementation raised since the last call
-        self.warned: list[Warning] = []  # the reliability warnings ``analyze`` emitted
-        self.analyses: list[tuple[object, object]] = []  # each result with its diagnostic call
 
     def __getattr__(self, name: str) -> object:
         if name.startswith("__"):
@@ -326,24 +228,12 @@ class Today:
             return lambda **kwargs: Record(self._declare, name, kwargs)
         if name[:1].isupper():  # MetricSpec, Method, AnalysisPlan and options without counterpart
             return Option(name)
-        return functools.partial(_leave_out, name)  # planning, health checks, rendering
-
-    def _try(self, function, *args: object, **kwargs: object) -> object:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            try:
-                return function(*args, **kwargs)
-            except Exception as error:
-                self.errors.append(error)
-                raise
-            finally:
-                emitted = [item.message for item in caught if function is self.impl.analyze]
-                self.warned += [m for m in emitted if type(m).__name__ == "ReliabilityWarning"]
+        return functools.partial(leave_out, name)  # planning, health checks, rendering
 
     def _declare(self, name: str, kwargs: dict) -> object:
         if name == PROVENANCE and not hasattr(self.impl, name):
             return dict(kwargs)
-        return self._try(getattr(self.impl, name), **unwrap(kwargs))
+        return self.attempt(getattr(self.impl, name), **unwrap(kwargs))
 
     def _metric(self, spec: object) -> object:
         """A ``MetricSpec`` as an incr metric, with ``metric(...)`` options when it has any."""
@@ -379,10 +269,10 @@ class Today:
     def from_switchback_frame(self, frame: object, **binding: object) -> tuple[Bound, Bound]:
         kwargs = self.keywords(binding)
         data = {key: value for key, value in kwargs.items() if key not in PLAN}
-        diagnose = functools.partial(self._try, self.impl.diagnose, frame, **data)
+        diagnose = functools.partial(self.attempt, self.impl.diagnose, frame, **data)
         bound, emitted = Bound(diagnose, binding["metrics"]), len(self.warned)
         try:
-            bound.result = self._try(self.impl.analyze, frame, **kwargs)
+            bound.result = self.attempt(self.impl.analyze, frame, **kwargs)
             self.analyses.append((bound.result, diagnose))
             bound.warned, self.warned[emitted:] = self.warned[emitted:], []
         except Exception as refused:
@@ -417,285 +307,75 @@ class Today:
         self, assignment: object, identification: object, **options: object
     ) -> object:
         drawn = unwrap(assignment), unwrap(identification)
-        return self._try(self.impl.draw_schedule, *drawn, **options)
+        return self.attempt(self.impl.draw_schedule, *drawn, **options)
 
 
-def load_script(today: Today | None = None) -> types.ModuleType:
-    """The reference script as a module: on today's package, or on stand-ins for its imports."""
-    module = types.ModuleType("switchback_old")
-    module.__file__ = str(SCRIPT)
-    if today is None and importlib.util.find_spec("increment") is None:
-        sys.path.append(str(PILOT.parent))
-    if today is not None:
+class Switchback(shared.Unit):
+    name, module, variable = "switchback", "incr.switchback", "INCR_SWITCHBACK"
+    promises = ("analyze", "diagnose", "metric", "draw_schedule")
+    adapter = Today
+    key = ("metric", "treatment_group")
+    columns, derived, outside, skipped = KINDS, DERIVED, OUTSIDE, SKIPPED_CALLS
 
-        def stand_in(name: str, *args: object, **kwargs: object) -> object:
-            if name.split(".")[0] == "increment":
-                return today
-            return __import__(name, *args, **kwargs)
-
-        module.__builtins__ = {**vars(builtins), "__import__": stand_in}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        exec(compile(SCRIPT.read_text(), str(SCRIPT), "exec"), vars(module))
-    return module
-
-
-@dataclass
-class Outcome:
-    """One comparison: fields compared, every mismatch, and the saved fields outside it."""
-
-    compared: int = 0
-    mismatches: list[tuple[str, object, object, int]] = field(default_factory=list)
-    inexpressible: dict[str, str] = field(default_factory=dict)  # sub-case -> option
-    left_out: Counter = field(default_factory=Counter)  # by design, by category
-    not_compared: Counter = field(default_factory=Counter)  # by category
-    raised: list[str] = field(default_factory=list)
-    codes: set[str] = field(default_factory=set)  # of the refusals the implementation raised
-    refusal: str | None = None  # the code of the first of them
-    overflowed: list[str] = field(default_factory=list)  # sub-cases under the named exemption
-
-    @property
-    def mismatched(self) -> int:
-        return sum(count for *_, count in self.mismatches)
-
-    def differ(self, name: str, saved: object, new: object, fields: int = 1) -> None:
-        self.mismatches.append((name, saved, new, fields))
-
-    def failure(self, limit: int = 25) -> str:
-        """The mismatches as lines of field, saved and new, with what the implementation raised."""
-        lines = [
-            f"{name}: saved={saved!r} new={new!r}" + (f" ({count} fields)" if count > 1 else "")
-            for name, saved, new, count in self.mismatches[:limit]
-        ]
-        lines += [f"... and {len(self.mismatches) - limit} more"] * (len(self.mismatches) > limit)
-        raised = list(dict.fromkeys(self.raised))[:5]
-        return "\n".join([*lines, *(f"the implementation raised: {error}" for error in raised)])
-
-
-def _null(value: object) -> bool:
-    return value is None or value == "float:nan"
-
-
-def _number(value: object) -> float | None:
-    if isinstance(value, str) and value.startswith("float:"):
-        return float(value[6:])
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
-def same(saved: object, new: object, kind: str | None = None) -> bool:
-    """The spec's equality: null only with null, floats within 1e-9 or 1e-12, the rest exact."""
-    if _null(saved) or _null(new):
-        return _null(saved) and _null(new)
-    one, other = _number(saved), _number(new)
-    if kind == "label" or one is None or other is None:
-        return type(saved) is type(new) and saved == new
-    if kind == "count" or (kind is None and isinstance(saved, int)):
-        return one == other
-    return math.isclose(one, other, rel_tol=1e-9, abs_tol=1e-12)
-
-
-def _raised(new: Mapping, path: str) -> tuple[str, str] | None:
-    """The nearest sub-case at or around a field where the new output raised: path and class."""
-    while True:
-        for where in (path, f"{path}.run"):  # refused outright, or when the script ran it
-            if (raised := new.get(where + REFUSED)) is not None:
-                return where, raised
-        cut = max(path.rfind("."), path.rfind("["))
-        if cut <= 0:
-            return None
-        path = path[:cut]
-
-
-def _tables(flat: Mapping) -> dict[str, dict[int, dict]]:
-    """The rows of every readout: site -> row number -> column -> value."""
-    tables: dict[str, dict[int, dict]] = {}
-    for key, value in flat.items():
-        if found := ROW.match(key):
-            tables.setdefault(found[1], {}).setdefault(int(found[2]), {})[found[3]] = value
-    return tables
-
-
-def _marked(out: Outcome, new: Mapping, raised: tuple | None, fields: int = 1) -> bool:
-    """Count fields under a marker of the stand-ins: not expressible, or left out by design."""
-    if raised is None or raised[1] not in (NotExpressible.__name__, LeftOut.__name__):
-        return False
-    what = new.get(f"{raised[0]}.$raised.code")
-    if raised[1] == LeftOut.__name__:
-        out.left_out[what] += fields
-    else:
-        out.inexpressible[raised[0]] = what
-        out.not_compared["not expressible"] += fields
-    return True
-
-
-def _missing(out: Outcome, new: Mapping, key: str, saved: object, fields: int = 1) -> None:
-    """A compared field the new output lacks: not expressible there, or a mismatch."""
-    raised = _raised(new, key)
-    if _marked(out, new, raised, fields):
-        return
-    out.compared += fields
-    if key.endswith(REFUSED):
-        if raised is None:
-            where = key.removesuffix(REFUSED)
-            got = {k: v for k, v in new.items() if k.startswith(where) and "$raised" not in k}
-            out.differ(key, saved, f"<no refusal: {str(got)[:120]}>")
-        elif raised[1] not in REFUSALS[saved]:
-            out.differ(key, saved, raised[1])
-    else:
-        out.differ(
-            key, saved, f"<raised {raised[1]} at {raised[0]}>" if raised else "<missing>", fields
-        )
-
-
-def _compare_rows(out: Outcome, new: Mapping, site: str, saved: dict, found: dict | None) -> None:
-    """One readout: the number of rows, then each saved row against the row of its metric and arm."""
-    if found is None:
-        _missing(out, new, site, f"<{len(saved)} rows>", 1 + len(saved) * len(KINDS))
-        return
-    out.compared += 1
-    if len(found) != len(saved):
-        out.differ(f"{site}: number of rows", len(saved), len(found))
-    if any(key.startswith("advisories") for row in saved.values() for key in row):
-        notes = {  # today's rows each carry their pair's: the analysis has the distinct ones, sorted
+    def check_table(
+        self, out: Outcome, saved: Mapping, new: Mapping, site: str, rows: Mapping
+    ) -> None:
+        """Today's rows each carry their pair's advisories: the analysis has the distinct ones."""
+        if not any(key.startswith("advisories") for row in rows.values() for key in row):
+            return
+        notes = {
             (code.rsplit(".", 1)[-1], str(row.get(f"advisories.$json[{index}].context.reference")))
-            for row in saved.values()
+            for row in rows.values()
             for index in range(len(row))
             if (code := row.get(f"advisories.$json[{index}].code")) is not None
         }
         got = new.get(site.removesuffix("readout") + "metadata.advisories", "<missing>")
-        out.compared += 1
-        if got != _notes(sorted(notes)):
-            out.differ(f"{site}: advisories", _notes(sorted(notes)), got)
-    rows = {(row.get("metric"), row.get("treatment_group")): row for row in found.values()}
-    for row in saved.values():
-        name = f"{site}[{row.get('metric')}|{row.get('treatment_group')}]"
-        match = rows.get((row.get("metric"), row.get("treatment_group")))
-        out.compared += len(KINDS)
-        if match is None:
-            out.differ(name, "<row>", "<no row for this metric and arm>", len(KINDS))
-            continue
-        for column, kind in KINDS.items():
-            # A column today's frame omits is null for every row.
-            if column in row and column not in match:
-                out.differ(f"{name}.{column}", row[column], "<missing>")
-            elif not same(row.get(column), match.get(column), kind):
-                out.differ(f"{name}.{column}", row.get(column), match.get(column))
-        if any(key.startswith("failure_context") for key in row):
-            # The reason begins with today's failure reason code; its wording after that is free.
-            code, got = row.get("failure_context.$json.reason"), match.get("reason", "<missing>")
-            out.compared += 1
-            if not (_null(got) if code is None else isinstance(got, str) and got.startswith(code)):
-                out.differ(f"{name}.reason", code and f"{code}...", got)
+        out.check(f"{site}: advisories", _notes(sorted(notes)), got)
 
+    def check_row(self, out: Outcome, name: str, saved: Mapping, new: Mapping) -> None:
+        """The reason begins with today's failure reason code; its wording after that is free."""
+        if any(key.startswith("failure_context") for key in saved):
+            code, got = saved.get("failure_context.$json.reason"), new.get("reason", "<missing>")
+            equal = is_null(got) if code is None else isinstance(got, str) and got.startswith(code)
+            out.check(f"{name}.reason", code and f"{code}...", got, equal=equal)
 
-def compare(saved: Mapping, new: Mapping, warned: list[str] | None = None) -> Outcome:
-    """Compare one recorded call, saved against new, by the rules of "What must match".
-
-    ``warned`` holds the codes of the reliability warnings the new call emitted; given, they are
-    compared with the last segment of the code of each warning today's call emitted.
-    """
-    out = Outcome()
-    found = _tables(new)
-    for site, rows in _tables(saved).items():
-        _compare_rows(out, new, site, rows, found.get(site))
-    if warned is not None:
+    def check_call(self, out: Outcome, saved: Mapping, new: Mapping, live: tuple | None) -> None:
+        warned = [getattr(note, "code", "<no code>") for note in self.today.warned]
         codes = {str(value).rsplit(".", 1)[-1] for key, value in saved.items() if WARNED.match(key)}
-        out.compared += 1
-        if sorted(codes) != sorted(set(warned)):
-            out.differ("warnings", sorted(codes), sorted(set(warned)))
-    for key, value in saved.items():
-        row = ROW.match(key)
-        if (row and (row[3] in KINDS or DERIVED.match(row[3]))) or key.startswith("warnings"):
-            continue
-        outside = next((entry for entry in OUTSIDE if entry[0].search(key)), None)
-        if outside is not None:
-            (out.left_out if outside[1] else out.not_compared)[outside[2]] += 1
-        elif key.endswith(REFUSED) and value not in REFUSALS:
-            # Not a refusal of today's package but an error escaping it: the outcome is free.
-            did = _raised(new, key)
-            if not _marked(out, new, did):
-                now = f"raised {did[1]}" if did else "returned"
-                out.not_compared[f"today raised {value} (uncoded), new {now}"] += 1
-        elif key.endswith(REFUSED) or key not in new:
-            _missing(out, new, key, value)
-        else:
-            out.compared += 1
-            if not same(value, new[key]):
-                out.differ(key, value, new[key])
-    return out
-
-
-def _facts(error: Exception) -> tuple:
-    """What must survive a copy of a refusal; a value is held to its type unless it is a scalar."""
-    value = error.value
-    scalar = repr(value) if isinstance(value, (str, int, float, bool, type(None))) else None
-    return type(error), error.code, error.field, error.reason, error.route, type(value), scalar
-
-
-def refusal_defects(error: Exception) -> list[str]:
-    """Spec rule 6 for one error of the implementation: an IncrError with a field, that survives."""
-    if not isinstance(error, importlib.import_module("incr.errors").IncrError):
-        named = type(error).__name__ in sum(REFUSALS.values(), ())
-        return ["is not an incr.errors.IncrError"] * named
-    found = [] if isinstance(error.field, str) and error.field else [f"field is {error.field!r}"]
-    if not (isinstance(error.route, str) and error.route.strip()):
-        found.append(f"no way forward: route is {error.route!r}")
-    clones = {"pickle": lambda kept: pickle.loads(pickle.dumps(kept)), "deepcopy": copy.deepcopy}
-    for name, clone in clones.items():
-        try:
-            survived = _facts(clone(error)) == _facts(error)
-        except Exception:
-            survived = False
-        found += [f"code, field, value, reason and route do not survive {name}"] * (not survived)
-    return found
-
-
-class Reference:
-    """The saved output, and the script loaded on stand-ins for the implementation."""
-
-    def __init__(self) -> None:
-        with lzma.open(SAVED, "rt", encoding="utf-8") as handle:
-            self.saved = json.load(handle)["calls"]
-        self.today = Today(implementation())
-        self.script = load_script(self.today)
-
-    def run(self, call: str) -> Outcome:
-        """Run one saved call on the implementation and compare it with its saved output."""
-        return self.judge(self.saved[call], self.script.CALLS[call][1])
-
-    def judge(self, saved: Mapping, function, today: tuple[list, list] | None = None) -> Outcome:
-        """Record a function of the script on the implementation and compare it with saved output.
-
-        ``today`` holds the warnings and the run results of the same function on today's package.
-        """
-        now = self.today
-        for kept in (now.errors, now.warned, now.analyses):
-            kept.clear()
-        new = self.script.record(function)
-        outcome = compare(saved, new, [getattr(note, "code", "<no code>") for note in now.warned])
-        outcome.raised = [repr(error)[:300] for error in now.errors]
-        outcome.codes = {error.code for error in now.errors if hasattr(error, "code")}
-        outcome.refusal = next((error.code for error in now.errors if hasattr(error, "code")), None)
-        for error in now.errors:
-            for defect in refusal_defects(error):
-                outcome.compared += 1
-                outcome.differ(f"refusal {error!r}"[:200], "a refusal by spec rule 6", defect)
+        out.check("warnings", sorted(codes), sorted(set(warned)))
         # ``diagnose`` binds as today does without a plan, so it refuses whatever today's binding
         # refuses: a refusal of ``analyze`` alone, no plan given, must be one today raises on running.
         for key, value in new.items():
             site = key.removesuffix(".$raised.context.diagnose").removesuffix(".run")
-            if site == key or value != ALONE["diagnose"] or f"{site}.run{REFUSED}" in saved:
+            if site == key or value != ALONE["diagnose"] or f"{site}.run{shared.REFUSED}" in saved:
                 continue
-            raised = new.get(f"{site}{REFUSED}") or new.get(f"{site}.run{REFUSED}")
+            raised = new.get(f"{site}{shared.REFUSED}") or new.get(f"{site}.run{shared.REFUSED}")
             if (saved.get(f"{site}.$raised.code"), raised) == DIAGNOSE_ANSWERS_OVERFLOW:
-                outcome.overflowed.append(site)
+                out.named.append(site)
                 continue
-            outcome.compared += 1
             wanted = "refuses, as today's binding does before any diagnostic"
-            outcome.differ(f"{site}: diagnose", wanted, "answers; analyze alone refuses")
-        if today is not None:
-            _compare_notes(outcome, *today, now.warned, [result for result, _ in now.analyses])
-        return outcome
+            out.check(f"{site}: diagnose", wanted, "answers; analyze alone refuses")
+        if live is not None:
+            _compare_notes(
+                out, *live, self.today.warned, [result for result, _ in self.today.analyses]
+            )
+
+    def example(self, rows: int) -> functools.partial:
+        """A two-arm panel of 12 cycles, two periods and three steps a unit, with four metrics."""
+        script, units, copies = self.reference().script, min(rows // 72, 14), max(rows // 1_008, 1)
+        assignment = script.independent(0.5, washout=1, observation=2)
+        orders = ("treatment", "control"), ("control", "treatment")
+        arms = {(f"u{u:02d}", c): orders[(u + c) % 2] for u in range(units) for c in range(12)}
+        frames = script.split(script.rows_for(assignment, arms))
+        observations, forecasts = (
+            pl.concat([frame.with_columns(pl.col("unit") + f".{n}") for n in range(copies)])
+            for frame in frames
+        )
+        plan = script.AnalysisPlan(primary=list(script.FULL_NAMES))
+        binding = {**script.ROLES, "metrics": script.FULL, "plan": plan, "assignment": assignment}
+        binding |= {"identification": script.HALF, "pre_assignment_forecasts": forecasts}
+        keywords = self.today.keywords(binding)
+        return functools.partial(self.implementation.analyze, observations, **keywords)
 
 
 def _content(note: Warning, key: str) -> object:
@@ -717,9 +397,7 @@ def _compare_notes(out: Outcome, warned: list, runs: list, new_warned: list, res
         for note in new_warned
         if hasattr(note, "code")
     }
-    out.compared += 1
-    if was != now:
-        out.differ("warnings: content", sorted(was, key=repr), sorted(now, key=repr))
+    out.check("warnings: content", sorted(was, key=repr), sorted(now, key=repr))
     for index, (run, result) in enumerate(zip(runs, results, strict=False)):
         rows = run.readout().to_frame(backend="polars").to_dicts()
         notes = [note for row in rows for note in json.loads(row["advisories"])]
@@ -733,164 +411,10 @@ def _compare_notes(out: Outcome, warned: list, runs: list, new_warned: list, res
             for note in result.advisories
             if REPEATS.search(str(note.get("message", "")))
         }
-        out.compared += 1
-        if was != now:
-            out.differ(f"analysis {index}: advisories naming 14 repeats", sorted(was), sorted(now))
+        out.check(f"analysis {index}: advisories naming 14 repeats", sorted(was), sorted(now))
 
 
-reference = functools.cache(Reference)
-today_script = functools.cache(load_script)  # the reference script on today's package
-
-
-def imported(script: types.ModuleType, name: str) -> object:
-    """A name of today's package as the script itself would import it: real, or a stand-in."""
-    return eval(f"__import__('increment').{name}", vars(script))
-
-
-def heard(function, kept: list) -> object:
-    """Call a function, keeping today's warnings it emits and emitting them again for the caller."""
-    caught = []
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            return function()
-    finally:
-        kept += [w.message for w in caught if type(w.message).__module__.startswith("increment")]
-        for item in caught:
-            warnings.warn(item.message, stacklevel=2)
-
-
-def live(recipe, *args: object) -> tuple[dict, Outcome]:
-    """Run ``recipe(script, *args)`` on today's package and on the implementation, and compare."""
-    script, warned, runs = today_script(), [], []
-    run = script.run
-    script.run = lambda *given, **options: runs.append(run(*given, **options)) or runs[-1]
-    try:
-        want = script.record(lambda: heard(lambda: recipe(script, *args), warned))
-    finally:
-        script.run = run
-    judged = reference().judge(want, lambda: recipe(reference().script, *args), (warned, runs))
-    return want, judged
-
-
-def compared_calls() -> list[str]:
-    """The saved calls inside the comparison, read without the implementation."""
-    with lzma.open(SAVED, "rt", encoding="utf-8") as handle:
-        return [call for call in json.load(handle)["calls"] if call not in SKIPPED_CALLS]
-
-
-def timing(repeats: int = 7) -> dict[str, float]:
-    """Median seconds of one analysis of a two-arm panel of 20 units by 12 cycles, four metrics."""
-
-    def panel(script: types.ModuleType) -> tuple[object, dict]:
-        assignment = script.independent(0.5, washout=1, observation=2)
-        orders = ("treatment", "control"), ("control", "treatment")
-        arms = {(f"u{u:02d}", c): orders[(u + c) % 2] for u in range(20) for c in range(12)}
-        observations, forecasts = script.split(script.rows_for(assignment, arms))
-        plan = script.AnalysisPlan(primary=list(script.FULL_NAMES))
-        binding = {**script.ROLES, "metrics": script.FULL, "plan": plan, "assignment": assignment}
-        return observations, binding | {
-            "identification": script.HALF,
-            "pre_assignment_forecasts": forecasts,
-        }
-
-    def today() -> None:
-        experiment, reader = old.from_switchback_frame(frame, **binding)
-        with reader:
-            old.run(experiment, reader).readout().to_frame(backend="polars")
-
-    def median(call) -> float:
-        seconds = []
-        for _ in range(repeats):
-            start = time.perf_counter()
-            call()
-            seconds.append(time.perf_counter() - start)
-        return round(statistics.median(seconds), 5)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        old = load_script()
-        frame, binding = panel(old)
-        out = {"today": median(today)}
-        frame, binding = panel(reference().script)
-        kwargs, analyze = reference().today.keywords(binding), implementation().analyze
-        out["new"] = median(
-            lambda: analyze(frame, **kwargs).to_frame(detail="full", backend="polars")
-        )
-    return out
-
-
-def summary(calls: list[str] | None = None) -> dict:
-    """Every compared call run and compared: per-call counts, totals, mismatches and timing."""
-    outcomes = {call: reference().run(call) for call in calls or compared_calls()}
-    totals = Outcome()
-    per_call = {}
-    for call, out in outcomes.items():
-        totals.compared += out.compared
-        totals.mismatches += [(f"{call}\t{name}", *rest) for name, *rest in out.mismatches]
-        totals.inexpressible |= {
-            f"{call}:{case}": option for case, option in out.inexpressible.items()
-        }
-        totals.left_out += out.left_out
-        totals.not_compared += out.not_compared
-        totals.codes |= out.codes
-        totals.overflowed += [f"{call}:{site}" for site in out.overflowed]
-        per_call[call] = _counts(out)
-    return {
-        "implementation": IMPLEMENTATION,
-        "calls": per_call,
-        "totals": {"calls": len(outcomes), **_counts(totals)},
-        "left_out_by_design": dict(totals.left_out),
-        "not_compared": dict(totals.not_compared),
-        "not_expressible": totals.inexpressible,
-        "refusal_codes": sorted(totals.codes),
-        "diagnose_answers_on_overflow": totals.overflowed,
-        "mismatches": [
-            {"field": name, "saved": saved, "new": new, "fields": count}
-            for name, saved, new, count in totals.mismatches
-        ],
-        "seconds_per_analysis": timing(),
-    }
-
-
-def _counts(out: Outcome) -> dict[str, int]:
-    return {
-        "compared": out.compared,
-        "matched": out.compared - out.mismatched,
-        "mismatched": out.mismatched,
-        "not_expressible": len(out.inexpressible),
-        "left_out": sum(out.left_out.values()),
-        "not_compared": sum(out.not_compared.values()),
-    }
-
-
-def main(argv: list[str]) -> int:
-    """Print the summary, write it with ``--json PATH``; exit 1 when anything mismatches."""
-    path = argv.pop(argv.index("--json") + 1) if "--json" in argv else None
-    report = summary([arg for arg in argv if arg != "--json"])
-    names = ("compared", "matched", "mismatched", "not_expressible", "left_out", "not_compared")
-    print(f"{'call':42}" + "".join(f"{name:>16}" for name in names))
-    for call, counts in [*report["calls"].items(), ("TOTAL", report["totals"])]:
-        print(f"{call:42}" + "".join(f"{counts[name]:>16}" for name in names))
-    print(f"calls: {report['totals']['calls']}, implementation: {report['implementation']}")
-    for title in ("left_out_by_design", "not_compared", "not_expressible", "seconds_per_analysis"):
-        print(f"{title}:")
-        for name, value in report[title].items():
-            print(f"  {name}: {value}")
-    print(f"refusal codes: {len(report['refusal_codes'])} (at most 30 allowed)")
-    print(
-        f"diagnose answers on an overflow today refuses: {report['diagnose_answers_on_overflow']}"
-    )
-    print(f"mismatches: {len(report['mismatches'])}")
-    for item in report["mismatches"]:
-        print(f"  {item['field']}\tsaved={item['saved']!r}\tnew={item['new']!r}")
-    if path:
-        Path(path).write_text(json.dumps(report, indent=1, default=str) + "\n")
-    return 1 if report["mismatches"] else 0
-
-
-if __name__ == "__main__":
-    sys.path.insert(
-        0, str(PILOT)
-    )  # run as a file: the repository's own ``tests`` package shadows -m
-    sys.exit(main(sys.argv[1:]))
+UNIT = Switchback()
+# What the switchback tests use.
+reference, live, compared_calls = UNIT.reference, UNIT.live, UNIT.compared_calls
+same, imported = shared.same, shared.imported

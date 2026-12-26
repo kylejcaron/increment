@@ -1,0 +1,150 @@
+"""The one entry: what was declared and the data go in, a result comes out."""
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import NoReturn
+
+from narwhals.dependencies import is_ibis_table
+
+from incr import _units, compare
+from incr.cells import Cell, Needs, Reading
+from incr.design import Randomized, Sequential
+from incr.errors import refuse
+from incr.metrics import Metric, written
+from incr.plan import decide, settle
+from incr.reading import Summary, open_table, read, schema
+from incr.result import Result, result_row
+from incr.sample_ratio import check_arms
+from incr.spec import RELEASE, Spec
+
+PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
+NOT_YET = "this version does not do this yet"
+
+
+def analyze(  # noqa: PLR0913
+    data: object,
+    spec: Spec | None = None,
+    *,
+    metrics: Iterable[Metric] | None = None,
+    arm: str | None = None,
+    control: object = None,
+    unit: str | None = None,
+    by: str | None = None,
+    exposed: str | None = None,
+    date: str | None = None,
+    trend: str | None = None,
+    design: Randomized | object = None,
+    alpha: float | None = None,
+    alternative: str | None = None,
+    fdr: float | None = None,
+    segment_correction: str | None = None,
+    segment_fdr: float | None = None,
+    sequential: Sequential | None = None,
+    previous: Result | None = None,
+) -> Result:
+    """Compare every arm with control on each metric, and decide if the metrics have roles.
+
+    `data` is a polars, pandas or pyarrow table with one row per unit, or a `Summary`. The keywords
+    are those of `Spec`, whose defaults they take: `arm` is the column of arms and `control` the arm
+    the others are compared with. A `spec` holds them as one value; what it leaves out may be given.
+    """
+    spec = _declared(
+        data,
+        spec,
+        metrics=metrics,
+        arm=arm,
+        control=control,
+        unit=unit,
+        by=by,
+        exposed=exposed,
+        date=date,
+        trend=trend,
+        design=design,
+        alpha=alpha,
+        alternative=alternative,
+        fdr=fdr,
+        segment_correction=segment_correction,
+        segment_fdr=segment_fdr,
+        sequential=sequential,
+    )
+    _check_served(data, spec, previous)
+    reading = read(data, spec, _needs(data, spec))
+    cells = [cell for metric in reading.metrics for cell in _cells(reading, metric, spec)]
+    rows, sizes = settle(spec, cells), check_arms(reading.arms)
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    return Result(
+        rows=tuple(result_row(row, reading.control) for row in rows),
+        spec=spec,
+        decision=decide(spec, rows, sizes),
+        sample_ratio=sizes,
+        notes=(*reading.notes, *(note for cell in cells for note in cell.notes)),
+        provenance={"release": RELEASE, "created": now, "source": reading.source},
+        backend=reading.backend,
+    )
+
+
+def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
+    """The spec with the keywords beside it; a summary knows its own metrics."""
+    if spec is not None and not isinstance(spec, Spec):
+        route = "spec=incr.Spec(...) or each option by its keyword"
+        refuse("invalid_option", field="spec", value=spec, route=route)
+    spec = (spec or Spec()).adding(**given)
+    if isinstance(data, Summary) and spec.metrics is None:
+        return spec.adding(metrics=data.metrics)
+    return spec
+
+
+def _unit(spec: Spec, metric: Metric) -> str | None:
+    """The word of the unit that estimates a metric: its design's, its kind's, then its
+    covariate's; None for the plain comparison.
+    """
+    words = [spec.design.kind, metric.kind, *(["covariate"] if metric.adjusted else [])]
+    return next((word for word in words if word not in PLAIN), None)
+
+
+def _needs(data: object, spec: Spec) -> dict[str, Needs]:
+    """What the units ask the reader to collect, by metric."""
+    served = [(metric, _unit(spec, metric)) for metric in spec.metrics or ()]
+    asks = [(metric, _units.find(word, "needs")) for metric, word in served if word]
+    if not asks:
+        return {}
+    known = {} if isinstance(data, Summary) else schema(open_table(data))
+    return {metric.name: ask(metric, spec, known) for metric, ask in asks if ask}
+
+
+def _cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
+    """A metric's cells, from the unit that serves it or the plain comparison."""
+    word = _unit(spec, metric)
+    if word is None:
+        return compare.cells(reading, metric)
+    return _units.require(word, "cells")(reading, metric, spec)
+
+
+def _check_served(data: object, spec: Spec, previous: object) -> None:
+    """Refuse, before any data is read, what no part of this version serves."""
+    if is_ibis_table(data):
+        _not_yet("data", "an Ibis table", "data=<the table in memory, such as .to_polars()>")
+    if previous is not None:
+        _not_yet("previous", "a result", "without previous=")
+    for name in ("sequential", "by", "date", "trend"):
+        if getattr(spec, name) is not None:
+            _not_yet(name, getattr(spec, name), f"without {name}=")
+    if _served_by_none(spec.design.kind):
+        _not_yet("design", spec.design.kind, "design=incr.Randomized(...)")
+    for metric in spec.metrics or ():
+        if metric.band or _served_by_none(metric.kind):
+            _not_yet("metrics", metric.name, f"without {written(metric)}")
+        if metric.adjusted and _served_by_none("covariate"):
+            route = f"{written(metric)} without covariate="
+            _not_yet("covariate", ", ".join(metric.covariates), route)
+        for name in ("prior", "days"):
+            if getattr(metric, name) is not None:
+                _not_yet(name, getattr(metric, name), f"{written(metric)} without {name}=")
+
+
+def _served_by_none(word: str) -> bool:
+    return word not in PLAIN and _units.find(word, "cells") is None
+
+
+def _not_yet(field: str, value: object, route: str) -> NoReturn:
+    refuse("unsupported", field=field, value=value, route=route, reason=NOT_YET)

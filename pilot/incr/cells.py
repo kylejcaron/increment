@@ -244,7 +244,8 @@ class Test:
     """What the plan asks of one cell."""
 
     # The chance of a false alarm this test may spend. A one-sided test spends it on its side.
-    # When `use` is "selected" it is the family's level, both sides together: the cell halves it.
+    # When `use` is "selected" it is the family's level, both sides together: a one-sided cell
+    # halves it for its test, except over clusters, whose set is cut at it as it is.
     level: float
     side: str = "two-sided"  # or "greater", "less": where treatment must lie from the null
     null: float = 0.0  # the effect tested against, a guardrail's margin with its sign
@@ -286,7 +287,9 @@ class Row:
     own: Effect | None = None  # a custom statistic, on no scale of ours
     p_value: float | None = None
     rejected: bool | None = None  # whether the test rejects its null; None: nothing was tested
-    direction: str | None = None  # side of the null, "higher" or "lower"; None: not established
+    direction: str | None = None
+    # which side of the null the metric itself lies on, "higher" or "lower", turned round from the
+    # lift's where control is negative; None: not established
     reason: str | None = None  # why a number is missing, a word of REASONS; None when none is
     extra: Mapping[str, float | int | str | bool | None] = field(default_factory=dict)
     # Columns of full detail beyond the core's; one that is None in every row is a float column.

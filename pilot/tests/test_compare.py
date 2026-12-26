@@ -259,7 +259,7 @@ def test_clusters_that_are_all_alike_show_a_lift_without_error():
         None,
         "zero_relative_variance",
     )
-    assert (row.p_value, row.rejected) == (None, None)
+    assert (row.p_value, row.rejected, row.lift.df) == (None, None, 7)
 
 
 def test_clusters_with_a_control_of_zero_show_the_difference():
@@ -416,6 +416,21 @@ def test_a_covariate_that_differs_between_the_arms_is_noted():
 # A whole reading
 
 
+@pytest.mark.parametrize(
+    ("segment", "kind", "reason"),
+    [
+        ("eu", "mean", "too_few_units"),
+        ("eu", "ratio", "too_few_units"),
+        ("eu", "conversion", "no_values"),
+        (None, "mean", "no_values"),
+    ],
+)
+def test_one_value_against_none_leaves_the_family_only_by_segment(segment, kind, reason):
+    for pair_of in ((ONE, NONE), (NONE, ONE)):
+        cell = compare(Key("m", "t", segment), kind, *pair_of)
+        assert (cell.reason, cell.cut(Test(0.05)).reason) == (reason, reason)
+
+
 def test_a_reading_gives_a_cell_per_segment_and_arm():
     held = {
         Slice("y", "a", "eu"): WHOLE,
@@ -449,6 +464,7 @@ READING = Reading((), control="c", arms=Arms({"c": 2, "t": 2}), moments={})
         ("not_representable", lambda: pair().cut(Test(5e-324))),
         ("unsupported", lambda: cells(READING, mean_metric("y", covariate="x"))),
         ("unsupported", lambda: compare(KEY, "conversion", WHOLE, WHOLE)),
+        ("not_representable", lambda: pair("ratio", ys=[1e-300 * y for y in Y])),
     ],
 )
 def test_a_refusal_names_its_route_and_survives_copies(code, call):

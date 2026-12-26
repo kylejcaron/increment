@@ -1,0 +1,458 @@
+"""What a user notices of the plan: levels, selection, findings, the verdict and the arm-size check."""
+
+import copy
+import itertools
+import math
+import pickle
+from dataclasses import replace
+from fractions import Fraction
+
+import pytest
+from incr import conversion, mean
+from incr.cells import Arms, Cell, Effect, Key, Row
+from incr.design import Encouragement, Randomized
+from incr.errors import IncrError
+from incr.plan import decide, first_test, select, settle
+from incr.sample_ratio import check_arms
+from incr.spec import Spec
+from scipy import stats
+
+FAIR = check_arms(Arms({"c": 500, "t": 500}, shares={"c": 1, "t": 1}, scheme="independent"))
+DAYS = {"trend": "cumulative", "date": "day", "exposed": "start", "unit": "u"}
+
+
+def cell(metric, z=None, arm="t", segment=None, date=None, *, reason=None, turned=False, **given):
+    """A cell whose estimate lies `z` standard errors of 1 above zero; without `z` it has none.
+
+    `turned` names the other side of a rejection, as a negative control does.
+    """
+    key = Key(metric, arm, segment, date, given.pop("estimand", None))
+
+    def cut(test):
+        if z is None:
+            return Row(key=key, method="z", scale="diff", reason=reason)
+        tail = test.level / (2 if test.side == "two-sided" else 1)
+        half = stats.norm.isf(tail)
+        low, high = z - half > test.null, z + half < test.null
+        rejected = {"two-sided": low or high, "greater": low, "less": high}[test.side]
+        at = z - test.null
+        p = {"two-sided": 2 * stats.norm.sf(abs(at)), "greater": stats.norm.sf(at)}
+        return Row(
+            key=key,
+            method="z",
+            diff=Effect(z, 1.0, None, z - half, z + half, 1 - test.level),
+            p_value=p.get(test.side, stats.norm.cdf(at)),
+            rejected=rejected,
+            direction=("higher" if low != turned else "lower") if rejected else None,
+            reason=reason,
+        )
+
+    counted = reason if reason in ("no_units", "no_values", "too_few_units") else None
+    return Cell(key, cut, reason=counted, **given)
+
+
+def level(row):
+    return 1 - row.diff.confidence
+
+
+def close(value):
+    return pytest.approx(value, rel=1e-9)
+
+
+def z_of(p):
+    return stats.norm.isf(p / 2)
+
+
+# Levels and sides
+
+UP = mean("up", role="primary", better="higher")
+TWO = [UP, mean("up2", role="primary"), mean("s", role="secondary"), mean("plain")]
+GUARD = conversion("g", role="guardrail", better="lower", margin_diff=0.01)
+KEEP = mean("k", role="guardrail", better="higher", margin_lift=0.05)
+NO_LOSS = mean(
+    "move", role="primary", better="higher", margin_lift=0.05
+)  # a migration's question: is it no worse?
+CORRECTED = {"by": "seg", "segment_correction": "bonferroni"}
+
+
+@pytest.mark.parametrize(
+    ("metric", "given", "asked", "expected"),
+    [
+        (UP, {}, (1, 1), (0.025, "two-sided", 0.0, "lift")),
+        (UP, {}, (3, 1), (0.05 / 6, "two-sided", 0.0, "lift")),
+        (UP, {"alternative": "greater"}, (1, 1), (0.025, "greater", 0.0, "lift")),
+        (TWO[2], {}, (3, 1), (0.05, "two-sided", 0.0, "lift")),
+        (TWO[3], {"alternative": "less"}, (3, 1), (0.05, "less", 0.0, "lift")),
+        (GUARD, {}, (3, 1), (0.05, "less", 0.01, "diff")),
+        (KEEP, {"alternative": "less"}, (3, 1), (0.05, "greater", -0.05, "lift")),
+        (NO_LOSS, {}, (1, 1), (0.05 / 3, "greater", -0.05, "lift")),
+        (replace(TWO[2], better="lower", margin_diff=2.0), {"alternative": "greater"}, (1, 1), (0.05, "less", 2.0, "diff")),
+        (UP, {"by": "seg"}, (3, 1), (0.05, "two-sided", 0.0, "lift")),
+        (UP, CORRECTED, (3, 4), (0.0125, "two-sided", 0.0, "lift")),
+        (UP, CORRECTED | DAYS, (3, 4), (0.05 / 24, "two-sided", 0.0, "lift")),
+        (KEEP, {"by": "seg"}, (3, 1), (0.05, "greater", -0.05, "lift")),
+        (KEEP, {"by": "seg", "design": Encouragement(uptake="d")}, (1, 1), (0.05, "two-sided", 0.0, "lift")),
+    ],
+)  # fmt: skip
+def test_the_test_a_role_gets(metric, given, asked, expected):
+    """Primaries share alpha with each other and the arms; a guardrail tests its margin at all of it."""
+    metrics = [*(one for one in TWO if one.role == "primary" or one is metric)]
+    metrics += [] if metric in metrics else [metric]
+    if given.get("alternative") == "less":
+        metrics = [metric]
+    test = first_test(metric, Spec(metrics=metrics, **given), *asked)
+    assert (test.side, test.null, test.scale) == expected[1:]
+    assert test.level == close(expected[0])
+
+
+def test_a_divided_level_never_spends_more_than_alpha():
+    for parts in range(1, 60):
+        test = first_test(UP, Spec(metrics=[UP]), parts)
+        assert Fraction(test.level) * parts <= Fraction(0.05)
+
+
+# Selection
+
+
+@pytest.mark.parametrize(
+    ("p_values", "rate", "chosen", "cut"),
+    [
+        # The example of Benjamini and Hochberg (1995): four of fifteen at 0.05.
+        (
+            [0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344]
+            + [0.0459, 0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.0],
+            0.05,
+            4,
+            0.05 * 4 / 15,
+        ),
+        ([0.04, 0.04, 0.9], 0.1, 2, 0.1 * 2 / 3),
+        ([0.05, None], 0.1, 1, 0.05),  # a p-value on its cut is selected, and None counts
+        ([0.051, None], 0.1, 0, None),
+        ([None, None], 0.1, 0, None),
+        ([], 0.1, 0, None),
+    ],
+)
+def test_the_step_up_by_hand(p_values, rate, chosen, cut):
+    won, found = select(p_values, rate)
+    assert won == [i < chosen for i in range(len(p_values))]
+    assert found == (None if cut is None else close(cut))
+    assert select(p_values[::-1], rate) == (won[::-1], found)
+
+
+FOUR = [mean(name, role="secondary", better="higher") for name in "abcd"]
+
+
+def test_selected_secondaries_are_shown_at_the_familys_level():
+    """Two of four pass at 0.10, so theirs are 95% intervals at most and 1 - 0.10 * 2 / 4 here."""
+    ps = {"a": 0.01, "b": 0.04, "c": 0.3, "d": 0.8}
+    cells = [cell(name, z_of(p)) for name, p in ps.items()] + [cell("free", z_of(0.04))]
+    spec = Spec(metrics=[*FOUR, mean("free")], alpha=0.2, fdr=0.1)
+    rows = settle(spec, cells)
+    assert [row.selected for row in rows] == [True, True, False, False, None]
+    assert [level(row) for row in rows] == close([0.05, 0.05, 0.2, 0.2, 0.2])
+    assert [row.p_value for row in rows[:4]] == close([*ps.values()])
+    assert [row.finding for row in rows] == ["better", "better", *["inconclusive"] * 2, "higher"]
+    for order in itertools.permutations(range(5)):
+        assert settle(spec, [cells[i] for i in order]) == [rows[i] for i in order]
+
+
+def test_a_selected_row_is_never_shown_at_more_than_alpha():
+    (row,) = settle(Spec(metrics=FOUR[:1], fdr=0.9), [cell("a", z_of(0.3))])
+    assert (row.selected, row.finding) == (True, "inconclusive")
+    assert level(row) == close(0.05)
+
+
+@pytest.mark.parametrize(("method", "shown"), [("welch", 0.01), ("exact", 0.002)])
+def test_a_selected_row_keeps_the_p_value_it_was_selected_by_unless_it_is_exact(method, shown):
+    key, p = Key("a", "t"), {"member": 0.01, "selected": 0.002}
+    only = Cell(
+        key, lambda test: Row(key=key, method=method, lift=Effect(1.0), p_value=p[test.use])
+    )
+    assert settle(Spec(metrics=FOUR[:1]), [only])[0].p_value == shown
+
+
+def test_a_margin_over_clusters_is_selected_by_the_t_value_its_row_does_not_show():
+    metrics = [replace(one, margin_diff=1.0) for one in FOUR[:2]]
+    cells = [replace(one, cut=hide_p_value(one.cut)) for one in (cell("a", 1.0), cell("b", 0.0))]
+    rows = settle(Spec(metrics=metrics, fdr=2 * stats.norm.sf(1.9)), cells)
+    # Their p-values are those of 2 and 1 standard errors above -1; the cut is 1.9's.
+    assert [(row.selected, row.p_value) for row in rows] == [(True, None), (False, None)]
+
+
+def hide_p_value(cut):
+    given = {"p_value": None, "reason": "interval_only", "clusters": (9, 9)}
+    return lambda test: replace(cut(test), **given)
+
+
+def test_who_counts_among_the_secondaries():
+    """An arm nobody entered does not; one without a value does, and is never selected."""
+    cells = [cell("a", z_of(0.09)), cell("a", arm="u", reason="no_units"), cell("b", z_of(0.08))]
+    spec = Spec(metrics=FOUR[:2])
+    assert [row.selected for row in settle(spec, cells)] == [True, None, True]
+    cells[1] = cell("a", arm="u", reason="no_values")
+    rows = settle(spec, cells)
+    assert [row.selected for row in rows] == [False, None, False]
+    assert [row.finding for row in rows] == ["inconclusive", "unavailable", "inconclusive"]
+
+
+def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_works():
+    cells = [cell("a", 3.0), cell("b", reason="too_few_units")]
+    with pytest.raises(IncrError) as refused:
+        settle(Spec(metrics=FOUR[:2]), cells)
+    error = refused.value
+    assert (error.code, error.field, error.value) == ("incomplete_family", "metrics", "b")
+    assert "without role=" in error.route
+    for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (type(again), str(again)) == (type(error), str(error))
+    rows = settle(Spec(metrics=[FOUR[0], mean("b")]), cells)
+    assert [row.finding for row in rows] == ["better", "unavailable"]
+
+
+def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected_without():
+    """Nothing gives such a margin a p-value, as today; without one the member only counts."""
+    key, constant = Key("a", "t"), {"clusters": (9, 9), "reason": "zero_relative_variance"}
+    cells = [Cell(key, lambda _: Row(key=key, method="z", diff=Effect(1.0), **constant))]
+    cells += [cell("b", 9.0)]
+    assert [row.selected for row in settle(Spec(metrics=FOUR[:2]), cells)] == [False, True]
+    with pytest.raises(IncrError) as refused:
+        settle(Spec(metrics=[replace(FOUR[0], margin_diff=0.1), FOUR[1]]), cells)
+    assert (refused.value.code, refused.value.value) == ("incomplete_family", "a")
+
+
+@pytest.mark.parametrize(
+    ("metrics", "given", "field"),
+    [([UP], {"alpha": 5e-324}, "alpha"), (FOUR[:2], {"fdr": 5e-324}, "fdr")],
+)
+def test_a_level_too_small_to_divide_is_refused(metrics, given, field):
+    cells = [cell(metric.name, 0.1, arm) for metric in metrics for arm in "tu"]
+    with pytest.raises(IncrError) as refused:
+        settle(Spec(metrics=metrics, **given), cells)
+    assert (refused.value.code, refused.value.field) == ("out_of_range", field)
+
+
+# Rows by segment and by day
+
+
+def test_segments_of_all_metrics_are_selected_together_and_those_without_a_role_apart():
+    spec = Spec(metrics=[UP, KEEP, mean("free")], by="seg", segment_fdr=0.2)
+    cells = [cell("up", z_of(0.08), segment="x"), cell("up", z_of(0.5), segment="y")]
+    cells += [cell("k", 9.0, segment="x"), cell("k", segment="y", reason="too_few_units")]
+    cells += [cell("free", z_of(0.18), segment="x")]
+    rows = settle(spec, cells)
+    # Three count beside `free`, which is a family of its own: 0.08 <= 0.2 * 2 / 3, 0.18 <= 0.2.
+    assert [row.selected for row in rows] == [True, False, True, None, True]
+    assert [row.finding for row in rows] == [
+        *("inconclusive", "inconclusive", "no_worse", "unavailable", "inconclusive")
+    ]
+    assert level(rows[1]) == close(0.05)
+    assert decide(spec, rows, FAIR).reasons == ("incomplete_scope",)
+
+
+@pytest.mark.parametrize("reason", ["zero_denominator", "beyond_exact_test", "no_values"])
+def test_a_segment_without_a_test_counts_and_refuses_nothing(reason):
+    cells = [cell("a", z_of(0.06), segment="x"), cell("a", segment="y", reason=reason)]
+    rows = settle(Spec(metrics=FOUR[:1], by="seg"), cells)
+    assert [row.selected for row in rows] == [False, False]
+    assert rows[1].reason == reason
+
+
+def test_a_segment_with_a_mean_that_is_not_positive_shows_nothing_and_is_not_selected():
+    """Without segments its difference is shown and tested, as today."""
+    odd = {"reason": "nonpositive_mean"}
+    (row,) = settle(Spec(metrics=FOUR[:1], by="seg"), [cell("a", 9.0, segment="x", **odd)])
+    assert (row.diff, row.selected, row.finding) == (None, False, "unavailable")
+    (row,) = settle(Spec(metrics=FOUR[:1]), [cell("a", 9.0, **odd)])
+    assert (row.diff.point, row.selected, row.finding) == (9.0, True, "better")
+
+
+def test_bonferroni_divides_over_the_segments_each_metric_has():
+    spec = Spec(metrics=FOUR[:2], **CORRECTED)
+    cells = [cell("a", 1.0, segment=s) for s in "wxy"] + [cell("b", 1.0, segment="w")]
+    cells += [cell("a", segment="z", reason="no_units"), cell("b", segment="x", reason="no_values")]
+    rows = settle(spec, cells)
+    assert [level(row) for row in rows if row.diff] == close([0.05 / 3] * 3 + [0.025])
+    assert not any(row.selected is not None for row in rows)
+
+
+def test_an_arm_without_a_value_still_takes_its_share_of_a_primary():
+    cells = [cell("up", 1.0), cell("up", arm="u", reason="no_values")]
+    assert level(settle(Spec(metrics=[UP]), cells)[0]) == close(0.025)
+
+
+def test_days_by_segment_divide_over_the_segments_of_every_day():
+    cells = [cell("up", 1.0, segment="x", date=1), cell("up", 1.0, segment="y", date=2)]
+    rows = settle(Spec(metrics=[UP], **CORRECTED, **DAYS), cells)
+    assert [level(row) for row in rows] == close([0.025, 0.025])
+
+
+def test_which_p_values_must_hold_at_stricter_levels():
+    """Those a selection will compare: secondaries, and all by segment; none of a day's."""
+    asked = [(FOUR[0], {}), (UP, {}), (UP, {"by": "seg"}), (UP, CORRECTED), (FOUR[0], DAYS)]
+    uses = [first_test(metric, Spec(metrics=[metric], **given)).use for metric, given in asked]
+    assert uses == ["member", "alone", "member", "alone", "alone"]
+
+
+def test_a_day_shares_a_primarys_level_among_the_arms_seen_by_then():
+    """And a day decides nothing: its rows are for watching, secondaries are not selected."""
+    cells = [cell("up", 9.0, "t", date=1), cell("up", arm="u", date=1, reason="no_units")]
+    cells += [cell("up", 9.0, arm, date=2) for arm in "tu"] + [cell("a", 9.0, date=2)]
+    spec = Spec(metrics=[UP, FOUR[0]], **DAYS)
+    rows = settle(spec, cells)
+    assert [level(row) for row in rows if row.diff] == close([0.05, 0.025, 0.025, 0.05])
+    assert {(row.finding, row.selected) for row in rows} == {("monitoring", None)}
+    assert decide(spec, rows, FAIR).verdict == "not_evaluated"
+
+
+# An encouragement's three effects
+
+
+def encouraged(metric, itt, late, **given):
+    cells = [cell(metric.name, itt, estimand="itt")]
+    cells += [cell(metric.name, late, estimand="late", family="follows", leader="itt")]
+    cells += [cell(metric.name, 9.0, estimand="uptake", family="apart")]
+    spec = Spec(metrics=[metric, UP], design=Encouragement(uptake="d"), **given)
+    return spec, settle(spec, cells)
+
+
+def test_the_effect_on_takers_takes_the_test_of_assignment_and_uptake_takes_none():
+    _, rows = encouraged(FOUR[0], z_of(0.01), 3.0, alpha=0.2, fdr=0.05)
+    assert [level(row) for row in rows] == close([0.05, 0.05, 0.2])
+    assert [row.selected for row in rows] == [True, None, None]
+    _, rows = encouraged(FOUR[0], z_of(0.3), 9.0)
+    assert [row.finding for row in rows] == ["inconclusive", "inconclusive", "higher"]
+    # The margin moves the null of the effect of assignment alone: -0.04 is within it, not above 0.
+    _, rows = encouraged(replace(KEEP, margin_lift=3.0), -0.04, -0.04, alternative="greater")
+    assert [row.finding for row in rows] == ["no_worse", "inconclusive", "higher"]
+    assert [(row.role, row.alternative) for row in rows][1:] == [
+        ("guardrail", "greater"),
+        (None, "two-sided"),
+    ]
+
+
+def test_a_primary_needs_both_effects_and_a_guardrail_only_that_of_assignment():
+    for metric, late, verdict in ((UP, 0.0, "block"), (UP, 9.0, "pass")):
+        spec = Spec(metrics=[metric], design=Encouragement(uptake="d"))
+        cells = [cell("up", 9.0, estimand="itt")]
+        cells += [cell("up", late, estimand="late", family="follows", leader="itt")]
+        cells += [cell(None, 0.0, estimand="uptake", family="apart")]
+        assert decide(spec, settle(spec, cells), FAIR).verdict == verdict
+    spec, rows = encouraged(replace(KEEP, margin_lift=3.0), 0.0, 0.0)
+    rows += settle(Spec(metrics=[UP]), [cell("up", 9.0)])
+    assert decide(spec, rows, FAIR).verdict == "pass"
+
+
+# The decision
+
+
+def unclear(row):
+    """Rejected on both sides at once, as a set in two pieces can."""
+    return replace(row, direction=None)
+
+
+BIASED = check_arms(Arms({"c": 700, "t": 300}, shares={"c": 1, "t": 1}, scheme="independent"))
+UNDECLARED = check_arms(Arms({"c": 500, "t": 500}))
+WATCHED = check_arms(Arms({"c": 500, "t": 500}, unchecked="observational"))
+NO_SIDE = mean("up", role="primary")
+MISSING = {"g": None, "up": 9.0}
+
+
+@pytest.mark.parametrize(
+    ("metrics", "at", "sizes", "verdict", "reasons"),
+    [
+        ([UP], {"up": 9.0}, FAIR, "pass", ()),
+        ([UP, GUARD], {"up": 9.0, "g": -9.0}, FAIR, "pass", ()),
+        ([replace(UP, margin_lift=2.0)], {"up": 0.0}, FAIR, "pass", ()),
+        ([replace(UP, margin_lift=2.0)], {"up": -1.0}, FAIR, "block", ("primary_inconclusive",)),
+        ([mean("up")], {"up": 9.0}, FAIR, "not_evaluated", ("primary_unavailable",)),
+        ([UP], {"up": None}, FAIR, "not_evaluated", ("primary_unavailable",)),
+        ([UP], {"up": 0.1}, FAIR, "block", ("primary_inconclusive",)),
+        ([UP], {"up": -9.0}, FAIR, "block", ("primary_worse",)),
+        ([NO_SIDE], {"up": 9.0}, FAIR, "not_evaluated", ("direction_unspecified",)),
+        ([NO_SIDE], {"up": 0.1}, FAIR, "block", ("primary_inconclusive",)),
+        ([UP, GUARD], {"up": 0.1, "g": None}, FAIR, "block", ("primary_inconclusive",)),
+        ([UP, GUARD], MISSING, FAIR, "not_evaluated", ("guardrail_unavailable",)),
+        ([UP, GUARD], {"up": 9.0, "g": 0.0}, FAIR, "block", ("guardrail_inconclusive",)),
+        ([UP], {"up": 9.0}, BIASED, "block", ("allocation_mismatch",)),
+        ([UP], {"up": 9.0}, UNDECLARED, "block", ("allocation_not_declared",)),
+        ([UP], {"up": 9.0}, WATCHED, "block", ("allocation_not_checked",)),
+        ([UP], {"up": None}, BIASED, "not_evaluated", ("allocation_mismatch", "primary_unavailable")),
+    ],
+)  # fmt: skip
+def test_the_first_line_that_holds_gives_the_verdict(metrics, at, sizes, verdict, reasons):
+    spec = Spec(metrics=metrics)
+    rows = settle(spec, [cell(name, z, reason="zero_variance") for name, z in at.items()])
+    found = decide(spec, rows, sizes)
+    assert (found.verdict, found.reasons) == (verdict, reasons)
+
+
+def test_a_guardrail_whose_good_side_is_turned_round_does_not_pass():
+    spec = Spec(metrics=[UP, GUARD])
+    rows = settle(spec, [cell("up", 9.0), cell("g", -9.0, turned=True)])
+    assert rows[1].finding == "inconclusive"
+    assert decide(spec, rows, FAIR).reasons == ("guardrail_inconclusive",)
+
+
+def test_every_arm_must_pass_and_all_that_blocks_is_listed():
+    spec = Spec(metrics=[UP])
+    rows = settle(spec, [cell("up", z, arm) for z, arm in ((9.0, "t"), (-9.0, "u"), (0.0, "v"))])
+    assert decide(spec, rows, FAIR).reasons == ("primary_inconclusive", "primary_worse")
+    assert decide(spec, [unclear(rows[0])], FAIR).reasons == ("direction_not_established",)
+
+
+def test_a_one_sided_call_names_the_good_side_of_a_primary_that_names_none():
+    spec = Spec(metrics=[NO_SIDE], alternative="greater")
+    assert decide(spec, settle(spec, [cell("up", 9.0)]), FAIR).verdict == "pass"
+
+
+# The arm-size check
+
+
+def test_the_evidence_of_a_table_worked_by_hand():
+    """Counts 2, 1, 0 at equal shares: E = 2! * (2! * 1!) / 5! * 27 = 0.9."""
+    plan = {"c": 5, "t": 5.0, "u": 5}
+    found = check_arms(Arms({"c": 2, "t": 1}, shares=plan, scheme="independent"))
+    assert found.log_e_value == close(math.log(0.9))
+    assert (found.finding, found.p_value) == ("consistent", 1.0)
+    assert found.counts == {"c": 2, "t": 1, "u": 0}
+    assert found.expected == {arm: close(1 / 3) for arm in "ctu"}
+
+
+def test_a_mismatch_is_called_from_one_in_a_thousand_on():
+    found = [
+        check_arms(Arms({"c": n, "t": 100}, shares={"c": 0.5, "t": 0.5}, scheme="independent"))
+        for n in range(100, 200)
+    ]
+    assert [one.finding == "mismatch" for one in found] == [one.p_value <= 0.001 for one in found]
+    assert {one.finding for one in found} == {"consistent", "mismatch"}
+
+
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [
+        ({"unchecked": "triggered"}, "triggered"),
+        ({"unchecked": "observational"}, "observational"),
+        ({"unchecked": "not_counted"}, "not_counted"),
+        ({"scheme": None, "unchecked": "not_counted"}, "scheme_not_declared"),
+        ({"scheme": "blocked"}, "scheme_not_independent"),
+        ({"shares": None}, "allocation_not_declared"),
+    ],
+)
+def test_why_a_check_was_not_made(given, reason):
+    arms = Arms({"c": 900, "t": 100}, shares={"c": 1, "t": 1}, scheme="independent")
+    found = check_arms(replace(arms, **given))
+    assert (found.finding, found.reason, found.p_value) == ("unavailable", reason, None)
+    counted = given.get("unchecked") != "not_counted"
+    assert found.counts == (arms.units if counted else {})
+
+
+def test_whole_clusters_are_what_is_counted():
+    arms = Arms({"c": 9000, "t": 1000}, {"c": 20, "t": 21}, shares={"c": 1, "t": 1})
+    found = check_arms(replace(arms, scheme="independent"))
+    assert (found.finding, found.counts, found.clusters) == ("consistent", arms.clusters, True)
+
+
+def test_a_share_too_small_to_hold_is_refused():
+    shares = Randomized(allocation={"c": 1e300, "t": 1e-300}).allocation
+    with pytest.raises(IncrError) as refused:
+        check_arms(Arms({"c": 5, "t": 5}, shares=shares, scheme="independent"))
+    assert (refused.value.code, refused.value.field) == ("out_of_range", "allocation")

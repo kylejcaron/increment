@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields
+from datetime import date
 from os import PathLike
 from pathlib import Path
 from typing import Any, NoReturn
@@ -24,6 +25,7 @@ TRENDS = ("daily", "cumulative")
 CORRECTIONS = ("fdr", "bonferroni", "none")
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
+RELEASE = "0.1.dev0"  # what a saved file says wrote it
 VALUES = {value.kind: value for value in (Randomized, Encouragement, Observational, Sequential)}
 _UNSET: Any = None
 
@@ -158,17 +160,10 @@ KEYWORDS = tuple(one.name for one in fields(Spec) if one.init)
 DEFAULTS = {"design": Randomized(), "alpha": 0.05, "alternative": "two-sided", "fdr": 0.10}
 
 
-def load(path: str | PathLike) -> Spec:
-    """The spec saved at a path."""
-    holds, body = read_file(path)
-    if holds != "spec":
-        _unreadable("path", str(path), f"it holds a {holds}, not a spec")
-    return Spec.from_dict(body)
-
-
 def write_file(path: str | PathLike, holds: str, body: Mapping[str, object]) -> None:
     """Write plain data as JSON, stamped with the format and the word for what it holds."""
-    text = json.dumps({"format": FORMAT, "holds": holds, "body": body}, allow_nan=False, indent=1)
+    stamped = {"format": FORMAT, "release": RELEASE, "holds": holds, "body": body}
+    text = json.dumps(stamped, allow_nan=False, indent=1)
     Path(path).write_text(text + "\n", encoding="utf-8")
 
 
@@ -180,7 +175,8 @@ def read_file(path: str | PathLike) -> tuple[str, Mapping[str, object]]:
     except (ValueError, KeyError, TypeError):
         _unreadable("path", str(path), "it is not a file incr saved")
     if type(stamp) is not int or stamp != FORMAT:
-        route = "the release that wrote it, or the same call again and .save(path)"
+        writer = f"incr {saved.get('release', 'of the release that wrote it')}"
+        route = f"{writer}, or the same call again and .save(path)"
         refuse("stale_artifact", field="format", value=stamp, allowed=FORMAT, route=route)
     return holds, body
 
@@ -253,8 +249,8 @@ def _check_design(spec: Spec) -> None:
     """The control, and what the design says of it."""
     if spec.control is not None:
         control = label(spec.control)
-        if control is None:
-            route = "control='<the control arm>'"
+        if control is None or isinstance(spec.control, date):  # today takes a day as text only
+            route = f"control={control or '<the control arm>'!r}"
             refuse("invalid_option", field="control", value=spec.control, route=route)
         object.__setattr__(spec, "control", control)
     for name in _declares(spec.design):
@@ -297,19 +293,19 @@ def _check_metrics(spec: Spec) -> None:
 
 def _check_plan(spec: Spec) -> None:
     """The side and the level against the roles."""
-    metrics = spec.metrics or ()
+    margins = [m for m in spec.metrics or () if (m.margin_lift or m.margin_diff) is not None]
     good = {"greater": "higher", "less": "lower"}.get(spec.alternative)
-    for metric in metrics:
-        if good and metric.role == "primary" and metric.better not in (None, good):
+    primaries = [m for m in spec.metrics or () if m.role == "primary"]
+    for metric in primaries:  # one with a margin too, though its test has a side of its own
+        if good and metric.better not in (None, good):
             route = "alternative='two-sided'"
-            if not any(one.role == "primary" and one.better == good for one in metrics):
+            if not any(one.better == good for one in primaries):
                 other = "less" if good == "higher" else "greater"
                 route = f"alternative={other!r} or {route}"
             reason = f"{metric.name!r} is better when {metric.better}"
             _conflict("alternative", spec.alternative, route, reason)
-    guarded = any(metric.role == "guardrail" for metric in metrics)
-    if spec.alpha >= 0.5 and (good or guarded):
-        reason = "a one-sided test, which every guardrail is, needs a level below one half"
+    if spec.alpha >= 0.5 and (good or margins):
+        reason = "a one-sided test, which every margin asks for, needs a level below one half"
         route = "alpha=0.05"
         refuse("out_of_range", field="alpha", value=spec.alpha, route=route, reason=reason)
 

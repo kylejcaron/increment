@@ -2,7 +2,8 @@
 
 Nothing under ``incr/`` imports today's package. A unit (a package ``incr/<unit>/``) imports, of
 ``incr``, only the core (the modules directly under ``incr/``) and itself; the core imports no unit
-but through the table of ``_units.py``, whose entries are loaded here.
+but through the table of ``_units.py``, whose entries are loaded here. The package loads its own
+public names when they are first used.
 """
 
 import ast
@@ -16,6 +17,7 @@ import pytest
 from incr import _units
 
 INCR = Path(__file__).parents[1] / "incr"
+HEAVY = ("increment", "pydantic", "numpy", "scipy", "narwhals")
 UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != "__pycache__"}
 
 
@@ -66,7 +68,7 @@ def test_the_core_imports_no_unit():
     assert not found, found
 
 
-def test_only_the_table_of_units_imports_by_name():
+def test_only_the_two_tables_import_by_name():
     found = {
         str(path.relative_to(INCR))
         for path in INCR.rglob("*.py")
@@ -78,7 +80,7 @@ def test_only_the_table_of_units_imports_by_name():
         for path in INCR.rglob("*.py")
         if "__import__" in path.read_text()
     }
-    assert found | calls <= {"_units.py"}
+    assert found | calls <= {"_units.py", "__init__.py"}
 
 
 @pytest.mark.parametrize("word", _units.UNITS)
@@ -95,12 +97,32 @@ def test_a_namespace_is_reached_from_the_package(name):
     assert getattr(import_module("incr"), name) is import_module(_units.NAMESPACES[name])
 
 
-def test_importing_the_package_loads_no_unit_and_nothing_of_today():
+def test_importing_the_package_is_light_and_loads_no_unit_and_nothing_of_today():
     code = "import sys, incr; print(*sys.modules)"
     ran = subprocess.run(
         [sys.executable, "-c", code], cwd=INCR.parent, capture_output=True, text=True, check=True
     )
     loaded = ran.stdout.split()
     units = tuple(f"incr.{unit}" for unit in UNITS)
-    unwanted = [m for m in loaded if m.split(".")[0] in ("increment", "pydantic") or m in units]
+    unwanted = [m for m in loaded if m.split(".")[0] in HEAVY or m in units]
     assert "incr" in loaded and not unwanted, unwanted
+
+
+def test_a_type_checker_sees_the_names_a_user_gets():
+    """The imports under TYPE_CHECKING name what is loaded at first use, from the same place."""
+    package = import_module("incr")
+    shown = {
+        (alias.asname, node.module)
+        for block in ast.parse((INCR / "__init__.py").read_text()).body
+        if isinstance(block, ast.If)
+        for node in block.body
+        for alias in node.names
+    }
+    assert {name for name, _ in shown} == set(package.__all__) <= set(dir(package))
+    for name, home in shown:
+        assert getattr(package, name) is getattr(import_module(home), name)
+
+
+def test_no_public_name_is_also_a_module():
+    """Loading a module puts it on the package under its own name, in place of a function."""
+    assert not set(import_module("incr").__all__) & {path.stem for path in INCR.iterdir()}

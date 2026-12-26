@@ -5,7 +5,6 @@ from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from fractions import Fraction
 
 from scipy import special
-from scipy import stats as st
 
 from incr.numerics import DIGITS, down, quadratic_set, scaled_root, up
 
@@ -47,15 +46,17 @@ def tail_float(point: float, se: float, dof: float, null: float, alternative: st
         point, null, se = point / se, null / se, 1.0
     z = (point - null) / se
     if alternative == "greater":
-        return float(st.t.sf(z, dof))
+        return float(special.stdtr(dof, -z))
     if alternative == "less":
-        return float(st.t.cdf(z, dof))
-    return float(2.0 * st.t.sf(abs(z), dof))
+        return float(special.stdtr(dof, z))
+    return float(2.0 * special.stdtr(dof, -abs(z)))
 
 
 def split_p(ct: int, draws: int, probability_ct: float) -> float:
     """The two-sided exact binomial p-value of a realized control-first count (§2.2)."""
-    return float(st.binomtest(ct, draws, probability_ct).pvalue)
+    from scipy.stats import binomtest  # slow to load, and only this check needs it
+
+    return float(binomtest(ct, draws, probability_ct).pvalue)
 
 
 def accepted_counts(draws: int, probability_ct: float) -> tuple[int, int]:

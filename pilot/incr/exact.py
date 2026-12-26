@@ -17,7 +17,6 @@ from typing import NamedTuple, NoReturn
 
 import numpy as np
 from scipy import special
-from scipy import stats as st
 from scipy.optimize import brentq
 
 from incr.errors import refuse
@@ -234,7 +233,7 @@ class _Window:
 def _weights(controls: np.ndarray, n: int, q: float) -> np.ndarray:
     """The probability of each control count."""
     try:
-        return st.binom._pmf(controls, n, q)  # `pmf` without the time its checks take
+        return special._ufuncs._binom_pmf(controls, n, q)  # not public, and `stats` is slow to load
     except OverflowError:
         reason = "a margin this large asks for control rates too small to compute with"
         route = "margin_lift=<a smaller margin>"

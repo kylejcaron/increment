@@ -6,18 +6,12 @@ from math import ceil, log1p, sqrt
 from numbers import Real
 
 from scipy.optimize import brentq, minimize_scalar
-from scipy.stats import norm
+from scipy.special import ndtr, ndtri
 
-from incr.errors import (
-    LARGEST,
-    MAX_UNITS,
-    SMALLEST,
-    InvalidArgument,
-    OutOfRange,
-    check_alpha,
-    check_alternative,
-)
+from incr.errors import InvalidArgument, OutOfRange, check_alpha, check_alternative, refuse
 
+MAX_UNITS = 10**9
+SMALLEST, LARGEST = 1e-30, 1e30
 MIN_LIFT, MAX_LIFT = 1e-6, 100.0
 
 
@@ -101,6 +95,11 @@ class Plan:
     alpha: float
     alternative: str
 
+    @property
+    def n_total(self) -> int:
+        """Both arms together."""
+        return self.n_control + self.n_treatment
+
 
 def _cv2(baseline: Baseline, scale: float) -> float:
     """Squared coefficient of variation of an arm whose mean is the baseline's times scale."""
@@ -115,15 +114,18 @@ def _power(
     variance = (1 - base.rho**2) * (_cv2(base, 1.0) / n_c + _cv2(base, 1.0 + lift) / n_t)
     effect = log1p(lift) / sqrt(variance)
     if alternative == "two-sided":
-        return float(norm.cdf(abs(effect) - z) + norm.cdf(-abs(effect) - z))
-    return float(norm.cdf((effect if alternative == "greater" else -effect) - z))
+        return float(ndtr(abs(effect) - z) + ndtr(-abs(effect) - z))
+    return float(ndtr((effect if alternative == "greater" else -effect) - z))
 
 
 def _critical(alpha: float, alternative: str) -> float:
     """The critical value of the test, after refusing an alpha or alternative it cannot use."""
     check_alpha(alpha)
     check_alternative(alternative)
-    return float(norm.isf(alpha / 2 if alternative == "two-sided" else alpha))
+    if alternative != "two-sided" and alpha >= 0.5:
+        reason = "a one-sided test needs a level below one half"
+        refuse("out_of_range", field="alpha", value=alpha, route="alpha=0.05", reason=reason)
+    return -float(ndtri(alpha / 2 if alternative == "two-sided" else alpha))
 
 
 def _check_target(power: float) -> None:
@@ -170,9 +172,9 @@ def sample_size(
     _check("lift", lift, allowed, ok=lambda _: toward)
 
     # The effect in standard errors that reaches the target: closed form one-sided, a root two-sided.
-    reach = z - float(norm.isf(power)) if power > alpha else 0.0
+    reach = z + float(ndtri(power)) if power > alpha else 0.0
     if alternative == "two-sided" and reach:
-        reach = brentq(lambda q: norm.cdf(q - z) + norm.cdf(-q - z) - power, 0.0, reach)
+        reach = brentq(lambda q: ndtr(q - z) + ndtr(-q - z) - power, 0.0, reach)
     odds = allocation / (1 - allocation)
     variance = (1 - baseline.rho**2) * (_cv2(baseline, 1.0) + _cv2(baseline, 1.0 + lift) / odds)
 

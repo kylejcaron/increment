@@ -90,6 +90,7 @@ WHERE = {"metrics": [mean("y", days=7)], "arm": "a", "control": "c", "date": "d"
 LOOKS = {"metrics": [Y], "arm": "a", "control": "control", "sequential": EXACT, "design": DRAWN}
 UP = mean("y", role="primary", better="higher")
 DOWN = mean("w", role="primary", better="lower")
+NO_WORSE = mean("z", role="primary", better="lower", margin_lift=0.02)
 
 # What is refused: code, field, value, the function and its keywords; then what to write for a
 # `<...>` of the route, where 0.5 will not do.
@@ -116,12 +117,16 @@ REFUSALS = [
         *("missing_option", "better", None),
         *(mean, {"column": "y", "role": "guardrail", "margin_diff": 1}),
     ),
+    ("missing_option", "better", None, mean, {"column": "y", "margin_diff": 0.1}),
+    (
+        *("unsupported", "margin_lift", 0.1),
+        *(custom, {"column": "y", "fn": max, "margin_lift": 0.1}),
+    ),
     (
         *("missing_option", "margin_lift", None),
         *(mean, {"column": "y", "role": "guardrail", "better": "lower"}),
     ),
     ("conflicting_option", "margin_lift", 0.1, mean, {"column": "y", "margin_lift": 0.1, **GUARD}),
-    ("conflicting_option", "margin_diff", 0.1, mean, {"column": "y", "margin_diff": 0.1}),
     (
         *("out_of_range", "margin_lift", 1.0),
         *(mean, {"column": "y", "role": "guardrail", "better": "higher", "margin_lift": 1.0}),
@@ -168,7 +173,11 @@ REFUSALS = [
         Spec,
         {"metrics": [UP, DOWN], "alternative": "less"},
     ),
-    ("out_of_range", "alpha", 0.5, Spec, {"metrics": [mean("y", **GUARD)], "alpha": 0.5}),
+    (
+        *("conflicting_option", "alternative", "greater"),
+        *(Spec, {"metrics": [NO_WORSE], "alternative": "greater"}),
+    ),
+    ("out_of_range", "alpha", 0.5, Spec, {"metrics": [NO_WORSE], "alpha": 0.5}),
     ("unsupported", "by", "c", Spec, {"design": CLUSTERS, "by": "c"}),
     ("unsupported", "date", "d", Spec, {"design": CLUSTERS, "date": "d"}),
     ("unsupported", "trend", "daily", Spec, {"design": CLUSTERS, "trend": "daily"}),
@@ -341,6 +350,12 @@ def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():
         with pytest.raises(incr.InvalidArgument) as raised:
             call()
         assert "user-4" not in str(raised.value)
+
+
+@pytest.mark.parametrize("role", [None, "primary", "secondary", "guardrail"])
+def test_any_metric_with_a_good_side_takes_a_margin(role):
+    metric = mean("y", role=role, better="higher", margin_lift=np.float32(0.5))
+    assert (metric.role, metric.margin_lift, metric.margin_diff) == (role, 0.5, None)
 
 
 @pytest.mark.parametrize("alpha", [5e-324, 1e-12, 0.05, 0.999999, np.float64(0.1)])
@@ -705,6 +720,8 @@ def test_a_lift_and_its_interval():
 def test_a_split_level_never_adds_up_to_more():
     for parts in range(1, 60):
         assert parts * Fraction(numerics.share(0.05, parts)) <= Fraction(0.05)
+    with pytest.raises(incr.OutOfRange):
+        numerics.share(5e-324, 2)
     assert numerics.down(Fraction(1, 3)) < numerics.up(Fraction(1, 3))
     assert numerics.welch_df(1.0, 9, 1.0, 9) == pytest.approx(18.0)
     assert numerics.welch_df(1.0, 9, 0.0, 4) == pytest.approx(9.0)

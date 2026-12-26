@@ -18,7 +18,7 @@ from typing import NamedTuple, NoReturn
 
 import narwhals as nw
 import numpy as np
-from scipy import stats as st
+from scipy import special
 
 from incr.cells import SIZE, Arms, Moments, Needs, Note, Reading, Slice, Units, exact_sum
 from incr.design import label
@@ -602,7 +602,7 @@ def _differing(gone: Mapping[str, int], units: Mapping[str, int]) -> float | Non
     expected = np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()
     if len(table) < 2 or expected.min() < 5:
         return None
-    return float(st.chi2.sf(((table - expected) ** 2 / expected).sum(), len(table) - 1))
+    return float(special.chdtrc(len(table) - 1, ((table - expected) ** 2 / expected).sum()))
 
 
 # Summaries
@@ -650,7 +650,8 @@ class Summary:
             key = _stated_key(row, named)
             if key in found:
                 route = "stats=<the table with one row per metric and arm>"
-                _wrong("duplicate_units", "arm", key.arm, route, key)
+                reason = "another row has the same metric and arm"
+                _wrong("duplicate_units", "arm", route, reason, key)
             found[key] = _stated(named[key.metric], key, row)
         for name in named:
             if not any(key.metric == name for key in found):
@@ -813,9 +814,11 @@ def _stated_key(row: Mapping[str, object], metrics: Mapping[str, Metric]) -> Sli
         refuse("unknown_metric", field="metric", value=name, allowed=tuple(metrics), route=route)
     key = Slice(name, arm)
     if not (arm and arm.strip()):
-        _wrong("missing_values", "arm", None, "stats=<the table with an arm in every row>", key)
+        route = "stats=<the table with an arm in every row>"
+        _wrong("missing_values", "arm", route, "it is empty", key)
     if arm in RESERVED:
-        _wrong("ambiguous_labels", "arm", arm, "stats=<the table with another label>", key)
+        route = "stats=<the table with another label>"
+        _wrong("ambiguous_labels", "arm", route, "it is reserved", key)
     return key
 
 
@@ -826,33 +829,33 @@ def _stated(metric: Metric, key: Slice, row: Mapping[str, object]) -> Moments:
     for name in STATS[2:]:
         if name not in used and row[name] is not None:
             route = f"stats=<the table with {name!r} empty in the rows of a {metric.kind}>"
-            _wrong("invalid_option", name, row[name], route, key)
+            _wrong("invalid_option", name, route, f"a {metric.kind} does not use it", key)
     number = {name: _stated_number(name, row[name], key) for name in used}
     n = _whole("n", number["n"], 1 if counted else 2, math.inf, key)
     if counted:
         ones = _whole("successes", number["successes"], 0, n, key)
         return bernoulli(metric.outcome, n, ones)
     if number["sd"] < 0:
-        _wrong("impossible_moments", "sd", number["sd"], "sd=<a number of at least 0>", key)
+        _wrong("impossible_moments", "sd", "sd=<a number of at least 0>", "it is below 0", key)
     square = (n - 1) * number["sd"] * number["sd"]
     if not math.isfinite(square):
         route = "stats=<the table with the metric divided by a power of ten>"
-        _wrong("not_representable", "sd", number["sd"], route, key)
+        _wrong("not_representable", "sd", route, "no float holds its square times n", key)
     return Moments((metric.outcome,), n, (float(number["mean"]),), (0.0,), ((float(square),),))
 
 
 def _stated_number(name: str, value: object, key: Slice) -> float | int:
     route = f"{name}=<a finite number>"
     if value is None:
-        _wrong("missing_values", name, value, route, key)
+        _wrong("missing_values", name, route, "it is empty", key)
     if isinstance(value, bool) or not isinstance(value, Real | Decimal):
-        _wrong("not_numeric", name, value, route, key)
+        _wrong("not_numeric", name, route, "it is not a number", key)
     try:
         found = float(value)
     except OverflowError:
         found = math.inf
     if not math.isfinite(found):
-        _wrong("missing_values", name, found, route, key)
+        _wrong("missing_values", name, route, "it is not finite", key)
     return value if isinstance(value, Integral) else found
 
 
@@ -860,12 +863,14 @@ def _whole(name: str, value: float | int, least: int, most: float, key: Slice) -
     """A count; a whole float is one, because pandas makes counts floats beside an empty cell."""
     if value != int(value) or not least <= value <= most:
         route = f"{name}=<a whole number of at least {least}"
-        route += ">" if most == math.inf else f" and at most n, {most}>"
-        _wrong("impossible_moments", name, value, route, key)
+        route += ">" if most == math.inf else " and at most n>"
+        reason = f"it is below {least}" if value < least else "it is above n"
+        reason = "it is not whole" if value != int(value) else reason
+        _wrong("impossible_moments", name, route, reason, key)
     return int(value)
 
 
-def _wrong(code: str, name: str, value: object, route: str, key: Slice) -> NoReturn:
-    """Refuse a cell of a table of statistics, with the row it is in."""
+def _wrong(code: str, name: str, route: str, reason: str, key: Slice) -> NoReturn:
+    """Refuse a cell of a table of statistics by its column and row; the number stays unsaid."""
     details = {"metric": key.metric, "arm": key.arm}
-    refuse(code, field=name, value=value, route=route, details=details)
+    refuse(code, field=name, value=name, route=route, reason=reason, details=details)

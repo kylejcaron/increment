@@ -12,7 +12,7 @@ from decimal import Decimal
 from numbers import Integral, Real
 from typing import ClassVar, NoReturn
 
-from incr.metrics import Metric
+from incr.metrics import Metric, as_call
 from incr.switchback.types import Law, refuse
 
 GRAINS = ("unit_cycle", "shared_block")
@@ -310,6 +310,7 @@ class SwitchbackObservationSchedule:
     seed: int | None = None
     procedure: str | None = None
     columns: tuple[str, str, str, str] | None = None
+    kind: ClassVar[str] = "switchback"
 
     def __post_init__(self) -> None:
         cycles = self.cycles  # any integer type counts cycles, a numpy integer too
@@ -574,6 +575,10 @@ def _spec(entry: Optioned, *, logged: bool) -> Spec:
     if base.kind not in KINDS:
         reason = "a switchback metric is a mean, a conversion or a ratio"
         no("metric", f"{base.name}.kind", base.kind, reason, "declare one of those kinds")
+    for option in as_call(base):
+        if option not in ("kind", "column", "numerator", "denominator", "name", "covariate"):
+            reason = "a switchback does not read this option of a metric"
+            no("metric", f"{base.name}.{option}", option, reason, f"declare it without {option}=")
     if entry.missing != "error" and not (entry.missing == "zero" and logged):
         reason = "an absent row can count as zero only under a schedule log"
         route = "pass missing='error', or missing='zero' with a schedule"
@@ -598,7 +603,7 @@ def specs(
     """
     given = []
     if isinstance(metrics, Mapping) and all(kind in KINDS[:2] for kind in metrics.values()):
-        given = [Optioned(Metric(name, kind, (name,), False)) for name, kind in metrics.items()]
+        given = [Optioned(Metric(name, kind, (name,))) for name, kind in metrics.items()]
     elif isinstance(metrics, list | tuple) and all(
         isinstance(m, Metric | Optioned) for m in metrics
     ):

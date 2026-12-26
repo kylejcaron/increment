@@ -9,8 +9,6 @@ from types import MappingProxyType
 from typing import NoReturn
 
 ALTERNATIVES = ("two-sided", "greater", "less")
-MAX_UNITS = 10**9
-SMALLEST, LARGEST = 1e-30, 1e30
 
 
 class IncrError(Exception):

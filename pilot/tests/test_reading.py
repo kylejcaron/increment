@@ -472,6 +472,26 @@ def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
     assert Summary.from_stats(pl.DataFrame(held), metrics=[good]).moments
 
 
+@pytest.mark.parametrize(
+    ("held", "column", "number"),
+    [
+        (STATS, "sd", -73.25),
+        (STATS, "sd", 7.3e200),
+        (STATS, "n", 73.25),
+        (STATS, "successes", 73),
+        (COUNTS | {"n": [73, 73]}, "successes", 7325),
+    ],
+)
+def test_a_refusal_tells_the_row_and_what_is_wrong_but_no_number(held, column, number):
+    make = conversion if held is not STATS else mean
+    table = pl.DataFrame(held | {column: [held.get(column, [None])[0], number]}, strict=False)
+    with pytest.raises(IncrError) as caught:
+        Summary.from_stats(table, metrics=[make("y")])
+    error = caught.value
+    assert (error.value, error.details) == (column, {"metric": "y", "arm": "t"})
+    assert error.reason and "73" not in str(error)
+
+
 SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
 
 

@@ -8,7 +8,8 @@ from typing import get_args
 
 import narwhals as nw
 
-from incr.result import BACKENDS, _check_option
+from incr.errors import check_choice
+from incr.reading import BACKENDS
 from incr.switchback import declare, row
 from incr.switchback.declare import SwitchbackObservationSchedule, no
 from incr.switchback.panel import declared, eager, forecasts, panel
@@ -45,14 +46,14 @@ class Result:
 
     def to_dicts(self, detail: str = "default") -> list[dict]:
         """One dictionary per row, keyed by column name; detail is "default" or "full"."""
-        _check_option("detail", detail, tuple(COLUMNS))
+        check_choice("detail", detail, tuple(COLUMNS))
         return [{name: getattr(made, name) for name in COLUMNS[detail]} for made in self.rows]
 
     def to_frame(self, detail: str = "default", backend: str | None = None) -> object:
         """A dataframe of the rows, in the analyzed data's library unless a backend is named."""
         rows = self.to_dicts(detail)
         backend = backend or self.backend or next(filter(find_spec, BACKENDS), None)
-        _check_option("backend", backend, BACKENDS)
+        check_choice("backend", backend, BACKENDS)
         columns = {name: [made[name] for made in rows] for name in COLUMNS[detail]}
         # pandas holds a null in an integer or boolean column only untyped: those stay as built.
         typed = [
@@ -200,7 +201,7 @@ def draw_schedule(
         no("observation_schedule", "columns", names, reason, "rename the columns")
     complete = declare.names(complete_event_metrics, "complete_event_metrics", required=False)
     backend = backend or next(filter(find_spec, BACKENDS), None)
-    _check_option("backend", backend, BACKENDS)
+    check_choice("backend", backend, BACKENDS)
     drawn = draw(law, units, cycles, seed)
     cells = [
         (label, c, at, arm)

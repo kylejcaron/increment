@@ -8,11 +8,11 @@ import sys
 from collections.abc import Mapping
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
+from functools import partial
 from typing import NoReturn
 
 import numpy as np
 from scipy import special
-from scipy import stats as st
 
 from incr.cells import Moments, exact_sum
 from incr.errors import InternalError, refuse
@@ -83,8 +83,13 @@ def root(variance: Fraction) -> float | None:
 
 
 def share(alpha: float, parts: int) -> float:
-    """The largest float not above alpha / parts: a level split evenly."""
-    return down(Fraction(alpha) / parts)
+    """The largest float not above alpha / parts: a level split evenly; refused when that is 0."""
+    found = down(Fraction(alpha) / parts)
+    if not found:
+        reason = f"split into {parts} parts it is below the smallest number"
+        route = "alpha=<a larger level>"
+        refuse("out_of_range", field="alpha", value=alpha, route=route, reason=reason)
+    return found
 
 
 # Sums and moments (§1.4)
@@ -161,10 +166,10 @@ def welch_df(se_one: float, df_one: float, se_other: float, df_other: float) -> 
 
 def p_value(z: float, df: float | None, side: str) -> float:
     """The tail of a standardized estimate under Student t, or Normal when df is None."""
-    law = st.norm if df is None else st.t(df)
+    below = special.ndtr if df is None else partial(special.stdtr, df)
     if side == "two-sided":
-        return float(2.0 * law.sf(abs(z)))
-    return float(law.sf(z) if side == "greater" else law.cdf(z))
+        return float(2.0 * below(-abs(z)))
+    return float(below(-z if side == "greater" else z))
 
 
 def t_quantile(tail: float, df: float) -> float:
@@ -273,7 +278,7 @@ def _softplus(value: float) -> float:
 def critical(tail: float, df: float | None) -> float:
     """The quantile an interval is built with; refused unless finite and positive."""
     try:
-        found = float(st.norm.isf(tail)) if df is None else t_quantile(tail, df)
+        found = -float(special.ndtri(tail)) if df is None else t_quantile(tail, df)
     except ArithmeticError:
         found = math.nan
     if not 0.0 < found < math.inf:
@@ -417,6 +422,8 @@ def fieller_p_value(
         else:
             z = float(_decimal(square).sqrt())
             z = math.nextafter(z, 0.0) if Fraction(z) ** 2 > square else z
-    log_tail = _log_t_tail(log_z, df)[1] if square >= 256 else float(st.t.logsf(z, df))
+    # NumPy's logarithm, because the C library's can differ from today's in the last digit.
+    near = square < 256
+    log_tail = float(np.log(special.stdtr(df, -z))) if near else _log_t_tail(log_z, df)[1]
     sides = math.log(2.0) if side == "two-sided" else 0.0
     return min(1.0, math.nextafter(math.exp(min(0.0, sides + log_tail)), math.inf))
