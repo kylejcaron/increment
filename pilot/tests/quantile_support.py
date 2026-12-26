@@ -61,7 +61,13 @@ WHY = {  # today's code behind a refused arm -> the reason on its row
 }
 _BILLIONS = "past 1e9 units, outside the engineering standard's range: off by 5 in 2e11"
 _FIRST = "two faults, and the other is told first: the mean `pre` is adjusted for itself"
+_MOST = "no arm of more than 1e12 units is planned (`closed_form.MOST_UNITS`); 2**41 is refused"
+_WHOLE = "control's share of the units is 1313 and a rounding error: today counts 1314"
 ALLOWED = {
+    "power.achieved.sizes": {
+        r"^result\.\w+\.n2199023255552\.value\..* -> <raised OutOfRange": _MOST
+    },
+    "power.design": {r"^result\.allocation_0\.95\.value\.(n_|power)": _WHOLE},
     "power.required.lift": {r"^result\.1e-05_billions_of_units\.value\.n_": _BILLIONS},
     "refuse.cuped": {r"^result\.beside_a_mean\.run\..* -> InvalidArgument$": _FIRST},
 }
@@ -287,7 +293,6 @@ class Today(plain.Today):
             "n_triggered_per_arm": eligible[0],
             "n_triggered_total": eligible[1] if some else None,
             "power": plan.power,
-            "power_basis": plan.basis,
             "mde_relative": plan.lift if solver == "mde" else effect,
             "mde_unavailable_reason": None if solver == "mde" else effect,
             "set_by": plan.set_by,
@@ -343,7 +348,7 @@ class Quantile(plain.Plain):
                 True,
                 "other plan fields",
             ),
-            (r"\.value\.power_(lower|upper)$", True, "other plan fields"),
+            (r"\.value\.power_(basis|lower|upper)$", True, "other plan fields"),
             (r"^result\.explicit_registration\b", True, "unit: sequential"),
             (r"\.unknown_reduction\b", True, "unit: cuped"),
             (r"\.arm_facts\b", True, "internal: a function a user no longer reaches"),

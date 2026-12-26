@@ -6,7 +6,7 @@ Section numbers are those of pilot/features/bayes/method.md.
 """
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import KW_ONLY, asdict, dataclass
 from typing import ClassVar, NamedTuple
 
@@ -113,9 +113,9 @@ class Mixture(Prior):
     `weights` are the chances of each and sum to 1; `means` and `sds` are theirs, in that order.
     """
 
-    weights: tuple[float, ...]
-    means: tuple[float, ...]
-    sds: tuple[float, ...]
+    weights: Sequence[float]
+    means: Sequence[float]
+    sds: Sequence[float]
 
     def __post_init__(self) -> None:
         checked = {}

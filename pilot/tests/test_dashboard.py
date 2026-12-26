@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from base64 import b64decode
+from dataclasses import replace
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -123,23 +124,23 @@ def read(data: object, plan: incr.Spec | None = None, **options: object) -> Read
         (
             table(),
             {},
-            ["passes its plan", "spend +10.0% +7.9% to +12.2% (95% interval) Better"],
+            ["passes the plan", "spend +10.0% +7.9% to +12.2% (95% interval) Better"],
         ),
         (
             table(new=1.0),
             {},
-            ["does not pass its plan", "A primary is not shown to differ", "Inconclusive"],
+            ["does not pass the plan", "A primary is not shown to differ", "Inconclusive"],
         ),
         (
             table(refunds=60),
             {},
-            ["does not pass its plan", "refunded +25.00 pp", "more is lost than the plan allows"],
+            ["does not pass the plan", "refunded +25.00 pp", "more is lost than the plan allows"],
         ),
-        (table(new=0.9), {}, ["does not pass its plan", "spend −10.0%", "Worse"]),
+        (table(new=0.9), {}, ["does not pass the plan", "spend −10.0%", "Worse"]),
         (
             table().filter(pl.col("arm").eq("old") | (pl.col("id") % 4 == 2)),
             {},
-            ["does not pass its plan", "Arm sizes. The arm sizes do not fit the planned shares"],
+            ["does not pass the plan", "Arm sizes. The arm sizes do not fit the planned shares"],
         ),
         (
             table().with_columns(spend=5.0),
@@ -155,6 +156,25 @@ def test_the_answer_comes_first_in_plain_words(data, changes, said):
     assert list(page.said)[1] == "answer"
     for one in said:
         assert one in page.said["answer"], page.said["answer"]
+
+
+def test_each_of_several_arms_has_its_verdict_and_those_that_pass_come_first():
+    dear = table(refunds=60).filter(pl.col("arm") == "new").with_columns(arm=pl.lit("dear"))
+    fine = table().with_columns(arm=pl.col("arm").replace("new", "fine"))
+    shares = incr.Randomized(allocation=dict.fromkeys(("old", "dear", "fine"), 1))
+    page = read(pl.concat([dear, fine]), spec(design=shares, unit=None))
+    said = page.said["answer"]
+    parts = [
+        "fine passes the plan.",
+        "dear does not pass the plan.",
+        incr.explain("guardrail_worse"),
+    ]
+    parts += ["as a whole does not pass the plan.", "spend, fine", "spend, dear", "refunded, dear"]
+    assert all(part in said for part in parts), said
+    assert sorted(parts, key=said.index) == parts
+    result = incr.analyze(table(refunds=60), spec())
+    alone = read(replace(result, decision=replace(result.decision, arms={}))).said["answer"]
+    assert "Worse The whole interval lies beyond the margin" in alone
 
 
 def test_the_results_name_the_arms_values_the_margin_and_the_test():
@@ -244,7 +264,7 @@ def test_a_look_an_encouragement_and_a_statistic_of_your_own_have_their_words():
     plan = incr.Sequential(method="exact")
     metric = incr.conversion("refunded", role="primary", better="lower")
     look = read(table(), spec(sequential=plan, metrics=[metric]))
-    assert "does not pass its plan yet" in look.said["answer"]
+    assert "does not pass the plan yet" in look.said["answer"]
     assert "hold at every look" in look.said["results"]
     data = table().with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
     moved = incr.Encouragement(uptake="took", exclusion="it says nothing else")

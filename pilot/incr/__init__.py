@@ -7,7 +7,18 @@ from incr import _units
 
 __version__ = "0.1.dev0"  # also what a saved file says wrote it
 
-if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and editors
+if TYPE_CHECKING:  # every public name and namespace once more, for type checkers and editors
+    from incr import assignment as assignment
+    from incr import bayes as bayes
+    from incr import dashboard as dashboard
+    from incr import health as health
+    from incr import heterogeneity as heterogeneity
+    from incr import logged_policy as logged_policy
+    from incr import observational as observational
+    from incr import overlap as overlap
+    from incr import sitewide as sitewide
+    from incr import switchback as switchback
+    from incr import warehouse as warehouse
     from incr.analysis import analyze as analyze
     from incr.analysis import summarize as summarize
     from incr.cells import Decision as Decision
@@ -29,6 +40,7 @@ if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and edit
     from incr.metrics import quantile as quantile
     from incr.metrics import ratio as ratio
     from incr.metrics import retention as retention
+    from incr.observational import targeting as targeting
     from incr.planning import Baseline as Baseline
     from incr.planning import Plan as Plan
     from incr.planning import mde as mde
@@ -39,6 +51,7 @@ if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and edit
     from incr.spec import Spec as Spec
     from incr.store import Store as Store
     from incr.summary import Summary as Summary
+    from incr.warehouse import measure as measure
     from incr.warehouse.exposures import Exposures as Exposures
     from incr.words import explain as explain
 
@@ -81,14 +94,16 @@ _HOMES = {
 __all__ = list(_HOMES)
 
 
-def __getattr__(name: str) -> object:
-    """A public name, or a unit's namespace such as `incr.switchback`, loaded at first use."""
-    if name in _HOMES:
-        globals()[name] = found = getattr(import_module(_HOMES[name]), name)
-        return found
-    if name in _units.NAMESPACES:
-        return _units.namespace(name)
-    raise AttributeError(f"module 'incr' has no attribute {name!r}")
+if not TYPE_CHECKING:  # a type checker that saw this would accept every misspelt name
+
+    def __getattr__(name: str) -> object:
+        """A public name, or a unit's namespace such as `incr.switchback`, loaded at first use."""
+        if name in _HOMES:
+            globals()[name] = found = getattr(import_module(_HOMES[name]), name)
+            return found
+        if name in _units.NAMESPACES:
+            return _units.namespace(name)
+        raise AttributeError(f"module 'incr' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

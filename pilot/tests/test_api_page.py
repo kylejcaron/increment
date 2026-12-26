@@ -6,12 +6,15 @@ import doctest
 import inspect
 import io
 import re
+import subprocess
+import sys
 from pathlib import Path
+from typing import get_type_hints
 
 import incr
 import pytest
-from incr import _units
-from incr.spec import KEYWORDS
+from incr import _units, errors
+from incr.spec import KEYWORDS, Given
 
 PILOT = Path(__file__).parents[1]
 API = PILOT / "API.md"
@@ -65,6 +68,53 @@ def test_examples_print_what_the_page_shows(page, tmp_path, monkeypatch):
             asked = doctest.Example(code, shown)
             wrong.append(f"{code}\n{checker.output_difference(asked, got, doctest.REPORT_NDIFF)}")
     assert not wrong, "\n".join(wrong)
+
+
+def test_a_type_checker_accepts_the_examples_and_finds_mistakes(tmp_path):
+    """What a user's editor shows: nothing on the pages' code, and each of `MISTAKES`."""
+    tables = examples(API)[0][0]
+    refusal = re.compile(rf"^({'|'.join(n for n in incr.__all__ if n in vars(errors))}): ")
+    for page in PAGES:
+        code = [code for code, shown in examples(page) if not refusal.match(shown)]
+        written = "\n".join(code if page == API else [tables, *code])
+        (tmp_path / f"page_{page.stem.replace('-', '_')}.py").write_text(written)
+    (tmp_path / "accepted.py").write_text("\n".join([tables, *ACCEPTED]))
+    (tmp_path / "mistakes.py").write_text("\n".join([tables, *MISTAKES]))
+    ty = [sys.executable, "-m", "ty", "check", "--output-format=concise", "--no-progress"]
+    places = [f"--project={tmp_path}", f"--python={sys.prefix}", f"--extra-search-path={PILOT}"]
+    ran = subprocess.run([*ty, *places], cwd=tmp_path, capture_output=True, text=True)
+    found = re.findall(r"^(\S+\.py):(\d+):\d+: (.*)$", ran.stdout, re.MULTILINE)
+    assert not [one for one in found if one[0] != "mistakes.py"], ran.stdout
+    first = tables.count("\n") + 2
+    seen = {int(line) - first for _, line, _ in found}
+    assert seen == set(range(len(MISTAKES))), ran.stdout + ran.stderr
+
+
+def test_the_keywords_a_type_checker_knows_are_those_of_a_spec():
+    assert get_type_hints(Given).keys() == set(KEYWORDS)
+
+
+ACCEPTED = [  # what the pages do not show, one line each
+    "spec = incr.Spec(metrics=(incr.mean('revenue'),), arm='arm', control=True)",
+    "spec = spec.replace(control=0, design=incr.Randomized(allocation={True: 1, False: 1}))",
+    "incr.analyze(df, spec, sequential=None).to_frame().head()",
+    "incr.analyze(df, spec, design=incr.Observational(adjust=['country'], method='aipw'))",
+    "incr.Sequential(method='asymptotic', segments={'country': ['US', 'BR']})",
+    "incr.mean('revenue', prior=incr.bayes.Mixture([0.5, 0.5], [0, 0], [0.1, 1]))",
+    "incr.summarize(df, spec, by=['country'], unit='user_id').save('summary')",
+    "incr.health.check(df, spec, by='country').to_frame().head()",
+]
+MISTAKES = [  # `ty` does not yet report an unknown keyword where a call takes those of a spec
+    "incr.analyse(df)",
+    "incr.switchback.Pared",
+    "incr.mean('revenue', caps=3.0)",
+    "incr.mean('revenue', prior='normal')",
+    "incr.Spec(metrics=['revenue'])",
+    "incr.Spec(metrics=[incr.mean('revenue')]).replace(arm=['arm'])",
+    "incr.analyze(df, metrics=[incr.mean('revenue')], design='randomized')",
+    "incr.summarize(df, metrics=['revenue'], arm='arm')",
+    "incr.health.check(df, arm='arm', design='randomized')",
+]
 
 
 def reached(name: str) -> object:

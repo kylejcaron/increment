@@ -39,12 +39,14 @@ class Plan:
     se: float | None = None  # of the estimate
     df: float | None = None
     lasts: timedelta | None = None  # the cycles; None: the law does not say how long a step is
+    pilot_units: int | None = None  # what the baseline was measured on; None: typed
+    pilot_cycles: int | None = None  # the same, of a schedule that units share
     arms: Mapping[str, "Plan"] = field(default_factory=dict)  # of several: arm -> its own plan
     notes: tuple[Note, ...] = ()  # cautions about a power that stands
 
     def __repr__(self) -> str:
         """What was asked and found; the parts are fields."""
-        shown = [one.name for one in fields(self)][:-6]
+        shown = [one.name for one in fields(self)][:-8]
         shown = [name for name in shown if name != "arm" or self.arms]
         held = {name: getattr(self, name) for name in [*shown, "lift"]}
         texts = [f"{name}={_text(value)}" for name, value in held.items() if value is not None]
@@ -55,6 +57,8 @@ class Plan:
             texts[-1] += f" ({percent(self.lift)})"
         if self.units is None and self.reason is None:
             texts.insert(0, "units=<those the baseline was measured on>")
+        rests = {"pilot_units": self.pilot_units, "pilot_cycles": self.pilot_cycles}
+        texts += [f"{name}={count}" for name, count in rests.items() if count is not None]
         texts += [f"notes={[note.code for note in self.notes]}"] if self.notes else []
         return f"Plan({', '.join(texts)})"
 

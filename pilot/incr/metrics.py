@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from inspect import signature
-from typing import NoReturn
+from typing import Never, NoReturn, Protocol
 
 from incr.errors import (
     check_choice,
@@ -21,6 +21,13 @@ COVARIATE_MISSING = ("refuse", "zero", "mean", "indicator")
 TAKES = ("arms", "units")  # of a custom statistic: two arms' values, or every unit of all arms
 
 _MARGINS = ("margin_lift", "margin_diff")
+
+
+class Kinded(Protocol):
+    """A design, or a unit's value such as a prior: it says the word it is served by."""
+
+    @property
+    def kind(self) -> str: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +52,7 @@ class Metric:
     cap: float | None = None  # values above are cut to it, after `missing`; mean only
     floor: float | None = None  # values below are raised to it; mean only
     method: str | None = None  # "exact": always the finite-sample test; conversion only
-    prior: object = None  # a unit's value with a `kind`, on the scale its `on` names
+    prior: Kinded | None = None  # a unit's value with a `kind`, on the scale its `on` names
     band: tuple[int, int | None] | None = (
         None  # retention: first day, and first day after (None: ever)
     )
@@ -110,9 +117,9 @@ def mean(  # noqa: PLR0913
     covariate_missing: str = "refuse",
     cap: float | None = None,
     floor: float | None = None,
-    prior: object = None,
+    prior: Kinded | None = None,
     days: int | None = None,
-    **others: object,
+    **others: Never,
 ) -> Metric:
     """The mean of a column per unit."""
     return _metric(
@@ -146,9 +153,9 @@ def ratio(
     margin_diff: float | None = None,
     missing: str = "refuse",
     covariate_missing: str = "refuse",
-    prior: object = None,
+    prior: Kinded | None = None,
     days: int | None = None,
-    **others: object,
+    **others: Never,
 ) -> Metric:
     """The mean of the numerator over the mean of the denominator."""
     return _metric(
@@ -180,9 +187,9 @@ def conversion(
     missing: str = "refuse",
     covariate_missing: str = "refuse",
     method: str | None = None,
-    prior: object = None,
+    prior: Kinded | None = None,
     days: int | None = None,
-    **others: object,
+    **others: Never,
 ) -> Metric:
     """The share of units for which a boolean or 0/1 column is true."""
     return _metric(
@@ -216,8 +223,8 @@ def retention(
     missing: str = "refuse",
     covariate_missing: str = "refuse",
     method: str | None = None,
-    prior: object = None,
-    **others: object,
+    prior: Kinded | None = None,
+    **others: Never,
 ) -> Metric:
     """The share of units active in a band of days after exposure, the exposure day being 0.
 
@@ -249,8 +256,8 @@ def quantile(
     role: str | None = None,
     better: str | None = None,
     missing: str = "refuse",
-    prior: object = None,
-    **others: object,
+    prior: Kinded | None = None,
+    **others: Never,
 ) -> Metric:
     """A quantile of a column over units, such as the 0.9 quantile of latency."""
     return _metric(
@@ -274,7 +281,7 @@ def custom(
     takes: str = "arms",
     missing: str = "refuse",
     days: int | None = None,
-    **others: object,
+    **others: Never,
 ) -> Metric:
     """A statistic of your own, shown as it is given.
 

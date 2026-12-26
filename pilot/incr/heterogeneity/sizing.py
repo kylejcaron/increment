@@ -5,7 +5,6 @@ call `solve` for it. Section numbers are those of pilot/features/heterogeneity/m
 """
 
 import math
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -15,7 +14,8 @@ import numpy as np
 from scipy import special
 
 from incr.closed_form import (
-    LARGEST,
+    MOST_LIFT,
+    MOST_UNITS,
     Arms,
     Model,
     NoEffect,
@@ -26,6 +26,7 @@ from incr.closed_form import (
 from incr.compare import DENSE
 from incr.errors import check_alpha, check_fraction, check_number, refuse
 from incr.numerics import LOG_LARGEST
+from incr.pilot import Pilot
 from incr.planning import Baseline, Plan, Request, arm_sizes, plan_for, refuse_effect
 
 
@@ -69,6 +70,22 @@ class Pair:
         object.__setattr__(self, "shares", shares)
         object.__setattr__(self, "baseline", {name: by_segment[name] for name in shares})
 
+    @property
+    def _least(self) -> Baseline | None:
+        """The segment's baseline that says the least of its size; None where neither was read."""
+        read = [one for one in self.baseline.values() if one.pilot is not None]
+        return min(read, key=lambda one: one.pilot.df, default=None)
+
+    @property
+    def pilot(self) -> Pilot | None:
+        """The units that a plan rests on: of the two baselines', those that say the least."""
+        return None if self._least is None else self._least.pilot
+
+    @property
+    def variance(self) -> float | None:
+        """Of the baseline read from those units."""
+        return None if self._least is None else self._least.variance
+
 
 def solve(request: Request) -> Plan:
     """The size, the power or the smallest effect of a comparison of two segments (§7.3)."""
@@ -89,7 +106,7 @@ def solve(request: Request) -> Plan:
             found = power(Arms(model, model.control_beside(n_treatment), n_treatment), lift)
             return found is not None and found >= target
 
-        most = math.floor(LARGEST * min(share, 1.0 - share))
+        most = math.floor(MOST_UNITS * min(share, 1.0 - share))
         start = _first_guess(request, math.log1p(lift), target)
         found = first_whole(enough, min(max(start, 2), most), 2, most)
         if found is None:
@@ -107,9 +124,9 @@ def solve(request: Request) -> Plan:
         return plan_for(request, arms, request.lift, power(arms, request.lift))
     if (at_null := power(arms, 0.0)) >= target:
         refuse_effect(request, NoEffect("at_or_below_null_power", reached=at_null))
-    farthest = sys.float_info.max if test.side != "less" else math.nextafter(-1.0, 0.0)
+    farthest = MOST_LIFT if test.side != "less" else math.nextafter(-1.0, 0.0)
     if power(arms, farthest) < target:
-        refuse_effect(request, NoEffect("unrepresentable"))
+        refuse_effect(request, NoEffect("unattainable"))
     lift = first_float(0.0, farthest, lambda one: power(arms, one) >= target)
     return plan_for(request, arms, lift, power(arms, lift))
 

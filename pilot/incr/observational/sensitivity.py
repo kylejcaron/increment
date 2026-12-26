@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 from incr.errors import check_choice, check_number, refuse
 from incr.metrics import written
@@ -61,7 +62,7 @@ class Sensitivity:
     without: tuple[str, ...] = ()  # metrics that are no conversion, for which there is no bound
     backend: str | None = None  # the library the data came in
 
-    def to_frame(self, detail: str = "default", backend: str | None = None) -> object:
+    def to_frame(self, detail: str = "default", backend: str | None = None) -> Any:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
         check_choice("detail", detail, ("default", "full"))
         further = ("to", "bias", "bias_nearest") if detail == "full" else ()

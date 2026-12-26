@@ -21,15 +21,9 @@ from incr.compare import UNRELIABLE
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.numerics import critical, lift_interval
-from incr.planning import (
-    Plan,
-    Request,
-    arm_sizes,
-    pilot_table,
-    plan_for,
-    refuse_effect,
-    taking_part,
-)
+from incr.pilot import Pilot as Rests
+from incr.pilot import values_of
+from incr.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
 from incr.spec import Spec
 from incr.summary import Summary
 
@@ -306,6 +300,7 @@ class QuantileBaseline:
     q: float
     values: np.ndarray
     eligible: float = 1.0  # the share of assigned units that are analysed
+    pilot: Rests | None = None  # what the values tell of the size needed
 
     kind: ClassVar[str] = "quantile"
 
@@ -315,14 +310,16 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
     if isinstance(data, Summary):
         route, reason = "data=<the table with one row per unit>", "no sum holds a quantile"
         refuse("unsupported", field="data", value=data, route=route, reason=reason)
-    table, control = pilot_table(data, spec)
-    values = table.values(None, metric)[metric.outcome][table.arm == table.arms.index(control)]
-    values = values[~np.isnan(values)]
+    values, eligible = values_of(data, metric, spec)
     if len(values) < 2:
         _refuse_pilot(metric.name, "control needs two or more units with a value")
     if reason := Sample(values, metric.q).width(0.05).reason:
         _refuse_pilot(metric.name, REASONS[reason])
-    return QuantileBaseline(metric.q, values, **taking_part(data, spec, control))
+    low, high = ranks(len(values), metric.q, 0.05)
+    # The width is a sum of high - low gaps between values, and the size needed goes with its square:
+    # it is as unsure as a Normal variance with half as many degrees of freedom.
+    rests = Rests(variance=1.0, units=len(values), df=(high - low) / 2.0)
+    return QuantileBaseline(metric.q, values, eligible, rests)
 
 
 def solve(request: Request) -> Plan:
@@ -478,8 +475,8 @@ class QuantileArms(Arms):
         control, treatment = self.analysed
         return round(control), round(treatment)
 
-    def error(self, mean: float = math.nan) -> float:
-        """The error of the log ratio, whatever treatment's quantile is."""
+    def error(self, shift: Shift | None = None) -> float:
+        """The error of the log ratio, whatever the lift is."""
         control, treatment = map(self.pilot.error, self.whole)
         return math.hypot(treatment, control)
 
@@ -527,7 +524,7 @@ def _smallest(
         return not math.isnan(arms(n).error()) and arms(n).power(shift) >= model.target
 
     def fine(n: int) -> bool:
-        return powerful(n) and arms(n).reported(math.nan)
+        return powerful(n) and arms(n).reported(shift)
 
     least = max(FEWEST, fewest(q, pilot.level))
     last = math.ceil(LARGEST / model.eligible)

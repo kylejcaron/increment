@@ -76,7 +76,7 @@ What to know of `incr.analyze(..., by=)` itself:
 
 - **Split by what was known before the experiment.** If treatment can move users between segments, as it does when it raises buying and `by=` is "buyer or not", a segment's arms hold unlike users. In 300 experiments where revenue had no effect at all, at least one of the two segments was reported in 95%. A note says so when the arms' shares differ between the segments by more than chance explains (p below 0.001).
 - **Metrics with a `role=` and metrics without one are selected apart.** With one of each, some segment is reported in 16% of experiments without any effect; with two of one kind, in 9%.
-- **Whole clusters may span segments.** A cluster then counts in each segment where it has units. A segment with fewer than two clusters in an arm has no estimate; a note names those with fewer than 40 in both arms.
+- **Whole clusters may span segments.** A cluster then counts in each segment where it has units. Such segments are not independent, so `incr.heterogeneity` compares them only when no cluster is in two, and on differences. A segment with fewer than two clusters in an arm has no estimate; a note names those with fewer than 40 in both arms.
 - **Skewed values break the 10%, most of all in arms of unequal size.** The table shows ten segments without any effect: how often at least one is reported, which should be 10% of the time.
 
 | Users per segment, control and treatment | Close to normal | Skewed, like revenue | Zero for 90% |

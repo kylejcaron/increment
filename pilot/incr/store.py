@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, time
 from hashlib import sha256
 from os import PathLike, link
 from pathlib import Path
-from typing import NamedTuple, NoReturn
+from typing import Any, NamedTuple, NoReturn
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
@@ -123,7 +123,7 @@ class Store:
                 refuse("unknown_run", field="before", value=before, route=route)
         return found[-1].result
 
-    def runs(self, experiment: str | None = None, *, backend: str | None = None) -> object:
+    def runs(self, experiment: str | None = None, *, backend: str | None = None) -> Any:
         """A dataframe with a row per run of an experiment, or of all, in the order saved."""
         _check_names(optional=True, experiment=experiment)
         names = [one.name for one in fields(Run) if one.name != "result"]
@@ -140,7 +140,7 @@ class Store:
         estimand: str | None = None,
         detail: str = "default",
         backend: str | None = None,
-    ) -> object:
+    ) -> Any:
         """A dataframe of the rows with these keys in every run of an experiment, in the order saved.
 
         Its columns are those of `Result.to_frame` after `run` and `saved`, the first two; a run

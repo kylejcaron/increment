@@ -380,6 +380,75 @@ def test_a_label_does_not_break_a_line_or_vanish():
     assert [one.segment for one in HET.rollout(result).segments] == odd
 
 
+# Whole clusters
+
+SHOP = np.arange(2400) % 120  # 60 in each arm
+SHOPS = pl.DataFrame(
+    {
+        "arm": np.where(SHOP % 2, "t", "c"),
+        "shop": SHOP,
+        "spend": 20.0 + SHOP % 7 + np.arange(2400) % 11 + 3.0 * (SHOP % 4 == 1),
+        "town": np.where(SHOP % 4 < 2, "x", "y"),
+        "device": np.where(np.arange(2400) % 240 < 120, "x", "y"),  # each shop has both
+    }
+)
+
+
+def of_shops(data=SHOPS, **options):
+    given = {"by": "town", "design": incr.Randomized(cluster="shop"), "metrics": METRICS[:1]}
+    return analyzed(data, **(given | options))
+
+
+def test_segments_that_share_no_cluster_are_compared_on_their_differences():
+    result = of_shops()
+    x, y = result.rows
+    apart, variance = x.diff - y.diff, x.diff_se**2 + y.diff_se**2
+    row, _ = asked(result)
+    assert row.q == SAME(apart**2 / variance)
+    found = HET.contrast(result, "x", "y", scale="diff")
+    half = stats.norm.isf(0.025) * math.sqrt(variance)
+    assert (found.effect, found.effect_upper) == SAME((apart, apart + half))
+    free = HET.rollout(result).rows[0]
+    assert (free.scale, free.verdict) == ("diff", "gains")
+
+
+def test_few_clusters_are_cautioned_about():
+    result = of_shops(SHOPS.filter(pl.col("shop") < 60))
+    (theirs,) = (note for note in result.notes if note.code == "few_clusters")
+    (note,) = (note for note in HET.test(result).notes if note.code == "few_clusters")
+    assert note.details == theirs.details
+
+
+def spanning_and_missing():
+    """Shops 0 and 1 count twice, and shops 2 and 3 not at all: the sums are right by accident."""
+    twice = pl.col("shop").is_in([0, 1]) & (pl.int_range(pl.len()) < 1200)
+    return SHOPS.with_columns(
+        town=pl.when(twice).then(pl.lit("y")).otherwise("town"),
+        spend=pl.when(pl.col("shop").is_in([2, 3])).then(None).otherwise("spend"),
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        lambda: of_shops(by="device"),
+        lambda: of_shops(
+            spanning_and_missing(), metrics=[incr.mean("spend", better="higher", missing="skip")]
+        ),
+        # Two shops of a third town: their segment has no estimate, and so no count.
+        lambda: of_shops(
+            SHOPS.with_columns(town=pl.when(pl.col("shop") < 2).then(pl.lit("z")).otherwise("town"))
+        ),
+    ],
+    ids=["spanning", "missing", "too few in one"],
+)
+@pytest.mark.parametrize("ask", [HET.test, HET.rollout, lambda one: HET.contrast(one, "x", "y")])
+def test_segments_that_may_share_a_cluster_are_not_compared(result, ask):
+    with pytest.raises(incr.Unsupported) as refused:
+        ask(result())
+    assert (refused.value.code, refused.value.field) == ("unsupported", "by")
+
+
 # Which segments take part
 
 
@@ -787,6 +856,20 @@ def test_the_power_of_the_test_for_two_segments_is_that_of_a_normal_test():
     assert HET.test_power([0.1, 0.1], diffs=[0.0, 1e149]) == 1.0
 
 
+def test_a_plan_rests_on_the_smaller_pilot_of_its_segments():
+    few, many = (
+        incr.Baseline.from_data(pl.DataFrame({"y": RNG.gamma(2.0, 5.0, n)}), incr.mean("y"))
+        for n in (12, 5000)
+    )
+    alone = incr.sample_size(few, lift=0.1)
+    assert [note.code for note in alone.notes] == ["small_pilot"]
+    for baseline in ({"us": few, "eu": many}, {"us": many, "eu": few}, {"us": MEAN, "eu": few}):
+        found = incr.sample_size(HET.Pair(baseline, shares=HALVES), lift=0.1)
+        assert (found.pilot_units, found.notes) == (12, alone.notes)
+    typed = incr.sample_size(TWO, lift=0.1)
+    assert (typed.pilot_units, typed.notes) == (None, ())
+
+
 # Refusals
 
 RESULT = by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1])
@@ -859,6 +942,12 @@ REFUSED = {
         "unsupported",
         "against",
     ),
+    "a table of a result over clusters": (
+        lambda: HET.test(of_shops().to_frame(detail="full")),
+        "unsupported",
+        "result",
+    ),
+    "a lift over clusters": (lambda: HET.contrast(of_shops(), "x", "y"), "unsupported", "segment"),
     "arms": (lambda: HET.contrast(analyzed(), "t", "c"), "unsupported", "against"),
     "arms of a result without segments": (
         lambda: HET.contrast(analyzed(by=None), "t", "c"),

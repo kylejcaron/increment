@@ -2,19 +2,20 @@
 
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
+from typing import Unpack
 
 from incr import __version__, _units, compare
 from incr.cells import Cell, Needs, Note, Reading, Row
 from incr.days import small_days, with_arms
-from incr.design import Randomized, Sequential
+from incr.design import Sequential
 from incr.errors import refuse
-from incr.metrics import Metric
+from incr.metrics import Kinded, Metric
 from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
 from incr.segments import skewed_segments, small_segments
-from incr.spec import Spec
+from incr.spec import Spec, Unsplit
 from incr.summary import Summary
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
@@ -26,13 +27,13 @@ def analyze(  # noqa: PLR0913
     *,
     metrics: Iterable[Metric] | None = None,
     arm: str | None = None,
-    control: object = None,
+    control: str | float | None = None,
     unit: str | None = None,
     by: str | None = None,
     exposed: str | None = None,
     date: str | None = None,
     trend: str | None = None,
-    design: Randomized | object = None,
+    design: Kinded | None = None,
     alpha: float | None = None,
     alternative: str | None = None,
     fdr: float | None = None,
@@ -141,7 +142,7 @@ def summarize(
     spec: Spec | None = None,
     *,
     by: str | Sequence[str] | None = None,
-    **given: object,
+    **given: Unpack[Unsplit],
 ) -> Summary:
     """The summary of a table of units, or of units and days: what `analyze` needs once the rows
     are gone.

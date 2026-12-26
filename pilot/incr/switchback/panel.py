@@ -226,7 +226,7 @@ def _logged(
     for role, (column, size) in sizes.items():
         off = (column < 0) | (column >= size)
         if off.any():
-            at = int(np.flatnonzero(off)[0])
+            at = _first(off, unit, cycle, period, step)
             reason = f"{units[unit[at]]!r} has a row there, and the schedule numbers its {role}s 0 to {size - 1}"
             route = f"data with a {role} from 0 to {size - 1} in every row"
             value, details = int(column[at]), {"rows": int(off.sum())}
@@ -240,20 +240,18 @@ def _logged(
             )
     place = (unit * cycles + cycle) * law.periods + period
     if schedule.arm in data.columns:
-        column = data[schedule.arm]
-        shown, arm = labels(column, "arm")
+        shown, held = labels(data[schedule.arm], "arm")
         logged = [schedule.named.control, *schedule.named.treatments]
         codes = {name: code for code, name in enumerate(logged)}
-        arm = np.array([codes.get(name, -1) for name in shown], np.int64)[arm] if shown else arm
+        arm = np.array([codes.get(name, -1) for name in shown], np.int64)[held] if shown else held
         if (wrong := arm != schedule.arms.reshape(-1)[place]).any():
-            at = int(np.flatnonzero(wrong)[0])
+            at = _first(wrong, unit, cycle, period, step, held)
             has = logged[schedule.arms.reshape(-1)[place[at]]]
             where = f"cycle {cycle[at]}, period {period[at]}"
             stores = some([units[i] for i in np.unique(unit[wrong]).tolist()])
             reason = f"in rows of {stores}; {units[unit[at]]!r} was scheduled {has!r} in {where}"
             route = f"data without the column {schedule.arm!r}, or with the schedule's arms"
-            value, details = column[at], {"rows": int(wrong.sum())}
-            value = label(value)
+            value, details = shown[held[at]], {"rows": int(wrong.sum())}
             refuse(
                 "unmatched_rows",
                 field="arm",
@@ -267,6 +265,12 @@ def _logged(
         value, route = len(place), "data with one row per step"
         refuse("unmatched_rows", field="data", value=value, route=route, reason=reason)
     return Rows(schedule.named, units, cycles, schedule.arms, None, place, step, None)
+
+
+def _first(marked: np.ndarray, *keys: np.ndarray) -> int:
+    """The marked row that comes first by the keys: a warehouse returns rows in any order."""
+    rows = np.flatnonzero(marked)
+    return int(rows[np.lexsort([key[rows] for key in reversed(keys)])[0]])
 
 
 def known_units(code: str, field: str, names: Sequence[str], units: Sequence[str]) -> None:

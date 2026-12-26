@@ -16,6 +16,7 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
+from incr.closed_form import MOST_UNITS as MOST_ASSIGNED
 from incr.closed_form import Arms, Effects, Model, NoEffect, Shift, first_whole
 from incr.compare import DENSE
 from incr.errors import refuse
@@ -38,7 +39,6 @@ RARE = 1e-6  # the chance of a small count up to which the counts are taken as l
 MOST_EXACT, MOST_LARGE = 150_000, 100_000  # decisions by each test in one sum
 MOST_PAIRS = 10_000_000  # pairs of counts in one sum
 FEW_PAIRS = 100_000  # up to which large counts are summed too, and not planned by formula
-MOST_ASSIGNED = 2**50  # units in an arm up to which large counts are looked for
 MOST_STEPS = 512  # powers and bounds in one search for an effect
 CLEAR = 2.0**-14  # of the level: how far from it a p-value settles the pairs beyond
 
@@ -368,7 +368,8 @@ def _parabola(values: np.ndarray, at: float) -> float:
 
 def _around(n: int, low: float, high: float) -> tuple[int, int]:
     """The counts that rates between these two give with any chance that matters."""
-    return _likely(n, low, 1e-17)[0], _likely(n, high, 1e-17)[1]
+    # A smaller chance than 1e-16 is lost beside 1, and SciPy then gives n for the last count.
+    return _likely(n, low, 1e-16)[0], _likely(n, high, 1e-16)[1]
 
 
 # Power by summing over the counts (§2.10)
@@ -578,15 +579,14 @@ def power(arms: Arms, shift: Shift) -> Power:
 
 
 def smallest_effect(arms: Arms) -> tuple[float, Power]:
-    """The effect nearest the null whose power surely reaches the target, relative to the null."""
+    """The lift nearest the null whose power surely reaches the target."""
     plan = _Plan(arms)
     plan.check()
     search = _EffectSearch(plan)
-    effect = search.by_formula()
-    if effect is None:
-        effect = search.enumerate()
-    search.check_resolved(effect)
-    return effect, plan.power(search.shift(effect), search.sums)
+    lift = search.by_formula()
+    if lift is None:
+        lift = search.enumerate()
+    return lift, plan.power(arms.model.shift(lift), search.sums)
 
 
 class _EffectSearch(Effects):
@@ -612,9 +612,9 @@ class _EffectSearch(Effects):
         except NoEffect as found:
             if found.reason != "at_or_below_null_power":
                 return None
-            effect, lost = 0.0, found
-        shift, null = self.shift(effect), self.shift(0.0)
-        if null is None or not self._formula_between(null, shift)[1]:
+            effect, lost = self.nearest, found
+        shift, null = map(self.model.shift, (effect, self.nearest))
+        if not self._formula_between(null, shift)[1]:
             return None
         if lost is not None:
             raise lost
@@ -666,25 +666,23 @@ class _EffectSearch(Effects):
         low, high = sorted((one.log_ratio, other.log_ratio))
         if self.sign > 0:
             return self.arms.power(Shift(high, high - self.log_null))
-        return self.at_distance(min(max(self.peak(), self.log_null - high), self.log_null - low))
+        distance = min(max(self.peak(), self.log_null - high), self.log_null - low)
+        return self.arms.power(Shift(self.log_null - distance, -distance))
 
     def enumerate(self) -> float:
         """The answer by the ordered search, refused with the reason when there is none."""
-        nearest = self.nearest()
-        farthest = self.farthest(nearest)
-        first = self._power(self.shift(nearest))
+        nearest, farthest = self.nearest, self.farthest()
+        first = self._power(self.model.shift(nearest))
         if first.power >= self.model.target:
-            if nearest == 0.0:
-                self.refuse("at_or_below_null_power", reached=first.power)
+            self.check_null(first.power)
             return nearest
-        last = self._power(self.shift(farthest))
+        last = self._power(self.model.shift(farthest))
         effect = self._first(nearest, farthest, first, last)
         if effect is not None:
             return effect
         if self.unresolved is not None or self.passed or self._straddles(last):
             self.refuse("numerical_resolution")
-        limit = "bounded_rate_ceiling" if self.sign > 0 else "relative_lift_floor"
-        self.refuse("unattainable", limit=limit, reached=last.upper)
+        self.refuse("unattainable", reached=last.upper)
 
     def _straddles(self, found: Power) -> bool:
         """Whether the pairs left undecided could take the power to either side of the target."""
@@ -697,7 +695,7 @@ class _EffectSearch(Effects):
         self._check_order(near)
         if at_near.power >= target:
             return near
-        ends = self.shift(near), self.shift(far)
+        ends = self.model.shift(near), self.model.shift(far)
         if self._most(*ends, (at_near, at_far)) < target:
             return None
         if self._straddles(at_near) and self._straddles(at_far):
@@ -713,7 +711,7 @@ class _EffectSearch(Effects):
                 self.unresolved = near
             return None
         middle = self._middle(near, far)
-        at_middle = self._power(self.shift(middle))
+        at_middle = self._power(self.model.shift(middle))
         found = self._first(near, middle, at_near, at_middle)
         return self._first(middle, far, at_middle, at_far) if found is None else found
 
@@ -738,8 +736,8 @@ def _apart(effect: float) -> float:
 # The sample size (§2.12)
 
 
-def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power] | None:
-    """The size where the search first finds the power beside a size without it.
+def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power, str | None] | None:
+    """The size where the search first finds the power beside a size without it, and its `set_by`.
 
     None when no arms small enough to find have it.
     """
@@ -779,7 +777,9 @@ def smallest_size(model: Model, lift: float, shift: Shift) -> tuple[Arms, Power]
         start = most if near is None else near
     found, _ = _crossing(model, exactly, start, most, slope)
     if found is not None:
-        return arms(found), held[found]
+        # More units than the exact test takes give a result only once every count is large.
+        by_counts = held.get(found - 1) is UNKNOWN
+        return arms(found), held[found], "counts" if by_counts else None
     if model.counted == "auto":
         return None
     reason = f"the largest arms whose counts can be summed reach {held[most].power:.4g}"

@@ -109,11 +109,12 @@ def test_a_type_checker_sees_the_names_a_user_gets():
     shown = {
         (alias.asname, node.module)
         for block in ast.parse((INCR / "__init__.py").read_text()).body
-        if isinstance(block, ast.If)
+        if isinstance(block, ast.If) and ast.unparse(block.test) == "TYPE_CHECKING"
         for node in block.body
         for alias in node.names
     }
-    assert {name for name, _ in shown} == set(package.__all__) <= set(dir(package))
+    names = {*package.__all__, *_units.NAMESPACES}
+    assert {name for name, _ in shown} == names <= set(dir(package))
     for name, home in shown:
         assert getattr(package, name) is getattr(import_module(home), name)
 

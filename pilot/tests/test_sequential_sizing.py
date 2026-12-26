@@ -25,8 +25,11 @@ def spec(metric=None, method="asymptotic", looks=14, others=(), design=None, **g
 
 
 def away(lift, n, sd=0.5):
-    """Standard errors of the gap between the arms, for a mean with this sd over its average."""
-    return lift / (sd * math.sqrt(2 / n))
+    """Standard errors of the gap between the arms, for a mean with this sd over its average.
+
+    An increase multiplies every value, and so the spread.
+    """
+    return lift / (sd * math.sqrt((1 + (1 + lift) ** 2) / n))
 
 
 def ends(level, looks, tuned=0.05):
@@ -67,6 +70,17 @@ def test_the_gap_that_is_planned_is_the_one_a_look_tests():
     [end] = ends(0.10, 1)
     assert (found.n_treatment, found.n_total) == (300, 3000)
     assert found.power == pytest.approx(special.ndtr((0.3 - 0.9 * 0.2) / error - end), rel=1e-9)
+
+
+@pytest.mark.parametrize(("lift", "spread"), [(0.3, 1.3), (-0.03, 1.0)])
+def test_an_increase_widens_the_spread_of_a_mean_and_a_decrease_leaves_it(lift, spread):
+    uneven = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
+    metric = incr.mean("y", role="guardrail", better="higher", margin_lift=0.2)
+    plan = spec(metric, looks=1, design=incr.Randomized(**uneven))
+    found = incr.power(MEAN, plan, lift=lift, n_control=900)
+    error = 5.0 * math.sqrt(spread**2 / 100 + 0.8**2 / 900)
+    [end] = ends(0.10, 1)
+    assert found.power == pytest.approx(special.ndtr(10.0 * (lift + 0.2) / error - end), rel=1e-9)
 
 
 @pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
@@ -148,14 +162,14 @@ def test_a_lift_on_the_other_side_is_found_less_often_than_none(method):
 
 
 def test_a_huge_effect_stops_at_the_first_look_that_can_give_a_verdict():
-    found = incr.power(MEAN, spec(looks=10), lift=1e12, n_control=1000)
+    found = incr.power(MEAN, spec(looks=10), lift=1e6, n_control=1000)
     assert (found.power, found.n_expected) == (1.0, 200)
 
 
-def test_numbers_near_the_largest_float_are_still_planned():
-    guard = spec(incr.mean("y", role="guardrail", better="higher", margin_lift=0.5))
-    assert incr.power(MEAN, guard, lift=1.7e308, n_control=100).power == 1.0
-    assert incr.sample_size(incr.Baseline.mean(1e300, 1e-150), spec(), lift=0.1).n_control == 20
+def test_a_metric_that_hardly_varies_is_still_planned():
+    still = incr.Baseline.mean(1e300, 1e-150)
+    assert incr.sample_size(still, spec(), lift=0.1).n_control == 20
+    assert incr.power(still, spec(), lift=0.1, n_control=400).power == 1.0
 
 
 # Fewer than 20 units an arm
@@ -294,19 +308,12 @@ def test_more_looks_than_change_the_size_are_refused_with_a_number_that_works():
     assert incr.sample_size(MEAN, spec(looks=256), lift=0.1).power >= 0.8
 
 
-def test_the_exact_method_is_not_planned_where_its_evidence_has_no_digits():
-    exact = spec(method="exact")
-    near = incr.sample_size(RATE, exact, lift=1e-4)
+def test_the_exact_method_keeps_its_digits_up_to_the_most_units_planned():
+    """Its evidence is a small difference of sums that grow with the units."""
+    sizes = [incr.sample_size(RATE, spec(method="exact"), lift=lift) for lift in (1e-3, 1e-4)]
+    assert all(size.power == pytest.approx(0.8, abs=1e-3) for size in sizes)
     # The size grows as one over the squared lift, and a little by its logarithm.
-    assert 1.0 < near.n_total * 1e-2 / incr.sample_size(RATE, exact, lift=1e-3).n_total < 1.3
-    for ask in (
-        lambda plan: incr.sample_size(RATE, plan, lift=1e-6),
-        lambda plan: incr.power(RATE, plan, lift=1e-6, n_control=10**13),
-    ):
-        with pytest.raises(incr.OutOfRange) as caught:
-            ask(exact)
-        assert caught.value.field == "sequential" and "'asymptotic'" in caught.value.route
-        assert ask(spec(incr.conversion("y"))).n_total > 10**12
+    assert 1.0 < sizes[1].n_total / sizes[0].n_total * 1e-2 < 1.3
 
 
 def test_segments_are_left_out_together_with_their_column():

@@ -265,6 +265,24 @@ def test_a_baseline_prints_the_numbers_a_planner_knows(base, numbers):
     assert all(number in repr(base) for number in numbers)
 
 
+@pytest.mark.parametrize("law", [Paired(**OWN), Coin(probability=0.5, **OWN), BLOCK_LAW])
+def test_a_plan_from_a_pilot_prints_what_it_rests_on(law):
+    schedule, frame = _pilot(law, 12, 14)
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    said = "pilot_cycles=14" if law.shared else "pilot_units=12"
+    assert said in repr(incr.power(base, diff=1.0, units=12, cycles=20))
+    assert "pilot_" not in repr(incr.power(COIN, diff=1.0, units=12, cycles=20))
+
+
+def test_a_plan_from_history_prints_the_windows_it_used():
+    rows = np.arange(26.0).reshape(2, 13) ** 2
+    own, shared = (
+        Baseline.from_history(Coin(probability=0.5, **law), rows, cycles=6) for law in (OWN, SHARED)
+    )
+    assert (own.pilot_units, own.pilot_cycles) == (2, None)
+    assert (shared.pilot_units, shared.pilot_cycles) == (None, 12)
+
+
 def test_a_plan_prints_the_units_it_assumed():
     schedule, frame = _pilot(Paired(probability=0.5, **SHARED), 3, 12)
     base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)

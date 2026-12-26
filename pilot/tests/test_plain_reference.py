@@ -5,6 +5,8 @@ holds the translation, each other unit's ``_support`` where its script differs, 
 ``compare_support`` the rules.
 """
 
+import functools
+
 import pytest
 
 from . import (
@@ -49,19 +51,31 @@ def _reference(name):
         raise pytest.fail.Exception(str(error), pytrace=False) from None
 
 
-@pytest.mark.parametrize("name", UNITS)
+@functools.cache
+def _outcome(name, call):
+    """One comparison of a saved call, for both tests of a process."""
+    return _reference(name).run(call)
+
+
+@pytest.mark.parametrize(
+    "name", [pytest.param(name, marks=pytest.mark.xdist_group(f"today-{name}")) for name in UNITS]
+)
 def test_refusals_use_few_codes(name):
-    reference = _reference(name)
-    codes = set().union(*(reference.run(call).codes for call in reference.compared_calls()))
+    calls = _reference(name).compared_calls()
+    codes = set().union(*(_outcome(name, call).codes for call in calls))
     assert len(codes) <= shared.MOST_CODES, sorted(codes)
 
 
 @pytest.mark.parametrize(
     ("name", "call"),
-    [(name, call) for name, unit in UNITS.items() for call in unit.compared_calls()],
+    [
+        pytest.param(name, call, marks=pytest.mark.xdist_group(f"today-{name}"))
+        for name, unit in UNITS.items()
+        for call in unit.compared_calls()
+    ],
 )
 def test_call_matches_saved_reference(name, call):
-    outcome = _reference(name).run(call)
+    outcome = _outcome(name, call)
     if outcome.mismatches:
         differ = f"{name} {call}: {outcome.mismatched} of {outcome.compared} compared fields differ"
         pytest.fail(f"{differ}\n{outcome.failure()}", pytrace=False)

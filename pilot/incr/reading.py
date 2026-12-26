@@ -23,7 +23,7 @@ from incr.metrics import Metric, written
 from incr.moments import Moments
 from incr.segments import MISSING, Split, split_by
 from incr.spec import Spec
-from incr.summary import PER_UNIT, Summary, refuse_summed, summed_as, uptake_of
+from incr.summary import PER_UNIT, Summary, refuse_summed, summed_as, units_of, uptake_of
 from incr.table_checks import as_spelled, check_table, known_arms, known_control
 from incr.unit_table import NO_NEEDS, Table
 
@@ -205,7 +205,7 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         held = _by_day(summary, spec.trend, spec.by)
     left = {
         metric.name: {
-            arm: units - _units_of(summary.moments[Slice(metric.name, arm)])
+            arm: units - units_of(summary.moments[Slice(metric.name, arm)])
             for arm, units in told.units.items()
         }
         for metric in metrics
@@ -234,10 +234,6 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         source=summary.source,
         trigger=triggered(summary.trigger, arms),
     )
-
-
-def _units_of(sums: Moments) -> int:
-    return sums.n if sums.units is None else sums.units
 
 
 def triggered(trigger: Trigger | None, planned: Arms) -> Trigger | None:
@@ -478,7 +474,7 @@ def _counted_in_segments(
     found: dict[str | None, dict[str, Counter]] = {}
     for key, sums in held.items():
         counts = found.setdefault(key.metric, {segment: Counter() for segment in segments})
-        counts[key.segment][key.arm] += _units_of(sums)
+        counts[key.segment][key.arm] += units_of(sums)
     every = +Counter(units)
     return next((one for one in found.values() if sum(one.values(), Counter()) == every), {})
 

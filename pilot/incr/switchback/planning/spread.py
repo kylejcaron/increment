@@ -12,7 +12,7 @@ import numpy as np
 from incr.errors import check_fraction, check_number
 from incr.metrics import Metric
 from incr.numerics import scaled_root
-from incr.planning import raised
+from incr.pilot import raised
 from incr.spec import Spec
 from incr.switchback.declare import LAWS, Declared, named
 from incr.switchback.estimate import estimate, replicates, window_spreads
@@ -45,6 +45,8 @@ class Baseline:
     units: int | None = None  # that share the schedule; None: each draws its own, or not known
     cycles: int | None = None  # that each unit ran, where the noise is known for so many only
     metric: Metric | None = None  # the pilot's; None: typed
+    pilot_units: int | None = None  # what the noise was measured on: units with a schedule of
+    pilot_cycles: int | None = None  # their own, or cycles of one they share; None: typed
     cycle_length: timedelta | None = None  # None: the law does not say how long a step is
 
     kind: ClassVar[str] = "switchback"
@@ -200,7 +202,13 @@ class Baseline:
             reason = f"each unit has {tops.shape[1]} windows of history"
             route = f"cycles=<at most {tops.shape[1]}>"
             refuse("out_of_range", field="cycles", value=length, route=route, reason=reason)
-        return cls.windows(law, _past_sd(tops, bottoms, length, shared=law.shared))
+        found = cls.windows(law, _past_sd(tops, bottoms, length, shared=law.shared))
+        used = tops.shape[1] // length * length
+        return replace(found, **_measured_on(len(tops), used, shared=law.shared))
+
+
+def _measured_on(units: int, cycles: int, *, shared: bool) -> dict[str, int]:
+    return {"pilot_cycles": cycles} if shared else {"pilot_units": units}
 
 
 def _cycle_length(law: Declared) -> timedelta | None:
@@ -271,6 +279,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> Baseline:
         cycles=1 if panel.cycles == 1 and not law.shared else None,
         metric=metric,
         cycle_length=_cycle_length(spec.design.law),
+        **_measured_on(len(panel.units), panel.cycles, shared=law.shared),
     )
 
 
@@ -306,7 +315,6 @@ def _orders(panel: Panel, measure: Measure, arm: str) -> Orders:
         cycles=None if law.shared else panel.cycles,
         by_cycle=by_cycle,
         level=level if level > 0.0 else None,
-        repeats=repeats,
         **limits,
         **_schedule(law, arm),
     )

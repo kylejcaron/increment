@@ -211,7 +211,11 @@ VIEWS = LOG.select("id", at=pl.col("at") + pl.duration(hours=pl.int_range(60) % 
 @pytest.fixture(scope="module")
 def con():
     con = ibis.duckdb.connect()
-    held = {"log": LOG, "events": EVENTS, "views": VIEWS.filter(pl.int_range(60) % 4 > 0)}
+    # A feed that goes on: what a table holds of its last day may be a part of it.
+    late = pl.DataFrame({"id": ["x"], "at": [datetime(2025, 3, 25)]})
+    held = {"log": LOG, "events": EVENTS}
+    held["views"] = pl.concat([VIEWS.filter(pl.int_range(60) % 4 > 0), late])
+    held["shown"] = pl.concat([LOG.select("id", "at"), late])
     held["gaps"] = EVENTS.with_columns(v=pl.when(pl.col("id") != "x").then("v"))
     for name, table in held.items():
         con.create_table(name, table.to_arrow())
@@ -286,9 +290,32 @@ def test_a_trigger_chooses_units_and_moves_no_window(con):
 
 
 def test_a_trigger_at_the_instant_of_exposure_counts(con):
-    shown = measure.occurred(measure.Events(con.table("log"), time="at"))
+    shown = measure.occurred(measure.Events(con.table("shown"), time="at"))
     spec = incr.Spec(control="a", metrics=[BASKET])
     same(impact(exposures(con, trigger=shown), spec), impact(exposures(con), spec))
+
+
+def test_events_below_zero_outside_the_experiment_are_no_mistake(con):
+    """The total is read, not given, so no note blames it."""
+    lost = con.table("events").mutate(v=(_.id == "x").ifelse(-1e5, _.v))
+    of = {"v": measure.total(measure.Events(lost, time="at"), "v")}
+    found = impact(exposures(con, measures=of), control="a", metrics=[incr.mean("v")])
+    assert found.rows[0].site_total < 0
+    assert "site_total_too_small" not in {note.code for note in found.notes}
+
+
+@pytest.mark.parametrize("cluster", [None, "shop"])
+def test_a_ratio_has_the_same_units_and_days_in_both_totals(con, cluster):
+    """The sessions end on the fourth, so both stop on the third: as if `end` said so."""
+    events = con.table("events").filter(_.kind == "paid")
+    short = events.filter(_["at"] < datetime(2025, 3, 5))
+    of = {"v": measure.total(measure.Events(events, time="at"), "v"),
+          "n": measure.count(measure.Events(short, time="at"))}  # fmt: skip
+    design = incr.Randomized(cluster=cluster)
+    spec = incr.Spec(control="a", metrics=[BASKET], design=design)
+    found = impact(exposures(con, measures=of), spec)
+    assert found.last_day == date(2025, 3, 3)
+    same(found, impact(exposures(con, end="2025-03-03"), spec))
 
 
 def test_a_total_reads_truth_values_and_passes_over_gaps_on_other_days(con):

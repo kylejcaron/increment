@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, fields
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from numbers import Number
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from incr.errors import (
     check_choice,
@@ -68,7 +68,7 @@ def _as_given(design: object) -> str:
 class Randomized:
     """Units, or whole clusters, were assigned to arms at random."""
 
-    allocation: Mapping[str, float] | None = field(default=None, hash=False)
+    allocation: Mapping[Any, float] | None = field(default=None, hash=False)
     # planned weight of every arm; only their proportions count. None: arm sizes are not checked
     # One of SCHEMES. Shares alone mean "independent": each unit, or cluster, drawn on its own at
     # shares that did not change. Arm sizes are checked, and looks allowed, under that one only.
@@ -91,7 +91,7 @@ class Encouragement:
     exclusion: str | None = None  # why encouragement works only through uptake, in your words
     one_sided: bool = False  # True: control had no way to take it up, and data must show none
     min_first_stage_z: float = 4.0  # uptake's z below which the effect on takers is withheld
-    allocation: Mapping[str, float] | None = field(default=None, hash=False)  # as in Randomized
+    allocation: Mapping[Any, float] | None = field(default=None, hash=False)  # as in Randomized
     scheme: str = "independent"
     cluster: str | None = None
 
@@ -116,7 +116,7 @@ class Encouragement:
 class Observational:
     """Units chose their arm; the covariates in `adjust` are declared to explain the choice."""
 
-    adjust: tuple[str, ...] = ()  # columns known before the choice; only "unadjusted" has none
+    adjust: Sequence[str] = ()  # columns known before the choice; only "unadjusted" has none
     method: str = "iptw"  # one of ADJUSTMENTS; the slope of "dml" is not the average effect
     missing: str = "refuse"  # what a missing covariate means: one of COVARIATES_MISSING
     min_overlap: float = 0.01  # the smallest chance of an arm that a unit may have
@@ -204,7 +204,7 @@ class Sequential:
     # asymptotic only: about how many units you expect in all, where the interval is narrowest.
     # An analysis needs it; sizing finds it
     baseline_rate: float | None = None  # exact only: control's rate you expect; it moves power only
-    segments: Mapping[str, tuple[str, ...]] | None = field(default=None, hash=False)
+    segments: Mapping[str, Sequence[Any]] | None = field(default=None, hash=False)
     # segment column -> its values, fixed before any outcome is read
     looks: int = 14  # looks planned; read only when sizing
 

@@ -11,8 +11,9 @@ from datetime import timedelta
 from incr.cells import Note
 from incr.errors import check_number
 from incr.metrics import written
-from incr.planning import Request, raised
-from incr.switchback.planning.closed import Design, Orders, Point, Sizes, Windows
+from incr.pilot import raised
+from incr.planning import Request
+from incr.switchback.planning.closed import Design, Point, Sizes
 from incr.switchback.planning.plan import Plan
 from incr.switchback.planning.spread import Baseline, baseline
 from incr.switchback.planning.unusable import (
@@ -244,30 +245,30 @@ def _plan(
         se=point.se,
         df=point.df,
         lasts=_time(request.baseline.cycle_length, design[1]),
-        notes=_notes(request.baseline.spreads[arm], point),
+        pilot_units=request.baseline.pilot_units,
+        pilot_cycles=request.baseline.pilot_cycles,
+        notes=_notes(request.baseline, point),
     )
 
 
-def _notes(spread: Orders | Windows, point: Point) -> tuple[Note, ...]:
+def _notes(base: Baseline, point: Point) -> tuple[Note, ...]:
     """Cautions about a power that stands: what the formula or its baseline leaves out."""
     if point.power is None:
         return ()
-    if isinstance(spread, Orders):
-        return _small_pilot(spread)
-    return _few_windows(point.windows)
+    return _few_windows(point.windows) if base.law.coin else _small_pilot(base)
 
 
-def _small_pilot(spread: Orders) -> tuple[Note, ...]:
+def _small_pilot(base: Baseline) -> tuple[Note, ...]:
     """How far off the noise of a small pilot can be, which is taken as measured."""
-    if spread.repeats is None or spread.repeats >= FEW_REPEATS:
+    repeats = base.pilot_cycles or base.pilot_units
+    if repeats is None or repeats >= FEW_REPEATS:
         return ()
-    factor = raised(1.0, spread.repeats - 1)
-    repeats = f"{spread.repeats} {'cycles' if spread.shared else 'units'}"
+    factor = raised(1.0, repeats - 1)
     message = (
-        f"the pilot had {repeats}: one such pilot in five shows so little of the noise that the "
+        f"the pilot had {repeats} {'cycles' if base.law.shared else 'units'}: one such pilot in five shows so little of the noise that the "
         f"size needed is more than {factor:.2g} times what it leads to"
     )
-    return (Note("small_pilot", message, details={"repeats": spread.repeats, "factor": factor}),)
+    return (Note("small_pilot", message, details={"repeats": repeats, "factor": factor}),)
 
 
 def _few_windows(windows: float) -> tuple[Note, ...]:

@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from fractions import Fraction
 from itertools import product
-from typing import NamedTuple, NoReturn
+from typing import Any, NamedTuple, NoReturn, Unpack
 
 from scipy import special
 
@@ -24,7 +24,7 @@ from incr.numerics import interval, root
 from incr.reading import read, source_of
 from incr.result import Result, ResultRow
 from incr.sample_ratio import SampleRatio, check_arms
-from incr.spec import Spec
+from incr.spec import Given, Spec
 from incr.summary import Summary
 from incr.tables import aligned, as_frame, as_text
 
@@ -111,7 +111,7 @@ class Impact:
 
     def to_frame(
         self, of: str = "rows", detail: str = "default", backend: str | None = None
-    ) -> object:
+    ) -> Any:
         """The `rows` or their `parts` as a dataframe, in the data's own library by default.
 
         The rows have twelve columns; `detail="full"` has every one.
@@ -168,7 +168,7 @@ def impact(
     *,
     metric: str | None = None,
     site_total: float | Mapping[str, float] | None = None,
-    **given: object,
+    **given: Unpack[Given],
 ) -> Impact:
     """What the whole site would have gained had each treatment arm gone to every enrolled unit.
 

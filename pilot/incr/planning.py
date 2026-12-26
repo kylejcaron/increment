@@ -1,7 +1,7 @@
 """Sizing an experiment before launch: the sample size, the power, or the smallest effect found.
 
 A `Baseline` says what a metric looks like before the experiment, typed or read from past units, and
-a `Spec` which test it will get. `closed_form.py` has the formulas and `exact_power.py` the
+a `Spec` which test it will get. `pilot.py` reads past units, `closed_form.py` has the formulas and `exact_power.py` the
 conversions decided from counts; a design or a metric with its own arithmetic is served by its unit.
 Section numbers are those of pilot/features/planning/method.md.
 """
@@ -9,17 +9,13 @@ Section numbers are those of pilot/features/planning/method.md.
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from fractions import Fraction
-from typing import NoReturn, TypedDict, Unpack
-
-import narwhals as nw
-import numpy as np
-from narwhals.dependencies import is_ibis_table
-from scipy import special
+from typing import Any, NoReturn, TypedDict, Unpack
 
 from incr import _units, exact_power
-from incr.cells import Note, Slice, Test
+from incr.cells import Note, Test
 from incr.closed_form import (
+    MOST_LIFT,
+    MOST_UNITS,
     NO_EFFECT,
     Arms,
     Effects,
@@ -29,28 +25,17 @@ from incr.closed_form import (
     lift_of,
     smallest_size,
 )
-from incr.columns import open_table
-from incr.compare import slope
-from incr.design import Randomized
+from incr.design import Randomized, Sequential
 from incr.errors import check_count, check_fraction, check_number, percent, refuse
-from incr.metrics import Metric, conversion, has_kind, written
-from incr.moments import Moments, covariance, mean
+from incr.metrics import Kinded, Metric, has_kind, written
 from incr.numerics import UNIT
+from incr.pilot import Pilot, fields_of, small_pilot
 from incr.plan import planned_test
-from incr.reading import read, source_of, summary_of
 from incr.spec import Spec
-from incr.summary import Summary
-from incr.table_checks import check_table, known_control
-from incr.unit_table import Table
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
-CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
-FEW_CLUSTERS = 30  # of a pilot, below which a plan is typically a quarter larger than needed
-MOST_ALIKE = 0.999  # the largest correlation within clusters read from data
-ALONE = "(all)"  # the one arm of a table without arms
-MOST_UNITS = 10**300  # that a float can still count in shares
 
 
 class Others(TypedDict, total=False):
@@ -83,7 +68,7 @@ class Baseline:
     icc: float | None = None
     cluster_size_cv: float = 0.0
     clusters_eligible: float | None = None  # of the clusters, those with an eligible unit
-    pilot_clusters: int | None = None  # that the variance was measured on, and raised for
+    pilot: Pilot | None = None  # the units it was read from; None: typed
 
     def __post_init__(self) -> None:
         """Refuse numbers that no metric has, in the order of the fields (§1.4)."""
@@ -170,12 +155,12 @@ class Baseline:
         # A rate's own spread goes without saying; one read from data is raised above it.
         if self.kind != "conversion" or self.variance != self.average * (1.0 - self.average):
             texts.append(f"sd={math.sqrt(self.variance):.6g}")
-        if self.pilot_clusters is not None:
-            measured = self.variance / raised(1.0, self.pilot_clusters - 1)
-            texts[-1] += f" ({math.sqrt(measured):.6g} measured)"
-        for one in fields(self)[3:]:
+            if self.pilot is not None:  # it was raised for how few they are
+                texts[-1] += f" ({math.sqrt(self.pilot.variance):.6g} measured)"
+        for one in fields(self)[3:-1]:
             if (value := getattr(self, one.name)) != one.default:
                 texts.append(f"{one.name}={value:.6g}")
+        texts += [f"{name}={count}" for name, count in _rests_on(self.pilot).items()]
         return f"Baseline({', '.join(texts)})"
 
     @property
@@ -210,6 +195,7 @@ class Baseline:
     @classmethod
     def ratio(
         cls,
+        *,
         numerator_mean: float,
         denominator_mean: float,
         numerator_sd: float,
@@ -246,9 +232,9 @@ class Baseline:
         metric: Metric,
         *,
         arm: str | None = None,
-        control: object = None,
+        control: str | float | None = None,
         unit: str | None = None,
-        design: object = None,
+        design: Kinded | None = None,
     ) -> "Baseline":
         """The baseline of past units, or of the control arm of an earlier experiment.
 
@@ -267,7 +253,16 @@ class Baseline:
         found = _unit((spec.design.kind, metric.kind), "baseline")
         if found is None and len(metric.covariates) > 1:
             found = _units.require("covariate", "baseline")
-        return found(data, metric, spec) if found else cls(**_from_units(data, metric, spec))
+        return found(data, metric, spec) if found else cls(**fields_of(data, metric, spec))
+
+
+def _rests_on(pilot: Pilot | None) -> dict[str, int]:
+    """What a pilot counts by, in the words that a baseline and a plan print."""
+    if pilot is None:
+        return {}
+    if pilot.clusters is None:
+        return {"pilot_units": pilot.units}
+    return {"pilot_clusters": pilot.clusters}
 
 
 def _typed(kind: str, average: object, variance: float, others: Mapping[str, object]) -> Baseline:
@@ -282,7 +277,8 @@ def _typed(kind: str, average: object, variance: float, others: Mapping[str, obj
 
 def _square(name: str, sd: object) -> float:
     """A standard deviation as a variance, refused when no float holds it."""
-    square = check_number(name, sd, above=0.0) ** 2
+    sd = check_number(name, sd, above=0.0)
+    square = sd * sd  # `**` would raise where this is infinite
     if not 0.0 < square < math.inf:
         route = "the mean and the sd divided by the same power of ten"
         refuse("not_representable", field=name, value=sd, route=route)
@@ -294,45 +290,45 @@ class Plan:
     """An experiment's sizes, the lift it is for, and the chance that its test finds that lift."""
 
     n_control: int  # units assigned
-    n_treatment: int  # with several treatment arms, in the smallest
-    other_arms: tuple[int, ...] = ()  # units in each of the other treatment arms, in declared order
+    n_treatment: int
+    arm: str | None = None  # with several treatment arms, the smallest, which `n_treatment` counts
+    other_arms: Mapping[str, int] = field(default_factory=dict, hash=False)  # the others' units
     lift: float
+    margin_lift: float | None = None  # the margin that the metric is tested against
     power: float
     alpha: float  # the level of this metric's test, after sharing with others
     alternative: str
-    basis: str = "asymptotic"
-    # how the power was found: "asymptotic" by formula; "exact" by summing over a conversion's
-    # counts; "lower_bound" when some counts were left out, so the power is at least this
-    power_upper: float | None = (
-        None  # what it is at most, given the counts left out; None by formula
-    )
     clusters_control: int | None = None  # None: units are assigned
     clusters_treatment: int | None = None
     eligible_control: int | None = None  # units expected in the analysis; None: all of them
     eligible_treatment: int | None = None
-    sequential: object = None  # for a plan of looks, the `Sequential` to declare
+    sequential: Sequential | None = None  # for a plan of looks, the `Sequential` to declare
     n_expected: int | None = None
     # with looks, the units enrolled on average when the experiment stops
     set_by: str | None = None
     # of a size: "error" when fewer units have the power but would give a lift too noisy to report;
-    # None: the power asked for
+    # "counts" when a conversion so rare is analysed only once all its counts are large; None: the
+    # power asked for
+    pilot_units: int | None = None  # what the baseline was read from; None: typed
+    pilot_clusters: int | None = None
     notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
     def n_total(self) -> int:
         """The units of the whole experiment, every arm of it."""
-        return self.n_control + self.n_treatment + sum(self.other_arms)
+        return self.n_control + self.n_treatment + sum(self.other_arms.values())
 
     def __repr__(self) -> str:
         """The plan, with the other arms, the clusters and whatever else there is."""
-        names = ["n_control", "n_treatment", "n_total", "n_expected", "lift", "power", "alpha"]
-        names += ["alternative", "other_arms", "clusters_control", "clusters_treatment"]
-        names += ["eligible_control", "eligible_treatment", "sequential", "set_by"]
+        names = ["n_control", "n_treatment", "arm", "other_arms", "n_total", "n_expected", "lift"]
+        names += ["margin_lift", "power", "alpha", "alternative"]
+        names += ["clusters_control", "clusters_treatment", "eligible_control"]
+        names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
         held = {name: getattr(self, name) for name in names}
         texts = {
             name: f"{name}={_text(value)}"
             for name, value in held.items()
-            if value not in (None, ())
+            if value not in (None, {})
         }
         texts["lift"] += f" ({percent(self.lift)})"  # a 5 typed for 5% is seen at once
         if self.n_expected is not None:  # an experiment with looks can stop before its last unit
@@ -358,7 +354,8 @@ class Request:
     baseline: object  # a `Baseline`, or a unit's value with its own `kind`
     test: Test  # its level, side and null
     share: float = 0.5  # treatment's, of the two arms
-    others: tuple[float, ...] = ()  # the other treatment arms' shares, over this one's
+    arm: str | None = None  # of several treatment arms, the one that is sized
+    others: Mapping[str, float] = field(default_factory=dict)  # the others' shares, over its own
     n_control: int | None = None  # one or both for "power" and "effect", None for "size"
     n_treatment: int | None = None
     units: object = None  # for a switchback, as given: its unit checks both
@@ -383,9 +380,9 @@ def sample_size(
     power: float = 0.8,
     alpha: float | None = None,
     alternative: str | None = None,
-    allocation: Mapping[str, float] | None = None,
-    units: object = None,
-    cycles: object = None,
+    allocation: Mapping[Any, float] | None = None,
+    units: int | None = None,
+    cycles: int | None = None,
 ) -> Plan:
     """The units needed to find a lift with the power asked for.
 
@@ -413,9 +410,9 @@ def power(
     n_treatment: int | None = None,
     alpha: float | None = None,
     alternative: str | None = None,
-    allocation: Mapping[str, float] | None = None,
-    units: object = None,
-    cycles: object = None,
+    allocation: Mapping[Any, float] | None = None,
+    units: int | None = None,
+    cycles: int | None = None,
 ) -> Plan:
     """The chance that arms of these sizes find a lift; the arm not given follows `allocation`.
 
@@ -439,9 +436,9 @@ def mde(
     power: float = 0.8,
     alpha: float | None = None,
     alternative: str | None = None,
-    allocation: Mapping[str, float] | None = None,
-    units: object = None,
-    cycles: object = None,
+    allocation: Mapping[Any, float] | None = None,
+    units: int | None = None,
+    cycles: int | None = None,
 ) -> Plan:
     """The smallest lift that arms of these sizes find with the power asked for.
 
@@ -462,7 +459,7 @@ def _asked(
     name: str | None,
     alpha: float | None,
     alternative: str | None,
-    allocation: Mapping[str, float] | None,
+    allocation: Mapping[Any, float] | None,
 ) -> dict[str, object]:
     """The parts that all three questions share, checked."""
     if not has_kind(baseline):
@@ -480,20 +477,19 @@ def _asked(
                 route = "spec.replace(by=None, sequential=<the same without segments=>)"
             value = getattr(spec, option)
             refuse("unsupported", field=option, value=value, route=route, reason=reason)
-    treatments, others = _treatments(baseline), ()
+    treatments = _treatments(baseline)
     if treatments:
-        share, arms = 0.5, len(treatments)
+        shares, arms = {}, len(treatments)
     else:
-        share, others = _shares_of_treatment(spec, allocation)
-        arms = 1 + len(others)
+        shares = _shares_of_treatment(spec, allocation)
+        arms = 1 + len(shares.get("others", ()))
     test = Test(spec.alpha, spec.alternative)
     if metric is not None:
         test = planned_test(metric, spec, arms)
         if test.side != "two-sided" and test.level >= 0.5:
             route, reason = "fdr=0.1", "a one-sided test needs a level below one half"
             refuse("out_of_range", field="fdr", value=spec.fdr, route=route, reason=reason)
-    asked = {"baseline": baseline, "test": test, "share": share, "others": others}
-    return asked | {"metric": metric, "spec": spec}
+    return shares | {"baseline": baseline, "test": test, "metric": metric, "spec": spec}
 
 
 def _metric(spec: Spec | None, name: str | None) -> Metric:
@@ -510,8 +506,9 @@ def _metric(spec: Spec | None, name: str | None) -> Metric:
     refuse(code, field="metric", value=name, allowed=tuple(metrics), route=route)
 
 
-def _shares_of_treatment(spec: Spec, allocation: object) -> tuple[float, tuple[float, ...]]:
-    """Treatment's share of its comparison with control, and the other treatment arms' over it.
+def _shares_of_treatment(spec: Spec, allocation: object) -> dict[str, object]:
+    """Treatment's share of its comparison with control, and with other treatment arms its name
+    and theirs, each with its share over treatment's.
 
     Of several treatment arms the smallest is sized: the others have at least its power.
     """
@@ -522,7 +519,7 @@ def _shares_of_treatment(spec: Spec, allocation: object) -> tuple[float, tuple[f
         refuse("conflicting_option", field="allocation", value=value, route=route, reason=reason)
     if planned is None:
         if allocation is None:
-            return 0.5, ()
+            return {}
         planned, control = Randomized(allocation=allocation).allocation, "control"
         if planned.keys() != {"control", "treatment"}:
             route = "allocation={'control': 0.5, 'treatment': 0.5}"
@@ -533,17 +530,23 @@ def _shares_of_treatment(spec: Spec, allocation: object) -> tuple[float, tuple[f
     elif (control := spec.control) is None:
         route, reason = "control='<the control arm>'", "the allocation does not say which arm it is"
         refuse("missing_option", field="control", value=None, route=route, reason=reason)
-    others = [share for arm, share in planned.items() if arm != control]
+    others = {arm: share for arm, share in planned.items() if arm != control}
     if not others:
         route = "allocation={..., '<a treatment arm>': 0.5}"
         refuse("invalid_option", field="allocation", value=planned, route=route)
-    least = min(others)
+    arm = min(others, key=others.get)
+    least = others.pop(arm)
     share = least / (planned[control] + least)
     if not 0.0 < share < 1.0:
         route = "allocation=<shares nearer each other>"
         refuse("out_of_range", field="allocation", value=planned, route=route)
-    others.remove(least)
-    return share, tuple(other / least for other in others)
+    if not others:
+        return {"share": share}
+    return {
+        "share": share,
+        "arm": arm,
+        "others": {name: one / least for name, one in others.items()},
+    }
 
 
 def _treatments(baseline: object) -> tuple[str, ...]:
@@ -587,7 +590,10 @@ def _effect(
             reason = "it is added to control's average, which has to stay above 0"
             refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
         return {"lift": lift_of(diff, baseline.average)}
-    return {"lift": check_number("lift", lift, above=-1.0)}
+    lift = check_number("lift", lift, above=-1.0)
+    if lift > MOST_LIFT:
+        refuse("out_of_range", field="lift", value=lift, route=f"lift=<at most {MOST_LIFT:g}>")
+    return {"lift": lift}
 
 
 def _sizes(n_control: object, n_treatment: object, allocation: object) -> dict[str, int]:
@@ -636,8 +642,8 @@ def answer(request: Request, model: Model) -> Plan:
     """The plan for a model: that of `model_for`, or one that a unit made of it."""
     if request.question == "size":
         shift = _shift(model, request)
-        arms, found = _size(model, request, shift)
-        plan = plan_for(request, arms, request.lift, found)
+        arms, found, set_by = _size(model, request, shift)
+        plan = replace(plan_for(request, arms, request.lift, found), set_by=set_by)
         fewer = arms.n_treatment - 1
         if model.guarded and fewer >= model.least:
             if Arms(model, model.control_beside(fewer), fewer).power(shift) >= model.target:
@@ -648,15 +654,13 @@ def answer(request: Request, model: Model) -> Plan:
         shift = _shift(model, request)
         found = exact_power.power(arms, shift) if model.counted else arms.power(shift)
         return plan_for(request, arms, request.lift, found)
-    effects = Effects(arms)
     try:
-        if model.counted:
-            effect, found = exact_power.smallest_effect(arms)
-        else:
-            effect, found = effects.smallest()
+        lift, found = (
+            exact_power.smallest_effect(arms) if model.counted else Effects(arms).smallest()
+        )
     except NoEffect as lost:
         refuse_effect(request, lost)
-    return plan_for(request, arms, effects.lift(effect), found)
+    return plan_for(request, arms, lift, found)
 
 
 def model_for(request: Request) -> Model:
@@ -669,13 +673,8 @@ def model_for(request: Request) -> Model:
     if test.scale == "diff":
         margin = metric.margin_diff
         route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
-        reason = (
-            "the analysis tests this margin whatever the size, but it cannot be sized yet; as a "
-        )
-        reason += (
-            "share of control's average it can, which is another test: it may need half or twice "
-        )
-        reason += "the units"
+        route += ", in the spec that you analyse with too, or metric=<another one>"
+        reason = "the analysis tests this margin whatever the size, but it cannot be sized yet"
         refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
     rate, adjusted = baseline.kind == "conversion", bool(baseline.rho)
     prior = method = None
@@ -701,6 +700,7 @@ def model_for(request: Request) -> Model:
         test=test,
         target=request.power or 0.8,
         share=request.share,
+        moves=not rate,
     )
     if rate and model.treated_rate(0.0, test.null) > 1:
         route = written(metric, f"margin_lift=<at most {1.0 / model.average - 1.0:.6g}>")
@@ -712,10 +712,11 @@ def model_for(request: Request) -> Model:
 
 def _check_fit(baseline: Baseline, metric: Metric, spec: Spec) -> None:
     """Refuse a baseline that describes another analysis than the one declared."""
-    if baseline.rho and not metric.adjusted:
-        route = f"{written(metric, "covariate='<column>'")} or a baseline without rho="
-        reason = f"{metric.name!r} is analysed without a covariate, so it gains nothing from one"
-        refuse("conflicting_option", field="rho", value=baseline.rho, route=route, reason=reason)
+    for name in ("rho", "absorbed"):
+        if (value := getattr(baseline, name)) and not metric.adjusted:
+            route = f"{written(metric, "covariate='<column>'")} or a baseline without {name}="
+            reason = f"{metric.name!r} is analysed without a covariate, so it gains nothing by one"
+            refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
     column = getattr(spec.design, "cluster", None)
     if column is not None and baseline.cluster_size is None:
         route = "a baseline with cluster_size= and icc="
@@ -739,8 +740,8 @@ def _shift(model: Model, request: Request) -> Shift:
     return shift
 
 
-def _size(model: Model, request: Request, shift: Shift) -> tuple[Arms, object]:
-    """The smallest arms with the power, and that power (§2.2)."""
+def _size(model: Model, request: Request, shift: Shift) -> tuple[Arms, object, str | None]:
+    """The smallest arms with the power, that power, and `Plan.set_by` (§2.2)."""
     lift = request.lift
     toward = {"greater": 1.0, "less": -1.0}.get(model.test.side, shift.distance)
     if not shift.distance * toward > 0.0:
@@ -757,11 +758,11 @@ def _size(model: Model, request: Request, shift: Shift) -> tuple[Arms, object]:
     elif model.counted:
         found = exact_power.smallest_size(model, lift, shift)
     else:
-        arms = smallest_size(model, lift, shift)
-        found = None if arms is None else (arms, arms.power(shift))
+        arms = smallest_size(model, shift)
+        found = None if arms is None else (arms, arms.power(shift), None)
     if found is None:
         route = "lift=<one further from the null> or power=<a lower one>"
-        reason = "no arms that can be counted find it"
+        reason = f"no arms of up to {MOST_UNITS:.0e} units find it"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
     return found
 
@@ -792,49 +793,32 @@ def _given_arms(model: Model, request: Request) -> Arms:
 
 def plan_for(request: Request, arms: Arms, lift: float, found: float | exact_power.Power) -> Plan:
     """The answer with the counts a user can act on."""
-    basis, upper = "asymptotic", None
-    if isinstance(found, exact_power.Power):
-        basis, upper = found.basis, None if found.basis == "asymptotic" else found.upper
-        found = found.power
+    baseline, null = request.baseline, request.test.null
     clusters = arms.clusters or (None, None)
     some = arms.model.eligible < 1.0
     eligible = map(round, arms.analysed) if some else (None, None)
     eligible_control, eligible_treatment = eligible
+    pilot = getattr(baseline, "pilot", None)
     return Plan(
         n_control=arms.n_control,
         n_treatment=arms.n_treatment,
+        arm=request.arm,
         # Rounded first, so that a share of 0.3 over 0.1 is three times as many and not one more.
-        other_arms=tuple(math.ceil(round(arms.n_treatment * one, 6)) for one in request.others),
+        other_arms={
+            arm: math.ceil(round(arms.n_treatment * one, 6)) for arm, one in request.others.items()
+        },
         lift=lift,
-        power=found,
+        margin_lift=abs(null) or None,
+        power=found.power if isinstance(found, exact_power.Power) else found,
         alpha=request.test.level,
         alternative=request.test.side,
-        basis=basis,
-        power_upper=upper,
         clusters_control=clusters[0],
         clusters_treatment=clusters[1],
         eligible_control=eligible_control,
         eligible_treatment=eligible_treatment,
-        notes=_small_pilot(getattr(request.baseline, "pilot_clusters", None)),
+        **_rests_on(pilot),
+        notes=small_pilot(baseline),
     )
-
-
-def _small_pilot(clusters: int | None) -> tuple[Note, ...]:
-    """How far off a plan can be whose noise was measured on few clusters."""
-    if clusters is None or clusters >= FEW_CLUSTERS:
-        return ()
-    df = clusters - 1
-    factor = raised(1.0, df)
-    # Of ten such pilots, one shows so much of the noise that less is enough, and one so little
-    # that more is needed.
-    low, high = (df / float(special.chdtri(df, tail)) / factor for tail in (0.1, 0.9))
-    message = (
-        f"the noise was measured on {clusters} clusters, and its variance is planned as "
-        f"{factor:.2g} times that: with eight such pilots in ten, the size needed is {low:.2g} to "
-        f"{high:.2g} times the one planned"
-    )
-    details = {"clusters": clusters, "factor": factor, "least": low, "most": high}
-    return (Note("small_pilot", message, details=details),)
 
 
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
@@ -851,227 +835,3 @@ def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
         reason=NO_EFFECT[lost.reason],
         details=details,
     )
-
-
-# A baseline from data (§1.3)
-
-
-def _from_units(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
-    """The fields of a baseline read from the control arm."""
-    clustered = getattr(spec.design, "cluster", None) is not None
-    uptake = getattr(spec.design, "uptake", None)
-    by_unit = clustered or uptake is not None
-    if isinstance(data, Summary):
-        if by_unit:
-            route = "data=<the table with one row per unit>"
-            reason = "a summary does not hold how units differ within clusters, nor who took up"
-            refuse("unsupported", field="data", value=data, route=route, reason=reason)
-        reading = read(data, spec)
-        found = _of_sums(metric, reading.control, reading.moments)
-        return found | taking_part(data, spec, reading.control)
-    if source_of(data) and not by_unit:
-        summary, control = _pilot_sums(data, spec)
-        found = _of_sums(metric, control, summary.moments)
-        return found | taking_part(summary, spec, control)
-    table, control = pilot_table(data, spec)
-    metric = table.metrics[0]  # a warehouse has its own rule for a unit without a value
-    if clustered:
-        found = _clustered(metric, table, control)
-    else:
-        found = _of_sums(metric, control, table.moments([metric], None))
-    found |= taking_part(data, spec, control)
-    return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
-
-
-def _of_sums(metric: Metric, control: str, sums: Mapping[Slice, Moments]) -> dict[str, object]:
-    return _unclustered(metric, control, {key.arm: held for key, held in sums.items()})
-
-
-def _pilot_sums(data: object, spec: Spec) -> tuple[Summary, str]:
-    """The sums of a table or log in a warehouse, taken there, and its control arm."""
-    data, spec = _with_arm(data, spec)
-    names = spec.names(data.declares if _is_log(data) else None)
-    summary = summary_of(data, spec)
-    return summary, known_control(names["control"], summary.arms.units, names["arm"])
-
-
-def _is_log(data: object) -> bool:
-    """Whether the data is a log in a warehouse, which names its own columns and its trigger."""
-    return source_of(data) is not None and not is_ibis_table(data)
-
-
-def _with_arm(data: object, spec: Spec) -> tuple[object, Spec]:
-    """A table without arms as one arm, which is its own control."""
-    uptake = getattr(spec.design, "uptake", None)
-    if spec.arm is not None or spec.control is not None or _is_log(data):
-        return data, spec
-    if uptake is not None or getattr(spec.design, "allocation", None) is not None:
-        route = "arm='<the column of each unit's arm>' and control='<the control arm>'"
-        reason = "the design tells arms apart, and a baseline is read from the control arm"
-        refuse("missing_option", field="arm", value=None, route=route, reason=reason)
-    frame = nw.from_native(data) if is_ibis_table(data) else open_table(data)
-    column = "(arm)"
-    data = frame.with_columns(nw.lit(ALONE).alias(column)).to_native()
-    return data, spec.replace(arm=column, control=ALONE)
-
-
-def taking_part(data: object, spec: Spec, control: str) -> dict[str, float]:
-    """The share of control's units, and of its clusters, that the trigger of a source picked."""
-    if not (isinstance(data, Summary) or _is_log(data)) or data.trigger is None:
-        return {}
-    summary = data if isinstance(data, Summary) else summary_of(data, spec)
-    every, picked = summary.arms, summary.trigger.arms
-    found = {"eligible": picked.units[control] / every.units[control]}
-    if every.clusters is not None:
-        found["cluster_size"] = every.units[control] / every.clusters[control]
-        found["clusters_eligible"] = picked.clusters[control] / every.clusters[control]
-    return found
-
-
-def pilot_table(data: object, spec: Spec) -> tuple[Table, str]:
-    """The checked table, with an uptake column as one more metric, and its control arm."""
-    data, spec = _with_arm(data, spec)
-    if word := source_of(data):
-        data, spec = _units.require(word, "units")(data, spec)
-    uptake = getattr(spec.design, "uptake", None)
-    if uptake is not None:
-        spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)")))
-    control = spec.names()["control"]
-    table = check_table(data, spec, {}, (), control=control)
-    # A boolean column spells its labels in lower case, whatever Python writes.
-    return table, control if control in table.arms else control.lower()
-
-
-def raised(variance: float, df: int) -> float:
-    """The upper confidence bound of a variance measured with that many degrees of freedom."""
-    return variance * df / float(special.chdtri(df, CONFIDENCE))
-
-
-def _unclustered(metric: Metric, control: str, arms: Mapping[str, Moments]) -> dict[str, object]:
-    """A baseline from sums: with a covariate, what it leaves of the variance (§1.3 steps 1-3)."""
-    held = arms[control]
-    _check_enough(metric, held.n, "units")
-    ratio = metric.kind == "ratio"
-    top, bottom = Fraction(mean(held)), Fraction(1)
-    if ratio:
-        bottom = Fraction(_positive_denominator(metric, mean(held, 1)))
-    by = top / bottom if ratio else Fraction(0)
-    weights = [Fraction(1), -by] if ratio else [Fraction(1)]
-    raw = _spread(held, weights)
-    found = {"kind": metric.kind, "average": _positive(metric, float(top / bottom))}
-    found["variance"] = raised(_varying(metric, float(raw / bottom**2)), held.n - 1)
-    if metric.adjusted:
-        x, every = len(weights), list(arms.values())
-        _check_enough(metric, min(one.n for one in every), "units", "every arm")
-        slopes = [slope(every, x, y) for y in range(x)]
-        if None in slopes:
-            _refuse_pilot(metric, "covariate", "the covariate is the same for every unit")
-        shared = sum(weight * Fraction(one) for weight, one in zip(weights, slopes, strict=True))
-        left = _spread(held, [*weights, -shared])
-        sizes = [
-            abs(a * b * _cov(held, i, j))
-            for i, a in enumerate(weights)
-            for j, b in enumerate(weights)
-        ]
-        if left <= Fraction((4.0 + math.sqrt(held.n)) * 2.0 * UNIT) * sum(sizes):
-            _refuse_pilot(metric, "covariate", "the covariate repeats the outcome")
-        found["rho"] = math.sqrt(max(0.0, 1.0 - float(left / raw)))
-    return found
-
-
-def _cov(moments: Moments, one: int, other: int) -> Fraction:
-    return Fraction(covariance(moments, one, other))
-
-
-def _spread(moments: Moments, weights: Sequence[Fraction]) -> Fraction:
-    """The variance of a weighted sum of the columns, exact in their covariances."""
-    return sum(
-        a * b * _cov(moments, i, j) for i, a in enumerate(weights) for j, b in enumerate(weights)
-    )
-
-
-def _clustered(metric: Metric, table: Table, control: str) -> dict[str, object]:
-    """A baseline from units in clusters, with how alike those of one cluster are (§1.3 step 4)."""
-    values = table.values(None, metric)
-    kept = (table.arm == table.arms.index(control)) & ~np.isnan(values[metric.outcome])
-    outcome = values[metric.outcome][kept]
-    _, cluster, sizes = np.unique(table.cluster[kept], return_inverse=True, return_counts=True)
-    n, count = len(outcome), len(sizes)
-    _check_enough(metric, count, "clusters")
-    if n == count:
-        _refuse_pilot(metric, "cluster", "no cluster of control has two units to compare")
-    average, bottom = outcome.mean(), 1.0
-    if metric.kind == "ratio":
-        denominator = values[metric.denominator][kept]
-        bottom = _positive_denominator(metric, denominator.mean())
-        average /= bottom
-        outcome = outcome - average * denominator
-    centre = outcome.mean()
-    means = np.bincount(cluster, weights=outcome) / sizes
-    between = float((sizes * (means - centre) ** 2).sum()) / (count - 1)
-    within = float(((outcome - means[cluster]) ** 2).sum()) / (n - count)
-    typical = (n - float((sizes**2).sum()) / n) / (count - 1)
-    icc = 0.0
-    if between > within:
-        icc = min((between - within) / (between + (typical - 1.0) * within), MOST_ALIKE)
-    variance = _varying(metric, float(outcome.var(ddof=1)) / bottom**2)
-    return {
-        "kind": metric.kind,
-        "average": _positive(metric, float(average)),
-        "variance": raised(variance, count - 1),
-        "cluster_size": n / count,
-        "icc": icc,
-        "cluster_size_cv": float(sizes.std() / sizes.mean()),
-        "pilot_clusters": count,
-    }
-
-
-def _uptake(table: Table, control: str) -> float:
-    """The share that took up because of the encouragement, the same in every treatment arm."""
-    took = table.columns(table.metrics[-1])[table.metrics[-1].outcome]
-    totals = np.bincount(table.arm, weights=took, minlength=len(table.arms))
-    units = table.count()
-    shares = {
-        arm: Fraction(int(total), units[arm]) for arm, total in zip(table.arms, totals, strict=True)
-    }
-    base = shares.pop(control)
-    gains = {arm: float(share - base) for arm, share in shares.items()}
-    if len(set(shares.values())) != 1:
-        reason = "the arms differ in how much they raise uptake"
-        route = "data=<the table with control and one treatment arm>"
-        value = table.metrics[-1].outcome
-        refuse(
-            "unsupported", field="uptake", value=value, route=route, reason=reason, details=gains
-        )
-    return next(iter(gains.values()))
-
-
-def _check_enough(metric: Metric, n: int, what: str, where: str = "control") -> None:
-    if n < 2:
-        _refuse_pilot(metric, "data", f"{where} needs two or more {what} with a value")
-
-
-def _varying(metric: Metric, variance: float) -> float:
-    if not variance > 0.0:
-        _refuse_pilot(metric, "data", "every unit has the same value")
-    return variance
-
-
-def _positive(metric: Metric, average: float) -> float:
-    if not average > 0.0:
-        _refuse_pilot(metric, "data", "a lift needs an average above 0")
-    if metric.kind == "conversion" and average >= 1.0:
-        _refuse_pilot(metric, "data", "every unit converted")
-    return average
-
-
-def _positive_denominator(metric: Metric, average: float) -> float:
-    if not average > 0.0:
-        _refuse_pilot(metric, "data", "a ratio needs a mean denominator above 0")
-    return average
-
-
-def _refuse_pilot(metric: Metric, field: str, reason: str) -> NoReturn:
-    """Refuse units that a baseline cannot be read from."""
-    route = "a typed baseline, such as incr.Baseline.mean(<mean>, <sd>), or data=<other units>"
-    refuse("out_of_range", field=field, value=metric.name, route=route, reason=reason)

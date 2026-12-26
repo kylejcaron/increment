@@ -32,7 +32,10 @@ ELSEWHERE = {
     "gain, and without any effect this comes up about half of the time",
     "no_gain": "no gain over the cost is expected, once the luck of choosing is taken out",
     "confirmed": "units ranked higher do gain more",
-    "target": "treat the units ranked highest: the ranking is confirmed",
+    "target": "treat the units the rule picks: the ranking is confirmed, and they are shown to gain "
+    "more than the cost",
+    "treat_nobody": "treat nobody: those ranked highest are shown to lose, or to gain less than the "
+    "cost",
     "treat_alike": "the ranking is not confirmed, so treat all units the same",
 }
 VERDICTS = {

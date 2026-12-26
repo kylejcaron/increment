@@ -10,7 +10,7 @@ from html import escape
 from os import PathLike
 from pathlib import Path
 from types import UnionType
-from typing import TYPE_CHECKING, NoReturn, get_args, get_origin
+from typing import Any, NoReturn, get_args, get_origin
 
 from incr import _units, cells, sample_ratio
 from incr.cells import NUMBERED, Day, Decision, Effect, Note, Row
@@ -20,9 +20,6 @@ from incr.metrics import Metric
 from incr.sample_ratio import SampleRatio
 from incr.spec import Spec, file_text, parse_file, write_file
 from incr.tables import aligned, as_frame, as_text
-
-if TYPE_CHECKING:
-    from incr.summary import Summary
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
 
@@ -152,7 +149,7 @@ class Result:
     unfilled: tuple[str, ...] = ()  # default columns the design never fills: left out of the frame
     look: Mapping[str, object] | None = None  # what the next look needs of this one; None: no look
 
-    def to_frame(self, detail: str = "default", backend: str | None = None) -> object:
+    def to_frame(self, detail: str = "default", backend: str | None = None) -> Any:
         """The rows as a dataframe, in the data's own library unless `backend` names another.
 
         The default has at most twelve columns; `detail="full"` has every one.
@@ -276,7 +273,7 @@ def _one_of(call: str, name: str, values: Sequence[str | None]) -> str:
 # Files
 
 
-def load(path: str | PathLike) -> "Spec | Result | Summary":
+def load(path: str | PathLike) -> Any:
     """The spec, the result, the summary or the targeting rule saved at a path."""
     saved = parse_file(Path(path).read_bytes(), str(path))
     if saved["holds"] == "summary":

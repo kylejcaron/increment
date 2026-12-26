@@ -24,7 +24,6 @@ from incr.sequential.boundary import Boundary, least
 from incr.sequential.counts import Counts
 
 MOST_LOOKS = 256  # beyond, more looks change a size by about 1%, and take seconds each
-MOST_COUNTED = 10**12  # units whose evidence, a difference of far larger sums, has digits left
 FAR = 1e9  # standard errors, at which the first look is certain to stop
 
 
@@ -93,14 +92,16 @@ def _gap(arms: Arms, shift: Shift) -> float:
     makes of control. One test at the end is planned on the log ratio, as it is analysed.
     """
     model, null = arms.model, 1.0 + arms.model.test.null
-    varies = 1.0  # treatment's variance, over control's
+    # Treatment's standard deviation, over control's: an increase multiplies every value, and a
+    # decrease takes the same from each, whichever needs more units.
+    spread = math.exp(max(shift.log_ratio, 0.0))
     if model.rate:
         treated = min(model.average * math.exp(shift.log_ratio), 1.0)
-        varies = treated * (1.0 - treated) / (model.average * (1.0 - model.average))
+        spread = math.sqrt(treated * (1.0 - treated) / (model.average * (1.0 - model.average)))
     control, treatment = arms.analysed
-    error = math.hypot(math.sqrt(varies / treatment), null / math.sqrt(control))
+    error = math.hypot(spread / math.sqrt(treatment), null / math.sqrt(control))
     scale = math.log(model.average) - math.log(model.variance) / 2.0
-    gap = null * math.expm1(min(shift.distance, LOG_LARGEST))
+    gap = null * math.expm1(shift.distance)
     return gap / error * math.exp(min(scale, LOG_LARGEST))
 
 
@@ -123,10 +124,6 @@ def _stop_by_counts(arms: Arms, shift: Shift, *, looks: int, expected: float | N
     Twice the evidence is the square of a nearly standard Normal less what the prior costs, a cost
     that the counts hardly move. So the cost sets the boundary and the square the drift.
     """
-    if (units := sum(arms.analysed)) > MOST_COUNTED:
-        route = "sequential=incr.Sequential(method='asymptotic')"
-        reason = f"the exact method is planned up to {MOST_COUNTED:.0e} units"
-        refuse("out_of_range", field="sequential", value=units, route=route, reason=reason)
     test, rate = arms.model.test, arms.model.average
     treated = min(rate * math.exp(shift.log_ratio), 1.0)
     at_truth = Test(test.level, null=treated / rate - 1.0)

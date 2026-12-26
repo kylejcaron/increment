@@ -25,6 +25,12 @@ ROLES = {
     "secondary": "Secondary metrics",
     None: "Other metrics, which decide nothing",
 }
+# Who, how "pass" and "do" end for them, and whom no decision is for.
+VERDICTS = {
+    "pass": "{0} pass{1} the plan.",
+    "block": "{0} {2} not pass the plan.",
+    "not_evaluated": "The plan gives no decision{3}.",
+}
 
 
 def answer(page: Page) -> Section:
@@ -33,27 +39,48 @@ def answer(page: Page) -> Section:
     if whole is None:
         text = "This page has no overall result, so it holds no decision."
         return Section("answer", "Answer", h("p", text, class_="verdict open"))
-    verdict, why = whole.decision.verdict, whole.decision.reasons
-    judged = any(metric.role == "primary" for metric in whole.spec.metrics)
-    more = "" if whole.spec.sequential is None else " yet"  # a look may be followed by another
-    unsettled = {"primary_inconclusive", "guardrail_inconclusive"}
-    harm = {*why} - unsettled or any(map(page.words.adverse, whole.rows))
-    tone, text = {
-        "pass": ("good", "The experiment passes its plan."),
-        "block": ("bad" if harm else "open", f"The experiment does not pass its plan{more}."),
-        "not_evaluated": ("open", "The plan gives no decision."),
-    }[verdict]
-    if not judged:
+    decision, arms = whole.decision, whole.decision.arms
+    # Those that pass first; two that pass are not ranked, for no test compared them.
+    order = sorted(arms, key=lambda arm: arms[arm].verdict != "pass")
+    if not any(metric.role == "primary" for metric in whole.spec.metrics):
         text = "No metric is declared primary, so this page shows results and no decision."
-        tone = "open"
+        said = [h("p", text, class_="verdict open")]
+    elif len(arms) > 1:
+        alike: dict[tuple, list[str]] = {}
+        for arm in order:
+            alike.setdefault((arms[arm].verdict, arms[arm].reasons), []).append(arm)
+        said = [part for some in alike.values() for part in _verdict(page, arms[some[0]], some)]
+        text = VERDICTS[decision.verdict].format("The experiment as a whole", "es", "does", "")
+        said.append(h("p", h("strong", text), " It passes only when every arm does."))
+    else:
+        said = _verdict(page, decision)
     lead = [row for row in whole.rows if _leads(row)]
+    if order:  # a result of one part of the units has no verdict by arm
+        lead.sort(key=lambda row: order.index(row.arm))
     parts = [
-        h("p", text, class_=f"verdict {tone}"),
-        listed(map(incr.explain, why or [verdict])) if judged else None,
+        *said,
         h("div", *(_headline(page, row) for row in lead), class_="headlines") if lead else None,
         *_alarms(page, whole),
     ]
     return Section("answer", "Answer", joined(parts))
+
+
+def _verdict(page: Page, decided: object, arms: Sequence[str] = ()) -> list[Html | None]:
+    """The verdict of the experiment, or of arms that share it, in words and why."""
+    whole = page.views.whole
+    rows = [row for row in whole.rows if not arms or row.arm in arms]
+    unsettled = {"primary_inconclusive", "guardrail_inconclusive"}
+    harm = {*decided.reasons} - unsettled or any(map(page.words.adverse, rows))
+    tone = {"pass": "good", "block": "bad" if harm else "open"}.get(decided.verdict, "open")
+    who, verb = (
+        listing(arms) if arms else "The experiment",
+        ("", "do") if arms[1:] else ("es", "does"),
+    )
+    text = VERDICTS[decided.verdict].format(who, *verb, f" for {who}" if arms else "")
+    if whole.spec.sequential is not None and decided.verdict == "block":
+        text = f"{text[:-1]} yet."  # a look may be followed by another
+    why = listed(map(incr.explain, decided.reasons or [decided.verdict]))
+    return [h("p", text, class_=f"verdict {tone}"), why]
 
 
 def _leads(row: "ResultRow") -> bool:
@@ -132,9 +159,12 @@ def _how_to_read(result: incr.Result) -> Html:
     if any(row.scale == "lift" for row in rows):
         said.append("A lift is relative to control: +5% means 5% more than control's value.")
     if any(row.role == "guardrail" for row in rows):
-        text = "A guardrail is tested on one side, for staying within its margin, the dashed line. "
-        said.append(text + "It can pass while the metric gets a little worse.")
-    if any(row.alternative in ("greater", "less") for row in rows):
+        text = (
+            "A guardrail is judged against its margin, the dashed line: within it when the whole "
+        )
+        text += "interval stays on the good side, worse when all of it lies beyond. "
+        said.append(text + "It can be within its margin while the metric gets a little worse.")
+    if any(row.alternative in ("greater", "less") for row in rows if row.role != "guardrail"):
         text = (
             "A test for one side rests on one end of its interval: the lower if it asks for more "
         )

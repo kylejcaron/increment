@@ -2,13 +2,12 @@
 that is likely enough.
 
 A plan compares the logarithms of two arms' means. The estimate is Normal around the true log ratio,
-or Student over clusters. A mean keeps control's variance in treatment; a rate has the variance of
-its own value there. Section numbers are those of pilot/features/planning/method.md.
+or Student over clusters. An increase multiplies the spread of a mean too, and a decrease leaves it,
+whichever needs more units; a rate has the variance of its own value. Section numbers are those of pilot/features/planning/method.md.
 """
 
 import math
 import struct
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -22,14 +21,14 @@ from incr.cells import Test
 from incr.compare import UNRELIABLE
 from incr.numerics import LOG_LARGEST, critical
 
-LARGEST = sys.float_info.max
+MOST_UNITS = 10**12  # in an arm: nothing larger is planned
+MOST_LIFT = 1e6  # nor a lift beyond this
 
 # Why no effect is the answer: the words of `NoEffect.reason`.
 NO_EFFECT = {
     "at_or_below_null_power": "the test rejects this often when nothing changed",
     "unattainable": "no effect in this direction is found that often by arms this small",
-    "unrepresentable": "the lift that would be found that often has no number",
-    "numerical_resolution": "the answer cannot be told from the null in floating point",
+    "numerical_resolution": "the counts that can be summed do not tell where the power is reached",
     "unreliable_lift": "the lift would be too noisy for the analysis to report",
 }
 
@@ -74,6 +73,9 @@ class Model:
     rising: bool = False
     # Whether a larger decrease is always easier to find. By the log ratio it is not: past
     # `Effects.peak` its own error grows faster than the effect
+    moves: bool = (
+        False  # whether an arm's error follows its observed mean, as a mean's and ratio's do
+    )
 
     @property
     def least(self) -> int:
@@ -82,11 +84,11 @@ class Model:
 
     def control_beside(self, n_treatment: int) -> int:
         """Control's units for treatment's, in the planned shares."""
-        return max(self.least, math.ceil(n_treatment * (1.0 - self.share) / self.share))
+        return max(self.least, _up(n_treatment * (1.0 - self.share) / self.share))
 
     def treatment_beside(self, n_control: int) -> int:
         """Treatment's units for control's, in the planned shares."""
-        return max(self.least, math.ceil(n_control * self.share / (1.0 - self.share)))
+        return max(self.least, _up(n_control * self.share / (1.0 - self.share)))
 
     def shift(self, lift: float) -> Shift | None:
         """Where a lift among the units that take up puts treatment; None for a rate above 1."""
@@ -112,6 +114,11 @@ class Model:
             return None
         highest = -math.log(self.average)
         return shift._replace(log_ratio=highest if mean == 1 else min(shift.log_ratio, highest))
+
+
+def _up(units: float) -> int:
+    """The next whole number, where 400 and a rounding error is 400."""
+    return math.ceil(round(units, 6))
 
 
 def _written(value: float) -> Fraction:
@@ -179,10 +186,41 @@ class Arms:
         if self.model.chance is not None:
             return self.model.chance(self, shift)
         away = self.away(shift)
+        if self.model.moves:
+            away = self._at_the_edge(shift, away)
         return chance(away, self.model.test, self.df) if away else self.model.test.level
+
+    def _at_the_edge(self, shift: Shift, away: float) -> float:
+        """`away` where it is less by the error that the analysis has when it just rejects.
+
+        That error comes from the means observed, and at the edge of rejecting the effect is seen
+        smaller than it is: a small treatment arm that falls short has a larger error than planned.
+        """
+        beyond = critical(self.model.test.tail, self.df)
+        if not beyond < abs(away) < math.inf:
+            return away
+        control, treatment = (math.exp(one) for one in self.log_variances(shift.log_ratio))
+        variance, full = control + treatment, abs(shift.distance)
+        way = 2.0 * math.copysign(1.0, shift.distance) / variance
+
+        def error(short: float) -> float:  # when the effect is seen this much smaller than it is
+            moved = treatment * way * short, -control * way * short
+            if max(moved) > LOG_LARGEST:
+                return math.inf
+            return math.sqrt(treatment * math.exp(moved[0]) + control * math.exp(moved[1]))
+
+        low, high = 0.0, full  # the shortfall at which the effect seen is `beyond` errors
+        for _ in range(50):
+            middle = (low + high) / 2.0
+            low, high = (low, middle) if full - middle < beyond * error(middle) else (middle, high)
+        return math.copysign(min(abs(away), beyond + low / math.sqrt(variance)), away)
 
     def log_variance(self, log_ratio: float) -> float:
         """The logarithm of the variance of the log ratio (§2.1 step 3)."""
+        return float(np.logaddexp(*self.log_variances(log_ratio)))
+
+    def log_variances(self, log_ratio: float) -> tuple[float, float]:
+        """The logarithms of what control and treatment add to it."""
         model = self.model
         control, treatment = map(math.log, self.analysed)
         unit = math.log(model.variance) - 2.0 * math.log(model.average)
@@ -190,25 +228,26 @@ class Arms:
             log_rate = math.log(model.average) + log_ratio
             spread = _log_complement(log_rate) - log_ratio - math.log1p(-model.average)
         else:
-            spread = -2.0 * log_ratio
-        return float(np.logaddexp(unit + spread - treatment, unit - control))
+            spread = _spread(log_ratio)
+        return unit - control, unit + spread - treatment
 
-    def reported(self, mean: float) -> bool:
-        """Whether the analysis would report the lift when treatment has this mean (§2.4)."""
-        return not self.model.guarded or self.error(mean) < UNRELIABLE
+    def reported(self, shift: Shift) -> bool:
+        """Whether the analysis would report the lift (§2.4)."""
+        return not self.model.guarded or self.error(shift) < UNRELIABLE
 
-    def error(self, mean: float) -> float:
-        """The standard error of the log ratio as the analysis reads it from the arms' means."""
-        model = self.model
-        variance = model.variance
-        if model.rate:
-            mean = min(mean, 1.0)
-            variance *= mean * (1.0 - mean) / (model.average * (1.0 - model.average))
-        control, treatment = self.analysed
-        return math.hypot(
-            _log_error(variance, mean, treatment),
-            _log_error(model.variance, model.average, control),
-        )
+    def error(self, shift: Shift) -> float:
+        """The standard error of the log ratio."""
+        half = self.log_variance(shift.log_ratio) / 2.0
+        return math.exp(half) if half < LOG_LARGEST else math.inf
+
+
+def _spread(log_ratio: float) -> float:
+    """The log variance of treatment's values over their squared mean, less that of control's.
+
+    A lift that multiplies every value leaves it as it is. Were the same amount added to each, it
+    would fall; a decrease is planned so, as that needs more units.
+    """
+    return max(0.0, -2.0 * log_ratio)
 
 
 def _whole(clusters: int, taking_part: float) -> int:
@@ -218,15 +257,6 @@ def _whole(clusters: int, taking_part: float) -> int:
     rounding = math.ulp(exact) + clusters * math.ulp(taking_part)
     rounding += taking_part * math.ulp(float(clusters))
     return near if abs(exact - near) <= rounding else math.floor(exact)
-
-
-def _log_error(variance: float, mean: float, units: float) -> float:
-    if variance == 0.0:
-        return 0.0
-    if mean <= 0.0:
-        return math.inf
-    half = (math.log(variance) - math.log(units) - 2.0 * math.log(mean)) / 2.0
-    return math.exp(half) if half < LOG_LARGEST else math.inf
 
 
 def chance(away: float, test: Test, df: float | None) -> float:
@@ -294,12 +324,11 @@ def _gauss() -> tuple[np.ndarray, np.ndarray]:
 # The smallest size (§2.2)
 
 
-def smallest_size(model: Model, lift: float, shift: Shift) -> Arms | None:
+def smallest_size(model: Model, shift: Shift) -> Arms | None:
     """The fewest units with the power asked for and a lift the analysis reports; None: none have.
 
     Both improve as the arms grow, so the first size that passes ends the search.
     """
-    mean = model.average * (1.0 + lift * model.uptake)
 
     def arms(n_treatment: int) -> Arms:
         return Arms(model, model.control_beside(n_treatment), n_treatment)
@@ -308,13 +337,13 @@ def smallest_size(model: Model, lift: float, shift: Shift) -> Arms | None:
         found = arms(n_treatment)
         if found.df is not None and found.df < 1:
             return False
-        return found.power(shift) >= model.target and found.reported(mean)
+        return found.power(shift) >= model.target and found.reported(shift)
 
-    most = math.floor(LARGEST * min(model.share, 1.0 - model.share))
+    most = math.floor(MOST_UNITS * min(model.share, 1.0 - model.share))
     reach = abs(critical(model.test.tail, None) + float(special.ndtri(model.target)))
     unit = Arms(model, 1, 1).log_variance(shift.log_ratio) - math.log(max(model.share, 0.5))
     guess = unit + 2.0 * (math.log(max(reach, 1e-3)) - math.log(abs(shift.distance)))
-    start = min(max(int(math.exp(min(guess, LOG_LARGEST))), model.least), most)
+    start = min(max(int(math.exp(min(guess, 50.0))), model.least), most)
     found = first_whole(enough, start, model.least, most)
     return None if found is None else arms(found)
 
@@ -343,121 +372,62 @@ def first_whole(ok: Callable[[int], bool], start: int, least: int, most: int) ->
 
 
 class Effects:
-    """The effects that arms can be asked to find, from the null outwards.
-
-    An effect here is relative to the null: 0 is the null itself. `lift` gives the lift it is.
-    """
+    """The lifts that arms can be asked to find, from the null outwards."""
 
     def __init__(self, arms: Arms) -> None:
         self.arms, self.model = arms, arms.model
         model = arms.model
         self.sign = -1 if model.test.side == "less" else 1
         self.log_null = math.log1p(model.test.null)
-        # The log ratio when every unit that takes up falls to zero.
-        self.log_floor = math.log1p(-model.uptake) if model.uptake < 1.0 else -math.inf
+        # The null as a lift among the units that take up; a decrease of all there is comes nearest
+        # to a null below everything that so little uptake can reach.
+        self.nearest = max(model.test.null / model.uptake, math.nextafter(-1.0, 0.0))
+        if self.nearest > MOST_LIFT or (self.sign < 0 and model.test.null <= -model.uptake):
+            self.refuse("unattainable")
 
-    def lift(self, effect: float) -> float:
-        """The lift among the units that take up."""
-        null, uptake = self.model.test.null, self.model.uptake
-        return effect if null == 0.0 else (null + (1.0 + null) * (effect * uptake)) / uptake
-
-    def shift(self, effect: float) -> Shift | None:
-        """Where an effect puts treatment; None for one that no lift expresses (§2.3)."""
-        if not math.isfinite(effect) or effect <= -1.0 or effect * self.sign < 0.0:
-            return None
-        if effect == 0.0 or self.model.test.null == 0.0:
-            return self._from_null(effect)
-        lift = self.lift(effect)
-        if not math.isfinite(lift) or lift <= -1.0:
-            return None
-        found = self.model.shift(lift)  # as the same lift asked for by itself
-        if found is None:
-            return self._from_null(0.0) if self.sign < 0 else None
-        if found.log_ratio >= LOG_LARGEST:
-            return None
-        return self._from_null(0.0) if self.sign * found.distance < 0.0 else found
-
-    def _from_null(self, effect: float) -> Shift | None:
-        distance = math.log1p(effect * self.model.uptake)
-        log_ratio = self.log_null + distance
-        if log_ratio >= LOG_LARGEST:
-            return None
-        lift = math.expm1(log_ratio) / self.model.uptake if effect else self.lift(0.0)
-        if not math.isfinite(lift) or lift <= -1.0:
-            return None
-        mean = self.model.treated_rate(effect, self.model.test.null)
-        return self.model.bounded(Shift(log_ratio, distance), mean)
-
-    def power(self, effect: float) -> float:
-        """The power against an effect that has a shift."""
-        return self.arms.power(self.shift(effect))
-
-    def at_distance(self, distance: float) -> float:
-        """The power at a log distance below the null, whether or not a lift expresses it."""
-        return self.arms.power(Shift(self.log_null - distance, -distance))
+    def power(self, lift: float) -> float:
+        """The power against a lift that treatment can have."""
+        return self.arms.power(self.model.shift(lift))
 
     def smallest(self) -> tuple[float, float]:
-        """The first effect found as often as asked and reported by the analysis, and its power."""
-        nearest = self.nearest()
-        found = self.power(nearest)
-        if found >= self.model.target:
-            if nearest == 0.0:
-                self.refuse("at_or_below_null_power", reached=found)
-            return self._reported(nearest)
-        farthest = self._best(nearest)
-        return self._reported(first_float(nearest, farthest, self._enough))
+        """The first lift found as often as asked and reported by the analysis, and its power."""
+        lift = self.nearest
+        if (found := self.power(lift)) >= self.model.target:
+            self.check_null(found)
+        else:
+            lift = first_float(lift, self._best(), lambda one: self.power(one) >= self.model.target)
+        shift = self.model.shift(lift)
+        if not self.arms.reported(shift):  # nor is a larger one: no error falls as the lift grows
+            self.refuse("unreliable_lift", error=self.arms.error(shift))
+        return lift, self.power(lift)
 
-    def _enough(self, effect: float) -> bool:
-        return self.shift(effect) is not None and self.power(effect) >= self.model.target
+    def check_null(self, reached: float) -> None:
+        """Refuse when the null itself is rejected as often as asked."""
+        if self.nearest == self.model.test.null / self.model.uptake:
+            self.refuse("at_or_below_null_power", reached=reached)
 
-    def nearest(self) -> float:
-        """The admissible effect closest to the null: the null itself wherever a lift says it."""
-        if self.shift(0.0) is not None:
-            return 0.0
-        if self.log_null > self.log_floor:  # the null's own lift among takers is past the floats
-            edge = math.nextafter(-1.0, 0.0)
-            if self.sign > 0 or self.shift(edge) is None:
-                self.refuse("unrepresentable")
-            found = first_float(0.0, edge, lambda one: self.shift(one) is not None)
-            self.check_skipped(-math.log1p(math.nextafter(found, 0.0) * self.model.uptake))
-            return found
-        # The null lies below everything that so little uptake can reach.
-        low = self.log_floor - self.log_null
-        high = math.log1p(self.model.uptake * LARGEST) - self.log_null
-        if self.model.rate:
-            high = min(high, -math.log(self.model.average) - self.log_null)
-        if self.sign < 0 or high <= low:
-            self.refuse("unattainable", limit="empty_admissible_direction")
-        span = min(1.0, (high - low) / 2.0)
-        for _ in range(64):
-            inside = math.expm1(low + span) / self.model.uptake
-            if self.shift(inside) is not None:
-                return first_float(0.0, inside, lambda one: self.shift(one) is not None)
-            span /= 2.0
-        self.refuse("unrepresentable")
-
-    def check_skipped(self, distance: float) -> None:
-        """Refuse when an effect that no lift expresses, up to this distance, is found already."""
-        if self.at_distance(min(distance, self.peak())) >= self.model.target:
-            self.refuse("unrepresentable")
-
-    def farthest(self, inside: float) -> float:
-        """The last effect that a lift expresses."""
-        end = math.inf if self.sign > 0 else -1.0
-        return first_float(end, inside, lambda one: self.shift(one) is not None)
+    def farthest(self) -> float:
+        """The last lift that is tried."""
+        if self.sign < 0:
+            return math.nextafter(-1.0, 0.0)
+        if not self.model.rate:
+            return MOST_LIFT
+        return first_float(MOST_LIFT, self.nearest, lambda one: self.model.shift(one) is not None)
 
     def peak(self) -> float:
         """The log distance at which a decrease is easiest to find: beyond, noise grows faster.
 
         Along a distance d the variance is A e^(rd) + B, and the peak d solves
-        e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W.
+        e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W. Above control's own mean the variance of
+        a mean is constant, so the peak is not there.
         """
         if self.model.rising:
             return math.inf
         control, treatment = map(math.log, self.arms.analysed)
         if not self.model.rate:
             log_ratio = treatment - control + 2.0 * self.log_null
-            return (2.0 + float(special.wrightomega(log_ratio + math.log(2.0) - 2.0))) / 2.0
+            found = (2.0 + float(special.wrightomega(log_ratio + math.log(2.0) - 2.0))) / 2.0
+            return max(found, self.log_null)
         log_average = math.log(self.model.average)
         gap = math.log1p(-self.model.average) + treatment - log_average - control
         log_rate = log_average + self.log_null
@@ -466,58 +436,15 @@ class Effects:
             return 2.0 + float(special.wrightomega(log_ratio + math.log(2.0) - 2.0))
         return 2.0 + float(special.lambertw(2.0 * math.exp(log_rate - 2.0) * math.expm1(gap)).real)
 
-    def _best(self, nearest: float) -> float:
-        """The effect found most often, refused when that is not often enough (§2.3 step 3)."""
-        last = self.farthest(nearest)
-        target = self.model.target
-        if self.sign > 0:
-            most = self.power(last)
-            if most >= target:
-                return last
-            if not self.model.rate:
-                self.refuse("unrepresentable")
-            highest = -math.log(self.model.average)
-            if self.arms.power(Shift(highest, highest - self.log_null)) >= target:
-                self.refuse("unrepresentable")
-            self.refuse("unattainable", limit="bounded_rate_ceiling", reached=most)
-        peak, best = self.peak(), last
-        if peak < -self.shift(last).distance:
-            at_peak = math.expm1(-peak) / self.model.uptake
-            best = at_peak if self.shift(at_peak) is not None else last
-        if self.power(best) < target:
-            wall = min(-self.log_floor, self.log_null - self.log_floor)
-            most = self.at_distance(min(peak, wall))
-            if most >= target:
-                self.refuse("unrepresentable")
-            limit = "noncentrality_peak" if peak < wall else "relative_lift_floor"
-            self.refuse("unattainable", limit=limit, reached=most)
+    def _best(self) -> float:
+        """The lift found most often, refused when that is not often enough (§2.3 step 3)."""
+        best = self.farthest()
+        if self.sign < 0:  # past the peak a larger decrease is harder to find
+            at_peak = math.expm1(self.log_null - self.peak()) / self.model.uptake
+            best = max(best, at_peak)
+        if (most := self.power(best)) < self.model.target:
+            self.refuse("unattainable", reached=most)
         return best
-
-    def _mean(self, effect: float) -> float:
-        """Treatment's mean, with the operations in the order that §2.4 gives."""
-        average, null, uptake = self.model.average, self.model.test.null, self.model.uptake
-        if effect == 0.0 or null == 0.0:
-            return average * ((1.0 + null) * (1.0 + effect * uptake))
-        return average * (1.0 + self.lift(effect) * uptake)
-
-    def _reported(self, effect: float) -> tuple[float, float]:
-        """The effect, or the first one after it whose lift the analysis does not withhold (§2.4)."""
-
-        def fine(one: float) -> bool:
-            return self._enough(one) and self.arms.reported(self._mean(one))
-
-        if not self.arms.reported(self._mean(effect)):
-            last = self.farthest(effect) if self.sign > 0 else effect
-            if self.sign < 0 or not fine(last):
-                self.refuse("unreliable_lift", error=self.arms.error(self._mean(last)))
-            effect = first_float(effect, last, fine)
-        self.check_resolved(effect)
-        return effect, self.power(effect)
-
-    def check_resolved(self, effect: float) -> None:
-        """Refuse an answer whose lift is the null's own: rounding gave it its power (§2.3)."""
-        if self.model.test.null != 0.0 and self.lift(effect) == self.lift(0.0):
-            self.refuse("numerical_resolution")
 
     def refuse(self, reason: str, **details: object) -> NoReturn:
         """Say that no effect is the answer."""

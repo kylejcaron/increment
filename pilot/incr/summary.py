@@ -56,6 +56,8 @@ class Summary:
     notes: tuple[Note, ...] = ()  # what the source has to say of the units it left out
     source: str | None = None  # as in `Reading`
     trigger: Trigger | None = None
+    waiting: Mapping[Slice, int] = field(default_factory=dict)
+    # metric and arm -> units without a value only because their window is not over
 
     @classmethod
     def from_stats(
@@ -182,6 +184,11 @@ def _largest(sums: Mapping[Slice, Moments]) -> dict[str, int]:
     return dict(sorted(found.items()))
 
 
+def units_of(sums: Moments) -> int:
+    """The units that sums are of, also when they are kept by cluster."""
+    return sums.n if sums.units is None else sums.units
+
+
 def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
     """The column of who took up an encouragement, and the days in which it counts."""
     column = getattr(spec.design, "uptake", None)
@@ -245,6 +252,12 @@ def _check_whole(summary: Summary) -> None:
     for name, arm in product(metrics, there):
         if Slice(name, arm) not in summary.moments:
             raise ValueError(f"it lacks the sums of the metric {name!r} in the arm {arm!r}")
+    told = (summary.trigger or summary).arms.units
+    for key, units in summary.waiting.items():
+        sums = summary.moments.get(key)
+        whole = sums is not None and (key.segment, key.date) == (None, None)
+        if not whole or not 0 <= units <= told.get(key.arm, 0) - units_of(sums):
+            raise ValueError(f"no table has so many units waiting of the metric {key.metric!r}")
 
 
 def _possible(sums: Moments) -> bool:

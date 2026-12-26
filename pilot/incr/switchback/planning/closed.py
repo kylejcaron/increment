@@ -82,7 +82,6 @@ class Orders:
     by_cycle: Noise | None = None  # of one cycle about its unit's mean; None: it is not known
     level: float | None = None  # control's average, above 0; None: no lift is planned
     effects: tuple[float, float] = (-math.inf, math.inf)  # that keep a rate between 0 and 1
-    repeats: int | None = None  # in the pilot; None: typed
 
     def at_design(self, design: Design, diff: float, test: Test) -> Point:
         """The power against an effect, which includes that a shared schedule is usable (§2.1.1)."""

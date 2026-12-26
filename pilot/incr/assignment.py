@@ -163,7 +163,7 @@ class _Range(NamedTuple):
     experiment: _Experiment
 
 
-def compile(config: dict[str, object]) -> Compiled:
+def compile(config: Mapping[str, object]) -> Compiled:
     """Check a decoded configuration, protocol 1, and return what answers `assign` and `holdout`.
 
     It names a `revision`, `experiments` (`key`, `enrollment_bps`, `arms` of `key` and

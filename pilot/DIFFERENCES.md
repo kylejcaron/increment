@@ -66,6 +66,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | have a control average below zero | a lift with its sign turned | no lift; the difference is shown and tested |
 | have an arm with one unit or one cluster | the call is refused, or one method answers from a single unit | that row gives its reason |
+| have arms in which nothing varies | an estimate alone, without a word | no numbers, reason `zero_variance` |
 | compare with few clusters | intervals from a Normal curve hold 77 to 80% of the time at 6 clusters, instead of 95% | from Student's t, with one degree of freedom less than clusters: 87 to 90%, and a note below 40 |
 | have units with almost no chance of an arm | the message offers a smaller limit, whose intervals hold 64 to 77% of the time | it offers to leave such units out |
 
@@ -73,8 +74,9 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 
 | You | Today | Here |
 |---|---|---|
-| look from the second unit on with the large-sample method | up to 18% false alarms instead of 5% | no verdict before 20 units in each arm; a note for skewed data with unequal shares |
+| look from the second unit on with the large-sample method | up to 18% false alarms instead of 5% | no verdict before 20 units in each arm, or more at a stricter level: 40 at 0.5%, 80 at 0.05% |
 | continue a saved look after changing a cap, or the units it had used | often accepted without a word | refused |
+| have units in a segment that the plan does not name | nothing is said, so a misspelled segment stays empty | the note `unplanned_segments` |
 
 ### Sizes and power
 
@@ -83,8 +85,12 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | size from a pilot whose covariate served only a second, secondary method | sized as if the covariate decided: 544 units where 1,944 are needed | sized for the test that decides |
 | load a saved pilot of a percentile that lacks its type | it silently becomes a mean | there is no such file; a baseline is made from the pilot |
 | size a conversion that is tested exactly | up to 155 seconds | about 12 seconds, the same size |
-
 | size a plan with looks and the large-sample method | sized on another scale than the looks test: with 10% treated, 80% power is promised and 63 to 76% given; at equal shares up to three times too large | sized on what the looks test |
+| size a secondary metric | sized at `fdr` divided by the number of secondaries, though no row is judged above `alpha`: 1,244 per arm where 1,579 are needed | sized at the level it is judged at |
+| size from a pilot in which half of the users have no value, with `missing="skip"` | counts only users with a value but says users to enroll: 53% power where 80% is promised | `eligible` is read from the pilot, and all users are counted |
+| size for an increase of a mean or a ratio | the spread is taken to stay the same, though a lift usually multiplies: 76% power at +10%, 72% at +30% | the spread grows with the lift: 9.5% more users at +10% |
+| size a small treatment arm for a large lift | the error is taken at the true average, but falls short together with it: 77% power at nine to one and +30% | the error where the test just rejects |
+| describe a category as covariate (`icc=`) that the metric does not have | sized as if it were there: half the users needed | refused |
 
 ### Segments compared with each other
 
@@ -101,9 +107,19 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | check a ranking that says nothing | rounding noise can pass, with p = 0.0006 | `unavailable`, with the reason |
 | rank by outcomes near 1e12 | lost digits: p = 0.0043 for 0.0040 | right |
-| have clusters with equal predictions | rounding decides which are taken | the order of their ids |
+| have clusters with equal predictions | rounding decides which are taken | they are taken together, or not at all |
+| get a rule whose ranking holds, for a treatment that harms everybody or costs more than it gains | "target", and the users to treat | `treat_nobody`; the effects on the treated and on the others are shown, each with its interval |
+| treat 40% where 70% have the same prediction | everybody is treated | never more than 40%, and the print says how many |
+| check a ranking of skewed values with 10% or 90% treated | false alarms of 9 to 17% at 5% | 4 to 7% |
+| rank by something the treatment changed, such as visits during the test | confirmed | `unavailable`, with a note |
 | have a site baseline that is zero but for rounding | a relative gain of 1.5e16 | no share, with a reason |
 | set `alpha` in the plan and ask for the effect on the site | always 0.05 | the plan's `alpha` |
+
+### Overlapping experiments
+
+| You | Today | Here |
+|---|---|---|
+| scan many experiments with small treated groups | each group's own spread, which is too small by chance in some: false alarms were 0.50 where 0.05 is promised | at least the average spread of the four groups; intervals up to a tenth wider |
 
 ### Switchbacks
 
@@ -153,6 +169,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have arm sizes that cannot be checked, and nothing else is wrong: no declared shares, another scheme than single draws, units that chose their arm, triggered units | the verdict is `block` | `not_evaluated`, with the reason; arms of the wrong size still block | nothing speaks against the change; one fact is missing |
 | give `allocation=` without `scheme=` | the arm sizes are not checked, and the verdict is `block` | units count as drawn one by one, and the sizes are checked | that is what the shares mean for most users |
 | have a metric that is worse than the margin you allowed, beyond doubt | `inconclusive`, as if it were unclear | `worse`, tested on that side; a guardrail then blocks with the reason `guardrail_worse` | a known harm is not an open question |
+| read what a verdict rests on | reasons without names, one verdict for all arms | the same verdict, with the metrics of each reason and a verdict for each arm | |
 | test a rate for being lower, with few conversions | the open end reads -100% | it is empty, as for every other row | |
 | have a secondary whose own test finds an effect, and which is not selected with the others | no word | reason `not_selected` | |
 
@@ -194,6 +211,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | read an adjusted row | the arms' averages are empty | the adjusted averages | the row's effect is between them |
 | set a margin on the lift | refused | works | |
+| have a metric counted over so many days, in a table by unit and day | refused with adjustment | works | |
 | trim an arm down to one unit | runs | refused | |
 | read `method="dml"` | the averages are empty | the same, and a note says why | it has no average of either arm |
 | ask how strong an unmeasured cause must be | a call for each row, that gives numbers | a table for every conversion, each row also in words | it is read without the formula |
@@ -207,7 +225,10 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | Today | Here | Why |
 |---|---|---|---|
-| have skewed data under an uneven split, with the large-sample method | a verdict | a note, and no verdict | false alarms of 6 to 16% |
+| have skewed data and arms of unequal size, with the large-sample method | a verdict | no interval and no verdict until there are enough units, reason `skewed_for_looks`; a note says how many | false alarms of 6 to 16% |
+| have a conversion beside other metrics in a large-sample plan | one method for the whole plan | `method="exact"` on the conversion tests it by its counts | rare events |
+| look at an encouragement with a covariate, or at a table by unit and day | refused | works | |
+| change a value that an earlier look used | refused, with the unit and what changed | refused, with the first and last of the 1,000 units it is among | a saved look is a thousand times smaller |
 | leave out `expected_units` with the large-sample method, also in a definitions file | 5,000 | refused | it decides where the interval is narrowest, and only you know it |
 | look before an arm has a unit | rows or a refusal, depending on the arm | rows with `too_few_units` | a daily job must not fail on day one |
 | have ids that are whole numbers | ordered by spelling: 11 before 3 | by size | |
@@ -223,6 +244,13 @@ Both answers can be defended; the new one was chosen for the reason given.
 | give `expected_units` and ask for a size | refused | the size found takes its place, and the plan prints it | |
 | size a plan with looks and the exact method | refused | works | |
 | plan for an effect in the metric's units | a lift only | `diff=` too | |
+| use a table of past users that holds only the control arm, with a covariate | refused | works | |
+| give a baseline over clusters to a plan without them, or the reverse | accepted | refused | it would size another test |
+| have a pilot of few users or clusters, or one in which a few users hold most of the value | nothing is said | the plan prints what it rests on, and carries the note `small_pilot` with the range of sizes | from 1,000 users of whom 5% buy, one plan in three has less than 70% power |
+| have a pilot of fewer than ten users | a size | refused | two rows say nothing of the spread |
+| read a covariate's gain from a small pilot | a column of noise gains, too | the gain that noise would have is taken off | with 5 users, a third of the plans had less than 70% power |
+| ask for more than a million million users an arm, or a lift above 1,000,000 | a size | refused | no experiment is so large |
+| size an exact test at a level near 1e-7, with 100 million units an arm | a size | refused | nobody plans that |
 | ask for a size or power | the smallest effect comes with it | call `incr.mde` | saves a search nobody asked for |
 
 ### Segments compared with each other
@@ -233,6 +261,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 | ask which segments to roll out | a recommendation whenever the estimates favour it, in 52 to 63% of runs when nothing works | `gains` only with a chance of 95%, else `expected_gain` or `no_gain` | an expected value is no evidence |
 | read a metric with two segments | a pooled interval from -20% to +44% for effects of 10% and 5% | a pooled point without an interval | the interval says nothing |
 | contrast a segment with itself | an answer | refused | |
+| contrast segments of a conversion that the exact test decided | refused | works | the error comes from the counts |
+| state what a change costs in money or minutes | a share of control's average only | `cost_diff=`, beside `cost_lift=` | |
 | set a cost of `True` | read as 100% | refused | |
 | contrast segments at another `alpha` than the analysis | intervals are rebuilt | analyze with that `alpha` | one place computes intervals |
 
@@ -241,8 +271,11 @@ Both answers can be defended; the new one was chosen for the reason given.
 | You | Today | Here | Why |
 |---|---|---|---|
 | apply a rule that the held-out units did not confirm | it predicts | refused, unless you say `unconfirmed=True` | |
-| validate over more than 1,000 clusters | two methods of error | the bootstrap alone | the other's cost grows with the square of their number |
-| have a rule that would treat nobody of an arm | treat all alike | refused | |
+| check a ranking | a Normal approximation; over clusters a bootstrap, or clusters deleted in turn | the arms are drawn again 4,999 times, so `p_value` stops at 0.0002; of 40 shops with a strong ranking @@NOW@@% are confirmed for @@HERE@@% | right for skewed values, unequal arms and few clusters |
+| read the errors of `fit` over clusters | sums over clusters | the same, corrected for how much each cluster draws the fit to itself | false alarms with few shops |
+| split units into the half that fits and the half that judges | by an odd or even hash; a seed where a share is chosen | dealt to both halves by arm, in the order of the hash | the halves are equal, and there is no seed to try again with |
+| apply a rule over drawn clusters to new users | the share of the clusters in that table | clusters whose mean prediction is above the cut found in the experiment | the same rule as for single users |
+| have a held-out group that lacks an interval | treat all alike | `inconclusive`, with the reason | |
 | ask for the effect on the site with one unit in an arm, or without a baseline above zero | refused | a row with its reason | as everywhere |
 | have several treatment arms on a site | name one | a row for each | |
 | have a trigger at the instant of the cutoff | it counts | it does not: days are whole | |
@@ -264,10 +297,14 @@ Both answers can be defended; the new one was chosen for the reason given.
 | check arm sizes that are all zero | refused | `unavailable`, reason `not_counted` | a check that runs daily must not fail on day one |
 | give `health.by_day` the units of each day | running totals are expected | the new units of each day | an arm without a row keeps its total |
 | evaluate a policy on fewer than 20 units | refused | a result with a reason and no numbers | |
+| evaluate a policy when fewer than 10 units have a reward other than its usual one | numbers | a result without numbers, reason `rare_rewards` | an interval from so few events does not hold |
 | have a missing context value in a log | depends on the dataframe library | `None`, everywhere | |
 | ask an assignment for a unit | a dictionary | a value with attributes; `.to_dict()` is today's | |
 | compare two overlapping experiments whose group sizes do not fit the plan | not looked at | a launch is blocked | the assignment is in doubt |
 | have a unit without an outcome in two overlapping experiments | its whole group is emptied | `missing=` decides | |
+| have an overlapping experiment that fails while a guardrail has too few units | `insufficient_evidence` | the launch is blocked | the failure is known |
+| scan a list of experiments that may not be complete | intervals are withheld | they are shown; name all you would have looked at | only you know the list |
+| simulate two experiments with a seed | sizes drawn one after another | in one draw | shorter; other draws of the same law |
 | look at an interaction | `benefit` and `difference` | `higher` or `lower`, never `better` | a larger effect beside another experiment is no gain by itself |
 
 ### From a warehouse
@@ -302,9 +339,13 @@ Both answers can be defended; the new one was chosen for the reason given.
 | `fit_predeclared_adjustment` | subtract the adjustment, pass the column | |
 | assigned and triggered units in one look | two calls, two looks | one identity for both |
 | a chain of earlier looks | each saved look stands alone; `previous=` | proof of the looks in between |
+| a table of looks for every past day | a loop over the days with `previous=` | one table from one call |
+| a look at the new units alone | pass every unit at every look | |
+| the uptake with its own level in a plan with looks | `incr.conversion` of the uptake column in a plan of its own | uptake selected together with the outcomes |
 | `select_exploratory_family` | `role="secondary"` in one call | a selection over several results |
 | `power_curve`, `duration_days` | a loop over `incr.power`; a division | |
 | clusters that are partly eligible, in a typed baseline | `incr.Baseline.from_data` | planning it from known numbers |
+| a baseline from a published mean and variance with their confidence | `incr.Baseline.from_data` on the pilot, or the numbers alone | the allowance for the pilot's own error |
 | the bound on power under a declared variance for switchbacks | a shared schedule or a coin | a guarantee that rests on a number nobody can state |
 | planning a switchback by simulated studies | `incr.sample_size`, `power`, `mde` with a switchback baseline | the answer with few windows, where the formula promises too much: 0.815 for 0.754 at 20 windows a unit |
 | saved plans of a size | the call again | |
@@ -316,10 +357,16 @@ Both answers can be defended; the new one was chosen for the reason given.
 | a store of your own, and the decision log | `incr.Store`; `decided=`, `decided_by=` | replaying logged decisions |
 | runs and moments saved by today's package | analyze the data again | old files are not read |
 | four history tables and a certified list for overlapping experiments | one table with a column per experiment | naming the pairs that do not fit; proof that the list is whole |
+| sets of three to five experiments beside a scan | one `analyze` per set, `alpha` divided by their number | one family for both |
+| counts of pending and not eligible units in each group of an overlap | `assign_all(...)`, `to_frame("groups")` | telling pending from missing |
 | the prior of the bands of arm shares | | a start other than flat |
 | a registry of logging policies, and two built-in policies | `incr.logged_policy.Table`, or a function | |
 | shrinking many covariates of a targeting fit (`ard=True`), scores of your own, saved fits and validations | fewer columns in `vary_by`; `incr.Observational(propensity=, outcome=)`; `to_frame()` | reopening a fit |
 | intervals for the shares a targeting rule did not choose | `rule(fraction=<share>)` | |
+| a slope of the effect that bends (`knots`) | a column you transformed in `vary_by=`, or a category | |
+| clusters that count alike whatever their size, in targeting (`cluster_weight="equal"`) | a table with one row per cluster, its mean as the metric | |
+| treating the units of drawn clusters one by one (`deploy_grain="unit"`) | `incr.targeting.fit(...).predict(users)`, and a cut of your own | the check of that cut |
+| the bootstrap of a targeting check and its options, the number of folds, the seed of a share's choice, the Qini area | none needed: `incr.targeting.validate` draws the arms again and always gives the same answer | |
 | a result for the whole site as JSON | `to_frame(detail="full")` | a file that loads back |
 | planning a family of segments under looks | the metric as the only secondary, with `fdr=` divided by the segments | convenience |
 | `MetricTrends`, `trend_table` | one group-by on the events | |

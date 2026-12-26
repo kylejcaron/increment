@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from functools import partial
-from typing import ClassVar, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 
 import narwhals as nw
 import numpy as np
@@ -23,7 +23,7 @@ from incr.heterogeneity.pool import pooled_mean, shrink, spread_of
 from incr.numerics import critical
 from incr.plan import EXACT
 from incr.result import Result, ResultRow
-from incr.segments import FEW
+from incr.segments import FEW, FEW_CLUSTERS
 from incr.spec import DEFAULTS
 from incr.tables import aligned, as_frame, as_text
 
@@ -35,11 +35,13 @@ NOISE = 2.0  # typical errors between the mean effect and the cost past which no
 
 # Why a number is missing here, beside the reasons of an ordinary row.
 REASONS = {
-    "too_few_segments": "fewer than two segments have an estimate with an error on this scale",
+    "too_few_segments": "fewer than two segments have an estimate with an error on this scale; over "
+    "whole clusters only differences have one",
     "lost_to_outcomes": "a segment is left out for what was measured in it, so the spread over all "
     "segments is not known",
     "interval_needs_three_segments": "with two segments the pooled interval is too wide to say anything",
-    "no_error": "the segment's estimate has no error on this scale, as when an arm never converts",
+    "no_error": "the segment's estimate has no error on this scale, as when an arm never converts, or "
+    "for a lift over whole clusters",
     "not_integrated": "the segments lie too many errors apart to average over their spread",
     "no_scale": "control's mean is unknown, or at or near zero, so there is no typical size of a "
     "difference to draw the segments together by",
@@ -161,7 +163,7 @@ class Answer:
 
     def to_frame(
         self, of: str = "rows", detail: str = "default", backend: str | None = None
-    ) -> object:
+    ) -> Any:
         """The `rows` or the `segments` as a dataframe, in the data's own library by default.
 
         `detail="full"` has every column.
@@ -204,6 +206,8 @@ def _noted(notes: Iterable[Note]) -> list[str]:
 
 KEYS = ("metric", "estimand", "arm")  # of a group of segments
 WORDS = (*KEYS, "segment", "method", "reason")
+# The notes of a result that say that a metric left units out.
+LEFT_OUT = ("values_skipped", "missing_differs_by_arm", "window_not_over")
 ERRORS = {"lift": "log_lift_se", "diff": "diff_se"}
 ENDS = tuple(f"{scale}{end}" for scale in SCALES for end in ("", "_lower", "_upper"))
 LEVELS = ("control", "confidence")
@@ -232,9 +236,43 @@ def _opened(result: object) -> _Source:
             reason = "it compares segments once, when all data are in"
             shown, route = getattr(value, "kind", value), f"{route} without {name}="
             refuse("unsupported", field=name, value=shown, route=route, reason=reason)
+    if getattr(spec.design, "cluster", None) is not None and not _apart(result):
+        reason = (
+            "the segments must share no cluster for their errors to be independent, and the counts "
+            "of clusters do not show that"
+        )
+        route = (
+            "by=<a column with one value for each cluster>, two clusters of each arm or more in "
+        )
+        route += "every segment, and a metric that leaves no unit out"
+        refuse("unsupported", field="by", value=spec.by, route=route, reason=reason)
     better = {metric.name: metric.better for metric in spec.metrics}
     declare = "better='higher' on the metric in incr.analyze(...)"
     return _Source(result.rows, better, declare, spec.alpha, result.backend)
+
+
+def _apart(result: Result) -> bool:
+    """Whether every cluster lies in one segment: then those of the segments add up to all there are.
+
+    One metric that leaves no unit out shows it for all. A segment without an estimate has no count.
+    """
+    whole = result.sample_ratio.counts if result.sample_ratio.clusters else {}
+    short = {note.metric for note in result.notes if note.code in LEFT_OUT}
+    held: dict[tuple, list[ResultRow]] = {}
+    for row in result.rows:
+        if row.metric is not None and row.metric not in short:
+            held.setdefault((row.metric, row.estimand), []).append(row)
+    for rows in held.values():
+        counts = [(row.arm, row.clusters_treatment) for row in rows]
+        counts += [((row.arm, row.control_arm), row.clusters_control) for row in rows]
+        if any(count is None for _, count in counts):
+            continue
+        sums = dict.fromkeys((who for who, _ in counts), 0)
+        for who, count in counts:
+            sums[who] += count
+        if all(sums[who] == whole.get(who[-1] if isinstance(who, tuple) else who) for who in sums):
+            return True
+    return False
 
 
 def _from_table(frame: nw.DataFrame) -> _Source:
@@ -251,6 +289,10 @@ def _from_table(frame: nw.DataFrame) -> _Source:
     if "segment" not in held or not any({*pair} <= {*held} for pair in ERRORS.items()):
         route = "result=<a table with the columns segment, and lift and log_lift_se or diff and diff_se>"
         refuse("unknown_column", field="result", value=None, allowed=frame.columns, route=route)
+    if "clusters_control" in frame.columns and not all(missing(frame["clusters_control"])):
+        reason = "only the result itself shows whether its segments share clusters"
+        route = "result=<what incr.analyze returned>"
+        refuse("unsupported", field="result", value=None, route=route, reason=reason)
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
@@ -372,21 +414,35 @@ def _why_lost(row: ResultRow, scale: str) -> str:
 
 def _small(key: tuple, members: Iterable[ResultRow]) -> list[Note]:
     """The result's caution about small segments, and what it means here."""
-    units = {
-        row.segment: {row.arm: [row.n_control, row.n_treatment]}
-        for row in members
-        if None not in (row.n_control, row.n_treatment)
-        and min(row.n_control, row.n_treatment) < FEW
-        and not (row.lift is None and row.diff is None)
+    units, clusters = {}, {}
+    for row in members:
+        n = [row.n_control, row.n_treatment]
+        held = [row.clusters_control, row.clusters_treatment]
+        if None in n or (row.lift is None and row.diff is None):
+            continue
+        if None not in held and sum(held) < FEW_CLUSTERS:
+            clusters[row.segment] = {row.arm: held}
+        elif None in held and min(n) < FEW:
+            units[row.segment] = {row.arm: n}
+    said = {
+        "small_segments": (units, "units", f"an arm has fewer than {FEW} units"),
+        "few_clusters": (
+            clusters,
+            "clusters",
+            f"both arms hold fewer than {FEW_CLUSTERS} clusters",
+        ),
     }
-    if not units:
-        return []
-    listed = ", ".join(map(_plain, units)) if len(units) <= SHOWN else f"{len(units)} segments"
-    message = (
-        f"an arm has fewer than {FEW} units in {listed}: errors measured on so few units are "
-        "themselves uncertain, so differences are found too often"
-    )
-    return [Note("small_segments", message, key[0], key[2], details={"units": units})]
+    notes = []
+    for code, (found, what, words) in said.items():
+        if found:
+            some = len(found) <= SHOWN
+            listed = ", ".join(map(_plain, found)) if some else f"{len(found)} segments"
+            message = (
+                f"{words} in {listed}: errors measured on so few {what} are themselves uncertain, "
+                "so differences are found too often"
+            )
+            notes.append(Note(code, message, key[0], key[2], details={what: found}))
+    return notes
 
 
 # Do the segments differ (§2 to §4)
@@ -665,6 +721,8 @@ def contrast(
             why = _why_lost(found, scale)
             reason = {**ROW_REASONS, **REASONS}.get(why)
             route = f"{name}=<a segment with an estimate>"
+            if scale == "lift" and _estimate(found, "diff"):
+                route = "scale='diff'"
             refuse("unsupported", field=name, value=value, route=route, reason=reason)
         pair.append(one)
     if label(segment) == label(against):
@@ -723,7 +781,8 @@ def rollout(
     The cost is what one unit must gain for a rollout to pay: `cost_diff` in the metric's units, so
     0.30 is 30 cents of a metric in dollars, or `cost_lift` as a share of control's mean, so 0.30 is
     30%. Either is one number, or one for each metric by name; without them a rollout is free.
-    Effects are weighed on the scale of their cost.
+    Effects are weighed on the scale of their cost; free ones as lifts, or over whole clusters,
+    where a lift has no error, as differences.
 
     The segments with the largest estimates were partly lucky; the value has that taken out. Each
     segment has the `chance` that it gains more than it costs, given all segments, and is `chosen`
@@ -745,7 +804,7 @@ def rollout(
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += _small(key, members)
-        scale, cost = costs.get(key[0], ("lift", 0.0))
+        scale, cost = costs.get(key[0]) or (_scale(members), 0.0)
         group = _Group.of(key, members, scale)
         prior = _prior(group, scale, priors)
         row, ones, chances = _rollout(group, scale, cost, prior)
@@ -756,6 +815,11 @@ def rollout(
         size = _control_size(_Group.of(key, members, "diff"))
         summary.append(f"{group.name}{_at_cost(scale, cost, size)}: {_advice(row, chances)}")
     return Answer(tuple(rows), tuple(segments), tuple(summary), tuple(notes), source.backend)
+
+
+def _scale(members: Iterable[ResultRow]) -> str:
+    """The scale to weigh effects on that cost nothing."""
+    return "lift" if any(_estimate(row, "lift") for row in members) else "diff"
 
 
 def _costs(given: Mapping[str, object], names: set[str | None]) -> dict[str | None, tuple]:

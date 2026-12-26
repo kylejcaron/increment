@@ -244,8 +244,9 @@ def test_sums_hold_no_quantile():
 PILOT = pl.DataFrame({"y": waits(2000), "rounded": np.round(waits(2000), 1).tolist()})
 
 
-def pilot(column="y", q=0.5):
-    return incr.Baseline.from_data(PILOT, incr.quantile(column, q, name="median"))
+def pilot(column="y", q=0.5, units=None):
+    data = PILOT if units is None else pl.DataFrame({"y": waits(units)})
+    return incr.Baseline.from_data(data, incr.quantile(column, q, name="median"))
 
 
 @pytest.mark.parametrize("column", ["y", "rounded"])
@@ -290,6 +291,29 @@ def test_a_size_says_when_the_noise_of_the_lift_set_it():
     fewer = incr.power(base, lift=5.0, n_control=by_noise.n_control - 1)
     assert fewer.power >= 0.8 and fewer.set_by is None
     assert incr.sample_size(base, lift=0.5).set_by is None
+
+
+def test_a_plan_says_how_many_units_it_rests_on_and_when_they_are_few():
+    """A median of 100 units lies between ranks 40 and 61: 21 gaps, so 10.5 degrees of freedom."""
+    plans = [incr.sample_size(pilot(units=n), lift=0.1) for n in (100, 20_000)]
+    assert [plan.pilot_units for plan in plans] == [100, 20_000]
+    (note,), none = (plan.notes for plan in plans)
+    want = [10.5 / stats.chi2.isf(p, 10.5) for p in (0.1, 0.9)]
+    assert note.code == "small_pilot" and not none
+    assert [note.details["least"], note.details["most"]] == pytest.approx(want, rel=1e-9)
+
+
+def test_units_without_a_value_are_planned_for():
+    """Half the units have none, so twice as many are assigned for the same number analysed."""
+    skip = incr.quantile("y", 0.5, missing="skip")
+    holes = pl.DataFrame({"y": [x for one in waits(400) for x in (one, None)]})
+    whole = incr.sample_size(
+        incr.Baseline.from_data(pl.DataFrame({"y": waits(400)}), skip), lift=0.1
+    )
+    found = incr.sample_size(incr.Baseline.from_data(holes, skip), lift=0.1)
+    assert found.pilot_units == whole.pilot_units == 400
+    assert found.eligible_control == whole.n_control
+    assert found.n_control == pytest.approx(2 * whole.n_control, abs=2)
 
 
 def test_a_baseline_is_control_alone_and_a_role_sets_the_level():

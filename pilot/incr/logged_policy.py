@@ -12,7 +12,7 @@ from datetime import time as Time
 from decimal import Decimal
 from numbers import Real
 from types import MappingProxyType
-from typing import NamedTuple, NoReturn, Protocol
+from typing import Any, NamedTuple, NoReturn, Protocol
 
 import numpy as np
 
@@ -44,8 +44,11 @@ REASONS = {
 class Policy(Protocol):
     """What a policy must have: any object of yours will do."""
 
-    policy_id: str
-    version: str
+    @property
+    def policy_id(self) -> str: ...
+
+    @property
+    def version(self) -> str: ...
 
     def probability(self, action: str, context: Mapping[str, object]) -> float:
         """The chance of an action; over the log's candidates they add up to 1."""
@@ -57,7 +60,7 @@ class Table:
 
     policy_id: str
     version: str
-    probabilities: Mapping[object, Mapping[str, float]] = field(default_factory=dict)
+    probabilities: Mapping[Any, Mapping[str, float]] = field(default_factory=dict)
     # a value of the context column -> action -> probability; an action left out has none
     default: Mapping[str, float] | None = None  # for every other value; None: there may be none
     context_key: str = "x"  # the context column
@@ -157,7 +160,7 @@ class Comparison:
     logging_policy: str | None
     update_batches: tuple[str, ...]
 
-    def to_frame(self, backend: str | None = None) -> object:
+    def to_frame(self, backend: str | None = None) -> Any:
         """The decisions as rows: both values, and what their weights leave of the units."""
         return as_frame(self.steps, list(Step.__dataclass_fields__), backend)
 

@@ -7,6 +7,7 @@ asked from besides an analysis. Section numbers are those of pilot/features/srm_
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any, Unpack
 
 import narwhals as nw
 import numpy as np
@@ -22,7 +23,7 @@ from incr.reading import read
 from incr.sample_ratio import ALPHA, check_arms
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
-from incr.spec import Spec, unmeasured
+from incr.spec import Given, Spec, unmeasured
 from incr.tables import aligned, as_frame, as_text
 
 MOST = 2**53  # units a count may hold: beyond it a float skips whole numbers
@@ -79,7 +80,7 @@ class Health:
     rows: tuple[Check, ...] | tuple[DayRow, ...]
     backend: str | None = None  # the library the data came in
 
-    def to_frame(self, backend: str | None = None) -> object:
+    def to_frame(self, backend: str | None = None) -> Any:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
         return as_frame(self.rows, self._names(), backend or self.backend)
 
@@ -115,7 +116,7 @@ def _counted(row: Check) -> str | None:
     return f"{about}: {held['units']:,}" if "units" in held else None
 
 
-def check(data: object, spec: Spec | None = None, **given: object) -> Health:
+def check(data: object, spec: Spec | None = None, **given: Unpack[Given]) -> Health:
     """Whether the data behind an analysis is in order, before its outcomes are read.
 
     It takes what `incr.analyze` takes and leaves the metrics unread, so missing outcomes do not
@@ -142,7 +143,7 @@ def check(data: object, spec: Spec | None = None, **given: object) -> Health:
 
 def arm_sizes(
     counts: Mapping[object, int],
-    allocation: Mapping[object, float],
+    allocation: Mapping[Any, float],
     *,
     alpha: float = ALPHA,
     once: bool = False,
@@ -168,7 +169,7 @@ def by_day(
     spec: Spec | None = None,
     *,
     count: str | None = None,
-    **given: object,
+    **given: Unpack[Given],
 ) -> Health:
     """Each arm's units and share by day of enrollment, and the test of the arm sizes up to it.
 

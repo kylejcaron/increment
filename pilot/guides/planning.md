@@ -7,7 +7,7 @@ A baseline says what the metric looks like today. Read it from past users, or ty
 | past users | `incr.Baseline.from_data(df, incr.mean("revenue", covariate="pre_revenue"))` |
 | a rate | `incr.Baseline.conversion(0.10)` |
 | an average and its spread | `incr.Baseline.mean(20, 20)` |
-| two averages, for a ratio | `incr.Baseline.ratio(16.2, 1.2, 17, 1.1, 0.6)`: the averages, their spreads, their correlation |
+| two averages, for a ratio | `incr.Baseline.ratio(numerator_mean=16.2, denominator_mean=1.2, numerator_sd=17, denominator_sd=1.1, correlation=0.6)` |
 
 ```python
 incr.sample_size(incr.Baseline.from_data(df, incr.mean("revenue")), lift=0.03)
@@ -15,12 +15,14 @@ incr.sample_size(incr.Baseline.from_data(df, incr.mean("revenue", covariate="pre
 incr.sample_size(incr.Baseline.mean(20, 20), diff=1.0, allocation={"control": 0.8, "treatment": 0.2}, power=0.9)
 ```
 ```text
-Plan(n_control=18037, n_treatment=18037, n_total=36074, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=13499, n_treatment=13499, n_total=26998, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=20432, n_treatment=5108, n_total=25540, lift=0.05 (+5%), power=0.9, alpha=0.05, alternative='two-sided')
+Plan(n_control=18570, n_treatment=18570, n_total=37140, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
+Plan(n_control=13899, n_treatment=13899, n_total=27798, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
+Plan(n_control=22384, n_treatment=5596, n_total=27980, lift=0.05 (+5%), power=0.9, alpha=0.05, alternative='two-sided')
 ```
 
-`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, `mde` takes `n_control=` alone. A baseline from data allows a little for the pilot's own size.
+`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, `mde` takes `n_control=` alone.
+
+**What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
 **The metric in its plan.** With a spec, the size is for the test the metric will get there:
 
@@ -35,8 +37,8 @@ incr.sample_size(incr.Baseline.from_data(df, incr.mean("revenue")), spec, metric
 incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded", lift=0.0)   # to show it is no worse
 ```
 ```text
-Plan(n_control=21842, n_treatment=21842, n_total=43684, lift=0.03 (+3%), power=0.8, alpha=0.025, alternative='two-sided')
-Plan(n_control=7959, n_treatment=7959, n_total=15918, lift=0.0 (0%), power=0.8, alpha=0.05, alternative='less')
+Plan(n_control=22488, n_treatment=22488, n_total=44976, lift=0.03 (+3%), power=0.8, alpha=0.025, alternative='two-sided', pilot_units=20000)
+Plan(n_control=7959, n_treatment=7959, n_total=15918, lift=0.0 (0%), margin_lift=0.3, power=0.8, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
@@ -54,7 +56,7 @@ incr.sample_size(pilot, lift=0.05)
 ```
 ```text
 Baseline(mean=20.5639, sd=20.2205 (17.1801 measured), cluster_size=500, icc=0.0195124, pilot_clusters=20)
-Plan(n_control=66238, n_treatment=66238, n_total=132476, lift=0.05 (+5%), power=0.8, alpha=0.05, alternative='two-sided', clusters_control=133, clusters_treatment=133, notes=['small_pilot'])
+Plan(n_control=69427, n_treatment=69427, n_total=138854, lift=0.05 (+5%), power=0.8, alpha=0.05, alternative='two-sided', clusters_control=139, clusters_treatment=139, pilot_clusters=20, notes=['small_pilot'])
 ```
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
@@ -73,10 +75,10 @@ sized
 monitored = monitored.replace(sequential=sized.sequential)      # tuned to that size: declare this one
 ```
 ```text
-Plan(n_control=31710, n_treatment=31710, n_total=63420 at most, n_expected=41863 on average, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', sequential=incr.Sequential(method='asymptotic', expected_units=63420, looks=14))
+Plan(n_control=32675, n_treatment=32675, n_total=65350 at most, n_expected=43138 on average, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', sequential=incr.Sequential(method='asymptotic', expected_units=65350, looks=14), pilot_units=20000)
 ```
 
-Without looks the same question took 36,074 users: monitoring costs three quarters more at worst, and a sixth on average. That average holds if the lift is the one you asked about; without any lift you run almost to the end. In simulated experiments, plans for 80% power had 79 to 83%.
+Without looks the same question took 37,140 users: monitoring costs three quarters more at worst, and a sixth on average. That average holds if the lift is the one you asked about; without any lift you run almost to the end. In simulated experiments, plans for 80% power had 79 to 81% when the lift multiplies every value. Plans are larger than needed when an increase adds the same to everyone (they had 85% at +10%, 92% at +30%) or a decrease multiplies (85% at -10%).
 
 `method="exact"` costs far more users. For +10% on a 10% rate:
 
@@ -91,10 +93,10 @@ Without looks the same question took 36,074 users: monitoring costs three quarte
 |---|---|
 | a covariate | `rho=`, its correlation with the metric |
 | whole clusters | `cluster_size=`, `icc=`, `cluster_size_cv=` |
-| only some users can react | `eligible=`, their share |
+| only some users can react, or have a value | `eligible=`, their share |
 | only some take it up | `uptake=`, the share moved by the encouragement |
 | a category taken out | `absorbed=`, the share of the variance between its levels |
 
-`set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power.
+`set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 
 Percentiles are planned from data only. Two segments: [segments](segments.md). Stores that take turns: [switchbacks](switchbacks.md).

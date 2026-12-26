@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from fractions import Fraction
 from importlib.util import find_spec
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import narwhals as nw
 import numpy as np
@@ -192,7 +192,7 @@ class Schedule:
         names = [self.unit, self.cycle, *([] if single else [self.period])]
         return names if single and self.law.steps == 1 else [*names, self.step]
 
-    def to_frame(self, backend: str | None = None) -> object:
+    def to_frame(self, backend: str | None = None) -> Any:
         """The schedule as a table: unit, cycle, period and arm, and on a calendar when each
         period starts and ends. `backend` is "polars", "pandas" or "pyarrow".
         """

@@ -1,12 +1,12 @@
 """The declared analysis as one value: its checks that need no data, saving and loading."""
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date
 from os import PathLike
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypedDict, Unpack
 
 from incr import __version__, _units
 from incr.design import Encouragement, Observational, Randomized, Sequential, label
@@ -19,7 +19,7 @@ from incr.errors import (
     hidden,
     refuse,
 )
-from incr.metrics import Metric, as_call, from_call, has_kind, written
+from incr.metrics import Kinded, Metric, as_call, from_call, has_kind, written
 
 # A row for every day: from that day's data alone; from all data up to it; or from the same, with a
 # unit counted only once its metric's window is over.
@@ -32,6 +32,31 @@ VALUES = {value.kind: value for value in (Randomized, Encouragement, Observation
 _UNSET: Any = None
 
 
+class Unsplit(TypedDict, total=False):
+    """The keywords of a `Spec` but `by`, for the calls that take them in `**given`."""
+
+    metrics: Iterable[Metric] | None
+    arm: str | None
+    control: str | float | None
+    unit: str | None
+    exposed: str | None
+    date: str | None
+    trend: str | None
+    design: Kinded | None
+    alpha: float | None
+    alternative: str | None
+    fdr: float | None
+    segment_correction: str | None
+    segment_fdr: float | None
+    sequential: Sequential | None
+
+
+class Given(Unsplit, total=False):
+    """The keywords of a `Spec`."""
+
+    by: str | None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Spec:
     """The keywords of `analyze` as one value; whatever can be refused without data is.
@@ -39,15 +64,15 @@ class Spec:
     A keyword left out, or given as None, is unset: it can still be given beside the spec.
     """
 
-    metrics: tuple[Metric, ...] | None = None
+    metrics: Sequence[Metric] | None = None
     arm: str | None = None  # the column of each unit's arm
-    control: str | None = None  # the arm the others are compared with, as text
+    control: str | float | None = None  # the arm the others are compared with, kept as text
     unit: str | None = None  # the column of unit ids; None: every row is a unit
     by: str | None = None  # the column rows are split by, known before the experiment
     exposed: str | None = None  # the column of when a unit entered
     date: str | None = None  # the column of each row's day, when rows are per unit and day
     trend: str | None = None  # one of TRENDS: a row for every day
-    design: Any = field(default=_UNSET)  # Randomized() when unset; else a design with a `kind`
+    design: Kinded = field(default=_UNSET)  # Randomized() when unset; else a design with a `kind`
     alpha: float = _UNSET  # 0.05 when unset
     alternative: str = _UNSET  # "two-sided" when unset
     fdr: float = _UNSET  # 0.10 when unset: the false discovery rate of secondaries
@@ -91,12 +116,12 @@ class Spec:
             by_design = "bonferroni"
         return self.segment_correction or by_design, rate
 
-    def replace(self, **changes: object) -> "Spec":
+    def replace(self, **changes: Unpack[Given]) -> "Spec":
         """The spec with some keywords changed; None unsets one."""
         _check_names(changes)
         return Spec(**{name: getattr(self, name) for name in self.declared} | changes)
 
-    def adding(self, **given: object) -> "Spec":
+    def adding(self, **given: Unpack[Given]) -> "Spec":
         """The spec with the keywords passed beside it; one it already sets is refused."""
         _check_names(given)
         given = {name: value for name, value in given.items() if value is not None}

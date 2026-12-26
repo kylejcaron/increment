@@ -790,6 +790,16 @@ def test_saved_parts_add_up(tmp_path):
     )
 
 
+def test_the_units_that_wait_are_kept_in_the_file(tmp_path):
+    gaps = summary_of(USERS, spec(mean("spend", missing="skip"), design=STORES))
+    waiting = {Slice("spend", "c"): 1, Slice("spend", "t"): 0}
+    replace(gaps, waiting=waiting).save(tmp_path / "saved")
+    assert incr.load(tmp_path / "saved").waiting == waiting
+    replace(gaps, waiting={Slice("spend", "c"): 2}).save(tmp_path / "saved")
+    with pytest.raises(IncrError):  # only one unit is without a value
+        incr.load(tmp_path / "saved")
+
+
 def sums_with(at=0, **given):
     """A change to the moments of the first metric and arm."""
     return lambda saved: saved["body"]["moments"][at][1].update(given)
@@ -829,6 +839,8 @@ def body_with(**given):
         (sums_with(ref=[1.0, 2.0]), "unreadable"),
         (sums_with(c2=[[-1.0]]), "unreadable"),
         (sums_with(c1=["0"]), "unreadable"),
+        (body_with(waiting=[[["y", "c", None, None], 1]]), "unreadable"),  # all have a value
+        (body_with(waiting=[[["z", "c", None, None], 0]]), "unreadable"),
     ],
 )
 def test_a_damaged_summary_is_refused(change, code, tmp_path):

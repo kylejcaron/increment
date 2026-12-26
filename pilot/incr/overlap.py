@@ -12,7 +12,7 @@ from fractions import Fraction
 from functools import cache, reduce
 from itertools import permutations, product
 from operator import add
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import narwhals as nw
 import numpy as np
@@ -128,7 +128,7 @@ class Overlap:
 
     def to_frame(
         self, of: str = "rows", detail: str = "default", backend: str | None = None
-    ) -> object:
+    ) -> Any:
         """The `rows`, the `groups` or what was `delivered` as a dataframe.
 
         It is of the data's own library unless `backend` names another; `detail="full"` has every
@@ -361,7 +361,7 @@ class Simulation:
     seed: int
     backend: str | None = None
 
-    def to_frame(self, backend: str | None = None) -> object:
+    def to_frame(self, backend: str | None = None) -> Any:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
         return as_frame(self.rows, list(Chance.__dataclass_fields__), backend or self.backend)
 

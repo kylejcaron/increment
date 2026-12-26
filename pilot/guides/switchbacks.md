@@ -42,8 +42,8 @@ incr.sample_size(pilot, diff=2.0, cycles=20)        # how many stores, at 20 cyc
 incr.sample_size(pilot, lift=0.02, units=12)        # how many cycles, with these 12 stores
 ```
 ```text
-Plan(units=17, cycles=20 (6.667 days), diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142 (+2.142%))
-Plan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.05, alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%))
+Plan(units=17, cycles=20 (6.667 days), diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142 (+2.142%), pilot_units=12)
+Plan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.05, alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%), pilot_units=12)
 ```
 
 `unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:

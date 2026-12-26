@@ -23,11 +23,13 @@ _PLANNING = ("Baseline", "Plan", "unusable_chance")  # loaded at first use
 __all__ = ["Coin", "FixedCount", "Paired", "Realized", "Schedule", "check", "draw", *_PLANNING]
 
 
-def __getattr__(name: str) -> object:
-    """A name of planning, whose solvers an analysis does not load."""
-    if name not in _PLANNING:
-        raise AttributeError(f"module 'incr.switchback' has no attribute {name!r}")
-    from incr.switchback import planning
+if not TYPE_CHECKING:  # a type checker that saw this would accept every misspelt name
 
-    globals()[name] = found = getattr(planning, name)
-    return found
+    def __getattr__(name: str) -> object:
+        """A name of planning, whose solvers an analysis does not load."""
+        if name not in _PLANNING:
+            raise AttributeError(f"module 'incr.switchback' has no attribute {name!r}")
+        from incr.switchback import planning
+
+        globals()[name] = found = getattr(planning, name)
+        return found
