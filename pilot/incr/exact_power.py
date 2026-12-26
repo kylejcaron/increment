@@ -30,7 +30,8 @@ CLOSE = 1e-10  # how near two lifts are taken as one, over 1 plus the lift
 NEXT = 8  # the sizes right after a size that must have the power too
 FINER = 0.1  # between two rates of the grid, in standard errors: it has no parabola
 TOGETHER = 8, 400_000  # rates of the grid taken at a time: these, or more for fewer tables
-NEAR = 0.04, 0.8  # from the critical value to the edge: this, and this over the root of the events
+NEAR = 0.01, 1.0  # from the critical value to the edge: this, and this over the root of the events
+MOST_TABLES = 10_000_000  # near one edge: held in memory together, and over a second to rank
 WIDEST = 8.0  # from the critical value: further than any table's rejection was seen to turn
 
 
@@ -43,6 +44,10 @@ class Power(NamedTuple):
 
 class _Unanswered(Exception):
     """The exact test cannot tell so strict a level with this many units."""
+
+
+class _TooMany(_Unanswered):
+    """More tables near the edge than can be summed."""
 
 
 # Which counts reject
@@ -131,6 +136,8 @@ class _Edge:
         self.j = exact.likely(m, exact.treated(self.rates, "lift", side.null))
         self.first, self.last = self._places(self.i, self.j)
         size = self.last - self.first
+        if size.sum() > MOST_TABLES:
+            raise _TooMany
         self.rows = np.repeat(np.arange(self.i.size), size)
         within = np.arange(self.rows.size) - np.repeat(np.cumsum(size) - size, size)
         self.places = self.first[self.rows] + within
@@ -301,10 +308,14 @@ def _by_estimate(model: PlannedTest) -> str:
 def refuse_level(plan: _CountedPlan) -> NoReturn:
     """Refuse what the exact test has no answer for."""
     units, model = max(plan.sizes), plan.model
-    route = f"alpha=<a larger level> or {_by_estimate(model)}, for metrics=[incr.mean(...)]"
+    route = f"{_by_estimate(model)}, for metrics=[incr.mean(...)]"
     if units > exact.MOST_UNITS:
         reason = "the exact test serves at most a thousand million units in an arm"
         refuse("out_of_range", field="units", value=units, route=route, reason=reason)
+    if plan.answers:
+        reason = f"with {units} units in an arm too many counts would have to be summed"
+        refuse("out_of_range", field="units", value=units, route=route, reason=reason)
+    route = f"alpha=<a larger level> or {route}"
     reason = "the exact test cannot resolve a level this strict"
     refuse("out_of_range", field="alpha", value=model.test.level, route=route, reason=reason)
 
@@ -392,7 +403,9 @@ def smallest_size(
     low, high = model.least - 1, min(max(_start(model, lift, shift), model.least), MOST_ASSIGNED)
     while not enough(high):
         low = high
-        if high >= MOST_ASSIGNED or (model.counted == "exact" and found(high) is None):
+        if model.counted == "exact" and found(high) is None:
+            refuse_level(_CountedPlan(arms(high)))
+        if high >= MOST_ASSIGNED:
             return None
         high = min(_onward(found(high), model, high), MOST_ASSIGNED)
     halve = False
@@ -410,9 +423,8 @@ def smallest_size(
     while high <= low + NEXT and high <= MOST_ASSIGNED:
         low, high = (low, high + 1) if enough(high) else (high + 1, high + 1)
     high = low
-    if (
-        high > model.least and found(high - 1) is None
-    ):  # more units than the test takes: a result only once counts are large
+    # More units than the test takes give a result only once every count is large.
+    if high > model.least and found(high - 1) is None:
         return arms(high), found(high), "counts"
     return arms(high), found(high), None
 

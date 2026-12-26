@@ -16,6 +16,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | choose a method for one metric in the plan and analyze saved totals | the choice is ignored: p = 0.0260, from a table of the same units 0.0276 | the choice counts, for a table and for totals |
 | set a margin on a secondary metric while the whole plan is one-sided | the margin can be tested on the wrong side, and harm reported as a finding | a margin always asks "is it not worse?" |
+| look one way at a secondary judged on the difference: its margin is in the metric's units, or control's average is not above zero | the end that decides is held to half the level: p = 0.036 at 0.05, selected, and "inconclusive" | the end has the level of the p-value, so the two agree: a finding, beside a 90% interval |
 | have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | both from one exact test of the difference: 2.0 to 8.4 points, p = 0.002, `higher` |
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
 | have a control average at or below zero, with clusters or in an observational design | a lift over a negative base, whose sign contradicts the arm averages | no lift; the difference is shown and tested, reason `nonpositive_mean` |

@@ -212,7 +212,7 @@ def test_a_level_is_the_chance_of_a_false_alarm(cell, made_of, ends):
             test = Test(0.04, side, use=use)
             row = cell.cut(test)
             shown = [effect for effect in (row.lift, row.diff) if effect]
-            both = 1.0 - test.spent(clustered=clustered)
+            both = 1.0 - test.spent(clustered=clustered, tested=row.scale == "diff")
             for effect in shown:  # a single end is a bound of its own
                 single = None in (effect.lower, effect.upper)
                 assert effect.confidence == (1.0 - test.tail if single else both)

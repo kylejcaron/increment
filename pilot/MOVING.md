@@ -18,7 +18,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `from_switchback_frame`, `draw_switchback_schedule`, `SwitchbackObservationSchedule` | `design=schedule` in `analyze`; `incr.switchback.draw`; `incr.switchback.Schedule(law, log, units=, cycles=, control=)` |
 | `Metric`, `MetricSpec(type="mean", value_column=)` | `incr.mean(column)` and its siblings: the kind is the function |
 | `Method`, `MethodSpec`, `CupedCovariate`, `CupedCovariateBinding`; `sensitivity_methods` | `covariate=`, `covariate_missing=`; a second metric with its own `name=` |
-| `Winsorization(upper_value=, lower_value=)` | `cap=`, `floor=`. By percentile: not carried; take the number from earlier data |
+| `Winsorization(upper_value=, lower_value=)` | `cap=`, `floor=`. By percentile: not carried; [where the number comes from](guides/caps.md) |
 | `AnalysisPlan`, `ExperimentMetric(margin=, margin_abs=)`, `MultiplicitySpec` | `role=`, `margin_lift=`, `margin_diff=` on the metric; `fdr=`, `segment_correction=`, `segment_fdr=` in the call |
 | `Design`, `Randomized(control_group=, allocation_scheme=)` | `control=` in the call; `incr.Randomized(allocation=, scheme=, cluster=)` |
 | `Encouragement`, `UptakeSpec`, `ExclusionRestriction` | `incr.Encouragement(uptake=, uptake_days=, exclusion="<why>")` |

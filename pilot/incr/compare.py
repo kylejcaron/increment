@@ -300,7 +300,8 @@ def as_float(value: Fraction) -> float:
 
 def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Row:
     """The row of two Welch tests; without `log` the lift is withheld (§6.1)."""
-    spent, tail = test.spent(clustered=known.clusters is not None), test.tail
+    tail, on_diff = test.tail, test.scale == "diff" or (log is None and not test.null)
+    spent = test.spent(clustered=known.clusters is not None, tested=on_diff)
     lift, reason, difference = None, known.reason, _effect(diff, spent)
     if log is not None:
         point, lower, upper = lift_interval(*log, tail)
@@ -308,10 +309,10 @@ def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Ro
         ends = test.shown(lower, upper)
         lift = Effect(point, log.se, log.df, *ends, test.confidence(*ends, spent))
     known = replace(known, lift=lift, diff=difference, reason=reason)
-    if log is None and test.scale == "lift" and test.null:
+    if log is None and not on_diff:
         # There is no lift to hold a relative margin against: today's p-value of 1, no verdict.
         return replace(known, scale="diff", p_value=1.0)
-    if log is None or test.scale == "diff":
+    if on_diff:
         scale, shown, tested, null = "diff", difference, diff, test.null
     else:
         scale, shown, tested, null = "lift", lift, log, math.log1p(test.null)
@@ -492,7 +493,8 @@ def _exact_row(
         return Row(key=key, method="exact", scale="diff", reason="beyond_exact_test")
     x_c, n_c, x_t, n_t = counts
     # Without a conversion in control there is no lift to show, and no effect is the same on both.
-    spent, on_diff = test.spent(), test.scale == "diff" or not (x_c or test.null)
+    on_diff = test.scale == "diff" or not (x_c or test.null)
+    spent = test.spent(tested=on_diff)
     ends = None if test.side == "less" else test.tail, None if test.side == "greater" else test.tail
     both = spent / 2.0, spent / 2.0
     scale = "diff" if on_diff else "lift"
@@ -733,9 +735,9 @@ def _tested_exactly(row: Row, counts: Counts) -> bool:
     least = large_from(counts)
     if math.isinf(least):
         return True
-    two_sided, spent = row.alternative == "two-sided", 1.0 - row.diff.confidence
-    # A selected one-sided row spends its whole level at one end, and shows the difference with two.
-    tail = spent if row.selected and not two_sided else spent / 2.0
+    two_sided, lift = row.alternative == "two-sided", row.lift
+    one_end = lift and lift.confidence and None in (lift.lower, lift.upper)
+    tail = 1.0 - lift.confidence if one_end else (1.0 - row.diff.confidence) / 2.0
     in_family = row.selected is not None and row.scale == "lift"
     return tail < least or (in_family and row.p_value < (2.0 if two_sided else 1.0) * least)
 

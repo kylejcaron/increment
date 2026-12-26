@@ -34,8 +34,9 @@ def cut(
     known |= {"reason": reason, "extra": {**extra, "lift_reason": unlifted}}
     if found.point is None or reason not in (None, WITHOUT_POINT):
         return Row(diff=None if found.point is None else Effect(found.point), **known)
-    lower, upper = interval(found.point, found.se, found.df, test.spent() / 2.0)
-    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - test.spent())
+    spent = test.spent(tested=True)
+    lower, upper = interval(found.point, found.se, found.df, spent / 2.0)
+    diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - spent)
     # The null is subtracted before anything is rounded: a margin may lie next to the estimate.
     off = found.centre - Fraction(test.null)
     try:

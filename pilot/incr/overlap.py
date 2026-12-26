@@ -33,6 +33,14 @@ from incr.sample_ratio import SampleRatio, check_arms
 from incr.spec import Spec
 from incr.tables import aligned, as_frame, as_text
 
+__all__ = ["Overlap", "Simulation", "analyze", "scan", "simulate"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 GROUP = "(group)"  # the column of each unit's combination of arms
 MOST = 5  # experiments compared at once: with six, 64 groups
 # Nothing is concluded from a group with fewer units, or with fewer conversions or misses.

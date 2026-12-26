@@ -20,6 +20,14 @@ if TYPE_CHECKING:
     from incr.assignment.bandits import BanditWeights as BanditWeights
     from incr.assignment.bandits import bandit_weights as bandit_weights
 
+__all__ = ["BanditWeights", "Compiled", "bandit_weights", "compile"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 FULL = 10_000
 CUTOFF = 429_496 * FULL  # words from here on would favour the low buckets: drawn again (§12.1)
 SURROGATE = re.compile("[\ud800-\udfff]")  # not text that UTF-8 can hold

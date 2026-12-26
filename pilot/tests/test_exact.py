@@ -6,8 +6,11 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+from incr import compare as rows
 from incr import exact
+from incr.cells import SIZE, Key, Test
 from incr.exact import Counts, compare, interval, p_value
+from incr.moments import bernoulli, centred
 from scipy import stats
 
 BOTH = (0.025, 0.025)
@@ -285,3 +288,64 @@ def test_what_the_test_cannot_resolve():
     assert exact.resolves(Counts(12, 200, 25, 200), 5e-7)
     assert not exact.resolves(Counts(12, 200, 25, 200), 1e-9)
     assert not exact.resolves(Counts(5, 10**9 + 1, 9, 100), 0.025)
+
+
+@pytest.mark.parametrize("use", ["alone", "member", "selected"])
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+@pytest.mark.parametrize(("scale", "null"), [("lift", 0.0), ("lift", -0.3), ("diff", 0.02)])
+def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
+    """Its p-value, its finding and the end it is tested at agree, wherever the counts put it."""
+    test, found = Test(0.05, side, null, scale, use=use), set()
+    places = [(0, k) for k in range(7)] + [(k, 0) for k in range(1, 12)]
+    for x_c, x_t in places + [(k, 12) for k in range(3, 31, 3)]:
+        counts = Counts(x_c, 80, x_t, 70)
+        arms = bernoulli("y", 80, x_c), bernoulli("y", 70, x_t)
+        row = rows.compare(Key("y", "treatment"), "conversion", *arms).cut(test)
+        assert row.method == "exact"
+        assert row.rejected == (row.p_value < test.level), counts
+        # Without a conversion in control only a lift other than 0 can still be asked about.
+        on_lift = scale == "lift" and (x_c or null)
+        shown = row.lift if on_lift else row.diff
+        ends = interval(counts, "lift" if on_lift else "diff", (test.tail, test.tail))
+        for end, own, way in ((shown.lower, ends[0], "greater"), (shown.upper, ends[1], "less")):
+            if side in (way, "two-sided"):
+                assert end == own or (not row.rejected and end == null), counts
+        found.add((row.rejected, not x_c, not x_t))
+    assert len(found) >= 3
+
+
+@pytest.mark.parametrize("use", ["alone", "member", "selected"])
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+@pytest.mark.parametrize(("scale", "null"), [("lift", 0.0), ("lift", -0.02), ("diff", 0.01)])
+@pytest.mark.parametrize("source", ["mean", "conversion", "no lift", "clusters"])
+def test_a_large_row_is_tested_at_its_own_level_too(source, scale, null, side, use):
+    """The same of Welch's and Fieller's tests, by estimates from far below to far above the null."""
+    test, seen = Test(0.05, side, null, scale, use=use), set()
+    base = -5.0 if source == "no lift" else 5.0  # below zero there is no lift to test
+    noise = np.random.default_rng(3).normal(size=(2, 60))
+    sizes = np.tile([3.0, 5.0], 30)
+    for z in np.arange(-3.2, 3.3, 0.4):
+        if source == "conversion":
+            middle = 30_000 + 100_000 * null if scale == "diff" else 30_000 * (1 + null)
+            arms = [bernoulli("y", 100_000, k) for k in (30_000, round(middle + 205 * z))]
+            of = "conversion"
+        else:
+            shift = null + z / 7 if scale == "diff" else base * null + z / 7
+            values, of = (noise[0] + base, noise[1] + base + shift), "mean"
+            arms = [centred({"y": y}) for y in values]
+            if source == "clusters":
+                arms = [
+                    centred({"y": y * sizes, SIZE: sizes}, third=True, units=240) for y in values
+                ]
+        row = rows.compare(Key("y", "treatment"), of, *arms).cut(test)
+        if source == "no lift" and scale == "lift" and null:
+            assert (row.p_value, row.rejected) == (1.0, None)  # no lift to hold the margin against
+            continue
+        shown = row.diff if row.scale == "diff" else row.lift
+        above = side != "less" and shown.lower > null
+        below = side != "greater" and shown.upper < null
+        assert row.rejected == (above or below), z
+        if row.p_value is not None:  # over clusters a margin in points has none
+            assert row.rejected == (row.p_value < test.level), z
+        seen.add(row.rejected)
+    assert seen <= {False, True} and (len(seen) == 2 or not seen)

@@ -16,7 +16,11 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
+from incr.cells import Key, Test
 from incr.switchback import Coin, FixedCount, Paired, Schedule, check, draw
+from incr.switchback.api import panel_of
+from incr.switchback.estimate import estimate
+from incr.switchback.row import cut
 from scipy import stats
 
 ONE = {"washout": 0, "observe": 1}
@@ -226,6 +230,27 @@ def test_a_one_sided_test_and_a_margin():
     row = incr.analyze(table, design=schedule, metrics=[guard]).rows[0]
     want = stats.t.sf((two.diff + 0.5) / two.se, two.df)
     assert row.p_value == pytest.approx(want, rel=1e-8) and row.finding == "no_worse"
+
+
+@pytest.mark.parametrize("name", LAWS)
+def test_every_kind_of_test_shows_the_end_that_decides(name):
+    """The p-value, the finding and the interval agree, by nulls from far below to far above."""
+    schedule = scheduled(LAWS[name])
+    panels = panel_of(panel(schedule), schedule, METRICS)
+    for measure in panels.measures:
+        found = estimate(panels, measure, "b")
+        assert found.reason is None
+        for side in ("two-sided", "greater", "less"):
+            for use in ("alone", "member", "selected"):
+                seen = set()
+                for z in np.arange(-6.0, 6.1, 0.25):
+                    test = Test(0.05, side, found.point - z * found.se, "diff", use)
+                    row = cut(Key(measure.name, "b"), found, None, {}, test)
+                    above = side != "less" and row.diff.lower > test.null
+                    below = side != "greater" and row.diff.upper < test.null
+                    assert row.rejected == (above or below) == (row.p_value < 0.05), (side, use, z)
+                    seen.add(row.rejected)
+                assert seen == {True, False}
 
 
 def test_primaries_share_the_level_with_the_arms():

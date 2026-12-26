@@ -23,6 +23,14 @@ from incr.plan import EXACT
 from incr.result import Result, ResultRow, result_row
 from incr.spec import Spec
 
+__all__ = ["Mixture", "Normal", "Posterior", "StudentT", "posterior"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 SCALES = ("lift", "log_ratio", "diff")
 STEP = 1.0 / 16.0  # between the Normals a Student-t is summed over: enough for every digit (§14)
 DROP = 100.0  # how far the logarithm of a weight may lie below the largest
@@ -304,7 +312,7 @@ def add(row: Row, metric: Metric, test: Test) -> dict[str, object]:
         found = _posterior(result_row(row, ""), metric)
         if isinstance(found, str):
             return shown | {"posterior_reason": found}
-        tail, reason = test.spent() / 2.0, None
+        tail, reason = test.spent(tested=row.scale == "diff") / 2.0, None
         good = found.above if found.better == "higher" else found.below
         ends = found._end(0.5), found._end(tail), found._end(tail, above=True)
         numbers = dict(zip(names, (*ends, found.above(0.0)), strict=True))

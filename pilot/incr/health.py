@@ -29,6 +29,14 @@ from incr.table_checks import check_table
 from incr.tables import aligned, as_frame, as_text
 from incr.words import ELSEWHERE, FINDINGS
 
+__all__ = ["Check", "Health", "arm_sizes", "by_day", "check"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 MOST = 2**53  # units a count may hold: beyond it a float skips whole numbers
 SPARSE = 5  # planned units in an arm below which the test of a single look is only rough
 REASONS = UNTESTED | {  # the words of `Check.reason`

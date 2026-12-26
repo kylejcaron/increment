@@ -28,6 +28,14 @@ from incr.spec import Given, Spec
 from incr.summary import Summary
 from incr.tables import aligned, as_frame, as_text
 
+__all__ = ["Impact", "impact"]
+
+
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 UNEVEN = Fraction(1, 5)  # how much larger one arm's clusters may be than control's
 NOISE = Fraction(1, 2**48)  # a variance below this part of its terms is what rounding left
 NOTHING = Fraction(1, 2**40)  # and a baseline below this part of the totals it was made from

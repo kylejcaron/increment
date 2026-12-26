@@ -344,13 +344,14 @@ class Test:
         """Whether the lift shows one end only: a selected one-sided row."""
         return self.use == "selected" and self.side != "two-sided"
 
-    def spent(self, *, clustered: bool = False) -> float:
+    def spent(self, *, clustered: bool = False, tested: bool = False) -> float:
         """The chance beyond both ends of a central interval together: one minus its confidence.
 
         A one-sided test shows both its bounds, and so spends its level twice. A selected one spends
-        the family's level on both together, except where whole clusters were assigned.
+        the family's level on both together, except where whole clusters were assigned, and where
+        the interval is the `tested` one: each of its ends then has the level the p-value is read at.
         """
-        once = self.side == "two-sided" or (self.opens and not clustered)
+        once = self.side == "two-sided" or (self.opens and not clustered and not tested)
         return self.level if once else 2.0 * self.level
 
     def confidence(self, lower: float | None, upper: float | None, spent: float) -> float | None:

@@ -23,6 +23,11 @@ _PLANNING = ("Baseline", "SwitchbackPlan", "unusable_chance")  # loaded at first
 __all__ = ["Coin", "FixedCount", "Paired", "Realized", "Schedule", "check", "draw", *_PLANNING]
 
 
+def __dir__() -> list[str]:
+    """What a notebook completes: no import of this file."""
+    return sorted(__all__)
+
+
 if not TYPE_CHECKING:  # a type checker that saw this would accept every misspelt name
 
     def __getattr__(name: str) -> object:

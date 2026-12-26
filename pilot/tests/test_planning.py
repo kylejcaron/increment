@@ -342,6 +342,18 @@ def test_a_very_rare_conversion_is_sized_by_its_counts():
     assert incr.sample_size(Baseline.conversion(0.02), lift=1.0).set_by is None
 
 
+@pytest.mark.parametrize(
+    ("rate", "lift", "why"),
+    [(1e-6, 0.1, "at most a thousand million"), (0.5, 3e-4, "too many counts")],
+)
+def test_exact_arms_that_are_too_large_are_refused_for_what_they_are(rate, lift, why):
+    """The sizes exist, and a mean finds them: it is the exact test that does not go so far."""
+    spec = incr.Spec(metrics=[incr.conversion("y", method="exact")])
+    with pytest.raises(incr.OutOfRange, match=why) as refused:
+        incr.sample_size(Baseline.conversion(rate), spec, lift=lift)
+    assert "incr.mean" in str(refused.value)
+
+
 def test_a_count_that_can_be_small_is_not_planned_by_formula():
     """One in 30,000 such experiments has a count too small for the usual test, and in every other the
     sum over the counts is a little below the formula's 0.40860.
