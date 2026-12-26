@@ -4,7 +4,7 @@ At given sizes the analysis rejects, for each count of one arm, from some count 
 the usual test where all four counts are large, else by the exact test. Power is the chance of the
 counts that reject. `exact.py` seeks a largest chance table by table; here it is found for all the
 tables near the edge at once, on one grid of rates. Power does not rise evenly with the arms, so a
-size is the first from which the sizes right after it have the power too.
+size is one from which the sizes right after it have the power too.
 """
 
 import contextlib
@@ -58,8 +58,11 @@ class _OneSide:
     turned "less". Units and nulls are of the arms in that order.
     """
 
-    def __init__(self, n: int, m: int, null: float, tail: float, large: int | None) -> None:
+    def __init__(
+        self, n: int, m: int, null: float, tail: float, large: int | None, *, from_control: bool
+    ) -> None:
         self.n, self.m, self.null, self.tail, self.large = n, m, null, tail, large
+        self.from_control = from_control  # the first arm is control
         self.arms = Counts(0, n, 0, m)
         self.critical = exact.score(tail)
         self._found: dict[int, float] = {}  # for a count of the first arm, `_by_exact`
@@ -113,7 +116,24 @@ class _OneSide:
                 edge, settled = _Edge(self, counts, width).found()
                 width *= 2.0
             self._found |= zip(counts.tolist(), edge.tolist(), strict=True)
+            if self.from_control and new[0] == 0.0 and self.null == 0.0:
+                self._found[0.0] = self._without_a_lift(int(edge[0]))
         return np.array([self._found[count] for count in i.tolist()])
+
+    def _without_a_lift(self, near: int) -> float:
+        """The same where control has no conversion, beside the count found on the lift: the analysis
+        then tests the difference, whose ends rank the tables a little differently.
+        """
+
+        def rejects(j: int) -> bool:
+            counts = Counts(0, self.n, j, self.m)
+            return bool(exact.compare(counts, "diff", "greater", 0.0, (self.tail, None)).direction)
+
+        while near <= self.m and not rejects(near):
+            near += 1
+        while near and rejects(near - 1):
+            near -= 1
+        return float(near)
 
 
 class _Edge:
@@ -254,8 +274,9 @@ class _CountedPlan:
         if self.model.counted == "auto":
             self.large = max(DENSE[0], math.ceil(DENSE[1] * critical(test.tail, None) ** 4))
         self.answers = exact.resolves(Counts(0, n_c, 0, n_t), test.tail)
-        self.greater = _OneSide(n_c, n_t, test.null, test.tail, self.large)
-        self.less = _OneSide(n_t, n_c, exact.turned(test.null, "lift"), test.tail, self.large)
+        tail, back = test.tail, exact.turned(test.null, "lift")
+        self.greater = _OneSide(n_c, n_t, test.null, tail, self.large, from_control=True)
+        self.less = _OneSide(n_t, n_c, back, tail, self.large, from_control=False)
 
     def treated(self, shift: Shift) -> float:
         """Treatment's true rate."""
@@ -311,10 +332,12 @@ def refuse_level(plan: _CountedPlan) -> NoReturn:
     route = f"{_by_estimate(model)}, for metrics=[incr.mean(...)]"
     if units > exact.MOST_UNITS:
         reason = "the exact test serves at most a thousand million units in an arm"
-        refuse("out_of_range", field="units", value=units, route=route, reason=reason)
+        most = {"most_units": exact.MOST_UNITS}
+        refuse("out_of_range", field="units", value=units, route=route, reason=reason, details=most)
     if plan.answers:
         reason = f"with {units} units in an arm too many counts would have to be summed"
-        refuse("out_of_range", field="units", value=units, route=route, reason=reason)
+        most = {"most_tables": MOST_TABLES}
+        refuse("out_of_range", field="units", value=units, route=route, reason=reason, details=most)
     route = f"alpha=<a larger level> or {route}"
     reason = "the exact test cannot resolve a level this strict"
     refuse("out_of_range", field="alpha", value=model.test.level, route=route, reason=reason)
@@ -381,9 +404,10 @@ def smallest_effect(arms: SizedPlan) -> tuple[float, Power]:
 def smallest_size(
     model: PlannedTest, lift: float, shift: Shift
 ) -> tuple[SizedPlan, Power, str | None] | None:
-    """The first size with the power that the NEXT sizes have too, its power, and its `set_by`.
+    """A size with the power that the NEXT sizes have too, its power, and its `set_by`.
 
-    None when no arms small enough to find have it.
+    It is the first such size from where halving crossed the power: where the power wavers, a shorter
+    one can lie before a size that lacks it. None when no arms small enough to find have it.
     """
 
     def arms(n: int) -> SizedPlan:
@@ -419,7 +443,7 @@ def smallest_size(
         middle = min(max(middle, low + 1), high - 1)
         low, high = (low, middle) if enough(middle) else (middle, high)
     # Lattices of counts lift one size and let the next fall: up to the first with a run behind it.
-    low = high = max(high - NEXT, model.least)
+    low = high  # no run of so many ends before it: the size just below lacks the power
     while high <= low + NEXT and high <= MOST_ASSIGNED:
         low, high = (low, high + 1) if enough(high) else (high + 1, high + 1)
     high = low

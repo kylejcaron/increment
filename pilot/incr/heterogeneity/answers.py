@@ -21,7 +21,6 @@ from incr.design import label
 from incr.errors import SHOWN, check_alpha, check_choice, check_number, listed, one_of, refuse
 from incr.heterogeneity.pool import pooled_mean, shrink, spread_of
 from incr.numerics import critical
-from incr.plan import EXACT
 from incr.result import Result, ResultRow
 from incr.segments import FEW, FEW_CLUSTERS
 from incr.spec import DEFAULTS
@@ -346,7 +345,7 @@ def _estimate(row: ResultRow, scale: str) -> tuple[float, float] | None:
 
 def _by_counts(row: ResultRow) -> bool:
     """Whether the exact test gave the row, so that its lift has no error."""
-    return row.log_lift_se is None and row.method in EXACT
+    return row.log_lift_se is None and row.method == "exact"
 
 
 def _from_counts(row: ResultRow) -> tuple[float, float] | None:

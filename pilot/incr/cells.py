@@ -92,7 +92,6 @@ METHODS = {
     "welch": "each arm's own spread, and Student's t",
     "fieller": "the set of lifts that the joint error of two arms does not rule out",
     "exact": "a conversion's counts, whatever their size",
-    "score": "a conversion's counts against a margin in the metric's units",
     "regression": "a regression on several covariates or on a category",
     "order_statistic": "bounds on a quantile from the ordered values",
     "custom": "a statistic of your own",

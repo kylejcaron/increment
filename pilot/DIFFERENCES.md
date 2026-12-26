@@ -270,7 +270,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | use a table of past users that holds only the control arm, with a covariate | refused | works | |
 | plan looks where only part of the users are triggered (`eligible=`) | refused | works | |
 | ask for the smallest effect that very small arms can find | a number | refused when no lift is found often enough | |
-| size a conversion with few events | the size where a search happens to stop: 223 per arm, though 218 and 221 reach the power too; the power is summed over a part of the counts when there are many | the first size that has the power together with the next eight, for the sharper test: 14,767 per arm for +10% on a rate of 10%, not 15,597; the power is the sum over all counts, right to four digits | the answer does not depend on the search |
+| size a conversion with few events | the size where a search happens to stop: 223 per arm, though 218 and 221 reach the power too; the power is summed over a part of the counts when there are many | a size that has the power together with the next eight, for the sharper test: 14,767 per arm for +10% on a rate of 10%, not 15,597; the power is the sum over all counts, right to four digits | a few users more never lose the power; where it wavers, a slightly smaller size can have it too |
 | size arms of unequal shares | sometimes one user too many: 401 for 400 | the exact number | |
 | size a conversion so rare that the exact test has no answer | the size, without a word | the size, and `set_by='counts'` in the plan | that test did not decide |
 | give a baseline over clusters to a plan without them, or the reverse | accepted | refused | it would size another test |
