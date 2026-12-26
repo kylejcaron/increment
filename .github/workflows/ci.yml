@@ -41,7 +41,9 @@ jobs:
   test:
     name: fast (${{ matrix.python-version }}, shard ${{ matrix.group }}/${{ matrix.splits }})
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [lint, changes]
+    # A pull request that touches only pilot/ runs none of today's package's tests.
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -148,8 +150,8 @@ jobs:
 
   unit-newest:
     name: unit (3.14)
-    if: github.event_name == 'pull_request'
-    needs: lint
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.pilot_only != 'true' }}
+    needs: [lint, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -186,7 +188,7 @@ jobs:
           retention-days: 90
 
   selection-misses:
-    if: always()
+    if: ${{ always() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     needs: test
@@ -393,7 +395,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
   duration-ratchet:
-    if: always()
+    if: ${{ always() && needs.test.result != 'skipped' }}
     needs: [test, slow, exhaustive]
     runs-on: ubuntu-latest
     permissions:
@@ -425,6 +427,43 @@ jobs:
           # The exhaustive gate's shards are evidence only when the gate ran.
           EXHAUSTIVE_DURATION_SHARDS: ${{ needs.exhaustive.result != 'skipped' && ',exhaustive-1,exhaustive-2,exhaustive-3,exhaustive-4' || '' }}
         run: python scripts/duration_report.py --artifacts-dir duration-artifacts --baseline tests/layer_time_baseline.json --expected-shards "$EXPECTED_DURATION_SHARDS$EXHAUSTIVE_DURATION_SHARDS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pilot:
+    name: rebuilt package (${{ matrix.python-version }})
+    needs: [changes]
+    if: ${{ needs.changes.outputs.pilot_required == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.12", "3.13", "3.14"]') }}
+    outputs:
+      tier: ${{ env.TIER }}
+    env:
+      UV_NO_SYNC: "1"
+      # As for today's package, a pull request runs slow tests once it is labeled ready.
+      TIER: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready-to-merge')) && 'all' || 'fast' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --group dev --extra demo --extra tables --extra dashboard
+      - name: Run the lasting tests without today's package
+        run: |
+          mv increment "$RUNNER_TEMP/increment"
+          uv run --directory pilot python -c 'import importlib.util; assert importlib.util.find_spec("increment") is None'
+          make test-pilot TIER="$TIER" WORKERS=auto PYTEST_ARGS="--durations=25"
+      - name: Compare with today's package
+        if: ${{ !cancelled() }}
+        run: |
+          mv "$RUNNER_TEMP/increment" increment
+          make test-pilot-today WORKERS=auto PYTEST_ARGS="--durations=25"
 
   tooling:
     name: repository tooling
@@ -558,6 +597,7 @@ jobs:
   # Also builds the documentation when changed paths require it, saving a job.
   build:
     needs: changes
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -604,6 +644,8 @@ jobs:
     permissions:
       contents: read
     outputs:
+      pilot_required: ${{ steps.pilot.outputs.required }}
+      pilot_only: ${{ steps.pilot.outputs.only }}
       postgres_required: ${{ steps.postgres.outputs.required }}
       certification_required: ${{ steps.certification.outputs.required }}
       exhaustive_required: ${{ steps.exhaustive.outputs.required }}
@@ -618,31 +660,56 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0, persist-credentials: false}
+      # Decided first: a change to pilot/ alone needs none of the gates below.
+      - id: pilot
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          required=true
+          only=false
+          # diff --quiet fails on either a change or an unknown diff; both keep the jobs.
+          unchanged() { git diff --quiet --no-ext-diff --no-renames "$BASE...$HEAD" -- "$@"; }
+          if [[ "$EVENT" == pull_request && "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            if unchanged pilot/ pyproject.toml uv.lock Makefile noxfile.py .github/workflows/ci.yml; then
+              required=false
+            elif unchanged . ':(exclude)pilot/'; then
+              only=true
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "only=$only" >> "$GITHUB_OUTPUT"
       - id: postgres
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/postgres_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: certification
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/certification_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: exhaustive
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/certification_ci_changes.py --gate exhaustive --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: compile_registry
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/compile_registry_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
       - id: assignment_sdks
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -660,18 +727,21 @@ jobs:
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
       - id: tooling
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/tooling_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: packaging
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/packaging_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: docs
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python scripts/docs_ci_changes.py --event "$EVENT" --base "$BASE" --head "$HEAD" --labels "$LABELS" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
@@ -679,6 +749,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
       - id: slow
+        if: ${{ steps.pilot.outputs.only != 'true' }}
         run: python -m scripts.slow_required --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
@@ -782,6 +853,8 @@ jobs:
 
   core-install:
     name: core-install (${{ matrix.python-version }})
+    needs: changes
+    if: ${{ needs.changes.outputs.pilot_only != 'true' }}
     env:
       UV_NO_SYNC: "1"
     runs-on: ubuntu-latest
@@ -847,7 +920,7 @@ jobs:
   # means editing the ruleset every time the matrix changes.
   ci-ok:
     runs-on: ubuntu-latest
-    needs: [lint, test, unit-newest, slow, exhaustive, duration-ratchet, compile-registry, tooling, build, changes, warehouse-postgres, numerical-certification, wheel-smoke-macos, wheel-smoke-windows, core-install, assignment-sdks]
+    needs: [lint, test, unit-newest, slow, exhaustive, duration-ratchet, compile-registry, tooling, pilot, build, changes, warehouse-postgres, numerical-certification, wheel-smoke-macos, wheel-smoke-windows, core-install, assignment-sdks]
     if: always()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -884,6 +957,10 @@ jobs:
           if-no-files-found: ignore
       - name: Check required jobs and gate decisions
         env:
+          PILOT_ONLY: ${{ needs.changes.outputs.pilot_only }}
+          PILOT_REQUIRED: ${{ needs.changes.outputs.pilot_required }}
+          PILOT_RESULT: ${{ needs.pilot.result }}
+          PILOT_TIER: ${{ needs.pilot.outputs.tier }}
           COMPILE_REGISTRY_REQUIRED: ${{ needs.changes.outputs.compile_registry_required }}
           COMPILE_REGISTRY_RESULT: ${{ needs.compile-registry.result }}
           ASSIGNMENT_SDKS_REQUIRED: ${{ needs.changes.outputs.assignment_sdks_required }}
@@ -912,8 +989,8 @@ jobs:
           READY_TO_MERGE: ${{ contains(github.event.pull_request.labels.*.name, 'ready-to-merge') }}
         run: |
           set -euo pipefail
-          results="${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.duration-ratchet.result }} ${{ needs.build.result }} ${{ needs.changes.result }} $CORE_INSTALL_RESULT"
-          echo "lint/test/build/decision/wheel-smoke jobs -> $results"
+          results="${{ needs.lint.result }} ${{ needs.changes.result }}"
+          echo "lint/decision jobs -> $results"
           for r in $results; do
             [ "$r" = "success" ] || { echo "::error::a required job reported '$r'"; exit 1; }
           done
@@ -921,11 +998,18 @@ jobs:
             required="$1"
             result="$2"
             name="$3"
+            # A change to pilot/ alone skips every job of today's package.
+            if [ "$PILOT_ONLY" = true ] && [ "$name" != pilot ]; then required=false; fi
             case "$required:$result" in
               true:success|false:skipped) ;;
               *) echo "::error::unexpected $name decision/result: $required:$result"; exit 1 ;;
             esac
           }
+          check_conditional_job true "${{ needs.test.result }}" test
+          check_conditional_job true "${{ needs.duration-ratchet.result }}" duration-ratchet
+          check_conditional_job true "${{ needs.build.result }}" build
+          check_conditional_job true "$CORE_INSTALL_RESULT" core-install
+          check_conditional_job "$PILOT_REQUIRED" "$PILOT_RESULT" pilot
           check_conditional_job "$UNIT_NEWEST_REQUIRED" "$UNIT_NEWEST_RESULT" unit-newest
           check_conditional_job "$COMPILE_REGISTRY_REQUIRED" "$COMPILE_REGISTRY_RESULT" compile-registry
           check_conditional_job "$ASSIGNMENT_SDKS_REQUIRED" "$ASSIGNMENT_SDKS_RESULT" assignment-sdks
@@ -942,3 +1026,7 @@ jobs:
             exit 1
           fi
           check_conditional_job "$SLOW_REQUIRED" "$SLOW_RESULT" slow
+          if [ "$PILOT_TIER" = fast ]; then
+            echo "::error::This change needs the slow tests of the rebuilt package. Add the ready-to-merge label when the pull request is ready to merge."
+            exit 1
+          fi
