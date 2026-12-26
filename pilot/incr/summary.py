@@ -56,6 +56,8 @@ class Summary:
     notes: tuple[Note, ...] = ()  # what the source has to say of the units it left out
     source: str | None = None  # as in `Reading`
     trigger: Trigger | None = None
+    segment_arms: Mapping[tuple[str, str, str], int] = field(default_factory=dict)
+    # segment column, segment, arm -> what `arms` tests of it: its units, or its whole clusters
     waiting: Mapping[Slice, int] = field(default_factory=dict)
     # metric and arm -> units without a value only because their window is not over
     control: str | None = None  # the control its call named, for an analysis that names none
@@ -143,6 +145,7 @@ class Summary:
         fills = _added(self.fills, other.fills)
         control = self.control if self.control == other.control else None
         found = {"arms": arms, "moments": found, "splits": splits, "fills": fills}
+        found["segment_arms"] = _added(self.segment_arms, other.segment_arms)
         return replace(self, control=control, **found)
 
     def __eq__(self, other: object) -> bool:

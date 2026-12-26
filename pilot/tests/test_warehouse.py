@@ -822,10 +822,15 @@ def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
     assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
     days = {"exposed_day", "taken_day"}
     assert set(rows.column_names) == {"user", "arm", "at", "shop", "spend", "took"} | days
-    given = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y", covariate="before")])
-    rows, reads = fetch_units(con.table("users"), given)
-    assert set(rows.column_names) == {"arm", "y", "before"}
-    assert near(incr.analyze(rows, reads).rows, incr.analyze(USERS, given).rows)
+    for covariates in (["before"], ["before", "plan_known"]):
+        metric = incr.mean("y", covariate=covariates)
+        given = incr.Spec(arm="arm", control="a", metrics=[metric])
+        rows, reads = fetch_units(con.table("users"), given)
+        assert set(rows.column_names) == {"arm", "y", *covariates}
+        assert near(incr.analyze(rows, reads).rows, incr.analyze(USERS, given).rows)
+    spec = incr.Spec(control="a", metrics=[incr.mean("spend", covariate="shop")])
+    rows, reads = fetch_units(data, spec)  # a category that the log names
+    assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
 
 
 def test_a_copy_of_triggered_units_holds_no_others(logs):
@@ -994,6 +999,130 @@ def test_one_spec_reads_a_warehouse_and_the_units_saved_from_it(con, logs):
             incr.analyze(rows, spec.replace(metrics=[incr.mean("n")]))
         route = caught.value.route  # a unit whose window is not over has no zero yet
         assert route.index("skip") < route.index("zero")
+
+
+HALF = pl.col("user").str.slice(1).cast(pl.Int64) % 3 == 0
+
+
+def taken(con, name: str, took: pl.Expr) -> object:
+    """The log with a column of who took an offer up, known at exposure."""
+    return con.create_table(name, LOG.with_columns(took=took).to_arrow(), overwrite=True)
+
+
+@pytest.mark.parametrize("trend", [None, "daily", "cumulative", "completed"])
+@pytest.mark.parametrize("kind", [pl.Boolean, pl.Int64])
+def test_uptake_in_a_column_of_the_log_is_uptake_at_exposure(trend, kind, con, logs):
+    column = taken(con, "offered", (HALF & (pl.col("arm") != "a")).cast(kind))
+    first = LOG.group_by("user").agg(pl.col("at").min(), pl.col("arm").first())
+    shown = first.filter(HALF & (pl.col("arm") != "a")).select("user", "at")
+    nobody = pl.DataFrame({"user": ["nobody"], "at": [datetime(2025, 3, 12)]})
+    con.create_table("shown_at", pl.concat([shown, nobody]).to_arrow(), overwrite=True)
+    n = {"n": measure.count(logs[1], days=2)}
+    took = {"took": measure.occurred(measure.Events(con.table("shown_at"), time="at"))}
+    spec = incr.Spec(control="a", metrics=[incr.mean("n")], trend=trend)
+    spec = spec.replace(design=incr.Encouragement(uptake="took", uptake_days=1))
+    told = incr.analyze(exposures((column, None), n), spec)
+    assert_same(told, incr.analyze(exposures(logs, n | took), spec))
+    assert any(row.effect for row in told.rows if row.estimand == "uptake")
+
+
+@pytest.mark.parametrize(
+    ("took", "code"),
+    [
+        (pl.when(HALF).then(2).otherwise(0), "not_binary"),
+        (pl.when(HALF).then(1), "missing_values"),
+        (pl.when(HALF).then(pl.lit("yes")).otherwise(pl.lit("no")), "not_numeric"),
+    ],
+    ids=["two", "empty", "text"],
+)
+def test_a_column_of_uptake_that_is_not_0_or_1_is_refused(took, code, con, logs):
+    data = exposures((taken(con, "odd", took), None), {"n": measure.count(logs[1])})
+    spec = incr.Spec(control="a", metrics=[incr.mean("n")])
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(data, spec.replace(design=incr.Encouragement(uptake="took")))
+    assert (caught.value.code, caught.value.field) == (code, "uptake")
+
+
+@pytest.mark.parametrize(
+    ("metric", "more"),
+    [
+        (incr.mean("n"), {}),
+        (incr.quantile("n", 0.5), {}),
+        (incr.custom("n", gap_of_largest, name="largest"), {}),
+        (incr.mean("n", covariate=["before", "shop"], covariate_missing="indicator"), {}),
+        (incr.mean("n"), {"design": incr.Observational(adjust=["before"], method="aipw")}),
+        (incr.mean("n"), {"design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"), "sequential": incr.Sequential(method="asymptotic", expected_units=300)}),
+    ],
+    ids=["mean", "quantile", "custom", "covariates", "observational", "looks"],
+)  # fmt: skip
+def test_a_spec_may_repeat_the_columns_an_exposures_names(metric, more, logs):
+    measures = {"n": measure.count(logs[1], days=2), "before": measure.count(logs[1], pre_days=3)}
+    log = logs[0].filter(_.arm != "c")
+    data, spec = exposures((log, None), measures), incr.Spec(control="a", metrics=[metric], **more)
+    repeated = spec.replace(arm="arm", unit="user", exposed="at")
+    assert_same(incr.analyze(data, repeated), incr.analyze(data, spec))
+
+
+def few(con, name: str, amounts: list, **given: object) -> dict[str, object]:
+    """The measures of one user in each arm, whose events of one day have these amounts."""
+    users = pl.DataFrame({"user": ["x", "y"], "at": [datetime(2025, 3, 3)] * 2, "arm": ["a", "b"]})
+    rows = [("x", datetime(2025, 3, 3, 1 + k), one) for k, one in enumerate(amounts)]
+    rows += [("nobody", datetime(2025, 3, 12), None)]
+    table = pl.DataFrame(rows, schema=["user", "at", "amount"], orient="row")
+    log = con.create_table(f"{name}_users", users.to_arrow(), overwrite=True)
+    events = measure.Events(con.create_table(name, table.to_arrow(), overwrite=True), time="at")
+    kinds = ("total", "count", "occurred", "distinct", "average", "max", "min")
+    measures = {kind: getattr(measure, kind)(events, column="amount", **given) for kind in kinds}
+    (row,) = exposures((log, None), measures).units().filter(_.user == "x").to_pyarrow().to_pylist()
+    return {kind: row[kind] for kind in kinds}
+
+
+def test_an_empty_amount_read_as_zero_is_a_zero_to_every_measure(con):
+    amounts = [0.0, None, 1.0]
+    read = few(con, "zeros", amounts, missing="zero")
+    assert read == few(con, "filled", [one or 0.0 for one in amounts])
+    assert read["distinct"] == 2.0
+
+
+def test_nan_is_an_empty_amount_to_every_measure(con):
+    """As in a dataframe, whose library may keep either."""
+    amounts, holes = [3.0, math.nan, 1.0], [3.0, None, 1.0]
+    for missing in ("skip", "zero"):
+        read = few(con, "nans", amounts, missing=missing)
+        assert read == few(con, "nulls", holes, missing=missing)
+    with pytest.raises(IncrError) as caught:
+        few(con, "nans", amounts)
+    assert caught.value.code == "missing_values"
+
+
+def test_different_words_have_no_zero(logs):
+    with pytest.raises(IncrError) as caught:
+        measure.distinct(logs[1], "kind", missing="zero")
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "missing")
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_quantile_of_very_large_totals_is_read_without_a_warning(con):
+    users = LOG.unique("user", keep="first", maintain_order=True)
+    rows = users.select("user", ts=pl.col("at") + timedelta(hours=1), amount=pl.lit(3e299))
+    late = pl.DataFrame({"user": ["nobody"], "ts": [datetime(2025, 3, 12)], "amount": [0.0]})
+    con.create_table("large", pl.concat([rows, late]).to_arrow(), overwrite=True)
+    total = measure.total(measure.Events(con.table("large"), time="ts"), "amount")
+    data = exposures((con.table("log"), None), {"n": total})
+    row = incr.analyze(data, control="a", metrics=[incr.quantile("n", 0.5)]).rows[0]
+    assert row.reason is not None or row.effect == 0.0
+
+
+def test_rows_of_the_log_without_a_user_or_a_time_are_left_out_and_told(con, logs):
+    at = datetime(2025, 3, 5)
+    lost = pl.DataFrame({"user": [None, None, "late"], "at": [at, at, None], "arm": [*"aba"]})
+    con.create_table("torn", pl.concat([LOG, lost], how="diagonal").to_arrow(), overwrite=True)
+    measures = {"n": measure.count(logs[1])}
+    given = {"control": "a", "metrics": [incr.mean("n")]}
+    found = incr.analyze(exposures((con.table("torn"), None), measures), **given)
+    assert_same(found, incr.analyze(exposures(logs, measures), **given), but=("exposures_torn",))
+    (note,) = (note for note in found.notes if note.code == "exposures_torn")
+    assert note.details == {"rows": 3}
 
 
 def test_a_missing_amount_is_refused_by_default_and_counted(logs):
@@ -1224,6 +1353,85 @@ def test_definitions_that_cannot_be_meant_are_refused(old, new, tmp_path, con):
         incr.warehouse.load(written(tmp_path, FILES.replace(old, new, 1)), con)
     assert caught.value.code == "invalid_definition"
     assert con.table("users").count().execute() == N
+
+
+WORDS = """
+fact_sources:
+  - name: events
+    sql: SELECT "user", ts, kind, 'worded' AS event FROM events
+    timestamp_column: ts
+    entities: [user]
+    facts: [{name: worded, column: kind, missing: skip}]
+exposures: [{name: log, sql: 'SELECT "user" AS unit_id, "at" AS ts, arm AS group_id FROM log'}]
+metrics:
+  - {name: words, type: mean, entity: user, fact: worded, aggregation: count_distinct,
+     window_days: 4}
+  - {name: rows, type: mean, entity: user, fact: worded, aggregation: count, window_days: 4}
+  - {name: said, type: conversion, entity: user, fact: worded, window_days: 4}
+experiments:
+  - {name: x, exposure: log, unit: user, start: 2025-03-03, end: 2025-03-08, control_group: a,
+     observation_end: 2025-03-10, n_pre_periods: 5, plan: {primary: words, secondaries: [said, rows]}}
+"""
+
+
+def test_a_file_counts_the_words_of_a_column(tmp_path, con, logs):
+    data = incr.warehouse.load(written(tmp_path, WORDS), con).exposures()
+    window, before = {"days": 4, "missing": "skip"}, {"pre_days": 5, "missing": "skip"}
+    kinds = {"words": measure.distinct, "said": measure.occurred, "rows": measure.count}
+    by_hand = {name: kind(logs[1], "kind", **window) for name, kind in kinds.items()}
+    by_hand |= {"words_before": measure.distinct(logs[1], "kind", **before)}
+    by_hand |= {
+        f"{one}_before": measure.count(logs[1], "kind", **before) for one in ("said", "rows")
+    }
+    expected = exposures(logs, by_hand).units().to_polars().sort("user").select(*by_hand)
+    assert data.units().to_polars().sort("user").select(*by_hand).equals(expected)
+    assert expected["words"].max() > 1 and expected["words_before"].max() > 1
+    with pytest.raises(IncrError) as caught:
+        summed = WORDS.replace("aggregation: count_distinct", "aggregation: sum")
+        incr.warehouse.load(written(tmp_path, summed), con).exposures()
+    assert caught.value.code == "invalid_definition"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "duckdb_secrets()",
+        "system.main.duckdb_secrets()",
+        "read_text('/etc/hosts')",
+        "READ_BLOB('/etc/hosts')",
+        "glob('/*')",
+        "(SELECT getenv('HOME'))",
+        "(SELECT current_setting('s3_secret_access_key'))",
+        "duckdb_settings()",
+        "read_ndjson_objects('/etc/hosts')",
+        "read_json_objects('/etc/hosts')",
+        "sniff_csv('/etc/hosts')",
+        "(SELECT which_secret('a', 's3'))",
+        "query('SELECT * FROM read_text(''/etc/hosts'')')",
+        "read_parquet('people.parquet'), LATERAL read_text(path)",
+    ],
+)
+def test_sql_that_names_an_obvious_way_to_secrets_is_refused(source, tmp_path, con):
+    text = FILES.replace("plan_known AS plan FROM users", f"plan_known AS plan FROM {source}")
+    for bound in (None, con):
+        with pytest.raises(IncrError) as caught:
+            incr.warehouse.load(written(tmp_path, text), bound)
+        assert caught.value.code == "invalid_definition"
+
+
+@pytest.mark.parametrize("reader", ["read_parquet", "read_csv", "read_csv_auto", "read_json"])
+def test_a_file_that_is_a_table_may_be_read(reader, tmp_path, con):
+    source = f"{reader}('/data/people')"
+    text = FILES.replace("plan_known AS plan FROM users", f"plan_known AS plan FROM {source}")
+    assert incr.warehouse.load(written(tmp_path, text), con).experiments == ("checkout",)
+
+
+def test_sql_for_a_warehouse_that_nobody_can_parse_is_refused(tmp_path):
+    ours = {"name": "mystery", "dialect": None}
+    stranger = type("Stranger", (ibis.backends.duckdb.Backend,), ours)()
+    with pytest.raises(IncrError, match="mystery") as caught:
+        incr.warehouse.load(written(tmp_path), stranger)
+    assert caught.value.code == "invalid_definition"
 
 
 @pytest.mark.parametrize("key", ["decision_method: {}", "sensitivity_methods: [{}]"])

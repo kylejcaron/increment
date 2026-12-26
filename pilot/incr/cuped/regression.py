@@ -22,7 +22,7 @@ EPS = float(np.finfo(float).eps)
 # and what a single unit may weigh in its own fitted value.
 MOST_PER_UNIT, MOST_LEVERAGE = 0.20, 0.45
 
-ROUNDING = Fraction(64 * EPS)  # of an adjusted mean, relative to what it is the difference of
+ROUNDING = Fraction(64 * EPS)  # of what the covariates leave, relative to what it is left of
 
 Weights = Sequence[Sequence[Fraction]]  # of the adjusted means in a contrast, by outcome and arm
 
@@ -39,17 +39,26 @@ class Regression:
     explained: np.ndarray  # by the covariates, by outcome and unit
     residual: np.ndarray  # by outcome and unit
     leverage: np.ndarray  # by unit
+    size: np.ndarray  # by outcome: of a unit's value and what the covariates give of it
+    filled: list[str]  # covariates with gaps that have no effect of their own
 
     def contrast(self, point: float, weights: Weights) -> Estimate:
-        """A function of the adjusted means, from its derivatives there, with its error (§3.5)."""
+        """A function of the adjusted means, from its derivatives there, with its error (§3.5).
+
+        An error that is only rounding is 0, and so is the point beside it if that is, too.
+        """
         # Divided by the largest and multiplied back, so that no square leaves the floats.
         size = max(abs(weight) for own in weights for weight in own)
         scaled = np.array([[float(weight / size) for weight in own] for own in weights])
         own = np.array([self._influence(one) for one in scaled])
         moved = scaled.sum(axis=1) / self.n.sum()  # the common mean's own error, 0 for a difference
         parts = (own * self.residual + moved[:, None] * self.explained).sum(axis=0)
-        largest = float(np.abs(parts).max())
-        se = largest * float(np.linalg.norm(parts / largest)) if largest else 0.0
+        se = _norm(parts)
+        held = np.array([_norm(one) for one in own]) + np.abs(moved) * math.sqrt(len(parts))
+        if se <= float(ROUNDING) * float(held @ self.size):
+            se = 0.0
+            least = ROUNDING * size * Fraction(float(np.abs(scaled).sum(axis=1) @ self.size))
+            point = 0.0 if abs(Fraction(point)) <= least else point
         return Estimate(point, as_float(Fraction(se) * size), self._df(own))
 
     def _influence(self, weights: np.ndarray) -> np.ndarray:
@@ -116,6 +125,12 @@ class Regression:
         return np.split(rows, np.cumsum(self.n)[:-1])
 
 
+def _norm(values: np.ndarray) -> float:
+    """The root of the sum of squares, none of which leaves the floats."""
+    largest = float(np.abs(values).max())
+    return largest * float(np.linalg.norm(values / largest)) if largest else 0.0
+
+
 def _roots(n: np.ndarray) -> np.ndarray:
     """The root of a unit's weight, by arm: the slopes weigh an arm by the variance of its mean."""
     return 1.0 / np.sqrt(n * (n - 1.0))
@@ -125,12 +140,13 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
     """The regression of each outcome on the covariates' columns, units arm by arm (§3.4).
 
     `sums` holds each arm's moments of the outcomes: their exact means keep a small difference of
-    large values.
+    large values. A column of gaps in which one unit weighs too much is left out (§3.3).
     """
     n = np.array([one.n for one in sums])
     stops, p = np.cumsum(n)[:-1], columns.x.shape[1]
     # By a power of two, which rounds nothing, so that no square leaves the floats.
     x = np.ldexp(columns.x, -np.frexp(np.abs(columns.x).max(axis=0))[1])
+    spread = np.sqrt(np.einsum("ij,ij->j", x, x) / len(x))
     first, then = np.empty((len(n), p)), np.empty((len(n), p))
     for a, rows in enumerate(np.split(x, stops)):  # views: `x` itself is centred
         first[a] = rows[0]  # a column that is constant in an arm becomes exactly 0
@@ -142,21 +158,33 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
     root = np.repeat(_roots(n), n)
     q, r = _factors(x * root[:, None], columns.owners)
     leverage = np.repeat(1.0 / n, n) + (q * q).sum(axis=1)
-    if p > MOST_PER_UNIT * n.min() or leverage.max() > MOST_LEVERAGE:
-        numbers = {"columns": p, "units": int(n.min()), "leverage": float(leverage.max())}
-        raise Unfit("too_many_covariates", **numbers)
-    means, explained, residual = [], [], []
+    over = leverage > MOST_LEVERAGE
+    crowded = [at for at in range(p - len(columns.gaps), p) if columns.x[over, at].any()]
+    if crowded:  # the rarest alone, as that can be enough
+        rarest = min(crowded, key=lambda at: columns.x[:, at].sum())
+        return fit(columns.without(rarest), outcomes, sums)
+    if p > MOST_PER_UNIT * n.min():
+        raise Unfit("too_many_covariates", columns=p, units=int(n.min()))
+    if over.any():
+        most = int(leverage.argmax())
+        # The covariate to look at is the one in which the unit alone would weigh the most.
+        alone = np.abs(x[most]) / np.linalg.norm(x * root[:, None], axis=0)
+        numbers = {"leverage": float(leverage[most]), "units": int(over.sum())}
+        raise Unfit("high_leverage", covariate=columns.owners[int(alone.argmax())], **numbers)
+    means, explained, residual, size = [], [], [], []
     for f, y in enumerate(outcomes):
         parts = zip(np.split(y, stops), sums, strict=True)
         centred = np.concatenate([(own - m.ref[f]) - m.c1[f] / m.n for own, m in parts])
         slopes = np.linalg.solve(r, q.T @ (root * centred))
         explained.append(x @ slopes)
         residual.append(centred - explained[-1])
-        moved, size = (away @ slopes).tolist(), (np.abs(away) @ np.abs(slopes)).tolist()
+        size.append(_norm(y) / math.sqrt(len(y)) + float(spread @ np.abs(slopes)))
+        moved, terms = (away @ slopes).tolist(), (np.abs(away) @ np.abs(slopes)).tolist()
         means.append(
-            [_less(exact_mean(m, f), *by) for m, *by in zip(sums, moved, size, strict=True)]
+            [_less(exact_mean(m, f), *by) for m, *by in zip(sums, moved, terms, strict=True)]
         )
-    return Regression(n, means, away, q, r, np.array(explained), np.array(residual), leverage)
+    held = np.array(explained), np.array(residual), leverage, np.array(size)
+    return Regression(n, means, away, q, r, *held, columns.filled)
 
 
 def _less(mean: Fraction, moved: float, size: float) -> Fraction:

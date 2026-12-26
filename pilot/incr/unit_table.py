@@ -13,7 +13,7 @@ import narwhals as nw
 import numpy as np
 
 from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
-from incr.columns import as_labels
+from incr.columns import as_labels, missing
 from incr.days import DayPanel, cut_off, not_over, read_line
 from incr.errors import InternalError, refuse
 from incr.metrics import Metric
@@ -292,7 +292,7 @@ class UnitTable:
             pairs = self.cluster * len(by.labels) + by.place
             cells = cells[np.unique(pairs, return_index=True)[1]]
         counts = np.bincount(cells, minlength=len(by.labels) * len(self.arms))
-        rows = counts.reshape(-1, len(self.arms)).tolist()
+        rows = counts.reshape(len(by.labels), len(self.arms)).tolist()
         named = (dict(zip(self.arms, row, strict=True)) for row in rows)
         return dict(zip(by.labels, named, strict=True))
 
@@ -359,17 +359,22 @@ class UnitTable:
 
     def fills(self) -> dict[tuple[str, str, str], int]:
         """How many units of each arm had a gap in a covariate that the metric has a rule for, by
-        metric, covariate and arm.
+        metric, covariate and arm. A category has only one rule: that a gap counts by itself.
         """
         return {
             (metric.name, name, arm): units
             for metric in self.metrics
             if metric.covariate_missing != "refuse"
             for name in metric.covariates
-            if name in self.numbers
-            for arm, units in self.count(np.isnan(self.numbers[name])).items()
+            if name in self.numbers or metric.covariate_missing == "indicator"
+            for arm, units in self.count(self._gone(name)).items()
             if units
         }
+
+    def _gone(self, name: str) -> np.ndarray:
+        """The units without a value of a column."""
+        number = self.numbers.get(name)
+        return missing(self.frame[name]) if number is None else np.isnan(number)
 
 
 def _filled(column: np.ndarray, gone: np.ndarray, value: float) -> np.ndarray:

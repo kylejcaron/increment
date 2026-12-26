@@ -7,7 +7,16 @@ import incr
 from incr.dashboard.charts import BAR, Frame, around, bar
 from incr.dashboard.layout import Page, segment_name
 from incr.dashboard.markup import Html, breakable, facts, h, heading, joined, table
-from incr.dashboard.text import LABELS, PERCENT, Words, confidence, count, listing, p_text
+from incr.dashboard.text import (
+    LABELS,
+    PERCENT,
+    Words,
+    confidence,
+    count,
+    listing,
+    off_scale,
+    p_text,
+)
 
 if TYPE_CHECKING:
     from incr.result import ResultRow
@@ -56,7 +65,8 @@ def effects(page: Page, groups: Mapping[str | None, Sequence["ResultRow"]], name
             )
             values = [form.text(row.control)] if arms else []
             values += [form.text(row.treatment)] if treated else []
-            effect = h("strong", words.effect(row))
+            other = off_scale(row, rows)
+            effect = joined([h("strong", words.effect(row)), h("small", other) if other else None])
             interval = joined([words.interval(row), h("small", level) if level else None])
             lines.append([name(page, row), *values, effect, drawn, interval, _concluded(page, row)])
     return table(head, lines, class_="effects")
@@ -99,8 +109,8 @@ def _chance(row: "ResultRow") -> str | None:
 def exact(page: Page, row: "ResultRow") -> Html:
     """Everything a row holds, in words, unrounded."""
     words, metric = page.words, page.words.metrics.get(row.metric)
-    keys = (row.metric or "uptake", row.estimand, row.segment, row.date, row.arm)
-    names = [str(one) for one in keys if one is not None]
+    named = [words.name(row), row.segment, row.date, row.arm]
+    names = [str(one) for one in named if one is not None]
     sides = {"greater": "above", "less": "below", "two-sided": "either side of"}
     side = sides.get(row.alternative)  # a statistic of your own may not say
     margin = words.margin(row)

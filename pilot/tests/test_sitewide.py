@@ -327,6 +327,15 @@ def test_a_total_reads_truth_values_and_passes_over_gaps_on_other_days(con):
     same(impact(exposures(con, measures=of), spec), impact(exposures(con), spec))
 
 
+def test_an_events_table_without_a_row_has_no_day_that_is_over(con):
+    empty = measure.Events(con.table("events").filter(_.v > 1e9), time="at")
+    data = exposures(con, measures={"v": measure.total(empty, "v"), "n": measure.count(empty)})
+    for metric in (incr.mean("v"), incr.ratio("v", "n")):
+        with pytest.raises(incr.IncrError) as caught:
+            impact(data, control="a", metrics=[metric])
+        assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
+
+
 def test_units_without_a_value_are_left_out_and_told(con):
     late = exposures(con, "events", observed_through="latest_event", end="2025-03-05")
     early = con.table("events").filter(_["at"] < datetime(2025, 3, 3))

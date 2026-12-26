@@ -286,7 +286,8 @@ def test_launching_both():
     flipped = incr.mean("orders", role="primary", better="lower")
     assert decided([flipped]) == ("block", ("primary_worse",))
     none = "not_evaluated", ("primary_unavailable",)
-    assert decided([gain], compare=["interaction"]) == decided([ORDERS]) == none
+    assert decided([gain], compare=["interaction"]) == ("not_evaluated", ("incomplete_scope",))
+    assert decided([ORDERS]) == none
     small = units(values | {(1, 1): spread(29, 14.0)})
     assert decided([gain], small)[0] == "not_evaluated"
     assert decided([gain], allocations=None) == ("not_evaluated", ("allocation_not_declared",))
@@ -305,6 +306,26 @@ def test_launching_both():
     unseen = table.with_columns(late=pl.lit(None, pl.String))
     result = analyze(unseen, [gain], allocations=even, delivered=["late", None])
     assert result.decision.verdict == "pass" and result.delivered[0].nothing == 60
+
+
+def test_no_launch_decision_without_both():
+    # Three experiments have no comparison of all on against all off, so there is nothing to launch.
+    mean = {bits: 10.0 + 2 * bits[0] for bits in product((0, 1), repeat=3)}
+    primary_orders = incr.mean("orders", role="primary", better="higher")
+    rows = [
+        (*("xy"[bit] for bit in bits), y)
+        for bits, at in mean.items()
+        for y in spread(30, at).tolist()
+    ]
+    table = pl.DataFrame(rows, schema=["a", "b", "c", "y"], orient="row")
+    primary = incr.mean("y", role="primary", better="higher")
+    three = overlap.analyze(table, arms=["a", "b", "c"], controls=["x"] * 3, metrics=[primary])
+    assert three.decision.verdict == "not_evaluated"
+    assert three.decision.reasons == ("incomplete_scope",)
+    assert "launching both" not in repr(three)
+    two = analyze(metrics=[primary_orders], compare=["interaction"])
+    assert two.decision.reasons == ("incomplete_scope",)
+    assert "launching both" not in repr(two)
 
 
 def test_the_print_says_what_a_reader_may_miss():

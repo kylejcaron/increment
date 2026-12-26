@@ -16,24 +16,25 @@ from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units
-from incr.cells import Note, Slice
+from incr.cells import Needs, Note, Slice
 from incr.columns import open_table
 from incr.compare import slope
 from incr.errors import refuse
-from incr.metrics import Metric, conversion
+from incr.metrics import Metric, conversion, written
 from incr.moments import Moments, covariance, mean
 from incr.numerics import UNIT
-from incr.reading import read, source_of, summary_of
+from incr.reading import read, schema, source_of, summary_of
 from incr.spec import Spec
 from incr.summary import Summary
 from incr.table_checks import check_table, known_control
-from incr.unit_table import UnitTable
+from incr.unit_table import NO_NEEDS, UnitTable
 
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
 FEWEST = 10  # units with a value, below which nothing is learned of how units differ
 UNSURE = 0.57, 1.3  # the sizes needed over that planned, beyond which a plan says so
 MOST_FETCHED = 100_000  # units of a warehouse's table whose values are read to see their skew
 MOST_ALIKE = 0.999  # the largest correlation within clusters read from data
+NEAR_ZERO = 1e-6  # an average over its sd, below which no arms that are planned find a lift
 ALONE = "(all)"  # the one arm of a table without arms
 
 
@@ -44,7 +45,7 @@ class Pilot:
     metric: Metric  # what was read from them
     variance: float  # as measured, before it was raised
     units: int  # of control, with a value
-    df: float  # as many degrees of freedom of a Normal sample tell a size as well
+    df: float  # as many degrees of freedom of a Normal sample tell a size as well; at least 1
     clusters: int | None = None
 
 
@@ -77,9 +78,13 @@ def _measure(metric: Metric, *, covariates: bool) -> Metric:
     """The metric without its name and what only judges it."""
     judged = ("role", "better", "margin_lift", "margin_diff", "method", "prior")
     plain = replace(metric, name="/".join(metric.measured), **dict.fromkeys(judged))
-    if covariates:
-        return plain
-    return replace(plain, columns=metric.measured, covariate_missing="refuse")
+    if covariates:  # in any order
+        return replace(plain, columns=(*metric.measured, *sorted(metric.covariates)))
+    return _without_covariates(plain)
+
+
+def _without_covariates(metric: Metric) -> Metric:
+    return replace(metric, columns=metric.measured, covariate_missing="refuse")
 
 
 def small_pilot(baseline: object) -> tuple[Note, ...]:
@@ -119,20 +124,42 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)
         return _of_sums(metric, reading.control, reading.moments, data)
+    # Several covariates, a category and marked gaps take the values of every unit, as in `analyze`.
+    needs = {}
+    if metric.adjusted and not clustered:
+        asked = _units.require("covariate", "needs")
+        needs[metric.name] = asked(metric, spec, schema(data))
+    fitted = metric.name in needs and needs[metric.name].values
     summary = None
     if source_of(data):
-        summary, control = _summed(data, spec)
-        if not clustered and uptake is None and summary.arms.units[control] > MOST_FETCHED:
+        sums = spec.replace(metrics=(_without_covariates(metric),)) if fitted else spec
+        summary, control = _summed(data, sums)
+        many = summary.arms.units[control] > MOST_FETCHED
+        if many and not (clustered or fitted or uptake is not None):
             return _of_sums(metric, control, summary.moments, summary)
-    table, control = _pilot_table(data, spec)
+    table, control = _pilot_table(data, spec, needs)
     metric = table.metrics[0]  # a warehouse has its own rule for a unit without a value
     known = _values(metric, table, control)
     if clustered:
         found = _clustered(metric, known, table.cluster[known["rows"]])
     else:
-        found = _unclustered(metric, control, _by_arm(table.moments([metric], None)))
-        pilot = replace(found["pilot"], df=_settled(metric, found["average"], known))
-        found["pilot"] = pilot
+        summed = _without_covariates(metric) if fitted else metric
+        sums = _by_arm(table.moments([summed], None))
+        values = known[metric.outcome]
+        differ = metric.kind != "ratio" and values.size > 0 and values.min() < values.max()
+        found = _unclustered(summed, control, sums, differ=bool(differ))
+        left = score = _score(metric, found["average"], known)
+        if fitted:
+            left, slopes = _fitted(metric, control, found["average"], table, sums)
+            found["variance"] = raised(found["pilot"].variance, len(score) - 1)
+            found["rho"] = _gained(
+                metric, _mean_square(left) / _mean_square(score), len(score), slopes
+            )
+        elif metric.adjusted and np.ptp(x := known[metric.covariates[0]]):
+            x = x - x.mean()
+            left = score - x * (score @ x) / (x @ x)
+        df = _settled(metric, found["average"], score, left)
+        found["pilot"] = replace(found["pilot"], df=df)
     found |= _shares(metric, control, found, summary or table)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
 
@@ -212,7 +239,9 @@ def _shares(
     return {"eligible": share, "clusters_eligible": clusters, "cluster_size": size}
 
 
-def _pilot_table(data: object, spec: Spec) -> tuple[UnitTable, str]:
+def _pilot_table(
+    data: object, spec: Spec, needs: Mapping[str, Needs] = NO_NEEDS
+) -> tuple[UnitTable, str]:
     """The checked table, with an uptake column as one more metric, and its control arm."""
     data, spec = _with_arm(data, spec)
     uptake, log = getattr(spec.design, "uptake", None), _is_log(data)
@@ -223,7 +252,7 @@ def _pilot_table(data: object, spec: Spec) -> tuple[UnitTable, str]:
         if log:  # a unit whose days to take up are not over has no value of it yet
             data = nw.from_native(data).drop_nulls(uptake).to_native()
     control = spec.names()["control"]
-    table = check_table(data, spec, {}, (), control=control)
+    table = check_table(data, spec, needs, (), control=control)
     # A boolean column spells its labels in lower case, whatever Python writes.
     return table, control if control in table.arms else control.lower()
 
@@ -238,12 +267,14 @@ def _allowed(metric: Metric, variance: float, df: int) -> float:
     return variance if metric.kind == "conversion" and not metric.adjusted else raised(variance, df)
 
 
-def _gained(left: float, n: int) -> float:
-    """The correlation that a covariate is believed to have, when this share of the variance is left.
+def _gained(metric: Metric, left: float, n: int, slopes: int = 1) -> float:
+    """The correlation that covariates are believed to have, when this share of the variance is left.
 
-    One slope was fitted, and any column of noise takes away 1 / (n - 1) of it.
+    Each fitted slope takes away 1 / (n - 1) of it, though its column be noise.
     """
-    return math.sqrt(max(0.0, 1.0 - left * (n - 1) / (n - 2)))
+    if left <= 1e-12:
+        _refuse_pilot(metric, "covariate", "the covariate repeats the outcome")
+    return math.sqrt(max(0.0, 1.0 - left * (n - 1) / (n - 1 - slopes)))
 
 
 def _values(metric: Metric, table: UnitTable, control: str) -> dict[str, np.ndarray]:
@@ -255,31 +286,59 @@ def _values(metric: Metric, table: UnitTable, control: str) -> dict[str, np.ndar
     return {name: column[rows] for name, column in found.items()} | {"rows": rows}
 
 
-def _settled(metric: Metric, average: float, known: Mapping[str, np.ndarray]) -> float:
-    """`Pilot.df`, from how much each unit moves the variance over the squared average.
+def _score(metric: Metric, average: float, known: Mapping[str, np.ndarray]) -> np.ndarray:
+    """What each unit adds to the average over the others; of a ratio, by the delta method."""
+    if metric.kind != "ratio":
+        return known[metric.outcome] - known[metric.outcome].mean()
+    below = known[metric.denominator]
+    score = (known[metric.outcome] - average * below) / below.mean()
+    return score - score.mean()
+
+
+def _fitted(
+    metric: Metric, control: str, average: float, table: UnitTable, sums: Mapping[str, Moments]
+) -> tuple[np.ndarray, int]:
+    """What the regression that `analyze` fits over all arms leaves of control's scores, and how many
+    slopes that takes.
+    """
+    arms = [control, *(arm for arm, one in sums.items() if arm != control and one.n > 1)]
+    rows = [np.flatnonzero(table.arm == table.arms.index(arm)) for arm in arms]
+    residuals = _units.require("covariate", "residuals")
+    left, slopes = residuals(metric, [sums[arm] for arm in arms], rows, table.values(None, metric))
+    if metric.kind != "ratio":
+        return left[0], slopes
+    return (left[0] - average * left[1]) / mean(sums[control], 1), slopes
+
+
+def _mean_square(values: np.ndarray) -> float:
+    return float(np.mean(values * values))
+
+
+def _settled(metric: Metric, average: float, score: np.ndarray, left: np.ndarray) -> float:
+    """`Pilot.df`, from how much each unit moves the variance over the squared average; `left` is what
+    the covariates leave of the scores.
 
     The size needed goes with that quotient, and its error with the fourth power of the values. Of a
     long tail a sample shows too little for that; units over the squared skewness then tells how
     far sizes were off for simulated pilots of incomes and of few buyers.
     """
-    score = known[metric.outcome] - average
-    if metric.kind == "ratio":
-        below = known[metric.denominator]
-        score = (known[metric.outcome] - average * below) / below.mean()
-    left = score - score.mean()
-    if metric.adjusted:
-        x = known[metric.covariates[0]] - known[metric.covariates[0]].mean()
-        left = left - x * (left @ x) / (x @ x)
-    moves = left * left / np.mean(left * left) - 2.0 * score / average
-    found = 2.0 * len(left) / float(moves.var())
+    left = left / math.sqrt(_mean_square(left))
+    spread = float((left * left - 2.0 * score / average).var())
+    # Of two values, the one can move the variance as it moves the squared average.
+    found = 2.0 * len(left) / spread if spread > UNIT else math.inf
     if metric.kind != "conversion":
-        skew = float(np.mean(left**3)) / float(np.mean(left * left)) ** 1.5
+        skew = float(np.mean(left**3))
         found = min(found, len(left) / max(skew * skew, 1e-9))
-    return round(found, 6)  # the order of the rows changes the last digits
+    return max(round(found, 6), 1.0)  # the order of the rows changes the last digits
 
 
-def _unclustered(metric: Metric, control: str, arms: Mapping[str, Moments]) -> dict[str, object]:
-    """A baseline from sums: with a covariate, what it leaves of the variance (§1.3 steps 1-3)."""
+def _unclustered(
+    metric: Metric, control: str, arms: Mapping[str, Moments], *, differ: bool = False
+) -> dict[str, object]:
+    """A baseline from sums: with a covariate, what it leaves of the variance (§1.3 steps 1-3).
+
+    `differ`: the values are known not to be one, though their variance be too small for a float.
+    """
     held = arms[control]
     _check_enough(metric, held.n, "units")
     ratio = metric.kind == "ratio"
@@ -290,19 +349,24 @@ def _unclustered(metric: Metric, control: str, arms: Mapping[str, Moments]) -> d
     weights = [Fraction(1), -by] if ratio else [Fraction(1)]
     raw = _spread(held, weights)
     average = _positive(metric, float(top / bottom))
-    variance = _varying(metric, float(raw / bottom**2))
+    variance = _varying(metric, float(raw / bottom**2), average, differ=differ or raw > 0)
     if metric.kind == "conversion" and not metric.adjusted:
         variance = average * (1.0 - average)
     # Of a Normal sample; the values say more where they are at hand.
     df = 2.0 * held.n / (2.0 + 4.0 * variance / average**2)
     if metric.kind == "conversion":
         df = 2.0 * held.n * average * (1.0 - average)
-    pilot = Pilot(metric, variance, held.n, df)
+    pilot = Pilot(metric, variance, held.n, max(df, 1.0))
     found = {"kind": metric.kind, "average": average, "pilot": pilot}
     found["variance"] = _allowed(metric, variance, held.n - 1)
     if metric.adjusted:
         x, every = len(weights), list(arms.values())
         _check_enough(metric, min(one.n for one in every), "units", "every arm", least=2)
+        if any(math.isnan(mean(one, x)) for one in every):
+            ways = [f"covariate_missing={way!r}" for way in ("mean", "indicator")]
+            route = " or ".join(f"metric={written(metric, way)}" for way in ways)
+            value = metric.covariates[0]
+            refuse("missing_values", field="covariate", value=value, route=route)
         slopes = [slope(every, x, y) for y in range(x)]
         if None in slopes:
             _refuse_pilot(metric, "covariate", "the covariate is the same for every unit")
@@ -314,8 +378,8 @@ def _unclustered(metric: Metric, control: str, arms: Mapping[str, Moments]) -> d
             for j, b in enumerate(weights)
         ]
         if left <= Fraction((4.0 + math.sqrt(held.n)) * 2.0 * UNIT) * sum(sizes):
-            _refuse_pilot(metric, "covariate", "the covariate repeats the outcome")
-        found["rho"] = _gained(float(left / raw), held.n)
+            left = Fraction(0)  # only rounding is left
+        found["rho"] = _gained(metric, float(left / raw), held.n)
     return found
 
 
@@ -347,6 +411,10 @@ def _clustered(
         bottom = _positive_denominator(metric, denominator.mean())
         average /= bottom
         outcome = outcome - average * denominator
+    average = _positive(metric, float(average))
+    with np.errstate(over="ignore", under="ignore"):
+        variance = float(outcome.var(ddof=1)) / bottom**2
+    variance = _varying(metric, variance, average, differ=outcome.min() < outcome.max())
     centre = outcome.mean()
     means = np.bincount(cluster, weights=outcome) / sizes
     between = float((sizes * (means - centre) ** 2).sum()) / (count - 1)
@@ -355,10 +423,9 @@ def _clustered(
     icc = 0.0
     if between > within:
         icc = min((between - within) / (between + (typical - 1.0) * within), MOST_ALIKE)
-    variance = _varying(metric, float(outcome.var(ddof=1)) / bottom**2)
     return {
         "kind": metric.kind,
-        "average": _positive(metric, float(average)),
+        "average": average,
         "variance": raised(variance, count - 1),
         "cluster_size": n / count,
         "icc": icc,
@@ -394,9 +461,15 @@ def _check_enough(
         _refuse_pilot(metric, "data", f"{where} needs {least} or more {what} with a value")
 
 
-def _varying(metric: Metric, variance: float) -> float:
-    if not variance > 0.0:
+def _varying(metric: Metric, variance: float, average: float, *, differ: bool) -> float:
+    """The variance, refused when it is none, is none that a float holds, or drowns the average."""
+    if not differ:
         _refuse_pilot(metric, "data", "every unit has the same value")
+    if not 0.0 < variance < math.inf:
+        route = "data=<the table with the outcome in units nearer 1>"
+        refuse("not_representable", field="data", value=metric.name, route=route)
+    if average < math.sqrt(variance) * NEAR_ZERO:
+        _refuse_pilot(metric, "data", "the average is so near 0 that no lift of it is found")
     return variance
 
 

@@ -344,16 +344,25 @@ def _faults(spec: Spec, rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
     found, declared = defaultdict(dict), False
     for row in rows:
         fault, name = None, row.key.metric
+        declared = declared or row.role == "primary"
+        if name is None or not _decides(row, metrics[name]):
+            continue
         if row.role == "primary":
-            declared = True
             fault = _primary_fault(row, metrics[name].better or GOOD.get(spec.alternative))
-        # A margin is about the effect of assignment, so a guardrail's on takers does not count (§4.3).
-        elif row.role == "guardrail" and row.key.estimand != "late":
+        elif row.role == "guardrail":
             fault = _guardrail_fault(row, metrics[name].better)
         if fault:
             found[fault][name] = None
     faults = {fault: tuple(names) for fault, names in found.items()}
     return faults if declared else faults | {"primary_unavailable": ()}
+
+
+def _decides(row: Row, metric: Metric) -> bool:
+    """Whether a row counts for its metric's role. A margin is about the effect of assignment, so
+    beside one the effect on takers, which is tested for a change, does not (§4.3).
+    """
+    margin = metric.margin_lift is not None or metric.margin_diff is not None
+    return not (margin and row.key.estimand == "late")
 
 
 def _primary_fault(row: Row, good: str | None) -> str | None:

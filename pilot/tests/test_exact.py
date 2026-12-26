@@ -1,10 +1,14 @@
 """The exact test of two conversion rates, held against its promise and published values."""
 
+import contextlib
+import itertools
 import math
 import tracemalloc
 from fractions import Fraction
 
+import incr
 import numpy as np
+import polars as pl
 import pytest
 from incr import compare as rows
 from incr import exact
@@ -304,14 +308,64 @@ def test_every_kind_of_row_is_tested_at_its_own_level(scale, null, side, use):
         assert row.method == "exact"
         assert row.rejected == (row.p_value < test.level), counts
         # Without a conversion in control only a lift other than 0 can still be asked about.
-        on_lift = scale == "lift" and (x_c or null)
-        shown = row.lift if on_lift else row.diff
-        ends = interval(counts, "lift" if on_lift else "diff", (test.tail, test.tail))
+        assert row.scale == ("lift" if scale == "lift" and (x_c or null) else "diff"), counts
+        shown = row.lift if row.scale == "lift" else row.diff
+        ends = interval(counts, row.scale, (test.tail, test.tail))
         for end, own, way in ((shown.lower, ends[0], "greater"), (shown.upper, ends[1], "less")):
             if side in (way, "two-sided"):
                 assert end == own or (not row.rejected and end == null), counts
         found.add((row.rejected, not x_c, not x_t))
     assert len(found) >= 3
+
+
+def held(x_c, n_c, x_t, n_t):
+    arms = [("a", x_c, n_c), ("b", x_t, n_t)]
+    rows = [(arm, int(k < x)) for arm, x, n in arms for k in range(n)]
+    return pl.DataFrame(rows, schema=["arm", "y"], orient="row")
+
+
+def test_a_margin_of_the_lift_is_shown_on_the_lift_where_control_converts_no_one():
+    guard = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.5)
+    row = incr.analyze(held(0, 50, 2, 50), arm="arm", control="a", metrics=[guard]).rows[0]
+    assert (row.finding, row.scale, row.effect) == ("no_worse", "lift", None)
+    assert row.effect_lower > -0.5 and row.p_value < 0.05
+
+
+@pytest.mark.parametrize(
+    ("margin", "largest", "beyond"),
+    [("margin_lift", 1e6, 1e16), ("margin_diff", math.nextafter(1.0, 0.0), 1e160)],
+)
+def test_the_largest_margins_are_tested_and_larger_ones_refused(margin, largest, beyond):
+    """Past the floats' room for 1 plus a lift, or past any rate, there is nothing to test."""
+
+    def ask(size):
+        guard = incr.conversion("y", role="guardrail", better="lower", **{margin: size})
+        return incr.analyze(held(10, 50, 15, 50), arm="arm", control="a", metrics=[guard]).rows[0]
+
+    assert ask(largest).finding == "no_worse"
+    for size in (1.001 * largest, beyond):
+        with pytest.raises(incr.OutOfRange) as refused:
+            ask(size)
+        assert (refused.value.code, refused.value.field) == ("out_of_range", margin)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("counts", [(0, 3, 3, 3), (0, 50, 2, 40), (2, 2, 0, 1), (30, 60, 25, 60)])
+def test_an_extreme_option_is_answered_or_refused(counts):
+    table = held(*counts)
+    margins = [{}] + [
+        {"better": better, margin: size}
+        for better in ("higher", "lower")
+        for margin in ("margin_lift", "margin_diff")
+        for size in (5e-324, 1e-17, 1.0 - 2.0**-53, 1e6, 1e16, 1.7e308)
+    ]
+    answered = 0
+    for options, alpha in itertools.product(margins, (1e-300, 5e-9, 0.05, 0.999)):
+        with contextlib.suppress(incr.IncrError):
+            metric = incr.conversion("y", **options)
+            row = incr.analyze(table, arm="arm", control="a", metrics=[metric], alpha=alpha).rows[0]
+            answered += row.finding is not None
+    assert answered > 40
 
 
 @pytest.mark.parametrize("use", ["alone", "member", "selected"])

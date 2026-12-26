@@ -33,7 +33,7 @@ from incr.warehouse.held import (
     roles,
     same,
 )
-from incr.warehouse.measure import Events, Measure
+from incr.warehouse.measure import Events, Measure, counts_from_zero
 from incr.warehouse.statement import PREFIX, Statement
 
 # What a fact's own words are here.
@@ -75,7 +75,9 @@ FAR = datetime(9999, 12, 31, tzinfo=UTC)
 def load(path: str | PathLike, con: object = None) -> "Definitions":
     """The definitions in a YAML file or in every one of a directory, checked as a whole.
 
-    Without `con`, a connection of Ibis, they give a `Spec` but no `Exposures`.
+    Without `con`, a connection of Ibis, they give a `Spec` but no `Exposures`. The SQL in a file
+    changes nothing, and can read whatever `con` may read: a file from someone you do not trust
+    needs a connection that may read little.
     """
     if con is not None and not isinstance(con, ibis.backends.BaseBackend):
         route = "con=<a connection of Ibis, such as ibis.duckdb.connect('<file>')>"
@@ -428,8 +430,12 @@ class _Reader:
         events, source, fact = self.events(ref["fact"])
         tests = self._filters(source, ref.get("filters", ()), events.table)
         column = fact["column"]
-        if column is not None and events.table[column].type().is_string():
-            faulty(source["item"].file, source["item"].place, f"{column!r} holds text, not numbers")
+        if column is not None and not counts_from_zero(events, column):
+            reason = None if kind in ("count", "occurred", "distinct") else "holds no numbers"
+            if kind == "distinct" and fact["missing"] == "zero":
+                reason = "has no zero to stand for its empty cells: missing: is skip or error"
+            if reason is not None:
+                faulty(source["item"].file, source["item"].place, f"{column!r} {reason}")
         return Measure(
             kind,
             events,
@@ -468,8 +474,13 @@ class _Reader:
 
     def before(self, ref: Mapping, days: int) -> Measure:
         """The covariate a metric brings itself: the sum of its rows before exposure (§4.3)."""
-        counts = ref.get("aggregation", "count") == "count"
-        return self.measure("count" if counts else "total", ref, pre_days=days)
+        kind = "count" if ref.get("aggregation", "count") == "count" else "total"
+        events, _, fact = self.events(ref["fact"])
+        if ref.get("aggregation") == "count_distinct" and not counts_from_zero(
+            events, fact["column"]
+        ):
+            kind = "distinct"  # words have no sum
+        return self.measure(kind, ref, pre_days=days)
 
     def history(self, ref: Mapping, days: int) -> Measure:
         """A covariate measured before exposure; a unit without a row has none."""
@@ -517,14 +528,10 @@ def _check_sql(
     held: Mapping[str, list[dict]], dialect: str | None, con: object, faults: Faults
 ) -> None:
     """Refuse SQL that could do more than read, in the dialect that will run it."""
-    import sqlglot
-
-    if dialect is None and con is not None:
-        named = {"mssql": "tsql", "pyspark": "spark", "singlestoredb": "singlestore"}
-        name = named.get(con.name, con.name)
-        dialect = name if name in sqlglot.Dialect.classes else None
     if dialect is not None and not isinstance(dialect, str):
         return
+    if dialect is None and con is not None:
+        dialect = getattr(con, "dialect", None) or con.name
     found = [one for part in ("fact_sources", "dim_sources", "exposures") for one in held[part]]
     ledgers = [(one, one["assignment_ledger"]) for one in held["experiments"]]
     for item, sql in [

@@ -19,10 +19,10 @@ from scipy import special
 
 from incr.cells import Test
 from incr.compare import UNRELIABLE
+from incr.metrics import MOST_LIFT
 from incr.numerics import LOG_LARGEST, critical
 
 MOST_UNITS = 10**12  # in an arm: nothing larger is planned
-MOST_LIFT = 1e6  # nor a lift beyond this
 
 # Why no effect is the answer: the words of `NoEffect.reason`.
 NO_EFFECT = {

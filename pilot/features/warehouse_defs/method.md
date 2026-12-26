@@ -42,7 +42,7 @@ A path is one file or a directory, searched below for `*.yaml` and `*.yml` in th
 
 A key written twice in one mapping is refused, not overwritten; an unknown key is refused with its place; a merge (`<<`) is allowed once per mapping (`load:47-130`, `load:523-575`). Every fault of all files is reported in one refusal.
 
-**SQL** is parsed in the declared dialect, else the connection's. Admitted: one statement whose top is a query and in which no part writes, defines, locks (`FOR UPDATE`), selects into a table, or calls a function that acts on the session or the file system (`load:835-958`). It is never edited: every other step reads from it by name.
+**SQL** is parsed in the declared dialect, else the connection's. Admitted: one statement whose top is a query and in which no part writes, defines, locks (`FOR UPDATE`), selects into a table, calls a function that acts on the session or the file system (`load:835-958`), or, in the new package, is one of the obvious ways to secrets, settings, raw files and queries in text (`duckdb_secrets`, `current_setting`, `read_text`, `query`). This keeps a file from changing anything, and no more: its SQL can read whatever the connection may read, `read_csv` any file, so a file from someone you do not trust needs a connection that may read little. A connection whose dialect SQLGlot does not know is refused, as nobody could check its SQL. It is never edited: every other step reads from it by name.
 
 ## 2. What the files say of each other
 

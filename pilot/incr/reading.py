@@ -33,7 +33,7 @@ LEAST = 5  # units expected in a cell from which a chi-square is trusted
 FILLED = {  # what became of a covariate's missing values, by `covariate_missing`
     "zero": "were given 0",
     "mean": "were given the mean of the others",
-    "indicator": "are kept, and the gap is a covariate of its own",
+    "indicator": "are kept, and the gap is a covariate of its own where enough units have it",
 }
 
 
@@ -83,6 +83,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         units, values = table.units(order, by), partial(table.values, order, needs=needs)
         if spec.trend is not None:
             values = table.values_by_day(order, spec.trend)
+    counted = {} if by is None else table.in_segments(by)
     return Reading(
         table.metrics,
         control,
@@ -94,13 +95,14 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         values=values,
         notes=(
             *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
-            *(() if by is None else _segments_by_arm(table.in_segments(by), arms)),
+            *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
         ),
         backend=str(table.frame.implementation),
         payload={},
         skewness=skewness,
+        segment_arms=counted,
     )
 
 
@@ -131,6 +133,12 @@ def summary_of(
         str(table.frame.implementation),
         uptake_of(spec),
         notes=table.day_notes(),
+        segment_arms={
+            (name, segment, arm): n
+            for name, by in table.splits.items()
+            for segment, held in table.in_segments(by).items()
+            for arm, n in held.items()
+        },
         control=spec.control,
     )
 
@@ -196,12 +204,16 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
             reason = f"it has no row of {metric.name!r} for control"
             route = "stats=<the table with a row for control under every metric>"
             refuse("too_few_arms", field="control", value=control, route=route, reason=reason)
-    held, segments, moved = summary.moments, (), []
+    held, segments, moved, assigned = summary.moments, (), [], {}
     told = (summary.trigger or summary).arms
     if spec.by is not None:
         held = _by_segment(summary, spec.by)
-        segments = tuple(in_order({key.segment for key in held}))
-        moved = _segments_by_arm(_counted_in_segments(held, segments, told.units), arms)
+        assigned = split_arms(summary.segment_arms, spec.by)
+        segments = tuple(in_order({key.segment for key in held} or assigned))
+        counted = assigned
+        if summary.trigger is not None or not assigned:  # the rows are of the triggered units
+            counted = _counted_in_segments(held, segments, told.units)
+        moved = _segments_by_arm(counted, arms)
     if spec.trend is not None:
         held = _by_day(summary, spec.trend, spec.by)
     left = {
@@ -234,7 +246,19 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         backend=summary.backend,
         source=summary.source,
         trigger=triggered(summary.trigger, arms),
+        segment_arms=assigned,
     )
+
+
+def split_arms(
+    counts: Mapping[tuple[str, str, str], int], by: str | None
+) -> dict[str, dict[str, int]]:
+    """Of `Summary.segment_arms`, the segments of one column, in order, each by arm."""
+    found: dict[str, dict[str, int]] = {}
+    for (column, segment, arm), n in counts.items():
+        if column == by:
+            found.setdefault(segment, {})[arm] = n
+    return {segment: found[segment] for segment in in_order(found)}
 
 
 def triggered(trigger: Trigger | None, planned: Arms) -> Trigger | None:

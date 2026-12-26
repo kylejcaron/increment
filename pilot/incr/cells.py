@@ -72,7 +72,8 @@ REASONS = {
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "high_leverage": "one unit, block or window alone sets the forecast's slope",
+    "high_leverage": "one unit, block or window carries too much of the fit for its error to be "
+    "trusted",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
 # no family and is not counted when a level is split. "too_few_units" is so only by segment; in rows
@@ -83,7 +84,7 @@ NEVER_MEMBER = frozenset({"no_units", "too_few_units"})
 NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
-    | {"too_many_covariates", "too_few_for_quantile", "nonpositive_quantile"}
+    | {"too_many_covariates", "high_leverage", "too_few_for_quantile", "nonpositive_quantile"}
     | {"not_representable"}
 )
 
@@ -135,6 +136,7 @@ NOTES = {
     "events_end_early": "a table stops before the day it is said to be complete for",
     "events_in_future": "events of a day that is not here yet are left out",
     "exposure_day_whole": "dates have no time, so the day of exposure counts whole",
+    "exposures_torn": "rows of the exposures have no unit or no time, and are left out",
     "exposed_before_start": "units seen before the first day are left out",
     "events_skipped": "events without a value are left out, and their units stay",
     "late_needs_exclusion": "why an effect on takers is not given",
@@ -171,7 +173,8 @@ SCALES = ("lift", "diff", "own")  # of a row's effect; "own": a custom statistic
 VERDICTS = ("pass", "block", "not_evaluated")
 # The codes behind a verdict: the words of `Decision.reasons`.
 DECISION_REASONS = {
-    "incomplete_scope": "rows by segment or by day are for reading; the call without them decides",
+    "incomplete_scope": "no row here is one to decide on: they are by segment or by day, or none "
+    "compares launching both experiments with launching neither",
     "primary_unavailable": "no primary is declared, or a primary's row has no test",
     "primary_inconclusive": "a primary is not shown to differ, or to stay within its margin",
     "primary_worse": "a primary moved the wrong way",
@@ -301,6 +304,9 @@ class Reading:
     skewness: Mapping[tuple[str, str], float] = field(default_factory=dict)
     # (metric, segment) -> that of its values around their arm's average, where it is beyond noise;
     # only for rows by segment of a table that is read once
+    segment_arms: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    # segment -> units by arm, as `arms` counts them; empty without `by`, or where the source keeps
+    # no such counts
 
     def pairs(self, metric: str | None) -> "Iterator[tuple[Key, Moments | None, Moments | None]]":
         """Each row's key with the moments of control and of its arm: by day, segment, then arm."""

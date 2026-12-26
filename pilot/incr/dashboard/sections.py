@@ -14,7 +14,7 @@ from incr.dashboard.days import days
 from incr.dashboard.effects import by_metric, by_segment, effects, exact, label
 from incr.dashboard.layout import Page, Section, download, note
 from incr.dashboard.markup import Html, folded, h, joined, listed
-from incr.dashboard.text import confidence, listing, p_text
+from incr.dashboard.text import confidence, listing, off_scale, p_text
 
 if TYPE_CHECKING:
     from incr.result import ResultRow
@@ -99,11 +99,12 @@ def _headline(page: Page, row: "ResultRow") -> Html:
     words, shown = page.words, row.effect is not None
     ends = (row.effect_lower, row.effect_upper) != (None, None)
     level = f" ({confidence(row.confidence)} interval)" if ends and row.confidence else ""
-    arm = f", {row.arm}" if page.several_arms else ""
+    other = off_scale(row, page.views.whole.rows)
     return h(
         "div",
-        h("h3", f"{row.metric}{arm}"),
+        h("h3", words.name(row, arm=page.several_arms)),
         h("p", words.effect(row) if shown else "No estimate", class_="big"),
+        h("p", other) if other else None,
         h("p", f"{words.interval(row)}{level}") if ends else None,
         h("p", label(page, row), " ", words.meaning(row)),
         h("p", words.reason(row)) if row.reason and not shown else None,
@@ -117,10 +118,13 @@ def alarms(page: Page) -> list[Html]:
     if result.sample_ratio.finding == "mismatch":
         found.append(h("p", "Arm sizes. ", incr.explain("mismatch"), class_="alarm"))
     bad = dict.fromkeys(  # those the answer does not show already
-        row.metric for row in result.rows if page.words.adverse(row) and not _leads(row)
+        page.words.name(row, arm=page.several_arms)
+        for row in result.rows
+        if page.words.adverse(row) and not _leads(row)
     )
     if bad:
-        text = f"Harm: the whole interval of {listing(bad)} lies on the bad side."
+        named = listing(f"{one}," if "," in one else one for one in bad)
+        text = f"Harm: the whole interval of {named} lies on the bad side."
         found.append(h("p", text, class_="alarm"))
     asked = page.views.checks
     odd = [one for one in asked.rows if one.finding in ("mismatch", "warning")] if asked else []
@@ -205,11 +209,12 @@ def segments(page: Page) -> Section | None:
     for split in page.views.splits:
         rows, whole = split.result.rows, page.views.whole
         blocks = []
-        for name in dict.fromkeys(row.metric for row in rows):
-            overall = [row for row in whole.rows if row.metric == name] if whole else []
-            held = [*overall, *(row for row in rows if row.metric == name)]
-            said = _differ(split.differences, name, held)
-            blocks += [h("h4", name or "Uptake"), *said, effects(page, {None: held}, by_segment)]
+        for of in dict.fromkeys((row.metric, row.estimand) for row in rows):
+            every = [*(whole.rows if whole else ()), *rows]
+            held = [row for row in every if (row.metric, row.estimand) == of]
+            said = _differ(split.differences, of, held)
+            name = h("h4", page.words.name(held[0]))
+            blocks += [name, *said, effects(page, {None: held}, by_segment)]
         parts += [
             h("h3", f"By {split.column}"),
             h("p", _selected(split.result.spec)),
@@ -232,20 +237,21 @@ def _selected(spec: incr.Spec) -> str:
     return f"{how} Read segments as leads to test, not as findings; the decision does not use them."
 
 
-def _differ(answer: object, metric: str | None, rows: Sequence["ResultRow"]) -> list[Html]:
-    """Whether the effects of one metric differ between segments, on the scale the rows show."""
+def _differ(answer: object, of: tuple[str | None, ...], rows: Sequence["ResultRow"]) -> list[Html]:
+    """Whether one effect on a metric differs between segments, on the scale the rows show."""
     shown = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
     several = len({row.arm for row in rows}) > 1
     found = []
     for one in answer.rows if answer and shown else ():
-        if one.metric != metric or one.scale != shown[0][0]:
+        if (one.metric, one.estimand) != of or one.scale != shown[0][0]:
             continue
         p = f" (p = {p_text(one.p_value)})" if one.p_value is not None else ""
+        what = "lift" if one.scale == "lift" else "effect in the metric's units"
         text = {
-            "differs": f"The effect differs between segments{p}.",
-            "inconclusive": f"No sign that the effect differs between segments{p}; few or noisy "
+            "differs": f"The {what} differs between segments{p}.",
+            "inconclusive": f"No sign that the {what} differs between segments{p}; few or noisy "
             "segments can hide a difference.",
-            "unavailable": "Whether the effect differs between segments could not be tested.",
+            "unavailable": f"Whether the {what} differs between segments could not be tested.",
         }[one.finding]
         found.append(h("p", h("strong", f"{one.arm}: ") if several else None, text))
     return found

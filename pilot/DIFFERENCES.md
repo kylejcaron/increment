@@ -17,15 +17,17 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | choose a method for one metric in the plan and analyze saved totals | the choice is ignored: p = 0.0260, from a table of the same units 0.0276 | the choice counts, for a table and for totals |
 | set a margin on a secondary metric while the whole plan is one-sided | the margin can be tested on the wrong side, and harm reported as a finding | a margin always asks "is it not worse?" |
 | look one way at a secondary judged on the difference: its margin is in the metric's units, or control's average is not above zero | the end that decides is held to half the level: p = 0.036 at 0.05, selected, and "inconclusive" | the end has the level of the p-value, so the two agree: a finding, beside a 90% interval |
+| set `margin_lift=` on a conversion that nobody in control has | the difference is shown beside the p-value of the lift: 0 against 2 of 50 reads -1.3 to 11.4 points | the lift is shown, which was tested: no estimate, a lower end of the interval; the difference is in full detail |
 | have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | both from one exact test of the difference: 2.0 to 8.4 points, p = 0.002, `higher` |
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
-| have a control average at or below zero, with clusters or in an observational design | a lift over a negative base, whose sign contradicts the arm averages | no lift; the difference is shown and tested, reason `nonpositive_mean` |
+| have a control average at or below zero, with clusters, in an observational design or in a look with the large-sample method | a lift over a negative base, whose sign contradicts the arm averages: from -10 to -5 reads -50% | no lift; the difference is shown and tested, reason `nonpositive_mean`; in a look, a metric with `margin_lift=` gets no verdict there |
 | have one arm or one metric with too few units, no spread, a rare category, or a percentile that is not above zero | often the whole call is refused, or every arm loses its row; in an observational design a single unit can give an answer | that row gives its reason, the others stand |
 | read only some of the metrics of a plan | the group the secondaries are selected in shrinks, so their verdicts change | a call answers for the metrics it names |
 | pass decimals as covariates of an observational design | an internal error about a digest | they are numbers |
 | adjust a metric by a column it measures itself, such as a ratio by its denominator | accepted: a change of -9.9% reads as -0.17% | refused |
 | adjust a conversion with few events by a covariate | the exact test is silently replaced: p = 0.119 becomes 0.024 with pure noise | a note says so; no lift over a control average that is mostly noise |
 | adjust with a covariate and a very small arm | intervals too narrow, 88% instead of 95% at 5 against 50 units, without a word | the same interval, with a note |
+| adjust a metric that follows exactly from its covariates, such as the same amount in another currency | a finding from rounding: p below 0.05 in 44 of 100 tables without an effect, at a difference near 1e-15 | no answer, reason `zero_variance` |
 
 ### By segment
 
@@ -53,6 +55,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | have an outcome that never changes | the relative effect on takers can read 2e-16 with p = 1e-94, "significant" | `zero_variance` |
 | have an outcome far from zero (around 1e9) | small relative effects on takers lose digits, or read 0 | they keep them |
+| give a primary metric a margin, and state `exclusion=` | it blocks unless the effect on takers is also above zero, though "no worse" was asked: with no effect at all, about 19 times in 20 | the margin is judged on the effect of being encouraged, as a guardrail's is; the effect on takers is shown |
 | look one way at an encouragement by segment (`alternative="greater"` with `by=`) | the side is ignored: every row is two-sided, without a word | the side holds, as without `by=` |
 | set a margin on a guardrail of an encouragement by segment (`by=`) | refused | the margin holds in each segment, as without `by=` |
 | select a one-sided effect on takers over clusters | its bound is shown at twice the level it was tested at | at the level of the test |
@@ -92,6 +95,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | size from a pilot in which half of the users have no value, with `missing="skip"` | counts only users with a value but says users to enroll: 53% power where 80% is promised | `eligible` is read from the pilot, and all users are counted |
 | ask for the smallest lift of a conversion at some sizes: 12,000 to 14,000 per arm at a rate of 6%, 80,000 at 1%, 3,000 at 50% | refused, though the power at the same sizes is given | answered wherever a power is; where both answer, the lifts agree to seven digits |
 | size a metric with a baseline read from another one: another column, cap, floor, denominator, kind or rule for gaps | sized without a word: 7,591 per arm from a capped `revenue` where 10,504 are needed | refused, with the call that reads the right one; a typed baseline is taken as it is |
+| read a baseline for several covariates or a category | the gain is left out, `cuped_rho=0`, so the size is that without covariates | read by the regression that the analysis fits |
 | size for an increase of a mean or a ratio | the spread is taken to stay the same, though a lift usually multiplies: 76% power at +10%, 72% at +30% | the spread grows with the lift: 9.5% more users at +10% |
 | size a small treatment arm for a large lift | the error is taken at the true average, but falls short together with it: 77% power at nine to one and +30% | the error where the test just rejects |
 | give a `Baseline` a covariate that the metric does not have (`rho=`, `absorbed=`) | for a category, sized as if the metric had it: half the users needed | refused |
@@ -107,6 +111,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | have events dated in the future | they are read, and make the table look complete | left out, with the note `events_in_future` |
 | count different values over several days (`count_distinct`) | the different daily totals are counted | the different values |
 | have users seen before `start` and again after it | they enter at the later time | left out, with the note `exposed_before_start` |
+| have rows without a user or a time in the exposure log | left out, without a word | left out, with the note `exposures_torn` and their number |
+| have NaN among the amounts, with `missing: skip` or `zero` | the analysis fails | NaN is an empty cell, as in a dataframe |
 | read an encouragement before the time to take it up is over | the user counts as not having taken it up | the user is left out |
 | leave `aggregation` out for a column, give `start` a time of day, or put `window_days` on a covariate, in a definitions file | rows are counted; the instant is used; it is ignored | refused when the file is read |
 
@@ -130,6 +136,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | treat 40% where 70% have the same prediction | everybody is treated | never more than 40%, and the print says how many |
 | check a ranking of skewed values with 10% or 90% treated | false alarms of 9 to 17% at 5% | 4 to 7% |
 | rank by something the treatment changed, such as visits during the test | confirmed | `unavailable`, with a note |
+| ask for the effect on a user whose category nobody in the fit had, or misspell one | the effect on the commonest category, with its narrow interval | refused, with the categories it knows |
+| score a table, or check a ranking, with categories the fit never saw | they count as the commonest one, without a word | the same, with a warning, or in the print, that says how many users |
 | have a site baseline that is zero but for rounding | a relative gain of 1.5e16 | no share, with a reason |
 | set `alpha` in the plan and ask for the effect on the site | always 0.05 | the plan's `alpha` |
 | estimate the effect on the site from few users | intervals from a Normal curve, too narrow | from Student's t, as `incr.analyze`; every interval a little wider |
@@ -140,6 +148,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | You | Today | Here |
 |---|---|---|
 | compare overlapping experiments with small treated groups | each group's own spread, which is too small by chance in some: false alarms were 0.12 for one pair and 0.50 for a scan of ten experiments, where 0.05 is promised | at least the average spread of the groups; intervals up to a tenth wider |
+| read the launch decision of three or more overlapping experiments, or of a `compare=` without `both` | `not_requested` | `not_evaluated`, `incomplete_scope` (no primary's `both` is tested to judge); no `launching both` line |
 
 ### Switchbacks
 
@@ -162,6 +171,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have fewer than about 2,100 conversions in an arm | an exact test that wastes power: 3 against 12 of 400 reads p = 0.18 and a lift of -16% to +116,673%; 10% against 14% is found in 70% of experiments of 1,000 per arm | a sharper exact test with the same guarantee: p = 0.019 and +22% to +1,585%; found in 79% | the same power with 10 to 36% fewer users, in eight ordinary experiments; against Fisher's test it is 4 to 7% |
 | read such a conversion at another `alpha` | a stricter level always gives a wider interval, and the p-value moves in its last digits | a finding can also be lost at a looser level: 12 against 22 of 60 is one at 0.05 and none at 0.06; `p_value` is the same at every level, or just above `alpha` where the interval alone decides against a finding | the price of the shorter intervals; [small samples](guides/small-samples.md) |
 | exchange the arms of such a conversion | another p-value: 0.104 one way and 0.159 the other for 12 and 25 of 200 | the same | there is no first arm |
+| set a margin that nothing can exceed: `margin_diff=1` or more on a conversion, `margin_lift=` above 1,000,000 | always "no worse" | refused | a `5` that was meant as 5 points would pass any harm |
 | set `margin_diff=` on a conversion with few events | an approximate test, which lets a bad change pass 5.4 to 5.8% of the time at a nominal 5% | the exact test, at most 5% | a guardrail keeps its promise |
 | look one way with whole clusters or in an observational design, when the estimate lies the other way | p = 1 | what a comparison of users gives, one half or more | the size of a p-value means the same in every row |
 | ask for a level below 1e-100 with few units, or for the exact test of a conversion below a level of 4e-9 or on more than a billion units an arm | sometimes a result | none | no experiment is so strict or so large |
@@ -180,6 +190,10 @@ Both answers can be defended; the new one was chosen for the reason given.
 | pass a text column as covariate | refused, unless declared a category | a category | the column's type says it |
 | have a gap in a covariate and no rule for it | that metric's rows are empty, with a warning | the call is refused, with the rules to choose from | as for a gap in an outcome |
 | mark gaps with `covariate_missing="indicator"` | filled with 0 | filled with the average: the same estimate | no digits lost, and a constant covariate works |
+| have a gap in one or two of 10,000 users under `covariate_missing="indicator"` | no row | those users get the average, or the most common level of a category, and a note says so | two users say nothing about gaps, and must not cost the metric |
+| have a number and a category that are missing for the same users | no row: one follows from the other | works: the gap they share counts once | users without a profile lack both |
+| have one user whose covariate outweighs all others, with several covariates | no row, for one of two reasons that do not name the covariate | no row, reason `high_leverage`, and a note that names it | the way out is that value, not fewer covariates |
+| mark the gaps of a category | nothing is said | a note with the number in each arm | as for a number |
 | adjust a mean close to zero by several covariates | a lift | the difference, reason `unreliable_lift` | as with one covariate |
 | adjust a mean at or below zero by several covariates | no row | the difference and its test | one rule for all rows |
 | have a covariate on a metric with `days=`, or on the share of users who come back | refused | works | nothing speaks against it |
@@ -196,6 +210,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | read what a verdict rests on | reasons without names, one verdict for all arms | the same verdict, with the metrics of each reason and a verdict for each arm | |
 | ask only whether a rate is lower, with few conversions | the end of the interval that is not tested reads -100% | it is empty, as in every other row | |
 | have a secondary whose own test finds an effect, and which is not selected with the others | no word | reason `not_selected` | |
+| show runs of one experiment together whose day labels are calendar dates in one and day numbers in another | not in today's package; the first `Store.history` raised a `TypeError` | the day labels are text, as `date=` compares them | a label is text to compare, not a number to add |
 
 ### By segment and by day
 
@@ -276,6 +291,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | give a baseline over clusters to a plan without them, or the reverse | accepted | refused | it would size another test |
 | have a pilot of few users or clusters, or one in which a few users hold most of the value | nothing is said | the plan prints what it rests on, and carries the note `small_pilot` with the range of sizes | from 1,000 users of whom 5% buy, one plan in three has less than 70% power |
 | have a pilot of fewer than ten users | a size | refused | two rows say nothing of the spread |
+| have a pilot whose average is less than a millionth of its spread | a size | refused | no planned arms find a lift of it |
 | read a covariate's gain from a small pilot | a column of noise gains, too | the gain that noise would have is taken off | with 5 users, a third of the plans had less than 70% power |
 | ask for more than a million million users an arm, or a lift above 1,000,000 | a size | refused; a percentile's size above a billion units can be off by 5 in 200 billion | no experiment is so large |
 | ask for a size or power | the smallest effect, a bound on the power and the basis of the plan come with it | call `incr.mde`; the others are gone | saves a search nobody asked for |
@@ -317,6 +333,9 @@ Both answers can be defended; the new one was chosen for the reason given.
 | run an uneven coin with few events in the rarer arm | nothing is said | a note | coverage was 92% with 4 events there |
 | change the log after a schedule was read | it is read again | the schedule keeps what it read | a saved schedule opens anywhere |
 | plan a switchback | for an effect in the metric's units | for a `lift=` too, and the plan says how many days it takes | |
+| have several rows for one step in a warehouse table with numbered steps, such as one per order | they are added up: its guide documents it, so this is no defect | refused, as from a dataframe: add them up in a view, or give their `time=` | a copied row would move the effect without a word |
+| have a conversion in such a table that holds more than 0 and 1, or decimals | every value but 0 counts as a conversion, -3 too | refused, as from a dataframe | |
+| have flags in a ratio, or in a metric with a forecast, in a warehouse | read as 0 and 1 | refused, as from a dataframe | |
 
 ### Checks, logs, assignment and overlap
 
@@ -346,6 +365,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | fill a gap in a covariate under a trigger | with the average of all triggered units | of the units analyzed | as a dataframe does |
 | have dates without a time in the events or the exposures | refused | compared by day, with the note `exposure_day_whole` | many tables hold dates only |
+| count the different words of a column (`count_distinct`) | fails, as it adds them up | counted | |
+| name an obvious way to secrets, settings or raw files in the SQL of a definitions file (`duckdb_secrets`, `read_text`) | allowed | refused; the SQL can still read whatever its connection may read, so a file from someone you do not trust needs a connection that may read little | |
 | have names that differ in capitals only | both are kept | refused | some warehouses take them for one |
 | have rows without a user in a table of properties | refused | they match nobody and are left out | |
 | cut the data off in the middle of a day, or have a trigger at that very instant | the part of the day counts, and the trigger | whole days count | |

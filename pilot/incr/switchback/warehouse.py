@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import NamedTuple
 
 import ibis
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -31,6 +32,7 @@ class Gathered(NamedTuple):
     metrics: tuple[Metric, ...]  # the call's, naming the columns of `data`
     source: str  # the table and how many rows it had
     outside: tuple[int, int] | None  # events before the first step and after the last
+    folded: np.ndarray  # how many rows each row of `data` was
 
 
 def gathered(data: object, schedule: Schedule, metrics: Sequence[Metric]) -> Gathered:
@@ -47,7 +49,8 @@ def gathered(data: object, schedule: Schedule, metrics: Sequence[Metric]) -> Gat
     clocks = CLOCKS if forecasts else ()
     need(data, [*schedule.required(), *measured, *forecasts, *clocks], "data")
     keys, found = _keys(data, schedule, forecasts), {"(rows)": data.count()}
-    metrics = tuple(_summed(metric, data, found, forecasts) for metric in metrics)
+    take = _held if schedule.time is None else _summed
+    asked, metrics = metrics, tuple(take(metric, data, found, forecasts) for metric in metrics)
     if clocks:
         made, assigned = (data[name] for name in CLOCKS)
         found |= {CLOCKS[0]: _whole(made, made.max()), CLOCKS[1]: _whole(assigned, assigned.min())}
@@ -65,10 +68,14 @@ def gathered(data: object, schedule: Schedule, metrics: Sequence[Metric]) -> Gat
         outside = int(sizes[place < 0].sum()), int(sizes[place >= _steps(schedule)].sum())
         if sum(outside) == sizes.sum() > 0:
             none_inside(outside)
+        inside = table.filter(pa.array((place >= 0) & (place < _steps(schedule))))
+        for metric, summed in zip(asked, metrics, strict=True):
+            for name, column in zip(metric.measured, summed.measured, strict=True):
+                _finite(inside[column], name)
     for name in {name for metric in metrics for name in metric.measured}:
         if pa.types.is_string(table[name].type):
             table = table.set_column(names.index(name), name, _number(table[name]))
-    return Gathered(table, metrics, f"{name_of(data)} ({sizes.sum()} rows)", outside)
+    return Gathered(table, metrics, f"{name_of(data)} ({sizes.sum()} rows)", outside, sizes)
 
 
 def _steps(schedule: Schedule) -> int:
@@ -95,6 +102,17 @@ def _keys(data: object, schedule: Schedule, forecasts: Sequence[str]) -> dict[st
     return keys | {"(place)": ibis.cases(early, late, else_=place)}
 
 
+def _held(
+    metric: Metric, data: object, found: dict[str, object], forecasts: Sequence[str]
+) -> Metric:
+    """The metric as it is: `read_panel` refuses a step of several rows, and judges the rest."""
+    for name in metric.measured:
+        _numeric(data[name], name)
+        if name not in forecasts:
+            found[name] = data[name].arbitrary()
+    return metric
+
+
 def _summed(
     metric: Metric, data: object, found: dict[str, object], forecasts: Sequence[str]
 ) -> Metric:
@@ -103,13 +121,13 @@ def _summed(
     names = []
     for name in metric.measured:
         value, kind = data[name], data[name].type()
-        if not (kind.is_numeric() or kind.is_boolean()):
-            route = f"data with finite numbers in {name!r}"
-            details = {"type": str(kind)}
-            refuse("not_numeric", field="metrics", value=name, route=route, details=details)
+        _numeric(value, name, flags=metric.kind != "ratio" and not metric.covariates)
         if metric.kind == "conversion":
             names.append(f"{name} (event)")
             event = ibis.ifelse(value if kind.is_boolean() else value != 0, 1, 0)
+            if kind.is_floating():  # NaN is no value, and an infinite one is left to be refused
+                value = ibis.ifelse(value.isnan(), ibis.null(kind), value)
+                event = ibis.ifelse(value.isinf(), value.abs(), event.cast(kind))
             found[names[-1]] = _whole(value, event.max())
         else:
             names.append(f"{name} (total)" if name in forecasts else name)
@@ -118,6 +136,20 @@ def _summed(
             exact = total if kind.is_floating() else total.cast("string")
             found[names[-1]] = _whole(value, exact)
     return replace(metric, columns=(*names, *metric.covariates))
+
+
+def _finite(sums: pa.ChunkedArray, name: str) -> None:
+    """Refused here, where the column still has the caller's name."""
+    if pa.types.is_floating(sums.type) and pc.any(pc.is_inf(sums)).as_py():
+        route, details = f"data with finite numbers in {name!r}", {"type": str(sums.type)}
+        refuse("missing_values", field="metrics", value=name, route=route, details=details)
+
+
+def _numeric(value: object, name: str, *, flags: bool = True) -> None:
+    kind = value.type()
+    if not (kind.is_numeric() or (flags and kind.is_boolean())):
+        route, details = f"data with finite numbers in {name!r}", {"type": str(kind)}
+        refuse("not_numeric", field="metrics", value=name, route=route, details=details)
 
 
 def _whole(column: object, value: object) -> object:

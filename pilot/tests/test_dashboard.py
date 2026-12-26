@@ -247,6 +247,130 @@ def test_segments_stand_under_all_units_and_one_without_an_arm_is_no_zero():
     assert "leads to test, not as findings" in said
 
 
+def moved_table(arms: tuple[str, ...] = ("new", "dear")) -> pl.DataFrame:
+    """The arms beside the old one, in each of which half took up."""
+    old = table().filter(pl.col("arm") == "old")
+    new = table(new=0.9).filter(pl.col("arm") == "new")
+    others = [
+        new.with_columns(arm=pl.lit(arm), id=pl.col("id") + N * at) for at, arm in enumerate(arms)
+    ]
+    return pl.concat([old, *others]).with_columns(
+        took=(pl.col("arm") != "old") & (pl.col("id") % 8 < 4)
+    )
+
+
+MOVED = incr.Encouragement(uptake="took", exclusion="it says nothing else", uptake_days=2)
+
+
+def blocks(page: str) -> list[tuple[str, list[str]]]:
+    """The names of what stands under each heading: the drawings, or the rows of a table with the
+    arm where that has a column of its own."""
+    found, plain = [], lambda markup: " ".join(re.sub("<[^>]+>", " ", markup).split())
+    for under in re.split("<h[234]>", page.partition("</head>")[2]):
+        name = plain(under.partition("</h")[0])
+        found.append(
+            (name, [plain(one) for one in re.findall("<figcaption><strong>(.*?)</strong>", under)])
+        )
+        for rows in re.findall("<tbody>(.*?)</tbody>", under):
+            row = '<tr><th scope="row">(.*?)</th>(?:<td data-name="Arm">(.*?)</td>)?'
+            found.append((name, [plain(" ".join(one)) for one in re.findall(row, rows)]))
+    return found
+
+
+@pytest.mark.parametrize("trend", [None, "cumulative"])
+def test_no_two_rows_drawings_or_tables_have_one_name(trend):
+    data = moved_table()
+    if trend:
+        days = pl.DataFrame({"day": [START + timedelta(days=n) for n in range(8)]})
+        data = data.join(days, how="cross").filter(pl.col("day") >= pl.col("at"))
+    plan = spec(
+        design=replace(MOVED, uptake_days=2 if trend else None), date="day" if trend else None
+    )
+    readings = [plan] if not trend else []
+    readings += [plan.replace(by=by, trend=trend) for by in ("country", "half")]
+    data = data.with_columns(half=pl.col("id") % 16 < 8)
+    page = incr.dashboard.html([incr.analyze(data, one) for one in readings])
+    for name, inside in blocks(page):
+        assert len(set(inside)) == len(inside), (name, inside)
+    section = page.partition('id="days"' if trend else 'id="segments"')[2].partition("</section>")[
+        0
+    ]
+    for part in re.split("<h3>By ", section):
+        heads = re.findall("<h3>(.*?)</h3>" if trend else "<h4>(.*?)</h4>", part)
+        assert len(set(heads)) == len(heads), heads
+    saved = [link.get("download") for link in Reader(page).links if link.get("download")]
+    assert len(set(saved)) == len(saved), saved
+
+
+def test_each_effect_of_an_encouragement_is_named_wherever_it_stands():
+    metric = incr.mean("spend", role="primary", better="higher")
+    page = read(
+        moved_table(("new",)),
+        spec(design=replace(MOVED, uptake_days=None), metrics=[metric]),
+        by="country",
+    )
+    for part in ("answer", "results", "segments"):
+        assert "effect of the encouragement" in page.said[part], part
+    said = page.said["segments"]
+    assert "spend, effect on those it moved" in said
+    kept = incr.mean("spend", role="guardrail", better="higher", margin_lift=0.5)
+    kept = spec(design=replace(MOVED, uptake_days=None), metrics=[kept])
+    harm = "Harm: the whole interval of spend, effect on those it moved, lies"
+    assert harm in read(moved_table(("new",)), kept).said["answer"]
+
+
+def test_harm_names_the_arm_it_was_done_in():
+    worse = moved_table().with_columns(
+        spend=pl.when(pl.col("arm") == "new").then(pl.col("spend") * 1.3).otherwise("spend")
+    )
+    metric = incr.mean("spend", role="secondary", better="higher")
+    plan = spec(design=None, metrics=[metric], alternative="greater")
+    said = read(worse, plan).said["answer"]
+    assert "Harm: the whole interval of spend, dear, lies" in said
+
+
+def test_a_difference_is_told_from_a_lift_beside_it():
+    even = pl.col("country") == "us"
+    data = table().with_columns(spend=pl.when(even).then(pl.col("spend") - 20).otherwise("spend"))
+    metric = incr.mean("spend", better="higher")
+    said = read(data, spec(metrics=[metric]), by="country").said["segments"]
+    assert re.search(r"us −10 −9 \+1 difference", said), said
+    assert re.search(r"eu 10 11 \+10.0% ", said)
+    assert "effect in the metric's units differs between segments" in said
+    assert "that the lift differs" in read(table(), spec(), by="country").said["segments"]
+
+
+def test_the_days_of_each_arm_and_those_on_another_scale_are_told():
+    frame, plan = panel()
+    dear = frame.filter(pl.col("arm") == "new").with_columns(
+        arm=pl.lit("dear"), id=pl.col("id") + N, at=pl.lit(START + timedelta(days=1))
+    )
+    shares = incr.Randomized(allocation=dict.fromkeys(("old", "new", "dear"), 1))
+    three = pl.concat([frame, dear]).with_columns(
+        spend=pl.when(pl.col("day") == START + timedelta(days=4))
+        .then(-pl.col("spend") * 9)
+        .otherwise("spend")
+    )
+    said = read(three, plan.replace(design=shares), trend="daily").said["days"]
+    assert "new: 2 of 5." in said
+    assert "dear: 1 of 5." in said
+    assert "whose effect only the table has: dear: 1 of 5. new: 1 of 5." in said
+    assert "(difference)" in said
+
+
+def test_six_arms_have_lines_that_differ():
+    frame, plan = panel()
+    arms = [f"a{n}" for n in range(6)]
+    new = frame.filter(pl.col("arm") == "new")
+    six = [
+        new.with_columns(arm=pl.lit(arm), id=pl.col("id") + N * at) for at, arm in enumerate(arms)
+    ]
+    data = pl.concat([frame.filter(pl.col("arm") == "old"), *six])
+    page = read(data, plan.replace(design=None), trend="cumulative")
+    keys = [given["class"] for tag, given in page.tags if "key" in given.get("class", "").split()]
+    assert len(set(keys)) == 7
+
+
 def test_several_columns_are_split_each_by_itself_and_a_metric_without_segments_is_named():
     plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median")])
     data = table().with_columns(half=pl.col("id") < N // 2)

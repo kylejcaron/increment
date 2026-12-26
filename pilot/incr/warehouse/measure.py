@@ -250,6 +250,10 @@ def _measure(
             events.table[column].type()
         ):
             check_column("column", column, events.table, "number")
+        if kind == "distinct" and missing == "zero" and not counts_from_zero(events, column):
+            route = "missing='skip' or missing='refuse'"
+            reason = f"0 is no value of {column!r}, whose empty cells it would stand for"
+            refuse("invalid_option", field="missing", value=missing, route=route, reason=reason)
     if days is not None and pre_days is not None:
         route = "without pre_days= or without days="
         reason = "a measure reads one window, after exposure or before it"
@@ -262,6 +266,11 @@ def _measure(
     if kind not in UNDEFINED:
         check_choice("no_rows", no_rows, NO_ROWS)
     return Measure(kind, events, column, 0, days, pre_days, where, missing, no_rows)
+
+
+def counts_from_zero(events: Events, column: str) -> bool:
+    """Whether a column holds numbers or truth values."""
+    return _adds_up(events.table[column].type())
 
 
 def _adds_up(kind: object) -> bool:

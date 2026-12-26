@@ -122,6 +122,29 @@ def test_importing_the_package_is_light_and_loads_no_unit_and_nothing_of_today()
     assert "incr" in loaded and not unwanted, unwanted
 
 
+@pytest.mark.parametrize(
+    ("files", "said"),
+    [
+        (["incr/__init__.py,sha256=0,1"], "1.2.3"),
+        (["increment/__init__.py,sha256=0,1"], "unreleased"),  # the package before this one
+        (None, "unreleased"),
+    ],
+)
+def test_the_version_is_that_of_the_release_that_holds_the_package(files, said, tmp_path):
+    (tmp_path / "incr").symlink_to(INCR)
+    if files is not None:
+        held = tmp_path / "increment-1.2.3.dist-info"
+        held.mkdir()
+        (held / "METADATA").write_text("Metadata-Version: 2.1\nName: increment\nVersion: 1.2.3\n")
+        (held / "RECORD").write_text("\n".join(files))
+    code = "import incr; print(incr.__version__)"
+    # Without the environment's own packages, among which another build may be.
+    ran = [sys.executable, "-S", "-c", code]
+    env = {"PYTHONPATH": str(tmp_path)}
+    found = subprocess.run(ran, env=env, cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert found.stdout.strip() == said
+
+
 def test_a_type_checker_sees_the_names_a_user_gets():
     """The imports under TYPE_CHECKING name what is loaded at first use, from the same place."""
     package = import_module("incr")

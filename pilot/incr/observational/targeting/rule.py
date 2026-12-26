@@ -4,7 +4,7 @@ Section numbers are those of pilot/features/cate_targeting/method.md.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from numbers import Real
 from os import PathLike
 from typing import NamedTuple
@@ -16,7 +16,6 @@ from incr.errors import check_number, refuse
 from incr.observational.targeting.evidence import (
     FOLDS,
     HeldGroup,
-    HeldOut,
     apart,
     blocks,
     fit_on,
@@ -24,7 +23,7 @@ from incr.observational.targeting.evidence import (
 )
 from incr.observational.targeting.model import ROUNDING, Predictor
 from incr.observational.targeting.options import declared, recipe_of
-from incr.observational.targeting.sample import Question, asked, known_of, named
+from incr.observational.targeting.sample import Question, asked, named, scores_of
 from incr.observational.targeting.validate import Validation, checked, halves, table_of
 from incr.result import as_plain, from_plain
 from incr.spec import Spec, write_file
@@ -92,23 +91,24 @@ class Rule:
 
         It needs the covariates of `vary_by`, and where whole clusters are treated their column. It
         follows the finding: nobody when that is "treat_nobody", and refused unless it is "target".
-        With `unconfirmed=True` it picks by the cut whatever was found.
+        With `unconfirmed=True` it picks by the cut whatever was found. A level that no unit of the
+        fit had counts as the commonest one, with a warning.
         """
-        predicted = self.predictor.predict(known_of(data, self.predictor))
-        if self.finding == "treat_nobody" and not unconfirmed:
-            return np.zeros(len(predicted), dtype=bool)
-        if self.finding != "target" and not unconfirmed:
+        if self.finding not in ("target", "treat_nobody") and not unconfirmed:
             route = "unconfirmed=True to apply it all the same"
             reason = self._verdict()
             refuse("unsupported", field="unconfirmed", value=False, route=route, reason=reason)
+        score = scores_of(data, self.predictor)
+        if self.finding == "treat_nobody" and not unconfirmed:
+            return np.zeros(len(score), dtype=bool)
         if self.cluster is not None:
             place = np.unique(
                 as_labels(named(open_table(data), self.cluster)).astype(str), return_inverse=True
             )[1]
-            predicted = _by_cluster(predicted, place)
+            score = _by_cluster(score, place)
         if self.cutoff is None:
-            return np.full(len(predicted), self.treated.n > 0)
-        return predicted >= self.cutoff
+            return np.full(len(score), self.treated.n > 0)
+        return score >= self.cutoff
 
     def save(self, path: str | PathLike) -> None:
         """Write the rule, with its evidence, to a file that `incr.load` reads."""
@@ -232,7 +232,7 @@ def rule(
     share = next((one.fraction for one in table if one.chosen), shares[0])
     model, held = halves(question, learn, aside)
     if whole:  # they are ranked as they are treated
-        held = HeldOut(held.sample, _by_cluster(held.predicted, held.sample.cluster), None)
+        held = replace(held, predicted=_by_cluster(held.predicted, held.sample.cluster))
     treated, cutoff = _cut(held.predicted, share)
     names, alpha = ("others", "treated"), question.alpha
     check = checked(question, held, int(learn.sum()), treated * 1, names, alpha)
@@ -317,7 +317,7 @@ def _chosen(
         predicted[here] = model.predictor.predict(sample.known.rows(here))
     if whole:
         predicted = _by_cluster(predicted, sample.cluster)
-    held = judged(sample, predicted, question.design)
+    held = judged(sample, predicted, question.design, np.zeros(len(predicted), dtype=bool))
     worth = []
     for share in shares:
         inside = _cut(held.predicted, share).treated

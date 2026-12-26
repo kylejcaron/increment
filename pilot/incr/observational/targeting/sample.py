@@ -3,6 +3,7 @@
 Section numbers are those of pilot/features/cate_targeting/method.md.
 """
 
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NoReturn
@@ -167,6 +168,22 @@ def known_of(data: object, predictor: Predictor) -> Known:
         x[name], own = _column(as_labels(column) if term.levels else read_numbers(column), name)
         levels |= {name: own} if own is not None else {}
     return Known(x, levels)
+
+
+def scores_of(data: object, predictor: Predictor) -> np.ndarray:
+    """The predicted effect of each unit of a user's table. It warns of levels the model never saw:
+    one is no reason to score nobody, and many are a column that is spelled another way.
+    """
+    known = known_of(data, predictor)
+    found, unseen = predictor.predict(known), predictor.unseen(known)
+    if unseen.any():
+        names = [repr(one.covariate) for one in predictor.terms if one.unseen(known).any()]
+        says = (
+            f"{int(unseen.sum())} of {len(unseen)} units have a level of {', '.join(names)} that "
+        )
+        says += "nobody had when the model was fitted: it counted as the commonest one"
+        warnings.warn(says, stacklevel=3)
+    return found
 
 
 def named(frame: nw.DataFrame, name: str) -> nw.Series:

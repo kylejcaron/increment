@@ -1,9 +1,10 @@
 """Covariates as columns of numbers: a number is one, a category has one for each level but one, and
-gaps that `covariate_missing="indicator"` keeps have one of their own (cuped note §3.3).
+gaps that `covariate_missing="indicator"` keeps have one of their own, where enough units have them
+(cuped note §3.3).
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -12,6 +13,7 @@ from incr.columns import among
 # Where the interval's coverage was simulated (§3.4): columns in all, and levels of one category.
 MOST_COLUMNS, MOST_LEVELS = 203, 200
 FEWEST = 2  # units a level needs in every arm
+FEWEST_GAPS = 3  # units that share a gap; each of fewer would weigh half of its effect or more
 
 
 class Unfit(Exception):
@@ -29,6 +31,20 @@ class Columns:
     x: np.ndarray  # by unit and column
     owners: list[str]  # the covariate behind each column; for gaps, those that share them
     dropped: list[str]  # covariates with the same value everywhere, which adjust nothing
+    gaps: list[list[str]] = field(default_factory=list)
+    # the covariates behind each of the last columns, which mark the units without a value
+    filled: list[str] = field(default_factory=list)  # those with gaps that have no column
+
+    def without(self, column: int) -> "Columns":
+        """The same without a column of gaps, whose units keep the value they were filled with."""
+        at = column - len(self.owners) + len(self.gaps)
+        return replace(
+            self,
+            x=np.delete(self.x, column, axis=1),
+            owners=self.owners[:column] + self.owners[column + 1 :],
+            gaps=self.gaps[:at] + self.gaps[at + 1 :],
+            filled=[*self.filled, *self.gaps[at]],
+        )
 
 
 def columns(covariates: Mapping[str, np.ndarray], arm: np.ndarray, *, marked: bool) -> Columns:
@@ -44,33 +60,44 @@ def columns(covariates: Mapping[str, np.ndarray], arm: np.ndarray, *, marked: bo
         gone = np.equal(held, None).astype(bool) if category else np.isnan(held)
         if gone.any() and not marked:
             raise Unfit("missing_covariate", covariate=name, units=int(gone.sum()))
+        some = gone.any() and not gone.all()
+        if some:
+            gaps.setdefault(gone.tobytes(), (gone, []))[1].append(name)
         if category:
-            own = _levels(name, held, arm)
+            own = _levels(name, held, gone, arm)
         else:
             if gone.any():
-                # What fills a gap changes no estimate, as the gap has an effect of its own.
-                held = np.where(gone, 0.0 if gone.all() else held[~gone].mean(), held)
-                gaps.setdefault(gone.tobytes(), (gone, []))[1].append(name)
+                # What fills a gap changes no estimate where the gap has an effect of its own.
+                held = np.where(gone, held[~gone].mean() if some else 0.0, held)
             own = [held] if held.min() < held.max() else []
         found += [(name, column) for column in own]
-        dropped += [] if own else [name]
-    found += [("+".join(names), gone) for gone, names in gaps.values() if not gone.all()]
+        dropped += [] if own or some else [name]
+    marked_gaps, filled = [], []
+    for gone, names in gaps.values():
+        if gone.sum() < FEWEST_GAPS:
+            filled += names
+        else:
+            marked_gaps.append(names)
+            found.append(("+".join(names), gone))
     if len(found) > MOST_COLUMNS:
         raise Unfit("too_many_covariates", columns=len(found))
     x = np.empty((len(arm), len(found)), order="F")
     for at, (_, column) in enumerate(found):
         x[:, at] = column
-    return Columns(x, [name for name, _ in found], dropped)
+    return Columns(x, [name for name, _ in found], dropped, marked_gaps, filled)
 
 
-def _levels(name: str, held: np.ndarray, arm: np.ndarray) -> Sequence[np.ndarray]:
-    """Whether a unit has each level of a category but the most common; a gap is a level too."""
-    known = list(dict.fromkeys(held.tolist()))
-    level, arms = among(held, known), int(arm.max()) + 1
-    units = np.bincount(level * arms + arm, minlength=len(known) * arms).reshape(-1, arms)
+def _levels(name: str, held: np.ndarray, gone: np.ndarray, arm: np.ndarray) -> Sequence[np.ndarray]:
+    """Whether a unit has each level of a category but the most common; a gap has none of them."""
+    known = sorted(set(held[~gone].tolist()))  # so that a tie does not turn on the order of rows
+    if len(known) < 2:
+        return []
+    level, arms = among(held, known), int(arm.max()) + 1  # a gap is placed after the last
+    units = np.bincount(level * arms + arm, minlength=(len(known) + 1) * arms)
+    units = units.reshape(-1, arms)[:-1]
     # A level is not named: a column of ids taken for a category must not be printed.
     rare = int((units.min(axis=1) < FEWEST).sum())
-    if rare and len(known) > 1:
+    if rare:
         raise Unfit("rare_category", covariate=name, levels=len(known), rare=rare)
     if len(known) > MOST_LEVELS:
         raise Unfit("too_many_covariates", covariate=name, levels=len(known))

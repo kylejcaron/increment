@@ -56,8 +56,9 @@ NAMESPACES = {
     "warehouse": "incr.warehouse",
 }
 
-# The modules with a table REASONS of codes that no `analyze` result has.
+# The modules with a table REASONS of codes that `cells.py` does not have.
 VOCABULARIES = (
+    "incr.bayes",
     "incr.health",
     "incr.heterogeneity.answers",
     "incr.logged_policy",
@@ -96,6 +97,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "look": ("reading", "spec", "previous", "freeze"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by
+    # What the covariates leave of the first arm's columns: (by outcome and unit, slopes).
+    "residuals": ("metric", "sums", "rows", "values"),
     "load": ("saved",),  # what `to_dict` gave, with its kind -> the value
 }
 
@@ -130,7 +133,7 @@ def require(word: str, function: str) -> Callable:
 
 
 def vocabularies() -> dict[str, str]:
-    """The reasons of the units a user calls directly, each with its sentence."""
+    """The reasons that units give in words of their own, each with its sentence."""
     found: dict[str, str] = {}
     for module in VOCABULARIES:
         found |= import_module(module).REASONS

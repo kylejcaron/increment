@@ -1,11 +1,26 @@
 """incr: compare the arms of an experiment, from a dataframe or a summary of one."""
 
 from importlib import import_module
+from importlib.metadata import PackageNotFoundError, distribution
 from typing import TYPE_CHECKING
 
 from incr import _units
 
-__version__ = "0.1.dev0"  # also what a saved file says wrote it
+
+def _installed() -> str:
+    """The version of the installed release this file belongs to; "unreleased" from a checkout,
+    also where another build of the package is installed beside it.
+    """
+    try:
+        found = distribution("increment")
+    except PackageNotFoundError:
+        return "unreleased"
+    files = (found.read_text("RECORD") or "").splitlines()
+    ours = any(line.startswith(f"{__name__}/__init__.py,") for line in files)
+    return found.version if ours else "unreleased"
+
+
+__version__ = _installed()  # also what a saved file says wrote it
 
 if TYPE_CHECKING:  # every public name and namespace once more, for type checkers and editors
     from incr import assignment as assignment

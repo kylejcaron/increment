@@ -311,4 +311,6 @@ def _beyond(value: float, df: int, centre: float) -> float:
         return 1.0
     if not centre:
         return float(special.chdtrc(df, value))
-    return float(special._ufuncs._ncx2_sf(value, df, centre))  # not public; `stats` loads slowly
+    from scipy import stats  # here, as it loads slowly and only sizing needs it
+
+    return float(stats.ncx2.sf(value, df, centre))

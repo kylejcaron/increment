@@ -4,7 +4,7 @@ Sums are taken in the warehouse. A metric whose unit needs a value of every unit
 one row per unit, which `incr.reading` then reads as it reads any table.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -19,7 +19,7 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import told_once, triggered
+from incr.reading import split_arms, told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
@@ -35,8 +35,8 @@ from incr.table_checks import (
 )
 from incr.warehouse.exposures import DAY, LATEST, Exposures
 from incr.warehouse.measure import UNDEFINED
-from incr.warehouse.statement import Statement, check_column, check_spelling, word
-from incr.warehouse.sums import Sums, account, number, requests
+from incr.warehouse.statement import Statement, check_column, check_spelling, local_day, word
+from incr.warehouse.sums import Sums, account, number, requests, segment_of
 from incr.warehouse.units import (
     UnitSteps,
     is_outcome,
@@ -88,8 +88,9 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
     """A row per unit in memory with the columns a spec names, checked as an analysis checks them,
     and the spec that reads those rows as one of a dataframe.
     """
-    source = _source(data, spec, {}, split_by(None, spec), ())
-    source.fetched = True
+    needs = {metric.name: Needs(values=True) for metric in spec.metrics or ()}
+    source = _source(data, spec, needs, split_by(None, spec), ())
+    source.fetched = True  # without a metric too
     return source.rows()
 
 
@@ -149,6 +150,29 @@ class _UnitStatement:
         found += [*self.by, *filter(None, [self.uptake])]
         return tuple(name for name in dict.fromkeys(found) if name not in (UPTAKE, TAKEN))
 
+    def check_types(self, table: object, names: Collection[str]) -> None:
+        """Refuse columns of the user's table that hold no numbers where the statement adds them."""
+        if self.uptake in names and not table[self.uptake].type().is_boolean():
+            check_column("uptake", self.uptake, table, "number")
+        added = {name for one in self.asked if one.metric for name in one.names}
+        for name in self._summed_names() if not self.fetched else ():
+            kind = table[name].type() if name in added and name in names else None
+            if kind is None or kind.is_numeric() or kind.is_boolean():
+                continue
+            own = [metric for metric in self.metrics if name in metric.covariates]
+            if own and word(kind) == "category":
+                refuse_summed(own[0])
+            check_column("metrics", name, table, "number")
+
+    def _of_uptake(self) -> dict[str, object]:
+        """How many units have no 0 or 1 in the column of who took up."""
+        took = number(self.units, self.uptake)
+        empty = took.isnull() | took.isnan()
+        return {
+            "empty_uptake": self.units.count(where=empty),
+            "odd_uptake": self.units.count(where=~empty & took.notin([0.0, 1.0])),
+        }
+
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
@@ -178,6 +202,12 @@ class _UnitStatement:
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
+        for at, name in enumerate(self.by):
+            split = units.mutate(segment=without_nan(units[f"value_{name}"]))
+            size = split.count() if self.cluster is None else split["cluster"].nunique()
+            split = split.group_by("arm", "segment").aggregate(assigned=size)
+            split = split.rename({f"value_{name}": "segment"})
+            parts.append(step(f"split_{at}", split.mutate(part=ibis.literal(f"split_{at}"))))
         step("result", union(parts))
 
     def by_day(self, trend: str) -> object:
@@ -191,10 +221,16 @@ class _UnitStatement:
         """The answer by part, checked."""
         found = self.query.run()
         part = found["part"]
-        names = ("facts", "arms", "units", "whole", *self.trends)
+        splits = [f"split_{at}" for at in range(len(self.by))]
+        names = ("facts", "arms", "units", "whole", *splits, *self.trends)
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
+        self.segment_arms = {
+            (name, segment_of(row[f"value_{name}"]), label(row["arm"])): row["assigned"]
+            for at, name in enumerate(self.by)
+            for row in parts[f"split_{at}"].to_pylist()
+        }
         self.check()
         self.check_gaps()
         return parts
@@ -330,6 +366,7 @@ class _UnitStatement:
             notes=self.notes(),
             source=self.source(),
             trigger=self.trigger(),
+            segment_arms=self.segment_arms,
             waiting={
                 Slice(one.metric.name, arm): units
                 for m, one in enumerate(self.asked)
@@ -391,15 +428,8 @@ class _LazyTable(_UnitStatement):
             return
         if self.uptake is not None:
             check_uptake_days(spec)
-            if not data[self.uptake].type().is_boolean():
-                check_column("uptake", self.uptake, data, "number")
+        self.check_types(data, self.named())
         held = {name: data[name] for name in self.named()}
-        for name in self._summed_names():
-            if not (held[name].type().is_numeric() or held[name].type().is_boolean()):
-                own = [metric for metric in self.metrics if name in metric.covariates]
-                if own and word(held[name].type()) == "category":
-                    refuse_summed(own[0])
-                check_column("metrics", name, data, "number")
         self.query = Statement(connection([data]))
         columns = {"arm": data[spec.arm], "counted": ibis.literal(True)}
         columns |= {} if self.cluster is None else {"cluster": data[self.cluster]}
@@ -417,12 +447,10 @@ class _LazyTable(_UnitStatement):
         if self.spec.unit is not None:
             found |= {"units": units.unit.nunique(), "no_unit": units.unit.isnull().sum()}
         if self.uptake is not None:
-            took = number(units, self.uptake)
-            empty = took.isnull() | took.isnan()
-            found["empty_uptake"] = units.count(where=empty)
-            found["odd_uptake"] = units.count(where=~empty & took.notin([0.0, 1.0]))
+            found |= self._of_uptake()
             if "taken_day" in units.columns:
-                found["apart"] = units.count(where=units.taken_day.isnull() == (took == 1.0))
+                took = number(units, self.uptake) == 1.0
+                found["apart"] = units.count(where=units.taken_day.isnull() == took)
         facts = units.aggregate(**found)
         return facts if self.cluster is None else facts.cross_join(_split(units))
 
@@ -499,6 +527,9 @@ class _Exposed(_UnitStatement):
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
         )
         self.tables = [said.table, *(events.table for events in self.found.sources)]
+        own = {*self.found.names} - {*said.measures, DAY}
+        self.check_types(said.table, own)
+        self.told = self.uptake in own  # by a column of the log, at exposure
         self.query, self.units = self.found.query, self.found.table
         self.columns = dict(said.declares) | ({"cluster": self.cluster} if self.cluster else {})
         self.facts = self._facts()
@@ -562,7 +593,14 @@ class _Exposed(_UnitStatement):
         if self.cluster is not None:
             about["relabelled"] = units.count(where=units.labels > 1)
             found = found.cross_join(_split(units))
+        if self.told:
+            about |= self._of_uptake()
         found = found.cross_join(units.aggregate(**about))
+        log, day = self.found.log, local_day(self.found.log.exposed, self.data.offset)
+        here = day >= ibis.literal(self.data.start)
+        here &= True if self.data.end is None else day <= ibis.literal(self.data.end)
+        torn = log.exposed.isnull() | (log.unit.isnull() & here)
+        found = found.cross_join(log.aggregate(torn=log.count(where=torn)))
         early = self.found.first.exposed_day < ibis.literal(self.data.start)
         found = found.cross_join(self.found.first.aggregate(early=early.sum()))
         for at, rows in self.found.matched.items():
@@ -580,11 +618,13 @@ class _Exposed(_UnitStatement):
         self.check_clusters()
         for name in self.found.windows:
             refuse_gaps(said.measures[name], name, int(self.total(f"gaps_{name}")))
-        if not self.arm_rows:
+        if not self.arm_rows and self.spec.sequential is None:  # a first look may come too early
             reason = "no unit was exposed in these days"
             route = "start=, end= and exposures that hold this experiment's units"
             refuse("too_few_arms", field="start", value=said.start, route=route, reason=reason)
         self.check_arms()
+        if self.told:
+            refuse_uptake(self.uptake, fact["odd_uptake"], fact["empty_uptake"])
         self.check_infinite("events with finite numbers for the measure {!r}")
         self.check_binary()
         silent = [arm for arm, units in self.by_arm("used").items() if not units]
@@ -653,6 +693,11 @@ class _Exposed(_UnitStatement):
             message = f"units left out: {apart['mixed']:,} with rows of two arms, "
             message += f"{apart['unassigned']:,} without an arm"
             found.append(Note("conflicting_units", message, details=apart))
+        if torn := int(fact["torn"] or 0):
+            said = self.data
+            message = f"{torn:,} rows of the exposures have no {said.unit!r} or no "
+            message += f"{said.exposed!r}, and are left out"
+            found.append(Note("exposures_torn", message, details={"rows": torn}))
         if early := int(fact["early"] or 0):
             message = (
                 f"{early:,} units were exposed before {self.data.start} already, and are left out"
@@ -756,7 +801,7 @@ class _Exposed(_UnitStatement):
         )
         # A unit whose window is not over, or without a value, is left out of that metric alone; the
         # days of uptake have been counted.
-        spec = self.spec.adding(arm=said.arm, unit=said.unit, exposed=said.exposed)
+        spec = self.spec.replace(arm=said.arm, unit=said.unit, exposed=said.exposed)
         if spec.sequential is None:
             spec = spec.replace(metrics=[replace(one, missing="skip") for one in self.metrics])
         if self.uptake is not None:
@@ -777,6 +822,7 @@ class _Exposed(_UnitStatement):
             backend=None,
             source=self.source(),
             trigger=triggered(self.trigger(), arms),
+            segment_arms=split_arms(self.segment_arms, self.spec.by),
         )
 
 
@@ -787,8 +833,11 @@ def _shortened(values: pa.ChunkedArray) -> np.ndarray:
     value = values.to_numpy()
     size = np.abs(value)
     fits = (size > 1e-7) & (size < 1e14)  # where the power of ten is a whole number, held exactly
-    power = 10.0 ** (14 - np.floor(np.log10(size, where=fits, out=np.zeros_like(size))))
-    return np.where(fits, np.rint(value * power) / power, value)
+    small = value[fits]
+    power = 10.0 ** (14 - np.floor(np.log10(np.abs(small))))
+    found = value.copy()
+    found[fits] = np.rint(small * power) / power
+    return found
 
 
 def _split(units: object) -> object:

@@ -164,6 +164,8 @@ A null value in a row that is read (inside the window, of an enrolled unit) is, 
 | clusters with breakouts or by day; a trigger without a certified cutoff | not built | `facade.analysis.clustered_day_axis`, `source.native.trigger_evidence_required` | ran: `cluster.unsupported`, `trigger.without_evidence` |
 | infinite or NaN values | data | in the estimator, by method | ran: `edges.near_overflow`, `directed.cuped_property_nan` |
 
+In the new package NaN is a null everywhere, in events and in columns of the exposures, as a dataframe has it. Under `zero` a null in `distinct` is the value 0, and a column of words, which has no 0, refuses it. A column of the exposures that says who took up holds 0 or 1 in every row, or is refused; it is known at exposure, on every day of a series.
+
 With two faults: assignment first, then nulls, then arms.
 
 ## 5. Notes on a result
@@ -179,6 +181,7 @@ With two faults: assignment first, then nulls, then arms.
 | events of a day still to come | any | none |
 | the day of exposure counts whole | a column of dates | none |
 | units exposed before `start` | any | none |
+| rows of the exposures without a unit or a time (`exposures_torn`) | any; they are left out | none |
 | no event in any unit's days | a measure | none |
 
 When a table has rows and none belongs to an enrolled unit, `no_events` says so for the table, with the number of its events: a wrong id column, a filter, or an experiment too young to have events. It is no refusal, since a daily job on the first day must not fail. Ids of types that cannot be compared are refused.

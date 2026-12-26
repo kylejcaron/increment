@@ -147,6 +147,40 @@ def test_a_warehouse_needs_no_metric_either():
         assert [row.metric for row in rows if row.check == "trigger_days"] == named
 
 
+@pytest.mark.integration
+def test_every_segment_is_tested_on_a_warehouse_table_an_exposures_and_a_summary():
+    con = ibis.duckdb.connect()
+    con.create_table("units", TABLE.to_arrow())
+    days = {"start": DAY, "end": DAY + dt.timedelta(days=5)}
+    days |= {"observed_through": DAY + dt.timedelta(days=6)}
+    expected = health.check(TABLE, SPEC, by="segment").rows
+    given = {"control": "control", "design": SOUND, "by": "segment"}
+    table = con.table("units")
+    log = incr.Exposures(table, unit="unit", arm="arm", exposed="day", measures={}, **days)
+    assert health.check(table, SPEC, by="segment").rows == expected
+    assert health.check(log, **given).rows == expected
+    summary = incr.summarize(TABLE, SPEC, by="segment")
+    assert health.check(summary, **given).rows == expected
+
+
+@pytest.mark.integration
+def test_whole_clusters_are_counted_by_segment_from_every_source():
+    con = ibis.duckdb.connect()
+    stores = TABLE.with_columns(store=pl.format("{}-{}", "arm", pl.col("unit") % 9))
+    con.create_table("units", stores.to_arrow())
+    design = incr.Randomized(allocation=HALF, cluster="store")
+    given = {"control": "control", "design": design, "by": "segment"}
+    expected = health.check(stores, SPEC.replace(design=design), by="segment").rows
+    days = {"start": DAY, "end": DAY + dt.timedelta(days=5)}
+    days |= {"observed_through": DAY + dt.timedelta(days=6)}
+    table = con.table("units")
+    log = incr.Exposures(table, unit="unit", arm="arm", exposed="day", measures={}, **days)
+    assert health.check(table, SPEC.replace(design=design), by="segment").rows == expected
+    assert health.check(log, **given).rows == expected
+    summary = incr.summarize(stores, SPEC.replace(design=design), by="segment")
+    assert health.check(summary, **given).rows == expected
+
+
 def test_a_segments_level_is_its_part_of_a_thousandth():
     sizes = {("x", DAY, "control"): 247, ("x", DAY, "treatment"): 157}
     p = health.arm_sizes({"control": 247, "treatment": 157}, HALF).p_value

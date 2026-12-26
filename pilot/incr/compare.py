@@ -46,6 +46,9 @@ SKEWED = 0.30  # skewness of a mean denominator worth a note (§12.6)
 FEW_CLUSTERS = 40  # both arms together
 UNBALANCED = 0.001  # p-value of a covariate's difference below which it is noted
 SMALL_ARM = 30  # units from which one covariate no longer narrows an interval too much
+# What a covariate that gives the metric exactly leaves is rounding: up to this share of the terms'
+# sizes in a variance, and of the values' own in a mean (cuped §3.1).
+SHARE, FLOOR = 16 * UNIT, Fraction(128 * UNIT)
 DIFFERS = (
     "differs between the arms by more than chance explains: if assignment could change it, the "
     "adjusted effect is wrong"
@@ -512,7 +515,7 @@ def _exact_row(
     return Row(
         key=key,
         method="exact",
-        scale="lift" if x_c and not on_diff else "diff",
+        scale=scale,
         n_control=n_c,
         n_treatment=n_t,
         successes=(x_c, x_t),
@@ -639,16 +642,25 @@ def _adjusted(
         parts = zip(slopes, *weights, strict=False)
         shared = sum(by * (one * n[1] + other * n[0]) for by, one, other in parts) / sum(n)
         return [
-            error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)])
+            error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)], SHARE, FLOOR)
             for arm, own in zip(arms, weights, strict=True)
         ]
 
     values = [top / bottom for top, bottom in zip(tops, bottoms, strict=True)]
     on_diff = [(1 / b, -v / b) for v, b in zip(values, bottoms, strict=True)]
-    log_errors = [0.0, 0.0]
+    diff_errors, log_errors = errors(*on_diff), [0.0, 0.0]
+    if not any(diff_errors):
+        # The covariate gives the metric exactly: is there a difference, or only what rounding left?
+        size = sum(
+            abs(weight) * (_size(arm, y) + abs(by) * _size(arm, x))
+            for arm, own in zip(arms, on_diff, strict=True)
+            for y, (by, weight) in enumerate(zip(slopes, own, strict=False))
+        )
+        if abs(values[1] - values[0]) <= FLOOR * size:
+            return "zero_variance"
     if min(tops) > 0:
         log_errors = errors(*((1 / t, -1 / b) for t, b in zip(tops, bottoms, strict=True)))
-    one, other = map(ArmValue, values, errors(*on_diff), log_errors)
+    one, other = map(ArmValue, values, diff_errors, log_errors)
     if kind != "ratio":
         return one, other, ()
     imprecision = []
@@ -659,18 +671,30 @@ def _adjusted(
     return one, other, tuple(imprecision)
 
 
+def _size(moments: Moments, y: int) -> Fraction:
+    """How large a column's values are: the root of their mean square."""
+    return Fraction(math.hypot(math.sqrt(covariance(moments, y, y)), mean(moments, y)))
+
+
 def error_of(
-    moments: Moments, weights: Sequence[tuple[int, Fraction]], rounding: float = 0.0
+    moments: Moments,
+    weights: Sequence[tuple[int, Fraction]],
+    rounding: float = 0.0,
+    floor: Fraction = Fraction(0),
 ) -> float:
     """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none.
 
-    `rounding` is the share of the terms' sizes up to which what is left of them counts as nothing.
+    `rounding` is the share of the terms' sizes up to which what is left of them counts as nothing,
+    and `floor` that of the columns' means up to which a spread is the rounding of their values.
     """
     terms = [
         a * b * Fraction(covariance(moments, i, j)) for (i, a), (j, b) in product(weights, repeat=2)
     ]
     variance = sum(terms)
-    if variance <= Fraction(rounding) * sum(map(abs, terms)):
+    least = Fraction(rounding) * sum(map(abs, terms))
+    if floor:
+        least += floor**2 * sum((weight * exact_mean(moments, at)) ** 2 for at, weight in weights)
+    if variance <= least:
         return 0.0
     return _held(root(variance / moments.n), moments.names[weights[0][0]])
 
@@ -735,9 +759,12 @@ def _tested_exactly(row: Row, counts: Counts) -> bool:
     least = large_from(counts)
     if math.isinf(least):
         return True
-    two_sided, lift = row.alternative == "two-sided", row.lift
-    one_end = lift and lift.confidence and None in (lift.lower, lift.upper)
-    tail = 1.0 - lift.confidence if one_end else (1.0 - row.diff.confidence) / 2.0
+    # A covariate that explains the whole outcome can leave an error to one scale only.
+    shown = next((one for one in (row.lift, row.diff) if one and one.confidence), None)
+    if shown is None:
+        return False
+    two_sided, spent = row.alternative == "two-sided", 1.0 - shown.confidence
+    tail = spent if None in (shown.lower, shown.upper) else spent / 2.0
     in_family = row.selected is not None and row.scale == "lift"
     return tail < least or (in_family and row.p_value < (2.0 if two_sided else 1.0) * least)
 

@@ -20,7 +20,7 @@ Lin's (2013) regression of `y` on the arm, the covariates and their products wit
 
 `M` holds the columns of `adjust` then `vary_by`; `B` those of `vary_by`; `Bbar` their means. So `b1` is the average effect and `b3` how the effect changes with a column.
 
-**Columns, learned on the rows of the fit only.** A number: `(x - mean) / sd`, `sd` with `n - 1`; refused when that is 0. A category: a 0/1 column for each level but the commonest, by falling frequency, then label; one level is refused. A level unseen in the fit reads as the commonest. A number has one slope: for a bend, give a column that you transformed, or a category. Refused when 10 times the columns of `M` and `B` exceed `n`.
+**Columns, learned on the rows of the fit only.** A number: `(x - mean) / sd`, `sd` with `n - 1`; refused when that is 0. A category: a 0/1 column for each level but the commonest, by falling frequency, then label; one level is refused. A level unseen in the fit reads as the commonest. That is a rule for scoring tables, where one new level must not leave everybody without a score: `predict` warns and says how many units had one, and a check says how many of the held-out units did. The effect on one unit named by hand (§2.3) is refused instead: nothing is known of it, and the commonest level's interval would be far too sure. A number has one slope: for a bend, give a column that you transformed, or a category. Refused when 10 times the columns of `M` and `B` exceed `n`.
 
 ### 2.1 Columns that say the same
 

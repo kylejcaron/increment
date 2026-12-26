@@ -46,6 +46,8 @@ MOST = 5  # experiments compared at once: with six, 64 groups
 # Nothing is concluded from a group with fewer units, or with fewer conversions or misses.
 FEW, SPARSE = 30, 10
 INTERACTION, BOTH = "interaction", "both"
+_LAUNCH = ("primary", "guardrail")  # the roles a launch decision is about
+_NO_LAUNCH = Decision("not_evaluated", ("incomplete_scope",))
 DELIVERED = "delivered_other_arm"
 REASONS = {
     "no_units": "no unit is in one of the groups",
@@ -179,7 +181,10 @@ class Overlap:
         """The rows, what an interaction not shown may still be, and what else a reader must know."""
         lines = aligned(as_text(self.rows, self._names()))
         lines += _not_shown(self.rows)
-        if any(row.role in ("primary", "guardrail") for row in self.rows):
+        if any(
+            row.comparison == BOTH and row.role in _LAUNCH and row.reason != "not_tested"
+            for row in self.rows
+        ):
             because = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
             lines.append(f"launching both: {self.decision.verdict}{because}")
         got = Counter()
@@ -266,7 +271,10 @@ def analyze(
         rows += _rows(metric, contrasts, _least_spread(found), test, tested[metric.name])
     got = _delivered(frame, sides, delivered)
     sizes = check_arms(held.arms)
-    decision = _decision(spec, rows, sizes)
+    # Without a primary, the decision says so; with one, it needs a launch row for it to judge.
+    primaries = [one.name for one in spec.metrics if one.role == "primary"]
+    launch = not primaries or any(BOTH in tested[name] for name in primaries)
+    decision = _decision(spec, rows, sizes) if launch else _NO_LAUNCH
     if any(row.other_arm for row in got):
         decision = Decision("not_evaluated", tuple(sorted({*decision.reasons, DELIVERED})))
     return Overlap(
@@ -332,7 +340,7 @@ def scan(
     return Overlap(
         rows=tuple(rows),
         groups=tuple(groups),
-        decision=Decision("not_evaluated", ("incomplete_scope",)),
+        decision=_NO_LAUNCH,
         sample_ratio=None,
         left_out=left_out,
         notes=held.notes,

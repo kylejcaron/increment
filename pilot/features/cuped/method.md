@@ -184,6 +184,27 @@ The rebuild replaces it with the factor as a categorical covariate. They answer 
 
 Two things are lost: an error that allows the effect to vary by level (the design's `cluster=` is not the same thing: treatment is assigned within levels here), and dropping a level that lacks an arm instead of failing.
 
+### 3.8 What the rebuild does otherwise
+
+**Rare gaps.** A gap keeps its indicator only while no unit with it has a leverage above 0.45. An indicator of one or two units always has one of about 1/2 or 1 and is never made; of the others the rarest that is at fault is left out, then the regression is fitted again. The units stay: a number has the mean of the values in the fit, a category its most common level (the first by name on a tie). A category's gaps are one more indicator, shared with the numbers missing for the same units, and not a level that needs 2 units in every arm.
+
+It is sound because the choice reads covariates and arms, never outcomes, and a fill that is the same rule in both arms leaves the comparison randomized. With equal arms the choice turns on the number of gaps alone, so nothing is biased. With unequal arms it turns on how many fell in the small one, which biases a little if units with a gap have other outcomes. Simulated, 20,000 tables a row, nominal miss 5% (Monte Carlo error 0.15 points), two covariates of which one has gaps at random; "shift" is how far the outcomes of units with a gap lie from the others, in standard deviations of the noise:
+
+| Units | Chance of a gap | Shift | Misses: difference, lift | Bias | The same with every gap filled by the mean |
+|---|---|---|---|---|---|
+| 50, 50 | 2% | 5 | 4.9%, 4.9% | -0.001 | |
+| 50, 50, a category | 2% | 5 | 4.7%, 4.8% | -0.004 | |
+| 50, 50, skewed noise | 2% | 5 | 4.6%, 4.8% | 0.000 | |
+| 1,000, 1,000 | 0.1% | 5 | 5.0%, 5.0% | 0.000 | |
+| 30, 300 | 3% | 0 | 5.2%, 5.1% | 0.001 | |
+| 30, 300 | 3% | 1 | 5.1%, 5.0% | -0.007 | |
+| 30, 300 | 3% | 5 | 3.5%, 3.5% | -0.040 | 5.4%, 5.3%, bias -0.004 |
+| 500, 10,000 | 0.2% | 5 | 4.8%, 4.9% | -0.002 | 5.1%, 5.1%, bias 0.000 |
+
+**Leverage** above 0.45 without a gap at fault is `high_leverage`, and names the covariate in which the unit alone would weigh the most; `p / min n_a` above 0.20 is `too_many_covariates`. A secondary withheld for either counts as one that is not selected: leverage depends on the covariates and arms alone, so its withholding says nothing of the effect.
+
+**Rounding.** An error is 0 when it is at most `64 eps` times what its terms would give if each unit's part were as large as the outcome and the explained part themselves (root mean squares, not centred). A difference that is as small beside an error of 0 is 0, and the row is `zero_variance`: without that the lift would still have the error of the anchor. The same holds for one covariate, where the variance comes from moments and is known only to about `8 eps` of its terms; noise below about 1e-7 of the outcome's spread therefore reads as none there. An effect without any noise keeps its lift. None of 3,000 tables with an exact outcome gave a finding, at scales 1e-6 to 1e9 and offsets to 1e10; noise of 1e-5 of the covariates' spread is still seen.
+
 ## 4. From estimate to row
 
 ### 4.1 One covariate

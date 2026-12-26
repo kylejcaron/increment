@@ -15,7 +15,7 @@ from incr.errors import check_number, refuse
 from incr.observational.targeting.evidence import fit_on
 from incr.observational.targeting.model import EffectModel, Known
 from incr.observational.targeting.options import declared, recipe_of
-from incr.observational.targeting.sample import asked, known_of
+from incr.observational.targeting.sample import asked, scores_of
 from incr.observational.targeting.validate import moved, skewed, told
 from incr.sample_ratio import SampleRatio
 from incr.spec import Spec
@@ -71,7 +71,14 @@ class Fit:
                 route = f"{field_name}={{..., {name!r}: <its value>}}"
                 refuse("missing_option", field=field_name, value=name, route=route)
             if term.levels:
-                x[name], levels[name] = np.zeros(1, dtype=np.int64), (label(unit[name]) or "",)
+                level, allowed = label(unit[name]), tuple(sorted(term.levels))
+                if level not in term.levels:
+                    route = f"{field_name}={{..., {name!r}: {allowed[0]!r}}}, or another it had"
+                    reason = f"no unit of the fit had this {name!r}, so nothing is known of it"
+                    value = unit[name]
+                    given = {"field": field_name, "value": value, "allowed": allowed}
+                    refuse("invalid_option", **given, route=route, reason=reason)
+                x[name], levels[name] = np.zeros(1, dtype=np.int64), (level,)
             else:
                 value = unit[name]
                 value = float(value) if isinstance(value, bool | np.number | Decimal) else value
@@ -81,9 +88,10 @@ class Fit:
     def predict(self, data: object) -> np.ndarray:
         """The predicted effect of each unit of a table with the covariates.
 
-        A prediction of the units the model was fitted on flatters it: `validate` is the check.
+        A prediction of the units the model was fitted on flatters it: `validate` is the check. A
+        level that no unit of the fit had counts as the commonest one, with a warning.
         """
-        return self._model.predictor.predict(known_of(data, self._model.predictor))
+        return scores_of(data, self._model.predictor)
 
     def to_frame(self, backend: str | None = None) -> object:
         """The rows as a dataframe."""
