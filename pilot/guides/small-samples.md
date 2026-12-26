@@ -9,14 +9,19 @@ The intervals rest on averages being close to normal. That is safe with thousand
 | A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
 | The same with half zeros, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
 | A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
-| A guardrail with `margin_diff` on few conversions | lets a bad change pass 5.4 to 5.8% of the time instead of 5% | a wider safety margin, or more users |
-| Few conversions otherwise | at least 95% | nothing: small counts are tested exactly |
+| Few conversions, with or without a margin | at least 95% | nothing: small counts are tested exactly |
 
 A note under the result names the ratio's and the clusters' cases when they occur.
 
-**The exact test is careful, and that costs power.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), and its p-values are larger than those of common tests: 300 against 336 conversions of 2,500 each read 0.165, where the large-sample test of `incr.mean` on the same column reads 0.127. With few conversions the gap is wider: 3 against 12 of 400 read 0.183, and Fisher's exact test, which fixes the total of conversions, gives 0.034. It finds a rise from 10% to 14% in 69% of experiments of 1,000 per arm; common tests find it in 76 to 78%. [Sizing](planning.md) takes this into account.
+**The exact test keeps its promise at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments and a true effect missed in at most 5%, however few convert. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the test of the released package. [Sizing](planning.md) uses the same test.
 
-**Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference without an interval, because its p-value comes from the exact test of the lift, and an interval of the difference comes from another test that can disagree with it. With `margin_diff=` the difference itself is tested, and has both.
+Three things about it can surprise:
+
+- **Another `alpha` can take a finding away, also a looser one.** 12 against 22 of 60 is a finding at 0.05 and none at 0.06, because each level has its own best interval. Choose `alpha` before you look, and keep it.
+- **A `p_value` that equals `alpha`, with `inconclusive`:** 13 against 22 of 40 reads 0.050. The p-value by itself would be 0.048, but the interval of the lift still holds zero. A finding needs both, so the larger number is shown.
+- **The lift can leave out zero where the difference just holds it,** in very few experiments. The row is decided on the scale it names.
+
+**Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference and is tested on it: 0 against 9 of 200 reads 2.0 to 8.4 points, p = 0.002.
 
 **Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
 

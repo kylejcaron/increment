@@ -27,7 +27,7 @@ data + spec
 | `Row` | its keys; the arm values; `lift`, `diff` and `own` (a custom statistic), each an `Effect` or none; `scale`, which names the one shown; the p-value and the method that gave it; the counts of a conversion; `reason`; extra columns |
 | `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; `reason`, when the counts alone already say there is no estimate; and notes on this pair of arms, given once and not again at a second cut. A unit returns a cell for every arm seen, also where it has no estimate, because families are counted from cells |
 
-**Why `use`.** A level, a side and a null do not fix the row. The same conversion reads p = 0.0201 alone and p = 0.0236 as a secondary, at the same level and with the same interval, because a p-value that a selection will compare at far stricter levels must hold there. A selected one-sided row opens its far end, which no plain cut gives. The plan keeps the p-value of the first cut, unless the second cut used the exact test.
+**Why `use`.** A level, a side and a null do not fix the row. The same conversion, 2,150 against 2,260 of 5,000, reads p = 0.0268 alone and p = 0.0271 as a secondary, at the same level and with the same interval, because a p-value that a selection will compare at far stricter levels must hold there. A selected one-sided row opens its far end, which no plain cut gives. The plan keeps the p-value of the first cut, unless the second cut used the exact test.
 
 **`family`** says how the plan treats a cell. An encouragement secondary hands back three: the effect of assignment joins the family, the effect on takers is cut again when the first is selected, uptake is never split.
 

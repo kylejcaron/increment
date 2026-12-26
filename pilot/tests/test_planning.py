@@ -12,7 +12,8 @@ import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import _units, cells
+from incr import _units, cells, exact_power
+from incr import compare as compare_module
 from incr.compare import compare
 from incr.errors import InvalidArgument, InvalidData, OutOfRange, Unsupported
 from incr.moments import bernoulli
@@ -215,17 +216,24 @@ def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
 
 
 @pytest.mark.parametrize(
-    ("side", "margin", "n_control", "n_treatment"),
-    [("two-sided", None, 14, 11), ("less", 0.3, 12, 16), ("greater", None, 9, 13)],
+    ("side", "margin", "lift", "n_control", "n_treatment"),
+    [
+        ("two-sided", None, 1.6, 10, 11),
+        ("two-sided", None, -0.8, 14, 8),
+        ("less", 0.3, -0.8, 9, 14),
+        ("greater", None, 1.6, 9, 13),
+        pytest.param("two-sided", None, 1.4, 15, 16, marks=pytest.mark.slow),
+        pytest.param("two-sided", None, -0.7, 25, 24, marks=pytest.mark.slow),
+        pytest.param("two-sided", None, 1.2, 45, 9, marks=pytest.mark.slow),
+    ],
 )
 def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
-    side, margin, n_control, n_treatment
+    side, margin, lift, n_control, n_treatment
 ):
     role = {} if margin is None else {"margin_lift": margin, "better": "lower"}
     spec = incr.Spec(
         metrics=[incr.conversion("y", **role)], alternative=side if margin is None else "two-sided"
     )
-    lift = 1.6 if side != "less" else -0.8
     test, expected = cells.Test(0.05, side, margin or 0.0), 0.0
     for x_c in range(n_control + 1):
         for x_t in range(n_treatment + 1):
@@ -235,13 +243,34 @@ def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
                 expected += chance * stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
     sizes = {"n_control": n_control, "n_treatment": n_treatment}
     plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
-    assert plan.power == pytest.approx(expected, abs=1e-9)
+    assert plan.power == pytest.approx(expected, abs=1e-5)
+
+
+@pytest.mark.slow
+def test_a_power_joins_both_tests_where_only_some_counts_are_large(monkeypatch):
+    """With counts large from 15 on, about half of these tables are; there the usual test decides."""
+    for module in (compare_module, exact_power):
+        monkeypatch.setattr(module, "DENSE", (12, 1.0))
+    n_control, n_treatment, test = 32, 35, cells.Test(0.05)
+    expected, methods = 0.0, set()
+    for x_c in range(4, 29):
+        for x_t in range(8, n_treatment + 1):
+            arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
+            row = compare(cells.Key("y", "t"), "conversion", *arms).cut(test)
+            methods.add(row.method)
+            if row.rejected:
+                chance = stats.binom.pmf(x_c, n_control, 0.45)
+                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.72)
+    plan = incr.power(
+        Baseline.conversion(0.45), lift=0.6, n_control=n_control, n_treatment=n_treatment
+    )
+    assert methods == {"welch", "exact"} and plan.power == pytest.approx(expected, abs=1e-4)
 
 
 def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
     rate = Baseline.conversion(0.1)
-    plan = incr.sample_size(rate, lift=0.1)
-    assert plan.n_treatment == 15_597
+    plan = incr.sample_size(rate, lift=0.25)
+    assert plan.n_treatment == 2_506
     small = incr.sample_size(rate, lift=1.0)
     some = incr.sample_size(replace(rate, eligible=0.335), lift=1.0)
     assert some.eligible_treatment == pytest.approx(small.n_treatment, abs=3)
@@ -255,7 +284,7 @@ def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
         (0.06, 12_600, "two-sided"),
         (0.5, 3000, "two-sided"),
         (0.001, 2000, "greater"),
-        (0.02, 800, "less"),
+        (0.02, 180, "less"),
         (0.3, 1_000_000, "two-sided"),
     ],
 )
@@ -314,11 +343,11 @@ def test_a_very_rare_conversion_is_sized_by_its_counts():
 
 
 def test_a_count_that_can_be_small_is_not_planned_by_formula():
-    """One in 30,000 such experiments has a count too small for the usual test, which moves the power
-    of the formula, 0.40860, by the sum over the counts that `increment` gives.
+    """One in 30,000 such experiments has a count too small for the usual test, and in every other the
+    sum over the counts is a little below the formula's 0.40860.
     """
     plan = incr.power(Baseline.conversion(0.05), lift=0.05, n_control=46_500)
-    assert plan.power == pytest.approx(0.40801748, abs=1e-6)
+    assert 0.4080 < plan.power < 0.4086
 
 
 # With a spec

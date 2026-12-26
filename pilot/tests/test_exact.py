@@ -1,18 +1,19 @@
-"""The exact test of two conversion rates, held against its definition and hand-worked values."""
+"""The exact test of two conversion rates, held against its promise and published values."""
 
 import math
+import tracemalloc
+from fractions import Fraction
 
 import numpy as np
 import pytest
-from incr.errors import OutOfRange
-from incr.exact import Conversions, Counts, difference, difference_p_value
+from incr import exact
+from incr.exact import Counts, compare, interval, p_value
 from scipy import stats
 
-SIDES = ("two-sided", "greater", "less")
+BOTH = (0.025, 0.025)
 TABLES = [
     Counts(12, 200, 25, 200),
     Counts(22, 100, 39, 300),
-    Counts(30, 300, 15, 290),  # more units than are always summed in full
     Counts(180, 200, 195, 200),
     Counts(1, 5, 4, 4),
     Counts(7, 400, 0, 20),
@@ -20,199 +21,267 @@ TABLES = [
 ]
 
 
-def by_definition(counts, side, null, beta):
-    """The largest tail of n_c X_t - n_t X_c over control rates, from the whole joint table."""
-    x_c, n_c, x_t, n_t = counts
-    i, j = np.arange(n_c + 1), np.arange(n_t + 1)
-    order, seen = n_c * j[None] - n_t * i[:, None], n_c * x_t - n_t * x_c
-    low = stats.beta.ppf(beta / 2, x_c, n_c - x_c + 1) if x_c else 0.0
-    high = stats.beta.isf(beta / 2, x_c + 1, n_c - x_c) if x_c < n_c else 1.0
-    if side == "less":
-        high = min(high, 1 / (1 + null))
-        if high < low:  # control alone rules the null out
-            return beta
-    found = 0.0
-    for q in np.linspace(low, high, 400):
-        control = stats.binom.pmf(i, n_c, q)
-        treatment = stats.binom.pmf(j, n_t, min(q * (1 + null), 1.0))
-        tail = order >= seen if side == "greater" else order <= seen
-        found = max(found, float(control @ tail @ treatment))
-    return min(1.0, beta + found)
+def chances(rejected, rates, others):
+    """The chance of these tables at each pair of the arms' rates."""
+    n, m = (size - 1 for size in rejected.shape)
+    control = stats.binom.pmf(np.arange(n + 1), n, np.asarray(rates)[:, None])
+    treatment = stats.binom.pmf(np.arange(m + 1), m, np.asarray(others)[:, None])
+    return np.einsum("ij,jk,ik->i", control, rejected, treatment)
 
 
+def in_fractions(rejected, rate, other):
+    """The same at one pair of rates, without rounding."""
+    arms = zip(rejected.shape, (rate, other), strict=True)
+    control, treatment = (
+        [math.comb(size - 1, k) * p**k * (1 - p) ** (size - 1 - k) for k in range(size)]
+        for size, p in arms
+    )
+    return sum(control[i] * treatment[j] for i, j in np.argwhere(rejected).tolist())
+
+
+def pairs_with(effect, scale):
+    """Rates with this effect from end to end, and in fractions the two where one is 0 or 1."""
+    exact_effect = Fraction(effect)
+    times, plus = (1 + exact_effect, 0) if scale == "lift" else (1, exact_effect)
+    low, high = max(Fraction(0), -plus / times), min(Fraction(1), (1 - plus) / times)
+    rates = float(low) + float(high - low) * np.sin(np.linspace(0.0, math.pi / 2, 90)) ** 2
+    others = np.clip(rates * float(times) + float(plus), 0.0, 1.0)
+    return (rates, others), [(q, q * times + plus) for q in (low, high)]
+
+
+@pytest.mark.parametrize("scale", ["lift", "diff"])
 @pytest.mark.parametrize(
-    ("counts", "null"),
-    [*zip(TABLES, [0.0, -0.2, 0.0, 0.0, 0.5, -0.2, 0.0], strict=True), (TABLES[3], 0.5)],
-    ids=str,
+    ("n", "m", "tail"),
+    [(10, 10, 0.05), (11, 5, 0.05), (4, 16, 0.025), (15, 3, 0.05), (11, 11, 0.0005)],
 )
-def test_the_p_value_is_the_largest_over_the_control_rate(counts, null):
-    sides = {side: by_definition(counts, side, null, 1e-6) for side in ("greater", "less")}
-    sides["two-sided"] = min(1.0, 2 * min(sides.values()))
-    for side, wanted in sides.items():
-        found = Conversions(counts).p_value(0.05, side, null)
-        # Never below, and above by at most what the search and this grid leave.
-        assert wanted * (1 - 1e-9) <= found <= wanted + 2e-3 * max(wanted, 0.05), side
+def test_an_interval_misses_the_true_effect_no_more_often_than_it_says(n, m, tail, scale):
+    """Summed over every table, right beside each end, where misses are most; at rates of 0 and 1
+    too, where one arm's count is certain and the chance has a corner.
+    """
+    ends = [
+        [interval(Counts(x, n, y, m), scale, (tail, tail)) for y in range(m + 1)]
+        for x in range(n + 1)
+    ]
+    lower = np.array([[one[0] for one in row] for row in ends])
+    upper = np.array([[math.inf if one[1] is None else one[1] for one in row] for row in ends])
+    most = 0.0
+    for found, step in ((lower, -1e-9), (upper, 1e-9)):
+        inside = (found > -1.0) & (found < (math.inf if scale == "lift" else 1.0))
+        for effect in np.unique(found[inside]) + step:
+            missed = found > effect if step < 0 else found < effect
+            rates, corners = pairs_with(effect, scale)
+            at_corners = [float(in_fractions(missed, *pair)) for pair in corners]
+            most = max(most, *chances(missed, *rates), *at_corners)
+    assert 0.5 * tail < most <= tail
 
 
-def test_the_control_share_of_beta_is_a_thirty_second_of_a_small_level():
-    """At level 1e-5 the control rate takes level / 32 of the chance, not 1e-6; the p-value shows it."""
-    counts = Counts(0, 80, 6, 80)
-    found = Conversions(counts).p_value(1e-5, "greater", 0.0)
-    wanted = by_definition(counts, "greater", 0.0, 1e-5 / 32)
-    assert wanted * (1 - 1e-9) <= found <= wanted + 2e-3 * wanted
+@pytest.mark.parametrize("scale", ["lift", "diff"])
+@pytest.mark.parametrize("small_is_control", [True, False])
+def test_a_small_arm_at_none_or_all_beside_a_large_one_misses_no_more(small_is_control, scale):
+    """Where the small arm's rate is 0 or 1 its count is certain, and the misses are a sum over the
+    large arm alone, 200 times its size.
+    """
+    small, large, tail = 5, 1000, 0.025
+    beside, looked_at = 60, 0
+    counts = np.array([*range(beside), *range(large - beside + 1, large + 1)])
+    for rate in (0, 1):
+        if scale == "lift" and rate == 0:
+            continue  # there is no lift from or to an arm that never converts
+        known = (rate * small, small)
+        tables = [
+            Counts(*known, count, large) if small_is_control else Counts(count, large, *known)
+            for count in counts.tolist()
+        ]
+        lower, upper = zip(*(interval(table, scale, BOTH) for table in tables), strict=True)
+        upper = [math.inf if end is None else end for end in upper]
+        for ends, step in ((np.array(lower), -1e-9), (np.array(upper), 1e-9)):
+            for effect in np.unique(np.concatenate([ends[:9], ends[-9:]])) + step:
+                if scale == "lift":
+                    other = rate * (1 + effect) if small_is_control else rate / (1 + effect)
+                else:
+                    other = rate + effect if small_is_control else rate - effect
+                if not 0.0 <= other <= 1.0:
+                    continue  # no rate has an effect beyond the scale's own limits
+                chance = stats.binom.pmf(counts, large, other)
+                if chance.sum() < 0.999:
+                    continue  # an end set by the small arm, with the large one's rate halfway
+                missed = ends > effect if step < 0 else ends < effect
+                assert chance[missed].sum() + 1 - chance.sum() <= tail
+                looked_at += 1
+    assert looked_at >= 16
+
+
+EXTREMES = [
+    *(Counts(5, 5, y, 1000) for y in (0, 3, 999, 1000)),
+    *(Counts(0, 5, y, 1000) for y in (0, 1, 997, 1000)),
+    *(Counts(5, 5, y, 300_000) for y in (0, 299_990, 300_000)),
+    Counts(60, 60, 300_000, 300_000),
+    Counts(4, 4, 2, 2000),
+    Counts(1000, 1000, 5, 5),
+]
+
+
+def test_every_interval_holds_its_estimate():
+    rng = np.random.default_rng(26)
+    tables = list(EXTREMES)
+    for _ in range(30):
+        sizes = np.exp(rng.uniform(np.log(3), np.log(20_000), 2)).astype(int)
+        shares = rng.choice([0.0, 1.0, 1e-4, 0.9999, 0.3], 2)
+        x, y = rng.binomial(sizes, shares).tolist()
+        tables.append(Counts(x, int(sizes[0]), y, int(sizes[1])))
+    for counts in (arms for table in tables for arms in (table, table.turned)):
+        x_c, n_c, x_t, n_t = counts
+        low, high = interval(counts, "diff", BOTH)
+        assert low <= float(Fraction(x_t, n_t) - Fraction(x_c, n_c)) <= high, counts
+        if x_c:
+            low, high = interval(counts, "lift", BOTH)
+            assert low <= float(Fraction(x_t * n_c, x_c * n_t) - 1) <= high, counts
+
+
+def test_a_null_above_one_beside_an_end_is_left_out_when_it_is_rejected():
+    """5 against 30 of 40: the lift of +183.05% is only just rejected, by both."""
+    counts, null = Counts(5, 40, 30, 40), 1.8305
+    assert p_value(counts, "lift", "greater", null) < 0.025
+    found = compare(counts, "lift", "greater", null, (0.025, None))
+    assert found.direction == "higher" and found.p_value < 0.025
+
+
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+@pytest.mark.parametrize(
+    ("scale", "null"), [("lift", 0.0), ("lift", 0.5), ("lift", -0.3), ("diff", 0.1)]
+)
+@pytest.mark.parametrize(("n", "m"), [(14, 9), (18, 2), (6, 6)])
+def test_a_true_null_is_rejected_no_more_often_than_any_level(n, m, scale, null, side):
+    found = np.array(
+        [
+            [p_value(Counts(x, n, y, m), scale, side, null) for y in range(m + 1)]
+            for x in range(n + 1)
+        ]
+    )
+    rates, corners = pairs_with(null, scale)
+    for level in np.unique(found):
+        assert chances(found <= level, *rates).max() <= level + 1e-12
+        assert max(in_fractions(found <= level, *pair) for pair in corners) <= level
+
+
+@pytest.mark.parametrize(("scale", "null"), [("lift", 0.0), ("lift", -0.3), ("diff", 0.1)])
+def test_what_is_shown_is_found_only_by_both_and_is_a_p_value_at_every_cut(scale, null):
+    """The interval ranks the tables a little differently than the p-value does; 0.047 can stand
+    beside an interval that holds the null. Then nothing is found, and nothing shown says so.
+    """
+    n, m, level = 14, 9, 0.05
+    shown = np.empty((n + 1, m + 1))
+    for x in range(n + 1):
+        for y in range(m + 1):
+            counts = Counts(x, n, y, m)
+            found = compare(counts, scale, "two-sided", null, BOTH)
+            alone = p_value(counts, scale, "two-sided", null)
+            low, high = interval(counts, scale, BOTH)
+            leaves_out = low > null or (high is not None and high < null)
+            assert (found.direction is not None) == (alone < level and leaves_out)
+            assert found.p_value >= alone and (found.p_value < level) == (
+                alone < level and leaves_out
+            )
+            beyond = found.lower > null or (found.upper is not None and found.upper < null)
+            assert beyond == (found.direction is not None)
+            shown[x, y] = found.p_value
+    rates, _ = pairs_with(null, scale)
+    for cut in (0.02, level, 1.02 * level, 1.3 * level):
+        assert chances(shown <= cut, *rates).max() <= cut
+
+
+def test_without_an_effect_and_with_equal_arms_it_is_the_pooled_test_of_barnard():
+    for x, y, n in [(3, 12, 400), (12, 25, 200), (0, 6, 40)]:
+        published = stats.barnard_exact([[x, y], [n - x, n - y]], alternative="less", n=128)
+        # Rates that the data all but rule out are not tried here, which can only lower it.
+        found = p_value(Counts(x, n, y, n), "lift", "greater", 0.0)
+        assert 0.9 * published.pvalue < found < 1.005 * published.pvalue
 
 
 def test_hand_worked_p_values():
     # One unit an arm, one conversion, in control: q(1 - q) is at most 1/4.
-    one = Conversions(Counts(1, 1, 0, 1))
-    assert one.p_value(0.05, "less") == pytest.approx(1 / 4 + 1e-6, abs=2e-5)
-    assert one.p_value(0.05) == pytest.approx(1 / 2 + 2e-6, abs=4e-5)
-    assert one.p_value(0.05, "greater") == 1.0
+    assert p_value(Counts(1, 1, 0, 1), "lift", "less", 0.0) == pytest.approx(1 / 4, rel=5e-3)
+    assert p_value(Counts(1, 1, 0, 1), "diff", "two-sided", 0.0) == pytest.approx(1 / 2, rel=5e-3)
     # Three of three against none of three: q^3 (1 - q)^3 is at most 1/64.
-    assert Conversions(Counts(0, 3, 3, 3)).p_value(0.05, "greater") == pytest.approx(
-        1 / 64 + 1e-6, abs=4e-6
-    )
-    # Nobody converts: the data say nothing.
-    assert Conversions(Counts(0, 40, 0, 40)).cut(0.05).p_value == 1.0
+    assert p_value(Counts(0, 3, 3, 3), "lift", "greater", 0.0) == pytest.approx(1 / 64, rel=5e-3)
+    assert compare(Counts(0, 40, 0, 40), "lift", "two-sided", 0.0, BOTH).p_value == 1.0
+
+
+@pytest.mark.parametrize("counts", TABLES, ids=str)
+def test_exchanging_the_arms_turns_the_answer_round(counts):
+    one, other = (interval(arms, "diff", BOTH) for arms in (counts, counts.turned))
+    assert one == pytest.approx([-other[1], -other[0]], rel=1e-9)
+    p = p_value(counts, "lift", "two-sided", 0.0)
+    assert p == pytest.approx(p_value(counts.turned, "lift", "two-sided", 0.0), rel=1e-6)
+    # Units that do not convert, with the arms exchanged, differ by just as much.
+    x_c, n_c, x_t, n_t = counts
+    others = Counts(n_t - x_t, n_t, n_c - x_c, n_c)
+    assert one == pytest.approx(interval(others, "diff", BOTH), rel=1e-6)
+    assert p == pytest.approx(p_value(others, "diff", "two-sided", 0.0), rel=1e-6)
 
 
 @pytest.mark.parametrize(
-    ("counts", "side"),
-    [*((one, "two-sided") for one in TABLES), (TABLES[1], "greater"), (TABLES[3], "less")],
-    ids=str,
-)
-def test_the_set_holds_the_lifts_not_rejected(counts, side):
-    level, pair = 0.05, Conversions(counts)
-    found = pair.cut(level, side)
-
-    def rejected(null):
-        return Conversions(counts).p_value(level, side, null) < level
-
-    if found.lower not in (None, -1.0):
-        assert rejected(found.lower - 1e-9)
-        assert not rejected((1 + found.lower) * 1.001 - 1)
-    if found.upper is not None:
-        assert rejected(found.upper + 1e-9 * (1 + found.upper))
-        assert not rejected((1 + found.upper) / 1.001 - 1)
-    if found.point is not None:
-        assert found.lower is None or found.lower <= found.point
-        assert found.upper is None or found.point <= found.upper
-    assert (found.direction is not None) == (found.p_value < level)
-
-
-@pytest.mark.parametrize(
-    ("counts", "side", "point", "lower", "upper_open", "direction"),
+    ("counts", "lower", "upper_open", "direction"),
     [
-        ((12, 200, 25, 200), "two-sided", 25 / 12 - 1, "found", False, None),
-        ((12, 200, 30, 200), "greater", 30 / 12 - 1, "found", True, "higher"),
-        ((12, 200, 25, 200), "less", 25 / 12 - 1, None, False, None),
-        ((100, 200, 60, 200), "two-sided", 60 / 100 - 1, "found", False, "lower"),
-        # The order used, the plain difference of the rates, does not rule out a rate of 0 here.
-        ((60, 200, 20, 200), "two-sided", 20 / 60 - 1, -1.0, False, "lower"),
-        ((25, 200, 0, 200), "two-sided", -1.0, -1.0, False, "lower"),
-        ((0, 40, 10, 40), "two-sided", None, "found", True, "higher"),
-        ((0, 40, 10, 40), "less", None, None, True, None),
-        ((0, 40, 0, 40), "two-sided", None, -1.0, True, None),
+        ((12, 200, 25, 200), "found", False, "higher"),
+        ((60, 200, 20, 200), "found", False, "lower"),
+        ((25, 200, 0, 200), -1.0, False, "lower"),
+        ((0, 40, 10, 40), "found", True, "higher"),
+        ((0, 40, 0, 40), -1.0, True, None),
     ],
 )
-def test_the_shape_of_the_set(counts, side, point, lower, upper_open, direction):
-    """An end the test did not ask for is None; -1 is a bound that was looked for, and is no higher."""
-    found = Conversions(Counts(*counts)).cut(0.05, side)
-    assert found.point == (None if point is None else pytest.approx(point, rel=1e-12))
-    ends = "found" if found.lower not in (None, -1.0) else found.lower
-    assert (ends, found.upper is None) == (lower, upper_open)
+def test_the_shape_of_the_interval_of_a_lift(counts, lower, upper_open, direction):
+    found = compare(Counts(*counts), "lift", "two-sided", 0.0, BOTH)
+    assert ("found" if found.lower > -1.0 else found.lower, found.upper is None) == (
+        lower,
+        upper_open,
+    )
     assert found.direction == direction
 
 
-@pytest.mark.parametrize("side", SIDES)
-def test_the_verdict_agrees_with_the_set_however_near_the_null_is_to_its_end(side):
-    pair = Conversions(Counts(22, 100, 39, 300))
-    ends = pair.cut(0.05, side)[1:3]
-    for end in (end for end in ends if end not in (None, -1.0)):
-        for off in (-1e-3, -1e-4, -1e-5, -1e-7, 0.0, 1e-7, 1e-5, 1e-4, 1e-3):
-            null = (1 + end) * (1 + off) - 1
-            found = pair.cut(0.05, side, null)
-            below = found.lower is not None and null < found.lower
-            outside = below or (found.upper is not None and null > found.upper)
-            assert (found.direction is not None) == outside, off
-
-
-def test_a_later_cut_is_the_one_a_fresh_pair_gives():
-    for counts in (Counts(25, 300, 41, 280), Counts(150, 300, 160, 300)):
-        kept = Conversions(counts)
-        for level, side, null in [
-            (0.05, "two-sided", 0.0),
-            (0.05, "two-sided", 0.0),
-            (0.01, "two-sided", 0.0),
-            (1e-5, "greater", -0.1),
-            (0.2, "less", 0.3),
-            (0.05, "greater", 0.0),
-        ]:
-            found = kept.cut(level, side, null)
-            assert found == Conversions(counts).cut(level, side, null)
-            assert found.p_value == kept.p_value(level, side, null)
-
-
-def test_a_stricter_level_widens_the_set():
-    pair = Conversions(Counts(25, 300, 41, 280))
-    cuts = [pair.cut(level) for level in (0.2, 0.05, 0.01, 1e-4, 1e-6)]
-    for wide, narrow in zip(cuts[1:], cuts, strict=False):
-        assert wide.lower < narrow.lower and wide.upper > narrow.upper
-
-
-def test_few_conversions_among_very_many_units():
-    """The counts are Poisson then, and the difference of two is Skellam's."""
-    found = Conversions(Counts(5, 10**9, 25, 10**9)).cut(0.05)
-    most = stats.chi2.isf(5e-7, 12) / 2  # the largest mean that gives 5 or fewer this rarely
-    assert found.point == 4.0 and found.direction == "higher"
-    assert found.p_value == pytest.approx(2 * (1e-6 + stats.skellam.sf(19, most, most)), rel=1e-3)
+def test_a_lower_end_of_the_difference_is_found_beside_minus_one():
+    lower, _ = interval(Counts(5, 5, 30, 1000), "diff", BOTH)
+    assert -0.99 < lower < 0.03 - 1.0
 
 
 @pytest.mark.parametrize(
-    ("counts", "level", "field"),
+    "counts",
     [
-        (Counts(12, 200, 25, 200), 1e-12, "alpha"),
-        (Counts(60_000_000, 10**8, 60_000_100, 10**8), 5e-8, "alpha"),
-        (Counts(5, 10**9 + 1, 9, 100), 0.05, "units"),
+        Counts(0, 100_000, 98_000, 100_000),
+        Counts(5, 100_000, 30_000, 100_000),
+        Counts(100, 10**6, 10**5, 10**6),
+        Counts(3, 10**9, 10**9 - 5, 10**9),
     ],
+    ids=str,
 )
-def test_what_the_test_cannot_resolve_is_refused_with_a_route(counts, level, field):
-    for ask in (Conversions(counts).cut, Conversions(counts).p_value):
-        with pytest.raises(OutOfRange) as refused:
-            ask(level)
-        assert refused.value.field == field and refused.value.route
+def test_arms_that_are_worlds_apart_take_little_memory(counts):
+    """As with a button that only treatment has. What is measured is what the calls allocate."""
+    tracemalloc.start()
+    try:
+        found = compare(counts, "lift", "two-sided", 0.0, BOTH)
+        interval(counts, "diff", BOTH)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found.direction == "higher" and peak < 32 * 2**20
 
 
-def test_the_difference_is_the_published_score_interval():
-    # Newcombe (1998), table II, the Miettinen-Nurminen rows: treatment first there.
-    for counts, lower, upper in [
-        (Counts(48, 80, 56, 70), 0.0528, 0.3382),
-        (Counts(3, 10, 9, 10), 0.1700, 0.8406),
-        (Counts(0, 29, 5, 56), -0.0326, 0.1933),
-    ]:
-        _, _, *ends = difference(counts, 0.05)
-        assert ends == pytest.approx([lower, upper], abs=5e-5)
+def test_a_much_stricter_level_widens_the_interval():
+    counts = Counts(25, 300, 41, 280)
+    cuts = [interval(counts, "lift", (tail, tail)) for tail in (0.1, 0.025, 0.005, 5e-5, 5e-7)]
+    for (low, high), (inner_low, inner_high) in zip(cuts[1:], cuts, strict=False):
+        assert low < inner_low and high > inner_high
 
 
-@pytest.mark.parametrize("counts", [TABLES[1], *TABLES[5:]], ids=str)
-def test_the_score_test_of_the_difference(counts):
-    x_c, n_c, x_t, n_t = counts
-    point, se, lower, upper = difference(counts, 0.1)
-    assert point == pytest.approx(x_t / n_t - x_c / n_c, rel=1e-12)
-    arms = [np.repeat([1.0, 0.0], [x, n - x]) for x, n in ((x_c, n_c), (x_t, n_t))]
-    assert se == pytest.approx(math.sqrt(sum(a.var(ddof=1) / len(a) for a in arms)), rel=1e-12)
-    # At no difference the likeliest rate is the pooled one.
-    units, pooled = n_c + n_t, (x_c + x_t) / (n_c + n_t)
-    error = math.sqrt(pooled * (1 - pooled) * (1 / n_c + 1 / n_t) * units / (units - 1))
-    for side, tail in [("greater", stats.norm.sf), ("less", stats.norm.cdf)]:
-        assert difference_p_value(counts, side, 0.0) == pytest.approx(tail(point / error), rel=1e-9)
-    for end in (lower, upper):
-        assert difference_p_value(counts, "two-sided", end) == pytest.approx(0.1, rel=1e-7)
+def test_few_conversions_among_very_many_units():
+    """The counts are Poisson then, and given their sum of 30 the test is near a coin's."""
+    found = compare(Counts(5, 10**9, 25, 10**9), "lift", "two-sided", 0.0, BOTH)
+    coin = 2 * stats.binom.sf(24, 30, 0.5)
+    assert 0.5 * coin < found.p_value < coin
+    assert found.direction == "higher" and 0.0 < found.lower < 4.0 < found.upper
 
 
-def test_a_difference_at_the_edge():
-    point, se, lower, upper = difference(Counts(0, 1, 1, 1), 0.05)
-    assert (point, se, upper) == (1.0, None, 1.0) and -1.0 < lower < 1.0
-    assert difference(Counts(4, 4, 5, 5), 0.05)[:2] == (0.0, None)
-    assert difference_p_value(Counts(3, 10, 4, 10), "greater", -1.5) == 0.0
-    assert difference_p_value(Counts(3, 10, 3, 10), "two-sided", 0.0) == 1.0
+def test_what_the_test_cannot_resolve():
+    assert exact.resolves(Counts(12, 200, 25, 200), 5e-7)
+    assert not exact.resolves(Counts(12, 200, 25, 200), 1e-9)
+    assert not exact.resolves(Counts(5, 10**9 + 1, 9, 100), 0.025)

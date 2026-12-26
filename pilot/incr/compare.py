@@ -19,9 +19,10 @@ from typing import NamedTuple
 
 from scipy import special
 
+from incr import exact as finite
 from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, note_on
 from incr.errors import OutOfRange, refuse
-from incr.exact import Conversions, Counts, difference, difference_p_value
+from incr.exact import Counts
 from incr.metrics import Metric
 from incr.moments import Moments, covariance, exact_mean, mean
 from incr.numerics import (
@@ -134,8 +135,7 @@ def _compare(
         return _over_units(key, kind, control, treatment, covariate)
     cell = _over_units(key, kind, control, treatment)
     counts = Counts(control.successes, control.n, treatment.successes, treatment.n)
-    # One for the cell: a second cut goes on where the first one's searches stopped.
-    small = partial(_exact_row, key, Conversions(counts))
+    small = partial(_exact_row, key, counts)
     row = partial(_conversion_row, counts=counts, exact=exact, small=small, large=cell.cut)
     return replace(cell, cut=row, reason=None)  # the exact test needs no second unit
 
@@ -480,54 +480,65 @@ def large_from(counts: Counts) -> float:
 
 
 def _exact_row(
-    key: Key, pair: Conversions, test: Test, *, large: Row | None = None, limit: float = 1.0
+    key: Key, counts: Counts, test: Test, *, large: Row | None = None, limit: float = 1.0
 ) -> Row:
     """The exact test's row, or `large` with the exact p-value, at most `limit`, in it."""
     if large is not None:
-        try:
-            p = min(pair.p_value(test.level, test.side, test.null), limit)
-        except OutOfRange:
-            p = limit
+        p = limit
+        if finite.resolves(counts, limit):
+            p = min(finite.p_value(counts, test.scale, test.side, test.null), limit)
         return replace(large, method="exact", p_value=p)
-    on_diff, spent = test.scale == "diff", test.spent()
-    try:
-        found = pair.cut(test.level, test.side, 0.0 if on_diff else test.null)
-    except OutOfRange:  # one cell's counts, so the others of the call stand
+    if not finite.resolves(counts, test.tail):  # one cell's counts, so the others of the call stand
         return Row(key=key, method="exact", scale="diff", reason="beyond_exact_test")
-    x_c, n_c, x_t, n_t = pair.counts
-    point, se, *ends = difference(pair.counts, spent)
-    known, reason = found.point is not None, None
-    if not known:  # no conversion in control: the lifts not rejected have a lower end and no point
+    x_c, n_c, x_t, n_t = counts
+    # Without a conversion in control there is no lift to show, and no effect is the same on both.
+    spent, on_diff = test.spent(), test.scale == "diff" or not (x_c or test.null)
+    ends = None if test.side == "less" else test.tail, None if test.side == "greater" else test.tail
+    both = spent / 2.0, spent / 2.0
+    scale = "diff" if on_diff else "lift"
+    found = finite.compare(counts, scale, test.side, test.null, both if on_diff else ends)
+    other = finite.interval(counts, *(("lift", ends) if on_diff else ("diff", both)))
+    if not test.null and found.direction is None:  # one question on both scales, so one answer
+        other = finite.holding(0.0, *other)
+    lift, diff = (other, found[2:4]) if on_diff else (found[2:4], other)
+    reason = None
+    if not x_c:  # no conversion in control: the lifts not rejected have a lower end and no point
         reason = "nonpositive_mean"
-        if not (on_diff or test.null):
-            # The p-value is of the lifts. The difference's own test is another one, and its
-            # interval can exclude zero where this one rejects nothing.
-            ends = [None, None]
-    elif not on_diff and None in (found.lower, found.upper):  # the difference shows both its ends
+    elif not on_diff and None in lift:  # the difference shows both its ends
         reason = "one_sided"
-    bounds = found.lower, found.upper
-    row = Row(
+    point = float(Fraction(x_t * n_c, x_c * n_t) - 1) if x_c else None
+    return Row(
         key=key,
         method="exact",
-        scale="lift" if known and not on_diff else "diff",
+        scale="lift" if x_c and not on_diff else "diff",
         n_control=n_c,
         n_treatment=n_t,
         successes=(x_c, x_t),
         control=x_c / n_c,
         treatment=x_t / n_t,
-        lift=Effect(found.point, None, None, *bounds, test.confidence(*bounds, spent)),
-        diff=Effect(point, se, None, *ends, test.confidence(*ends, spent)),
+        lift=Effect(point, None, None, *lift, test.confidence(*lift, spent)),
+        diff=Effect(
+            float(Fraction(x_t, n_t) - Fraction(x_c, n_c)),
+            _spread(counts),
+            None,
+            *diff,
+            test.confidence(*diff, spent),
+        ),
         p_value=found.p_value,
         rejected=found.direction is not None,
         direction=found.direction,
         reason=reason,
-        extra={"p_value_excess": found.excess} if found.excess else {},
     )
-    if not on_diff:
-        return row
-    rejected, direction = _verdict((tuple(ends),), test.null, test.side)
-    p = difference_p_value(pair.counts, test.side, test.null)
-    return replace(row, method="score", p_value=p, rejected=rejected, direction=direction)
+
+
+def _spread(counts: Counts) -> float | None:
+    """The standard error of the difference of two rates, which no exact interval uses."""
+    x_c, n_c, x_t, n_t = counts
+    if min(n_c, n_t) < 2:
+        return None
+    return (
+        math.sqrt(sum(x * (n - x) / (n * n * (n - 1)) for x, n in ((x_c, n_c), (x_t, n_t)))) or None
+    )
 
 
 # Denominators (§6.3, §10)

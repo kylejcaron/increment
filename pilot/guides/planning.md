@@ -51,7 +51,7 @@ incr.sample_size(
 ```
 ```text
 Plan(n_control=22488, n_treatment=22488, n_total=44976, lift=0.03 (+3%), power=0.8, alpha=0.025, alternative='two-sided', pilot_units=20000)
-Plan(n_control=7959, n_treatment=7959, n_total=15918, lift=0.0 (0%), margin_lift=0.3, power=0.8, alpha=0.05, alternative='less')
+Plan(n_control=5673, n_treatment=5673, n_total=11346, lift=0.0 (0%), margin_lift=0.3, power=0.8001, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
@@ -104,7 +104,7 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 
 | | At most | On average |
 |---|---|---|
-| one test at the end | 31,194 | 31,194 |
+| one test at the end | 29,534 | 29,534 |
 | looks, `"asymptotic"` | 51,884 | 34,249 |
 | looks, `"exact"`, `baseline_rate=0.1` | 118,926 | 85,356 |
 | looks, `"exact"` | 144,082 | 107,489 |

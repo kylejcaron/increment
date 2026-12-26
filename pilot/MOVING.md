@@ -2,7 +2,7 @@
 
 Every public name of the released package `increment`, with the call that replaces it in `incr`.
 
-Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "Not carried" has no counterpart; what to do instead follows it.
+Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "Not carried" has no counterpart; what to do instead follows it. The largest group of numbers that move are conversions with fewer than about 2,100 events in an arm: their p-values and intervals come from a sharper exact test, so expect shorter intervals and some new findings.
 
 Files do not move: a result, a plan, an artifact or a store saved by today's package is not opened here. Analyze the data again, or write today's rows to a table with `result.to_frame()` before the switch.
 
