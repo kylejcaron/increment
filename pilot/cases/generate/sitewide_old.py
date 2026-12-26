@@ -3466,5 +3466,23 @@ def directed_users_after_the_last_event() -> Any:
     }
 
 
+@call(
+    "directed.events_outside_every_unit",
+    "a purchase without a user, one at the instant of enrollment, one before it: site volume alone",
+)
+def directed_events_outside_every_unit() -> Any:
+    plain = trigger_site()
+    alone = [event(START + dt.timedelta(days=1), "u0_001", "revenue", 50.0) | {"user_id": None}]
+    enrolled = next(row for row in plain if row["user_id"] == "u0_001")["ts"]
+    instant = [event(enrolled, "u0_001", "revenue", 60.0)]
+    before = [event(enrolled - dt.timedelta(minutes=1), "u0_001", "revenue", 70.0)]
+    defs = definitions(trigger="saw_surface")
+    extra = {"plain": [], "no user": alone, "at the instant": instant, "before": before}
+    return {
+        label: native(defs, [*plain, *rows], EVERY, source_snapshot_evidence=evidence())
+        for label, rows in extra.items()
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

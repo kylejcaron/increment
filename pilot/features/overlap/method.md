@@ -80,7 +80,7 @@ A conversion is a mean of zeros and ones, with `S = k (n - k) / n`; no pooled or
 
 `benefit` and `difference` have one interval and one p-value (saved `pair.each_contrast_alone_*`), so the new unit has no such choice.
 
-**An untested comparison** shows its estimate, `se` and `df`, no interval, no p-value, and reads `reported`.
+**An untested comparison** shows its estimate, `se` and `df`, no interval, no p-value, and reads `not_tested`.
 
 **Which are tested.** Today every claim is written out. The new unit's `compare=` names them; left out, two experiments get the interaction for a plain metric, `both` and the interaction for a primary, `both` for a guardrail, and three or more get everything of §2.
 
@@ -132,7 +132,7 @@ Judged over the groups with `c_g != 0` only; one group never empties another com
 | `singleton_cell` | `n_g = 1` | the estimate | `too_few_units` |
 | `zero_cell_variance` | `S_g = 0` | the estimate | `zero_variance` |
 | `small_cell` | tested, `n_g < 30` | everything, but nothing is concluded | `small_group` |
-| `sparse_binary_events` | tested conversion, `min(k_g, n_g - k_g) < 10` | the same | `few_events` |
+| `sparse_binary_events` | tested conversion, `min(k_g, n_g - k_g) < 10` | the same | `few_conversions` |
 | (row not claimed) | untested | estimate, `se`, `df` | `not_tested` |
 | `p_boundary_numeric_range` | the p-value is no positive float | the p-value | none: it reads 0 |
 | `estimation.tails.unresolvable`, `overlap.numeric.range` | an interval's end or the critical value has no float | the estimate (scan); a refused call (pair) | `not_representable`, in every call |
@@ -147,7 +147,7 @@ Thresholds: 30 units, 10 events and 10 non-events, on the *observed* counts. An 
 
 | Condition | Class and code | Protects | Today |
 |---|---|---|---|
-| fewer than two experiments, or for `analyze` and `power` more than five | `InvalidArgument` `invalid_option` | input | exactly two; sets of 3 to 5 |
+| fewer than two experiments, or for `analyze` and `simulate` more than five | `InvalidArgument` `invalid_option` | input | exactly two; sets of 3 to 5 |
 | an experiment named twice; `controls`, `allocations`, `delivered` of another length | `invalid_option` | input | `duplicate_experiment` |
 | an arm column absent; also a metric's column | `unknown_column`, `conflicting_option` | input | `missing_columns` |
 | control not among the arms | `unknown_control` | input | plan's `off` |
@@ -161,7 +161,7 @@ Thresholds: 30 units, 10 events and 10 non-events, on the *observed* counts. An 
 | `as planned` without shares | `missing_option` | validity: realized shares are not the plan | a plan always has them |
 | a role or a margin in a scan | `unsupported` | a scan explores; it launches nothing | read as secondary, without margin |
 | a repeated unit; a missing, infinite, non-numeric or non-0/1 value; `alpha` outside (0, 1) | the core's | the core's | `duplicate_key`, `invalid_value` |
-| `power`: a group without a row, `units` or `runs` below 1, `seed` not a whole number from 0 | `too_few_arms`, `out_of_range`, `invalid_option` | input | `expected_four_cells`, `invalid_value` |
+| `simulate`: a group without a row, `units` or `runs` below 1, `seed` not a whole number from 0 | `too_few_arms`, `out_of_range`, `invalid_option` | input | `expected_four_cells`, `invalid_value` |
 
 ### 5.2 Today's other refusals, and where they go
 

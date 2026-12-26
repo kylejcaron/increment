@@ -1776,7 +1776,7 @@ def selected(pair: tuple[Any, Any], **options: Any) -> dict[str, Any]:
 
 @call(
     "options.fractions",
-    "select_targeting_rule fractions: singleton, unsorted, with 0 and 1, generators, empty, duplicates, out of range",
+    "select_targeting_rule fractions: singleton, unsorted, with 0 and 1, a list, empty, duplicates, out of range",
 )
 def _options_fractions() -> Any:
     pair = bind(PLAIN)
@@ -4228,7 +4228,8 @@ def _render_reports() -> Any:
 
 @call(
     "directed.exports",
-    "prune_gram, DesignSpec and core_operations, exported beside the array functions",
+    "prune_gram and DesignSpec, exported beside the array functions, and core_operations, an internal"
+    " hook of the package that a rewrite need not carry",
 )
 def _directed_exports() -> Any:
     gram = np.array(
@@ -4370,7 +4371,8 @@ def placed_stores(
     fitted: int, held: int, members: int = 20, **options: Any
 ) -> dict[str, list[Any]]:
     """A cohort whose store names put ``fitted`` stores in the fitting half of the default
-    split and ``held`` in the held-out half; arms alternate within each store."""
+    split and ``held`` in the held-out half. Arms alternate within each store, unless
+    ``confounding`` is given: then each unit's arm is drawn from the cohort's propensity."""
     names = [f"s{index:03d}" for index in range(400)]
     chosen = [n for n in names if not honest_half(n)][:fitted]
     chosen += [n for n in names if honest_half(n)][:held]
@@ -4889,6 +4891,96 @@ def _directed_weighted_cut_boundary() -> Any:
         lambda fraction: read_rule(
             lambda: targeting_rule(
                 experiment, reader, "revenue", interact=["spend"], fraction=fraction, bootstrap=BOOT
+            ),
+            cols=None,
+        ),
+    )
+
+
+@call(
+    "directed.generators",
+    "interact as a fresh generator for each of the four operations, and fractions as one",
+)
+def _directed_generators() -> Any:
+    experiment, reader = bind(PLAIN)
+    given = (experiment, reader, "revenue")
+    return {
+        "estimate": read_fit(lambda: estimate_cate(*given, interact=iter(["spend"]))),
+        "validate": attempt(lambda: validate_cate(*given, interact=iter(["spend"]))),
+        "rule": read_rule(lambda: targeting_rule(*given, interact=iter(["spend"]), fraction=0.4)),
+        "select": read_selection(
+            lambda: select_targeting_rule(
+                *given, interact=iter(["spend"]), fractions=(0.2, 0.4), seed=3
+            )
+        ),
+        "fractions_generator": read_selection(
+            lambda: select_targeting_rule(
+                *given, interact=["spend"], fractions=(f for f in (0.2, 0.4)), seed=3
+            )
+        ),
+    }
+
+
+@call(
+    "directed.rule_generations",
+    "a reloaded rule compared with the object it was saved from, three times over",
+)
+def _directed_rule_generations() -> Any:
+    rule = targeting_rule(*bind(PLAIN), "revenue", interact=["spend", PLATFORM], fraction=0.4)
+    out: dict[str, Any] = {}
+    for generation in (1, 2, 3):
+        previous, rule = rule, TargetingRule.model_validate_json(rule.model_dump_json())
+        out[f"{generation}_equals_previous"] = rule == previous
+        out[f"{generation}_same_json"] = rule.model_dump_json() == previous.model_dump_json()
+    return out
+
+
+@call(
+    "directed.arm_as_covariate",
+    "a covariate that copies the arm: nothing varies, and the gate reads rounding noise",
+)
+def _directed_arm_as_covariate() -> Any:
+    copied = with_columns(PLAIN, seen=[float(v == T) for v in PLAIN["variant"]])
+    apart = with_columns(PLAIN, seen=[3.0 + 0.1 * (v == T) for v in PLAIN["variant"]])
+    return {
+        name: attempt(lambda: validate_cate(*bind(columns), "revenue", interact=["seen"]))
+        for name, columns in (("zero_one", copied), ("shifted", apart))
+    }
+
+
+@call(
+    "directed.tied_store_means",
+    "whole clusters of different size whose members have the same mix of predictions",
+)
+def _directed_tied_store_means() -> Any:
+    rule = targeting_rule(*stores(), "revenue", interact=[PLATFORM], fraction=0.5, bootstrap=BOOT)
+    mixes = {"a": 1, "b": 3, "c": 7, "d": 2, "e": 11, "f": 5}
+    platform = [p for size in mixes.values() for p in ("ios", "web", "web", "android") * size]
+    ids = [name for name, size in mixes.items() for _ in range(4 * size)]
+    cols = {"platform": np.array(platform, dtype=object)}
+    return {
+        "rule": norm(rule),
+        "predict": rule.predict(cols, cluster_ids=np.array(ids, object)),
+    }
+
+
+@call(
+    "directed.policy_without_an_arm",
+    "a unit policy on clustered rows whose few treated units are all in one arm",
+)
+def _directed_policy_without_an_arm() -> Any:
+    experiment, reader = stores(grain="unit")
+    return sweep(
+        "fraction",
+        (0.002, 0.004, 0.007, 0.01),
+        lambda fraction: read_rule(
+            lambda: targeting_rule(
+                experiment,
+                reader,
+                "revenue",
+                interact=["spend"],
+                fraction=fraction,
+                bootstrap=BOOT,
             ),
             cols=None,
         ),

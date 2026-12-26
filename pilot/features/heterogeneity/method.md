@@ -30,6 +30,22 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes from t
 9. Fewer than two usable segments give no row and no message (`missing.too_few_live_segments`).
 10. The size of a pairwise plan depends on where its search starts: dividing whole units over segments makes the power wobble with the size (§7.3).
 
+## Where the new package differs on purpose
+
+Ruled after an independent review. Sections 1 to 7 give today's rules, and the comparison with today runs with them switched on; these replace them for a user.
+
+| Today | New | Why |
+|---|---|---|
+| the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
+| | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
+| a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/√V_k)]` over `p(τ)` that it gains more than the cost. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
+| a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
+| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
+| the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
+| a reason beside a missing `I²` | none | nobody misses a number that is not shown |
+| a segment against itself: 0, with the interval of two independent segments (§5) | refused | it is no comparison |
+| an interval's end past the floats refuses the call (§9) | the row lacks it, reason `not_representable`; only a contrast is refused | one metric should not cost the others |
+
 ## 1. The data
 
 One row per metric, treatment arm, segment, and under an encouragement estimand. A **group** is the rows that share everything but the segment (`het:660`); each group is answered by itself. Rows of different runs merge silently (`guide`: do not do it).
@@ -50,6 +66,8 @@ Under an encouragement the effect on takers (`late`) and uptake are read the sam
 - *lost to outcomes*: any other reason, or no usable variance on this scale. Leaving these out depends on what was measured, so what describes the spread over **all** segments is withheld (§2).
 
 Estimates made elsewhere enter as the same rows: a point and its standard error for each segment, one row a segment for each metric, estimand and arm.
+
+In a result's full detail and in a table of estimates, `log_lift_se` is the standard error of `ln(1 + lift)`, not of the lift. From the lift's own error: `log_lift_se = se(lift)/(1 + lift)`, to first order.
 
 ## 2. Is there a difference: Cochran's Q
 
@@ -204,5 +222,5 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 | `baseline`, role, selection, family columns copied onto each segment | they are on the analysis's own rows |
 | errors solved back from an interval for rows saved without their moments | a saved result keeps the errors |
 | costs and directions declared in definitions | `cost=`, and `better=` on the metric |
-| the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the same calls on a table of estimates, a row for each segment: `segment`, and `lift` with `lift_se` or `diff` with `diff_se` |
+| the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the same calls on a table of estimates, a row for each segment: `segment`, and `lift` with `log_lift_se` or `diff` with `diff_se` |
 | a refusal when the two lifts of a pairwise plan take a rate above 1 | only their ratio is asked for; the user checks the rates |
