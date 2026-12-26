@@ -1,0 +1,512 @@
+"""What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
+
+import copy
+import pickle
+from datetime import date
+from functools import reduce
+from operator import add
+
+import numpy as np
+import polars as pl
+import pytest
+from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
+from incr.cells import SIZE, Needs, Slice
+from incr.errors import IncrError
+from incr.numerics import covariance
+from incr.numerics import mean as centre
+from incr.reading import Summary, missing, open_table, read, schema, summarize
+from scipy import stats
+
+NAN = float("nan")
+USERS = pl.DataFrame(
+    {
+        "user": ["u6", "u2", "u3", "u4", "u5", "u1"],
+        "arm": ["t", "c", "t", "c", "t", "c"],
+        "store": [1, 2, 1, 2, 3, 4],
+        "day": [date(2025, 1, d) for d in (2, 1, 1, 3, 1, 2)],
+        "spend": [6.0, None, 3.0, 4.0, 9.0, 2.0],
+        "visits": [2, 1, 1, None, 4, 2],
+        "bought": [True, None, False, True, True, False],
+        "past": [1.0, 5.0, None, 3.0, 3.0, 4.0],
+        "plan": ["pro", None, "free", "pro", "free", "pro"],
+    }
+)
+
+
+def as_pandas(table):
+    """A pandas table; one with a null in a boolean column needs pandas' own type for it."""
+    flags = [name for name, kind in table.schema.items() if kind == pl.Boolean]
+    return table.to_pandas().astype(dict.fromkeys(flags, "boolean"))
+
+
+LIBRARIES = {
+    "polars": lambda table: table,
+    "pandas": as_pandas,
+    "pyarrow": lambda table: table.to_arrow(),
+}
+STORES = Randomized(cluster="store")
+
+
+def spec(*metrics, **given):
+    return Spec(**{"metrics": metrics, "arm": "arm", "control": "c", **given})
+
+
+def sums(metric, data=USERS, **given):
+    """By arm: how many, each column's mean and variance, and the counts beside them."""
+    found = read(data, spec(metric, **given)).moments
+    shown = {}
+    for arm in "ct":
+        m = found[Slice(metric.name, arm)]
+        columns = range(len(m.names) if m.n else 0)
+        centres = [centre(m, j) for j in columns]
+        spread = [covariance(m, j, j) if m.n > 1 else None for j in columns]
+        shown[arm] = (m.n, centres, spread, m.successes or m.units or m.clipped)
+    return shown
+
+
+def close(shown):
+    n, centres, spread, counts = shown
+    spread = spread if None in spread else pytest.approx(spread, rel=1e-12)
+    return n, pytest.approx(centres, rel=1e-12), spread, counts
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.parametrize(
+    ("metric", "given", "control", "treatment"),
+    [
+        (mean("spend", missing="skip"), {}, (2, [3], [2], None), (3, [6], [9], None)),
+        (mean("spend", missing="zero"), {}, (3, [2], [4], None), (3, [6], [9], None)),
+        (
+            ratio("spend", "visits", missing="skip"),  # out when either column is missing
+            {},
+            (1, [2, 2], [None, None], None),
+            (3, [6, 7 / 3], [9, 7 / 3], None),
+        ),
+        (
+            ratio("spend", "visits", missing="zero"),
+            {},
+            (3, [2, 1], [4, 1], None),
+            (3, [6, 7 / 3], [9, 7 / 3], None),
+        ),
+        (conversion("bought", missing="skip"), {}, (2, [0.5], [0.5], 1), (3, [2 / 3], [1 / 3], 2)),
+        (  # the zero that stands for a missing value is raised too
+            mean("spend", missing="zero", floor=3.0, cap=6.0),
+            {},
+            (3, [10 / 3], [1 / 3], (2, 0)),
+            (3, [5], [3], (0, 1)),
+        ),
+        (  # filled from both arms: the mean of 1, 5, 3, 3, 4
+            mean("spend", missing="zero", covariate="past", covariate_missing="mean"),
+            {},
+            (3, [2, 4], [4, 1], None),
+            (3, [6, 2.4], [9, 1.48], None),
+        ),
+        (  # over the totals of each store, beside its size
+            mean("spend", missing="zero"),
+            {"design": STORES},
+            (2, [3, 1.5], [2, 0.5], 3),
+            (2, [9, 1.5], [0, 0.5], 3),
+        ),
+        (
+            ratio("spend", "visits", missing="skip"),
+            {"design": STORES},
+            (1, [2, 2], [None, None], 1),
+            (2, [9, 3.5], [0, 0.5], 3),
+        ),
+    ],
+)
+def test_each_option_gives_the_sums_worked_out_by_hand(library, metric, given, control, treatment):
+    found = sums(metric, LIBRARIES[library](USERS), **given)
+    assert found == {"c": close(control), "t": close(treatment)}
+
+
+def test_an_arm_with_units_and_no_value_is_there_with_none():
+    empty = USERS.with_columns(spend=pl.when(arm="t").then("spend"))
+    assert sums(mean("spend", missing="skip"), empty)["c"] == (0, [], [], None)
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_a_number_is_read_from_any_column_that_holds_numbers(library):
+    texts = USERS.with_columns(spend=pl.Series([" 6", None, "3.0", "4", "9e0", "2"]))
+    small = USERS.with_columns(pl.col("spend").cast(pl.Float32))
+    decimal = USERS.with_columns(pl.col("spend").cast(pl.Decimal(6, 2)))
+    unknown = USERS.with_columns(pl.col("spend").fill_null(NAN))
+    metric = mean("spend", missing="skip")
+    for table in (texts, small, decimal, unknown):
+        assert sums(metric, LIBRARIES[library](table)) == sums(metric)
+
+
+def big(n=3000):
+    rng = np.random.default_rng(5)
+    return pl.DataFrame(
+        {
+            "user": np.arange(n),
+            "arm": rng.choice(["c", "t"], n),
+            "y": 1e9 + rng.gamma(2.0, 3.0, n),
+            "w": rng.integers(1, 5, n),
+            "k": rng.random(n) < 0.3,
+        }
+    )
+
+
+def measured(origin=1e9):
+    return mean("y"), mean("y", name="limited", cap=origin + 8), ratio("y", "w"), conversion("k")
+
+
+def test_neither_order_nor_a_far_origin_shows():
+    table, wanted = big(), spec(*measured())
+    held = read(table, wanted).moments
+    assert read(table.sample(fraction=1.0, shuffle=True, seed=1), wanted).moments == held
+    near = read(table.with_columns(pl.col("y") - 1e9), spec(*measured(0.0))).moments
+    for key, m in held.items():
+        assert covariance(m) == pytest.approx(covariance(near[key]), rel=1e-9)
+
+
+def test_summaries_of_parts_add_up_to_the_rows():
+    table, wanted = big(), spec(*measured(), unit="user")
+    whole = read(table, wanted)
+    one = table.filter(arm="c"), table.filter(arm="t").head(500), table.filter(arm="t").tail(-500)
+    for parts in (table.iter_slices(700), one, [table, table.clear()]):
+        added = read(reduce(add, [summarize(part, wanted) for part in parts]), wanted)
+        assert added.arms.units == whole.arms.units
+        assert added.moments.keys() == whole.moments.keys()
+        for key, m in added.moments.items():
+            held = whole.moments[key]
+            assert (m.n, m.successes, m.clipped) == (held.n, held.successes, held.clipped)
+            for j in range(len(m.names)):
+                assert centre(m, j) == pytest.approx(centre(held, j), rel=1e-12)
+                assert covariance(m, 0, j) == pytest.approx(covariance(held, 0, j), rel=1e-9)
+            assert m.c3 == (held.c3 and pytest.approx(held.c3, rel=1e-9))
+
+
+def test_a_summary_answers_for_the_metrics_it_holds():
+    held = summarize(USERS, spec(mean("spend", missing="zero"), design=STORES))
+    judged = mean("spend", missing="zero", role="primary")
+    found = read(held, Spec(control="c", metrics=[judged]))
+    assert found.metrics == (judged,)
+    assert found.arms.clusters == {"c": 2, "t": 2}
+    assert found.moments[Slice("spend", "t")].names == ("spend", SIZE)
+    halves = [USERS.filter(pl.col("store") > 2), USERS.filter(pl.col("store") <= 2)]
+    added = reduce(add, [summarize(half, spec(judged, design=STORES)) for half in halves])
+    assert read(added, Spec(control="c")).arms.clusters == {"c": 2, "t": 2}
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_your_own_statistics_read_as_the_rows_do(library):
+    rows = big().with_columns(pl.col("y") - 1e9)
+    by_arm = rows.group_by("arm")
+    table = pl.concat(
+        [
+            by_arm.agg(n=pl.len(), mean=pl.mean("y"), sd=pl.std("y"), metric=pl.lit("y")),
+            by_arm.agg(n=pl.len(), successes=pl.sum("k"), metric=pl.lit("k")),
+        ],
+        how="diagonal_relaxed",
+    )
+    metrics = [mean("y"), conversion("k")]
+    held = read(Summary.from_stats(LIBRARIES[library](table), metrics=metrics), Spec(control="c"))
+    whole = read(rows, spec(*metrics))
+    assert held.arms.units == whole.arms.units
+    assert held.arms.unchecked == "not_counted"
+    for key, m in held.moments.items():
+        assert centre(m) == pytest.approx(centre(whole.moments[key]), rel=1e-12)
+        assert covariance(m) == pytest.approx(covariance(whole.moments[key]), rel=1e-12)
+        assert m.successes == whole.moments[key].successes
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+@pytest.mark.parametrize("labels", [(False, True), (0, 1), ("10", "2")])
+def test_arms_are_labelled_as_text_and_the_control_is_found(library, labels):
+    table = USERS.with_columns(arm=pl.Series([labels[arm == "t"] for arm in USERS["arm"]]))
+    for control in (labels[0], str(labels[0])):
+        design = Randomized(allocation=dict.fromkeys([control, *labels[1:]], 0.5))
+        design = Randomized() if control == "False" else design
+        wanted = spec(mean("past", missing="zero"), control=control, design=design)
+        found = read(LIBRARIES[library](table), wanted)
+        assert list(found.arms.units) == [str(label).lower() for label in labels]
+        assert found.control == str(labels[0]).lower()
+
+
+def test_the_arm_counts_are_of_every_unit_and_every_declared_arm():
+    design = Randomized(allocation={"c": 1, "t": 1, "x": 2}, scheme="independent", cluster="store")
+    arms = read(USERS, spec(mean("spend", missing="skip"), unit="user", design=design)).arms
+    assert (arms.units, arms.clusters) == ({"c": 3, "t": 3, "x": 0}, {"c": 2, "t": 2, "x": 0})
+    assert (arms.shares, arms.scheme) == ({"c": 1, "t": 1, "x": 2}, "independent")
+    assert (arms.unassigned, arms.mixed, arms.unchecked) == (0, 0, None)
+    chosen = spec(mean("spend", missing="skip"), design=Observational(adjust=["past"]))
+    assert read(USERS, chosen).arms.unchecked == "observational"
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_values_per_unit_come_in_order_of_arrival(library):
+    metric = mean("spend", missing="skip", cap=5, covariate="plan", covariate_missing="zero")
+    wanted = spec(metric, unit="user", exposed="day")
+    needs = {"spend": Needs(moments=False, values=True)}
+    found = read(LIBRARIES[library](USERS), wanted, needs)
+    assert list(found.units.id) == ["u2", "u3", "u5", "u1", "u6", "u4"]
+    assert list(found.units.arm) == ["c", "t", "t", "c", "t", "c"]
+    values = found.values(metric, None)
+    np.testing.assert_array_equal(values["spend"], [NAN, 3, 5, 2, 5, 4])
+    assert list(values["plan"]) == [None, "free", "free", "pro", "pro", "pro"]
+
+
+def test_values_missing_more_in_one_arm_are_noted():
+    table = big().with_columns(pl.col("w").cast(float))
+    lost = {"arm": pl.col("arm") == "t", "both": pl.lit(value=True)}
+    tenth = pl.col("user") % 10 == 0
+    for where, codes in (("arm", ["missing_differs_by_arm"]), ("both", [])):
+        gap = table.with_columns(y=pl.when(~(tenth & lost[where])).then("y"))
+        for data in (gap, summarize(gap, spec(mean("y", missing="skip")))):
+            found = read(data, spec(mean("y", missing="skip")))
+            assert [note.code for note in found.notes] == codes
+            for note in found.notes:
+                gone, units = note.details["missing"], note.details["units"]
+                split = [[gone[arm], units[arm] - gone[arm]] for arm in units]
+                chance = stats.chi2_contingency(split, correction=False).pvalue
+                assert note.details["p_value"] == pytest.approx(chance, rel=1e-9, abs=0.0)
+    few = table.with_columns(y=pl.when(arm="c").then("y"))
+    assert not read(few.head(12), spec(mean("y", missing="skip"))).notes  # too few to tell
+    filled = mean("spend", missing="zero", covariate="past", covariate_missing="zero")
+    (note,) = read(USERS, spec(filled)).notes
+    assert (note.code, note.details["filled"]) == ("covariate_filled", {"c": 0, "t": 1})
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_what_a_column_holds_is_told_in_the_words_of_the_schema(library):
+    table = USERS.with_columns(lists=pl.Series([[1]] * 6), never=pl.Series([None] * 6))
+    table = table.with_columns(spend=pl.col("spend").fill_null(NAN))
+    frame = open_table(LIBRARIES[library](table))
+    words = {"spend": "number", "bought": "boolean", "plan": "category", "day": "time"}
+    found = schema(frame)
+    assert {name: found.get(name) for name in words} == words
+    assert found["never"] == "number"  # nothing in it says otherwise
+    for name in ("spend", "bought", "plan"):
+        np.testing.assert_array_equal(missing(frame[name]), USERS[name].is_null())
+
+
+Y = mean("past", missing="zero")
+
+
+def changed(**columns):
+    return USERS.with_columns(**{name: pl.Series(cells) for name, cells in columns.items()})
+
+
+# Each fault: the data and the spec, the code and field of its refusal, and the route followed.
+FAULTS = {
+    "lazy": ((USERS.lazy(), spec(Y)), "invalid_option", "data", (USERS, spec(Y))),
+    "no column": ((USERS, spec(mean("z"))), "unknown_column", "metrics", (USERS, spec(Y))),
+    "lists": (
+        (changed(arm=[["c"]] * 6), spec(Y)),
+        "invalid_option",
+        "arm",
+        (USERS, spec(Y)),
+    ),
+    "a ratio to itself": (
+        (USERS, spec(ratio("spend", "spend", missing="zero"))),
+        "conflicting_option",
+        "metrics",
+        (USERS, spec(ratio("spend", "visits", missing="zero"))),
+    ),
+    "reserved label": (
+        (changed(arm=["c", "(unassigned)"] * 3), spec(Y)),
+        "ambiguous_labels",
+        "arm",
+        (USERS, spec(Y)),
+    ),
+    "labels alike": (
+        (USERS.to_pandas().assign(arm=["c", 1, "1"] * 2), spec(Y)),
+        "ambiguous_labels",
+        "arm",
+        (USERS, spec(Y)),
+    ),
+    "text": ((USERS, spec(mean("plan"))), "not_numeric", "metrics", (USERS, spec(Y))),
+    "no id": (
+        (changed(user=["a", None, "b", "d", "e", "f"]), spec(Y, unit="user")),
+        "missing_values",
+        "unit",
+        (USERS, spec(Y, unit="user")),
+    ),
+    "infinite": (
+        (changed(past=[float("inf")] * 6), spec(Y)),
+        "missing_values",
+        "metrics",
+        (changed(past=[None] * 6), spec(Y)),
+    ),
+    "no arm": (
+        (changed(arm=["c", "t", None] * 2), spec(Y)),
+        "missing_values",
+        "arm",
+        (changed(arm=["c", "t", None] * 2).drop_nulls("arm"), spec(Y)),
+    ),
+    "never exposed": (
+        (changed(day=[None, 1, 2, 3, 4, 5]), spec(Y, exposed="day")),
+        "missing_values",
+        "exposed",
+        (changed(day=[None, 1, 2, 3, 4, 5]).drop_nulls("day"), spec(Y, exposed="day")),
+    ),
+    "twice": (
+        (pl.concat([USERS, USERS]), spec(Y, unit="user")),
+        "duplicate_units",
+        "unit",
+        (pl.concat([USERS, USERS]).unique("user"), spec(Y, unit="user")),
+    ),
+    "no such control": (
+        (USERS, spec(Y, control="b")),
+        "unknown_control",
+        "control",
+        (USERS, spec(Y, control="t")),
+    ),
+    "missing outcome": (
+        (USERS, spec(mean("spend"))),
+        "missing_values",
+        "metrics",
+        (USERS, spec(mean("spend", missing="skip"))),
+    ),
+    "missing covariate": (
+        (USERS, spec(mean("store", covariate="past"))),
+        "missing_values",
+        "metrics",
+        (USERS, spec(mean("store", covariate="past", covariate_missing="mean"))),
+    ),
+    "no mean to fill with": (
+        (changed(past=[None] * 6), spec(mean("store", covariate="past", covariate_missing="mean"))),
+        "missing_values",
+        "metrics",
+        (changed(past=[None] * 6), spec(mean("store", covariate="past", covariate_missing="zero"))),
+    ),
+    "not binary": (
+        (USERS, spec(conversion("store"))),
+        "not_binary",
+        "metrics",
+        (USERS, spec(mean("store"))),
+    ),
+    "no cluster": (
+        (changed(store=[1, 2, 1, 2, None, 4]), spec(Y, design=STORES)),
+        "missing_values",
+        "cluster",
+        (USERS, spec(Y, design=STORES)),
+    ),
+    "a cluster in two arms": (
+        (changed(store=[1, 1, 2, 2, 3, 3]), spec(Y, design=STORES)),
+        "split_cluster",
+        "cluster",
+        (changed(store=[1, 1, 2, 2, 3, 3]), spec(Y)),
+    ),
+    "only control": ((changed(arm=["c"] * 6), spec(Y)), "too_few_arms", "arm", (USERS, spec(Y))),
+    "undeclared arm": (
+        (USERS, spec(Y, design=Randomized(allocation={"c": 1, "x": 1}))),
+        "undeclared_arm",
+        "allocation",
+        (USERS, spec(Y, design=Randomized(allocation={"c": 1, "x": 1, "t": 1}))),
+    ),
+    "past the floats": (
+        (changed(past=[1e200, 2e200, 1e200, 0.0, 0.0, 1.0]), spec(Y)),
+        "not_representable",
+        "metrics",
+        (changed(past=[1.0, 2.0, 1.0, 0.0, 0.0, 1e-200]), spec(Y)),
+    ),
+    "segments": ((USERS, spec(Y, by="plan")), "unsupported", "by", (USERS, spec(Y))),
+}
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_a_fault_is_refused_and_its_route_works(fault):
+    refused, code, field, followed = FAULTS[fault]
+    with pytest.raises(IncrError) as caught:
+        read(*refused)
+    error = caught.value
+    assert (error.code, error.field) == (code, field)
+    assert error.route
+    for twin in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (type(twin), str(twin)) == (type(error), str(error))
+    assert read(*followed).moments
+
+
+def test_a_refusal_shows_no_unit():
+    table = pl.concat([USERS, USERS])
+    with pytest.raises(IncrError) as caught:
+        read(table, spec(Y, unit="user"))
+    assert "u1" not in str(caught.value)
+
+
+def test_the_first_fault_in_the_order_of_the_table_is_told():
+    table = pl.concat([changed(user=["a"] * 6, arm=["c", None] * 3), USERS])
+    order = [("arm", spec(mean("spend"), unit="user", control="x"))]
+    order += [("unit", order[0][1]), ("control", order[0][1]), ("metrics", spec(mean("spend")))]
+    tables = [table, table.drop_nulls("arm"), USERS, USERS]
+    for (field, wanted), data in zip(order, tables, strict=True):
+        with pytest.raises(IncrError) as caught:
+            read(data, wanted)
+        assert caught.value.field == field
+
+
+STATS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "mean": [1.0, 2.0], "sd": [1.0, 1.0]}
+COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1, 2]}
+
+
+@pytest.mark.parametrize(
+    ("change", "metric", "code", "field"),
+    [
+        ({"std": [1, 1]}, mean("y"), "invalid_option", "stats"),
+        ({"successes": [1, 1]}, mean("y"), "invalid_option", "successes"),
+        ({"metric": ["y", "z"]}, mean("y"), "unknown_metric", "metric"),
+        ({"arm": ["c", "c"]}, mean("y"), "duplicate_units", "arm"),
+        ({"arm": ["c", ""]}, mean("y"), "missing_values", "arm"),
+        ({"n": [5, 1]}, mean("y"), "impossible_moments", "n"),
+        ({"n": [5, 4.5]}, mean("y"), "impossible_moments", "n"),
+        ({"mean": [1.0, NAN]}, mean("y"), "missing_values", "mean"),
+        ({"mean": ["1", "2"]}, mean("y"), "not_numeric", "mean"),
+        ({"sd": [1.0, -1.0]}, mean("y"), "impossible_moments", "sd"),
+        ({"sd": [1.0, 1e200]}, mean("y"), "not_representable", "sd"),
+        ({}, mean("y", cap=3.0), "unsupported", "cap"),
+        ({}, ratio("y", "w", name="y"), "unsupported", "metrics"),
+        ({}, mean("z"), "unknown_metric", "metric"),
+        ({"successes": [1, 6]}, conversion("y"), "impossible_moments", "successes"),
+    ],
+)
+def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
+    held = COUNTS if metric.kind == "conversion" else STATS
+    with pytest.raises(IncrError) as caught:
+        Summary.from_stats(pl.DataFrame(held | change, strict=False), metrics=[metric])
+    assert (caught.value.code, caught.value.field) == (code, field)
+    good = (conversion if metric.kind == "conversion" else mean)("y")
+    assert Summary.from_stats(pl.DataFrame(held), metrics=[good]).moments
+
+
+SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
+
+
+@pytest.mark.parametrize(
+    ("wanted", "code", "field"),
+    [
+        (spec(quantile("past", 0.5)), "unsupported", "metrics"),
+        (
+            spec(
+                Y,
+                unit="user",
+                exposed="day",
+                design=SCHEDULED,
+                sequential=Sequential(method="asymptotic"),
+            ),
+            "unsupported",
+            "sequential",
+        ),
+        (spec(mean("past", missing="skip")), "unknown_metric", "metrics"),
+        (spec(Y, unit="user"), "conflicting_option", "unit"),
+        (spec(Y, design=STORES), "conflicting_option", "cluster"),
+        (Spec(), "missing_option", "control"),
+    ],
+)
+def test_a_summary_refuses_what_it_does_not_hold(wanted, code, field):
+    held = summarize(USERS, spec(Y))
+    with pytest.raises(IncrError) as caught:
+        read(held, wanted)
+    assert (caught.value.code, caught.value.field) == (code, field)
+
+
+def test_parts_that_do_not_make_one_whole_are_not_added():
+    own_mean = spec(mean("store", covariate="past", covariate_missing="mean"))
+    parts = [summarize(part, own_mean) for part in USERS.iter_slices(3)]
+    for one, other in (parts, [parts[0], summarize(USERS, spec(Y))]):
+        with pytest.raises(IncrError) as caught:
+            one + other
+        assert caught.value.field == "summary"
