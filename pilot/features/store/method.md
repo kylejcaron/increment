@@ -51,11 +51,11 @@ From the guide, `docs/api.md` and the 120 saved calls:
 
 | Rule | Today | New |
 |---|---|---|
-| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
+| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. On a disk without hard links (exFAT, some mounts; today a bare `OSError`) an empty file takes the name first, created only if it is not there, and the written one then replaces it; a reader in that moment is told the file is unreadable. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
 | A name is unique within | experiment and digest of the plan | experiment |
 | What cannot be kept | a method held as a Python object, a live raw-outcome set, an empty selection of metrics, a changed plan | a result that holds a function (`Result.save` refuses it); an empty list of metrics is no analysis |
 | Nothing is left after a refusal | the temporary file is removed | the same; the text is made before anything is written |
-| Name of a run left out | random | the moment in UTC, `2025-03-01 081500.123456` |
+| Name of a run left out | random | the moment in UTC and six random hex digits, `2025-03-01 081500.123456 3f9a1c`: a clock can give two saves one moment |
 | Names | any text that is not empty | any text that is not blank |
 | Schema in a warehouse | created on the first save when the list of schemas lacks it, else `store.run.schema_unavailable` (`wh:84-93`, `ns:70-126`) | must exist: when the table cannot be made and the list lacks the schema, refused with `con.create_database('<schema>')` |
 | Length of a schema's name | refused when the store is made: PostgreSQL 63 bytes, Snowflake 255 characters, BigQuery 1,024 bytes (`ns:14-61`) | PostgreSQL's 63 bytes only, when the store is made: it cuts a longer name without a word, so two schemas could become one. Snowflake and BigQuery refuse such a name themselves, and the rule above answers |
@@ -110,7 +110,8 @@ New: `verdict` and `reasons` are part of every kept result, and so appear per ru
 |---|---|---|
 | `invalid_option` | `place` | neither a folder nor a connection |
 | `conflicting_option` | `schema` | a schema for a folder |
-| `invalid_option` | `result`, `experiment`, `run`, `decided`, `decided_by` | not a `Result`; blank, or not text |
+| `invalid_option` | `result`, `experiment`, `run`, `decided`, `decided_by` | not a `Result`; blank, not text, or half a surrogate pair. Also when reading: `load` and `history` of `None` never mean every experiment; in `runs` it does |
+| `invalid_option` | `place` | on saving: the folder cannot be written, with the system's reason |
 | `missing_option` | `decided` | `decided_by` alone |
 | `out_of_range` | `run` | a file's name over 255 characters |
 | `out_of_range` | `schema` | PostgreSQL, a name over 63 bytes |
