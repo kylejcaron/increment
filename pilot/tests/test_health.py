@@ -331,6 +331,7 @@ def by_day(data=TABLE, **given):
 
 REFUSED = [
     (lambda: health.arm_sizes([1, 2], HALF), "invalid_option", "counts"),
+    (lambda: health.arm_sizes({"control": 1, None: 2}, HALF), "invalid_option", "counts"),
     (lambda: health.arm_sizes({"control": 1.5}, HALF), "out_of_range", "counts['control']"),
     (lambda: health.arm_sizes({"control": -1}, HALF), "out_of_range", "counts['control']"),
     (lambda: health.arm_sizes({"control": 10**400}, HALF), "out_of_range", "counts['control']"),
@@ -342,6 +343,7 @@ REFUSED = [
     (lambda: health.arm_sizes({}, HALF, once="yes"), "invalid_option", "once"),
     (lambda: by_day(exposed=None), "missing_option", "exposed"),
     (lambda: by_day(arm="variant"), "unknown_column", "arm"),
+    (lambda: by_day(count="n"), "unknown_column", "count"),
     (lambda: by_day(alpha=1), "out_of_range", "alpha"),
     (lambda: by_day(design=incr.Randomized(cluster="unit")), "unsupported", "cluster"),
     (

@@ -3,7 +3,7 @@
 import errno
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,6 +61,8 @@ def test_a_result_comes_back_by_name_as_the_last_and_as_the_last_before_a_moment
     when = listed["saved"].to_list()
     assert began <= when[0] <= when[2] <= datetime.now(UTC)
     assert store.load("checkout", before=when[2]) == second
+    tokyo = timezone(timedelta(hours=9))
+    assert store.load("checkout", before=when[2].astimezone(tokyo)) == second
     assert store.load("checkout", before=(when[1].replace(tzinfo=None)).isoformat()) == first
     tomorrow = datetime.now(UTC).date() + timedelta(days=1)
     assert store.load("checkout", before=tomorrow) == third

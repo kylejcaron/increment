@@ -515,9 +515,13 @@ COIN_LAW = Coin(probability=0.5, **OWN)
 RATE_LAW = FixedCount(periods=4, treated={"t": 2}, **OWN)
 
 
-def _pilot_of_one_cycle():
-    schedule, frame = _pilot(RATE_LAW, 12, 1)
-    return incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+def _baseline(law, metric, cycles=14, **columns):
+    """That of a small pilot with some columns changed."""
+    schedule, frame = _pilot(law, 12, cycles)
+    return incr.Baseline.from_data(frame.with_columns(**columns), metric, design=schedule)
+
+
+Y = incr.mean("y")
 
 
 SPEC = incr.Spec(metrics=[incr.mean("y", role="secondary")])
@@ -553,7 +557,7 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
         (lambda: Baseline.conversion(COIN_LAW, 0.2), "unsupported", "law"),
         (lambda: unusable_chance(RATE_LAW, units=2**40, cycles=2**40), "out_of_range", "units"),
         (
-            lambda: incr.power(_pilot_of_one_cycle(), diff=1.0, units=9, cycles=2),
+            lambda: incr.power(_baseline(RATE_LAW, Y, cycles=1), diff=1.0, units=9, cycles=2),
             "unsupported",
             "cycles",
         ),
@@ -563,6 +567,24 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
             "cycles",
         ),
         (lambda: unusable_chance(Paired(**OWN), cycles=9), "missing_option", "units"),
+        (lambda: incr.power(COIN, diff=1.0, units=[], cycles=9), "missing_option", "units"),
+        (lambda: Baseline.orders(BLOCK_LAW, 4.0, cycles=6), "conflicting_option", "cycles"),
+        (
+            lambda: Baseline.from_history(COIN_LAW, [[1.0] * 9], denominators=[[1.0] * 8]),
+            "invalid_option",
+            "denominators",
+        ),
+        (
+            lambda: _baseline(RATE_LAW, incr.ratio("y", "w"), w=pl.col("y") - 9),
+            "unsupported",
+            "metric",
+        ),
+        (
+            lambda: _baseline(RATE_LAW, Y, y=pl.when(pl.int_range(pl.len()) > 0).then("y")),
+            "missing_values",
+            "metric",
+        ),
+        (lambda: _baseline(COIN_LAW, Y, y=1e200 * pl.col("y")), "not_representable", "metric"),
     ],
 )
 def test_a_refusal_names_the_field_and_a_route(ask, code, field):

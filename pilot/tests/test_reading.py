@@ -275,6 +275,7 @@ def test_values_missing_more_in_one_arm_are_noted():
     for data in (stores, summary_of(stores, chosen)):
         (note,) = read(data, chosen).notes
         assert (note.code, note.details["missing"]) == ("values_skipped", dict(lone))
+        assert note.details["p_value"] is None  # units of a cluster go missing together
         assert note.details["units"] == dict(stores.group_by("arm").len().rows())
     filled = mean("spend", missing="zero", covariate="past", covariate_missing="zero")
     (note,) = read(USERS, spec(filled)).notes

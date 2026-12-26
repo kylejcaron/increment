@@ -424,6 +424,10 @@ def as_number(name: str) -> pl.Expr:
     return pl.col(name).dt.to_string("%Y%m%d").cast(pl.Int64)
 
 
+def in_utc(df: pl.DataFrame) -> pl.DataFrame:
+    return df.with_columns(day=pl.col("day").cast(pl.Datetime("us", "UTC")))
+
+
 ROW = pl.int_range(pl.len())
 SECOND = ROW == 1  # the second row of the first unit, on its second day
 REFUSED = [
@@ -445,9 +449,19 @@ REFUSED = [
     ),
     ("missing_values", "date", changed(day=pl.when(~SECOND).then("day")), {}),
     ("missing_values", "exposed", changed(seen=pl.when(~SECOND).then("seen")), {}),
+    (
+        *("missing_values", "date"),
+        changed(day=pl.when(SECOND).then(math.nan).otherwise(ROW), seen=pl.lit(0)),
+        {},
+    ),
     ("missing_values", "metrics", changed(y=pl.when(~SECOND).then("y")), {}),
     ("invalid_option", "date", changed(day=pl.lit("Monday")), {}),
     ("invalid_option", "date", changed(day=pl.col("day").cast(pl.Datetime("us", "UTC"))), {}),
+    (  # the same, as pandas holds it beside a missing value: in a column of objects
+        *("invalid_option", "date"),
+        lambda df: in_utc(df).to_pandas().astype({"day": object}),
+        {},
+    ),
     (
         "invalid_option",
         "date",

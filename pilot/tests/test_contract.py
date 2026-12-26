@@ -183,6 +183,16 @@ REFUSALS = [
         *(to_dict, {"design": Observational(adjust=["age"], propensity=max)}),
     ),
     ("invalid_option", "takes", "all", custom, {"column": "y", "fn": max, "takes": "all"}),
+    ("invalid_option", "method", "fast", conversion, {"column": "y", "method": "fast"}),
+    (
+        *("invalid_option", "missing", "drop"),
+        *(Observational, {"adjust": ["age"], "missing": "drop", "propensity": max}),
+    ),
+    ("invalid_option", "one_sided", "yes", Encouragement, {"uptake": "d", "one_sided": "yes"}),
+    (
+        *("invalid_option", "segment_correction", "holm"),
+        *(Spec, {"by": "country", "segment_correction": "holm"}),
+    ),
     (
         *("invalid_option", "segments", "country"),
         *(Sequential, {"method": "exact", "segments": {"country": "us"}}),

@@ -141,7 +141,8 @@ def test_without_a_good_side_nothing_says_better_or_loss():
     result = analyze(incr.mean("spend", prior=Normal(0.0, 0.1)))
     row, found = result.rows[0], bayes.posterior(result)
     assert (row.chance_better, row.expected_loss) == (None, None)
-    assert row.chance_higher == found.above(0.0) > 0.9 and "chance higher" in repr(found)
+    assert row.chance_higher == found.above(0.0) > 0.9
+    assert f"chance higher {row.chance_higher:.3f}" in repr(found)
     with pytest.raises(incr.InvalidArgument) as raised:
         found.loss()
     assert (raised.value.code, raised.value.field) == ("missing_option", "better")
