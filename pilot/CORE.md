@@ -57,7 +57,7 @@ Written first, because every lane builds against them.
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `reading`; `planning.py` holds the solvers' search |
-| `result.py`, `analyze.py` | rows to frames, print, save; the one entry |
+| `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
 
 **Size.** At most 6,000 lines before `exact.py`, `segments.py`, `days.py` and `planning.py`, whose notes set theirs. The notes' own estimates add up to about 3,200, but the one finished unit came to 1.8 times its estimate. This replaces the shared machinery (58,814 lines today) and `plain` and `decisions` (17,287).
@@ -96,8 +96,8 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table, an artifact. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
 | `add(row, metric, test)` | `prior`: extra columns from the row's own point and error, so an adjusted row gets an adjusted answer |
 | `look(reading, spec, previous)` | `sequential=`, `previous=` |
-| `solve(...)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
-| `baseline(data, metric, design)` | `incr.Baseline.from_data` |
+| `solve(request)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
+| `baseline(data, metric, spec)` | `incr.Baseline.from_data` |
 | `load(saved)` | a value or a state of the unit inside a saved spec or result |
 
 - A design's `cells` is also called once with no metric, for rows that belong to the call and not to a metric, such as uptake per arm.
@@ -109,7 +109,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 ## Who may import what
 
-1. No core file imports a unit. `_units.py` alone may call `importlib`, on names in its own table. A test loads every entry.
+1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
 2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 

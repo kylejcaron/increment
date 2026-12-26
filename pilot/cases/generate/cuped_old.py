@@ -5877,5 +5877,334 @@ def directed_imbalance_statistic_past_float_range():
     }
 
 
+@call(
+    "directed.absorbed_factor_beside_a_categorical_covariate",
+    "absorb_factor on per-level moments, and the mixed method with the same factor as a category",
+)
+def directed_absorbed_factor():
+    from increment.estimators import absorb_factor
+
+    def frame(levels: int, per_cell: int, spread: float, *, skewed: bool = False) -> pl.DataFrame:
+        draw = random.Random(levels * 100 + per_cell)
+        rows = []
+        for level in range(levels):
+            shift = spread * _NORMAL.inv_cdf(draw.random())
+            for arm, effect in ((C, 0.0), (T, 0.6)):
+                units_here = per_cell + (level % 3) * (2 if skewed and arm == T else 0)
+                for unit in range(units_here):
+                    value = 20.0 + shift + effect + _NORMAL.inv_cdf(draw.random())
+                    rows.append((f"u{level}-{arm[0]}-{unit}", arm, f"s{level:02d}", value))
+        return pl.DataFrame(
+            rows, schema=["user_id", "variant", "store", "revenue"], orient="row"
+        ).sort("user_id")
+
+    def table(units_: pl.DataFrame) -> list[dict[str, Any]]:
+        """One row of centered moments per store and arm."""
+        out = []
+        for (store, arm), part in sorted(
+            units_.partition_by("store", "variant", as_dict=True).items()
+        ):
+            y = part["revenue"].to_list()
+            ref = math.fsum(y) / len(y)
+            out.append(
+                {
+                    "store": store,
+                    "group_id": arm,
+                    "n": len(y),
+                    "ref_y": ref,
+                    "cy1": math.fsum(v - ref for v in y),
+                    "cy2": math.fsum((v - ref) ** 2 for v in y),
+                }
+            )
+        return out
+
+    store = CupedCovariate(name="store", kind="categorical")
+
+    def beside(units_: pl.DataFrame) -> dict[str, Any]:
+        return {
+            "absorbed": {
+                pooling: attempt(
+                    lambda p=pooling: absorb_factor(
+                        pl.DataFrame(table(units_)), factor="store", control=C, pooling=p
+                    )
+                )
+                for pooling in ("partial", "hard", "none")
+            },
+            "covariate": summary(
+                units_,
+                [mean_metric(decision_method=multi(store), sensitivity_methods=(UNADJUSTED,))],
+            ),
+        }
+
+    one_arm_level = frame(45, 8, 1.0).filter(
+        ~((pl.col("store") == "s07") & (pl.col("variant") == T))
+    )
+    return {
+        "45_stores_that_differ": beside(frame(45, 8, 2.0)),
+        "45_stores_that_do_not_differ": beside(frame(45, 8, 0.0)),
+        "12_stores": beside(frame(12, 20, 1.0)),
+        "12_stores_with_unequal_shares": beside(frame(12, 20, 1.0, skewed=True)),
+        "3_stores": beside(frame(3, 40, 1.0)),
+        "2_stores": beside(frame(2, 40, 1.0)),
+        "a_store_without_treatment_units": beside(one_arm_level),
+    }
+
+
+@call(
+    "directed.mixed_plan_roles",
+    "mixed CUPED under one-sided levels, margins and a selected secondary, and at a shorter level",
+)
+def directed_mixed_plan_roles():
+    mixed = multi(PRE, COUNTRY, name="mixed")
+    frame = units(480, 7, effects={T: 2.0})
+    metrics = [
+        MetricSpec(name="revenue", preferred_direction="increase", decision_method=mixed),
+        MetricSpec(
+            name="revenue_per_order",
+            type="ratio",
+            numerator="revenue",
+            denominator="orders",
+            preferred_direction="increase",
+            decision_method=mixed,
+        ),
+        MetricSpec(
+            name="converted",
+            type="conversion",
+            preferred_direction="increase",
+            decision_method=mixed,
+        ),
+    ]
+
+    def read_plan(**plan: Any) -> Any:
+        return attempt(lambda: summary(frame, metrics, design=HALF, plan=AnalysisPlan(**plan)))
+
+    guard = increment.ExperimentMetric
+    corrected = increment.MultiplicitySpec(correction="bh", q=0.1)
+    return {
+        "one_sided": read_plan(primary="revenue", alternative="greater", alpha=0.1),
+        "relative_margin": read_plan(
+            primary="revenue_per_order", guardrails=(guard(metric="revenue", margin=0.05),)
+        ),
+        "absolute_margin": read_plan(
+            primary="revenue_per_order", guardrails=(guard(metric="revenue", margin_abs=0.5),)
+        ),
+        "selected_secondary": read_plan(
+            primary="converted",
+            secondaries=("revenue", "revenue_per_order"),
+            view_multiplicity=corrected,
+        ),
+        "selected_one_sided_secondary": read_plan(
+            primary="converted",
+            secondaries=("revenue", "revenue_per_order"),
+            view_multiplicity=corrected,
+            alternative="greater",
+        ),
+        "margin_beside_a_non_positive_mean": attempt(
+            lambda: summary(
+                frame.with_columns((pl.col("revenue") - 40.0).alias("revenue")),
+                metrics[:1] + metrics[2:],
+                design=HALF,
+                plan=AnalysisPlan(
+                    primary="converted", guardrails=(guard(metric="revenue", margin=0.05),)
+                ),
+            )
+        ),
+    }
+
+
+@call(
+    "directed.adjusted_means_that_cross_zero",
+    "an adjusted denominator or numerator at or below zero whose raw mean is positive",
+)
+def directed_adjusted_means_that_cross_zero():
+    def frame(column: str) -> pl.DataFrame:
+        """A steep slope and a covariate gap carry the treatment's adjusted mean below zero."""
+        rows = []
+        for index in range(40):
+            treated, slot = index % 2 == 1, index // 2
+            x = float(slot % 5) + (8.0 if treated else 0.0)
+            wave = float(slot % 4) * 0.5
+            steep = 1.0 + 2.0 * float(slot % 5) + wave
+            row = {"user_id": f"u{index:02d}", "variant": T if treated else C, "pre_revenue": x}
+            row |= {"revenue": 20.0 + wave + 0.25 * slot, "orders": 9.0 + float(slot % 3)}
+            rows.append({**row, column: steep})
+        return pl.DataFrame(rows)
+
+    below = frame("orders").with_columns(
+        pl.when(pl.col("variant") == T).then(-pl.col("orders")).otherwise(pl.col("orders"))
+    )
+    both = {"decision_method": CUPED, "sensitivity_methods": (multi(PRE),)}
+    return {
+        "denominator": summary(frame("orders"), [ratio_metric(**both)]),
+        "denominator_one_method": summary(
+            frame("orders"), [ratio_metric(decision_method=multi(PRE))]
+        ),
+        "numerator": summary(frame("revenue"), [mean_metric(**both), ratio_metric(**both)]),
+        "raw_denominator_negative": summary(below, [ratio_metric(**both)]),
+    }
+
+
+@call(
+    "directed.ratio_screens",
+    "a ratio near its covariance bound, and an imprecise denominator beside a negative numerator",
+)
+def directed_ratio_screens():
+    base = units(60, 7)
+    rows = []
+    for index in range(80):  # each arm's denominators are 0.0625 plus or minus the same sizes
+        slot, treated = index // 2, index % 2 == 1
+        swing = (1.0 + (slot // 2) % 7) * (1.0 if slot % 2 == 0 else -1.0)
+        rows.append(
+            {
+                "user_id": f"u{index:02d}",
+                "variant": T if treated else C,
+                "orders": 0.0625 + swing * (1.5 if treated else 1.0),
+                "revenue": 10.0 + float(slot % 3) + swing,
+                "pre_revenue": float(slot % 5) + 0.25 * swing,
+            }
+        )
+    centred = pl.DataFrame(rows)
+
+    def following(noise: float) -> pl.DataFrame:
+        """Numerator and denominator are lines in the covariate, with means near zero."""
+        draw, out = random.Random(11), []
+        for arm in (C, T):
+            xs = [_NORMAL.inv_cdf(draw.random()) for _ in range(40)]
+            middle = math.fsum(xs) / len(xs)
+            for slot, x in enumerate(xs):
+                own = noise * _NORMAL.inv_cdf(draw.random())
+                line = {"revenue": 5e-5 + 1.37 * (x - middle) + own}
+                line |= {"orders": 6.5e-4 - 0.5 * (x - middle) + own, "pre_revenue": x - middle}
+                out.append({"user_id": f"{arm[0]}{slot:02d}", "variant": arm, **line})
+        return pl.DataFrame(out)
+
+    metrics = [ratio_metric(decision_method=CUPED, sensitivity_methods=(UNADJUSTED,))]
+    return {
+        "proportional_near_zero_denominator": summary(
+            centred.with_columns((3.0 * pl.col("orders")).alias("revenue")), metrics
+        ),
+        "proportional_plus_a_constant": summary(
+            centred.with_columns((3.0 * pl.col("orders") + 1.0).alias("revenue")), metrics
+        ),
+        "both_follow_the_covariate": summary(following(0.0), metrics),
+        "both_follow_the_covariate_nearly": summary(following(1e-13), metrics),
+        "negative_numerator_imprecise_denominator": summary(
+            centred.with_columns((pl.col("revenue") - 60.0).alias("revenue")), metrics
+        ),
+        "numerator_unit": {
+            str(scale): summary(
+                base.with_columns((pl.col("revenue") * scale).alias("revenue")),
+                [ratio_metric(decision_method=multi(PRE, COUNTRY))],
+            )
+            for scale in (0.01, 1.0, 100.0)
+        },
+    }
+
+
+@call(
+    "directed.lift_past_float_range",
+    "adjusted arm means so far apart that the lift, or only its upper bound, has no float",
+)
+def directed_lift_past_float_range():
+    def far(high: float, low: float, *, wide: bool = False) -> pl.DataFrame:
+        """Both arms hold the same covariate values, so the shared slope moves neither mean."""
+        rows = []
+        for index in range(80):
+            slot, treated = index // 2, index % 2 == 1
+            value = (9.0 if slot % 6 == 0 else 0.2) if wide else 20.0 + float(slot % 3)
+            rows.append(
+                {
+                    "user_id": f"u{index:02d}",
+                    "variant": T if treated else C,
+                    "revenue": value * (high if treated else low),
+                    "pre_revenue": float(slot % 5),
+                }
+            )
+        return pl.DataFrame(rows)
+
+    metrics = [mean_metric(decision_method=multi(PRE))]
+    return {
+        "lift": summary(far(1e152, 1e-157), metrics),
+        "lift_scalar": summary(far(1e152, 1e-157), [mean_metric(decision_method=CUPED)]),
+        "lift_unadjusted": summary(far(1e152, 1e-157), [mean_metric()]),
+        "upper_bound": summary(far(8e151, 1e-156, wide=True), metrics),
+    }
+
+
+@call(
+    "directed.constant_covariates_with_missing_values",
+    "one observed value and gaps under each policy; every value missing; a category of one level",
+)
+def directed_constant_covariates_with_missing_values():
+    base = units(120, 7)
+
+    def one(value: float | None, policy: str) -> Any:
+        frame = with_nulls(
+            base.with_columns(pl.lit(value, dtype=pl.Float64).alias("pre_revenue")),
+            "pre_revenue",
+            5,
+        )
+        covariate = CupedCovariate(name="pre_revenue", kind="continuous", missing=policy)
+        method = (
+            multi(covariate, COUNTRY)
+            if policy == "impute-indicator"
+            else Method.cuped(covariates=covariate)
+        )
+        return summary(frame, [mean_metric(decision_method=method)])
+
+    indicator = CupedCovariate(name="pre_revenue", kind="continuous", missing="impute-indicator")
+    single = CupedCovariate(name="country", kind="categorical", missing="impute-indicator")
+    shifted_ = with_nulls(base.with_columns(pl.col("pre_revenue") + 1e3), "pre_revenue", 5)
+    return {
+        "zero:impute-indicator": one(0.0, "impute-indicator"),
+        "four:impute-indicator": one(4.0, "impute-indicator"),
+        "four:zero": one(4.0, "zero"),
+        "four:impute": one(4.0, "impute"),
+        "none:impute-indicator": one(None, "impute-indicator"),
+        "none:zero": one(None, "zero"),
+        "category_of_one_level": summary(
+            with_nulls(base.with_columns(pl.lit("US").alias("country")), "country", 5),
+            [mean_metric(decision_method=multi(single))],
+        ),
+        "far_from_zero": summary(shifted_, [mean_metric(decision_method=multi(indicator))]),
+    }
+
+
+@call(
+    "directed.moments_with_wrong_roles",
+    "arm moments whose covariate, denominator and cross moments do not belong together",
+)
+def directed_moments_with_wrong_roles():
+    y, x, den = [1.0, 2.0, 4.0, 7.0], [1.0, 3.0, 2.0, 5.0], [2.0, 2.0, 3.0, 4.0]
+    flat = [1.0, 1.0, 1.0, 1.0]
+    return refusals(
+        {
+            "role_without_covariate": lambda: arm_stats(C, y, None, den, x_role="covariate"),
+            "cross_without_denominator": lambda: arm_stats(C, y, x, None, cxden=1.0),
+            "third_without_denominator": lambda: arm_stats(C, y, x, None, cden3=1.0),
+            "cross_not_finite": lambda: arm_stats(C, y, x, den, cxden=float("inf")),
+            "cross_with_a_constant_covariate": lambda: fit_cuped(
+                [arm_stats(C, y, flat, cxy=1.0), arm_stats(T, y, x)]
+            ),
+            "cross_with_a_constant_outcome": lambda: fit_cuped(
+                [arm_stats(C, flat, x, cxy=-1.0), arm_stats(T, y, x)]
+            ),
+            "cells_of_an_outcome_of_zeros": lambda: norm(
+                fit_categorical_cells(
+                    categorical_cells(
+                        [0.0] * 24,
+                        [C] * 12 + [T] * 12,
+                        identity=("zeros",),
+                        control=C,
+                        arm_order=(C, T),
+                        covariates={"k": ["a", "a", "b", "b"] * 6},
+                    ),
+                    control=C,
+                )
+            ),
+        }
+    )
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
