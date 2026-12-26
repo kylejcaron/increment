@@ -72,12 +72,14 @@ Today `tab:1401`; new from `row.finding`, which the plan gives (decisions note).
 
 | Verdict | Line | Coloured as harm when |
 |---|---|---|
-| `pass` | passes its plan | never |
-| `block` | does not pass its plan (a look: "yet") | a reason other than `primary_inconclusive` or `guardrail_inconclusive`, or a row wholly on the bad side |
+| `pass` | passes the plan | never |
+| `block` | does not pass the plan (a look: "yet") | a reason other than `primary_inconclusive` or `guardrail_inconclusive`, or a row wholly on the bad side |
 | `not_evaluated` | the plan gives no decision | never |
 | no metric is primary | shows results and no decision | never |
 
-Beneath it one sentence for each of `decision.reasons`. Every sentence behind a code comes from `incr.explain`, the one place that has them.
+With several treatment arms the line stands for each, from `decision.arms`: those that pass first, arms with the same verdict and reasons together, and after them the experiment's own, which passes only when every arm does. Arms that pass are not ranked, for no test compared them.
+
+Beneath each line one sentence for each of its `reasons`. Every sentence behind a code comes from `incr.explain`, the one place that has them.
 
 ## 4. Numbers as text
 

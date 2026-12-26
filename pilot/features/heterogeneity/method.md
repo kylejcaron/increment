@@ -43,6 +43,9 @@ Ruled after an independent review. Sections 1 to 7 give today's rules, and the c
 | a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
 | the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
 | a reason beside a missing `I²` | none | nobody misses a number that is not shown |
+| a contrast of rows that the exact test decided is refused (§5) | the error from the counts, as in §2, on both scales | conversions could not be contrasted at any size. From 10 expected conversions per cell the 95% interval held the truth in 94.3 to 95.7% of 400,000 draws, and with 2 to 5 in 94.5 to 99.7% |
+| `cost`, a lift (§6) | `cost_lift`, or `cost_diff` in the metric's units. With the latter §6 runs on the differences: `y = diff`, `v` its variance, `c = cost_diff`, `S` a share of control's mean | money per user was read as a lift |
+| chosen: `y_k > c` (§6) | chosen: `y_k > c`, a chance of at least 95% and a value above zero. The value still sums over `y_k > c`, counted in `above_cost` | a program filters on it |
 | a segment against itself: 0, with the interval of two independent segments (§5) | refused | it is no comparison |
 | an interval's end past the floats refuses the call (§9) | the row lacks it, reason `not_representable`; only a contrast is refused | one metric should not cost the others |
 

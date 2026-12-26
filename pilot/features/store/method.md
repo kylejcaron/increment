@@ -96,7 +96,7 @@ New: the rows of every run that have the keys given (`metric`, `arm`, `segment`,
 | Another format | `store.run.manifest_unsupported` | `stale_artifact`, naming the release that wrote it |
 | Reached by a scan (last, history, runs) | refuses, since the run may belong to what was asked; opening another run by name works | the same, but a scan opens only the experiment's own files or tables, so another experiment's damage stops nothing but `runs()` |
 | A number was edited | refused: digests over the cells and the manifest | not noticed, unless the result can no longer be true (`incr.load`'s checks: words, arms, ends of intervals). Ruled: no digest over computed numbers |
-| Files and tables of others | ignored | ignored: a file without `@` in its name, a table without the prefix. A half-written file starts with a dot and has no `@` |
+| Files and tables of others | ignored | ignored: a file without `@` in its name, a table without the prefix. A half-written file starts with a dot and has no `@`; on a disk without hard links the name is first taken by an empty file, which a reader in that instant is told is unreadable |
 
 ## 6. The decision log
 
