@@ -20,7 +20,7 @@ data + spec
 |---|---|
 | `Moments` | the names of its columns (outcome, denominator, covariates, uptake); `n`, `ref`, exact central sums and cross sums, the third of the denominator; whole-number `successes`; `units` when `n` counts clusters |
 | `Units` | one row per unit, in arrival order: id, arm, cluster, segment, first exposed. Every column of `values` aligns to it |
-| `Arms` | per arm the units, clusters, unassigned and mixed units, the planned shares and the scheme. `sample_ratio.py` reads nothing else |
+| `Arms` | per arm the units, clusters, unassigned and mixed units, the planned shares and the scheme. `sample_ratio.py` reads this, and for a look `Units` too, to check the sizes at every moment of arrival |
 | `Reading` | metrics; control; `Arms`; `moments` by metric, segment, date, arm and set of units (enrolled, or kept for the metric); `values(metric, date)`; `Units`; notes; and `payload`, which only the unit that filled it opens. One `Reading` per segment column and trend, so two segment columns never share a key |
 | `Test` | `level`; `side`; the null, on `lift` or `diff`; its methods say what a level means (one side, a selected row, clusters, which end opens), so no unit derives it; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
 | `Effect` | point, standard error, degrees of freedom, lower and upper end |
