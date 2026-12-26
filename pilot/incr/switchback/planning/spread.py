@@ -3,6 +3,7 @@
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from fractions import Fraction
 from typing import ClassVar
 
@@ -33,6 +34,10 @@ class Baseline:
     `windows`, `orders`, `conversion` and `from_history` make one without. The variance of a coin's
     windows is raised a little, for the number it comes from; that of paired orders and of a fixed
     count is taken as measured, and a plan from a small pilot says how far off that can be.
+
+    `incr.sample_size(baseline, lift=0.05, units=10)` finds how many cycles ten units need, and with
+    `cycles=20` in place of `units=` how many units; a schedule that units share needs neither. A
+    law with a `step_length` lets the plan say how long that takes.
     """
 
     law: Law
@@ -40,6 +45,7 @@ class Baseline:
     units: int | None = None  # that share the schedule; None: each draws its own, or not known
     cycles: int | None = None  # that each unit ran, where the noise is known for so many only
     metric: Metric | None = None  # the pilot's; None: typed
+    cycle_length: timedelta | None = None  # None: the law does not say how long a step is
 
     kind: ClassVar[str] = "switchback"
 
@@ -93,7 +99,7 @@ class Baseline:
             )
             for arm in arms
         }
-        return cls(law=named_law, spreads=spreads)
+        return cls(law=named_law, spreads=spreads, cycle_length=_cycle_length(law))
 
     @classmethod
     def orders(
@@ -127,7 +133,8 @@ class Baseline:
             level=mean_control,
         )
         spreads = dict.fromkeys(named_law.treatments, spread)
-        return cls(law=named_law, spreads=spreads, cycles=cycles)
+        length = _cycle_length(law)
+        return cls(law=named_law, spreads=spreads, cycles=cycles, cycle_length=length)
 
     @classmethod
     def conversion(cls, law: Declared, rate: float, *, units: int | None = None) -> "Baseline":
@@ -163,7 +170,8 @@ class Baseline:
                 effects=(-rate, 1.0 - rate),
                 **_schedule(named_law, arm),
             )
-        return cls(law=named_law, spreads=spreads, units=units)
+        length = _cycle_length(law)
+        return cls(law=named_law, spreads=spreads, units=units, cycle_length=length)
 
     @classmethod
     def from_history(
@@ -193,6 +201,10 @@ class Baseline:
             route = f"cycles=<at most {tops.shape[1]}>"
             refuse("out_of_range", field="cycles", value=length, route=route, reason=reason)
         return cls.windows(law, _past_sd(tops, bottoms, length, shared=law.shared))
+
+
+def _cycle_length(law: Declared) -> timedelta | None:
+    return law.step_length and law.step_length * law.steps * law.periods
 
 
 def _described(spread: Orders | Windows) -> str:
@@ -258,6 +270,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> Baseline:
         units=len(panel.units) if law.shared else None,
         cycles=1 if panel.cycles == 1 and not law.shared else None,
         metric=metric,
+        cycle_length=_cycle_length(spec.design.law),
     )
 
 

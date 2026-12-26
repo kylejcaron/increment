@@ -6,7 +6,7 @@ experiments. Section numbers are those of pilot/features/warehouse_defs/method.m
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import and_
 from os import PathLike
@@ -18,6 +18,7 @@ from incr.design import Encouragement, Observational, Randomized, Sequential
 from incr.errors import refuse
 from incr.metrics import Metric
 from incr.spec import Spec, load_value
+from incr.stored import like
 from incr.warehouse.exposures import LATEST, Exposures, read_day
 from incr.warehouse.files import Faults, faulty, read_files, shaped, unsafe
 from incr.warehouse.held import (
@@ -68,7 +69,7 @@ TESTS = {  # of a filter: a column and the values it names
     "lte": lambda held, values: held <= values[0],
     "between": lambda held, values: held.between(*values),
 }
-FAR = datetime(9999, 12, 31)
+FAR = datetime(9999, 12, 31, tzinfo=UTC)
 
 
 def load(path: str | PathLike, con: object = None) -> "Definitions":
@@ -285,7 +286,7 @@ class _Reader:
 
     def __init__(self, held: Held, one: dict, dialect: str | None, con: object) -> None:
         self.held, self.one, self.dialect, self.con = held, one, dialect, con
-        self.query = Statement(con)
+        self.query = Statement(con, held.clock(one))
         self.tables: dict[str, object] = {}
 
     def sql(self, item: Mapping) -> object:
@@ -319,6 +320,7 @@ class _Reader:
         key = dim["entity"]
         times = [value for name, value in (validity or {}).items() if name != "given" and value]
         _check_has(dim, held, [key, *(one["column"] for one in dim["properties"]), *times])
+        held = held.filter(held[key].notnull())  # it would match no row
         taken = {*names, *(VALIDITY if validity else ())} & {*table.columns}
         if taken:
             faulty(
@@ -337,7 +339,7 @@ class _Reader:
         else:
             since, until = (self.query.instant(held[validity[name]]) for name in VALIDITY)
         right = held.select(
-            held[key], valid_from=since, valid_to=until.coalesce(ibis.literal(FAR)), **columns
+            held[key], valid_from=since, valid_to=until.coalesce(like(FAR, until)), **columns
         )
         spans = ibis.window(group_by=right[key], order_by=[right.valid_from, right.valid_to])
         before = right.mutate(

@@ -12,6 +12,7 @@ from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.observational import clusters, estimate
 from incr.observational.sensitivity import Sensitivity as Sensitivity
+from incr.observational.sensitivity import SensitivityRow as SensitivityRow
 from incr.observational.sensitivity import sensitivity as sensitivity
 from incr.spec import Spec
 

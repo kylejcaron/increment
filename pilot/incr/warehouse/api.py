@@ -19,7 +19,7 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import triggered
+from incr.reading import told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
@@ -29,11 +29,13 @@ from incr.table_checks import (
     check_uptake_days,
     gap_routes,
     refuse_copy,
+    refuse_split,
     refuse_uptake,
+    value_routes,
 )
 from incr.warehouse.exposures import DAY, LATEST, Exposures
 from incr.warehouse.measure import UNDEFINED
-from incr.warehouse.statement import Statement, check_column, word
+from incr.warehouse.statement import Statement, check_column, check_spelling, word
 from incr.warehouse.sums import Sums, account, number, requests
 from incr.warehouse.units import (
     Units,
@@ -247,11 +249,11 @@ class _Source:
                 details={"units": rows},
             )
         if self.fact["split"] and self.spec.design.kind != "observational":
-            route = f"every cluster of {self.cluster!r} in one arm or without cluster="
-            details = {"clusters": self.fact["split"]}
-            refuse(
-                "split_cluster", field="cluster", value=self.cluster, route=route, details=details
+            arm = f"arms=ibis._[{self.columns['arm']!r}].nunique()"
+            find = (
+                f"<the table>.group_by({self.cluster!r}).aggregate({arm}).filter(ibis._.arms > 1)"
             )
+            refuse_split(self.cluster, self.fact["split"], find)
 
     def check_gaps(self) -> None:
         """Refuse a covariate without a value or a rule for it, for a unit that a metric counts."""
@@ -345,6 +347,7 @@ class _Table(_Source):
             check_column(role, name, data)
         for name in self.by:
             check_column("by", name, data)
+        check_spelling("metrics", self.named())
         for metric in self.metrics:
             for name in metric.columns:
                 check_column("metrics", name, data)
@@ -387,7 +390,9 @@ class _Table(_Source):
             found |= {"units": units.unit.nunique(), "no_unit": units.unit.isnull().sum()}
         if self.uptake is not None:
             took = number(units, self.uptake)
-            found["odd_uptake"] = units.count(where=~took.isin([0.0, 1.0]).coalesce(False))
+            empty = took.isnull() | took.isnan()
+            found["empty_uptake"] = units.count(where=empty)
+            found["odd_uptake"] = units.count(where=~empty & took.notin([0.0, 1.0]))
             if "taken_day" in units.columns:
                 found["apart"] = units.count(where=units.taken_day.isnull() == (took == 1.0))
         facts = units.aggregate(**found)
@@ -409,7 +414,7 @@ class _Table(_Source):
         if fact.get("no_unit"):
             self._lacking("unit", fact["no_unit"], "a unit in every row")
         if self.uptake is not None:
-            refuse_uptake(self.uptake, fact["odd_uptake"])
+            refuse_uptake(self.uptake, fact["odd_uptake"], fact["empty_uptake"])
             if fact.get("apart"):
                 refuse_copy(self.uptake, f"it disagrees with {TAKEN_DAY!r}", fact["apart"])
         self.check_infinite("a number or a null for each infinite {!r}")
@@ -425,14 +430,17 @@ class _Table(_Source):
         for metric in self.metrics:
             for name in metric.measured:
                 if metric.missing == "refuse" and (rows := self.total(f"none_{name}")):
-                    ways = [written(metric, f"missing={way!r}") for way in ("zero", "skip")]
-                    self._lacking("metrics", rows, " or ".join(ways), name)
+                    self._lacking("metrics", rows, *value_routes(metric, self.data.columns), name)
         self.check_binary()
         self.check_clusters()
 
-    def _lacking(self, role: str, rows: int, route: str, name: str | None = None) -> None:
-        value = name or self.columns[role]
-        refuse("missing_values", field=role, value=value, route=route, details={"rows": rows})
+    def _lacking(
+        self, role: str, rows: int, route: str, reason: str | None = None, name: str | None = None
+    ) -> None:
+        value, details = name or self.columns[role], {"rows": rows}
+        refuse(
+            "missing_values", field=role, value=value, route=route, reason=reason, details=details
+        )
 
     def arms(self, word: str = "assigned") -> Arms:
         mixed = None if self.spec.unit is None else 0
@@ -469,9 +477,9 @@ class _Exposed(_Source):
                 reason = "in a warehouse the window is the measure's"
                 value = getattr(metric, name)
                 refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
-        if metric.missing != "refuse":
-            route = f"missing={metric.missing!r} on the measure, without missing= on the metric"
-            reason = "a unit without rows has a value already; a null is a row's"
+        if metric.missing == "zero":  # "skip" is what is done anyway
+            route = "missing='zero' on the measure, without missing= on the metric"
+            reason = "a unit without events counts as 0 already, and an open window is no 0"
             refuse(
                 "conflicting_option",
                 field="missing",
@@ -516,11 +524,15 @@ class _Exposed(_Source):
         found = seen.aggregate(
             seen=seen.count(), mixed=seen.mixed.sum(), unassigned=seen.unassigned.sum()
         )
-        about = {"first_day": units.start_day.min()}
+        about = {"first_day": units.start_day.min(), "last_day": units.start_day.max()}
         if self.cluster is not None:
             about["relabelled"] = units.count(where=units.labels > 1)
             found = found.cross_join(_split(units))
         found = found.cross_join(units.aggregate(**about))
+        early = self.found.first.exposed_day < ibis.literal(self.data.start)
+        found = found.cross_join(self.found.first.aggregate(early=early.sum()))
+        for at, rows in self.found.matched.items():
+            found = found.cross_join(rows.aggregate(**{f"matched_{at}": rows.count()}))
         return found.cross_join(self.found.loaded)
 
     def by_day(self, trend: str) -> object:
@@ -539,6 +551,13 @@ class _Exposed(_Source):
             route = "start=, end= and exposures that hold this experiment's units"
             refuse("too_few_arms", field="start", value=said.start, route=route, reason=reason)
         self.check_arms()
+        for at in self.found.matched:
+            if fact[f"last_{at}"] is not None and not fact[f"matched_{at}"]:
+                name, unit = name_of(self.found.sources[at].table), said.unit
+                reason = f"no event in {name!r} is of an enrolled unit, now or ever"
+                route = f"events whose {unit!r} is spelled as in the exposures, or without the "
+                route += "measures of that table"
+                refuse("invalid_option", field="unit", value=unit, route=route, reason=reason)
         self.check_infinite("events with finite numbers for the measure {!r}")
         self.check_binary()
         silent = [arm for arm, units in self.by_arm("used").items() if not units]
@@ -547,7 +566,16 @@ class _Exposed(_Source):
                 "a trigger that no unit of an arm fires is the treatment, not a choice of units"
             )
             route = "without trigger= or a trigger that fires in every arm"
-            refuse("too_few_arms", field="trigger", value=silent[0], route=route, reason=reason)
+            seen = fact[f"edge_{self.found.source(said.trigger)}"]
+            details = {"last_day_of_trigger": str(seen)}
+            refuse(
+                "too_few_arms",
+                field="trigger",
+                value=silent[0],
+                route=route,
+                reason=reason,
+                details=details,
+            )
 
     def arms(self, word: str = "assigned") -> Arms:
         fact = self.fact
@@ -595,8 +623,14 @@ class _Exposed(_Source):
         fact, found = self.fact, []
         apart = {name: int(fact[name] or 0) for name in ("mixed", "unassigned")}
         if any(apart.values()):
-            message = "units with rows of two arms, or of none, are left out"
+            message = f"units left out: {apart['mixed']:,} with rows of two arms, "
+            message += f"{apart['unassigned']:,} without an arm"
             found.append(Note("conflicting_units", message, details=apart))
+        if early := int(fact["early"] or 0):
+            message = (
+                f"{early:,} units were exposed before {self.data.start} already, and are left out"
+            )
+            found.append(Note("exposed_before_start", message, details={"units": early}))
         units = self.by_arm("used")
         for m, one in enumerate(self.asked):
             left = self.by_arm(f"open{m}")
@@ -607,10 +641,58 @@ class _Exposed(_Source):
                 details = {"left_out": left, "units": units}
                 found.append(Note("window_not_over", message, one.metric.name, details=details))
         for name, measure in self.found.windows.items():
-            if fact[f"last_{self.found.source(measure)}"] is None:
-                message = f"the events table of {name!r} has no rows, so every unit counts as none"
+            if not self.total(f"events_{name}"):
+                empty = fact[f"last_{self.found.source(measure)}"] is None
+                message = f"no event of {name!r} falls into its days for any unit"
+                if empty:
+                    message = f"the events table of {name!r} has no rows, so no day of it is over"
                 found.append(Note("no_events", message, details={"measure": name}))
-        return tuple(found)
+            if measure.missing == "skip" and (events := int(self.total(f"skipped_{name}"))):
+                message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
+                details = {"measure": name, "column": measure.column, "events": events}
+                found.append(Note("events_skipped", message, details=details))
+        return (*found, *self._ending())
+
+    def _ending(self) -> list[Note]:
+        """What each table's days do to the units: where it stops, and dates without a time."""
+        fact, said, found = self.fact, self.data, []
+        for at, events in enumerate(self.found.sources):
+            name = name_of(events.table)
+            outcomes = [
+                one
+                for one in self.found.measures.values()
+                if self.found.source(one) == at and is_outcome(one)
+            ]
+            last, edge = fact[f"last_{at}"], fact[f"edge_{at}"]
+            if later := int(fact[f"future_{at}"] or 0):
+                message = (
+                    f"{later:,} events in {name!r} are of days that are not here yet, and are "
+                )
+                message += "left out"
+                found.append(
+                    Note("events_in_future", message, details={"table": name, "events": later})
+                )
+            ends = [
+                said.observed_through
+                if one.after is None
+                else min(said.observed_through, fact["last_day"] + timedelta(days=one.last))
+                for one in outcomes
+                if said.observed_through != LATEST and fact["last_day"]
+            ]
+            if last and ends and edge < max(ends):
+                message = (
+                    f"the last event in {name!r} is of {last}, so its days count up to {edge} "
+                )
+                message += f"and not to {said.observed_through}"
+                details = {"table": name, "last_event": str(last), "last_day": str(edge)}
+                found.append(Note("events_end_early", message, details=details))
+            if outcomes and (self.found.dated[at] or self.found.dated_start):
+                message = (
+                    f"events in {name!r} on the day of exposure all count as after it: a date "
+                )
+                message += "has no time"
+                found.append(Note("exposure_day_whole", message, details={"table": name}))
+        return found
 
     def rows(self) -> tuple[pa.Table, Spec]:
         if self.spec.trend is not None:
@@ -654,7 +736,7 @@ class _Exposed(_Source):
         return replace(
             found,
             arms=arms,
-            notes=(*self.notes(), *found.notes),
+            notes=told_once((*self.notes(), *found.notes), clustered=arms.clusters is not None),
             backend=None,
             source=self.source(),
             trigger=triggered(self.trigger(), arms),

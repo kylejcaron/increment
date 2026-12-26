@@ -507,10 +507,11 @@ def _exact_row(
         return Row(key=key, method="exact", scale="diff", reason="beyond_exact_test")
     x_c, n_c, x_t, n_t = pair.counts
     point, se, *ends = difference(pair.counts, spent)
-    if known := found.point is not None:
-        reason = "one_sided" if found.upper is None else None
-    else:  # no conversion in control: the lifts not rejected have a lower end and no point
+    known, reason = found.point is not None, None
+    if not known:  # no conversion in control: the lifts not rejected have a lower end and no point
         reason = "nonpositive_mean"
+    elif not on_diff and None in (found.lower, found.upper):  # the difference shows both its ends
+        reason = "one_sided"
     row = Row(
         key=key,
         method="exact",

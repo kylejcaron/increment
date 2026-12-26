@@ -34,22 +34,25 @@ active_later     treatment  0.8415   0.8997     0.0691  0.0426        0.1014    
 
 A user whose window is not over by the last day in the table is left out of that metric. With a window that ends, every user counted had the same number of days; `band=7` has no end, and who entered earlier had more days to come back. A note says so when more than one in ten is left out.
 
-**Watch it develop**
+**Watch it develop, by calendar day**
 
 ```python
-incr.analyze(daily, people, metrics=[incr.mean("spent")], trend="cumulative").to_frame()[["date", "effect", "effect_lower", "effect_upper", "finding"]].tail(2)
+watched = incr.analyze(daily, people, metrics=[incr.mean("spent")], trend="cumulative").to_frame()
+watched[["date", "control", "treatment", "effect_lower", "effect_upper", "finding"]].tail(2)
 ```
 ```text
-shape: (2, 5)
-┌────────────┬──────────┬──────────────┬──────────────┬────────────┐
-│ date       ┆ effect   ┆ effect_lower ┆ effect_upper ┆ finding    │
-│ ---        ┆ ---      ┆ ---          ┆ ---          ┆ ---        │
-│ date       ┆ f64      ┆ f64          ┆ f64          ┆ str        │
-╞════════════╪══════════╪══════════════╪══════════════╪════════════╡
-│ 2025-03-30 ┆ 0.142443 ┆ 0.10596      ┆ 0.180129     ┆ monitoring │
-│ 2025-03-31 ┆ 0.143844 ┆ 0.10736      ┆ 0.181531     ┆ monitoring │
-└────────────┴──────────┴──────────────┴──────────────┴────────────┘
+shape: (2, 6)
+┌────────────┬───────────┬───────────┬──────────────┬──────────────┬────────────┐
+│ date       ┆ control   ┆ treatment ┆ effect_lower ┆ effect_upper ┆ finding    │
+│ ---        ┆ ---       ┆ ---       ┆ ---          ┆ ---          ┆ ---        │
+│ date       ┆ f64       ┆ f64       ┆ f64          ┆ f64          ┆ str        │
+╞════════════╪═══════════╪═══════════╪══════════════╪══════════════╪════════════╡
+│ 2025-03-30 ┆ 23.087177 ┆ 26.375784 ┆ 0.10596      ┆ 0.180129     ┆ monitoring │
+│ 2025-03-31 ┆ 23.164282 ┆ 26.49633  ┆ 0.10736      ┆ 0.181531     ┆ monitoring │
+└────────────┴───────────┴───────────┴──────────────┴──────────────┴────────────┘
 ```
+
+For a chart with a line for each arm, `to_frame(detail="full")` has `control` and `treatment` with their intervals. For days since joining instead of calendar days, make one metric per day: `[incr.mean("spent", days=k, name=f"through day {k}") for k in range(1, 8)]`.
 
 | `trend=` | A day's row uses |
 |---|---|
@@ -58,6 +61,37 @@ shape: (2, 5)
 | `"completed"` | everything up to that day, of the users whose window is over by then |
 
 Every such row reads `monitoring`: it is for watching and concludes nothing, because looking every day would find something by chance. To stop early, plan [looks](looks.md).
+
+**Draw two lines by calendar day.** Both averages are in the table. In pandas `watched.plot(x="date", y=["control", "treatment"])` draws them; polars wants a row for each point:
+
+```python
+lines = watched.unpivot(["control", "treatment"], index="date", variable_name="average", value_name="spent")
+chart = lines.plot.line(x="date", y="spent", color="average")
+```
+
+With several treatment arms there is a row per day and arm, so filter to one `arm` first.
+
+**Draw two lines by days since joining.** Count the metric over a window of every length; `days=1` is the day of exposure alone:
+
+```python
+windows = [incr.mean("spent", days=days, name=str(days)) for days in range(1, 8)]
+since = incr.analyze(daily, people, metrics=windows).to_frame()
+since = since.select(pl.col("metric").cast(pl.Int64).alias("days"), "control", "treatment", "effect_lower", "effect_upper")
+since.tail(2)
+```
+```text
+shape: (2, 5)
+┌──────┬───────────┬───────────┬──────────────┬──────────────┐
+│ days ┆ control   ┆ treatment ┆ effect_lower ┆ effect_upper │
+│ ---  ┆ ---       ┆ ---       ┆ ---          ┆ ---          │
+│ i64  ┆ f64       ┆ f64       ┆ f64          ┆ f64          │
+╞══════╪═══════════╪═══════════╪══════════════╪══════════════╡
+│ 6    ┆ 12.086526 ┆ 12.66359  ┆ 0.005669     ┆ 0.091581     │
+│ 7    ┆ 12.937635 ┆ 13.65155  ┆ 0.013683     ┆ 0.098379     │
+└──────┴───────────┴───────────┴──────────────┴──────────────┘
+```
+
+`since` draws like `watched`, with `days` in place of `date`. A user counts in a window only once it is over, so the long windows can rest on fewer users: leave out who joined in the last week to follow the same users along the line. The seven rows are one picture and no seven tests: decide on one window, named beforehand.
 
 **What the table must hold**
 

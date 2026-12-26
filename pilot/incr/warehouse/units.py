@@ -4,7 +4,7 @@ Section numbers are those of pilot/features/warehouse_reader/method.md.
 """
 
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import and_, or_
 
@@ -18,11 +18,12 @@ from incr.spec import Spec
 from incr.stored import TAKEN_DAY, connection
 from incr.warehouse.exposures import DAY, LATEST, Exposures
 from incr.warehouse.measure import Events, Measure
-from incr.warehouse.statement import Statement, check_column, local_day
+from incr.warehouse.statement import Statement, check_column, check_spelling, local_day
 
 NEVER = date(1, 1, 1)
-ANCHORS = ("exposed", "exposed_day", "start", "start_day", "horizon")
+ANCHORS = ("exposed", "exposed_day", "start", "start_day")
 STATES = {"rows": "sum", "sum": "sum", "low": "min", "high": "max"}  # and how days add up
+SLACK = timedelta(days=1)  # some clock is that far ahead of UTC: an event later than this is wrong
 
 
 class Units:
@@ -43,6 +44,7 @@ class Units:
     ) -> None:
         self.said, self.names = said, tuple(dict.fromkeys(names))
         self.cluster, self.uptake = cluster, uptake
+        check_spelling("metrics", self.names)
         known = tuple(dict.fromkeys((*said.measures, *said.table.columns, DAY)))
         for name in self.names:
             if name not in known:
@@ -59,9 +61,17 @@ class Units:
             if one.kind != "latest" and name != took_up
         }
         self.sources = self._sources()
-        self.query = Statement(connection([said.table, *(one.table for one in self.sources)]))
+        held = connection([said.table, *(one.table for one in self.sources)])
+        self.query = Statement(held, said.offset)
+        # Of a table by date no row says whether it came before an exposure of the same day.
+        self.dated = [one.table[one.time].type().is_date() for one in self.sources]
+        self.dated_log = said.table[said.exposed].type().is_date()
+        self.dated_start = self.dated_log
+        if said.trigger is not None:
+            self.dated_start |= self.dated[self.source(said.trigger)]
         self.loaded = self._loaded()
         self.seen, self.enrolled = self._enrolled()
+        self.matched: dict[int, object] = {}  # by table with a window: its rows of enrolled units
         self.days = [self._days(at) for at in range(len(self.sources))]
         self.table = self._units()
 
@@ -71,8 +81,6 @@ class Units:
         """The events tables behind the measures, each once."""
         found: dict[tuple, Events] = {}
         wanted = [*self.measures.values(), *filter(None, [self.said.trigger])]
-        if self._open_ended:  # the last day is that of every measure declared (§2.3)
-            wanted += self.said.measures.values()
         for measure in wanted:
             found.setdefault((measure.events.table.op(), measure.events.time), measure.events)
         return list(found.values())
@@ -82,45 +90,48 @@ class Units:
         sought = measure.events.table.op(), measure.events.time
         return [(one.table.op(), one.time) for one in self.sources].index(sought)
 
-    @property
-    def _open_ended(self) -> bool:
-        """Whether nothing but the events says when the observation ends."""
-        return self.said.observed_through == LATEST and self.said.observation_end is None
-
     def _loaded(self) -> object:
-        """One row: the last day that counts, and for each table the day of its last row and the day
-        up to which a window on it can be judged (§2.3).
+        """One row: for each table the day of its last row, and the last day it is complete, through
+        which its rows count and a window on it can be over (§2.3); `horizon` is the latest of these.
         """
         said, found = self.said, []
-        outcomes = [one for one in said.measures.values() if is_outcome(one)]
+        through = None if said.observed_through == LATEST else said.observed_through
+        # Rows of a later day are mistakes, and would make the table look complete.
+        today = (datetime.now(UTC) + said.offset + SLACK).date()
+        today = ibis.literal(max(today, through) if through else today)
         for at, events in enumerate(self.sources):
             day = local_day(self.query.instant(events.table[events.time]), said.offset)
-            last = {f"last_{at}": day.max()}
-            if self._open_ended:
-                fits = [_counts(one, events.table) for one in outcomes if self.source(one) == at]
-                last[f"seen_{at}"] = day.max(where=reduce(or_, fits, ibis.literal(False)))
+            last = {f"last_{at}": day.max(where=day <= today), f"future_{at}": (day > today).sum()}
             found.append(self.query.step(f"loaded_{at}", events.table.aggregate(**last)))
-        found = found or [ibis.literal(0).name("no_events").as_table()]
+        if not found:
+            return self.query.step(
+                "loaded", ibis.literal(through, "date").name("horizon").as_table()
+            )
         one = reduce(lambda left, right: left.cross_join(right), found)
-        if self._open_ended:
-            never = ibis.literal(NEVER)  # not every warehouse's GREATEST passes over a null
-            seen = [one[f"seen_{at}"].coalesce(never) for at in range(len(self.sources))]
-            horizon = (ibis.greatest(*seen) if seen else never).nullif(never)
-        else:
-            horizon = ibis.literal(said.observation_end or said.observed_through)
-        judged = {f"edge_{at}": horizon for at in range(len(self.sources))}
-        if said.observed_through == LATEST:
-            judged = {
-                f"edge_{at}": ibis.least(horizon, one[f"last_{at}"].coalesce(horizon))
-                for at in range(len(self.sources))
-            }
-        return self.query.step("loaded", one.mutate(horizon=horizon, **judged))
+        edges = {f"edge_{at}": self._complete(one[f"last_{at}"]) for at in range(len(found))}
+        one = self.query.step("complete", one.mutate(**edges))
+        never = ibis.literal(NEVER)  # not every warehouse's GREATEST passes over a null
+        horizon = ibis.greatest(*(one[name].coalesce(never) for name in edges)).nullif(never)
+        return self.query.step("loaded", one.mutate(horizon=horizon))
+
+    def _complete(self, last: object) -> object:
+        """The last day that is over in a table whose last row is of a day. The day a table stops on
+        may be a part of one, unless the user says that it is whole.
+        """
+        said, before = self.said, _days_later(last, -1)
+        if said.observed_through != LATEST:
+            through = ibis.literal(said.observed_through)
+            return ibis.ifelse(last >= through, through, before)
+        if said.observation_end is None:
+            return before
+        ends = ibis.literal(said.observation_end)
+        return ibis.ifelse(before > ends, ends, before)
 
     # Who is enrolled
 
     def _enrolled(self) -> tuple[object, object]:
-        """The units seen in the enrolment window, and those of them in one arm, each with its first
-        exposure and the instant its outcomes start (§2.1).
+        """The units first seen in the enrolment window, and those of them in one arm, each with its
+        first exposure and the instant its outcomes start (§2.1).
         """
         said, log, step = self.said, self.said.table, self.query.step
         own = {
@@ -132,9 +143,9 @@ class Units:
         at = self.query.instant(log[said.exposed])
         log = step("log", log.select(unit=log[said.unit], arm=log[said.arm], exposed=at, **own))
         day = local_day(log.exposed, said.offset)
-        inside = [log.unit.notnull(), day >= ibis.literal(said.start)]
-        inside += [] if said.end is None else [day <= ibis.literal(said.end)]
-        log = step("exposures", log.filter(*inside))
+        known = [log.unit.notnull(), log.exposed.notnull()]
+        known += [] if said.end is None else [day <= ibis.literal(said.end)]
+        log = step("exposures", log.filter(*known))
         found = {
             "arm": log.arm.min(),
             "mixed": log.arm.nunique() > 1,
@@ -147,7 +158,10 @@ class Units:
             first = log.join(units.select("unit", "exposed"), ["unit", "exposed"])
             values = {name: first[name].min() for name in own}
             units = _joined(units, step("first_rows", first.group_by("unit").aggregate(**values)))
-        seen = step("seen", units.mutate(exposed_day=local_day(units.exposed, said.offset)))
+        self.first = step(
+            "first_days", units.mutate(exposed_day=local_day(units.exposed, said.offset))
+        )
+        seen = step("seen", self.first.filter(self.first.exposed_day >= ibis.literal(said.start)))
         units = seen.filter(~seen.mixed, ~seen.unassigned).drop("mixed", "unassigned")
         units = units.cross_join(self.loaded)
         if said.trigger is None:
@@ -159,10 +173,10 @@ class Units:
 
     def _triggered(self, units: object) -> object:
         """When each unit's trigger first fired, at or after its exposure (§2.6)."""
-        rows = self._rows("trigger", self.said.trigger)
-        found = rows.join(units.select("unit", "exposed", "horizon"), "unit")
+        rows, at = self._rows("trigger", self.said.trigger), self.source(self.said.trigger)
+        found = rows.join(units.select("unit", "exposed", "exposed_day", edge=f"edge_{at}"), "unit")
         day = local_day(found["at"], self.said.offset)
-        found = found.filter(found["at"] >= found.exposed, day <= found.horizon)
+        found = found.filter(~self._before(at, found, day), day <= found.edge)
         return self.query.step(
             "triggered", found.group_by("unit").aggregate(start=found["at"].min())
         )
@@ -189,6 +203,7 @@ class Units:
         on both sides; `after` tells them apart.
         """
         measures = {name: one for name, one in self.windows.items() if self.source(one) == at}
+        apart = [name for name, one in measures.items() if one.kind == "distinct"]
         if not measures:
             return None
         events, step = self.sources[at], self.query.step
@@ -198,17 +213,19 @@ class Units:
             if one.column is not None:
                 value = table[one.column]
                 columns[f"null_{name}"] = value.isnull()
-                if one.kind not in ("count", "occurred"):
-                    value = value.cast("int8") if value.type().is_boolean() else value
-                    columns[f"value_{name}"] = value.cast("float64")
+                if one.kind == "distinct":
+                    columns[f"value_{name}"] = value
+                elif one.kind not in ("count", "occurred"):
+                    columns[f"value_{name}"] = as_float(value)
         at_ = self.query.instant(table[events.time])
         rows = step(f"events_{at}", table.select(unit=table[self.said.unit], at=at_, **columns))
-        rows = rows.join(self.enrolled.select("unit", *ANCHORS), "unit")
-        rows = rows.mutate(day=local_day(rows["at"], self.said.offset))
-        rows = rows.filter(
-            (rows["at"] < rows.exposed) | ((rows["at"] > rows.start) & (rows.day <= rows.horizon))
-        )
-        after = rows["at"] > rows.start
+        rows = rows.join(self.enrolled.select("unit", *ANCHORS, edge=f"edge_{at}"), "unit")
+        rows = step(f"own_{at}", rows.mutate(day=local_day(rows["at"], self.said.offset)))
+        self.matched[at] = rows
+        whole = self.dated[at] or self.dated_start
+        before = self._before(at, rows, rows.day)
+        after = ~before & (rows.day >= rows.start_day if whole else rows["at"] > rows.start)
+        rows = rows.filter(before | (after & (rows.day <= rows.edge)))
         since = ibis.ifelse(
             after,
             rows.day.delta(rows.start_day, unit="day"),
@@ -216,20 +233,45 @@ class Units:
         )
         rows = step(f"dated_{at}", rows.select("unit", *columns, after=after, since=since))
         rows = rows.filter(reduce(or_, [_inside(one, rows) for one in measures.values()]))
+        if apart:
+            rows = step(f"marked_{at}", rows.mutate(**self._first_of_value(rows, apart)))
         found = {}
         for name, one in measures.items():
             fits = rows[f"fits_{name}"]
             if one.column is not None:
                 gone = rows[f"null_{name}"]
-                if one.missing == "refuse":
-                    found[f"gaps_{name}"] = rows.count(where=fits & gone)
+                if one.missing != "zero":
+                    word = "gaps" if one.missing == "refuse" else "skipped"
+                    found[f"{word}_{name}"] = rows.count(where=fits & gone)
                 fits = fits if one.missing == "zero" else fits & ~gone
             found[f"rows_{name}"] = rows.count(where=fits)
-            if f"value_{name}" in columns:
+            if one.kind == "distinct":
+                found[f"sum_{name}"] = rows.count(where=rows[f"new_{name}"])
+                found[f"each_{name}"] = rows[f"value_{name}"].nunique(where=fits)
+            elif f"value_{name}" in columns:
                 value = rows[f"value_{name}"].coalesce(0.0)
                 found |= self._summed(name, one, value, fits)
         by_day = rows.group_by("unit", "after", "since").aggregate(**found)
         return step(f"days_{at}", by_day)
+
+    def _before(self, at: int, rows: object, day: object) -> object:
+        """Whether rows of a table came before their unit's exposure; by date, on an earlier day."""
+        if self.dated[at] or self.dated_log:
+            return day < rows.exposed_day
+        return rows["at"] < rows.exposed
+
+    def _first_of_value(self, rows: object, names: Iterable[str]) -> dict[str, object]:
+        """For each measure of different values, whether a row is the first of its unit's window
+        with its value: such rows add up over days, as the numbers of values by day do not.
+        """
+        found = {}
+        for name in names:
+            one, value = self.measures[name], rows[f"value_{name}"]
+            counts = _inside(one, rows) & rows[f"fits_{name}"]
+            counts = counts if one.missing == "zero" else counts & ~rows[f"null_{name}"]
+            same = ibis.window(group_by=[rows.unit, value, counts], order_by=rows.since)
+            found[f"new_{name}"] = counts & (ibis.row_number().over(same) == 0)
+        return found
 
     def _summed(self, name: str, measure: Measure, value: object, fits: object) -> dict:
         """What a measure needs of a day's values."""
@@ -237,8 +279,6 @@ class Units:
             return {f"low_{name}": value.min(where=fits)}
         if measure.kind == "max":
             return {f"high_{name}": value.max(where=fits)}
-        if measure.kind == "distinct" and not is_outcome(measure):  # different values, not totals
-            return {f"sum_{name}": ibis.ifelse(fits, value, ibis.null("float64")).collect()}
         return {f"sum_{name}": self.query.total(value, fits)}
 
     def _units(self) -> object:
@@ -261,20 +301,24 @@ class Units:
                 found = units.exposed_day
             elif name in self.windows:
                 found, counts = self._value(name, units)
-            elif self.uptake and name == self.uptake[0]:
-                found = units[value].cast("float64").coalesce(0.0)
+            elif self.uptake and name == self.uptake[0] and name in self.measures:
+                edge = units[f"edge_{self.source(self.measures[name])}"]
+                left = edge.delta(units.exposed_day, unit="day")
+                counts &= (left >= (self.uptake[1] or 0)).coalesce(False)
+                found = ibis.ifelse(counts, units[value].coalesce(0.0), _NONE)
             else:
                 found = units[value]
             columns |= {value: found, f"in_{name}": counts}
         columns["settled"] = reduce(
             and_, [columns[f"in_{name}"] for name in self.names], units.counted
         )
-        if self.uptake and self.uptake[1] is not None:
-            days = units.horizon.delta(units.exposed_day, unit="day") + 1
-            columns["settled"] &= (days >= self.uptake[1]).coalesce(False)
+        if self.uptake:  # a unit whose time to take up is not over is in no estimate
+            known = columns[f"in_{self.uptake[0]}"]
+            columns |= {f"in_{name}": columns[f"in_{name}"] & known for name in self.names}
         kept = ["unit", "arm", "exposed", "exposed_day", "start_day", "counted", "horizon"]
         kept += [] if self.cluster is None else ["cluster", "labels"]
-        kept += [name for name in units.columns if name.startswith(("edge_", "gaps_"))]
+        kept += [name for name in units.columns if name.startswith(("edge_", "gaps_", "skipped_"))]
+        columns |= {f"events_{name}": units[f"rows_{name}"].coalesce(0) for name in self.windows}
         if self.uptake:  # a column of the log says it at exposure
             told = "taken_day" in units.columns
             took = columns[f"value_{self.uptake[0]}"].cast("float64") == 1.0
@@ -289,16 +333,12 @@ class Units:
         found = {}
         for name, one in self.windows.items():
             inside = _inside(one, days)
-            for state, add in (*STATES.items(), ("gaps", "sum")):
+            for state, add in (*STATES.items(), ("gaps", "sum"), ("skipped", "sum")):
                 if f"{state}_{name}" not in days.columns:
                     continue
                 held = days[f"{state}_{name}"]
                 if state == "sum" and one.kind != "distinct":
                     total = self.query.total(held, inside)
-                elif state == "sum" and is_outcome(one):
-                    total = held.nunique(where=inside & (days[f"rows_{name}"] > 0))
-                elif state == "sum":
-                    total = held.collect(where=inside).flatten().unique().length()
                 else:
                     total = getattr(held, add)(where=inside)
                 found[f"{state}_{name}"] = total
@@ -310,9 +350,8 @@ class Units:
         """
         measure = self.measures[name]
         if is_outcome(measure):
-            days = units.horizon.delta(units.start_day, unit="day") + 1
-            days = days if measure.after is None else ibis.least(days, measure.after)
             left = units[f"edge_{self.source(measure)}"].delta(units.start_day, unit="day")
+            days = left + 1 if measure.after is None else ibis.least(left + 1, measure.after)
             over = units.counted & (left >= measure.last).coalesce(False)
         else:
             days, over = ibis.literal(measure.pre_days), units.counted
@@ -320,12 +359,14 @@ class Units:
 
     def _latest(self, name: str, measure: Measure) -> object:
         """Each unit's latest value of a column, before its exposure or ever (§2.5)."""
-        rows = self._rows(name, measure)
+        rows = self._rows(f"of_{name}", measure)
         if measure.pre_days is not None:
-            rows = rows.join(self.enrolled.select("unit", "exposed"), "unit")
-            rows = rows.filter(rows["at"] < rows.exposed)
-        last = rows["at"].max().over(ibis.window(group_by=rows.unit))
-        rows = self.query.step(f"{name}_last", rows.filter(rows["at"] == last))
+            rows = rows.join(self.enrolled.select("unit", "exposed", "exposed_day"), "unit")
+            day = local_day(rows["at"], self.said.offset)
+            rows = rows.filter(self._before(self.source(measure), rows, day))
+        rows = self.query.step(f"{name}_past", rows.select("unit", "at", "value"))
+        last = rows.group_by("unit").aggregate(at=rows["at"].max())
+        rows = rows.join(last, ["unit", "at"])
         values = rows.group_by("unit").aggregate(**{f"value_{name}": rows.value.max()})
         return self.query.step(f"{name}_latest", values)
 
@@ -333,13 +374,15 @@ class Units:
         """The units that took up an encouragement: at or after exposure, in whole days of 24 hours
         (§2.7).
         """
-        rows = self._rows(name, measure)
-        rows = rows.join(self.enrolled.select("unit", "exposed", "horizon"), "unit")
-        within, days = [rows["at"] >= rows.exposed], self.uptake[1]
+        rows, at, days = self._rows(f"of_{name}", measure), self.source(measure), self.uptake[1]
+        of = self.enrolled.select("unit", "exposed", "exposed_day", edge=f"edge_{at}")
+        rows = rows.join(of, "unit")
+        day = local_day(rows["at"], self.said.offset)
+        within = [~self._before(at, rows, day), day <= rows.edge]
         if days is not None:
-            within.append(rows["at"] < rows.exposed + ibis.interval(hours=24 * days))
-        if self.said.observed_through != LATEST:
-            within.append(local_day(rows["at"], self.said.offset) <= rows.horizon)
+            timed = rows["at"] < rows.exposed + ibis.interval(hours=24 * days)
+            dated = self.dated[at] or self.dated_log
+            within.append(day.delta(rows.exposed_day, unit="day") < days if dated else timed)
         took = rows.filter(*within).group_by("unit").aggregate(taken=rows["at"].min())
         found = {f"value_{name}": 1.0, "taken_day": local_day(took.taken, self.said.offset)}
         return self.query.step(f"{name}_taken", took.select("unit", **found))
@@ -359,7 +402,7 @@ class Units:
         found = step(f"{trend}_dates", dense.mutate(date=day.cast("timestamp").cast("date")))
         for at, days in enumerate(self.days):
             if days is not None and any(name.startswith("rows_") for name in days.columns):
-                mine = [name for name in days.columns if name.split("_")[0] in STATES]
+                mine = [name for name in days.columns if name.split("_")[0] in (*STATES, "each")]
                 right = days.filter(days.after).select("unit", "since", *mine)
                 found = found.left_join(right, ["unit", "since"], rname="{name}_right")
                 found = found.drop("unit_right", "since_right")
@@ -370,9 +413,10 @@ class Units:
         for name, one in outcomes.items():
             held |= _as_of(name, one, found, None if trend == "daily" else so_far)
         found = step(f"{trend}_so_far", found.mutate(**held))
-        shown = (found.date <= found.horizon).coalesce(False)
-        columns, known = self._takers(found, trend, shown)
+        columns, takers = self._takers(found, trend)
         for name, one in outcomes.items():
+            edge = found[f"edge_{self.source(one)}"]
+            known = takers & (found.date <= edge).coalesce(False)
             days, counts = ibis.literal(1), _within(one, found.since)
             if trend != "daily":
                 end = found.since + 1
@@ -385,13 +429,15 @@ class Units:
             columns |= {f"value_{name}": value, f"in_{name}": known & counts}
         return step(trend, found.mutate(**columns).select(*units.columns, "date"))
 
-    def _takers(self, days: object, trend: str, shown: object) -> tuple[dict, object]:
+    def _takers(self, days: object, trend: str) -> tuple[dict, object]:
         """Who took up by each day, daily too; and the days that count, on which with "completed"
         the time to take up is over as well.
         """
         if not self.uptake:
-            return {}, shown
+            return {}, ibis.literal(True)
         name, within = self.uptake
+        edge = days[f"edge_{self.source(self.measures[name])}"]
+        shown = (days.date <= edge).coalesce(False)
         if trend == "completed" and within is not None:
             shown = shown & (days.date.delta(days.exposed_day, unit="day") >= within)
         took = (days.taken_day <= days.date).coalesce(False).cast("float64")
@@ -399,6 +445,16 @@ class Units:
 
 
 _NONE = ibis.null("float64")
+
+
+def _days_later(day: object, days: int) -> object:
+    """A date some days later. DuckDB makes a timestamp of the two, and Ibis drops a plain cast."""
+    return (day + ibis.interval(days=days)).cast("timestamp").cast("date")
+
+
+def as_float(value: object) -> object:
+    """A number or a truth value as a float."""
+    return (value.cast("int32") if value.type().is_boolean() else value).cast("float64")
 
 
 def is_outcome(measure: Measure) -> bool:
@@ -412,11 +468,11 @@ def value_of(name: str, measure: Measure, table: object, days: object) -> object
     if measure.kind == "count":
         value = rows
     elif measure.kind == "occurred":
-        value = (rows > 0).cast("int8")
+        value = (rows > 0).cast("int32")
     elif measure.kind in ("min", "max"):
         value = table[f"{'low' if measure.kind == 'min' else 'high'}_{name}"].coalesce(0.0)
     else:
-        value = table[f"sum_{name}"].coalesce(0)
+        value = table[f"sum_{name}"].coalesce(0)  # of different values, how many are new
     if measure.kind == "average":
         value = value / rows.nullif(0)
     elif measure.kind == "daily_average":
@@ -434,14 +490,10 @@ def _as_of(name: str, measure: Measure, days: object, window: object) -> dict[st
         column = f"{state}_{name}"
         if column not in days.columns:
             continue
-        value = ibis.ifelse(inside, days[column], ibis.null(days[column].type()))
-        if state == "sum" and measure.kind == "distinct":
-            value = ibis.ifelse(days[f"rows_{name}"] > 0, value, _NONE)
-            if window is None:
-                value = value.notnull().cast("int64")
-            else:
-                value = value.collect().over(window).unique().length()
-        elif window is not None:
+        # On a day alone, its own different values, new or not.
+        held = f"each_{name}" if window is None and f"each_{name}" in days.columns else column
+        value = ibis.ifelse(inside, days[held], ibis.null(days[held].type()))
+        if window is not None:
             value = getattr(value, add)().over(window)
         found[column] = value
     return found
@@ -522,7 +574,10 @@ def unit_table(said: Exposures, spec: Spec | None, keep: Iterable[str]) -> objec
     found = Units(said, names, cluster=cluster, uptake=uptake and (uptake, within))
     units = found.table.filter(found.table.counted)
     _check_copy(found, units)
-    made = {said.unit: units.unit, said.arm: units.arm, said.exposed: units.exposed}
+    if uptake:  # a copy says 0 or 1 of every unit
+        units = units.filter(units[f"in_{uptake}"])
+    made = {said.unit: units.unit, said.arm: units.arm}
+    made |= {said.exposed: units.exposed_day if found.dated_log else units.exposed}
     made |= {DAY: units.exposed_day}
     made |= {TAKEN_DAY: units.taken_day} if uptake else {}
     made |= {cluster: units.cluster} if cluster else {}

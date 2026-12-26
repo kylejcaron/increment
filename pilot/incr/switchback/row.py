@@ -174,13 +174,13 @@ def few_events(panel: Panel, measure: Measure, arm: str) -> Iterable[Note]:
         yield Note("few_events", message, measure.name, arm, details=details)
 
 
-def gap_note(metric: Metric, arm: str, gap: Gap, units: int) -> Note:
-    """Where a metric lacks a measurement; the unit goes by its place among the labels."""
+def gap_note(metric: Metric, arm: str, gap: Gap, panel: Panel) -> Note:
+    """Where a metric lacks a measurement."""
     count = "1 step that counts has" if gap.steps == 1 else f"{gap.steps} steps that count have"
     message = (
-        f"{count} no value under {arm!r}, the first of unit {gap.unit + 1} of {units} in label "
-        f"order, cycle {gap.cycle}, period {gap.period}, step {gap.step}"
+        f"{count} no value under {arm!r}, the first of {panel.units[gap.unit]!r} in "
+        f"cycle {gap.cycle}, period {gap.period}, step {gap.step}"
     )
-    if metric.kind != "ratio" and metric.missing != "zero":
+    if metric.missing != "zero":
         message += "; if the data has a row only where something happened, missing='zero' says so"
     return Note("unobserved_response", message, metric.name, details={"arm": arm, **gap._asdict()})

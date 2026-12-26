@@ -160,11 +160,9 @@ class Words:
     def meaning(self, row: "ResultRow") -> str | None:
         """What a row's conclusion says of its metric; None where the label says it all."""
         margin = self.margin(row.metric)
+        if row.finding == "worse" and self.null(row):
+            return "The whole interval lies beyond the margin: more is lost than the plan allows."
         if self.adverse(row):
-            if self.null(row):
-                return (
-                    "The whole interval lies beyond the margin: more is lost than the plan allows."
-                )
             return "The whole interval lies on the bad side."
         if row.finding == "no_worse":
             return "Any loss is within its margin. That is no proof of a gain."

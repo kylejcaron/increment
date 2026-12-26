@@ -20,7 +20,7 @@ from incr.errors import check_choice, check_count, check_text
 from incr.switchback import declare
 from incr.switchback.declare import LAWS, Declared, arm_label, chosen, keep, named
 from incr.switchback.numeric import SPLIT_FLOOR, split_p
-from incr.switchback.panel import check_quotas, coded, labels, need, numbered
+from incr.switchback.panel import check_quotas, coded, known_units, labels, need, numbered
 from incr.switchback.types import Law, Panel, refuse
 from incr.tables import BACKENDS
 
@@ -139,7 +139,7 @@ class Schedule:
         gone = log[self.arm].is_null().to_numpy()
         lacking = np.ones(math.prod(shape), bool)
         lacking[place[~gone]] = False
-        check_whole(lacking.reshape(shape))
+        check_whole(lacking.reshape(shape), self.units)
         found, arm = labels(log[self.arm], "arm")
         law = self.resolved(found)
         arms = np.empty(math.prod(shape), np.int8)
@@ -151,12 +151,13 @@ class Schedule:
         """The place of each row of the log among all periods; each at most once."""
         found, unit = labels(log[self.unit], "unit")
         known = {label(name): place for place, name in enumerate(self.units)}
+        known_units("invalid_schedule", "log", found, list(known))
         unit = np.array([known.get(name, -1) for name in found], np.int64)[unit] if found else unit
         cycle = numbered(log[self.cycle], "cycle")
         period = np.zeros_like(cycle)
         if self.period in log.columns:
             period = numbered(log[self.period], "period")
-        off = (unit < 0) | (cycle < 0) | (cycle >= self.cycles) | (period < 0)
+        off = (cycle < 0) | (cycle >= self.cycles) | (period < 0)
         off |= period >= self.law.periods
         place = (unit * self.cycles + cycle) * self.law.periods + period
         check_log(int(off.sum()), len(place) - len(np.unique(place)))
@@ -279,9 +280,9 @@ def roster(units: object) -> tuple[str, ...] | tuple[int, ...]:
 
 
 def check_log(off: int, repeated: int) -> None:
-    """Refuse a log with rows off the declared units, cycles and periods, or with repeated ones."""
+    """Refuse a log with rows off the declared cycles and periods, or with repeated ones."""
     if off or repeated:
-        reason = "the log leaves the declared units, cycles or periods, or repeats one of them"
+        reason = "the log leaves the declared cycles or periods, or repeats one of them"
         route = "log=<one row per declared unit, cycle and period>"
         details = {"off_schedule": off, "repeated": repeated}
         value = off + repeated
@@ -295,11 +296,12 @@ def check_log(off: int, repeated: int) -> None:
         )
 
 
-def check_whole(lacking: np.ndarray) -> None:
+def check_whole(lacking: np.ndarray, units: Sequence[object]) -> None:
     """Refuse a log that does not say the arm of every period; `lacking` marks the ones it omits."""
     if lacking.any():
         unit, cycle, period = map(int, np.argwhere(lacking)[0])
-        reason = "the log has no arm for a declared period: the first is named here"
+        more = f", and of {lacking.sum() - 1:,} more periods" if lacking.sum() > 1 else ""
+        reason = f"it lacks the arm of {units[unit]!r} in cycle {cycle}, period {period}{more}"
         route = "log=<the arm of every unit, cycle and period>"
         details = {"unit": unit, "cycle": cycle, "period": period}
         value = int(lacking.sum())

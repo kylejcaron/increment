@@ -6,7 +6,7 @@ Section numbers are those of pilot/features/warehouse_defs/method.md.
 import math
 import re
 from collections.abc import Iterator, Mapping
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from incr.errors import refuse
 from incr.warehouse.files import SECTIONS, Faults, Item
@@ -144,6 +144,9 @@ class Held:
             blame(faults, item, f"there is no fact {ref['fact']!r}")
             return
         source, fact = self.facts[ref["fact"]]
+        if "aggregation" in ref and "aggregation" not in ref["given"] and fact["column"]:
+            reason = f"the fact {ref['fact']!r} has the column {fact['column']!r}, so aggregation: "
+            blame(faults, item, f"{reason}says what is made of it, such as sum or count")
         if ref.get("aggregation", "count") != "count" and fact["column"] is None:
             blame(faults, item, f"the fact {ref['fact']!r} has no column to aggregate")
         known = self.properties(source)
@@ -262,6 +265,13 @@ class Held:
         if len(zoned) > 1:
             fault("start, end and observation_end all have an offset, or none has")
             return
+        for name, value in edges.items():
+            if value is None:
+                continue
+            clock = value if value.tzinfo is None else value.astimezone(timezone(offset))
+            last = name != "start" and (clock.hour, clock.minute) == (23, 59)
+            if (clock.hour, clock.minute, clock.second) != (0, 0, 0) and not last:
+                fault(f"{name} is a whole day, and has a time of day")
         days = {name: local(value, offset) for name, value in edges.items() if value is not None}
         if "observation_end" in days and "end" not in days:
             fault("observation_end needs an end")
@@ -301,6 +311,9 @@ class Held:
             wrong = looks["expected_decision_sample_size"] if exact else looks["baseline_rate"]
             if wrong is not None or (exact and looks["adjustments"]):
                 blame(faults, one, f"an option of inference does not go with {looks['kind']}")
+            if not exact and looks["expected_decision_sample_size"] is None:
+                reason = "inference: asymptotic_mean needs expected_decision_sample_size, about how"
+                blame(faults, one, f"{reason} many units there will be in all arms together")
             if len(looks["segments"]) > 1:
                 blame(faults, one, "inference takes segments of one column")
         if plan["compliance"] is not None and looks is None:

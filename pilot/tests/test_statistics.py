@@ -55,7 +55,8 @@ def test_two_arms_are_arrays_in_the_tables_order_without_missing_values(library,
     assert seen == {tuple(last): control, (5.0, 7.0): control}
     a, b = result.rows
     assert (a.arm, a.n_control, a.n_treatment) == ("a", 3, len(last))
-    assert b.effect == b.treatment - b.control == pytest.approx(6.0 - 7.0 / 3.0)
+    assert b.effect == pytest.approx(6.0 - 7.0 / 3.0)
+    assert (b.control, b.treatment) == (None, None)  # not the averages of the column
 
 
 def test_a_function_may_change_its_arrays():
@@ -135,7 +136,8 @@ DAILY = pl.DataFrame(
 )
 def test_each_day_has_the_units_exposed_by_then(trend, control, b, a):
     def both(treatment, control):
-        return {"estimate": treatment.sum(), "lower": 0.0, "upper": 99.0, "confidence": 0.5}
+        ends = {"lower": 0.0, "upper": 99.0, "confidence": 0.5}
+        return {"estimate": treatment.sum(), "control": control.sum(), **ends}
 
     metrics = [incr.custom("y", both, name=name, missing="zero") for name in ("own", "again")]
     days = {"unit": "user", "date": "day", "exposed": "on", "trend": trend}
@@ -144,7 +146,8 @@ def test_each_day_has_the_units_exposed_by_then(trend, control, b, a):
         for arm, expected in (("a", a), ("b", b)):
             rows = [row for row in result.rows if (row.metric, row.arm) == (name, arm)]
             assert [row.effect for row in rows] == expected
-            assert [row.control for row in rows] == control
+            shown = [None if one is None else c for one, c in zip(expected, control, strict=True)]
+            assert [row.control for row in rows] == shown
             assert [row.n_treatment for row in rows] == [int(one is not None) for one in expected]
             assert [row.reason == "no_units" for row in rows] == [one is None for one in expected]
             assert {row.finding for row in rows} == {"monitoring" if trend else "reported"}
@@ -174,6 +177,8 @@ def test_a_day_on_which_no_unit_counts_has_rows_without_numbers():
         (FULL, None),
         ({"estimate": 0.5, "p_value": 0.2}, "not_stated"),
         ({"p_value": 1}, "not_stated"),
+        ({name: FULL[name] for name in FULL if name != "p_value"}, None),
+        ({name: FULL[name] for name in FULL if name != "estimate"}, "not_stated"),
         ({"estimate": Fraction(1, 2), "p_value": np.float32(0.0)}, "not_stated"),
         ({"estimate": 0.5, "p_value": None, "reason": "too few to test"}, "too few to test"),
         ({**FULL, "estimate": 0.0}, None),
@@ -202,11 +207,23 @@ def test_the_row_shows_what_is_stated_and_concludes_nothing(answer, reason):
 def test_a_row_without_an_answer_keeps_its_counts_and_reason(answer, reason):
     row = answered(answer)
     assert (row.effect, row.p_value, row.finding, row.reason) == (None, None, "unavailable", reason)
-    assert (row.n_control, row.n_treatment, row.control) == (3, 2, 7.0 / 3.0)
+    assert (row.n_control, row.n_treatment, row.control) == (3, 2, None)
+
+
+def test_the_arms_show_what_the_function_states():
+    stated = {"control": 0.25, "treatment": 0.75}
+    row = answered(FULL | stated)
+    assert (row.control, row.treatment, row.effect, row.reason) == (0.25, 0.75, 0.5, None)
+    row = answered(stated | {"reason": "too few to test"})
+    assert (row.control, row.treatment, row.effect) == (0.25, 0.75, None)
+    assert (row.finding, row.reason) == ("unavailable", "too few to test")
+    row = answered(FULL | {"control": math.nan})
+    assert (row.control, row.effect, row.reason) == (None, None, "not_finite")
 
 
 def test_numpy_values_become_plain_ones():
     numbers = {name: np.float64(value) for name, value in FULL.items()}
+    numbers |= {"control": np.float64(3.0), "treatment": np.int64(4)}
     row = answered(numbers | {"p_value": np.float32(0.25), "reason": np.str_("why")})
     shown = (row.effect, row.p_value, row.effect_lower, row.effect_upper, row.confidence)
     assert {type(value) for value in (*shown, row.control, row.treatment)} == {float}
@@ -275,6 +292,8 @@ UNUSABLE = [
     ({**FULL, "estimate": -5e-324}, "arms"),
     ({**FULL, "estimate": None, "lower": 2.0}, "arms"),
     ({"lower": 0.0, "upper": 1.0, "confidence": 0.9, "reason": "no estimate"}, "arms"),
+    ({"control": 1.0, "treatment": 2.0}, "arms"),
+    ({**GOOD, "control": "1.5"}, "arms"),
     (GOOD, "units"),
     (["a", "b"], "units"),
     ({"a": GOOD}, "units"),
@@ -290,6 +309,15 @@ def test_an_answer_that_is_none_is_refused(answer, takes):
     error = raised.value
     assert (error.code, error.field, error.value) == ("unusable_statistic", "fn", "own")
     assert error.route
+
+
+def test_a_misspelt_key_is_named_with_the_keys_there_are():
+    with pytest.raises(incr.InvalidArgument) as raised:
+        answered({"estimate": 1.0, "p_val": 0.2})
+    assert "'p_val'" in str(raised.value) and "p_value" in raised.value.route
+    with pytest.raises(incr.InvalidArgument) as raised:
+        answered({f"user{at}": 1.0 for at in range(20)})  # units, which a refusal does not print
+    assert "user" not in str(raised.value)
 
 
 def test_an_error_in_the_function_says_where_and_keeps_the_data_out():

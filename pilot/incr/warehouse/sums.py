@@ -19,6 +19,7 @@ from incr.metrics import Metric
 from incr.moments import Moments, bernoulli
 from incr.segments import MISSING
 from incr.warehouse.statement import Statement
+from incr.warehouse.units import as_float
 
 NONE = ibis.null("float64")
 
@@ -275,9 +276,7 @@ class Sums:
 
 def number(units: object, name: str) -> object:
     """A column's values as floats."""
-    value = units[f"value_{name}"]
-    value = value.cast("int8") if value.type().is_boolean() else value
-    return value.cast("float64")
+    return as_float(units[f"value_{name}"])
 
 
 def account(
@@ -304,6 +303,10 @@ def account(
         found[f"odd_{name}"] = units.count(where=here & value.notin([0.0, 1.0]))
         if f"gaps_{name}" in units.columns:
             found[f"gaps_{name}"] = units[f"gaps_{name}"].sum()
+        if f"events_{name}" in units.columns:
+            found[f"events_{name}"] = units[f"events_{name}"].sum(where=counted)
+        if f"skipped_{name}" in units.columns:
+            found[f"skipped_{name}"] = units[f"skipped_{name}"].sum(where=here)
     for m, one in enumerate(asked):
         on = reduce(and_, [units[f"in_{name}"] for name in one.own], counted)
         found[f"open{m}"] = units.count(where=counted & ~on)

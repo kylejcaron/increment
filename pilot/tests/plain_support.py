@@ -326,6 +326,8 @@ BY_SEGMENT = (
 LABELS = "CORE.md: one rule for labels, in every dataframe library"
 ONE_ROW = "CORE.md: a row without an estimate reads its reason and refuses or hides no other"
 GAP = "ruled: a gap in a covariate without a rule refuses the call, as a gap in an outcome does"
+MARGIN = "$margin"  # an expected row's margin, and whether it is tested in a family
+HARM = "a row whose whole interval lies beyond its margin reads worse; today it is inconclusive"
 UNCHECKED = {
     "integrity.not_checked_missing_declaration",
     "integrity.not_checked_missing_counts",
@@ -342,11 +344,13 @@ AT_A_LEVEL = (
 )
 RULED = "$ruled"  # marks an expected row that a ruling, not today's package, gives
 # Differences a ruling allows: call -> pattern of "field -> new value" -> the ruling.
+CLUSTERS = "results by segment work over clusters; today refuses them"
 DRAWN = "shares without a scheme mean units drawn one by one, so the arm sizes are checked"
 ALLOWED = {
     "refuse.argument_types": {
         r"^result\.unit_none.* -> <no refusal": "API.md: unit is optional; each row is one unit",
     },
+    "refuse.unsupported_options": {r"^result\.cluster_with_breakouts\.": CLUSTERS},
     "design.allocation_scheme": {r"^result\.None\.decision\.reasons": DRAWN},
     "directed.binding_details": {r"^result\.design_and_plan_only\.decision\.reasons": DRAWN},
     "directed.secondaries_reissued": {
@@ -995,6 +999,8 @@ def new_row(row: Mapping, detail: Mapping) -> dict:
         out = {name: row.get(SAME[name]) for name in keys} | {"sensitivity": None}
         return out | {name: row.get(today) for name, today in names.items()}
     out = {name: row.get(today) for name, today in SAME.items()}
+    if row["alternative"] == "less" and number(row["lb"]) == -1.0:
+        out["lift_lower"] = None  # CORE.md: an open end is null; today -100% in an exact row
     split = row["dimension"] is not None or row["ds"] is not None
     out["thin"] = bool(row["low_reliability"]) if split else None
     beside = row["method_role"] == "sensitivity"
@@ -1030,8 +1036,39 @@ def new_row(row: Mapping, detail: Mapping) -> dict:
     if row["excluded"] is not None:  # why a row is empty; its units are counted all the same here
         out |= {name: FREE for name in ("n_control", "n_treatment") if out[name] is None}
         out["thin"] = FREE
+    margin = (
+        ("diff", row["null_abs"]) if row["null_abs"] is not None else ("lift", row["null_lift"])
+    )
+    if number(margin[1]) and row["ds"] is None:
+        out[MARGIN] = (*margin, row["family_q"] is not None or bool(row["dimension"]))
     out[LEVEL] = None if row["abs_alpha"] is None else 1 - number(row["abs_alpha"])
     return out
+
+
+def harmed(row: Mapping, new: Mapping) -> dict:
+    """What a ruling changes in a row whose whole interval lies beyond its margin: it is the other
+    side's test of the same margin, at the row's level or, in a family, at a stricter one."""
+    scale, null, family = row[MARGIN]
+    p, point = number(row["p_value"]), number(row[scale])
+    if point is None and number(row["diff"]):  # no control unit converted: the lift has no end
+        point = math.copysign(math.inf, number(row["diff"]))
+    covers = number(row["confidence"]) or row[LEVEL]
+    level = None if covers is None else 1 - covers
+    if row["finding"] not in ("inconclusive", FREE) or None in (p, point, level):
+        return {}
+    level, higher = level / 2, row["alternative"] == "greater"  # the side that is good
+    beyond = point < number(null) if higher else point > number(null)
+    if new.get("finding") == "worse":
+        used, tail = (1 - number(new["confidence"])) / 2, number(new["p_value"])
+        ruled = beyond and used <= level * (1 + 1e-9) and tail <= used and p >= 1 - used - 1e-9
+        turned = new["alternative"] == ("less" if higher else "greater")
+        if ruled and turned and (family or abs(used - level) < 1e-12):
+            return dict.fromkeys((*AT_A_LEVEL, "p_value", "alternative"), FREE) | {RULED: HARM}
+    exact = "exact" in str(new.get("method"))  # whose two tails do not add up to one
+    near = number(row[f"{scale}_{'upper' if higher else 'lower'}"])  # the end next to the margin
+    clear = near is not None and (near < number(null) if higher else near > number(null))
+    due = row["finding"] != FREE and clear and beyond and not family and not exact
+    return {"finding": "worse"} if due else {}
 
 
 def limited(rows: Mapping) -> tuple[set[str], set[str]]:
@@ -1107,8 +1144,7 @@ class Plain(shared.Unit):
                     out[index]["finding"] = "unavailable"
             if moved and row["family_q"]:
                 fixed = (
-                    "metric",
-                    "arm",
+                    *self.key,
                     *(name for name in EVERY if not name.endswith("er")),
                 )
                 out[index] |= {name: FREE for name in COLUMNS if name not in fixed}
@@ -1127,6 +1163,8 @@ class Plain(shared.Unit):
         """Against the saved verdicts under a ruling: arm sizes that cannot be checked, and nothing
         else, leave the verdict open; today they block."""
         opened = {}
+        for key in self.blocked(saved, new):
+            opened[key] = "block"
         for key, value in saved.items():
             if key.endswith("program.status") and value == "block":
                 start = key.removesuffix("status") + "reason_codes["
@@ -1134,12 +1172,40 @@ class Plain(shared.Unit):
                 if codes and codes <= UNCHECKED:
                     opened[key] = "not_evaluated"
         out = super().compare({**saved, **opened} if opened else saved, new, *more)
-        out.allowed += [(key, OPEN) for key in opened]
+        rules = {"not_evaluated": OPEN, "block": HARM}
+        out.allowed += [(key, rules[verdict]) for key, verdict in opened.items()]
         given = {(getattr(e, "code", None), getattr(e, "field", None)) for e in self.today.errors}
         if ("missing_values", "covariate") in given:
             refused = [item for item in out.mismatches if "<raised InvalidData" in str(item[2])]
             self.waive(out, refused, GAP)
         return out
+
+    def worse(self, saved: Mapping, new: Mapping, case: str) -> set[str]:
+        """The roles of a case that decide and have a row beyond its margin."""
+        found, tables = set(), self._tables(saved)
+        for site, given in self._tables(new).items():
+            if site not in tables or self.table.sub("", site) != case:
+                continue
+            rows, given = tables[site], {self._keys(row): row for row in given.values()}
+            for row in self.expected(saved, site, rows).values():
+                match = given.get(self._keys(row))
+                if match and MARGIN in row and row["dimension"] is None:
+                    found |= {row["role"]} if self.met(row, match).get(RULED) == HARM else set()
+        return found & {"primary", "guardrail"}
+
+    def blocked(self, saved: Mapping, new: Mapping) -> Iterable[str]:
+        """The verdicts that a guardrail beyond its margin blocks, unless a primary has no row."""
+        for key, value in saved.items():
+            verdict = re.match(r"(.*?\.)(decisions\.)?program\.status$", key)
+            if (
+                verdict
+                and value == "not_evaluated"
+                and "guardrail" in self.worse(saved, new, verdict[1])
+            ):
+                start = key.removesuffix("status") + "reason_codes["
+                codes = {code for name, code in saved.items() if name.startswith(start)}
+                if "decision.primary.not_evaluated" not in codes:
+                    yield key
 
     def verdict_moves(self, saved: Mapping, case: str) -> bool:
         """Whether ``NO_BASE`` changes the finding of a primary or a guardrail of this case."""
@@ -1172,6 +1238,8 @@ class Plain(shared.Unit):
                 **row,
                 "selected": FREE,
             }  # it counts in its family, and is never selected
+        if MARGIN in row and row["sensitivity"] is None:
+            row = {**row, **harmed(row, new)}
         level, new_level = row.get(LEVEL), number(new.get("confidence"))
         if row["sensitivity"] is None or level is None:
             return row
@@ -1222,6 +1290,12 @@ class Plain(shared.Unit):
             got = set(values(program + "reason_codes["))
             split = all(row.get("dimension") or row.get("ds") for row in rows.values())
             got -= {"incomplete_scope"} if split else set()  # a reading by segment decides nothing
+            for role in self.worse(saved, new, case):  # a guardrail's is always named
+                if role == "primary" and "primary_inconclusive" not in want:
+                    continue  # another primary, or another arm, won
+                want = (want - {"direction_unspecified"}) | {f"{role}_worse"}
+                other = {f"{role}_inconclusive", f"{role}_unavailable"}
+                want, got = want - other, got - other
             if all(row.get("role") != "primary" for row in rows.values()):
                 want, got = want - NO_PRIMARY, got - NO_PRIMARY
             out.check(f"{case}decision.reasons", sorted(want), sorted(got, key=str))

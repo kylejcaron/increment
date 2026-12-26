@@ -51,13 +51,13 @@ paid_later  new  0.8940   0.8935     -0.0006  -0.0270       0.0243        lift  
 | `incr.measure.count`, `incr.measure.occurred`, `incr.measure.distinct` | how many events; whether any, also in a `band=` of days; how many different values |
 | `incr.measure.latest` | a trait before exposure, such as the plan: for `covariate=` or `by=` |
 
-`days=7` reads the day of exposure and the 6 after it, `pre_days=7` the days before. `where=` keeps some events: `where=payments.table.amount > 20`. No events count as 0; `no_rows="missing"` leaves the user out instead.
+`days=7` reads the day of exposure and the 6 after it, `pre_days=7` the days before. `where=` keeps some events: `where=payments.table.amount > 20`. An event with an empty amount refuses the call; `missing="skip"` on the measure leaves out that event and keeps the user, and a note counts such events; `missing="zero"` counts it as 0. No events count as 0; `no_rows="missing"` leaves the user out instead.
 
 **Three days to get right**
 
-- `start` and `end`: users first exposed on these days, both included.
-- `observed_through`: the last day for which the events are complete, usually yesterday. Too late a day counts missing events as zeros. `"latest_event"` reads it from the tables.
-- Days are UTC days; `utc_offset=-5` counts them on another clock.
+- `start` and `end`: users first exposed on these days, both included. A user seen before `start` is left out, and a note counts them.
+- `observed_through`: the last day for which the events are complete, usually yesterday. A table that stops earlier counts up to the day before its last event, and a note says so. `"latest_event"` reads every table that way: its last day may be a part of one.
+- Days are UTC days; `utc_offset=-5` counts them on another clock. A date without a time stays the day it is, and then the whole day of exposure counts as after it.
 
 **A user in two arms** refuses the call; `conflicting="skip"` drops such users and a note counts them. **Only users who could react:** `trigger=incr.measure.occurred(views)` counts users from the first such event on.
 
@@ -75,8 +75,23 @@ paid_later  us       new  0.8951   -0.0050  -0.0580       0.0425        lift   0
 
 **Day by day** needs no more than `trend="cumulative"` in the call; the exposures know the days ([what the rows mean](days.md)).
 
-`incr.warehouse.sql(data, plan)` is the query as text. `data.units(keep=["country"])` is a table with one row per user, to inspect or to save; `keep=` names the columns a later `by=` needs. In it, a user whose days are not over has an empty value: analyse it with `missing="skip"`.
+**Save the users, and read them again.** One row per user, with what the plan needs; `keep=` adds columns for a later `by=`:
+
+```python
+data.units(plan, keep=["country"]).to_parquet("units.parquet")        # or con.create_table("checkout_units", ...)
+saved = pl.read_parquet("units.parquet")
+incr.analyze(saved, plan, arm="arm", unit="user_id")                  # the same answer, without the events
+```
+```text
+metric      arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding       reason
+spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        lift   0.95        2.33e-13  higher        null
+paid_later  new  0.8940   0.8935     -0.0006  -0.0270       0.0243        lift   0.95        0.982     inconclusive  null
+```
+
+A user whose days are not over is empty in that table, not zero. If there are any, give the metric `missing="skip"`, never `"zero"`; `"skip"` is what the warehouse does by itself. Written into the plan, `arm="arm"` and `missing="skip"` let the one plan read both.
+
+`incr.warehouse.sql(data, plan)` is the query as text.
 
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place.
 
-Only DuckDB was run in the tests; the others rest on Ibis.
+DuckDB is tested, and PostgreSQL gave the same numbers when it was tried. For Snowflake and BigQuery the query was written out and never run. `incr` sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. What those files may do is up to them: read them with an account that can only read.

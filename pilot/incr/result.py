@@ -91,6 +91,8 @@ def _shown(extra: Mapping[str, object]) -> dict[str, object]:
 COLUMNS = tuple(one.name for one in fields(ResultRow) if one.name not in (*KEYS, "extra"))
 DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
 MOVED = ("treatment", "p_value")  # to full detail, one for each further key: twelve is the limit
+# The same by day, where both averages are drawn as lines and no row concludes anything.
+MOVED_BY_DAY = ("p_value", "confidence", "treatment")
 
 
 def result_row(row: Row, control: str) -> ResultRow:
@@ -187,7 +189,7 @@ class Result:
         further = [
             name for name in KEYS[1:-1] if any(getattr(row, name) is not None for row in self.rows)
         ]
-        moved = MOVED[: len(further)]
+        moved = (MOVED_BY_DAY if "date" in further else MOVED)[: len(further)]
         left_out = (*moved, *self.unfilled)
         names = ["metric", *further, "arm", *(name for name in DEFAULT if name not in left_out)]
         if detail == "full":
@@ -199,9 +201,11 @@ class Result:
         """What a reader of the table must know beside it."""
         found, said = [], [row.reason for row in self.rows]
         if any(row.role for row in self.rows):
-            said = [*self.decision.reasons, *said]
-            reasons = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
-            found.append(f"decision: {self.decision.verdict}{reasons}")
+            arms = self.decision.arms if len(self.decision.arms) > 1 else {}
+            each = {"decision": self.decision}
+            each |= {f"decision for {arm}": one for arm, one in arms.items()}
+            said = [*(code for one in each.values() for code in one.reasons), *said]
+            found += [f"{name}: {self._said(one)}" for name, one in each.items()]
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.said}")
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
@@ -211,6 +215,20 @@ class Result:
             about = " ".join(filter(None, (note.metric, note.segment, day, note.arm)))
             found.append(f"note: {f'{about}: ' if about else ''}{note.message}")
         return found
+
+    def _said(self, decided: cells.Verdict) -> str:
+        """A verdict with its reasons, their metrics and the margins of these."""
+        margins = {
+            metric.name: f"{metric.name} with {name}={margin!r}"
+            for metric in self.spec.metrics
+            for name in ("margin_lift", "margin_diff")
+            if (margin := getattr(metric, name)) is not None
+        }
+        whys = []
+        for code in decided.reasons:
+            about = ", ".join(margins.get(name, name) for name in decided.metrics.get(code, ()))
+            whys.append(f"{code}: {about}" if about else code)
+        return f"{decided.verdict} ({'; '.join(whys)})" if whys else decided.verdict
 
     def __repr__(self) -> str:
         """The default frame as a table, then the decision, the arm sizes, what each reason means and
@@ -365,11 +383,18 @@ def _check_whole(result: Result) -> None:
     arms = {*sizes.counts, *(sizes.expected or shares or ())}
     _known("finding of the arm sizes", sizes.finding, sample_ratio.FINDINGS)
     _known("reason", sizes.reason, {None, *sample_ratio.REASONS})
-    _known("verdict", result.decision.verdict, cells.VERDICTS)
-    for reason in result.decision.reasons:
-        _known("reason", reason, cells.DECISION_REASONS)
-    if (result.decision.verdict == "pass") == bool(result.decision.reasons):
-        raise ValueError(f"no verdict {result.decision.verdict!r} has these reasons")
+    for one in (result.decision, *result.decision.arms.values()):
+        _known("verdict", one.verdict, cells.VERDICTS)
+        for reason in one.reasons:
+            _known("reason", reason, cells.DECISION_REASONS)
+        if (one.verdict == "pass") == bool(one.reasons):
+            raise ValueError(f"no verdict {one.verdict!r} has these reasons")
+        for reason, names in one.metrics.items():
+            _known("reason", reason, one.reasons)
+            for name in names:
+                _known("metric", name, metrics)
+    for arm in result.decision.arms if arms else ():
+        _known("arm", arm, arms)
     for note in result.notes:
         _known("note", note.code, cells.NOTES.keys() | cells.REASONS)
         _known("metric", note.metric, {None, *metrics})

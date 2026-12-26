@@ -23,11 +23,8 @@ FAIR = check_arms(Arms({"c": 500, "t": 500}, shares={"c": 1, "t": 1}, scheme="in
 DAYS = {"trend": "cumulative", "date": "day", "exposed": "start", "unit": "u"}
 
 
-def cell(metric, z=None, arm="t", segment=None, date=None, *, reason=None, turned=False, **given):
-    """A cell whose estimate lies `z` standard errors of 1 above zero; without `z` it has none.
-
-    `turned` names the other side of a rejection, as a negative control does.
-    """
+def cell(metric, z=None, arm="t", segment=None, date=None, *, reason=None, **given):
+    """A cell whose estimate lies `z` standard errors of 1 above zero; without `z` it has none."""
     key = Key(metric, arm, segment, date, given.pop("estimand", None))
 
     def cut(test):
@@ -45,7 +42,7 @@ def cell(metric, z=None, arm="t", segment=None, date=None, *, reason=None, turne
             diff=Effect(z, 1.0, None, z - half, z + half, 1 - test.level),
             p_value=p.get(test.side, stats.norm.cdf(at)),
             rejected=rejected,
-            direction=("higher" if low != turned else "lower") if rejected else None,
+            direction=("higher" if low else "lower") if rejected else None,
             reason=reason,
         )
 
@@ -117,8 +114,8 @@ LOOKS = {
     [
         (TWO[2], {}, 1, (0.05, "two-sided", 0.0)),  # 0.10 over two secondaries
         (TWO[2], {"fdr": 0.3}, 3, (0.05, "two-sided", 0.0)),
-        (TWO[2], {"fdr": 0.3, "alternative": "less"}, 1, (0.15, "less", 0.0)),
-        (TWO[2], {"fdr": 0.3} | LOOKS, 1, (0.05, "two-sided", 0.0)),  # never above alpha
+        (TWO[2], {"fdr": 0.3, "alternative": "less"}, 1, (0.05, "less", 0.0)),  # never above alpha
+        (TWO[2], {"fdr": 0.3} | LOOKS, 1, (0.05, "two-sided", 0.0)),
         (TWO[2], {"fdr": 0.02} | LOOKS, 1, (0.01, "two-sided", 0.0)),
         (UP, {}, 3, (0.05 / 3, "two-sided", 0.0)),
         (KEEP, {}, 3, (0.05, "greater", -0.05)),
@@ -308,6 +305,51 @@ def test_a_level_too_small_to_divide_is_refused(metrics, given, field):
     assert (refused.value.code, refused.value.field) == ("out_of_range", field)
 
 
+# Beyond a margin
+
+HALF = stats.norm.isf(0.05)
+
+
+@pytest.mark.parametrize(
+    ("z", "finding", "side"),
+    [
+        (-9.0, "no_worse", "less"),
+        (0.0, "inconclusive", "less"),
+        (1.0, "inconclusive", "less"),  # its interval holds the margin of 0.01
+        (1.7, "worse", "greater"),  # and here it does not: 1.7 - 1.645 > 0.01
+    ],
+)
+@pytest.mark.parametrize("role", ["guardrail", "primary", None])
+def test_a_loss_beyond_the_margin_is_worse_and_the_row_is_of_the_test_that_says_so(
+    z, finding, side, role
+):
+    metric = replace(GUARD, role=role)
+    (row,) = settle(Spec(metrics=[metric]), [cell("g", z)])
+    assert (row.finding, row.alternative) == (finding, side)
+    p = stats.norm.sf(z - 0.01)
+    assert row.p_value == close(p if side == "greater" else 1 - p)
+    assert (row.diff.lower, row.diff.upper) == close((z - HALF, z + HALF))
+
+
+@pytest.mark.parametrize("by", [None, "seg"])
+def test_a_loss_beyond_a_margin_in_a_family_is_claimed_at_the_familys_strictest_level(by):
+    """Four at 0.10 leave 0.025 for each: 1.96 standard errors, not 1.645."""
+    metrics = [replace(one, margin_diff=1.0) for one in FOUR]
+    at = {"segment": "x"} if by else {}
+    cells = [
+        cell(name, z - 1, **at) for name, z in zip("abcd", (-1.8, -2.0, 9.0, 0.0), strict=True)
+    ]
+    rows = settle(Spec(metrics=metrics, by=by, segment_fdr=0.1 if by else None), cells)
+    assert [row.finding for row in rows] == ["inconclusive", "worse", "no_worse", "inconclusive"]
+    assert [row.selected for row in rows] == [False, False, True, False]
+    assert (rows[1].extra["family_size"], rows[1].reason, level(rows[1])) == (4, None, close(0.025))
+
+
+def test_a_day_is_shown_as_it_was_asked_even_beyond_the_margin():
+    (row,) = settle(Spec(metrics=[GUARD], **DAYS), [cell("g", 9.0, date=1)])
+    assert (row.finding, row.alternative) == ("monitoring", "less")
+
+
 # Rows by segment and by day
 
 
@@ -448,6 +490,7 @@ MISSING = {"g": None, "up": 9.0}
         ([UP, GUARD], {"up": 9.0, "g": -9.0}, FAIR, "pass", ()),
         ([replace(UP, margin_lift=2.0)], {"up": 0.0}, FAIR, "pass", ()),
         ([replace(UP, margin_lift=2.0)], {"up": -1.0}, FAIR, "block", ("primary_inconclusive",)),
+        ([replace(UP, margin_lift=2.0)], {"up": -4.0}, FAIR, "block", ("primary_worse",)),
         ([mean("up")], {"up": 9.0}, FAIR, "not_evaluated", ("primary_unavailable",)),
         ([UP], {"up": None}, FAIR, "not_evaluated", ("primary_unavailable",)),
         ([UP], {"up": 0.1}, FAIR, "block", ("primary_inconclusive",)),
@@ -457,6 +500,9 @@ MISSING = {"g": None, "up": 9.0}
         ([UP, GUARD], {"up": 0.1, "g": None}, FAIR, "block", ("primary_inconclusive",)),
         ([UP, GUARD], MISSING, FAIR, "not_evaluated", ("guardrail_unavailable",)),
         ([UP, GUARD], {"up": 9.0, "g": 0.0}, FAIR, "block", ("guardrail_inconclusive",)),
+        ([UP, GUARD], {"up": 9.0, "g": 1.7}, FAIR, "block", ("guardrail_worse",)),
+        ([NO_SIDE, GUARD], {"up": 9.0, "g": 9.0}, FAIR, "block", ("guardrail_worse",)),
+        ([UP, GUARD], {"up": None, "g": 9.0}, FAIR, "not_evaluated", ("guardrail_worse", "primary_unavailable")),
         ([UP], {"up": 9.0}, BIASED, "block", ("allocation_mismatch",)),
         ([UP], {"up": 9.0}, UNDECLARED, "not_evaluated", ("allocation_not_declared",)),
         ([UP], {"up": 0.1}, UNDECLARED, "block", ("allocation_not_declared", "primary_inconclusive")),
@@ -472,14 +518,29 @@ def test_the_first_line_that_holds_gives_the_verdict(metrics, at, sizes, verdict
     assert (found.verdict, found.reasons) == (verdict, reasons)
 
 
-def test_a_guardrail_whose_good_side_is_turned_round_does_not_pass():
-    spec = Spec(metrics=[UP, GUARD])
-    rows = settle(spec, [cell("up", 9.0), cell("g", -9.0, turned=True)])
-    assert rows[1].finding == "inconclusive"
-    assert decide(spec, rows, FAIR).reasons == ("guardrail_inconclusive",)
+def test_each_arm_has_a_verdict_and_every_arm_must_pass():
+    """Its own rows alone, and what is wrong with the arm sizes, which is about them all."""
+    spec, zs = Spec(metrics=[UP, GUARD]), {"t": (9.0, -9.0), "u": (9.0, 9.0), "v": (0.0, 9.0)}
+    cells = [
+        cell(name, z, arm)
+        for arm, at in zs.items()
+        for name, z in zip(("up", "g"), at, strict=True)
+    ]
+    found = decide(spec, settle(spec, cells), FAIR)
+    assert (found.verdict, found.metrics) == (
+        "block",
+        {"guardrail_worse": ("g",), "primary_inconclusive": ("up",)},
+    )
+    assert {arm: (one.verdict, one.metrics) for arm, one in found.arms.items()} == {
+        "t": ("pass", {}),
+        "u": ("block", {"guardrail_worse": ("g",)}),
+        "v": ("block", {"guardrail_worse": ("g",), "primary_inconclusive": ("up",)}),
+    }
+    found = decide(spec, settle(spec, cells), UNDECLARED).arms["t"]
+    assert (found.verdict, found.reasons) == ("not_evaluated", ("allocation_not_declared",))
 
 
-def test_every_arm_must_pass_and_all_that_blocks_is_listed():
+def test_all_that_blocks_is_listed():
     spec = Spec(metrics=[UP])
     rows = settle(spec, [cell("up", z, arm) for z, arm in ((9.0, "t"), (-9.0, "u"), (0.0, "v"))])
     assert decide(spec, rows, FAIR).reasons == ("primary_inconclusive", "primary_worse")

@@ -74,8 +74,10 @@ class UnitComparison:
         return {arm: answer(one) for arm, one in given.items()} if type(given) is dict else given
 
 
+_EVER = "CORE.md: a conversion by day is ever, however many days have a 1"
 ALLOWED = {
-    "options.result_values": {r"^result\.mapping\.": "reports/custom.md: a dict is an answer"}
+    "directed.conversion_on_several_days": {r"\$raised": _EVER},
+    "options.result_values": {r"^result\.mapping\.": "reports/custom.md: a dict is an answer"},
 }
 IDS = {"unit": "unit", "group": "arm"}
 
@@ -113,6 +115,7 @@ class Read(Ran):
 class Today(plain.Today):
     ComparisonResult, ComparisonUnavailable = ComparisonResult, ComparisonUnavailable
     UnitComparison, PairwiseComparison = UnitComparison, PairwiseComparison
+    InvalidRequestError = property(lambda self: self.impl.IncrError)
 
     def bound(self, source: Callable, metrics: object, frame: object, plan: object, **of) -> tuple:
         bound, reader = super().bound(source, metrics, frame, plan, **of)
@@ -123,7 +126,7 @@ class Today(plain.Today):
             try:
                 return self.attempt(self.impl.analyze, data, **keywords, **words)
             except self.impl.IncrError as refused:
-                refused.context = {}  # the script reads it, and it is not compared
+                refused.context = {"reason": ""}  # the script reads it, and it is not compared
                 raise
 
         bound.custom, bound.daily = custom, "date" in source([])[1]
@@ -259,6 +262,7 @@ class Custom(Days):
     outside = [
         *outside(
             (r"\.(seen|units|calls)\b", True, "what a class is handed"),
+            (r"\.(returned\b.*|asked\[\d+\]|code)$", False, "refusal code and context"),
             (r"\.survives\.", True, "today only: a copy of a refusal"),
             (r"\.cause\b", False, "the error under a refusal"),
             (

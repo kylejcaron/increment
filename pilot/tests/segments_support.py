@@ -8,7 +8,7 @@ import re
 
 from .compare_support import outside
 from .conversion_exact_support import VIEW, ConversionExact
-from .plain_support import BY_SEGMENT
+from .plain_support import BY_SEGMENT, CLUSTERS
 from .plain_support import _calls as calls
 
 SKIPPED_CALLS = {
@@ -41,6 +41,8 @@ ALLOWED = {
     },
     "directed.covariate_fails_in_one_segment": {r"\.bh\.run\.\$raised": _ONE_ROW},
     "refuse.breakout_declarations": {r"^result\.(reserved_\w+|underscore)\.": _NAMES},
+    "design.clustered": {r"^result\.(cluster|unit)\.": CLUSTERS},
+    "directed.which_refusal_wins": {r"^result\.declarations\.clusters_and_absent\.": CLUSTERS},
     "directed.conversion_mixed_methods": {r"\|GB\|linear\]\.": _NOISY},
     "refuse.columns_and_values": {r"^result\.one_arm_only\.": _ONE_ARM},
 }

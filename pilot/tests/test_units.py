@@ -226,14 +226,13 @@ def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of, ends):
 
 
 def test_a_selected_row_opens_the_end_it_was_not_tested_at(cell, made_of, ends):
-    """No lift is below -1, where the exact test's set ends by itself: as open as None is."""
     test = Test(0.03, use="selected")
     assert ends(cell.cut(test)) == ends(cell.cut(replace(test, use="alone")))
     for side in made_of.sides:
         alone, row = (ends(cell.cut(Test(0.03, side, use=use))) for use in ("alone", "selected"))
         kept, opened = (0, 1) if side == "greater" else (1, 0)
         assert row[kept] == alone[kept] != None  # noqa: E711
-        assert row[opened] in ((None,) if side == "greater" else (None, -1.0))
+        assert row[opened] is None
 
 
 def test_an_effect_has_its_standard_error_or_a_stated_reason(cell, made_of):

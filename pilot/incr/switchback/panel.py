@@ -1,7 +1,7 @@
 """A table of switchback rows, or of timed events, reduced to exact period values (§1, §6, §7).
 
 One pass over arrays: every row gets the number of its unit, cycle, period and step, and a value
-is placed or added there. Faults are refused in the order today's are; none names a unit.
+is placed or added there. A fault names the unit: in a switchback units are places, not people.
 """
 
 import math
@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from difflib import get_close_matches
 from fractions import Fraction
 from numbers import Integral, Real
 from typing import TYPE_CHECKING, NamedTuple
@@ -220,18 +221,23 @@ def _logged(
     names, unit = labels(data[schedule.unit], "unit")
     roster = {label(name): place for place, name in enumerate(units)}
     unit = np.array([roster.get(name, -1) for name in names], np.int64)[unit] if names else unit
-    sizes = ((unit, len(units)), (cycle, cycles), (period, law.periods), (step, law.steps))
-    off = np.logical_or.reduce([(column < 0) | (column >= size) for column, size in sizes])
-    if off.any():
-        at = int(np.flatnonzero(off)[0])
-        reason = "a row lies off the schedule: a unit, cycle, period or step it does not have"
-        details = {"rows": int(off.sum()), "cycle": int(cycle[at])}
-        details |= {"period": int(period[at]), "step": int(step[at])}
-        route = "data with rows of scheduled units and periods only"
-        value = int(off.sum())
-        refuse(
-            "unmatched_rows", field="data", value=value, route=route, reason=reason, details=details
-        )
+    known_units("unmatched_rows", schedule.unit, names, list(roster))
+    sizes = {"cycle": (cycle, cycles), "period": (period, law.periods), "step": (step, law.steps)}
+    for role, (column, size) in sizes.items():
+        off = (column < 0) | (column >= size)
+        if off.any():
+            at = int(np.flatnonzero(off)[0])
+            reason = f"{units[unit[at]]!r} has a row there, and the schedule numbers its {role}s 0 to {size - 1}"
+            route = f"data with a {role} from 0 to {size - 1} in every row"
+            value, details = int(column[at]), {"rows": int(off.sum())}
+            refuse(
+                "unmatched_rows",
+                field=role,
+                value=value,
+                route=route,
+                reason=reason,
+                details=details,
+            )
     place = (unit * cycles + cycle) * law.periods + period
     if schedule.arm in data.columns:
         column = data[schedule.arm]
@@ -240,15 +246,46 @@ def _logged(
         codes = {name: code for code, name in enumerate(logged)}
         arm = np.array([codes.get(name, -1) for name in shown], np.int64)[arm] if shown else arm
         if (wrong := arm != schedule.arms.reshape(-1)[place]).any():
-            reason = "rows name another arm than the schedule gave their period"
+            at = int(np.flatnonzero(wrong)[0])
+            has = logged[schedule.arms.reshape(-1)[place[at]]]
+            where = f"cycle {cycle[at]}, period {period[at]}"
+            stores = some([units[i] for i in np.unique(unit[wrong]).tolist()])
+            reason = f"in rows of {stores}; {units[unit[at]]!r} was scheduled {has!r} in {where}"
             route = f"data without the column {schedule.arm!r}, or with the schedule's arms"
-            value = int(wrong.sum())
-            refuse("unmatched_rows", field="arm", value=value, route=route, reason=reason)
+            value, details = column[at], {"rows": int(wrong.sum())}
+            value = label(value)
+            refuse(
+                "unmatched_rows",
+                field="arm",
+                value=value,
+                route=route,
+                reason=reason,
+                details=details,
+            )
     if law.first_step is None and len(np.unique(place * law.steps + step)) < len(place):
         reason = "a unit, cycle, period and step has more than one row"
         value, route = len(place), "data with one row per step"
         refuse("unmatched_rows", field="data", value=value, route=route, reason=reason)
     return Rows(schedule.named, units, cycles, schedule.arms, None, place, step, None)
+
+
+def known_units(code: str, field: str, names: Sequence[str], units: Sequence[str]) -> None:
+    """Refuse units that a schedule does not have, by name, beside the names it has."""
+    known = set(units)
+    if unknown := [name for name in names if name not in known]:
+        near = get_close_matches(unknown[0], units, 1)
+        has = some([*near, *(name for name in units if name not in near)])
+        reason = "not in the schedule" + (f"; it has {near[0]!r}" if near else "")
+        route = f"the labels of the schedule, which has {has}"
+        details = {"unknown_units": len(unknown)}
+        value = some(unknown) if unknown[1:] else unknown[0]
+        refuse(code, field=field, value=value, route=route, reason=reason, details=details)
+
+
+def some(names: Sequence[object]) -> str:
+    """The first three names, and how many more there are."""
+    more = f" and {len(names) - 3:,} more" if len(names) > 3 else ""
+    return ", ".join(map(repr, names[:3])) + more
 
 
 def coded(names: Sequence[str], law: Law) -> np.ndarray:

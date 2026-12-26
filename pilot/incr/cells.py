@@ -61,7 +61,7 @@ REASONS = {
     "unsupported_construction": "the design gives no lift or arm value for this metric",
     # A statistic of your own, which is in no family.
     "not_finite": "your statistic gave NaN or infinity",
-    "not_stated": "your statistic does not give every number of the row",
+    "not_stated": "your statistic gives no interval, or no estimate",
     # An encouragement's effect on takers, which is never in a family.
     "weak_first_stage": "the encouragement moved uptake too little to divide by",
     "negative_first_stage": "the encouragement lowered uptake",
@@ -122,6 +122,7 @@ NOTES = {
     "missing_differs_by_arm": "values are missing more often in one arm than another",
     "values_skipped": "units without a value of a metric are left out of it",
     "values_limited": "how many values `cap` and `floor` moved",
+    "segment_without_value": "the segment '__null__' holds the units without a value",
     "segments_differ_by_arm": "arms are unlike between segments, as if treatment changed the segment",
     "skewed_segments": "skewed values: segments without an effect are reported too often",
     "small_segments": "a segment has few units in an arm",
@@ -131,6 +132,11 @@ NOTES = {
     "table_starts_late": "units entered before the table's first day, and those days count as 0",
     "conflicting_units": "units were seen in more than one arm, and are left out",
     "no_events": "a measure found no event",
+    "events_end_early": "a table stops before the day it is said to be complete for",
+    "events_in_future": "events of a day that is not here yet are left out",
+    "exposure_day_whole": "dates have no time, so the day of exposure counts whole",
+    "exposed_before_start": "units seen before the first day are left out",
+    "events_skipped": "events without a value are left out, and their units stay",
     "late_needs_exclusion": "why an effect on takers is not given",
     "uptake_unwindowed": "uptake is counted without an end",
     "no_uptake_in_control": "nobody in control took it up",
@@ -138,6 +144,7 @@ NOTES = {
     "not_randomized": "units chose their arm",
     "covariate_gaps": "what was done with missing covariates",
     "units_left_out": "units that no estimate uses",
+    "site_total_too_small": "the whole site's total is less than what the enrolled units had",
     "unbalanced": "covariates still differ between the arms once weighted",
     "uneven_weights": "unequal weights leave few units' worth of data: intervals can be too narrow",
     "small_training": "models learned from few units for their columns: intervals can be too narrow",
@@ -147,7 +154,7 @@ NOTES = {
     "approximate_t": "tests rest on few independent repeats",
     "few_windows": "an arm has few windows",
     "few_events": "the arm with fewer windows has few with an event, or few without one",
-    "small_pilot": "a plan rests on the noise of few units or cycles",
+    "small_pilot": "a plan rests on the noise of few units, clusters or cycles",
     "unobserved_response": "steps that count have no value",
     "unplanned_segments": "units in segments the plan of looks does not name",
     "late_not_sequential": "a look gives no effect on takers",
@@ -172,6 +179,7 @@ DECISION_REASONS = {
     "direction_unspecified": "a two-sided primary differs, and does not say which way is better",
     "guardrail_unavailable": "a guardrail's row has no test",
     "guardrail_inconclusive": "a guardrail is not shown to stay within its margin",
+    "guardrail_worse": "a guardrail is shown to lose more than its margin allows",
     "allocation_mismatch": "the arm sizes do not fit the planned shares",
     "allocation_not_declared": "the design does not say which shares were planned",
     "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
@@ -397,8 +405,16 @@ class Cell:
 
 
 @dataclass(frozen=True, slots=True)
-class Decision:
-    """The experiment's verdict, and the codes behind it."""
+class Verdict:
+    """A verdict, the codes behind it, and the metrics each is about."""
 
     verdict: str  # one of VERDICTS
     reasons: tuple[str, ...] = ()  # words of DECISION_REASONS, in alphabetical order
+    metrics: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # by reason
+
+
+@dataclass(frozen=True, slots=True)
+class Decision(Verdict):
+    """The experiment's verdict, which every treatment arm has to earn, and that of each arm."""
+
+    arms: Mapping[str, Verdict] = field(default_factory=dict)  # none by segment or by day

@@ -279,9 +279,9 @@ def custom(
     """A statistic of your own, shown as it is given.
 
     `fn(treatment, control)` gets two arms' values as arrays and returns a mapping of any of
-    `estimate`, `p_value`, `lower` and `upper` with `confidence`, and `reason`. With
-    `takes="units"`, `fn(units, control)` gets the arrays "unit", "arm" and "value" of all arms,
-    and returns such a mapping for each treatment arm.
+    `estimate`, `p_value`, `lower` and `upper` with `confidence`, `control` and `treatment` (what
+    it is in each arm), and `reason`. With `takes="units"`, `fn(units, control)` gets the arrays
+    "unit", "arm" and "value" of all arms, and returns such a mapping for each treatment arm.
     """
     return _metric(
         "custom",

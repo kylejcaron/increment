@@ -117,6 +117,8 @@ class Spec:
         sources = {"the data": declares or {}, "the design": _declares(self.design)}
         for source, said in sources.items():
             for name, value in said.items():
+                if source == "the data" and found.get(name) == value:
+                    continue  # one spec serves a warehouse and the table of units saved from it
                 if found.get(name) is not None:
                     _conflict(name, found[name], f"without {name}=", f"{source} says it")
                 found[name] = value

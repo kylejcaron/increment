@@ -5,18 +5,29 @@ pilot/features/decisions/method.md.
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 
 from incr import _units
-from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Cell, Decision, Key, Row, Test
+from incr.cells import (
+    NEVER_MEMBER,
+    NEVER_SELECTED,
+    REASONS,
+    Cell,
+    Decision,
+    Key,
+    Row,
+    Test,
+    Verdict,
+)
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.numerics import down, p_value
 from incr.sample_ratio import SampleRatio
 from incr.spec import GOOD, Spec
 
+FAMILY = ("family_size", "family_threshold")  # what a row says of the rows it was judged with
 EXACT = frozenset({"exact", "score"})  # the methods of a row whose test is the finite-sample one
 
 
@@ -61,9 +72,7 @@ def planned_test(metric: Metric, spec: Spec, arms: int = 1) -> Test:
     if metric.role != "secondary":
         return test
     members = arms * sum(one.role == "secondary" for one in spec.metrics)
-    level = _part("fdr", spec.fdr, 1, members)
-    if spec.sequential is not None:
-        level = min(level, spec.alpha)
+    level = min(_part("fdr", spec.fdr, 1, members), spec.alpha)
     return replace(test, level=level, use="alone")
 
 
@@ -183,6 +192,28 @@ def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
     return replace(row, p_value=first.p_value, method=first.method)
 
 
+def beyond_margin(
+    cut: Callable[[Test], Row], row: Row, test: Test, level: float
+) -> tuple[Row, Test]:
+    """The row and its test, turned round when the metric is shown to lose more than its margin.
+
+    A test against a margin asks only for "no worse". Each end of its interval is a bound of its own,
+    so the far one is tested, too, at `level`; if it lies beyond the margin the row is of that test.
+    """
+    if not test.null or row.rejected or row.rejected is None:
+        return row, test
+    found = row.lift if test.scale == "lift" else row.diff
+    if found and found.point is not None and (found.point < test.null) == (test.side == "less"):
+        return row, test  # the estimate itself is within the margin
+    other = replace(test, side="less" if test.side == "greater" else "greater", level=level)
+    other = replace(other, use="alone")
+    turned = cut(other)
+    if not turned.rejected or turned.direction is None:
+        return row, test
+    family = {name: row.extra[name] for name in FAMILY if name in row.extra}
+    return replace(turned, selected=row.selected, extra={**turned.extra, **family}), other
+
+
 def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
     """Every cell's finished row, in the order given: cut, selected, the selected cut again."""
     metrics = {metric.name: metric for metric in spec.metrics}
@@ -192,20 +223,24 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
     for cell in cells:
         if cell.family == "follows":
             followers[_leader(cell)].append(cell)
-    lost = set()  # members, and what follows them, that were not selected
+    # Members, and what follows them, that were not selected; a loss beyond a margin is then claimed
+    # at the level of the first to be selected, so that all the family's claims keep to its rate.
+    lost = {}
     for family, rate, field in _families(spec, metrics, cells):
         p_values = [
             _compared(spec, metrics[cell.key.metric], rows[cell.key], tests[cell.key])
             for cell in family
         ]
         chosen, cut = select(p_values, rate, field)
-        numbers = {"family_size": len(family), "family_threshold": cut}
+        numbers = dict(zip(FAMILY, (len(family), cut), strict=True))
         for cell, won in zip(family, chosen, strict=True):
             both = [cell, *followers[cell.key]]
             for one in both if won else ():
                 test = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
                 rows[one.key], tests[one.key] = _cut_again(one, rows[one.key], test), test
-            lost.update(one.key for one in both if not won)
+            if not won:
+                level = min(spec.alpha, down(Fraction(rate) / len(family)))
+                lost |= dict.fromkeys((one.key for one in both), level)
             row = rows[cell.key]
             # Today a secondary with no estimate counts, and its row does not say so (defect 5).
             if spec.by is not None or row.lift or row.diff:
@@ -214,12 +249,15 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
     for cell in cells:
         # A cell apart is about the arm, or a statistic of your own: no role, no good side.
         metric = None if cell.family == "apart" else metrics[cell.key.metric]
-        row, test = rows[cell.key], tests[cell.key]
+        row, test, out = rows[cell.key], tests[cell.key], cell.key in lost
+        if spec.trend is None:
+            row, last = beyond_margin(cell.cut, row, test, lost.get(cell.key, test.level))
+            test, out = last, out and last is test
         if metric is not None and metric.prior is not None:
             # Once per row, under the test it is finally shown at.
             columns = _units.require(metric.prior.kind, "add")(row, metric, test)
             row = replace(row, extra={**row.extra, **columns})
-        done.append(finished(spec, metric, row, test, lost=cell.key in lost))
+        done.append(finished(spec, metric, row, test, lost=out))
     return done
 
 
@@ -238,7 +276,7 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     elif not row.rejected or row.direction is None or lost:
         finding = "inconclusive"
     elif test.null:
-        finding = "no_worse" if row.direction == better else "inconclusive"
+        finding = "no_worse" if row.direction == better else "worse"
     elif better is None:
         finding = row.direction
     else:
@@ -254,37 +292,69 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
 # The decision (§4.3)
 
 
+# The verdict is that of the first line with a code that was found, and names that line's codes.
+LINES = (
+    ("not_evaluated", {"incomplete_scope"}),
+    ("not_evaluated", {"primary_unavailable"}),
+    (
+        "block",
+        {"primary_inconclusive", "primary_worse", "direction_not_established", "guardrail_worse"},
+    ),
+    ("not_evaluated", {"direction_unspecified"}),
+    ("not_evaluated", {"guardrail_unavailable"}),
+    ("block", {"guardrail_inconclusive", "allocation_mismatch"}),
+    ("not_evaluated", {"allocation_not_checked", "allocation_not_declared"}),
+)
+# These are named whatever the line.
+ALWAYS = {
+    *("guardrail_worse", "allocation_mismatch"),
+    *("allocation_not_checked", "allocation_not_declared"),
+}
+
+
 def decide(spec: Spec, rows: Sequence[Row], sizes: SampleRatio) -> Decision:
-    """The verdict of finished rows: the first line that holds, in any treatment arm."""
-    metrics = {metric.name: metric for metric in spec.metrics}
-    arms = _arm_reasons(sizes)
+    """The verdict of finished rows over every treatment arm, and of each arm by its own rows.
+
+    Primaries share their level over the arms, so an arm that passes is no pick of the luckiest.
+    """
+    sized = dict.fromkeys(_arm_reasons(sizes), ())
     if spec.by is not None or spec.trend is not None:
-        return _decision("not_evaluated", arms | {"incomplete_scope"})
-    faults = {
-        _primary_fault(row, metrics[row.key.metric].better or GOOD.get(spec.alternative))
-        for row in rows
-        if row.role == "primary"
-    }
-    if not faults or "primary_unavailable" in faults:
-        return _decision("not_evaluated", arms | {"primary_unavailable"})
-    faults.discard(None)
-    if blocking := faults - {"direction_unspecified"}:
-        return _decision("block", arms | blocking)
-    if faults:
-        return _decision("not_evaluated", arms | faults)
-    # A guardrail's margin is about the effect of assignment, so one on takers does not count (§4.3).
-    guards = [row for row in rows if row.role == "guardrail" and row.key.estimand != "late"]
-    if any(row.rejected is None for row in guards):
-        return _decision("not_evaluated", arms | {"guardrail_unavailable"})
-    if any(not row.rejected or row.direction != metrics[row.key.metric].better for row in guards):
-        return _decision("block", arms | {"guardrail_inconclusive"})
-    if "allocation_mismatch" in arms:
-        return _decision("block", arms)
-    return _decision("not_evaluated" if arms else "pass", arms)  # unchecked is not broken
+        whole, arms = _verdict({"incomplete_scope": (), **sized}), {}
+    else:
+        by_arm = defaultdict(list)
+        for row in rows:
+            if row.role in ("primary", "guardrail"):
+                by_arm[row.key.arm].append(row)
+        whole = _verdict(_faults(spec, rows) | sized)
+        arms = {arm: _verdict(_faults(spec, own) | sized) for arm, own in by_arm.items()}
+    return Decision(whole.verdict, whole.reasons, whole.metrics, arms)
 
 
-def _decision(verdict: str, reasons: set[str]) -> Decision:
-    return Decision(verdict, tuple(sorted(reasons)))
+def _verdict(found: Mapping[str, tuple[str, ...]]) -> Verdict:
+    """The verdict of what was found: codes, each with the metrics it is about, if any."""
+    verdict, line = next(
+        ((word, line) for word, line in LINES if line & found.keys()), ("pass", ())
+    )
+    named = tuple(sorted(code for code in found if code in line or code in ALWAYS))
+    return Verdict(verdict, named, {code: found[code] for code in named if found[code]})
+
+
+def _faults(spec: Spec, rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
+    """What keeps the primaries and the guardrails from passing, with the metrics it is true of."""
+    metrics = {metric.name: metric for metric in spec.metrics}
+    found, declared = defaultdict(dict), False
+    for row in rows:
+        fault, name = None, row.key.metric
+        if row.role == "primary":
+            declared = True
+            fault = _primary_fault(row, metrics[name].better or GOOD.get(spec.alternative))
+        # A margin is about the effect of assignment, so a guardrail's on takers does not count (§4.3).
+        elif row.role == "guardrail" and row.key.estimand != "late":
+            fault = _guardrail_fault(row, metrics[name].better)
+        if fault:
+            found[fault][name] = None
+    faults = {fault: tuple(names) for fault, names in found.items()}
+    return faults if declared else faults | {"primary_unavailable": ()}
 
 
 def _primary_fault(row: Row, good: str | None) -> str | None:
@@ -298,6 +368,15 @@ def _primary_fault(row: Row, good: str | None) -> str | None:
     if row.direction is None:
         return "direction_not_established"
     return None if row.direction == good else "primary_worse"
+
+
+def _guardrail_fault(row: Row, good: str) -> str | None:
+    """What keeps a guardrail's row from passing; None when nothing does."""
+    if row.rejected is None:
+        return "guardrail_unavailable"
+    if not row.rejected or row.direction is None:
+        return "guardrail_inconclusive"
+    return None if row.direction == good else "guardrail_worse"
 
 
 def _arm_reasons(sizes: SampleRatio) -> set[str]:

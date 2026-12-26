@@ -4,10 +4,12 @@ Every step is compiled by itself and reads the steps before it by name, so that 
 the SQL. What differs between warehouses is in this file and in `incr.stored`, and nowhere else.
 """
 
+from collections.abc import Iterable
 from datetime import timedelta
 
 import ibis
 import pyarrow as pa
+import sqlglot as sg
 from ibis.common.exceptions import IbisError
 
 from incr.errors import refuse
@@ -23,9 +25,10 @@ CAREFUL = {"duckdb": "fsum"}
 class Statement:
     """The steps so far, for one connection."""
 
-    def __init__(self, con: object) -> None:
-        self.con = con
+    def __init__(self, con: object, offset: timedelta = timedelta(0)) -> None:
+        self.con, self.offset = con, offset
         self.steps: dict[str, str] = {}
+        self.schema: ibis.Schema | None = None  # of the last step
 
     def step(self, name: str, table: object) -> object:
         """Add a step, and give it back as a table the next ones read."""
@@ -37,16 +40,22 @@ class Statement:
             route = "data=<the rows in memory, one per unit>"
             value = type(fault).__name__
             refuse("unsupported", field="data", value=value, route=route, reason=reason)
-        return ibis.table(table.schema(), name=name)
+        self.schema = table.schema()
+        return ibis.table(self.schema, name=name)
+
+    def quoted(self, name: str) -> str:
+        """A step's name as the steps that read it spell it."""
+        return sg.to_identifier(name, quoted=True).sql(self.con.dialect)
 
     def sql(self) -> str:
         """The whole statement: all steps, and the rows of the last."""
-        steps = ",\n".join(f"{name} AS (\n{text}\n)" for name, text in self.steps.items())
-        return f"WITH {steps}\nSELECT * FROM {list(self.steps)[-1]}"
+        steps = [f"{self.quoted(name)} AS (\n{text}\n)" for name, text in self.steps.items()]
+        return f"WITH {',\n'.join(steps)}\nSELECT * FROM {self.quoted(list(self.steps)[-1])}"
 
     def table(self) -> object:
         """The rows of the last step as an Ibis table; nothing runs yet."""
-        return self.con.sql(self.sql(), dialect=self.con.dialect)
+        # Without its schema some warehouses would make a temporary view to find it out.
+        return self.con.sql(self.sql(), schema=self.schema, dialect=self.con.dialect)
 
     def run(self) -> pa.Table:
         return self.table().to_pyarrow()
@@ -57,12 +66,17 @@ class Statement:
         return _careful(name)(values, where=where) if name else values.sum(where=where)
 
     def instant(self, column: object) -> object:
-        """A time as UTC without a time zone; one that names no zone is UTC already."""
-        return as_utc(column, self.con.name)
+        """A time in UTC; one that names no zone is UTC already. A date is the start of that day on
+        the clock that days are counted on, so that no offset moves it to another.
+        """
+        found = as_utc(column, self.con.name)
+        if column.type().is_date() and self.offset:
+            found -= ibis.interval(minutes=self.offset // timedelta(minutes=1))
+        return found
 
     def look(self, table: object) -> dict[str, object]:
         """The one row of a table, read now; the statement does not change."""
-        aside = Statement(self.con)
+        aside = Statement(self.con, self.offset)
         aside.steps = dict(self.steps)
         aside.step("looked", table)
         return aside.run().to_pylist()[0]
@@ -91,6 +105,19 @@ def check_column(field: str, name: object, table: object, holds: str | None = No
         code = "not_numeric" if holds == "number" else "invalid_option"
         route = f"{field}=<a column cast to a {holds} in the table's expression>"
         refuse(code, field=field, value=name, route=route, details={"type": str(kind)})
+
+
+def check_spelling(field: str, names: Iterable[str]) -> None:
+    """Refuse names that differ only in capitals, which to most warehouses are one column."""
+    seen: dict[str, str] = {}
+    for name in names:
+        other = seen.setdefault(name.casefold(), name)
+        if other != name:
+            route = f"another name for {name!r} or {other!r}"
+            reason = (
+                f"it differs from {other!r} only in capitals, and a warehouse reads them as one"
+            )
+            refuse("conflicting_option", field=field, value=name, route=route, reason=reason)
 
 
 def word(kind: object) -> str | None:

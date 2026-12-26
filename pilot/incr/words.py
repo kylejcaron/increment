@@ -7,7 +7,8 @@ from incr.errors import refuse
 
 FINDINGS = {
     "better": "the metric moved its good way, by more than chance explains",
-    "worse": "the metric moved its bad way, by more than chance explains",
+    "worse": "the metric moved its bad way by more than chance explains, and past its margin if it "
+    "has one",
     "higher": "treatment lies above control, and the metric does not say which way is good",
     "lower": "treatment lies below control, and the metric does not say which way is good",
     "no_worse": "any loss is shown to stay within the metric's margin, which proves no gain",
@@ -106,6 +107,11 @@ ADVICE = {
     "that entered before it.",
     "conflicting_units": "Check the assignment log.",
     "no_events": "Check the events table and its dates.",
+    "events_end_early": "Load the missing days, or give observed_through= the last full one.",
+    "events_in_future": "Check the clock of whatever wrote them.",
+    "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",
+    "exposed_before_start": "Give start= the first day of the experiment, if they belong to it.",
+    "events_skipped": "A unit keeps what its other events say, so its value may be too low.",
     "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
     "unbalanced": "Adjust for more covariates, or compare units that are alike.",
     "unplanned_segments": "Name every segment in the plan before the first look.",
@@ -121,11 +127,20 @@ ADVICE = {
     "direction_unspecified": _DIRECTION,
     "guardrail_unavailable": "See the reason on its row.",
     "guardrail_inconclusive": "Read its interval against the margin: this alone is no proof of harm.",
+    "guardrail_worse": "Do not launch, unless you accept the loss that its interval shows.",
     "allocation_mismatch": "Find out why before you read a result: assignment, logging or the plan "
     "is wrong.",
     "allocation_not_declared": _RANDOMIZED,
     # Refusals, whose own route says more
-    "missing_values": _COMPLETE,
+    "changed_look": "Continue from an earlier look, if one was saved before the change. If there is "
+    "none and the change has nothing to do with the results and follows one rule in both arms, call "
+    "again with the same plan, the corrected table and no previous=: every look reads the whole "
+    "table, so this is the interval you would have had with the right values from the start, at the "
+    "same alpha. Only the check that nothing else changed is lost, and what was frozen, so write "
+    "down what changed and why. Otherwise keep the values as they were read until the end. "
+    "Starting again because of what a look showed voids alpha; and if you would also have acted on "
+    "the looks before the correction, the two can raise a false alarm twice as often, up to 0.10 at "
+    "0.05.",
 }
 
 

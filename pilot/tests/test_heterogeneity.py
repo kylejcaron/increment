@@ -513,6 +513,27 @@ def test_a_contrast_says_whether_the_segments_differ():
         assert words in str(HET.contrast(result, one, other, scale="diff"))
 
 
+def test_a_contrast_of_conversions_takes_its_error_from_the_counts():
+    found = HET.contrast(analyzed(), "x", "y", metric="bought")
+    counts = USERS.group_by("place", "arm").agg(pl.col("bought").sum(), n=pl.len())
+    k, n = ({row[:2]: row[at] for row in counts.iter_rows()} for at in (2, 3))
+    rate = {cell: k[cell] / n[cell] for cell in k if cell[0] in ("x", "y")}
+    lift = {place: rate[place, "t"] / rate[place, "c"] for place in ("x", "y")}
+    half = stats.norm.isf(0.025) * math.sqrt(sum(1.0 / k[one] - 1.0 / n[one] for one in rate))
+    apart = lift["x"] / lift["y"]
+    assert (found.effect, found.effect_lower, found.effect_upper) == SAME(
+        (apart - 1.0, apart * math.exp(-half) - 1.0, apart * math.exp(half) - 1.0)
+    )
+    apart = rate["x", "t"] - rate["x", "c"] - rate["y", "t"] + rate["y", "c"]
+    assert HET.contrast(analyzed(), "x", "y", metric="bought", scale="diff").effect == SAME(apart)
+
+
+def test_segments_may_have_the_names_of_the_arms():
+    named = USERS.with_columns(place=pl.col("place").replace({"x": "t", "y": "c"}))
+    found = HET.contrast(analyzed(named), "t", "c", metric="spend")
+    assert found.effect == HET.contrast(analyzed(), "x", "y", metric="spend").effect
+
+
 def test_a_contrast_is_of_the_arm_asked_for():
     three = USERS.with_columns(arm=pl.Series(np.array(["c", "t", "b"])[np.arange(N) % 3]))
     result = analyzed(three, metrics=METRICS[:1])
@@ -547,7 +568,7 @@ def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior):
     v, least = [one**2 for one in errors], 0.04
     found = HET.rollout(
         by_segment(lifts=np.expm1(y).tolist(), errors=errors),
-        cost=math.expm1(least),
+        cost_lift=math.expm1(least),
         prior_spread=prior,
     ).rows[0]
 
@@ -560,7 +581,7 @@ def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior):
 
     bias = averaged(y, v, prior, luck)
     plain = sum(one - least for one in y if one > least)
-    assert found.chosen == sum(one > least for one in y)
+    assert found.above_cost == sum(one > least for one in y)
     assert (found.selection_bias, found.value_uncorrected) == SAME((bias, plain), rel=1e-6)
     assert found.value == SAME(plain - bias, rel=1e-6)
     assert (found.verdict == "no_gain") == (plain <= bias)
@@ -569,7 +590,7 @@ def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior):
 def test_a_cost_two_errors_above_the_segments_is_not_priced():
     result = by_segment(lifts=[0.0] * 4, errors=[0.1] * 4)
     below, at = (
-        HET.rollout(result, cost=math.expm1(0.2 * by)).rows[0] for by in (1 - 1e-9, 1 + 1e-9)
+        HET.rollout(result, cost_lift=math.expm1(0.2 * by)).rows[0] for by in (1 - 1e-9, 1 + 1e-9)
     )
     assert (below.verdict, below.value_uncorrected, below.bias_share) == ("no_gain", 0, None)
     assert (at.verdict, at.reason, at.value) == ("not_evaluated", "noise_dominated", None)
@@ -578,7 +599,7 @@ def test_a_cost_two_errors_above_the_segments_is_not_priced():
 def test_the_chance_of_a_gain_by_segment():
     y, errors = [0.10, 0.02, -0.05], [0.03, 0.04, 0.05]
     v, least = [one**2 for one in errors], math.log1p(0.01)
-    found = HET.rollout(by_segment(lifts=np.expm1(y).tolist(), errors=errors), cost=0.01)
+    found = HET.rollout(by_segment(lifts=np.expm1(y).tolist(), errors=errors), cost_lift=0.01)
 
     def gains(spread, k):
         mean, var, _ = given_spread(y, v, k, spread)
@@ -614,8 +635,8 @@ def test_a_segment_not_chosen_is_not_named_whatever_its_chance():
 
 
 def test_a_segment_not_chosen_has_no_reason_and_a_tie_with_the_cost_is_not_chosen():
-    result = by_segment(lifts=[0.25, 0.5, 0.0], errors=[0.1] * 3)
-    found = HET.rollout(result, cost=0.25)
+    result = by_segment(lifts=[0.25, 0.8, 0.0], errors=[0.1] * 3)
+    found = HET.rollout(result, cost_lift=0.25)
     assert [one.chosen for one in found.segments] == [False, True, False]
     assert {one.reason for one in found.segments} == {None}
 
@@ -640,8 +661,49 @@ def test_uptake_is_left_out_of_a_rollout():
     assert [row.estimand for row in found.rows] == ["itt"]
 
 
+def test_a_cost_in_the_metrics_units_is_weighed_on_differences():
+    """The same as in any other unit, and by a lift where all segments have the same control."""
+    y, errors, control = [0.9, 0.4, -0.2], [0.1, 0.1, 0.1], [12.0] * 3
+    found = HET.rollout(by_segment(y, errors, row={"control": control}), cost_diff=0.3)
+    (row,), (a, b, c) = found.rows, found.segments
+    assert (row.scale, row.cost, row.verdict) == ("diff", 0.3, "gains")
+    assert ", cost 0.3 per unit (2.5% of control): gains in a (chance 99%)" in found.summary[0]
+    assert row.value_uncorrected == SAME(0.6 + 0.1) and [a.effect, b.effect] == y[:2]
+    own = HET.rollout(by_segment(y, errors), cost_diff=0.3, prior_spread={"diff": 3.6})
+    assert (own.segments, own.rows[0].value) == (found.segments, SAME(row.value))
+    cents = [[100.0 * one for one in given] for given in (y, errors, control)]
+    scaled = HET.rollout(by_segment(*cents[:2], row={"control": cents[2]}), cost_diff=30.0)
+    assert [one.chance for one in scaled.segments] == SAME([one.chance for one in (a, b, c)])
+    assert scaled.rows[0].value == SAME(100.0 * row.value)
+    lost = HET.rollout(by_segment(y, errors), cost_diff=0.3)
+    assert (lost.rows[0].verdict, lost.rows[0].reason) == ("not_evaluated", "no_scale")
+    assert [note.code for note in lost.notes] == ["no_scale"]
+
+
+def test_a_segment_is_chosen_only_where_a_gain_is_as_good_as_certain():
+    """What a program filters on: not every segment whose estimate is above the cost."""
+    sure = HET.rollout(by_segment(lifts=[0.3, 0.02, -0.2], errors=[0.02, 0.1, 0.02]))
+    assert [one.chosen for one in sure.segments] == [True, False, False]
+    assert (sure.rows[0].verdict, sure.rows[0].chosen, sure.rows[0].above_cost) == ("gains", 1, 2)
+    unsure = HET.rollout(by_segment(lifts=[0.02, -0.01], errors=[0.02, 0.02]))
+    assert [one.chosen for one in unsure.segments] == [False, False]
+    assert (unsure.rows[0].verdict, unsure.rows[0].chosen) == ("expected_gain", 0)
+    far = HET.rollout(by_segment(lifts=[0.0] * 4, errors=[0.1] * 4), cost_lift=0.5)
+    assert {(one.chosen, one.reason) for one in far.segments} == {(None, "noise_dominated")}
+
+
+def test_a_cost_is_said_on_both_scales():
+    result = by_segment(lifts=[0.3, 0.2], errors=[0.02] * 2, row={"control": [12.0, 12.0]})
+    result = replace(result, rows=tuple(replace(r, diff=1.0, diff_se=0.1) for r in result.rows))
+    assert (
+        "y, t, cost 2.5% of control (0.3 per unit): "
+        in HET.rollout(result, cost_lift=0.025).summary[0]
+    )
+    assert HET.rollout(result).summary[0].startswith("y, t: ")
+
+
 def test_a_cost_goes_to_its_metric_and_a_lost_segment_is_not_chosen():
-    found = HET.rollout(analyzed(), cost={"spend": 0.05})
+    found = HET.rollout(analyzed(), cost_lift={"spend": 0.05})
     assert [(row.metric, row.cost) for row in found.rows] == [("spend", 0.05), ("bought", 0.0)]
     chosen = {one.segment: one.chosen for one in found.segments if one.metric == "bought"}
     assert chosen["z"] is chosen["lone"] is None
@@ -792,13 +854,32 @@ REFUSED = {
     "arm": (lambda: HET.contrast(RESULT, "a", "b", arm="z"), "invalid_option", "arm"),
     "scale": (lambda: HET.contrast(RESULT, "a", "b", scale="log"), "invalid_option", "scale"),
     "no estimate": (lambda: HET.contrast(RESULT, "a", "b", scale="diff"), "unsupported", "segment"),
-    "small counts": (
-        lambda: HET.contrast(analyzed(), "x", "y", metric="bought"),
+    "an arm without conversions": (
+        lambda: HET.contrast(analyzed(), "x", "z", metric="bought"),
         "unsupported",
-        "segment",
+        "against",
     ),
-    "a cost of everything": (lambda: HET.rollout(RESULT, cost=-1.0), "out_of_range", "cost"),
-    "a cost of no metric": (lambda: HET.rollout(RESULT, cost={"z": 0.1}), "unknown_metric", "cost"),
+    "arms": (lambda: HET.contrast(analyzed(), "t", "c"), "unsupported", "against"),
+    "arms of a result without segments": (
+        lambda: HET.contrast(analyzed(by=None), "t", "c"),
+        "unsupported",
+        "against",
+    ),
+    "a cost of everything": (
+        lambda: HET.rollout(RESULT, cost_lift=-1.0),
+        "out_of_range",
+        "cost_lift",
+    ),
+    "a cost of no metric": (
+        lambda: HET.rollout(RESULT, cost_diff={"z": 0.1}),
+        "unknown_metric",
+        "cost_diff",
+    ),
+    "two costs": (
+        lambda: HET.rollout(RESULT, cost_lift=0.1, cost_diff={"y": 1.0}),
+        "conflicting_option",
+        "cost_diff",
+    ),
     "no better": (
         lambda: HET.rollout(by_segment(lifts=[0.2, 0.3], errors=[0.1, 0.1], better=None)),
         "missing_option",

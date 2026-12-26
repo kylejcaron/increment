@@ -6,7 +6,7 @@ Section numbers are those of pilot/features/heterogeneity/method.md.
 import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from functools import partial
 from typing import ClassVar, NamedTuple
 
@@ -102,24 +102,27 @@ class SegmentEffect:
 class Rollout:
     """Which segments clear a cost, and what that is worth once luck is taken out.
 
-    The values are sums over the chosen segments of the log ratio beyond the log cost, each
-    segment counted once, however many units it has.
+    The values are sums over the segments whose estimate is above the cost, `chosen` or not, each
+    counted once, however many units it has. What is summed is the difference beyond the cost, or on
+    the scale "lift" the log ratio beyond the log cost.
     """
 
     metric: str | None
     estimand: str | None
     arm: str
+    scale: str  # of the cost, the effects and the values
     verdict: str = "not_evaluated"
     # "gains": worth more than the cost, and a chosen segment gains with a chance of 95% or more;
     # "expected_gain": worth more on average, with no segment that sure; "no_gain": not worth more
     cost: float
     segments: int  # that took part
-    chosen: int | None = None
+    chosen: int | None = None  # that gain with a chance of 95% or more
     value: float | None = None
     value_uncorrected: float | None = None
     selection_bias: float | None = None  # what choosing the largest estimates adds by luck
     reason: str | None = None  # a word of REASONS
     bias_share: float | None = None  # of the uncorrected value
+    above_cost: int  # segments whose estimate is
     offset: float | None = None  # typical errors by which the cost exceeds the mean effect
     lost_to_counts: int = 0
     lost_to_outcomes: int = 0
@@ -129,12 +132,15 @@ class Rollout:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RolloutSegment:
-    """Whether a segment clears the cost; None when it has no estimate to say so."""
+    """Whether a segment gains more than the cost: `chosen` from a chance of 95%, where the verdict
+    is "gains"; None without a verdict or an estimate.
+    """
 
     metric: str | None
     estimand: str | None
     arm: str
     segment: str
+    scale: str
     effect: float | None = None
     chosen: bool | None = None
     chance: float | None = None  # that the segment gains more than it costs
@@ -419,14 +425,10 @@ def test(
             group = _Group.of(key, members, scale)
             row, equal = _difference(group, scale, alpha)
             rows.append(row)
-            prior = priors[scale] if scale in priors else _share(group, priors["share"])
+            prior = _prior(group, scale, priors)
             segments += _effects(group, scale, alpha, prior)
             if prior is None and row.q is not None:
-                message = (
-                    "no shrunk differences, as control's mean is unknown or at or near zero: give "
-                    "prior_spread={'diff': <a typical spread in the metric's units>}"
-                )
-                notes.append(Note("no_scale", message, key[0], key[2]))
+                notes.append(_no_scale(key))
             if equal:
                 message = f"on {scale}, the segments' estimates are equal to rounding"
                 details = {"scale": scale}
@@ -457,8 +459,8 @@ def _checked_priors(given: object) -> dict[str, float]:
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
-def _share(group: _Group, share: float) -> float | None:
-    """This share of control's mean over the segments, in the metric's units; None without one (§4)."""
+def _control_size(group: _Group) -> float | None:
+    """The size of control's mean over the segments, from differences; None at or near zero (§4)."""
     if not len(group.y) or any(row.control is None for row in group.used):
         return None
     control = np.array([row.control for row in group.used])
@@ -468,7 +470,23 @@ def _share(group: _Group, share: float) -> float | None:
     # Near zero: beside its error, or because segments above and below zero cancel.
     error = math.sqrt(float((w * w * group.v).sum())) / w.sum()
     cancelled = size < 0.5 * float((w * np.abs(control)).sum() / w.sum())
-    return None if cancelled or error >= UNRELIABLE * size else share * size
+    return None if cancelled or error >= UNRELIABLE * size else size
+
+
+def _prior(group: _Group, scale: str, priors: Mapping[str, float]) -> float | None:
+    """How much effects vary on this scale before any is seen; None if control's mean must say."""
+    if scale in priors:
+        return priors[scale]
+    size = _control_size(group)
+    return None if size is None else priors["share"] * size
+
+
+def _no_scale(key: tuple) -> Note:
+    message = (
+        "the typical size of a difference is not known, as control's mean is unknown or near zero: "
+        "give prior_spread={'diff': <a typical spread in the metric's units>}"
+    )
+    return Note("no_scale", message, key[0], key[2])
 
 
 @np.errstate(over="ignore", invalid="ignore", divide="ignore")
@@ -617,8 +635,9 @@ def contrast(
 
     To look at every pair, use `test`: some pair of many is always far apart. `metric`, `arm` and
     `estimand` are needed where the result has more than one. `result` and `alpha` are as in
-    `test`.
+    `test`, and so is the error of a conversion's lift: that of its counts.
     """
+    _not_arms(result, label(segment), label(against))
     source = _opened(result)
     groups = _groups(source, metric)
     check_choice("scale", scale, SCALES)
@@ -641,10 +660,6 @@ def contrast(
             allowed = list(rows) if len(rows) <= SHOWN else None
             route = _one_of(name, list(rows))
             refuse("invalid_option", field=name, value=value, allowed=allowed, route=route)
-        if _by_counts(found):
-            reason = "its counts are small, and the exact test gives no error to compare with"
-            route = "metrics=[incr.mean('<the same column>'), ...], the rate as a mean"
-            refuse("unsupported", field=name, value=value, route=route, reason=reason)
         one = _estimate(found, scale)
         if one is None:
             why = _why_lost(found, scale)
@@ -676,6 +691,17 @@ def contrast(
     )
 
 
+def _not_arms(result: object, one: str, other: str) -> None:
+    """Refuse two arms given as segments, and say how arms are compared."""
+    rows = result.rows if isinstance(result, Result) else ()
+    if {one, other} <= {row.segment for row in rows}:
+        return
+    if {one, other} <= {arm for row in rows for arm in (row.arm, row.control_arm)}:
+        reason = "these are two arms, and contrast compares segments"
+        route = f"incr.analyze(..., control={other!r}): its rows compare each arm with that one"
+        refuse("unsupported", field="against", value=other, route=route, reason=reason)
+
+
 def _one_of(name: str, values: Sequence[str | None]) -> str:
     listed = ", ".join(map(repr, values)) if len(values) <= SHOWN else f"{len(values)} labels"
     return f"{name}=<one of {listed}>"
@@ -688,62 +714,90 @@ def rollout(
     result: object,
     metric: str | None = None,
     *,
-    cost: float | Mapping[str, float] = 0.0,
-    prior_spread: float = PRIOR,
+    cost_lift: float | Mapping[str, float] | None = None,
+    cost_diff: float | Mapping[str, float] | None = None,
+    prior_spread: float | Mapping[str, float] = PRIOR,
 ) -> Answer:
-    """The segments whose lift exceeds a cost, and what rolling out to them is worth.
+    """The segments that gain more than a rollout costs, and what rolling out to them is worth.
 
-    `cost` is the lift that just pays for a rollout, one for all metrics or by metric's name. The
-    segments with the largest estimates were partly lucky; the value has that taken out. Each
-    segment has the `chance` that it gains more than it costs, given all segments. The verdict is
-    "gains" when the value is above zero and a chosen segment has a chance of at least 95%, and
-    "expected_gain" when none has: no evidence, as with no effect anywhere the value is above zero
-    about half of the time. Else it is "no_gain". The metric must have `better="higher"`; a table of estimates says so in
-    a column `better`. `result` is as in `test`, and `prior_spread` a share of control's mean.
+    The cost is what one unit must gain for a rollout to pay: `cost_diff` in the metric's units, so
+    0.30 is 30 cents of a metric in dollars, or `cost_lift` as a share of control's mean, so 0.30 is
+    30%. Either is one number, or one for each metric by name; without them a rollout is free.
+    Effects are weighed on the scale of their cost.
+
+    The segments with the largest estimates were partly lucky; the value has that taken out. Each
+    segment has the `chance` that it gains more than it costs, given all segments, and is `chosen`
+    from a chance of 95%. The verdict is "gains" when the value is above zero and a segment is
+    chosen, and "expected_gain" when none is: no evidence, as with no effect anywhere the value is
+    above zero about half of the time. Else it is "no_gain", and nothing is chosen.
+
+    The metric must have `better="higher"`; a table of estimates says so in a column `better`.
+    `result` and `prior_spread` are as in `test`.
     """
     source = _opened(result)
     groups = _groups(source, metric)
     # Uptake has no good side of its own.
     groups = {key: rows for key, rows in groups.items() if key[1] != "uptake"} or groups
-    costs = _costs(cost, {key[0] for key in groups}, source)
-    prior = check_number("prior_spread", prior_spread, above=0.0)
+    names = {key[0] for key in groups}
+    _check_direction(names, source)
+    costs = _costs({"lift": cost_lift, "diff": cost_diff}, names)
+    priors = _checked_priors(prior_spread)
     rows, segments, notes, summary = [], [], [], []
     for key, members in groups.items():
         notes += _small(key, members)
-        group = _Group.of(key, members, "lift")
-        row, chosen, chances = _rollout(group, costs.get(key[0], 0.0), prior)
+        scale, cost = costs.get(key[0], ("lift", 0.0))
+        group = _Group.of(key, members, scale)
+        prior = _prior(group, scale, priors)
+        row, ones, chances = _rollout(group, scale, cost, prior)
+        if row.reason == "no_scale":
+            notes.append(_no_scale(key))
         rows.append(row)
-        used = {one.segment for one in group.used}
-        for one in members:
-            clears = chosen.get(one.segment)
-            reason = "too_few_segments" if clears is None else None
-            if one.segment not in used:
-                reason = _why_lost(one, "lift")
-            parts = {"segment": one.segment, "effect": one.lift, "chosen": clears}
-            parts["chance"] = chances.get(one.segment)
-            segments.append(RolloutSegment(**group.key, **parts, reason=reason))
-        advice = _advice(row, {name: chances[name] for name in chances if chosen[name]})
-        summary.append(f"{group.name}: {advice}")
+        segments += ones
+        size = _control_size(_Group.of(key, members, "diff"))
+        summary.append(f"{group.name}{_at_cost(scale, cost, size)}: {_advice(row, chances)}")
     return Answer(tuple(rows), tuple(segments), tuple(summary), tuple(notes), source.backend)
 
 
-def _costs(cost: object, names: set[str | None], source: _Source) -> dict[str | None, float]:
-    """The cost of each metric that has one, and a refusal of metrics that should fall."""
-    given = cost if isinstance(cost, Mapping) else dict.fromkeys(names, cost)
-    for name in given:
-        if name not in names:
-            route = "cost={'<a metric of the result>': 0.02}"
-            refuse(
-                "unknown_metric",
-                field="cost",
-                value=name,
-                allowed=sorted(filter(None, names)),
-                route=route,
+def _costs(given: Mapping[str, object], names: set[str | None]) -> dict[str | None, tuple]:
+    """For each metric that has a cost, its scale and the cost."""
+    costs = {}
+    for scale, cost in given.items():
+        field = f"cost_{scale}"
+        if cost is None:
+            continue
+        for name, one in (
+            cost if isinstance(cost, Mapping) else dict.fromkeys(names, cost)
+        ).items():
+            if name not in names:
+                route = f"{field}={{'<a metric of the result>': 0.02}}"
+                allowed = sorted(filter(None, names))
+                refuse("unknown_metric", field=field, value=name, allowed=allowed, route=route)
+            if name in costs:
+                route = (
+                    "cost_lift=<a share of control's mean>, or cost_diff=<in the metric's units>"
+                )
+                refuse("conflicting_option", field=field, value=one, route=route)
+            costs[name] = (
+                scale,
+                check_number(field, one, above=-1.0 if scale == "lift" else -math.inf),
             )
-    route = "cost=<a lift, such as 0.02>"
-    costs = {
-        name: check_number("cost", one, above=-1.0, route=route) for name, one in given.items()
-    }
+    return costs
+
+
+def _at_cost(scale: str, cost: float, size: float | None) -> str:
+    """The cost in words on both scales, where control's mean has a size."""
+    if not cost:
+        return ""
+    share = cost if scale == "lift" else cost / size if size else None
+    amount = cost if scale == "diff" else cost * size if size else None
+    said = [f"{amount:.4g} per unit"] if amount is not None else []
+    said += [f"{100.0 * share:.3g}% of control"] if share is not None else []
+    first, *other = said if scale == "diff" else said[::-1]
+    return f", cost {first}" + "".join(f" ({one})" for one in other)
+
+
+def _check_direction(names: Iterable[str | None], source: _Source) -> None:
+    """Refuse a metric that should fall, or that does not say."""
     for name in names:
         way = source.better.get(name)
         about = "the metric" if name is None else repr(name)
@@ -753,47 +807,76 @@ def _costs(cost: object, names: set[str | None], source: _Source) -> dict[str | 
                 "missing_option", field="better", value=None, route=source.declare, reason=reason
             )
         if way == "lower":
-            reason = f"{about} should fall, and a rollout is priced by how much lift it adds"
+            reason = f"{about} should fall, and a rollout is priced by how much it adds"
             route = "metric='<one that should rise>'"
             refuse("unsupported", field="better", value=way, route=route, reason=reason)
-    return costs
 
 
 def _rollout(
-    group: _Group, cost: float, prior: float
-) -> tuple[Rollout, dict[str, bool], dict[str, float]]:
-    """The price of the segments beyond the cost, which they are, and each one's chance to gain."""
-    known = {**group.key, "cost": cost, "segments": len(group.y), **group.lost}
-    if len(group.y) < 2:
-        return Rollout(**known, reason="too_few_segments"), {}, {}
-    least = math.log1p(cost)
+    group: _Group, scale: str, cost: float, prior: float | None
+) -> tuple[Rollout, list[RolloutSegment], dict[str, float]]:
+    """The price of the segments beyond the cost; every segment; and the chances of those beyond."""
+    least = math.log1p(cost) if scale == "lift" else cost
     clears = group.y > least
-    chosen = {row.segment: bool(one) for row, one in zip(group.used, clears, strict=True)}
-    known["chosen"] = int(clears.sum())
-    found = shrink(group.y, group.v, prior, at=least)
-    if found is None:
-        return Rollout(**known, reason="not_integrated"), chosen, {}
-    chances = {row.segment: float(p) for row, p in zip(group.used, found.chance, strict=True)}
-    known["offset"] = (least - found.centre) / math.sqrt(group.v.mean())
-    if known["offset"] >= NOISE:
-        return Rollout(**known, reason="noise_dominated"), chosen, chances
-    uncorrected = float((group.y - least)[clears].sum())
-    bias = float(group.v @ found.density)
-    value = uncorrected - bias
-    sure = any(chosen[name] and p >= SURE for name, p in chances.items())
     row = Rollout(
-        **known,
-        verdict="no_gain" if value <= 0.0 else "gains" if sure else "expected_gain",
-        value=value,
-        value_uncorrected=uncorrected,
-        selection_bias=bias,
-        bias_share=bias / uncorrected if uncorrected else None,
+        **group.key,
+        scale=scale,
+        cost=cost,
+        segments=len(group.y),
+        above_cost=int(clears.sum()),
+        **group.lost,
     )
-    return row, chosen, chances
+    chances, found = {}, None
+    if len(group.y) < 2:
+        row = replace(row, reason="too_few_segments")
+    elif prior is None:
+        row = replace(row, reason="no_scale")
+    elif not (found := shrink(group.y, group.v, prior, at=least)):
+        row = replace(row, reason="not_integrated")
+    if found:
+        names = [one.segment for one in group.used]
+        chances = dict(zip(names, map(float, found.chance), strict=True))
+        offset = (least - found.centre) / math.sqrt(group.v.mean())
+        row = replace(row, offset=offset, reason="noise_dominated" if offset >= NOISE else None)
+    beyond = {
+        one.segment: chances[one.segment]
+        for one, over in zip(group.used, clears, strict=True)
+        if over and chances
+    }
+    chosen = set()
+    if found and row.reason is None:
+        uncorrected = float((group.y - least)[clears].sum())
+        bias = float(group.v @ found.density)
+        value = uncorrected - bias
+        if value > 0.0:
+            chosen = {name for name, p in beyond.items() if p >= SURE}
+        row = replace(
+            row,
+            verdict="no_gain" if value <= 0.0 else "gains" if chosen else "expected_gain",
+            chosen=len(chosen),
+            value=value,
+            value_uncorrected=uncorrected,
+            selection_bias=bias,
+            bias_share=bias / uncorrected if uncorrected else None,
+        )
+    used = {one.segment for one in group.used}
+    segments = [
+        RolloutSegment(
+            **group.key,
+            segment=one.segment,
+            scale=scale,
+            effect=getattr(one, scale),
+            chosen=one.segment in chosen if one.segment in used and row.reason is None else None,
+            chance=chances.get(one.segment),
+            reason=row.reason if one.segment in used else _why_lost(one, scale),
+        )
+        for one in group.rows
+    ]
+    return row, segments, beyond
 
 
 def _advice(row: Rollout, chances: Mapping[str, float]) -> str:
-    """The verdict in words, with the chance that each chosen segment gains."""
+    """The verdict in words, with the chance of each segment beyond the cost."""
     if row.verdict == "not_evaluated":
         return f"not evaluated: {REASONS[row.reason]}"
     if row.verdict == "no_gain":

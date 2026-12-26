@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from datetime import UTC, datetime, timedelta
 
 import incr
 import numpy as np
@@ -211,6 +212,30 @@ def test_the_smallest_effect_of_a_guardrail_starts_at_its_margin():
     plan = incr.mde(COIN, incr.Spec(metrics=[guard]), units=16, cycles=24)
     alone = incr.mde(COIN, units=16, cycles=24, alternative="greater")
     assert plan.diff == pytest.approx(1.0 - alone.diff, rel=1e-12)
+
+
+def test_a_lift_is_the_difference_it_makes_of_controls_average():
+    assert incr.sample_size(COIN, lift=-0.05, cycles=24) == incr.sample_size(
+        COIN, diff=-1.0, cycles=24
+    )
+    levels = {"a": 10.0, "b": 40.0}
+    arms = Baseline.windows(Coin(probability={"a": 0.3, "b": 0.3}, **OWN), 2.0, mean_control=levels)
+    plan = incr.power(arms, lift=0.1, units=9, cycles=40)
+    assert {arm: one.diff for arm, one in plan.arms.items()} == {"a": 1.0, "b": 4.0}
+
+
+def test_a_plan_says_how_long_its_cycles_take():
+    clock = {"first_step": datetime(2026, 1, 5, tzinfo=UTC), "step_length": timedelta(hours=1)}
+    law = Paired(shared=False, washout=1, observe=2, burnout=1, **clock)  # 8 hours a cycle
+    base = Baseline.conversion(law, 0.1)
+    plan = incr.sample_size(base, lift=0.5, units=10)
+    assert plan.lasts == plan.cycles * timedelta(hours=8)
+    assert f"cycles={plan.cycles} (" in repr(plan)
+    assert "cycles=117 (39 days)" in repr(incr.power(base, lift=0.5, units=10, cycles=117))
+    assert "cycles=4 (32 hours)" in repr(incr.power(base, lift=0.5, units=10, cycles=4))
+    # Nothing is known of steps that are only numbered, and no calendar holds 2**50 cycles.
+    assert incr.power(RATE, lift=0.5, units=10, cycles=4).lasts is None
+    assert incr.power(base, lift=0.5, units=2, cycles=2**50).lasts is None
 
 
 def test_a_list_of_sizes_gives_a_plan_for_each():
@@ -483,7 +508,7 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
 @pytest.mark.parametrize(
     ("ask", "code", "field"),
     [
-        (lambda: incr.sample_size(COIN, lift=0.1, cycles=24), "unsupported", "lift"),
+        (lambda: incr.sample_size(UNITS, lift=0.1, cycles=6), "unsupported", "lift"),
         (lambda: incr.sample_size(COIN, diff=1.0), "missing_option", "cycles"),
         (
             lambda: incr.sample_size(COIN, diff=1.0, units=9, cycles=9),

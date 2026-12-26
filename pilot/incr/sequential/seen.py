@@ -7,6 +7,7 @@ is given every unit, so nothing is carried on from one to the next (§5).
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from itertools import pairwise
 from typing import NamedTuple, NoReturn
@@ -19,6 +20,7 @@ from incr.spec import Spec
 # Units behind each digest that is kept. A digest of one unit gives it away to whoever tries every id
 # and outcome; one of a thousand leaves too many to try, and still says about where a change is.
 BLOCK = 1000
+DAY = re.compile(r"\d{4}-\d\d-\d\d")  # how a date, a time stamp or its text begins
 KEPT = ("units", "frozen", "blocks", "digest")  # `frozen`: metric -> the units it keeps to
 
 
@@ -29,6 +31,7 @@ class Seen(NamedTuple):
     ids: Sequence[str]
     group: np.ndarray  # of each unit, a number for its arm and segment
     values: Sequence[np.ndarray]  # each column that a metric reads
+    exposed: np.ndarray  # when each entered, which only a refusal says
 
     def _blocks(self, units: int) -> list[str]:
         """A digest of everything read of each block of the first units."""
@@ -64,7 +67,7 @@ class Seen(NamedTuple):
             pairwise(_ends(units)), blocks, self._blocks(units), strict=True
         ):
             if old != new:
-                _refuse_table(start + 1, stop)
+                _refuse_table(start + 1, stop, self.exposed)
 
 
 def _ends(units: int) -> list[int]:
@@ -77,15 +80,26 @@ def _refuse_file(code: str, value: str, reason: str) -> NoReturn:
     refuse(code, field="previous", value=value, route=route, reason=reason)
 
 
-def _refuse_table(first: int, last: int) -> NoReturn:
-    """Refuse by places in the order of arrival: no single unit is known, and no id is said."""
-    route = "previous=<an earlier look, to continue from there>, or data=<the table as the look"
-    route += " before read it, with the new units after>, or a new sequence of looks, without"
-    route += " previous=, whose alpha is spent anew"
-    reason = (
-        f"of units {first} to {last} of the look before, by arrival, one has changed or gone or"
+def _refuse_table(first: int, last: int, entered: np.ndarray) -> NoReturn:
+    """Refuse by places in the order of arrival, and the dates there: no single unit is known, and no
+    id is said.
+    """
+    route = "previous=<an earlier look, to continue from there>, or data=<the table with what the"
+    route += (
+        " look before read, uncorrected, and the new units after>, or, if the change has nothing"
     )
-    reason += " another came between, as when the day of that look was not over"
+    route += " to do with the results, the same plan without previous= (see"
+    route += " incr.explain('changed_look'))"
     details = {"first_unit": first, "last_unit": last}
+    here, when = entered[first - 1 : last], ""
+    days = [DAY.match(str(value)) for value in (*here[:1], *here[-1:])]
+    if days and all(days):  # a number may be an id, and stays unsaid
+        details |= {"first_day": days[0][0], "last_day": days[1][0]}
+        one, other = days[0][0], days[1][0]
+        when = f", who entered on {one}" if one == other else f", who entered {one} to {other}"
+    reason = (
+        f"of units {first} to {last} of the look before, by arrival{when}, one has changed or gone"
+    )
+    reason += " or another came between, as when the day of that look was not over"
     value = "a changed table"
     refuse("changed_look", field="data", value=value, route=route, reason=reason, details=details)

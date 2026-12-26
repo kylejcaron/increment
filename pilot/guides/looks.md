@@ -19,7 +19,7 @@ look
 metric     arm        effect   effect_lower  effect_upper  scale  confidence  finding       reason
 purchased  treatment  0.0214   -0.0231       0.0680        lift   0.95        inconclusive  null
 refunded   treatment  -0.0275  -0.3589       0.4731        lift   0.95        inconclusive  null
-decision: block (primary_inconclusive)
+decision: block (primary_inconclusive: purchased)
 arm sizes: consistent with each unit drawn on its own at these shares
 primary_inconclusive: a primary is not shown to differ, or to stay within its margin
 ```
@@ -37,14 +37,22 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 incr.analyze(df.with_columns(purchased=pl.lit(True)), previous=look)
 ```
 ```text
-InvalidData: data='a changed table': of units 1 to 1000 of the look before, by arrival, one has changed or gone or another came between, as when the day of that look was not over
+InvalidData: data='a changed table': of units 1 to 1000 of the look before, by arrival, who entered on 2025-03-01, one has changed or gone or another came between, as when the day of that look was not over
   first_unit: 1
   last_unit:  1000
-  try:        previous=<an earlier look, to continue from there>, or data=<the table as the look before read it, with the new units after>, or a new sequence of looks, without previous=, whose alpha is spent anew
+  first_day:  2025-03-01
+  last_day:   2025-03-01
+  try:        previous=<an earlier look, to continue from there>, or data=<the table with what the look before read, uncorrected, and the new units after>, or, if the change has nothing to do with the results, the same plan without previous= (see incr.explain('changed_look'))
   code:       changed_look
 ```
 
-A look taken before its day was over ends like this the next day. Continue from the file of the look before it: that keeps the 5% you began with. Leaving `previous=` out starts a new sequence with a new 5%, and nothing can notice that for you.
+**An order was corrected, or a user arrived late.** Take the first of these that you can:
+
+1. Continue from the look saved before the change: `incr.analyze(corrected, previous=incr.load("checkout-2025-03-09.look"))`. This is why every look has a file. It is also the way when a look was taken before its day was over.
+2. There is no such look, because the change reaches back to the first morning: `incr.analyze(corrected, look.spec)`, the same plan without `previous=`. Every look reads the whole table, so this is the interval you would have had with the right values from the start, at the same 5%. That holds if the correction has nothing to do with the results and follows one rule for both arms. You lose the check that nothing else changed, and what was frozen: write down what you changed, and why.
+3. You cannot say that of the correction: keep the uncorrected values until the end, and report the correction beside the result.
+
+Starting again because of what a look showed is another matter: it voids the 5%, and nothing can notice that for you.
 
 **Freeze a metric** whose users are complete while the others go on: `incr.analyze(df, previous=look, freeze=["refunded"])`. It keeps the users of the look before, for good.
 

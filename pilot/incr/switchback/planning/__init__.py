@@ -6,6 +6,7 @@ A baseline (`spread.py`) holds the noise of each arm, and `closed.py` the power 
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import timedelta
 
 from incr.cells import Note
 from incr.errors import check_number
@@ -76,13 +77,13 @@ def _check_metric(request: Request) -> None:
 def _diffs(request: Request) -> dict[str, float]:
     """The effect asked about in every treatment arm."""
     arms = request.baseline.treatments
-    if request.lift is not None:
-        reason = "a switchback is tested on the difference, in the metric's units"
-        levels = [spread.level for spread in request.baseline.spreads.values()]
-        route = "diff=<the lift times control's average>"
-        if len(levels) == 1 and levels[0] is not None:
-            route = f"diff={request.lift * levels[0]:.6g}"
-        refuse("unsupported", field="lift", value=request.lift, route=route, reason=reason)
+    if request.lift is not None:  # tested as a difference, of each arm's control average
+        levels = {arm: spread.level for arm, spread in request.baseline.spreads.items()}
+        if None in levels.values():
+            reason = "the baseline has no average of control above 0 that it could be a share of"
+            route = "diff=<the effect in the metric's units>, or a baseline with mean_control="
+            refuse("unsupported", field="lift", value=request.lift, route=route, reason=reason)
+        return {arm: request.lift * level for arm, level in levels.items()}
     given = request.diff
     if not isinstance(given, Mapping):
         given = dict.fromkeys(arms, given)
@@ -242,6 +243,7 @@ def _plan(
         lift=_lift(diff, level),
         se=point.se,
         df=point.df,
+        lasts=_time(request.baseline.cycle_length, design[1]),
         notes=_notes(request.baseline.spreads[arm], point),
     )
 
@@ -282,6 +284,14 @@ def _few_windows(windows: float) -> tuple[Note, ...]:
         "claimed and 0.754 found in simulated experiments"
     )
     return (Note("few_windows", message, details={"windows": windows}),)
+
+
+def _time(cycle: timedelta | None, cycles: int | None) -> timedelta | None:
+    """How long the cycles take; None too when no calendar holds it."""
+    try:
+        return None if None in (cycle, cycles) else cycle * cycles
+    except OverflowError:
+        return None
 
 
 def _lift(diff: float | None, level: float | None) -> float | None:

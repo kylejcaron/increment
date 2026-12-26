@@ -32,16 +32,18 @@ orders  treatment  93.3792  0.7250  -0.9808       2.4308        diff   0.95     
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
-`missing="zero"` says that an hour without events had none. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
+`missing="zero"` says that an hour without events had none. It works for a ratio too: such an hour adds nothing to either column, as a table with a row of zeros for that hour would. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
 
-**How many stores?**
+**How many stores, or how many weeks?** Fix one, and the other is found:
 
 ```python
 pilot = incr.Baseline.from_data(events, incr.mean("orders", missing="zero"), design=schedule)
-incr.sample_size(pilot, diff=2.0, cycles=20)
+incr.sample_size(pilot, diff=2.0, cycles=20)        # how many stores, at 20 cycles each
+incr.sample_size(pilot, lift=0.02, units=12)        # how many cycles, with these 12 stores
 ```
 ```text
-Plan(units=17, cycles=20, diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142)
+Plan(units=17, cycles=20 (6.667 days), diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142 (+2.142%))
+Plan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.05, alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%))
 ```
 
 `unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:

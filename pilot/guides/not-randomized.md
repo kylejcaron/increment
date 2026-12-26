@@ -41,14 +41,31 @@ note: opted_in: its weights are worth 689 of its 993 units: some count for many,
 **What if there is a cause nobody measured?**
 
 ```python
-found = incr.observational.sensitivity(result)[0]
-print(f"{found.metric}: {found.strength:.2f}, and {found.strength_nearest:.2f} for the near end of the interval")
+incr.observational.sensitivity(result)
 ```
 ```text
-renewed: 1.70, and 1.51 for the near end of the interval
+metric   arm       lift    strength  nearest  strength_nearest  reason
+renewed  opted_in  0.4465  1.6964    0.2771   1.5135            null
+renewed, opted_in: behind the lift of 44.6% there could be no effect, if a cause nobody measured made both choosing 'opted_in' and the outcome 1.70 times as likely; a weaker cause is not enough. From 1.51 times on, the interval could hold no effect
+revenue: no conversion, so no bound; analyze again without the strongest column of adjust=, and see how far its lift moves
 ```
 
-A hidden cause that makes both opting in and renewing 1.7 times as likely could explain the whole lift; a weaker one could not. This says how strong it would have to be, not whether it exists. It is given for conversions.
+A cause like that need not exist: the answer says how strong it would have to be. It is given for conversions only.
+
+**And for an average, such as revenue?** Leave the strongest column out, and see how far the effect moves:
+
+```python
+fewer = incr.analyze(
+    members, arm="variant", control="control", unit="user_id", metrics=[incr.mean("revenue")],
+    design=incr.Observational(adjust=["plan"]),
+)
+print(f"{fewer.row().lift:.1%} without tenure_days, {result.row(metric='revenue').lift:.1%} with it")
+```
+```text
+14.8% without tenure_days, 5.7% with it
+```
+
+Tenure alone accounts for 9 points. So a cause nobody measured could explain all of the 5.7% if it mattered as much as tenure, beyond the columns you have. If every cause you can think of is far weaker, the effect stands better. This is a yardstick, not a bound.
 
 **How far to trust the interval.** Where the choice depends clearly on the columns, the default method's intervals are a little too narrow below a few thousand people: they hold 92% of the time at 200 people and 93% at 1,000, instead of 95%. `method="aipw"` holds 95% at 200. Notes say when the weights are worth few people, when the models learned from few, and when there are few clusters.
 

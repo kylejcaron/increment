@@ -152,6 +152,8 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | have arm sizes that cannot be checked, and nothing else is wrong: no declared shares, another scheme than single draws, units that chose their arm, triggered units | the verdict is `block` | `not_evaluated`, with the reason; arms of the wrong size still block | nothing speaks against the change; one fact is missing |
 | give `allocation=` without `scheme=` | the arm sizes are not checked, and the verdict is `block` | units count as drawn one by one, and the sizes are checked | that is what the shares mean for most users |
+| have a metric that is worse than the margin you allowed, beyond doubt | `inconclusive`, as if it were unclear | `worse`, tested on that side; a guardrail then blocks with the reason `guardrail_worse` | a known harm is not an open question |
+| test a rate for being lower, with few conversions | the open end reads -100% | it is empty, as for every other row | |
 | have a secondary whose own test finds an effect, and which is not selected with the others | no word | reason `not_selected` | |
 
 ### By segment and by day
@@ -160,6 +162,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | have a segment or a day whose average is at or below zero | an empty row | the difference and its test | the rule without segments |
 | use segments with whole clusters assigned | refused | works | a segment's units, by cluster, are compared as all units are |
+| have units without a value of the `by=` column | the segment `__null__`, without a word | the same, and a note says who they are | the label explains nothing |
 | read cumulative rows of days that are numbers or labels | refused | works | |
 | have a 0/1 column with more than one 1 in a unit's days | refused on some paths | "did it ever happen" | one meaning on every path |
 | ask for `fdr` over the segments of a daily series | the correction is ignored | refused | it does not hold there |
@@ -193,6 +196,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | set a margin on the lift | refused | works | |
 | trim an arm down to one unit | runs | refused | |
 | read `method="dml"` | the averages are empty | the same, and a note says why | it has no average of either arm |
+| ask how strong an unmeasured cause must be | a call for each row, that gives numbers | a table for every conversion, each row also in words | it is read without the formula |
 | compare without adjustment | rows like an experiment's | `estimand` says `unadjusted` | a frame has no notes beside it |
 | name `adjust=` with `method="unadjusted"` | accepted, and not used | refused | |
 | have weights worth few units, or models that learn from few | nothing | a note | |

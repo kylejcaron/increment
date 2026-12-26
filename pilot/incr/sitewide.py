@@ -11,6 +11,8 @@ from fractions import Fraction
 from itertools import product
 from typing import NamedTuple, NoReturn
 
+from scipy import special
+
 from incr import _units
 from incr.cells import SIZE, Arms, Note, Reading, Slice
 from incr.compare import FEW_CLUSTERS, as_float
@@ -20,7 +22,7 @@ from incr.metrics import Metric, written
 from incr.moments import covariance, exact_mean
 from incr.numerics import interval, root
 from incr.reading import read, source_of
-from incr.result import Result
+from incr.result import Result, ResultRow
 from incr.sample_ratio import SampleRatio, check_arms
 from incr.spec import Spec
 from incr.summary import Summary
@@ -70,7 +72,7 @@ class Row:
     shipped: float | None = None  # baseline and gain together
     diff_se: float | None = None
     lift_se: float | None = None
-    diff_df: float | None = None  # of the Student-t reference; None: Normal
+    diff_df: float | None = None  # of the Student-t reference, as `incr.analyze` has it
     lift_df: float | None = None
     n_control: int
     n_treatment: int
@@ -232,6 +234,13 @@ def _metric(spec: Spec, name: str | None) -> Metric:
         route = "incr.analyze(<the same data>, <the same spec>)"
         reason = "it scales the plain difference between arms drawn at random"
         _unsummed("design", spec.design.kind, route, reason)
+    if spec.sequential is not None:
+        route = (
+            "incr.sitewide.impact(<the table or exposures>, <the spec without sequential=>), only "
+        )
+        route += "if the experiment ran to an end fixed beforehand, whatever its looks said"
+        reason = "its interval is for one look, and too narrow for a plan of several"
+        _unsummed("sequential", spec.sequential.method, route, reason)
     for name in ("by", "trend"):
         if (value := getattr(spec, name)) is not None:
             _unsummed(name, value, f"without {name}=", "the site has one total")
@@ -250,7 +259,7 @@ def _asked(data: object, spec: Spec, metric: Metric) -> Spec:
             reason = "its sums leave out how the sizes of clusters vary with a ratio's columns"
             route = "data=<the table, or the exposures, the summary was made of>"
             refuse("unsupported", field="data", value="Summary", route=route, reason=reason)
-        return spec.replace(metrics=[metric], sequential=None)
+        return spec.replace(metrics=[metric])
     plain = replace(
         metric,
         columns=metric.measured,
@@ -271,7 +280,7 @@ def _asked(data: object, spec: Spec, metric: Metric) -> Spec:
             replace(plain, name=f"({name})", kind="mean", columns=(name,))
             for name in metric.measured
         ]
-    return spec.replace(metrics=asked, sequential=None)
+    return spec.replace(metrics=asked)
 
 
 def _given(site_total: object, metric: Metric) -> dict[str, float]:
@@ -297,6 +306,7 @@ class _Arm(NamedTuple):
 
     units: int
     repeats: int  # what was drawn on its own: units, or clusters
+    df: float  # the degrees of freedom of `spread`
     means: tuple[Fraction, ...]
     spread: tuple[tuple[Fraction, ...], ...]  # the covariances of those means
 
@@ -318,12 +328,7 @@ def _of_reading(reading: Reading, metric: Metric) -> _Found:
     if reading.trigger is not None:  # whatever the scheme, as in `incr.health`
         enrolled = replace(reading.trigger.arms, scheme="independent")
     arms = {arm: _arm(reading, metric, arm, clustered=clustered) for arm in reading.arms.units}
-    notes = [
-        note
-        for note in reading.notes
-        if note.metric in (None, metric.name) and note.code != "window_not_over"
-    ]
-    notes += _left_out(metric, arms, enrolled)
+    notes = _told(reading.notes, metric) + _left_out(metric, arms, enrolled)
     triggered = reading.trigger is not None
     sizes = check_arms(enrolled)
     return _Found(reading.control, arms, clustered, triggered, sizes, tuple(notes), reading.backend)
@@ -337,11 +342,11 @@ def _arm(reading: Reading, metric: Metric, arm: str, *, clustered: bool) -> _Arm
     columns = range(len(metric.measured))
     if held.n < 2:  # no spread to read: `_answer` says so
         none = ((Fraction(0),) * len(columns),) * len(columns)
-        return _Arm(held.units or 1, 1, tuple(exact_mean(held, j) for j in columns), none)
+        return _Arm(held.units or 1, 1, 0, tuple(exact_mean(held, j) for j in columns), none)
     if not clustered:
         means = tuple(exact_mean(held, j) for j in columns)
         spread = [[Fraction(covariance(held, j, k)) / held.n for k in columns] for j in columns]
-        return _Arm(held.n, held.n, means, tuple(map(tuple, spread)))
+        return _Arm(held.n, held.n, held.n - 1, means, tuple(map(tuple, spread)))
     alone = [held]
     if metric.kind == "ratio":
         alone = [reading.moments[Slice(f"({name})", arm)] for name in metric.measured]
@@ -357,13 +362,19 @@ def _arm(reading: Reading, metric: Metric, arm: str, *, clustered: bool) -> _Arm
         return _settled([*terms, means[j] * means[k] * of_size]) / (held.n * each**2)
 
     spread = tuple(tuple(moved(j, k) for k in columns) for j in columns)
-    return _Arm(held.units, held.n, means, spread)
+    return _Arm(held.units, held.n, held.n - 1, means, spread)
 
 
 def _settled(terms: Sequence[Fraction], limit: Fraction = NOISE) -> Fraction:
     """A sum of terms that may cancel, zero where only their rounding is left (§7)."""
     total = sum(terms)
     return total if abs(total) > limit * sum(map(abs, terms)) else Fraction(0)
+
+
+def _told(notes: Sequence[Note], metric: Metric) -> list[Note]:
+    """What is already known of this metric's data; units without a value have a note of ours."""
+    known = [note for note in notes if note.metric in (None, metric.name)]
+    return [note for note in known if note.code != "window_not_over"]
 
 
 def _left_out(metric: Metric, arms: Mapping[str, _Arm | None], enrolled: Arms) -> list[Note]:
@@ -393,19 +404,30 @@ def _of_result(result: Result, metric: Metric) -> _Found:
         route = "data=<the table, summary or exposures the result was made of>"
         value = metric.name
         refuse("unsupported", field="data", value=value, route=route, reason=f"it has {reason}")
-    base = Fraction(row.control)
-    # Only the sum of both arms' variances matters, and control's holds it.
-    variance = Fraction(row.diff_se or 0.0) ** 2
+    base, change = Fraction(row.control), Fraction(row.diff)
+    # Only the sum of both arms' variances matters: control holds it, with the reference of both.
+    variance, df = Fraction(row.diff_se or 0.0) ** 2, _df_of_diff(row)
+    one, other = row.n_control, row.n_treatment
     arms = {
-        row.control_arm: _Arm(row.n_control, row.n_control, (base,), ((variance,),)),
-        row.arm: _Arm(
-            row.n_treatment, row.n_treatment, (base + Fraction(row.diff),), ((Fraction(0),),)
-        ),
+        row.control_arm: _Arm(one, one, df, (base,), ((variance,),)),
+        row.arm: _Arm(other, other, df, (base + change,), ((Fraction(0),),)),
     }
-    triggered, notes = sizes.reason == "triggered", ()
+    triggered, notes = sizes.reason == "triggered", _told(result.notes, metric)
     if sizes.counts and not triggered:
-        notes = tuple(_left_out(metric, arms, Arms(sizes.counts)))
-    return _Found(row.control_arm, arms, False, triggered, sizes, notes, result.backend)
+        notes += _left_out(metric, arms, Arms(sizes.counts))
+    return _Found(row.control_arm, arms, False, triggered, sizes, tuple(notes), result.backend)
+
+
+def _df_of_diff(row: ResultRow) -> float:
+    """The degrees of freedom of a difference, read back from its interval: a row states those of
+    the effect it shows, often the lift.
+    """
+    sizes = row.n_control - 1, row.n_treatment - 1
+    if not row.diff_se:
+        return min(sizes)
+    quantile = (row.diff_upper - row.diff_lower) / 2.0 / row.diff_se
+    found = float(special.stdtridf((1.0 + row.confidence) / 2.0, quantile))
+    return min(sum(sizes), max(min(sizes), found))  # Welch's lie between these
 
 
 # The gain (§3.2 to §3.4)
@@ -437,6 +459,8 @@ def _answer(
         value = found.control
         refuse("too_few_arms", field="control", value=value, route=route, reason=reason)
     site = [Fraction(totals[name]) for name in metric.measured]
+    if days[0] is None:  # totals read from the events hold those of the units
+        notes += _too_small(metric, site, arms)
     rows, parts = [], []
     for arm in found.arms:
         if arm != found.control:
@@ -456,6 +480,25 @@ def _answer(
         notes=tuple(notes),
         backend=found.backend,
     )
+
+
+def _too_small(metric: Metric, site: Sequence[Fraction], arms: Mapping[str, _Arm]) -> list[Note]:
+    """A note on each total you gave that is less than what the enrolled units alone had."""
+    notes = []
+    for j, column in enumerate(metric.measured):
+        enrolled = sum(one.units * one.means[j] for one in arms.values())
+        if _settled([enrolled, -site[j]], NOTHING) <= 0:
+            continue
+        held, given = as_float(enrolled), as_float(site[j])
+        message = f"the enrolled units alone had {held:,.6g} of {column!r}, more than site_total= "
+        message += (
+            f"says the whole site had, {given:,.6g}. Unless {column!r} can be below zero, one "
+        )
+        message += "of the two is wrong: site_total= leaves out days or people or is in another "
+        message += "unit, or the units' values cover more than the experiment's days"
+        details = {"column": column, "enrolled_total": held, "site_total": given}
+        notes.append(Note("site_total_too_small", message, metric.name, details=details))
+    return notes
 
 
 def _scaled(
@@ -505,7 +548,7 @@ def _scaled(
             for name, one in arms.items()
             if name != control
         }
-        found |= _around(scale, point, slopes, arms, control, alpha, clustered=clusters is not None)
+        found |= _around(scale, point, slopes, arms, control, alpha)
     reason = None if found["diff_se"] else "zero_variance"
     return replace(row, reason=reason if without > 0 else "nonpositive_baseline", **found), parts
 
@@ -571,8 +614,6 @@ def _around(
     arms: Mapping[str, _Arm],
     control: str,
     alpha: float,
-    *,
-    clustered: bool,
 ) -> dict[str, float | None]:
     """A number, its error and interval by the names of `Row`, from how it moves with each arm's
     effect (§3.3, §3.4).
@@ -580,13 +621,12 @@ def _around(
     # Every effect is measured from the same control, whose own error enters with their sum.
     weights = {**slopes, control: [-sum(own) for own in zip(*slopes.values(), strict=True)]}
     parts = {name: _variance(arms[name].spread, own) for name, own in weights.items()}
-    variance, df = sum(parts.values()), None
+    variance = sum(parts.values())
     value, se = as_float(point), root(variance)
     if se is None:
         return {scale: value, f"{scale}_se": None}
-    if clustered:  # Satterthwaite: each part has the clusters of one arm behind it
-        off = sum(part**2 / (arms[name].repeats - 1) for name, part in parts.items())
-        df = float(variance**2 / off)
+    # Satterthwaite: each part has the units, or the clusters, of one arm behind it.
+    df = float(variance**2 / sum(part**2 / Fraction(arms[name].df) for name, part in parts.items()))
     lower, upper = interval(value, se, df, alpha / 2.0)
     ends = {f"{scale}_lower": lower, f"{scale}_upper": upper}
     return {scale: value, f"{scale}_se": se, f"{scale}_df": df, **ends}

@@ -504,12 +504,12 @@ def test_a_summary_serves_only_the_uptake_it_was_made_with():
 
 
 def test_the_uptake_column_must_say_0_or_1_for_everyone():
-    for value in (None, 2.0):
+    for value, code, rows in ((None, "missing_values", "empty_rows"), (2.0, "not_binary", "rows")):
         broken = pl.when(pl.col("user") == 7).then(value).otherwise(pl.col("clicked").cast(float))
         with pytest.raises(incr.InvalidData) as raised:
             analyze(TABLE.with_columns(clicked=broken))
-        assert (raised.value.code, raised.value.field) == ("not_binary", "uptake")
-        assert raised.value.details == {"rows": 1} and "'clicked'" in raised.value.route
+        assert (raised.value.code, raised.value.field) == (code, "uptake")
+        assert raised.value.details == {rows: 1} and "'clicked'" in raised.value.route
 
 
 def test_uptake_in_control_contradicts_one_sided():

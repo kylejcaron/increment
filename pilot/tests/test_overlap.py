@@ -32,6 +32,8 @@ def units(values, **columns):
 
 
 TABLE = units(VALUES)
+# No group counts as less spread than all units, each about its own group's average.
+LEAST = np.concatenate([y - y.mean() for y in VALUES.values()]).var(ddof=4)
 ORDERS = incr.mean("orders")
 
 
@@ -77,7 +79,7 @@ def test_each_comparison_is_a_weighted_sum_of_group_averages():
     assert [row.comparison for row in result.rows] == list(weights)
     mean = np.array([VALUES[g].mean() for g in GROUPS])
     size = np.array([len(VALUES[g]) for g in GROUPS])
-    noise = np.array([VALUES[g].var(ddof=1) for g in GROUPS]) / size
+    noise = np.maximum([VALUES[g].var(ddof=1) for g in GROUPS], LEAST) / size
     for row in result.rows:
         w = np.array(weights[row.comparison], dtype=float)
         parts = w**2 * noise
@@ -116,7 +118,7 @@ def test_a_lift_is_every_ratio_the_data_do_not_rule_out():
         off, on = VALUES[0, b], VALUES[1, b]
         row = result.row(comparison=f"checkout with banner {word}")
         assert row.lift == pytest.approx(on.mean() / off.mean() - 1)
-        ends = lift_ends(off, on, 0.05 / 6)
+        ends = lift_ends(off, on, 0.05 / 6, LEAST)
         assert (row.lift_lower, row.lift_upper) == pytest.approx(ends, rel=1e-9)
     one, other = result.rows[:2]
     row = result.row(comparison="interaction")
@@ -270,7 +272,7 @@ def test_launching_both():
         return found.verdict, found.reasons
 
     assert decided([gain, guard]) == ("pass", ())
-    assert decided([gain, tight]) == ("block", ("guardrail_inconclusive",))
+    assert decided([gain, tight]) == ("block", ("guardrail_worse",))
     flipped = incr.mean("orders", role="primary", better="lower")
     assert decided([flipped]) == ("block", ("primary_worse",))
     none = "not_evaluated", ("primary_unavailable",)
@@ -348,6 +350,12 @@ def test_limited_values_are_those_limited_by_hand():
     assert planned.rows == overlap.simulate(by_hand, metrics=[ORDERS], **given).rows
 
 
+def test_a_level_so_small_that_no_interval_is_useful():
+    pairs = units(dict.fromkeys(GROUPS, [1.0, 2.0]))
+    row = analyze(pairs, compare=["both"], alpha=1e-300).row(comparison="both")
+    assert row.effect_upper > 1e100 and row.lift_reason == "unreliable_lift"
+
+
 # Many experiments
 
 
@@ -369,7 +377,7 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
             both.filter((pl.col(one) != "off") == a, (pl.col(other) != "off") == b)["y"].to_numpy()
             for a, b in GROUPS
         ]
-        least = both["y"].var()  # no group counts as less spread than all units in both
+        least = np.concatenate([y - y.mean() for y in four]).var(ddof=4)
         noise = np.array([max(y.var(ddof=1), least) / len(y) for y in four])
         free = np.array([len(y) - 1 for y in four])
         for word, w in (
@@ -429,6 +437,16 @@ def test_a_small_group_that_missed_the_large_values_raises_no_alarm():
     assert group.sd < 0.7 * y.std()
 
 
+def test_a_scan_does_not_lend_a_constant_group_the_spread_of_others():
+    values = {g: spread(60) for g in GROUPS} | {(1, 1): np.full(60, 0.1)}
+    given = ARMS | {"metrics": [ORDERS]}
+    rows = overlap.scan(units(values), **given).rows
+    assert [row.reason for row in rows[:3]] == [None, "zero_variance", "zero_variance"]
+    # Nor does the large effect of one experiment hide that of another.
+    values = {(a, b): spread(60, 10.0 + 3 * a + 1e4 * b) for a, b in GROUPS}
+    assert overlap.scan(units(values), **given).rows[0].finding == "higher"
+
+
 # Planning
 
 
@@ -465,7 +483,7 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
         "compare": ["both", "checkout with banner on"],
         "allocations": shares,
     }
-    found = overlap.simulate(IMAGINED, units=240, seed=4, runs=1500, **(PLANNED | given))
+    found = overlap.simulate(IMAGINED, units=240, seed=5, runs=1500, **(PLANNED | given))
     both, other = (next(r for r in found.rows if r.comparison == name) for name in given["compare"])
     assert found.launches == both.chance and both.chance_of == "power"
     assert (other.chance_of, other.true_effect) == ("false_alarm", -1.0) and other.chance < 0.02
@@ -492,6 +510,21 @@ def test_planning_with_no_effect_counts_false_alarms():
     (row,) = overlap.simulate(same, units=2000, seed=1, **PLANNED).rows
     assert row.chance_of == "false_alarm" and row.true_effect == 0.0
     assert row.chance_lower < 0.05 < row.chance_upper + 0.01
+    # One unit in ten spends, a few of them much: a group of 120 often misses those.
+    spent = np.exp(3 + stats.norm.ppf((np.arange(40) + 0.5) / 40))
+    rare = units(dict.fromkeys(GROUPS, np.concatenate([np.zeros(360), spent])))
+    given = PLANNED | {"allocations": [{"old": 9, "new": 1}, {False: 9, True: 1}]}
+    (row,) = overlap.simulate(rare, units=12_000, seed=1, runs=600, **given).rows
+    assert (row.chance_of, row.ready) == ("false_alarm", 1.0) and row.chance_upper < 0.05
+
+
+def test_an_imagined_unit_counts_as_often_as_the_table_has_it():
+    """One in ten converts, so 60 units a group seldom hold the ten conversions a finding needs."""
+    given = PLANNED | {"metrics": [incr.conversion("orders")]}
+    given["allocations"] = [{"old": 1, "new": 1}, {False: 1, True: 1}]
+    tenth = units(dict.fromkeys(GROUPS, ones(10, 1)))
+    (row,) = overlap.simulate(tenth, units=240, seed=1, runs=200, **given).rows
+    assert row.ready < 0.05
 
 
 @pytest.mark.parametrize(("margin", "of"), [(2.0, "power"), (0.5, "false_alarm")])

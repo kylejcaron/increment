@@ -10,7 +10,7 @@ from incr.errors import check_choice, refuse
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, name_of
 from incr.warehouse.measure import Measure
-from incr.warehouse.statement import check_column
+from incr.warehouse.statement import check_column, check_spelling
 
 LATEST = "latest_event"
 DAY = EXPOSED_DAY  # a unit's day of exposure, a column that `by=` may name
@@ -21,8 +21,8 @@ CONFLICTING = ("refuse", "skip")
 class Exposures:
     """A log of exposures, the days it covers and the measures of each unit.
 
-    A unit is enrolled by its first row from `start` to `end`, both included, and has the arm all of
-    its rows there name. Rows without a unit or a time are ignored. Other columns of the log can be
+    A unit is enrolled if its first row is from `start` to `end`, both included, and has the arm all
+    of its rows up to `end` name. Rows without a unit or a time are ignored. Other columns of the log can be
     named as covariates or in `by=`: a unit has the value of its first row.
     """
 
@@ -35,7 +35,8 @@ class Exposures:
     end: date | str | None = None  # None: enrolment goes on
     observed_through: date | str | None = None
     # The last day for which the events tables are complete; a unit whose window is not over by then
-    # is left out of that metric. "latest_event": what the tables say, each up to its own last row
+    # is left out of that metric. A table that stops earlier counts to the day before its last row,
+    # and with "latest_event" every table does: its last day may be a part of one
     observation_end: date | str | None = None
     # With "latest_event" only: the last day whose events count, whatever comes later
     measures: Mapping[str, Measure] = field(default_factory=dict)  # name -> measure
@@ -154,6 +155,7 @@ class Exposures:
         if not named or not all(isinstance(one, Measure) for one in given.values()):
             refuse("invalid_option", field="measures", value=given, route=route)
         object.__setattr__(self, "measures", dict(given))
+        check_spelling("measures", (*self._own, *given))
         for name in given:
             if name in self._own:
                 reason = "the table of units has another column of that name"

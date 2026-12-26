@@ -437,7 +437,7 @@ FAULTS = {
         (changed(store=[1, 1, 2, 2, 3, 3]), spec(Y, design=STORES)),
         "split_cluster",
         "cluster",
-        (changed(store=[1, 1, 2, 2, 3, 3]), spec(Y)),
+        (USERS, spec(Y, design=STORES)),
     ),
     "only control": ((changed(arm=["c"] * 6), spec(Y)), "too_few_arms", "arm", (USERS, spec(Y))),
     "undeclared arm": (
@@ -464,6 +464,33 @@ def test_a_fault_is_refused_and_its_route_works(fault):
     assert (error.code, error.field) == (code, field)
     assert error.route
     assert read(*followed).moments
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_split_clusters_are_counted_and_their_rows_found(library):
+    shops = [f"shop {n}" for n in range(6)]
+    rows = [(shop, "ct"[at % 2]) for at, shop in enumerate(shops) for _ in range(9)]
+    rows += [(shops[at], "tc"[at % 2]) for at in (4, 1, 2, 0)]
+    table = pl.DataFrame(rows, schema=["shop", "arm"], orient="row").with_row_index("user")
+    data = LIBRARIES[library](table.with_columns(y=1.0))
+    with pytest.raises(IncrError) as caught:
+        read(data, spec(mean("y"), unit="user", design=Randomized(cluster="shop")))
+    error = caught.value
+    assert error.details["clusters"] == 4
+    assert "shop 1" not in str(error)  # a cluster may be a person
+    assert "cluster=" not in error.route  # without it the units would count as independent
+    imported, find = error.details["find"].split("; ")
+    exec(imported, names := {"data": data})
+    assert len(eval(find, names)) == 40
+
+
+def test_the_segment_without_a_value_is_explained():
+    given = spec(Y, by="plan")
+    for data in (USERS, summary_of(USERS, spec(Y), "plan")):
+        codes = {note.code: note.message for note in read(data, given).notes}
+        assert "'__null__'" in codes["segment_without_value"]
+    codes = {note.code for note in read(USERS.fill_null("pro"), given).notes}
+    assert "segment_without_value" not in codes
 
 
 def test_a_covariate_without_a_value_costs_the_sums_of_its_metric_alone():
@@ -653,8 +680,9 @@ def warehouse():
     users = pl.DataFrame({"n": range(200)}).with_columns(user=pl.format("person-{}", "n"), at=on)
     users = users.with_columns(arm=pl.col("n") % 2, plan=pl.format("p{}", pl.col("n") % 5 % 2))
     bought = users.select("user", ts=on + pl.duration(days=1), amount=(pl.col("n") * 7 % 11) + 1.0)
+    other = bought.head(1).with_columns(user=pl.lit("nobody"), ts=pl.lit(date(2025, 1, 8)))
     con.create_table("log", users.to_arrow())
-    con.create_table("events", bought.to_arrow())
+    con.create_table("events", pl.concat([bought, other]).to_arrow())
     events = incr.measure.Events(con.table("events"), time="ts")
     return incr.Exposures(
         con.table("log"),
@@ -721,17 +749,18 @@ def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
 def test_units_left_out_are_counted_among_the_triggered_ones():
     data = warehouse()
     events = data.measures["spent"].events
-    late = incr.measure.total(events, "amount", days=6, missing="zero")
+    # What fires the trigger is not itself an outcome, so the outcomes come a day later.
+    later = replace(events, table=events.table.mutate(ts=ibis._.ts + ibis.interval(days=1)))
+    large = incr.measure.average(later, "amount", where=ibis._.amount > 8.0, missing="zero")
     many = incr.measure.occurred(events, where=ibis._.amount > 6.0)
-    data = replace(data, measures={"late": late}, trigger=many)
-    found = incr.analyze(data, metrics=[mean("late")], control=0)
+    data = replace(data, measures={"large": large}, trigger=many)
+    found = incr.analyze(data, metrics=[mean("large")], control=0)
     (note,) = (note for note in found.notes if note.code == "values_skipped")
     fired = [n for n in range(200) if n * 7 % 11 + 1 > 6]
-    # Exposed on 3 January or later, six days are not over by the 8th.
-    gone = [n for n in fired if n % 3 == 2]
+    gone = [n for n in fired if n * 7 % 11 + 1 <= 8]
     for name, held in (("units", fired), ("missing", gone)):
         assert note.details[name] == {str(arm): sum(n % 2 == arm for n in held) for arm in (0, 1)}
-    daily = incr.analyze(data, metrics=[mean("late")], control=0, trend="daily")
+    daily = incr.analyze(data, metrics=[mean("large")], control=0, trend="daily")
     assert "values_skipped" not in {note.code for note in daily.notes}  # they count on their days
 
 

@@ -424,6 +424,17 @@ def test_shares_alone_say_that_units_were_drawn_one_by_one():
     assert Spec(sequential=EXACT, design=DRAWN).design == DRAWN
 
 
+def test_a_refused_lift_is_also_said_in_percent():
+    """Someone who types 5 for 5% sees what it means."""
+    for value, said in ((5, "=5 (+500%)"), (-1.0, "=-1.0 (-100%)"), (0, "=0 (0%)")):
+        for field in ("lift", "margin_lift"):
+            with pytest.raises(incr.OutOfRange) as raised:
+                refuse("out_of_range", field=field, value=value, route="another")
+            assert str(raised.value).startswith(f"{field}{said}: ") and raised.value.value == value
+    with pytest.raises(incr.OutOfRange, match=r"margin_lift=1 \(\+100%\): "):
+        mean("y", better="higher", margin_lift=1)
+
+
 def test_one_metric_needs_no_list():
     assert Spec(metrics=Y) == Spec(metrics=[Y])
 
@@ -569,8 +580,10 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
         "at",
         None,
     )
+    # A spec for a table saved from the data names what the data says as well, and must agree.
+    assert spec(mean("y", days=7), control="c", arm="variant").names(exposures) == found
     with pytest.raises(incr.InvalidArgument) as raised:
-        spec(control="c", arm="variant").names(exposures)
+        spec(control="c", arm="group").names(exposures)
     assert raised.value.code == "conflicting_option"
 
 

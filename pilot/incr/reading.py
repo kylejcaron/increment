@@ -21,7 +21,7 @@ from incr.design import in_order
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments
-from incr.segments import Split, split_by
+from incr.segments import MISSING, Split, split_by
 from incr.spec import Spec
 from incr.summary import PER_UNIT, Summary, refuse_summed, summed_as, uptake_of
 from incr.table_checks import as_spelled, check_table, known_arms, known_control
@@ -96,6 +96,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         notes=(
             *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
             *(() if by is None else _segments_by_arm(_in_segments(table, by), arms)),
+            *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
         ),
         backend=str(table.frame.implementation),
@@ -210,7 +211,7 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         for metric in metrics
         # A warehouse leaves units out without `missing=`: those whose window is not over. By day
         # they count on the days they have.
-        if (metric.missing == "skip" or (summary.source and spec.trend is None))
+        if (spec.trend is None if summary.source else metric.missing == "skip")
         and told.unchecked != "not_counted"
     }
     return Reading(
@@ -220,10 +221,14 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         held,
         segments=segments,
         dates=() if spec.trend is None else summary.days,
-        notes=(
-            *summary.notes,
-            *_notes(metrics, arms, left, summary.fills, held, told.units),
-            *moved,
+        notes=told_once(
+            (
+                *summary.notes,
+                *_notes(metrics, arms, left, summary.fills, held, told.units),
+                *moved,
+                *_without_value(spec.by, segments),
+            ),
+            clustered=arms.clusters is not None,
         ),
         backend=summary.backend,
         source=summary.source,
@@ -332,7 +337,8 @@ def _notes(
         notes += _moved(metric, sums, clustered=arms.clusters is not None)
         gone = {arm: n for arm, n in left.get(metric.name, {}).items() if whole[arm]}
         if any(gone.values()):
-            notes.append(_skipped(metric, gone, whole, clustered=arms.clusters is not None))
+            clustered = arms.clusters is not None
+            notes.append(_skipped(metric.name, gone, whole, clustered=clustered))
         for name in metric.covariates:
             filled = {arm: fills.get((metric.name, name, arm), 0) for arm in arms.units}
             if any(filled.values()) and filled != arms.units:  # without any value there is no row
@@ -342,8 +348,27 @@ def _notes(
     return tuple(notes)
 
 
+def told_once(notes: Iterable[Note], *, clustered: bool) -> tuple[Note, ...]:
+    """The notes, with units whose window is not over only in the note that says so."""
+    notes = tuple(notes)
+    late = {one.metric: one.details["left_out"] for one in notes if one.code == "window_not_over"}
+    found = []
+    for note in notes:
+        if note.metric in late and note.code in ("values_skipped", "missing_differs_by_arm"):
+            unfinished = late[note.metric]
+            gone, whole = (
+                {arm: units - unfinished.get(arm, 0) for arm, units in note.details[name].items()}
+                for name in ("missing", "units")
+            )
+            if any(gone.values()):
+                found.append(_skipped(note.metric, gone, whole, clustered=clustered))
+        else:
+            found.append(note)
+    return tuple(found)
+
+
 def _skipped(
-    metric: Metric, gone: Mapping[str, int], whole: Mapping[str, int], *, clustered: bool
+    metric: str, gone: Mapping[str, int], whole: Mapping[str, int], *, clustered: bool
 ) -> Note:
     """How many units of each arm a metric leaves out, and whether the arms differ in it."""
     counts = ", ".join(f"{gone[arm]:,} of {whole[arm]:,} in {arm!r}" for arm in gone)
@@ -355,7 +380,7 @@ def _skipped(
         message = f"values are missing more often in one arm than another ({counts}): the units "
         message += "left may no longer compare"
     details = {"missing": dict(gone), "units": {arm: whole[arm] for arm in gone}, "p_value": p}
-    return Note(code, message, metric.name, details=details)
+    return Note(code, message, metric, details=details)
 
 
 def _moved(metric: Metric, sums: Mapping[Slice, Moments], *, clustered: bool) -> list[Note]:
@@ -425,6 +450,14 @@ def _skewness(table: Table, by: Split) -> dict[tuple[str, str], float]:
         for at in np.flatnonzero(np.abs(skewness) > 4.0 * np.sqrt(6.0 / n)):  # Normal values' error
             found[metric.name, by.labels[at]] = float(skewness[at])
     return found
+
+
+def _without_value(by: str | None, segments: Sequence[str]) -> list[Note]:
+    """What the label of a segment that no value has stands for."""
+    if MISSING not in segments:
+        return []
+    message = f"the segment {MISSING!r} is the units without a value of {by!r}"
+    return [Note("segment_without_value", message, details={"by": by})]
 
 
 def _in_segments(table: Table, by: Split) -> dict[str, dict[str, int]]:

@@ -54,7 +54,7 @@ class Gap(NamedTuple):
     """Steps that count and were not measured: how many, and the first in key order."""
 
     steps: int
-    unit: int  # its place in the roster: a refusal or a note never names a unit
+    unit: int  # its place in the roster
     cycle: int
     period: int
     step: int

@@ -45,7 +45,7 @@ class Lift(NamedTuple):
     """What the exact test says of the lift."""
 
     point: float | None  # None when control has no conversion
-    lower: float  # -1.0 when nothing rules out a treatment rate of 0
+    lower: float | None  # -1.0: a treatment rate of 0 is not ruled out; None: not asked, by "less"
     upper: float | None  # None: no upper end
     p_value: float
     direction: str | None  # side of the null, "higher" or "lower"; None: the null is not rejected
@@ -79,7 +79,7 @@ class Conversions:
             + (n_t - x_t + 0.5) / ((n_t + 1.0) * (x_t + 0.5))
         )
         width = min(max(scale * 2.0**-7, FINEST), COARSEST)
-        lower, upper = -1.0, None
+        lower, upper = None if side == "less" else -1.0, None
         greater = partial(test.p_value, "greater", settle=True)
         if side != "less" and greater(0.0) < test.tail:
             bracket = _Bracket(greater, test.tail, rising=True)

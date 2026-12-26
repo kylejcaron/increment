@@ -368,7 +368,7 @@ def test_events_fall_in_the_step_they_happen_in(zone, con):
         note for note in result.notes if (note.metric, note.details.get("arm")) == ("strict", "a")
     )
     assert (gap.details["steps"], gap.details["cycle"], gap.details["step"]) == (2, 2, 1)
-    assert "'n'" not in gap.message and "unit 2 of 3" in gap.message  # never by its name
+    assert "'n' in cycle 2" in gap.message  # units are places, and named
     assert "missing='zero'" in gap.message
     found = incr.analyze(stored, design=schedule, metrics=metrics)
     same(found, result)
@@ -735,11 +735,6 @@ REFUSED = [
         lambda: analyzed(metric=incr.conversion("event", covariate="forecast")),
     ),
     ("unsupported", "missing", lambda: analyzed(metric=incr.mean("y", missing="zero"))),
-    (
-        "unsupported",
-        "missing",
-        lambda: analyzed(metric=incr.ratio("y", "w", missing="zero"), log=True),
-    ),
     ("unsupported", "by", lambda: analyzed(by="unit")),
     ("conflicting_option", "arm", lambda: analyzed(arm="arm")),
     ("conflicting_option", "metrics", lambda: analyzed(metric=incr.mean("step"))),
@@ -750,9 +745,9 @@ REFUSED = [
     ("invalid_schedule", "data", lambda: analyzed(lambda table: table[1:])),
     ("invalid_labels", "unit", lambda: analyzed(put(unit=pl.when(~FIRST).then("unit")))),
     ("invalid_labels", "unit", lambda: analyzed(put(unit=pl.lit("")))),
-    ("unmatched_rows", "data", lambda: analyzed(put(cycle=pl.col("cycle") + 9), log=True)),
-    ("unmatched_rows", "data", lambda: analyzed(put(cycle=pl.lit(2**64 - 1)), log=True)),
-    ("unmatched_rows", "data", lambda: analyzed(put(step=pl.col("step") - 1), log=True)),
+    ("unmatched_rows", "cycle", lambda: analyzed(put(cycle=pl.col("cycle") + 9), log=True)),
+    ("unmatched_rows", "cycle", lambda: analyzed(put(cycle=pl.lit(2**64 - 1)), log=True)),
+    ("unmatched_rows", "step", lambda: analyzed(put(step=pl.col("step") - 1), log=True)),
     (
         "unmatched_rows",
         "data",
@@ -863,7 +858,7 @@ def test_a_warehouse_table_is_checked_like_any_other(change, code, con):
     stored = con.create_table("faulty", change(table), overwrite=True)
     with pytest.raises(incr.InvalidData) as raised:
         incr.analyze(stored, design=schedule, metrics=[METRICS[0], METRICS[3]])
-    assert raised.value.code == code and "nowhere" not in str(raised.value)
+    assert raised.value.code == code
 
 
 ODD = pl.int_range(pl.len()) % 2 == 1
@@ -887,6 +882,41 @@ def test_a_fault_of_one_event_is_found_where_a_warehouse_sums_its_step(change, c
         with pytest.raises(incr.InvalidData) as raised:
             incr.analyze(data, design=schedule, metrics=[metric])
         assert raised.value.code == "invalid_forecast"
+
+
+def test_a_wrong_unit_or_arm_is_named_beside_what_the_schedule_has(con):
+    units = [f"Store-{i}" for i in range(1, 13)]
+    schedule = scheduled(LAW, cycles=4, units=units)
+    table, log = panel(schedule), schedule.to_frame("polars")
+    typo = pl.when(unit="Store-7").then(pl.lit("Store-7 ")).otherwise("unit")
+    others = pl.col("unit").str.replace("Store", "Shop")
+    wrong = pl.when(unit="Store-7", cycle=2).then(pl.lit("b")).otherwise("arm")
+    was = log.filter(unit="Store-7", cycle=2)["arm"][0]
+    cases = [
+        ({"unit": typo}, ["'Store-7 '", "it has 'Store-7'", "and 9 more"]),
+        ({"unit": others}, ["'Shop-1', 'Shop-10', 'Shop-11' and 9 more"]),
+        ({"arm": wrong}, ["arm='b'", f"'Store-7' was scheduled {was!r} in cycle 2, period 0"]),
+    ]
+    for number, (change, said) in enumerate(cases):
+        faulty = table.with_columns(**change)
+        for data in (faulty, con.create_table(f"named{number}", faulty, overwrite=True)):
+            with pytest.raises(incr.InvalidData) as raised:
+                incr.analyze(data, design=schedule, metrics=METRICS[:1])
+            assert raised.value.code == "unmatched_rows"
+            assert all(one in str(raised.value) for one in said)
+    with pytest.raises(incr.InvalidData, match="it has 'Store-7'"):
+        Schedule(LAW, log.with_columns(unit=typo), units=units, cycles=4, control="a")
+
+
+def test_an_absent_row_is_zero_in_both_columns_of_a_ratio(con):
+    schedule = scheduled(LAWS["paired"])
+    table, gone = panel(schedule), pl.col("w") == 4
+    filled = table.with_columns(pl.when(~gone).then(name).otherwise(0).alias(name) for name in "yw")
+    want = incr.analyze(filled, design=schedule, metrics=METRICS[2:3])
+    sparse, metric = table.filter(~gone), incr.ratio("y", "w", missing="zero")
+    assert len(sparse) < len(table) and want.rows[0].p_value is not None
+    for data in (sparse, con.create_table("sparse", sparse, overwrite=True)):
+        assert numbers(incr.analyze(data, design=schedule, metrics=[metric])) == numbers(want)
 
 
 def test_a_log_of_another_warehouse_is_read_and_a_table_in_memory_is_not_one(con):

@@ -16,10 +16,11 @@ import numpy as np
 from incr.cells import Cell, Effect, Key, Needs, Reading, Row, Schema
 from incr.errors import refuse
 from incr.metrics import Metric, written
-from incr.moments import exact_sum
 from incr.spec import Spec
 
 NUMBERS = ("estimate", "p_value", "lower", "upper", "confidence")
+ARMS = ("control", "treatment")  # what the statistic is in each arm, where that means something
+KEYS = (*NUMBERS, *ARMS, "reason")
 
 
 def check(spec: Spec) -> None:
@@ -73,7 +74,6 @@ def _rows(
 ) -> Iterator[Row]:
     """The rows of one segment and day; `arms` has the places of each arm's units."""
     kept = {arm: units[~np.isnan(values[units])] for arm, units in arms.items()}
-    averages = {arm: _average(values[units]) for arm, units in kept.items()}
     control = reading.control
     asked = [arm for arm in arms if arm != control and len(kept[arm]) and len(kept[control])]
     answers = {}
@@ -89,8 +89,6 @@ def _rows(
             scale="own",
             n_control=len(kept[control]),
             n_treatment=len(kept[arm]),
-            control=averages[control],
-            treatment=averages[arm],
         )
         if arm not in asked:
             empty = arms[arm if len(kept[control]) else control]
@@ -132,35 +130,35 @@ def _ask(metric: Metric, about: Key, *given: object) -> object:
         _refuse(metric, about, route, f"it raised {type(error).__name__}")
 
 
-def _average(values: np.ndarray) -> float | None:
-    """An arm's plain average; None without values, or when their sum passes the floats."""
-    total = exact_sum(values.tolist())
-    return total / len(values) if len(values) and math.isfinite(total) else None
-
-
 def _answered(metric: Metric, known: Row, answer: object) -> Row:
     """The row with an answer on it, refused when the answer contradicts itself (§4)."""
 
     def wrong(reason: str) -> NoReturn:
-        names = ", ".join((*NUMBERS, "reason"))
+        names = ", ".join(KEYS)
         _refuse(metric, known.key, f"fn=<a function that returns a dict of {names}>", reason)
 
-    if not isinstance(answer, Mapping) or {*answer} - {*NUMBERS, "reason"}:
-        wrong("it returned no dict, or one that holds something else")
+    if not isinstance(answer, Mapping):
+        wrong("it returned no dict")
+    if others := [key for key in answer if key not in KEYS]:
+        # A longer dict is no slip of the pen: its keys may be units, which are not printed.
+        named = len(answer) <= len(KEYS) and all(isinstance(key, str) for key in others)
+        listed = ", ".join(map(repr, others)) if named else f"{len(others)} other keys"
+        wrong(f"the dict it returned holds {listed}")
     reason = answer.get("reason")
     if reason is not None and not (isinstance(reason, str) and reason.strip()):
         wrong("the reason has to be text")
     reason = reason and str(reason)  # NumPy's text and numbers become Python's own
-    given = {name: answer[name] for name in NUMBERS if answer.get(name) is not None}
+    given = {name: answer[name] for name in (*NUMBERS, *ARMS) if answer.get(name) is not None}
     for name, value in given.items():
         if isinstance(value, bool) or not isinstance(value, Real):
             wrong(f"{name} is not a number")
     given = {name: _float(value) for name, value in given.items()}
     if not all(map(math.isfinite, given.values())):
         return replace(known, reason=reason or "not_finite")
+    known = replace(known, **{name: given.get(name) for name in ARMS})
     estimate, p_value, lower, upper, confidence = map(given.get, NUMBERS)
     if estimate is None and p_value is None:
-        if given or reason is None:
+        if lower is not None or upper is not None or confidence is not None or reason is None:
             wrong("it holds neither an estimate, nor a p_value, nor only the reason for that")
         return replace(known, reason=reason)
     if p_value is not None and not 0.0 <= p_value <= 1.0:
@@ -173,7 +171,7 @@ def _answered(metric: Metric, known: Row, answer: object) -> Row:
             wrong("confidence has to lie between 0 and 1, such as 0.95")
         if not lower <= (upper if estimate is None else estimate) <= upper:
             wrong("the estimate lies outside lower to upper, or these are the wrong way round")
-    if reason is None and None in (estimate, p_value, lower, known.control, known.treatment):
+    if reason is None and None in (estimate, lower):
         reason = "not_stated"
     own = Effect(estimate, lower=lower, upper=upper, confidence=confidence)
     return replace(known, own=own, p_value=p_value, reason=reason)

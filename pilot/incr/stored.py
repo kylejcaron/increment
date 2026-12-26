@@ -12,13 +12,14 @@ from narwhals.dependencies import is_ibis_table
 
 from incr.errors import refuse
 
-# How each warehouse says "this instant as UTC without a time zone": a function, and whether the
-# zone comes first. Any other gets an interval from the epoch, which keeps whole microseconds.
+# How each warehouse says "this instant as UTC without a time zone": a function of the zone and
+# the instant. Any other gets an interval from the epoch, which keeps whole microseconds. In
+# BigQuery only a time with a zone can be moved by an interval, so there each is one in UTC.
 IN_UTC = {
-    "duckdb": ("timezone", True),
-    "postgres": ("timezone", True),
-    "snowflake": ("convert_timezone", True),
-    "bigquery": ("datetime", False),
+    "duckdb": "timezone",
+    "postgres": "timezone",
+    "snowflake": "convert_timezone",
+    "bigquery": None,
 }
 EPOCH = datetime(1970, 1, 1)
 # Columns of a table of units that an `Exposures` made: the day of exposure and, for an encouragement,
@@ -86,10 +87,14 @@ def union(parts: Iterable[object], kinds: Mapping[str, object] | None = None) ->
 
 
 def as_utc(column: object, backend: str) -> object:
-    """A column of times as UTC without a time zone; one that names no zone is UTC already."""
+    """A column of times as UTC, without a time zone where the warehouse can count with that; one
+    that names no zone is UTC already.
+    """
     import ibis
 
     kind = column.type()
+    if backend in IN_UTC and IN_UTC[backend] is None:
+        return column if kind.is_timestamp() and kind.timezone else column.cast("timestamp('UTC')")
     if kind.is_date():
         return column.cast("timestamp")
     if kind.timezone is None:
@@ -98,15 +103,11 @@ def as_utc(column: object, backend: str) -> object:
     if backend not in IN_UTC:
         since = column.delta(ibis.literal(EPOCH, type=aware), unit="microsecond")
         return ibis.literal(EPOCH) + since.as_interval("us")
-    name, zone_first = IN_UTC[backend]
-    kinds, given = ((str, aware), (ibis.literal("UTC"), column))
-    if not zone_first:
-        kinds, given = kinds[::-1], given[::-1]
 
-    @ibis.udf.scalar.builtin(name=name, signature=(kinds, plain))
-    def in_utc(first, second): ...
+    @ibis.udf.scalar.builtin(name=IN_UTC[backend], signature=((str, aware), plain))
+    def in_utc(zone, instant): ...
 
-    return in_utc(*given)
+    return in_utc("UTC", column)
 
 
 def like(moment: datetime, column: object) -> object:

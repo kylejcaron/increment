@@ -44,19 +44,19 @@ The first line is the answer. `shrunk` draws noisy segments toward the others, b
 
 ```python
 incr.heterogeneity.contrast(by_country, "us", "eu")        # two segments chosen beforehand
-incr.heterogeneity.rollout(by_country, cost=0.03)          # rolling out pays above +3%
+incr.heterogeneity.rollout(by_country, cost_diff=0.60)     # it costs 60 cents a user
 ```
 ```text
 revenue, treatment: the effect is higher in us than in eu, lift 0.0898 (0.0437 to 0.138, confidence 0.95)
-revenue, treatment: gains in us (chance 99%)
+revenue, treatment, cost 0.6 per unit (3.02% of control): gains in us (chance 99%)
 
-metric   arm        verdict  cost    segments  chosen  value   value_uncorrected  selection_bias  reason
-revenue  treatment  gains    0.0300  3         1       0.0668  0.0725             0.0057          null
+metric   arm        scale  verdict  cost    segments  chosen  value   value_uncorrected  selection_bias  reason
+revenue  treatment  diff   gains    0.6000  3         1       1.4231  1.5342             0.1112          null
 
-metric   arm        segment  effect   chosen  chance  reason
-revenue  treatment  apac     -0.0087  False   0.0217  null
-revenue  treatment  eu       0.0162   False   0.2132  null
-revenue  treatment  us       0.1075   True    1.0000  null
+metric   arm        segment  scale  effect   chosen  chance  reason
+revenue  treatment  apac     diff   -0.1716  False   0.0189  null
+revenue  treatment  eu       diff   0.3231   False   0.2076  null
+revenue  treatment  us       diff   2.1342   True    1.0000  null
 ```
 
 **What to know**

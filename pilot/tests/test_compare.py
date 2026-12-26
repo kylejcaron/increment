@@ -339,9 +339,12 @@ def test_a_conversion_with_small_counts_shows_both_scales():
         "one_sided",
         close(0.9),
     )
+    bound = cell.cut(Test(0.05, "less"))  # not -1, which reads as a bound that was found
+    assert (bound.lift.lower, bound.reason) == (None, "one_sided")
     margin = cell.cut(Test(0.05, "less", 0.2, "diff"))
     assert (margin.scale, margin.rejected, margin.direction) == ("diff", True, "lower")
     assert margin.p_value < 0.05
+    assert (margin.diff.lower is None, margin.lift.lower, margin.reason) == (False, None, None)
 
 
 @pytest.mark.parametrize(

@@ -37,7 +37,10 @@ _WHOLE_CALL = "the verdict is of all effects, also when a reader takes uptake al
 ALLOWED = {
     "directed.cluster_family_one_sided": {r"\|late\]\.(effect|diff)_(lower|upper) ->": _LEVEL},
     "directed.segment_arms": {r"\|itt\]\.n_(control|treatment) -> None": _NO_COUNTS},
-    "option.cluster": {r"^result\.ratio_itt_only\.": "a ratio over clusters works without it"},
+    "option.cluster": {
+        r"^result\.ratio_itt_only\.": "a ratio over clusters works without it",
+        r"^result\.breakout\.": plain.CLUSTERS,
+    },
     "option.metric_kinds": {r"^result\.ratio_weak_first_stage\.": _RATIO},
     "refusal.values": {r"^result\.(covariate_constant|ratio_denominator_zero)\.": plain.ONE_ROW},
     "refusal.types": {

@@ -144,7 +144,13 @@ def keyed(**keys):
     ("keys", "moved"),
     [
         ({"segment": "eu"}, ["treatment"]),
-        ({"segment": "eu", "date": date(2025, 1, 2)}, ["treatment", "p_value"]),
+        ({"segment": "eu", "estimand": "itt"}, ["treatment", "p_value"]),
+        ({"date": date(2025, 1, 2)}, ["p_value"]),
+        ({"segment": "eu", "date": date(2025, 1, 2)}, ["p_value", "confidence"]),
+        (
+            {"segment": "eu", "date": date(2025, 1, 2), "estimand": "itt"},
+            ["p_value", "confidence", "treatment"],
+        ),
         ({"estimand": "itt"}, ["treatment"]),
     ],
 )
@@ -188,7 +194,7 @@ def test_a_frame_that_cannot_be_made_is_refused(given):
 
 def test_roles_decide_and_the_table_says_so():
     result = decided()
-    assert result.decision == incr.Decision("pass", ())
+    assert result.decision.verdict == "pass" and not result.decision.reasons
     assert [row.finding for row in result.rows] == ["better", "no_worse", "better"]
     assert result.sample_ratio.finding == "consistent"
     assert result.sample_ratio.counts == {"a": 1500, "b": 1499}
@@ -201,6 +207,36 @@ def test_roles_decide_and_the_table_says_so():
     assert "decision" not in repr(analyze())
 
 
+def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):
+    """Three arms of 1,000: b converts more, c does not, and refunds more than allowed."""
+    rates = {"a": (200, 30), "b": (300, 30), "c": (200, 90)}
+    table = pl.DataFrame(
+        [
+            {"arm": arm, "bought": i < bought, "refund": i < refunds}
+            for arm, (bought, refunds) in rates.items()
+            for i in range(1000)
+        ],
+        orient="row",
+    )
+    result = incr.analyze(
+        table,
+        arm="arm",
+        control="a",
+        metrics=[
+            incr.conversion("bought", role="primary", better="higher"),
+            incr.conversion("refund", role="guardrail", better="lower", margin_diff=0.03),
+        ],
+        design=incr.Randomized(allocation=dict.fromkeys(rates, 1)),
+    )
+    why = "block (guardrail_worse: refund with margin_diff=0.03; primary_inconclusive: bought)"
+    lines = repr(result).splitlines()
+    said = [f"decision: {why}", "decision for b: pass", f"decision for c: {why}"]
+    assert [line for line in lines if line.startswith("decision")] == said
+    assert result.decision.arms["b"].verdict == "pass"
+    result.save(tmp_path / "three")
+    assert incr.load(tmp_path / "three").decision == result.decision
+
+
 def test_the_table_says_once_what_each_reason_means():
     """Those of the rows, and those of the decision where a role asks for one."""
     lone = f"too_few_units: {REASONS['too_few_units']}"
@@ -210,7 +246,7 @@ def test_the_table_says_once_what_each_reason_means():
     assert "incomplete_scope" not in repr(plain) and "primary_unavailable" not in repr(plain)
     judged = analyze(metrics=ROLES[:1])
     lines = repr(judged).splitlines()
-    assert "decision: not_evaluated (allocation_not_declared, primary_unavailable)" in lines
+    assert "decision: not_evaluated (allocation_not_declared; primary_unavailable: spend)" in lines
     for code in (*judged.decision.reasons, "too_few_units"):
         assert sum(line.startswith(f"{code}: ") for line in lines) == 1
 

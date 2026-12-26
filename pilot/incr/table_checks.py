@@ -81,7 +81,7 @@ def check_table(
     if control is not None:
         known_control(control, known_arms(labels, spec), names["arm"])
     for metric in metrics:
-        _check_missing(metric, numbers)
+        _check_missing(metric, numbers, frame.columns)
     for metric in metrics:
         if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
@@ -90,7 +90,9 @@ def check_table(
     if names["cluster"] is not None:
         _check_present(frame, names, "cluster")
         whole = spec.design.kind != "observational"  # units that chose their arm share clusters
-        cluster = _clusters(frame[names["cluster"]], arm, whole=whole)
+        cluster = numbered(frame[names["cluster"]])
+        if whole:
+            _check_whole(frame, names, cluster, arm)
     splits = {name: split(frame[name], absent(frame[name])) for name in by}
     given = (frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
     table = Table(*given, uptake=uptake, asked=_asked(frame, needs))
@@ -224,13 +226,23 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
     return name.lower() if boolean and name in ("True", "False") else name
 
 
-def _check_missing(metric: Metric, numbers: Mapping[str, np.ndarray]) -> None:
+def value_routes(metric: Metric, columns: Collection[str]) -> tuple[str, str | None]:
+    """The ways to say what a missing outcome means, and what it is in a table of units."""
+    words, reason = ("zero", "skip"), None
+    if EXPOSED_DAY in columns:  # `Exposures.units` made it
+        words = ("skip", "zero")
+        reason = "an empty value there is a unit whose window is not over, or that has no value"
+    return " or ".join(written(metric, f"missing={word!r}") for word in words), reason
+
+
+def _check_missing(
+    metric: Metric, numbers: Mapping[str, np.ndarray], columns: Collection[str]
+) -> None:
     """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
         if gone.any():
-            ways = [written(metric, f"missing={word!r}") for word in ("zero", "skip")]
-            _refuse_missing("metrics", name, gone, " or ".join(ways))
+            _refuse_missing("metrics", name, gone, *value_routes(metric, columns))
 
 
 def _check_gaps(table: Table, metric: Metric, spec: Spec, *, summed: bool) -> None:
@@ -282,8 +294,13 @@ def check_uptake_days(spec: Spec) -> None:
             refuse("missing_option", field=role, value=None, route=route, reason=reason)
 
 
-def refuse_uptake(name: str, wrong: int) -> None:
-    """Refuse a column of who took up with `wrong` rows that hold neither 0 nor 1."""
+def refuse_uptake(name: str, wrong: int, empty: int = 0) -> None:
+    """Refuse a column of who took up with `empty` rows, or `wrong` ones of neither 0 nor 1."""
+    if empty:
+        route = f"data=<the table with 0 in {name!r} for each unit that did not take it up>"
+        reason, details = "it is empty where it must say 0 or 1", {"empty_rows": empty}
+        given = {"value": name, "route": route, "reason": reason, "details": details}
+        refuse("missing_values", field="uptake", **given)
     if wrong:
         route = f"data=<the table with 0 or 1 in every row of {name!r}>"
         details = {"rows": wrong}
@@ -318,7 +335,9 @@ def _taken_up(frame: nw.DataFrame, name: str, spec: Spec) -> np.ndarray:
     """The column of who took up an encouragement, refused unless 0 or 1 in every row."""
     check_uptake_days(spec)
     found = read_numbers(frame[name], "uptake")
-    refuse_uptake(name, int(np.count_nonzero((found != 0.0) & (found != 1.0))))
+    empty = np.isnan(found)
+    wrong = (found != 0.0) & (found != 1.0) & ~empty
+    refuse_uptake(name, int(np.count_nonzero(wrong)), int(np.count_nonzero(empty)))
     if spec.date is None and check_copied(frame.columns, name):
         apart = int(np.count_nonzero(missing(frame[TAKEN_DAY]) == (found == 1.0)))
         if apart:
@@ -326,20 +345,27 @@ def _taken_up(frame: nw.DataFrame, name: str, spec: Spec) -> np.ndarray:
     return found
 
 
-def _clusters(column: nw.Series, arm: np.ndarray, *, whole: bool) -> np.ndarray:
-    """The number of each row's cluster; `whole` ones are refused with units in two arms."""
-    cluster = numbered(column)
-    if not whole:
-        return cluster
+def refuse_split(name: str, count: int, find: str) -> None:
+    """Refuse `count` clusters with units in two arms, unnamed, as a cluster may be a person.
+
+    `find` is code that finds their rows. Without `cluster=` the call would run, and its intervals
+    be far too narrow, so the route does not offer that.
+    """
+    route = f"data=<the table with every cluster of {name!r} in one arm>"
+    details = {"clusters": count, "find": find}
+    refuse("split_cluster", field="cluster", value=name, route=route, details=details)
+
+
+def _check_whole(frame: nw.DataFrame, names: Mapping, cluster: np.ndarray, arm: np.ndarray) -> None:
+    """Refuse clusters with units in more than one arm."""
     home = np.zeros(cluster.max(initial=-1) + 1, dtype=np.int64)
     home[cluster] = arm
-    split = np.unique(cluster[home[cluster] != arm]).size
-    if split:
-        route = f"data=<the table with every cluster of {column.name!r} in one arm>"
-        route += " or without cluster="
-        details = {"clusters": split}
-        refuse("split_cluster", field="cluster", value=column.name, route=route, details=details)
-    return cluster
+    astray = np.flatnonzero(home[cluster] != arm)
+    if astray.size:
+        name = names["cluster"]
+        find = f"nw.col({names['arm']!r}).n_unique().over({name!r}) > 1"
+        find = f"import narwhals as nw; nw.from_native(data).filter({find})"
+        refuse_split(name, np.unique(cluster[astray]).size, find)
 
 
 def _refuse_missing(

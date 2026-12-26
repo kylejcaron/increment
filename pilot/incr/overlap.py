@@ -225,12 +225,16 @@ def analyze(
     is not in that experiment. `controls` names each experiment's control. Use only units whose
     entry to every experiment was settled before any of them could act. Units must be independent,
     and drawn independently in each experiment, at the shares in `allocations`, if you know them.
-    The table may lie in a warehouse.
+    `unit` is the column of unit ids: without it a unit that is in several rows is not noticed, and
+    counts as several. The table may lie in a warehouse.
 
     `compare` names the comparisons to test, for all metrics or by metric. They share `alpha`, so
     choose them before you look. Left out, it is the interaction, and launching both for a primary
     or a guardrail; with three experiments or more, everything, about the first one's effect.
     `delivered` has a column per experiment with the arm the unit really got.
+
+    A small group that by chance missed the rare large values looks too sure of its average. So none
+    counts as less spread than all groups do on average, which finds a little less.
     """
     names, sides, frame = _sides(data, arms, controls, allocations, most=MOST)
     spec = _declared(metrics, alpha, unit, names)
@@ -246,12 +250,12 @@ def analyze(
     test = _Test.of(alpha, sum(map(len, tested.values())))
     rows, groups = [], []
     for metric in spec.metrics:
-        found = [held.group(metric, {at: (bit,) for at, bit in enumerate(bits)}) for bits in places]
+        found = [held.group(metric, dict(enumerate(bits))) for bits in places]
         groups += [
             _shown(metric, _group_name(names, bits), one)
             for bits, one in zip(places, found, strict=True)
         ]
-        rows += _rows(metric, contrasts, found, test, tested[metric.name])
+        rows += _rows(metric, contrasts, _least_spread(found), test, tested[metric.name])
     got = _delivered(frame, sides, delivered)
     sizes = check_arms(held.arms)
     decision = _decision(spec, rows, sizes)
@@ -281,12 +285,10 @@ def scan(
 ) -> Overlap:
     """Which of many experiments change each other's effect: every pair, on the units in both.
 
-    The table is that of `analyze`. Each experiment's effect is compared with each other one off and
-    on, and all these tests share `alpha`; with `experiment`, only what changes that one's effect is
-    looked at. Name every experiment you would have looked at, also one with few units.
-
-    A small group that by chance missed the rare large values looks too sure of its average. So none
-    counts as less spread than all units in both, which finds a little less than `analyze` would.
+    The table and `unit` are those of `analyze`. Each experiment's effect is compared with each other
+    one off and on, and all these tests share `alpha`; with `experiment`, only what changes that
+    one's effect is looked at. Name every experiment you would have looked at, also one with few
+    units.
     """
     names, sides, frame = _sides(data, arms, controls, None)
     spec = _declared(metrics, alpha, unit, names, scanned=True)
@@ -311,14 +313,13 @@ def scan(
             if (other, one) in known:  # the same groups, named the other way round
                 found = [known[other, one][at] for at in (0, 2, 1, 3)]
             else:
-                found = [held.group(metric, {one: (a,), other: (b,)}) for a, b in places]
+                found = [held.group(metric, {one: a, other: b}) for a, b in places]
                 pair = names[one], names[other]
                 groups += [
                     _shown(metric, _group_name(pair, bits), group)
                     for bits, group in zip(places, found, strict=True)
                 ]
-                least = held.group(metric, {one: (0, 1), other: (0, 1)}).variance
-                found = known[one, other] = [group.spread_at_least(least) for group in found]
+                found = known[one, other] = _least_spread(found)
             rows += _rows(metric, contrasts, found, test, asked, keys)
     return Overlap(
         rows=tuple(rows),
@@ -419,10 +420,8 @@ def simulate(
             _repeated(spec.metrics, values, rng.multinomial(size, rows / rows.sum()))
             for (values, rows), size in zip(imagined, rng.multinomial(units, chances), strict=True)
         ]
-        rows = [
-            _row(metric, contrast, [one[at] for one in drawn], test)
-            for at, metric, contrast in asked
-        ]
+        by_metric = [_least_spread(groups) for groups in zip(*drawn, strict=True)]
+        rows = [_row(metric, contrast, by_metric[at], test) for at, metric, contrast in asked]
         for place, (row, (_, metric, contrast)) in enumerate(zip(rows, asked, strict=True)):
             ready[place] += row.effect_lower is not None and row.reason is None
             found[place] += row.finding in _sought(metric, contrast)
@@ -638,9 +637,17 @@ class Group(NamedTuple):
     variance: float = 0.0  # of the values, not of their average
     successes: int | None = None
 
-    def spread_at_least(self, variance: float) -> "Group":
-        """With no smaller variance; one without any says so on its rows, and keeps none."""
-        return self._replace(variance=max(self.variance, variance)) if self.variance else self
+
+def _least_spread(groups: Sequence[Group]) -> list[Group]:
+    """The groups, none with less variance than all units have about their own group's average; one
+    without any keeps none, and its rows say so (§3.2).
+    """
+    free = [max(one.n - 1, 0) for one in groups]
+    least = math.fsum(n * one.variance for n, one in zip(free, groups, strict=True))
+    least /= max(sum(free), 1)
+    return [
+        one._replace(variance=max(one.variance, least)) if one.variance else one for one in groups
+    ]
 
 
 class _Test(NamedTuple):
@@ -806,8 +813,9 @@ def _with_lift(row: Row, contrast: Contrast, groups: Sequence[Group], test: _Tes
     if row.effect_lower is None:
         return replace(row, lift=lift)
     quantile = _critical(test, row.n_smallest - 1) / row.off
+    square = quantile * quantile  # quantile**2 raises where this is infinite
     noise_off, noise_on = (
-        quantile**2 * math.fsum(w * w * one.variance / one.n for w, one in _with(side, groups))
+        square * math.fsum(w * w * one.variance / one.n for w, one in _with(side, groups))
         for side in (contrast.off, contrast.on)
     )
     left = 1.0 - noise_off
@@ -909,11 +917,9 @@ class _Held:
         units = np.array([*reading.arms.units.values()])
         return cls(reading.arms, units, bits, sums, reading.notes, reading.backend)
 
-    def group(self, metric: Metric, arms: Mapping[int, tuple[int, ...]]) -> Group:
-        """The units with one of these arms of each experiment, by its place, whatever the rest."""
-        which = np.logical_and.reduce(
-            [np.isin(self.bits[:, at], some) for at, some in arms.items()]
-        )
+    def group(self, metric: Metric, arms: Mapping[int, int]) -> Group:
+        """The units with these arms, by the place of an experiment, whatever their others."""
+        which = np.logical_and.reduce([self.bits[:, at] == bit for at, bit in arms.items()])
         return _pooled(metric, int(self.units[which].sum()), self.sums[metric.name][which])
 
 
@@ -935,11 +941,9 @@ def _summed(one: Moments | None) -> tuple[float, ...]:
     """Units, their average in two parts, their squares about it, and successes."""
     if one is None or not one.n:
         return (0.0,) * 5
-    at, rest = one.ref[0], one.c1[0] / one.n
-    within = max(one.c2[0][0] - one.n * rest * rest, 0.0)
-    if not within:  # all the same, so that their average is one of them, without a rest
-        at, rest = at + rest, 0.0
-    return one.n, at, rest, within, one.successes or 0
+    rest = one.c1[0] / one.n
+    within = max(one.c2[0][0] - one.n * rest * rest, 0.0)  # 0 when they are all the same
+    return one.n, one.ref[0], rest, within, one.successes or 0
 
 
 def _group_name(names: Sequence[str], bits: Sequence[int]) -> str:

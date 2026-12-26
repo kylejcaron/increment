@@ -2,7 +2,8 @@
 
 A measure reads a unit's rows after its exposure, `days` calendar days with the exposure day as the
 first, or with `pre_days` the rows before it, back to the start of that many days earlier. A row at
-the very instant of exposure is in neither. Rows are matched by the unit's column, which has the same
+the very instant of exposure is in neither. Where events or exposures have a date and no time, the
+day of exposure counts whole, as after it. Rows are matched by the unit's column, which has the same
 name in the events table as in the exposures.
 """
 
@@ -139,9 +140,7 @@ def distinct(
     missing: str = "refuse",
     no_rows: str = "zero",
 ) -> Measure:
-    """After exposure, the number of different daily totals of a column, which is the number of
-    different values where a day has one row; with `pre_days`, the number of different values.
-    """
+    """The number of different values of a column."""
     return _measure("distinct", events, column, days, pre_days, where, missing, no_rows)
 
 
@@ -227,7 +226,9 @@ def _measure(
     _check_events(events)
     if column is not None:
         check_column("column", column, events.table)
-        if kind not in ("count", "occurred") and not _adds_up(events.table[column].type()):
+        if kind not in ("count", "occurred", "distinct") and not _adds_up(
+            events.table[column].type()
+        ):
             check_column("column", column, events.table, "number")
     if days is not None and pre_days is not None:
         route = "without pre_days= or without days="

@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 
 from .compare_support import FREE, Outcome, outside
-from .plain_support import OUTSIDE, Plain
+from .plain_support import HARM, OUTSIDE, Plain
 from .plain_support import _calls as calls
 
 VIEW = "another view of the same rows"
@@ -52,7 +52,12 @@ BOUNDS = {
 
 
 _HUGE = "arms past 2**53 units, which no experiment has: no result, where today gives one"
-ALLOWED = {"counts.beyond_2_53": {r"^result\.(exact_refused_size|past_int64)\.": _HUGE}}
+ALLOWED = {
+    "counts.beyond_2_53": {r"^result\.(exact_refused_size|past_int64)\.": _HUGE},
+    "directed.one_sided_exact_family": {r"\.p_value\[\d+\]": HARM},
+    "null.guardrail.decrease": {r"\.p_value\[\d+\]": HARM},
+    "null.absolute.score_edges": {r"\.p_value\[\d+\]": HARM},
+}
 
 
 class ConversionExact(Plain):

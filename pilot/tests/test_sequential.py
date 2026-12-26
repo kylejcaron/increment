@@ -4,6 +4,7 @@ what one look owes the next, and every refusal with a route that works.
 
 import json
 import math
+from dataclasses import replace
 from itertools import product
 
 import incr
@@ -366,7 +367,7 @@ def test_an_end_is_the_last_lift_the_evidence_does_not_rule_out():
             pair.log_e(Test(0.05, side, end)) >= needed > pair.log_e(Test(0.05, side, end + inward))
         )
     assert pair.cut(Test(0.05, "greater")).pieces == ((lower, None),)
-    assert pair.cut(Test(0.05, "less")).pieces == ((-1.0, upper),)
+    assert pair.cut(Test(0.05, "less")).pieces == ((None, upper),)
     kept = Counts((300, 1000), (285, 1000), None).cut(Test(0.05, "greater", null=-0.5))
     assert (kept.rejected, kept.direction) == (
         True,
@@ -464,6 +465,20 @@ def test_a_result_reads_as_any_other_and_says_what_it_lacks():
     assert not {"p_value", "control", "treatment"} & set(found.to_frame().columns)
     one_sided = look(alternative="greater").row()
     assert (one_sided.lift_upper, one_sided.reason) == (None, "one_sided")
+    other = look(alternative="less", metrics=[incr.conversion("bought")]).row()
+    assert (other.lift_lower, other.reason) == (None, "one_sided") and other.lift_upper > other.lift
+
+
+def test_a_loss_beyond_its_margin_is_worse_at_a_look_too():
+    """As are clicks if fewer are better: they rise threefold, against a margin of a half."""
+    guard = incr.conversion("click", role="guardrail", better="lower", margin_lift=0.5)
+    found = look(metrics=[BOUGHT, guard])
+    row = found.row(metric="click")
+    assert (row.finding, row.alternative) == ("worse", "greater") and row.lift_lower > 0.5
+    assert (found.decision.verdict, found.decision.reasons) == ("block", ("guardrail_worse",))
+    member = replace(guard, role="secondary")
+    row = look(metrics=[member, replace(member, name="again")]).rows[0]
+    assert (row.finding, row.selected, row.extra["family_size"]) == ("worse", False, 2)
 
 
 # From one look to the next
@@ -516,6 +531,7 @@ def test_what_a_look_has_read_may_not_change(change):
     assert (refused.value.code, refused.value.field) == ("changed_look", "data")
     assert refused.value.details == {"first_unit": 1, "last_unit": first.look["units"]}
     assert "previous=<an earlier look" in refused.value.route
+    assert "incr.explain('changed_look')" in refused.value.route
     assert repr(FIRST) not in str(refused.value).replace("first_unit", "")
 
 
@@ -535,6 +551,32 @@ def test_a_change_is_placed_among_a_thousand_units_of_which_the_file_names_none(
     fewer, whole = (json.loads((tmp_path / name).read_text()) for name in ("fewer", "all"))
     assert len(str(whole)) - len(str(fewer)) < 200  # it grows with thousands, not with units
     assert incr.load(tmp_path / "all") == first
+
+
+@pytest.mark.parametrize("backend", ["polars", "pandas", "pyarrow"])
+def test_a_change_is_placed_by_the_dates_its_units_entered(backend):
+    """As dates, time stamps or text; a number may be an id, and is not said."""
+    stamp = pl.datetime(2025, 3, 1, 9) + pl.duration(days="day")
+    for day, said in (
+        (stamp, ("2025-03-01", "2025-03-10")),
+        (stamp.dt.date(), ("2025-03-01", "2025-03-10")),
+        (stamp.dt.date().cast(pl.String), ("2025-03-01", "2025-03-10")),
+        (pl.col("day"), ()),
+    ):
+        before, after = (table.with_columns(day=day) for table in (until(9), CHANGES["value"]))
+        after = {"polars": after, "pandas": after.to_pandas(), "pyarrow": after.to_arrow()}[backend]
+        with pytest.raises(incr.InvalidData) as refused:
+            incr.analyze(after, previous=look(before))
+        assert tuple(refused.value.details.values())[2:] == said
+        assert all(day in refused.value.reason for day in said)
+
+
+def test_the_same_plan_on_the_corrected_table_is_the_look_it_would_have_been():
+    """What `incr.explain` offers where no earlier look was saved before the change."""
+    assert "same plan" in incr.explain("changed_look")
+    plan, corrected = look(until(3)).spec, CHANGES["value"]
+    along = incr.analyze(corrected, previous=look(until(3, corrected)))
+    assert incr.analyze(corrected, plan).rows == along.rows
 
 
 def test_a_day_that_was_not_over_costs_one_look_and_not_the_sequence():

@@ -43,6 +43,9 @@ class IncrError(Exception):
         """The fault in the first line; then what is allowed, what to try and the code."""
         absent = self.code == "missing_option" and self.value is None
         given = f"{self.field}= is missing" if absent else f"{self.field}={self.value!r}"
+        number = isinstance(self.value, Real) and not isinstance(self.value, bool)
+        if self.field in ("lift", "margin_lift") and number and math.isfinite(self.value):
+            given += f" ({percent(self.value)})"
         allowed = self.allowed
         if isinstance(allowed, tuple):
             allowed = ", ".join(map(repr, allowed))
@@ -132,6 +135,11 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
     "not_representable": (OutOfRange, "a result is too large or too small to hold as a number"),
     "stale_artifact": (StaleArtifact, "a saved file has the format of another release"),
 }
+
+
+def percent(share: float) -> str:
+    """A share of control's average as people say it: 0.05 is +5%."""
+    return f"{100.0 * share:+.4g}%" if share else "0%"
 
 
 def _as_float(value: Real) -> float:

@@ -15,9 +15,9 @@ incr.sample_size(incr.Baseline.from_data(df, incr.mean("revenue", covariate="pre
 incr.sample_size(incr.Baseline.mean(20, 20), diff=1.0, allocation={"control": 0.8, "treatment": 0.2}, power=0.9)
 ```
 ```text
-Plan(n_control=18037, n_treatment=18037, n_total=36074, lift=0.03, power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=13499, n_treatment=13499, n_total=26998, lift=0.03, power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=20432, n_treatment=5108, n_total=25540, lift=0.05, power=0.9, alpha=0.05, alternative='two-sided')
+Plan(n_control=18037, n_treatment=18037, n_total=36074, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided')
+Plan(n_control=13499, n_treatment=13499, n_total=26998, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided')
+Plan(n_control=20432, n_treatment=5108, n_total=25540, lift=0.05 (+5%), power=0.9, alpha=0.05, alternative='two-sided')
 ```
 
 `n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, `mde` takes `n_control=` alone. A baseline from data allows a little for the pilot's own size.
@@ -35,9 +35,29 @@ incr.sample_size(incr.Baseline.from_data(df, incr.mean("revenue")), spec, metric
 incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded", lift=0.0)   # to show it is no worse
 ```
 ```text
-Plan(n_control=21842, n_treatment=21842, n_total=43684, lift=0.03, power=0.8, alpha=0.025, alternative='two-sided')
-Plan(n_control=7959, n_treatment=7959, n_total=15918, lift=0.0, power=0.8, alpha=0.05, alternative='less')
+Plan(n_control=21842, n_treatment=21842, n_total=43684, lift=0.03 (+3%), power=0.8, alpha=0.025, alternative='two-sided')
+Plan(n_control=7959, n_treatment=7959, n_total=15918, lift=0.0 (0%), power=0.8, alpha=0.05, alternative='less')
 ```
+
+**Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
+
+```python
+store = pl.col("user_id") % 40
+stores = df.with_columns(
+    store=store, variant=pl.when(store < 20).then(pl.lit("control")).otherwise(pl.lit("treatment")),
+    revenue=pl.col("revenue") + (store * 7 % 20) * 0.4,             # some stores sell more than others
+)
+by_store = incr.Randomized(cluster="store")
+pilot = incr.Baseline.from_data(stores, incr.mean("revenue"), arm="variant", control="control", design=by_store)
+pilot
+incr.sample_size(pilot, lift=0.05)
+```
+```text
+Baseline(mean=20.5639, sd=20.2205 (17.1801 measured), cluster_size=500, icc=0.0195124, pilot_clusters=20)
+Plan(n_control=66238, n_treatment=66238, n_total=132476, lift=0.05 (+5%), power=0.8, alpha=0.05, alternative='two-sided', clusters_control=133, clusters_treatment=133, notes=['small_pilot'])
+```
+
+`icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
 
 A guardrail with `margin_diff=` cannot be sized yet. The analysis tests it at any size; only the planning is missing. Do not size it as the `margin_lift=` that equals it: that is another test, and for refunds of 3.1% with one point to spare it asks for nearly twice the users needed.
 
@@ -53,7 +73,7 @@ sized
 monitored = monitored.replace(sequential=sized.sequential)      # tuned to that size: declare this one
 ```
 ```text
-Plan(n_control=31710, n_treatment=31710, n_total=63420 at most, n_expected=41863 on average, lift=0.03, power=0.8, alpha=0.05, alternative='two-sided', sequential=incr.Sequential(method='asymptotic', expected_units=63420, looks=14))
+Plan(n_control=31710, n_treatment=31710, n_total=63420 at most, n_expected=41863 on average, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', sequential=incr.Sequential(method='asymptotic', expected_units=63420, looks=14))
 ```
 
 Without looks the same question took 36,074 users: monitoring costs three quarters more at worst, and a sixth on average. That average holds if the lift is the one you asked about; without any lift you run almost to the end. In simulated experiments, plans for 80% power had 79 to 83%.

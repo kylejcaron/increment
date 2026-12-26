@@ -2,7 +2,7 @@
 
 You ran an experiment. `incr` tells you what changed, how sure you can be, and whether what you set out to show has been shown.
 
-You give it a table and say which columns matter. You get back a small table to read, in the dataframe library you came with (polars, pandas or pyarrow).
+You give it a table (polars, pandas or pyarrow) and say which columns matter. You get back a small table to read.
 
 1. [Did it work?](#1-did-it-work)
 2. [Can I get a sharper answer?](#2-can-i-get-a-sharper-answer)
@@ -17,7 +17,7 @@ You give it a table and say which columns matter. You get back a small table to 
 
 Then: [everything else it does](#everything-else-it-does), [the options](#the-options), [what combines](#what-combines), [the words in a result](#the-words-in-a-result), and [from today's calls](#from-todays-calls).
 
-Outputs are what a Python prompt shows; `...` stands for lines left out. Shares, rates and margins are fractions: `0.05` is 5%.
+Outputs are what a Python prompt shows. Shares, rates and margins are fractions: `0.05` is 5%.
 
 <details>
 <summary>The example table, <code>df</code>: 20,000 users, one row each. Run this first to follow along.</summary>
@@ -52,7 +52,7 @@ df = pl.DataFrame({
 ## 1. Did it work?
 
 ```python
-incr.analyze(df, arm="variant", control="control", metrics=[
+incr.analyze(df, arm="variant", control="control", unit="user_id", metrics=[   # without unit=, repeated users are not noticed
     incr.mean("revenue"),              # average per user
     incr.ratio("revenue", "orders"),   # total revenue over total orders
     incr.conversion("purchased"),      # share of users
@@ -65,7 +65,7 @@ revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402     
 purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
 ```
 
-One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect".
+One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is tested exactly, so its `p_value` is larger than the textbook one, which is that of `incr.mean("purchased")`.
 
 ## 2. Can I get a sharper answer?
 
@@ -83,7 +83,7 @@ revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862   
 revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher   null
 ```
 
-The arm averages stay; the effect and its interval are adjusted, and the interval is 13% narrower from the same users. Choose which of the two rows you will act on before you see them. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
+The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
 
 ## 3. Does it work the same everywhere?
 
@@ -102,7 +102,7 @@ revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift  
 revenue, treatment: the effect in apac is not shown to differ from that in us, lift 0.0189 (-0.0534 to 0.0966, confidence 0.95)
 ```
 
-Each row is a segment on its own, and the segments are selected together, so that at most about 10% of the ones reported as changed are false alarms; with skewed values in arms of unequal size [it can be 40%](guides/segments.md). Metrics with a `role=` and metrics without one are selected apart, each group with its own 10%. That `apac` shows the larger lift does not show that it *is* larger: ask for the difference, as in the last line, or for all segments at once with [`incr.heterogeneity.test`](guides/segments.md).
+Each row is a segment on its own. They are selected together, so that about 10% of the ones reported as changed are false alarms, [more with skewed values in unequal arms](guides/segments.md). That `apac` shows the larger lift does not show that it *is* larger: ask for the difference, as in the last line, or for all segments at once with [`incr.heterogeneity.test`](guides/segments.md).
 
 ## 4. Can we ship it?
 
@@ -130,11 +130,11 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value, to write down and reuse.
+`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one, and picking the arm that passes is honest, as the primaries share `alpha` over the arms. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
 
 ## 5. May I look before it ends?
 
-Looking daily at an ordinary result and stopping when it looks good gives far more false alarms than 5%. Declare the looks, and you may stop at any of them.
+Stopping an ordinary result when it looks good gives far more false alarms than 5%. Declare the looks, and you may stop at any of them.
 
 ```python
 plan = spec.replace(
@@ -155,7 +155,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-The interval is wider than an ordinary one: that is the price of looking. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and waits longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users.
+The interval is wider than an ordinary one. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and waits longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users. Keep a file for each look: when an order is corrected, [you go back to the one before](guides/looks.md).
 
 ## 6. How many users do I need?
 
@@ -166,9 +166,9 @@ incr.mde(revenue, n_control=10_000)                           # the smallest lif
 incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)   # a 10% rate, from memory
 ```
 ```text
-Plan(n_control=18037, n_treatment=18037, n_total=36074, lift=0.03, power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.0403, power=0.8, alpha=0.05, alternative='two-sided')
-Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1, power=0.5981, alpha=0.05, alternative='two-sided')
+Plan(n_control=18037, n_treatment=18037, n_total=36074, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided')
+Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.0403 (+4.03%), power=0.8, alpha=0.05, alternative='two-sided')
+Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0.5981, alpha=0.05, alternative='two-sided')
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
@@ -184,14 +184,15 @@ Say who was exposed, and what to measure on them afterwards. The tables are [Ibi
 import ibis
 
 con = ibis.duckdb.connect()
-day = pl.col("enrolled_on")
+day = pl.col("enrolled_on").cast(pl.Datetime) + timedelta(hours=9)
 _ = con.create_table("exposures", df.select("user_id", "variant", "country", exposed_at=day))
 before = df.select("user_id", amount="pre_revenue", purchased_at=day - timedelta(days=5))
 after = df.filter(pl.col("purchased")).select(
     "user_id", amount=pl.col("revenue") / pl.col("orders"), purchased_at=day + timedelta(days=3),
     copies=pl.int_ranges(0, "orders"),
 ).explode("copies").drop("copies")
-_ = con.create_table("purchases", pl.concat([before, after]))
+visitor = before.head(1).with_columns(user_id=-pl.col("user_id") - 1, purchased_at=pl.datetime(2025, 4, 2))
+_ = con.create_table("purchases", pl.concat([before, after, visitor]))
 ```
 
 </details>
@@ -263,7 +264,7 @@ orders  treatment  110.6333  2.9792  0.8099        5.1485        diff   0.95    
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
-The effect is a difference: about three more orders per kept window of three hours. The schedule already names the store, arm and control columns, so you do not repeat them. [Switchbacks](guides/switchbacks.md) has other schedules, timestamps, and how many stores you need.
+The effect is a difference: about three more orders per kept window of three hours. [Switchbacks](guides/switchbacks.md) has other schedules, timestamps, and how many stores you need.
 
 ## 9. How do I read, keep and share a result?
 
@@ -275,7 +276,7 @@ incr.explain("no_worse")                               # any finding, reason, no
 ```
 ```text
 (0.05608468695155234, 0.026849247394580562, 0.08615248912480689)
-Decision(verdict='pass', reasons=())
+Decision(verdict='pass', reasons=(), metrics={}, arms={'treatment': Verdict(verdict='pass', reasons=(), metrics={})})
 "Any loss is shown to stay within the metric's margin, which proves no gain."
 ```
 ```python
@@ -283,6 +284,8 @@ frame = result.to_frame()                              # at most 12 columns; det
 result.save("checkout.result")                         # incr.load("checkout.result") gives it back, with its spec
 incr.dashboard.html(df, spec, path="checkout.html")    # one page to send around; .show(df, spec) in a notebook
 ```
+
+For a slide, copy the page's Results table, which says `+5.6%` and not `0.0561`; every table there is also a CSV.
 
 To keep every run of an experiment, with what was decided and by whom, use a [store](guides/store.md).
 
@@ -331,7 +334,7 @@ Every refusal is an `incr.IncrError` with `code`, `field`, `value`, `allowed`, `
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
-| Does the effect differ, and where does it pay? | `incr.heterogeneity.test(by_country)`, `incr.heterogeneity.rollout(by_country, cost=0.03)` | [segments](guides/segments.md) |
+| Does the effect differ, and where does it pay? | `incr.heterogeneity.test(by_country)`, `incr.heterogeneity.rollout(by_country, cost_diff=0.60)` | [segments](guides/segments.md) |
 | Whom should we treat? | `incr.targeting.rule(df, spec, metric="revenue", vary_by=["pre_revenue"], fraction=0.4)` | [targeting](guides/targeting.md) |
 | What is it worth for the whole site? | `incr.sitewide.impact(result, metric="revenue", site_total=5_000_000)` | [sitewide](guides/sitewide.md) |
 | Do two experiments disturb each other? | `incr.overlap.analyze(df, arms=["checkout", "banner"], controls=["off", "off"], metrics=[...])` | [overlap](guides/overlap.md) |
@@ -358,7 +361,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `fdr` | the share of false alarms allowed among selected secondaries | `0.10` | |
 | `segment_correction`, `segment_fdr` | how segments are selected: `"fdr"`, `"bonferroni"`, `"none"`; the share for `"fdr"` | `"fdr"`, `0.10`; with `trend=` or an encouragement `"none"`; with `"asymptotic"` looks `"bonferroni"` | |
 | `exposed` | the column of when a unit entered | | with `sequential=`, `trend=`, `days=`, `incr.retention` |
-| `date` | the column of each row's day, when rows are per user and day | | with `trend=`, `days=`, `incr.retention` |
+| `date` | the column of each row's day, when rows are per user and day. A user without any row [is not counted](guides/days.md) | | with `trend=`, `days=`, `incr.retention` |
 | `trend` | `"cumulative"`, `"daily"` or `"completed"`: a row per day, to watch | one row | |
 | `sequential` | `incr.Sequential(...)`: a plan of several looks | one look | |
 | `previous`, `freeze` | the look before; metrics that keep to its units from now on. Only for `analyze` | | `previous` from the second look on |
@@ -376,7 +379,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"zero"`, `"mean"`, `"indicator"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
-| `method` | `"exact"`: the test that holds for any number of conversions | chosen by how many there are |
+| `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
 | `prior` | `incr.bayes.Normal(mean, sd)`, `incr.bayes.StudentT(df, scale)`, `incr.bayes.Mixture(weights, means, sds)` | |
 | `takes` | for `incr.custom`: `"arms"`, or `"units"` for a function that needs everyone at once | `"arms"` |
 
@@ -424,9 +427,9 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
 | `effect`, `scale` | the estimate, with `effect_lower` and `effect_upper`; `lift` is treatment over control minus one, `diff` is treatment minus control |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05`: 5% on the one side that counts |
-| `finding` | `better`, `worse`; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
+| `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
-| `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`. A call with `by=` or `trend=` never decides |
+| `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
 | arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
 | `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up; `unadjusted` where people chose their arm and nothing is adjusted for |
 
@@ -452,7 +455,7 @@ Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "
 | `from_frame(df, shape="summary", unit=, group=, control=, metrics=, plan=)` then `run(experiment, reader)`; `Experiment`, `ExperimentReader`, `SourceReference` | `incr.analyze(df, arm=, control=, unit=, metrics=)`, one call; the keywords as a value: `incr.Spec` |
 | `shape="panel"`, `exposure_date=`; `View.daily()`, `View.asof()`, `View.breakout(...)` | `date=`, `exposed=`; `trend="daily"`, `trend="cumulative"`, `by=`, one per call |
 | `from_definitions`, `load_definitions`, `Definitions`, `ExperimentDefinition` | `incr.warehouse.load(path, con)`, or `incr.Exposures` in Python |
-| `from_unit_day_artifact` | `exposures.units()` written where you like, or `summary.save(path)` |
+| `from_unit_day_artifact` | `exposures.units(spec)` written where you like, or `summary.save(path)` |
 | `from_moments` | `incr.Summary.from_stats(stats, metrics=)`, or `incr.load(path)` of a saved summary |
 | `from_switchback_frame`, `draw_switchback_schedule`, `SwitchbackObservationSchedule` | `design=schedule` in `analyze`; `incr.switchback.draw`; `incr.switchback.Schedule(law, log, units=, cycles=, control=)` |
 | `Metric`, `MetricSpec(type="mean", value_column=)` | `incr.mean(column)` and its siblings: the kind is the function |
@@ -506,11 +509,11 @@ Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "
 | `increment.assignment`: `compile_allocation(config).decide(...)`, `AllocationEvaluator`, `Decision`; `Membership`; `bandit_weights`, `BanditWeights` | `incr.assignment.compile(config).assign(...)`, `.assign_all(...)`, `.arms(...)`; `.holdout(...)`; `incr.assignment.bandit_weights` |
 | `increment.dashboard`: `prepare_dashboard`, `render_dashboard`, `dashboard_html` and every other name | `incr.dashboard.show(data, spec, by=)`, `incr.dashboard.html(..., path=)`; `css=` for a look of your own; the page has the tables as CSV |
 | `increment.store`: `ParquetResultsStore`, `WarehouseResultsStore`, `ResultsStore`, `Run`, `RunHandle`, `HistorySelector`; `DecisionLog`, `DecisionEvent`, `DecisionReference` | `incr.Store(folder)`, `incr.Store(con, schema=)` with `.save`, `.load`, `.runs`, `.history`; `.save(..., decided=, decided_by=)` |
-| `increment.artifacts`, every name | not carried; `exposures.units(keep=[...])` gives the table to write, `summary.save(path)` the totals |
+| `increment.artifacts`, every name | not carried; `exposures.units(spec)` gives the table to write, `summary.save(path)` the totals |
 | `increment.digest`, every name | not carried; nothing takes a digest |
 | `increment.evidence`, every name | not carried; `incr.Summary.from_stats`, or an Ibis table |
 | `increment.overlap`, `increment.query.overlap`, every name: `analyze_overlap`, `simulate_overlap`, the interaction scan, plans, feeds and captures | `incr.overlap.analyze`, `.scan`, `.simulate`, on one table with a column per experiment |
-| `increment.query`: `panel_sql`, `summary_sql`; `build_panel_for_metric` | `incr.warehouse.sql(exposures, spec)`; `exposures.units()` |
+| `increment.query`: `panel_sql`, `summary_sql`; `build_panel_for_metric` | `incr.warehouse.sql(exposures, spec)`; `exposures.units(spec)` |
 | `increment.tables`: `readout_table`, `estimates_to_readout`, `contrast_results_to_readout`; `trend_table` | `print(result)`, `result.to_frame()`; not carried, as `MetricTrends` |
 | `increment.simulate`, every name | not carried; the generators serve this package's own tests |
 | `increment.workflows`: `srm`, `health_check`, `trigger_rates`, `unit_counts`; `allocation_history`; `assignment_diagnostic` | `incr.health.check`; `incr.health.by_day`; `incr.switchback.check` |

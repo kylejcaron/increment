@@ -2,8 +2,10 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
+from datetime import timedelta
 
 from incr.cells import Note
+from incr.errors import percent
 
 # Why a number of a plan is missing: the words of `Plan.reason`.
 REASONS = {
@@ -36,19 +38,31 @@ class Plan:
     lift: float | None = None  # the diff over control's average, where the baseline has one
     se: float | None = None  # of the estimate
     df: float | None = None
+    lasts: timedelta | None = None  # the cycles; None: the law does not say how long a step is
     arms: Mapping[str, "Plan"] = field(default_factory=dict)  # of several: arm -> its own plan
     notes: tuple[Note, ...] = ()  # cautions about a power that stands
 
     def __repr__(self) -> str:
         """What was asked and found; the parts are fields."""
-        shown = [one.name for one in fields(self)][:-5]
+        shown = [one.name for one in fields(self)][:-6]
         shown = [name for name in shown if name != "arm" or self.arms]
         held = {name: getattr(self, name) for name in [*shown, "lift"]}
         texts = [f"{name}={_text(value)}" for name, value in held.items() if value is not None]
+        if self.lasts is not None:
+            at = texts.index(f"cycles={self.cycles}")
+            texts[at] += f" ({_time(self.lasts)})"
+        if self.lift is not None:
+            texts[-1] += f" ({percent(self.lift)})"
         if self.units is None and self.reason is None:
             texts.insert(0, "units=<those the baseline was measured on>")
         texts += [f"notes={[note.code for note in self.notes]}"] if self.notes else []
         return f"Plan({', '.join(texts)})"
+
+
+def _time(lasts: timedelta) -> str:
+    """Days, or hours when there are fewer than two."""
+    days = lasts / timedelta(days=1)
+    return f"{days:,.4g} days" if days >= 2.0 else f"{24.0 * days:.4g} hours"
 
 
 def _text(value: object) -> str:

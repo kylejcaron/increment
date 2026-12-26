@@ -14,7 +14,7 @@ The intervals rest on averages being close to normal. That is safe with thousand
 
 A note under the result names the ratio's and the clusters' cases when they occur.
 
-**The exact test is careful, and that costs power.** With few conversions it finds a rise from 10% to 14% in 69% of experiments of 1,000 per arm; common tests find it in 76 to 78%. [Sizing](planning.md) takes this into account.
+**The exact test is careful, and that costs power.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), and its p-values are larger than those of common tests: 300 against 336 conversions of 2,500 each read 0.165, where the large-sample test of `incr.mean` on the same column reads 0.127. It finds a rise from 10% to 14% in 69% of experiments of 1,000 per arm; common tests find it in 76 to 78%. [Sizing](planning.md) takes this into account.
 
 **Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
 

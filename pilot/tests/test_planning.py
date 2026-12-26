@@ -372,8 +372,11 @@ def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
     some = units.filter("seen")
     con = ibis.duckdb.connect()
     log = con.create_table("log", units.select("id", "arm", "shop", "at").to_arrow())
-    shown = con.create_table("shown", some.select("id", ts=datetime(2025, 3, 2)).to_arrow())
-    paid = con.create_table("paid", some.select("id", "y", ts=datetime(2025, 3, 3)).to_arrow())
+    other = pl.DataFrame({"id": [-1], "y": [0.0], "ts": [datetime(2025, 3, 9)]})  # the last day
+    shown = pl.concat([some.select("id", ts=datetime(2025, 3, 2)), other.drop("y")])
+    paid = pl.concat([some.select("id", "y", ts=datetime(2025, 3, 3)), other])
+    shown = con.create_table("shown", shown.to_arrow())
+    paid = con.create_table("paid", paid.to_arrow())
     data = incr.Exposures(
         log,
         unit="id",
@@ -416,6 +419,22 @@ def test_a_baseline_from_clusters(pilot):
     far = pilot.with_columns(y=pl.col("y") + 1e8)
     moved = Baseline.from_data(far, incr.mean("y"), design=design)
     assert (moved.icc, moved.variance) == pytest.approx((found.icc, found.variance), rel=1e-6)
+
+
+@pytest.mark.parametrize(("stores", "codes"), [(13, ["small_pilot"]), (30, [])])
+def test_a_plan_from_few_clusters_says_how_far_off_it_can_be(stores, codes):
+    rng = np.random.default_rng(4)
+    store = np.repeat(np.arange(stores), 40)
+    y = 20.0 + rng.normal(0.0, 3.0, stores)[store] + rng.normal(0.0, 8.0, len(store))
+    pilot = pl.DataFrame({"store": store, "y": y})
+    found = Baseline.from_data(pilot, incr.mean("y"), design=incr.Randomized(cluster="store"))
+    assert f"sd={math.sqrt(found.variance):.6g} ({y.std(ddof=1):.6g} measured)" in repr(found)
+    plan = incr.sample_size(found, lift=0.1)
+    assert [note.code for note in plan.notes] == codes
+    if codes:  # the variance is planned as its upper bound at 80%
+        details, at = plan.notes[0].details, stats.chi2(stores - 1).ppf
+        ends = at(0.2) / at(0.9), at(0.2) / at(0.1)
+        assert (details["least"], details["most"]) == pytest.approx(ends)
 
 
 def test_uptake_is_what_the_encouragement_adds():
@@ -476,6 +495,16 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
         (lambda: size(cycles=4), Unsupported, "cycles", "n_control="),
         (lambda: incr.power(SPEND, lift=0.1), InvalidArgument, "n_control", "n_control="),
         (lambda: incr.power(SPEND, lift=0.1, n_control=1), OutOfRange, "n_control", "n_control=2"),
+        (
+            lambda: Baseline.from_data(
+                pl.DataFrame({"y": [1.0, 2.0]}),
+                incr.mean("y"),
+                design=incr.Randomized(allocation={"a": 1, "b": 1}),
+            ),
+            InvalidArgument,
+            "arm",
+            "and control=",
+        ),
         (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
         (lambda: incr.mde(RATE, n_control=8), OutOfRange, "power", "larger n_control="),
         (lambda: incr.mde(SPEND, n_control=50, power=0.05), OutOfRange, "power", "above 0.05"),
@@ -512,9 +541,10 @@ def test_a_rate_may_reach_one_and_a_plan_prints_as_one_line():
     assert size(RATE, lift=0.25).power >= 0.8
     text = repr(incr.power(SPEND, lift=0.02, n_control=25_000))
     assert text == (
-        "Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.02, power=0.6087, "
+        "Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.02 (+2%), power=0.6087, "
         "alpha=0.05, alternative='two-sided')"
     )
+    assert "lift=5.0 (+500%)" in repr(size(lift=5))  # typed for 5%
     assert isinstance(size(), Plan)
 
 

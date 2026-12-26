@@ -18,7 +18,7 @@ from incr.warehouse.api import _Exposed
 from incr.warehouse.exposures import Exposures
 from incr.warehouse.measure import Measure
 from incr.warehouse.statement import local_day
-from incr.warehouse.units import Units, _counts, _fits
+from incr.warehouse.units import Units, _counts, _fits, as_float
 
 
 def read_site(
@@ -40,7 +40,7 @@ class _Days(Units):
         if end is None:
             return one
         cut = {
-            name: ibis.least(one[name].coalesce(ibis.literal(end)), ibis.literal(end))
+            name: ibis.ifelse(one[name] > ibis.literal(end), ibis.literal(end), one[name])
             for name in one.columns
             if name == "horizon" or name.startswith("edge_")
         }
@@ -49,9 +49,10 @@ class _Days(Units):
     def _triggered(self, units: object) -> object:
         """The units whose trigger fired, each from its exposure on (§2.1)."""
         rows = self._rows("trigger", self.said.trigger)
-        found = rows.join(units.select("unit", "exposed", "watched"), "unit")
+        found = rows.join(units.select("unit", "exposed", "exposed_day", "watched"), "unit")
         day = local_day(found["at"], self.said.offset)
-        fired = found.filter(found["at"] >= found.exposed, day <= found.watched)
+        before = self._before(self.source(self.said.trigger), found, day)
+        fired = found.filter(~before, day <= found.watched)
         starts = fired.group_by("unit").aggregate(start=fired.exposed.min())
         return self.query.step("triggered", starts)
 
@@ -92,15 +93,16 @@ class _Site(_Exposed):
         value = ibis.literal(1.0)
         if one.kind == "total":
             held = table[one.column]
-            held = held.cast("int8") if held.type().is_boolean() else held
-            value = held.cast("float64").coalesce(0.0)
+            value = as_float(held).coalesce(0.0)
         gap = ibis.literal(False)
         if one.column is not None and one.missing == "refuse":
             gap = _fits(one, table) & table[one.column].isnull()
         day = local_day(query.instant(table[one.events.time]), said.offset)
         rows = table.select(day=day, value=value, counts=_counts(one, table), gap=gap)
-        rows = query.step(f"site_{at}_rows", rows).cross_join(self.found.loaded.select("horizon"))
-        inside = (rows.day >= ibis.literal(said.start)) & (rows.day <= rows.horizon)
+        rows = query.step(f"site_{at}_rows", rows).cross_join(
+            self.found.loaded.select(edge=f"edge_{self.found.source(one)}")
+        )
+        inside = (rows.day >= ibis.literal(said.start)) & (rows.day <= rows.edge)
         total = query.total(rows.value, inside & rows.counts).coalesce(0.0)
         gaps = rows.count(where=inside & rows.gap)
         return query.step(f"site_{at}", rows.aggregate(**{f"site_{at}": total, f"lost_{at}": gaps}))

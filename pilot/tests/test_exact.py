@@ -84,36 +84,39 @@ def test_the_set_holds_the_lifts_not_rejected(counts, side):
     def rejected(null):
         return Conversions(counts).p_value(level, side, null) < level
 
-    if found.lower > -1.0:
+    if found.lower not in (None, -1.0):
         assert rejected(found.lower - 1e-9)
         assert not rejected((1 + found.lower) * 1.001 - 1)
     if found.upper is not None:
         assert rejected(found.upper + 1e-9 * (1 + found.upper))
         assert not rejected((1 + found.upper) / 1.001 - 1)
     if found.point is not None:
-        assert found.lower <= found.point and (found.upper is None or found.point <= found.upper)
+        assert found.lower is None or found.lower <= found.point
+        assert found.upper is None or found.point <= found.upper
     assert (found.direction is not None) == (found.p_value < level)
 
 
 @pytest.mark.parametrize(
-    ("counts", "side", "point", "lower_open", "upper_open", "direction"),
+    ("counts", "side", "point", "lower", "upper_open", "direction"),
     [
-        ((12, 200, 25, 200), "two-sided", 25 / 12 - 1, False, False, None),
-        ((12, 200, 30, 200), "greater", 30 / 12 - 1, False, True, "higher"),
-        ((12, 200, 25, 200), "less", 25 / 12 - 1, True, False, None),
-        ((100, 200, 60, 200), "two-sided", 60 / 100 - 1, False, False, "lower"),
+        ((12, 200, 25, 200), "two-sided", 25 / 12 - 1, "found", False, None),
+        ((12, 200, 30, 200), "greater", 30 / 12 - 1, "found", True, "higher"),
+        ((12, 200, 25, 200), "less", 25 / 12 - 1, None, False, None),
+        ((100, 200, 60, 200), "two-sided", 60 / 100 - 1, "found", False, "lower"),
         # The order used, the plain difference of the rates, does not rule out a rate of 0 here.
-        ((60, 200, 20, 200), "two-sided", 20 / 60 - 1, True, False, "lower"),
-        ((25, 200, 0, 200), "two-sided", -1.0, True, False, "lower"),
-        ((0, 40, 10, 40), "two-sided", None, False, True, "higher"),
-        ((0, 40, 10, 40), "less", None, True, True, None),
-        ((0, 40, 0, 40), "two-sided", None, True, True, None),
+        ((60, 200, 20, 200), "two-sided", 20 / 60 - 1, -1.0, False, "lower"),
+        ((25, 200, 0, 200), "two-sided", -1.0, -1.0, False, "lower"),
+        ((0, 40, 10, 40), "two-sided", None, "found", True, "higher"),
+        ((0, 40, 10, 40), "less", None, None, True, None),
+        ((0, 40, 0, 40), "two-sided", None, -1.0, True, None),
     ],
 )
-def test_the_shape_of_the_set(counts, side, point, lower_open, upper_open, direction):
+def test_the_shape_of_the_set(counts, side, point, lower, upper_open, direction):
+    """An end the test did not ask for is None; -1 is a bound that was looked for, and is no higher."""
     found = Conversions(Counts(*counts)).cut(0.05, side)
     assert found.point == (None if point is None else pytest.approx(point, rel=1e-12))
-    assert (found.lower == -1.0, found.upper is None) == (lower_open, upper_open)
+    ends = "found" if found.lower not in (None, -1.0) else found.lower
+    assert (ends, found.upper is None) == (lower, upper_open)
     assert found.direction == direction
 
 
@@ -125,7 +128,8 @@ def test_the_verdict_agrees_with_the_set_however_near_the_null_is_to_its_end(sid
         for off in (-1e-3, -1e-4, -1e-5, -1e-7, 0.0, 1e-7, 1e-5, 1e-4, 1e-3):
             null = (1 + end) * (1 + off) - 1
             found = pair.cut(0.05, side, null)
-            outside = null < found.lower or (found.upper is not None and null > found.upper)
+            below = found.lower is not None and null < found.lower
+            outside = below or (found.upper is not None and null > found.upper)
             assert (found.direction is not None) == outside, off
 
 

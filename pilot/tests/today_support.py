@@ -28,6 +28,7 @@ NEW_NOTES = {
     *(
         "values_skipped",
         "segments_differ_by_arm",
+        "segment_without_value",
         "table_starts_late",
         "few_units_posterior",
         "small_days",

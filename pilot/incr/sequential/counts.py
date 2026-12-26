@@ -67,7 +67,7 @@ class Counts:
         # Both ends of a two-sided set spend the whole level: at the true ratio one and the same
         # process bounds both (§2.4).
         needed = -math.log(test.level)
-        lower, upper = -1.0, None
+        lower, upper = None if test.side == "less" else -1.0, None  # an end not looked for is open
         if test.side != "less" and self.x_t:
             lower = down(Fraction(self._end(needed, "greater")) - 1)
         if test.side != "greater" and self.x_c:

@@ -8,7 +8,7 @@ Section numbers are those of pilot/features/planning/method.md.
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from typing import NoReturn, TypedDict, Unpack
 
@@ -18,7 +18,7 @@ from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units, exact_power
-from incr.cells import Slice, Test
+from incr.cells import Note, Slice, Test
 from incr.closed_form import (
     NO_EFFECT,
     Arms,
@@ -32,7 +32,7 @@ from incr.closed_form import (
 from incr.columns import open_table
 from incr.compare import slope
 from incr.design import Randomized
-from incr.errors import check_count, check_fraction, check_number, refuse
+from incr.errors import check_count, check_fraction, check_number, percent, refuse
 from incr.metrics import Metric, conversion, has_kind, written
 from incr.moments import Moments, covariance, mean
 from incr.numerics import UNIT
@@ -47,6 +47,7 @@ from incr.unit_table import Table
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
 KINDS = ("mean", "ratio", "conversion")
 CONFIDENCE = 0.80  # of the upper bound that a pilot's variance is raised to
+FEW_CLUSTERS = 30  # of a pilot, below which a plan is typically a quarter larger than needed
 MOST_ALIKE = 0.999  # the largest correlation within clusters read from data
 ALONE = "(all)"  # the one arm of a table without arms
 MOST_UNITS = 10**300  # that a float can still count in shares
@@ -82,6 +83,7 @@ class Baseline:
     icc: float | None = None
     cluster_size_cv: float = 0.0
     clusters_eligible: float | None = None  # of the clusters, those with an eligible unit
+    pilot_clusters: int | None = None  # that the variance was measured on, and raised for
 
     def __post_init__(self) -> None:
         """Refuse numbers that no metric has, in the order of the fields (§1.4)."""
@@ -168,6 +170,9 @@ class Baseline:
         # A rate's own spread goes without saying; one read from data is raised above it.
         if self.kind != "conversion" or self.variance != self.average * (1.0 - self.average):
             texts.append(f"sd={math.sqrt(self.variance):.6g}")
+        if self.pilot_clusters is not None:
+            measured = self.variance / raised(1.0, self.pilot_clusters - 1)
+            texts[-1] += f" ({math.sqrt(measured):.6g} measured)"
         for one in fields(self)[3:]:
             if (value := getattr(self, one.name)) != one.default:
                 texts.append(f"{one.name}={value:.6g}")
@@ -250,8 +255,9 @@ class Baseline:
         `data` is a table with one row per unit, in memory or in a warehouse, a `Summary`, or an
         `Exposures` with `control`; without `arm` every unit of a table counts. With a trigger,
         sizes count the assigned units and `eligible` is the share of them that it picks.
-        The measured variance is raised a little, to allow for the number of units it comes from,
-        but for a switchback with paired orders or a fixed count: that is taken as measured.
+        The measured variance is raised, to allow for the number of units or clusters it comes from:
+        by 6% for 400 and by half for 13. That of a switchback with paired orders or a fixed count
+        is taken as measured.
         A design with a `cluster` or an `uptake` column gives the clusters or the uptake too.
         """
         if not isinstance(metric, Metric):
@@ -310,6 +316,7 @@ class Plan:
     set_by: str | None = None
     # of a size: "error" when fewer units have the power but would give a lift too noisy to report;
     # None: the power asked for
+    notes: tuple[Note, ...] = field(default=(), hash=False)  # cautions about a plan that stands
 
     @property
     def n_total(self) -> int:
@@ -327,9 +334,12 @@ class Plan:
             for name, value in held.items()
             if value not in (None, ())
         }
+        texts["lift"] += f" ({percent(self.lift)})"  # a 5 typed for 5% is seen at once
         if self.n_expected is not None:  # an experiment with looks can stop before its last unit
             texts["n_total"] += " at most"
             texts["n_expected"] += " on average"
+        if self.notes:
+            texts["notes"] = f"notes={[note.code for note in self.notes]}"
         return f"Plan({', '.join(texts.values())})"
 
 
@@ -382,7 +392,8 @@ def sample_size(
     With a `spec`, the metric is sized for its role there: its share of `alpha`, its side and margin.
     `allocation` is {"control": 0.3, "treatment": 0.7}; equal shares when left out. In place of
     `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
-    `units`, `cycles` and a `diff` by treatment arm are for a switchback.
+    For a switchback, `cycles=20` finds the units and `units=10` finds the cycles, and `diff` may
+    differ by treatment arm.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
@@ -804,7 +815,26 @@ def plan_for(request: Request, arms: Arms, lift: float, found: float | exact_pow
         clusters_treatment=clusters[1],
         eligible_control=eligible_control,
         eligible_treatment=eligible_treatment,
+        notes=_small_pilot(getattr(request.baseline, "pilot_clusters", None)),
     )
+
+
+def _small_pilot(clusters: int | None) -> tuple[Note, ...]:
+    """How far off a plan can be whose noise was measured on few clusters."""
+    if clusters is None or clusters >= FEW_CLUSTERS:
+        return ()
+    df = clusters - 1
+    factor = raised(1.0, df)
+    # Of ten such pilots, one shows so much of the noise that less is enough, and one so little
+    # that more is needed.
+    low, high = (df / float(special.chdtri(df, tail)) / factor for tail in (0.1, 0.9))
+    message = (
+        f"the noise was measured on {clusters} clusters, and its variance is planned as "
+        f"{factor:.2g} times that: with eight such pilots in ten, the size needed is {low:.2g} to "
+        f"{high:.2g} times the one planned"
+    )
+    details = {"clusters": clusters, "factor": factor, "least": low, "most": high}
+    return (Note("small_pilot", message, details=details),)
 
 
 def refuse_effect(request: Request, lost: NoEffect) -> NoReturn:
@@ -873,8 +903,12 @@ def _is_log(data: object) -> bool:
 def _with_arm(data: object, spec: Spec) -> tuple[object, Spec]:
     """A table without arms as one arm, which is its own control."""
     uptake = getattr(spec.design, "uptake", None)
-    if any(one is not None for one in (spec.arm, spec.control, uptake)) or _is_log(data):
+    if spec.arm is not None or spec.control is not None or _is_log(data):
         return data, spec
+    if uptake is not None or getattr(spec.design, "allocation", None) is not None:
+        route = "arm='<the column of each unit's arm>' and control='<the control arm>'"
+        reason = "the design tells arms apart, and a baseline is read from the control arm"
+        refuse("missing_option", field="arm", value=None, route=route, reason=reason)
     frame = nw.from_native(data) if is_ibis_table(data) else open_table(data)
     column = "(arm)"
     data = frame.with_columns(nw.lit(ALONE).alias(column)).to_native()
@@ -988,6 +1022,7 @@ def _clustered(metric: Metric, table: Table, control: str) -> dict[str, object]:
         "cluster_size": n / count,
         "icc": icc,
         "cluster_size_cv": float(sizes.std() / sizes.mean()),
+        "pilot_clusters": count,
     }
 
 

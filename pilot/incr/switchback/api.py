@@ -92,10 +92,8 @@ def _check_missing(metric: Metric, design: Schedule) -> None:
     if metric.missing == "skip":
         reason = "a period cannot be left out of a schedule"
         refuse(code, field="missing", value="skip", route=call, reason=reason)
-    if metric.missing == "zero" and (metric.kind == "ratio" or design.log is design.arms is None):
+    if metric.missing == "zero" and design.log is design.arms is None:
         reason = "without a log an absent row may be a period that was not run"
-        if metric.kind == "ratio":
-            reason = "a denominator is never taken to be zero"
         refuse(code, field="missing", value="zero", route=call, reason=reason)
 
 
@@ -172,8 +170,7 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     for arm in panel.law.treatments:
         one = estimates[metric.name, arm]
         lacks = [name for name in (panel.law.control, arm) if name in measure.unobserved]
-        units = len(panel.units)
-        notes = [row.gap_note(metric, name, measure.unobserved[name], units) for name in lacks]
+        notes = [row.gap_note(metric, name, measure.unobserved[name], panel) for name in lacks]
         if one.reason is None:
             notes += row.few_events(panel, measure, arm)
         cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))

@@ -13,10 +13,10 @@ import polars as pl
 import pytest
 from ibis import _
 from incr import measure
-from incr.sitewide import impact
+from incr.sitewide import ASSUMED, impact
 
 pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
-Z = 1.959963984540054
+T4 = 2.7764451051977987  # Student's t at 4 degrees of freedom, 2.5% beyond it
 RNG = np.random.default_rng(17)
 ARMS = np.repeat(["a", "b", "c"], [240, 200, 160])
 # Twenty units to a shop on average, in every arm.
@@ -34,6 +34,15 @@ def tiny(control: list, treatment: list) -> pl.DataFrame:
     return pl.DataFrame({"arm": arms, "y": [*control, *treatment]}, strict=False)
 
 
+def same(found, expected) -> None:
+    assert len(found.rows) == len(expected.rows) > 0
+    for one, other in zip(found.rows, expected.rows, strict=True):
+        for name in type(one).__dataclass_fields__:
+            held, wanted = getattr(one, name), getattr(other, name)
+            wanted = pytest.approx(wanted, rel=1e-9) if isinstance(wanted, float) else wanted
+            assert held == wanted, name
+
+
 def test_a_mean_by_hand():
     """Means 2 and 5, both variances 4: six units gain 3 each, three of which are in the 40."""
     found = impact(tiny([0, 2, 4], [3, 5, 7]), metrics=[MEAN], site_total=40, **ASKED)
@@ -43,11 +52,12 @@ def test_a_mean_by_hand():
         "shipped": 49.0,
         "diff": 18.0,
         "diff_se": 6 * error,
-        "diff_lower": 18 - Z * 6 * error,
-        "diff_upper": 18 + Z * 6 * error,
+        "diff_df": 4.0,
+        "diff_lower": 18 - T4 * 6 * error,
+        "diff_upper": 18 + T4 * 6 * error,
         "lift": 18 / 31,
         "lift_se": 6 * 40 / 31**2 * error,
-        "lift_upper": 18 / 31 + Z * 6 * 40 / 31**2 * error,
+        "lift_upper": 18 / 31 + T4 * 6 * 40 / 31**2 * error,
     }
     assert {name: getattr(row, name) for name in expected} == pytest.approx(expected, rel=1e-12)
     assert (row.n_control, row.n_treatment, row.n_enrolled) == (3, 3, 6)
@@ -88,7 +98,7 @@ def by_differences(metric, arm: str, *, clustered: bool) -> dict[str, float]:
     reference = variance**2 / sum(part**2 / df[one] for one, part in parts.items())
     diff, lift = gain(means)
     found = dict(zip(("diff_se", "lift_se"), np.sqrt(variance), strict=True))
-    found |= dict(zip(("diff_df", "lift_df"), reference, strict=True)) if clustered else {}
+    found |= dict(zip(("diff_df", "lift_df"), reference, strict=True))
     return found | {"diff": diff, "lift": lift}
 
 
@@ -101,7 +111,7 @@ def test_every_arm_is_in_the_baseline_and_in_its_error(metric, arm, clustered):
     found = impact(UNITS, metrics=[metric], site_total=total, **ASKED, **given)
     row, expected = found.row(arm=arm), by_differences(metric, arm, clustered=clustered)
     assert {name: getattr(row, name) for name in expected} == pytest.approx(expected, rel=1e-6)
-    assert (row.clusters, row.diff_df is None) == ((30, False) if clustered else (None, True))
+    assert row.clusters == (30 if clustered else None)
     assert ("few_clusters" in {note.code for note in found.notes}) is clustered
     assert ("clusters_fully_enrolled" in found.assumes) is clustered
 
@@ -124,16 +134,48 @@ def test_order_size_and_library_change_nothing():
     assert found.to_frame(of="parts")["column"].to_list() == ["y", "w", "y", "w"]
 
 
-def test_a_summary_and_a_result_answer_as_their_table_does():
-    two = UNITS.filter(pl.col("arm") != "c")
-    asked = {"metrics": [MEAN], **ASKED}
+GAPS = UNITS.with_columns(y=pl.when((pl.col("arm") == "b") & (pl.col("id") % 3 > 0)).then("y")
+                          .when(pl.col("arm") == "a").then("y"))  # fmt: skip
+
+
+@pytest.mark.parametrize("data", [UNITS, UNITS.filter(pl.col("id") % 40 == 0), GAPS],
+                         ids=["many", "few", "gaps"])  # fmt: skip
+def test_a_summary_and_a_result_answer_as_their_table_does(data):
+    two = data.filter(pl.col("arm") != "c")
+    asked = {"metrics": [incr.mean("y", missing="skip")], **ASKED}
+    result = incr.analyze(two, **asked)
     of_table = impact(two, site_total=SITE["y"], **asked)
     of_summary = impact(incr.summarize(two, **asked), control="a", site_total=SITE["y"])
-    of_result = impact(incr.analyze(two, **asked), site_total=SITE["y"])
+    of_result = impact(result, site_total=SITE["y"])
     assert of_summary.rows == of_table.rows
-    for name in ("baseline", "diff", "diff_lower", "lift", "lift_se", "lift_upper", "n_enrolled"):
-        expected = getattr(of_table.rows[0], name)
-        assert getattr(of_result.rows[0], name) == pytest.approx(expected, rel=1e-12)
+    row, plain = of_result.rows[0], result.rows[0]
+    same(of_result, of_table)
+    # The gain is the difference per unit, which `analyze` shows, times the units.
+    ends = [end * row.n_enrolled for end in (plain.diff_lower, plain.diff_upper)]
+    assert [row.diff_lower, row.diff_upper] == pytest.approx(ends, rel=1e-9)
+    notes = [note.code for note in of_table.notes]
+    assert notes == (["missing_differs_by_arm", "units_left_out"] if data is GAPS else [])
+    assert [note.code for note in of_result.notes] == notes
+
+
+def test_a_total_below_what_the_units_had_is_told():
+    """Only numbers below zero outside the experiment could make both true."""
+    for metric, total in ((MEAN, Y.sum() * 0.7), (RATIO, {"y": Y.sum(), "w": WIDTH.sum() - 9})):
+        found = impact(UNITS, metrics=[metric], site_total=total, **ASKED)
+        (note,) = found.notes
+        assert (note.code, note.details["column"]) == ("site_total_too_small", metric.columns[-1])
+        assert note.message in repr(found)
+    assert not impact(UNITS, metrics=[MEAN], site_total=Y.sum(), **ASKED).notes
+
+
+def test_the_print_says_what_the_number_takes_for_granted():
+    design = incr.Randomized(cluster="shop", allocation={"a": 0.4, "b": 0.3, "c": 0.3},
+                             scheme="independent")  # fmt: skip
+    found = impact(UNITS, metrics=[MEAN], site_total=Y.sum() * 4, design=design, **ASKED)
+    said = repr(found)
+    assert found.assumes == ("only_enrolled_react", "same_days", "clusters_fully_enrolled")
+    for text in (*(ASSUMED[word] for word in found.assumes), "25.0%", found.sample_ratio.said):
+        assert text in said
 
 
 # From events
@@ -206,15 +248,6 @@ def by_row(units: pl.DataFrame, hours: int = 0) -> tuple[pl.DataFrame, dict[str,
 BASKET = incr.ratio("v", "n", name="basket")
 
 
-def same(found, expected) -> None:
-    assert len(found.rows) == len(expected.rows) > 0
-    for one, other in zip(found.rows, expected.rows, strict=True):
-        for name in type(one).__dataclass_fields__:
-            held, wanted = getattr(one, name), getattr(other, name)
-            wanted = pytest.approx(wanted, rel=1e-9) if isinstance(wanted, float) else wanted
-            assert held == wanted, name
-
-
 @pytest.mark.parametrize("cluster", [None, "shop"])
 @pytest.mark.parametrize("hours", [0, -5])
 def test_events_give_what_the_rows_say(con, hours, cluster):
@@ -244,6 +277,29 @@ def test_a_trigger_chooses_units_and_moves_no_window(con):
     assert "trigger_unaffected" in found.assumes
     assert found.sample_ratio.counts == dict(fired["arm"].value_counts().iter_rows())
     assert found.sample_ratio.finding == "consistent"
+    spec = incr.Spec(control="a", metrics=[incr.mean("v")])
+    two = exposures(con, "events", trigger=views)
+    two = replace(two, table=con.table("log").filter(_.arm != "c"))
+    # A result reads all days, so the totals differ; that a trigger chose its units must not.
+    of_result = impact(incr.analyze(two, spec), site_total=1e6)
+    assert of_result.assumes == found.assumes
+
+
+def test_a_trigger_at_the_instant_of_exposure_counts(con):
+    shown = measure.occurred(measure.Events(con.table("log"), time="at"))
+    spec = incr.Spec(control="a", metrics=[BASKET])
+    same(impact(exposures(con, trigger=shown), spec), impact(exposures(con), spec))
+
+
+def test_a_total_reads_truth_values_and_passes_over_gaps_on_other_days(con):
+    table = con.table("events").mutate(
+        paid=_.kind == "paid", v=(_["at"] >= datetime(2025, 3, 1)).ifelse(_.v, None)
+    )
+    source = measure.Events(table, time="at")
+    paid = {"where": _.kind == "paid"}
+    of = {"v": measure.total(source, "v", **paid), "n": measure.total(source, "paid")}
+    spec = incr.Spec(control="a", metrics=[BASKET])
+    same(impact(exposures(con, measures=of), spec), impact(exposures(con), spec))
 
 
 def test_units_without_a_value_are_left_out_and_told(con):
@@ -252,9 +308,9 @@ def test_units_without_a_value_are_left_out_and_told(con):
     source = measure.Events(early, time="at")
     found = impact(replace(late, measures={"v": measure.total(source, "v")}), control="a",
                    metrics=[incr.mean("v")])  # fmt: skip
-    assert found.rows[0].n_enrolled == 24
+    assert found.rows[0].n_enrolled == 12  # the day of the last event may be a part of one
     note = next(note for note in found.notes if note.code == "units_left_out")
-    assert note.details["left_out"] == {"a": 12, "b": 12, "c": 12}
+    assert note.details["left_out"] == {"a": 16, "b": 16, "c": 16}
 
 
 # What cannot be answered
@@ -291,9 +347,27 @@ def test_only_the_arm_at_fault_goes_without_a_number():
     assert [row.reason for row in found.rows] == [None, "uneven_clusters"]
 
 
+@pytest.mark.parametrize("sizes", [(23, 19), (19, 23), (24, 20)])
+def test_clusters_are_uneven_by_the_smaller_of_two(sizes):
+    """23 is more than a fifth above 19, whichever arm has them; 24 is just a fifth above 20."""
+    rows = [(arm, f"{arm}{k}", float(k)) for arm, size in zip("ab", sizes, strict=True)
+            for k in range(5) for _unit in range(size)]  # fmt: skip
+    data = pl.DataFrame(rows, schema=["arm", "shop", "y"], orient="row")
+    design = incr.Randomized(cluster="shop")
+    row = impact(data, metrics=[MEAN], site_total=1e4, design=design, **ASKED).rows[0]
+    assert row.reason == ("uneven_clusters" if 19 in sizes else None)
+
+
 CHOSEN = incr.Observational(adjust=["w"])
 STORES = incr.Randomized(cluster="shop")
+LOOKS = {
+    "design": incr.Randomized(allocation={"a": 0.5, "b": 0.5}, scheme="independent"),
+    "sequential": incr.Sequential(method="asymptotic", expected_units=600),
+    "unit": "id",
+    "exposed": "id",
+}
 REFUSED = {
+    "looks": (LOOKS, "unsupported", "sequential"),
     "a conversion": ({"metrics": [incr.conversion("y")]}, "unsupported", "metric"),
     "a cap": ({"metrics": [incr.mean("y", cap=5.0)]}, "unsupported", "cap"),
     "units chose": ({"design": CHOSEN, "unit": "id"}, "unsupported", "design"),
@@ -351,6 +425,17 @@ def test_a_result_that_lacks_what_is_needed_is_refused(name):
         impact(result, **{"site_total": 3e4, **given})
     with pytest.raises(incr.InvalidArgument, match="the result carries its spec"):
         impact(result, site_total=3e4, alpha=0.1)
+
+
+def test_a_look_has_no_interval_for_the_site():
+    """Its route may not lead to a call that is refused as well, nor promise a valid interval."""
+    data = UNITS.filter(pl.col("arm") != "c")
+    look = incr.analyze(data, metrics=[MEAN], **ASKED, **LOOKS)
+    with pytest.raises(incr.Unsupported) as refused:
+        impact(look, site_total=3e4)
+    assert refused.value.field == "sequential"
+    assert "without sequential=" in refused.value.route
+    assert impact(data, look.spec.replace(sequential=None), site_total=3e4).rows[0].diff
 
 
 def test_refusals_of_a_warehouse(con):

@@ -277,7 +277,9 @@ def logged(users: pl.DataFrame, **given: object) -> incr.Exposures:
     users = users.with_columns(at=pl.col("at").cast(pl.Datetime))
     con.create_table("users", users.to_arrow())
     orders = users.select("id", pl.col("at") + timedelta(hours=1), amount="spend")
-    con.create_table("orders", orders.to_arrow())
+    last = pl.lit(START + timedelta(days=5)).cast(pl.Datetime)  # someone else's, on the last day
+    other = orders.head(1).with_columns(id=pl.lit(-1, orders["id"].dtype), at=last)
+    con.create_table("orders", pl.concat([orders, other]).to_arrow())
     events = incr.measure.Events(con.table("orders"), time="at")
     return incr.Exposures(
         con.table("users"),

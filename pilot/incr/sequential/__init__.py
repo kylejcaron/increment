@@ -10,6 +10,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import partial
 
 import numpy as np
 
@@ -18,7 +19,7 @@ from incr.errors import SHOWN, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
 from incr.numerics import SKEWED_GAP, down, gap_skewness, nearest
-from incr.plan import finished, first_test, select
+from incr.plan import beyond_margin, finished, first_test, select
 from incr.sequential.boundary import Answer, Boundary, Contrast, contrast
 from incr.sequential.counts import Counts
 from incr.sequential.seen import Seen
@@ -205,10 +206,10 @@ def look(
     arms = tuple(reading.arms.units)
     segments = (None,) if spec.by is None else spec.sequential.segments[spec.by]
     _check_freeze(spec, freeze)
-    ids, group, columns = _final(reading, arms, segments)
+    ids, group, columns, exposed = _final(reading, arms, segments)
     # Adding 0 makes the two zeros one: a value is the same if it is the same number.
     values = [column + 0.0 for held in columns.values() for column in held.values()]
-    seen, frozen = Seen(spec, ids, group, values), {}
+    seen, frozen = Seen(spec, ids, group, values, exposed), {}
     if previous is not None:
         seen.check(previous)
         frozen = dict.fromkeys(freeze, previous["units"]) | previous["frozen"]
@@ -254,9 +255,10 @@ def _numbered(labels: np.ndarray, known: Sequence[str]) -> np.ndarray:
 
 def _final(
     reading: Reading, arms: Sequence[str], segments: Sequence[str | None]
-) -> tuple[list[str], np.ndarray, dict[str, dict[str, np.ndarray]]]:
+) -> tuple[list[str], np.ndarray, dict[str, dict[str, np.ndarray]], np.ndarray]:
     """The units with a value of every outcome, which on a table of days are those whose windows are
-    all over: their ids, a number for the arm and segment of each, and each metric's columns.
+    all over: their ids, a number for the arm and segment of each, each metric's columns, and when
+    they entered.
     """
     columns = {metric.name: reading.values(metric, None) for metric in reading.metrics}
     group = _numbered(reading.units.arm, arms)
@@ -269,15 +271,15 @@ def _final(
     for metric, name in needed:
         if name in columns[metric]:
             gone |= np.isnan(columns[metric][name])
-    ids = reading.units.id
+    ids, exposed = reading.units.id, reading.units.exposed
     if gone.any():
         kept = ~gone
-        ids, group = ids[kept], group[kept]
+        ids, group, exposed = ids[kept], group[kept], exposed[kept]
         columns = {
             metric: {name: column[kept] for name, column in held.items()}
             for metric, held in columns.items()
         }
-    return list(map(str, ids.tolist())), group, columns
+    return list(map(str, ids.tolist())), group, columns, exposed
 
 
 def _check_freeze(spec: Spec, freeze: Sequence[str]) -> None:
@@ -357,6 +359,8 @@ def _select(spec: Spec, cells: Sequence[_Cell], rate: float | None) -> None:
             cell.row = _row(cell, cell.test)
         cell.row = replace(cell.row, selected=won, extra={**cell.row.extra, **numbers})
     for cell in cells:  # a row that is not selected did not reject at its first level either
+        again = partial(_row, cell)
+        cell.row, cell.test = beyond_margin(again, cell.row, cell.test, cell.test.level)
         cell.row = finished(spec, cell.metric, cell.row, cell.test, lost=False)
 
 
