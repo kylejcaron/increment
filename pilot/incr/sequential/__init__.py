@@ -21,6 +21,7 @@ from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
 from incr.numerics import Ends, down, gap_skewness, nearest
 from incr.plan import beyond_margin, finished, first_test, select
+from incr.sample_ratio import SampleRatio
 from incr.sequential.boundary import (
     ADMITTED,
     Boundary,
@@ -207,11 +208,12 @@ def look(
     spec: Spec,
     previous: Mapping[str, object] | None,
     freeze: Sequence[str],
+    sizes: SampleRatio,
 ) -> tuple[list[Row], list[Note], dict[str, object]]:
     """The rows of one look, its notes, and what the next look needs of it.
 
     `previous` is what the look before kept; a metric in `freeze` keeps to the units of that look, as
-    does one frozen before.
+    does one frozen before. `sizes` is the check of the arm sizes at every number of units so far.
     """
     arms = tuple(reading.arms.units)
     segments = (None,) if spec.by is None else spec.sequential.segments[spec.by]
@@ -240,7 +242,10 @@ def look(
                 if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
                     labels, read = (reading.control, arm), group[: frozen.get(name)]
                     pair = [read == at * len(arms) + arms.index(one) for one in labels]
-                    cell, said = _level_arms(spec, cell, columns[name], pair, labels)
+                    as_planned = sizes.finding != "mismatch"
+                    cell, said = _level_arms(
+                        spec, cell, columns[name], pair, labels, as_planned=as_planned
+                    )
                     notes += said
                 cells.append(cell)
     _select(spec, cells, rate)
@@ -249,6 +254,14 @@ def look(
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
         notes.append(Note("unplanned_segments", message, details={"segments": len(unplanned)}))
+    if sizes.finding == "mismatch":
+        message = (
+            "no row of this look can be trusted, whatever its interval says, as the arms do not "
+            f"have the planned shares: {sizes.plainest}. A share that was changed on the way is "
+            "such a case: the arms then hold users of different days. Give each share a plan of "
+            "its own, of the users who came under it"
+        )
+        notes.append(Note("arms_off_plan", message, details={"units": sizes.then or sizes.counts}))
     if encouraged:
         message = "a look compares the arms as assigned; the effect on takers has no such method"
         notes.append(Note("late_not_sequential", message))
@@ -445,20 +458,24 @@ def _level_arms(
     columns: Mapping[str, np.ndarray],
     pair: Sequence[np.ndarray],
     labels: tuple[str, str],
+    *,
+    as_planned: bool,
 ) -> tuple[_PlannedCell, list[Note]]:
     """The comparison without the units of the larger arm that skewed values do not allow, and what
-    is to be said of its arms. `pair` marks the units of control and of treatment.
+    is to be said of its arms. `pair` marks the units of control and of treatment; `as_planned`:
+    their numbers fit the planned shares.
 
     Between unequal arms the gap of skewed values is skewed too, which the asymptotic method takes
     for a difference too often. So all of the smaller arm is compared with a part of the larger one
     that leaves the gap nearly symmetric.
     """
     sizes, notes = [arm.n for arm in cell.arms], []
-    planned = sorted(spec.design.allocation.values())  # this method takes two arms
-    small, large = (sum(sizes) * share / sum(planned) for share in planned)
-    skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
     # The part follows from the shares as planned: with those of the units that came, it would move
-    # to and fro, and each unit that goes in and out gives chance another try.
+    # to and fro, and each unit that goes in and out gives chance another try. Where the plan is not
+    # what happened, the units that came are all there is to go by.
+    shares = sorted(spec.design.allocation.values() if as_planned else sizes)  # of two arms
+    small, large = (sum(sizes) * share / sum(shares) for share in shares)
+    skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
     part, larger = comparable(skewness, small) / large, int(sizes[1] > sizes[0])
     if part < 1.0:
         kept = pair[0] | pair[1]
@@ -468,7 +485,8 @@ def _level_arms(
         arms = group_moments(cell.metric, held, group_rows(pair[1][kept].astype(np.intp), 2))
         cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms))
         needed = math.ceil(sum(sizes) * (gap_skewness(skewness, small, large) / ADMITTED) ** 2)
-        notes.append(_held_note(cell, skewness, sizes, needed, labels))
+        within = needed <= spec.sequential.expected_units
+        notes.append(_held_note(cell, skewness, sizes, needed, labels, within=within))
     if isinstance(cell.estimate, JointArms) and cell.estimate.flat is not None:
         flat = cell.estimate.flat
         message = (
@@ -493,17 +511,27 @@ def _left_out(units: int, part: float, fewest: int) -> np.ndarray:
 
 
 def _held_note(
-    cell: _PlannedCell, skewness: float, sizes: Sequence[int], needed: int, labels: Sequence[str]
+    cell: _PlannedCell,
+    skewness: float,
+    sizes: Sequence[int],
+    needed: int,
+    labels: Sequence[str],
+    *,
+    within: bool,
 ) -> Note:
-    """What part of the larger arm is compared, why, and until when."""
+    """What part of the larger arm is compared, why, and until when; `within`: before the units run
+    out that the plan expects.
+    """
     larger = int(sizes[1] > sizes[0])
+    until = f"all of them from about {float(f'{needed:.2g}'):,.0f} units in both arms on"
+    if not within:
+        until = "though not all of them within this plan"
     message = (
         f"its values are skewed ({skewness:.2g}) and the arms unequal ({sizes[0]} and {sizes[1]} "
         f"units). Compared whole, such arms are called different too often when they are not. So "
         f"this look compares the {sizes[1 - larger]} units of {labels[1 - larger]!r} with "
         f"{cell.arms[larger].n} of {labels[larger]!r}, spread evenly over their arrival; more join "
-        f"as units arrive, all of them from about {needed} units in both arms on. The verdict holds "
-        "at alpha; it comes later than in equal arms"
+        f"as units arrive, {until}. The verdict holds at alpha; it comes later than in equal arms"
     )
     if cell.metric.kind == "conversion":
         route = written(cell.metric, "method='exact'")

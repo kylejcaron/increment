@@ -9,7 +9,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from incr.cells import Arms
+from incr.cells import Arms, Units
 from incr.errors import refuse
 
 ALPHA = 0.001
@@ -38,6 +38,8 @@ class SampleRatio:
     log_e_value: float | None = None  # evidence against the plan; a mismatch from -ln(ALPHA) on
     unassigned: int | None = None  # units without an arm, left out; None: the source cannot say
     mixed: int | None = None  # units seen in more than one arm; None: the source cannot say
+    then: Mapping[str, int] | None = None
+    # of a mismatch in looks, the units each arm had when it was plainest; None: it is so now
 
     @property
     def said(self) -> str:
@@ -45,7 +47,17 @@ class SampleRatio:
         if self.finding == "unavailable":
             return self.finding
         drawn = "cluster" if self.clusters else "unit"
-        return f"{self.finding} with each {drawn} drawn on its own at these shares"
+        said = f"{self.finding} with each {drawn} drawn on its own at these shares"
+        return said if self.then is None else f"{said}: {self.plainest}"
+
+    @property
+    def plainest(self) -> str:
+        """Where the arms lay furthest from the plan, and when."""
+        held = self.then or self.counts
+        total = sum(held.values())
+        arm = max(held, key=lambda one: abs(held[one] / total / self.expected[one] - 1.0))
+        share, planned = 100.0 * held[arm] / total, 100.0 * self.expected[arm]
+        return f"of the first {total:,} {share:.3g}% were {arm!r}, planned {planned:.3g}%"
 
     @property
     def p_value(self) -> float | None:
@@ -53,12 +65,16 @@ class SampleRatio:
         return None if self.log_e_value is None else math.exp(min(0.0, -self.log_e_value))
 
 
-def check_arms(arms: Arms) -> SampleRatio:
+def check_arms(arms: Arms, arrivals: Units | None = None) -> SampleRatio:
     """The check on the arms of a reading, or the first reason it cannot be made (§2.1, §2.8).
 
     Planned shares are taken to mean that each unit was drawn on its own, at shares that did not
     change, unless the design names another scheme. Most others hold the counts nearer to the plan,
     where the test keeps still; quotas and changing shares move them off it, where it alarms.
+
+    With `arrivals`, the same units in their order, the evidence is the most there ever was. A share
+    that rose from 2% to 18% is 10% in all, and was not when the first had come. The chance that
+    sound arms ever fail is the same, as the test holds at every number of units (§12.1).
     """
     clustered = arms.clusters is not None
     counts = {} if arms.unchecked == "not_counted" else dict(arms.clusters or arms.units)
@@ -66,13 +82,39 @@ def check_arms(arms: Arms) -> SampleRatio:
     if expected is not None and counts:
         counts = dict.fromkeys(expected, 0) | counts
     reason = _unchecked(arms, counts)
-    evidence, finding = None, "unavailable"
+    evidence, finding, then = None, "unavailable", None
     if reason is None:
         evidence = _log_e_value(counts, expected)
+        # Units of which some were left out would come in other shares than all.
+        if arrivals is not None and not clustered and len(arrivals.arm) == sum(counts.values()):
+            once = _plainest(arrivals, expected)
+            if (most := _log_e_value(once, expected)) > evidence:
+                evidence, then = most, once
         finding = "mismatch" if evidence >= -math.log(ALPHA) else "consistent"
+    if finding != "mismatch":
+        then = None
     return SampleRatio(
-        counts, expected, finding, reason, clustered, evidence, arms.unassigned, arms.mixed
+        counts, expected, finding, reason, clustered, evidence, arms.unassigned, arms.mixed, then
     )
+
+
+def _plainest(arrivals: Units, shares: Mapping[str, float]) -> dict[str, int]:
+    """The units each arm had when the evidence was greatest. It is taken only where all units of one
+    moment have come: within one they are in the order of their ids, which may go by arm.
+    """
+    import numpy as np  # a saved result opens without them
+    from scipy import special
+
+    exposed, n = arrivals.exposed, np.arange(1.0, len(arrivals.arm) + 1.0)
+    last = np.ones(len(n), dtype=bool)
+    if exposed is not None:
+        last[:-1] = exposed[1:] != exposed[:-1]
+    held = {arm: np.cumsum(arrivals.arm == arm)[last] for arm in shares}
+    evidence = -special.gammaln(len(shares) + n[last])
+    for arm, units in held.items():
+        evidence += special.gammaln(units + 1.0) - units * math.log(shares[arm])
+    at = int(np.argmax(evidence))
+    return {arm: int(units[at]) for arm, units in held.items()}
 
 
 def _unchecked(arms: Arms, counts: Mapping[str, int]) -> str | None:

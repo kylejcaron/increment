@@ -76,12 +76,12 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
 
 def pilot(data: object, spec: Spec) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]]]:
     """The sums of one metric, and by arm those of the products of three of its columns, for how
-    skewed it is; without the latter by cluster or segment, and for a conversion without a covariate.
+    skewed it is; without the latter by cluster or segment, and for a conversion.
     """
     source = _summed(data, spec, None, {})
     (metric,) = source.metrics
     alone = source.cluster is None and not source.by
-    source.cubed = alone and (metric.kind != "conversion" or bool(metric.covariates))
+    source.cubed = alone and metric.kind != "conversion"
     return source.summary(), source.cubes
 
 

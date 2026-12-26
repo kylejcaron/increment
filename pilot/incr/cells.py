@@ -161,6 +161,7 @@ NOTES = {
     "skewness_unknown": "a plan of looks at unequal arms takes values to be symmetric",
     "unplanned_segments": "units in segments the plan of looks does not name",
     "skewed_for_looks": "skewed values in unequal arms: a look compares a part of the larger arm",
+    "arms_off_plan": "the arms do not have, or once did not have, the planned shares",
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",

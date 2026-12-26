@@ -233,6 +233,8 @@ ADVICE = {
     "skewed_for_looks": "Nothing to do: the verdict holds. For an earlier one, plan equal arms, or add "
     "incr.conversion(..., method='exact') before the first look.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
+    "arms_off_plan": "Find out why. If the share was changed on the way, give each share a plan of its "
+    "own, of the users who came under it.",
     # Findings and decisions
     "higher": _DIRECTION,
     "lower": _DIRECTION,

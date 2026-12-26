@@ -81,7 +81,7 @@ There a look compares all of the smaller arm with a part of the larger one, sinc
 4. **Boundary.** `c_k²` of §2.1 with `y = x* (a_k + u_k) / (a_K + u_K)`: read at the units compared, narrowest at those of the last look. The drift is `z = m (r - r0) √I_K`.
 5. **Units on average** count all that have come, compared or not: `t_k` in step 5 of §4 stays (`Limits.came`).
 
-A plan at unequal shares for a mean or a ratio whose baseline has no skewness (typed without it, from a `Summary`, or from a large warehouse table) takes the values to be symmetric, and says so with the note `skewness_unknown`.
+A plan at unequal shares for a mean or a ratio whose baseline has no skewness (typed without it, or from a `Summary`) takes the values to be symmetric, and says so with the note `skewness_unknown`.
 
 Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; and an arm with one value takes the other's spread. §7 has what they amount to.
 

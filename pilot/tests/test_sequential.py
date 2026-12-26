@@ -764,11 +764,17 @@ def test_skewed_values_in_unequal_arms_are_compared_on_part_of_the_larger(metric
 
 
 def test_the_shares_that_were_planned_decide_what_part_is_compared():
-    """Not those of the units that came, which move with every look."""
-    halves = look(UNEVEN, [incr.mean("noise")], ROUGH).row()
-    assert halves.n_control + halves.n_treatment == N
-    data = UNEVEN.sort("arm", descending=True).slice(98, 270)  # 22 treated, twice the share
-    design = incr.Randomized(allocation={"a": 0.96, "b": 0.04}, scheme="independent")
+    """Not those of the units that came, which move with every look, while the two fit."""
+    near = pl.concat(
+        [UNEVEN.filter(pl.col("arm") == "a").head(140), UNEVEN.filter(pl.col("arm") == "b")]
+    )
+    halves = look(near, [incr.mean("noise")], ROUGH)
+    assert halves.row().n_control == 140 and not halves.notes
+    off = look(UNEVEN, [incr.mean("noise")], ROUGH)  # 480 and 120 where halves were planned
+    assert off.row().n_control == look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH).row().n_control
+    assert [note.code for note in off.notes] == ["skewed_for_looks", "arms_off_plan"]
+    data = UNEVEN.sort("arm", descending=True).slice(98, 270)  # 22 treated, more than planned
+    design = incr.Randomized(allocation={"a": 0.95, "b": 0.05}, scheme="independent")
     few = look(data, [incr.mean("noise")], ROUGH, design=design).row()
     assert (few.n_control, few.n_treatment) == (20, 22) and few.finding == "inconclusive"
 
@@ -835,7 +841,10 @@ def test_a_note_says_from_how_many_units_all_are_compared():
     assert note.details["skewness"] == pytest.approx(skewness)
     needed = 0.6**2 / (0.2 * 0.8 * 0.04**2) * skewness**2  # at 20% treated
     assert note.details["units_needed"] == pytest.approx(needed, abs=1)
-    assert str(note.details["units_needed"]) in note.message
+    assert "not all of them within this plan" in note.message
+    long = incr.Sequential(method="asymptotic", expected_units=20_000)
+    (note,) = look(UNEVEN, [incr.mean("noise")], long, **FIFTH).notes
+    assert f"about {round(note.details['units_needed'], -3):,} units" in note.message
     many = pl.concat([UNEVEN.with_columns(id=pl.col("id") + N * k, day=k) for k in range(24)])
     first = int(note.details["units_needed"]) // N + 1
     for days, held in ((first - 1, True), (first, False)):
@@ -864,6 +873,65 @@ def test_each_segment_and_each_frozen_metric_is_held_by_its_own_values():
     then = incr.analyze(late, previous=first, freeze="y")
     assert [note.metric for note in then.notes if note.code == "skewed_for_looks"] == ["z"]
     assert then.row(metric="y").n_control == first.row(metric="y").n_control
+
+
+# A share that changes on the way
+
+
+def rollout(*shares, days=5, each=400, seed=1):
+    """Units of so many days for each share, whose metric grows from day to day."""
+    rng, n = np.random.default_rng(seed), len(shares) * days * each
+    day = np.arange(n) // each
+    treated = rng.random(n) < np.repeat(shares, days * each)
+    return pl.DataFrame(
+        {
+            "id": rng.permutation(n),
+            "day": day,
+            "arm": np.where(treated, "b", "a"),
+            "y": (1 + day / day.max()) * rng.normal(10.0, 5.0, n),
+        }
+    )
+
+
+TENTH = {"design": incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent")}
+
+
+def test_a_share_that_rose_on_the_way_blocks_though_the_total_fits():
+    data, metric = rollout(0.02, 0.18), incr.mean("y", role="primary", better="higher")
+    first = look(until(4, data), [metric], ROUGH, **TENTH)
+    last = incr.analyze(data, previous=first)
+    counts = last.sample_ratio.counts
+    assert incr.health.arm_sizes(counts, {"a": 0.9, "b": 0.1}).finding == "consistent"
+    for found in (first, last):
+        assert "allocation_mismatch" in found.decision.reasons
+        assert "arms_off_plan" in [note.code for note in found.notes]
+    assert last.sample_ratio.then == first.sample_ratio.counts  # then it was plainest
+    assert "of the first 2,000" in repr(last)
+    # Each share in a plan of its own is what was planned.
+    alone = look(
+        data.filter(pl.col("day") > 4),
+        [metric],
+        ROUGH,
+        design=incr.Randomized(allocation={"a": 0.82, "b": 0.18}),
+    )
+    assert alone.decision.reasons != last.decision.reasons and not alone.notes
+
+
+def test_the_arm_sizes_are_checked_whenever_a_day_was_over():
+    """The evidence is the greatest of all days, and within a day the ids may go by arm."""
+    data = rollout(0.1, 0.1, seed=17)  # the evidence is greatest neither first nor last
+    sorted_ids = data.sort("day", "arm").with_columns(id=pl.int_range(pl.len()))
+    metric = incr.mean("y")
+    found = [look(one, [metric], ROUGH, **TENTH).sample_ratio for one in (data, sorted_ids)]
+    each = [
+        incr.health.arm_sizes(
+            dict(until(day, data)["arm"].value_counts().iter_rows()), {"a": 0.9, "b": 0.1}
+        )
+        for day in range(10)
+    ]
+    most = max(one.details["log_e_value"] for one in each)
+    assert [one.log_e_value for one in found] == pytest.approx([most, most])
+    assert {one.finding for one in found} == {"consistent"} and found[0].then is None
 
 
 # An arm whose units all have one value

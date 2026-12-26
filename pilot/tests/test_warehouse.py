@@ -845,9 +845,8 @@ def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
         incr.mean("y", covariate="before", cap=12.0),
         incr.mean("y", covariate="gappy", covariate_missing="mean"),
         incr.ratio("y", "w", covariate="before"),
-        incr.conversion("often", covariate="before"),
     ],
-    ids=["mean", "capped", "filled", "ratio", "conversion"],
+    ids=["mean", "capped", "filled", "ratio"],
 )
 def test_the_products_of_three_columns_are_summed_with_the_rest(metric, con):
     spec = incr.Spec(arm="arm", control="a", metrics=[metric])

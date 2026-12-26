@@ -96,8 +96,9 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
     "remarks": ("rows",),  # of a unit with `add` -> notes on the rows it added to
     # -> (list[Row], notes, state): the state is plain data, kept on `Result.look`. `freeze` names
-    # the metrics read from now on, only on the units that `previous` held.
-    "look": ("reading", "spec", "previous", "freeze"),
+    # the metrics read from now on, only on the units that `previous` held; `sizes` is the check of
+    # the arm sizes.
+    "look": ("reading", "spec", "previous", "freeze", "sizes"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by
     # What the covariates leave of the first arm's columns: (by outcome and unit, slopes).

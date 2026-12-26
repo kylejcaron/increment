@@ -35,7 +35,7 @@ The arms are tested for every segment together, at one false alarm in 1,000 expe
 
 | Question | Call |
 |---|---|
-| Since when? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share |
+| Since when? Did the share change on the way? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share. A `mismatch` on any day is one, also if the last day reads `consistent`: a share that rose from 2% to 18% is 10% in all. `incr.analyze` sees only the total, unless it is a [look](looks.md) |
 | I only have counts | `incr.health.arm_sizes({"control": 5120, "treatment": 4880}, {"control": 0.5, "treatment": 0.5})` |
 | I look exactly once, at a time fixed beforehand | the same with `once=True`: a test that finds smaller mismatches |
 

@@ -42,6 +42,13 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 
 **A guardrail on a metric that can be zero or below**, such as a balance, takes `margin_diff=`, in the metric's units: no lift can be given there.
 
+**Keep the share of each arm fixed within one plan.** Say it goes from 2% to 25% treated while the metric moves, with a season or a growing product. Then the treated users are mostly late ones and the control users early ones. In 1,000 simulated rollouts of a metric that grew by half, without any effect, every one was called different. So a look checks the arm sizes at every moment so far, and a share that was ever off the plan blocks for good, also when the total fits by now (`allocation_mismatch`, and the note `arms_off_plan` says when).
+
+- **Raise how many users enter, not the split.** 2% treated beside 2% in control, then 10% beside 10%, with `allocation=` half and half all along. That is one plan and one series of looks, and equal arms are the quickest. Whoever is in neither arm is not in the experiment. With [our assignment](assignment.md) it is `enrollment_bps`.
+- **The share has to change, or already did.** Take a plan for each share, with its own `allocation=`, of the users who came under it alone: `df.filter(pl.col("enrolled_on") >= raised_on)`. Decide by the last one, at your `alpha`; if any of them may decide, divide `alpha` by their number.
+
+A change too small for the counts goes unseen: 8% and then 12% treated, in more than 8 of 10 experiments with 5,000 users. That misleads only for a metric that hardly varies but for its movement in time.
+
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 
 ```python
