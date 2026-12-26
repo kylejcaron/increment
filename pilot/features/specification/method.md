@@ -30,7 +30,7 @@ One fault is raised at a time, as an error whose `route` is the change to make. 
 
 ## 3. The checks of `runnable` and of `run`, by code
 
-"Refused at" is the stage in section 1. Every line was run on the new package (`core/code/specification/{checks,codes}.py`), except those marked "nothing to ask".
+The counts add up to 1,494 and 454. "Refused at" is the stage in section 1. Every line was run on the new package (`core/code/specification/{checks,codes}.py`), except those marked "nothing to ask".
 
 | Today's code | Runnable + raised | Refused at | New code, or why there is none |
 |---|---|---|---|
@@ -66,6 +66,9 @@ One fault is raised at a time, as an error whose `route` is the change to make. 
 | `kernel.run.reader_*` | 0 + 20 | data | `invalid_option` `data`. There is no reader to close |
 | `kernel.definitions.catalog_*` | 0 + 21 | nothing to ask | no saved catalog: `incr.warehouse.load(path)` without a connection gives and checks the `Spec` |
 | `source.switchback.*`, `source.frame.switchback.assignment` | 4 | the law, declared | the switchback unit's own checks |
+| `kernel.method.implementation_ref_missing`, `artifact.digest.*`: a function or another value that no file holds | 0 + 48 | declared, or by `save` | `invalid_option`; `unsupported`, with the option to leave out |
+| `kernel.provider.*`: the experiment and the reader do not match | 0 + 9 | nothing to ask | data and spec meet in one call |
+| `kernel.run.invalid_input`, `sequential.registration.invalid`, `source.native.trigger_evidence_required` | 0 + 3 | nothing to ask | a saved `store` option; a plan passed beside replayed moments; evidence of a snapshot for a trigger, which one statement does not need |
 | `results.readout.*`, `store.*` | 0 + 10 | | a result has one reading; the store's note |
 
 **Declarations, whole.** The 32 frame declarations of `runnable.declarations*`, alone and with five views, are 172 cases. Today refuses 135 of them; the new package refuses 118, all but one before it opens the table (a cluster in two arms). The 17 it runs: 14 ask for a segment that was not declared beforehand, 2 lacked a capture, 1 lacked the exclusion statement and now gives the effect of assignment. Of the 37 that today lets pass, 11 are refused at declaration: section 4, lines 1 and 2.

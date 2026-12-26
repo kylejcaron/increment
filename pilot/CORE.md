@@ -53,7 +53,10 @@ Written first, because every lane builds against them.
 | `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
 | `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
-| `reading.py` | dataframes to a `Reading`: clusters, unassigned units, missing values, `cap` and `floor`, a summary the user built |
+| `reading.py` | asks the design for its own reader, or turns a dataframe into a `Reading` |
+| `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |
+| `unit_table.py` | one row per unit: clusters, unassigned units, missing values, `cap` and `floor`, and the sums of each group |
+| `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
 | `exact.py` | the finite-sample conversion test |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
@@ -71,7 +74,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | Option | File or unit |
 |---|---|
 | `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
-| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `reading.py` |
+| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `table_checks.py`, `unit_table.py`; `summary.py` |
 | `by` | `segments.py` for the moments, `plan.py` for the family |
 | `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
@@ -128,12 +131,12 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
 | `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
-| `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
+| `winsor` | nothing | a clip and two counts in `unit_table.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
 | `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
-| `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
+| `cuped` | `observational`: the test for a null cell | a core function in `columns.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |
 | `store` | the specification | saving one result is `result.py`. Keeping many runs, their history and the decision log stays a small unit over saved results; the API page still needs its calls |
 

@@ -55,19 +55,20 @@ From the guide, `docs/api.md` and the 120 saved calls:
 | A name is unique within | experiment and digest of the plan | experiment |
 | What cannot be kept | a method held as a Python object, a live raw-outcome set, an empty selection of metrics, a changed plan | a result that holds a function (`Result.save` refuses it); an empty list of metrics is no analysis |
 | Nothing is left after a refusal | the temporary file is removed | the same; the text is made before anything is written |
-| Name of a run left out | random | the moment in UTC, `2025-03-01T081500.123456Z` |
+| Name of a run left out | random | the moment in UTC, `2025-03-01 081500.123456` |
 | Names | any text that is not empty | any text that is not blank |
 | Schema in a warehouse | created on the first save when the list of schemas lacks it, else `store.run.schema_unavailable` (`wh:84-93`, `ns:70-126`) | must exist: when the table cannot be made and the list lacks the schema, refused with `con.create_database('<schema>')` |
-| Length of a schema's name | refused when the store is made: PostgreSQL 63 bytes, Snowflake 255 characters, BigQuery 1,024 bytes (`ns:14-61`) | not checked: such a schema cannot exist there, so the rule above refuses it |
+| Length of a schema's name | refused when the store is made: PostgreSQL 63 bytes, Snowflake 255 characters, BigQuery 1,024 bytes (`ns:14-61`) | PostgreSQL's 63 bytes only, when the store is made: it cuts a longer name without a word, so two schemas could become one. Snowflake and BigQuery refuse such a name themselves, and the rule above answers |
 
 **The kept text.** What `Result.save` writes, `{"format", "release", "holds": "result", "body"}`, with one key more:
 
 ```text
-"run": {"saved": <moment, ISO 8601 with offset, microseconds>, "decided": <text or null>, "decided_by": <text or null>}
+"run": {"experiment": <text>, "run": <text>, "saved": <moment, ISO 8601 with offset, microseconds>,
+        "decided": <text or null>, "decided_by": <text or null>}
 ```
 
-- Experiment and run are not in it: the file's name or the table's columns say them, so the two cannot disagree.
-- File: `<experiment>@<run>.json`, each part percent-encoded (RFC 3986) except letters, digits, `-`, `.`, `_`, `~` and the space. `@` is encoded, so the split is certain. At most 255 characters; a longer name is refused.
+- Experiment and run are inside it, and must be those that the file's name or the table's columns say. A file renamed by hand is refused, with the name it was kept under.
+- File: `<experiment>@<run>.json`, such as `%43heckout@week 1.json` for `Checkout`. Small letters `a` to `z`, digits, `-`, `.`, `_`, `~` and the space stand as they are; every other character is percent-encoded in UTF-8 with capital hex digits (RFC 3986), **capitals too**. macOS and Windows take `Checkout@r1.json` and `checkout@r1.json` for one file, so with capitals left as they are the second of the two is refused as taken. A letter that follows no `%` is thus always small, and names that differ stay different whatever a disk folds. `@` is encoded, so the split is certain. At most 255 characters; a longer name is refused.
 - Table: `incr_run_<16>_<32>`, the first 16 hex digits of SHA-256 of the experiment's name and the first 32 of the run's, 58 characters; one row of three texts, `experiment`, `run`, `file`. The first part finds an experiment's tables without opening one.
 - `decided_by` without `decided` is refused.
 
@@ -91,7 +92,7 @@ New: the rows of every run that have the keys given (`metric`, `arm`, `segment`,
 
 | Case | Today | New |
 |---|---|---|
-| The file is not a run, or lacks a part | `store.run.corrupt` | `unreadable`, naming the file or table |
+| The file is not a run, lacks a part, or holds another run than its name says | `store.run.corrupt` | `unreadable`, naming the file or table |
 | Another format | `store.run.manifest_unsupported` | `stale_artifact`, naming the release that wrote it |
 | Reached by a scan (last, history, runs) | refuses, since the run may belong to what was asked; opening another run by name works | the same, but a scan opens only the experiment's own files or tables, so another experiment's damage stops nothing but `runs()` |
 | A number was edited | refused: digests over the cells and the manifest | not noticed, unless the result can no longer be true (`incr.load`'s checks: words, arms, ends of intervals). Ruled: no digest over computed numbers |
@@ -112,6 +113,7 @@ New: `verdict` and `reasons` are part of every kept result, and so appear per ru
 | `invalid_option` | `result`, `experiment`, `run`, `decided`, `decided_by` | not a `Result`; blank, or not text |
 | `missing_option` | `decided` | `decided_by` alone |
 | `out_of_range` | `run` | a file's name over 255 characters |
+| `out_of_range` | `schema` | PostgreSQL, a name over 63 bytes |
 | `duplicate_run` | `run` | the name is taken |
 | `invalid_option` | `schema` | the table cannot be made and the warehouse lists no such schema |
 | `unknown_run` | `experiment`, `run`, `before` | nothing kept under it, or before it |
