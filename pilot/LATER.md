@@ -16,5 +16,6 @@ The rebuild gives today's numbers first. These changes alter a number, an interv
 | 10 | Days: list every calendar day; count a completed window from its last day; one rule for the arms in a primary's level | Each differs between paths or from the guide today | `days.py` |
 | 11 | Switchback planning: the coin's second tail; a search that says no when the answer is yes; unusable schedules counted as misses though the schedule tool redraws them | Plans come out too large, or are refused | switchback unit |
 | 12 | Sizes of conversions tested exactly | A planned size depends on where the search starts (223 per arm, although 218 and 221 also reach the target); at levels the exact test refuses, the size jumps to 688,692 with no warning | `exact_power.py` |
+| 13 | Monitoring with unequal shares and skewed data | Checking after every unit, the large-sample method raises a false alarm in 6 to 16% of null experiments at shares 20/80 with skewed values, instead of 5%; with 200 units in the smaller arm still 5 to 8%. Equal shares hold. The first 20 units per arm are already withheld in the new package (up to 18% without that) | `incr/sequential/`; its report has the simulation |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.

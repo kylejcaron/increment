@@ -3501,5 +3501,260 @@ def ingress_frame_plan_binding_prior():
     }
 
 
+# --------------------------------------------------------------------------------------
+# directed.*, appended for the method note: rules that the calls above never reach.
+# --------------------------------------------------------------------------------------
+
+
+@call(
+    "directed.student_t_fallback_search",
+    "relative Student-t quantiles whose first root is refined, or lies between two floats",
+)
+def directed_student_t_fallback_search():
+    x = math.log(1.2)
+
+    def at(se: float, scale: float, nu: float = 1.0, **options: Any) -> Any:
+        prior = RelativeLiftPrior(distribution=StudentTPrior(nu=nu, scale=scale))
+        return brief(x, se, prior, preferred_direction="increase", **options)
+
+    return {
+        "second_search": at(2e-7, 1e-7),
+        "second_search_small_tail": at(2e-9, 1e-9, alpha=1e-12),
+        "root_between_two_floats": at(2e-9, 0.05, nu=4.0),
+        "coordinate_loses_the_bracket": at(1e-16, 5e-17),
+        "se_below_one_float": at(1e-17, 5e-18),
+        "limit_past_the_largest_float": brief(
+            709.0,
+            0.45,
+            RelativeLiftPrior(distribution=StudentTPrior(nu=4.0, scale=1e308)),
+            alpha=0.4999,
+            alternative="greater",
+        ),
+    }
+
+
+@call(
+    "directed.selected_secondaries",
+    "secondaries reissued after selection: the posterior is cut at the reissued level too",
+)
+def directed_selected_secondaries():
+    frame = units(400, 41, lifts={T: 0.30}, rates={C: 0.30, T: 0.52})
+    metrics = [
+        REVENUE_UP,
+        mean_metric("pre_revenue", preferred_direction="increase"),
+        mean_metric("orders", preferred_direction="increase"),
+        conversion_metric(preferred_direction="increase"),
+    ]
+    names = tuple(metric.name for metric in metrics)
+    return {
+        alternative: each_prior(
+            lambda prior, a=alternative: summary(
+                frame,
+                metrics,
+                prior,
+                plan=AnalysisPlan(secondaries=names, q=0.05, alternative=a),
+            )
+        )
+        for alternative in ("two-sided", "greater")
+    }
+
+
+@call(
+    "directed.segments_with_priors",
+    "priors on segments: every family, selected segments, and segments without a posterior",
+)
+def directed_segments_with_priors():
+    strong = units(400, 41, lifts={T: 0.30}, rates={C: 0.30, T: 0.52})
+    metrics = [REVENUE_UP, ratio_metric(), conversion_metric(preferred_direction="decrease")]
+    base = unit_columns(160, 43)
+    fixed = {("CA", C): 5.0, ("CA", T): 7.0, ("GB", T): 9.0}
+    keys = list(zip(base["country"], base["variant"], strict=True))
+    revenue = [fixed.get(key, v) for key, v in zip(keys, base["revenue"], strict=True)]
+    lone = keys.index(("US", T))
+    keep = [i for i, key in enumerate(keys) if key != ("US", T) or i == lone]
+    columns = {**base, "revenue": revenue}
+    failing = pl.DataFrame({name: [values[i] for i in keep] for name, values in columns.items()})
+    options = {"breakouts": ("country",), "reading": {"view": ALL_SEGMENTS}}
+    failed = {"relative_normal": REL_NORMAL, "log_student_t": LOG_T, "no_prior": None}
+    return {
+        "selected": each_prior(lambda prior: summary(strong, metrics, prior, **options)),
+        "failing": each_prior(
+            lambda prior: summary(failing, [REVENUE_UP], prior, **options), failed
+        ),
+    }
+
+
+@call("directed.conversion_edges", "one-unit conversion arms, and a margin in percentage points")
+def directed_conversion_edges():
+    rate = conversion_metric(preferred_direction="increase")
+    tables = {
+        "one_unit_each": ((1, 1), (1, 1)),
+        "one_unit_treatment": ((50, 20), (1, 1)),
+        "one_unit_control": ((1, 1), (50, 20)),
+    }
+    plan = AnalysisPlan(
+        primary="revenue", guardrails=(ExperimentMetric(metric="converted", margin_abs=0.05),)
+    )
+    return {
+        **{
+            name: each_prior(
+                lambda prior, t=table: summary(conversions(*t), [rate], prior), AVAILABILITY_PRIORS
+            )
+            for name, table in tables.items()
+        },
+        "absolute_margin": each_prior(
+            lambda prior: summary(units(), [REVENUE_UP, rate], prior, plan=plan),
+            AVAILABILITY_PRIORS,
+        ),
+    }
+
+
+@call(
+    "directed.adjusted_contrasts",
+    "a Normal prior on AIPW and DML, on a weak control mean, and on methods of two scales",
+)
+def directed_adjusted_contrasts():
+    design = increment.Observational(
+        control_group=C,
+        adjustment=increment.AdjustmentSet(covariates=("tenure_days", "plan_tier_rank")),
+    )
+    frame = observational_frame()
+    weak = frame.with_columns(revenue=pl.col("revenue") - 31.5)
+    second = frame.with_columns(other=pl.col("revenue") + 1.0)
+
+    def by(name: str, metric: str = "revenue", **more: Any) -> MetricSpec:
+        return mean_metric(metric, decision_method=Method(name=name), **more)
+
+    both = [by("iptw", sensitivity_methods=(Method(name="unadjusted"),))]
+    return {
+        "aipw": summary(
+            frame, [by("aipw", preferred_direction="increase")], LOG_NORMAL, design=design
+        ),
+        "dml": summary(
+            frame, [by("dml", preferred_direction="decrease")], LOG_NORMAL, design=design
+        ),
+        "unadjusted": summary(frame, [by("unadjusted")], LOG_NORMAL, design=design),
+        "weak_control": summary(weak, {"revenue": "mean"}, LOG_NORMAL, design=design),
+        "weak_control_no_prior": summary(weak, {"revenue": "mean"}, design=design),
+        "two_scales_one_metric": summary(frame, both, LOG_NORMAL, design=design),
+        "two_scales_call_wide": summary(
+            second, [by("iptw"), by("unadjusted", "other")], LOG_NORMAL, design=design
+        ),
+        "two_scales_own_priors": summary(
+            second,
+            [by("iptw", prior=LOG_NORMAL), by("unadjusted", "other", prior=LOG_NORMAL)],
+            design=design,
+        ),
+        "two_scales_wrapped": summary(frame, both, REL_NORMAL, design=design),
+        "two_scales_student_t": summary(frame, both, LOG_T, design=design),
+    }
+
+
+@call(
+    "directed.declared_prior_absolute_margin",
+    "a margin in the metric's units with a prior declared on the metric, or given to run",
+)
+def directed_declared_prior_absolute_margin():
+    plan = AnalysisPlan(
+        primary="converted", guardrails=(ExperimentMetric(metric="revenue", margin_abs=0.5),)
+    )
+    rate = conversion_metric(preferred_direction="increase")
+
+    def declared(prior: Any, **more: Any) -> Any:
+        revenue = mean_metric(prior=prior, preferred_direction="increase")
+        return summary(units(), [revenue, rate], plan=plan, **more)
+
+    return {
+        "relative_normal": declared(REL_NORMAL),
+        "relative_student_t": declared(REL_T),
+        "log_normal": declared(LOG_NORMAL),
+    }
+
+
+@call("directed.first_refusal", "which refusal wins when a prior meets a second fault")
+def directed_first_refusal():
+    frame = units()
+    finite = Method.unadjusted(name="unadjusted", conversion_inference="finite_sample")
+    capped = mean_metric(winsorization={"upper_percentile": 0.95})
+    exact = conversion_metric(decision_method=finite)
+
+    def sequential(metric: MetricSpec) -> Any:
+        return summary(
+            frame,
+            [metric],
+            REL_NORMAL,
+            plan=sequential_plan("asymptotic_mean", metric.name),
+            design=HALF,
+            exposure_date="day",
+        )
+
+    return {
+        "cluster_and_cap": summary(frame, [capped], REL_NORMAL, cluster="store"),
+        "cluster_and_finite_sample": summary(frame, [exact], REL_NORMAL, cluster="store"),
+        "cap_and_finite_sample": summary(frame, [capped, exact], REL_NORMAL),
+        "sequential_and_finite_sample": sequential(exact),
+        "sequential_and_cap": sequential(capped),
+        "cluster_and_not_a_prior": summary(frame, [REVENUE_UP], "normal", cluster="store"),
+        "cap_and_not_a_prior": summary(frame, [capped], "normal"),
+    }
+
+
+@call(
+    "directed.moments_prior_precedence",
+    "a moments file carries its priors: which one a later declaration replaces",
+)
+def directed_moments_prior_precedence():
+    declared = [mean_metric(prior=REL_NORMAL, preferred_direction="increase"), conversion_metric()]
+    experiment, reader = from_frame(
+        units(), shape="summary", unit="user_id", group="variant", control=C, metrics=declared
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "moments.parquet"
+        export_moments(experiment, reader, path)
+        rows = pq.read_table(path).to_pylist()
+    redeclared = [
+        mean_metric(prior=LOG_NORMAL, preferred_direction="increase"),
+        conversion_metric(prior=LOG_NORMAL),
+    ]
+    plain = [mean_metric(preferred_direction="increase"), conversion_metric()]
+    plan = AnalysisPlan(primary="revenue")
+
+    def reload(metrics: Any, **options: Any) -> Any:
+        try:
+            pair = from_moments(rows, metrics=metrics, control=C, **options)
+        except Exception as error:
+            return {"bind": {"$raised": raised(error)}}
+        return read(*pair)
+
+    return {
+        "file_plan_redeclared": reload(redeclared),
+        "file_plan_plain": reload(plain),
+        "new_plan_redeclared": reload(redeclared, plan=plan),
+        "new_plan_plain": reload(plain, plan=plan),
+    }
+
+
+@call(
+    "directed.failure_reaches_the_run",
+    "a posterior that cannot be computed: unwrapped it stops the run, wrapped it costs its row",
+)
+def directed_failure_reaches_the_run():
+    metrics = [REVENUE_UP, conversion_metric()]
+    far = MixturePrior(weights=(0.5, 0.5), means=(-50.0, 50.0), sigmas=(1e-3, 1e-3))
+    apart = MixturePrior(weights=(0.5, 0.5), means=(0.0, 0.0), sigmas=(1e-200, 1e200))
+    return {
+        "log_limit_overflows": summary(units(), metrics, Normal(mu=1000.0, sigma=0.01)),
+        "log_inversion_fails": summary(units(), metrics, apart),
+        "relative_far_modes": summary(
+            two_arm([9.0, 11.0] * 10, [9.0, 11.0] * 10),
+            [REVENUE_UP],
+            RelativeLiftPrior(distribution=far),
+        ),
+        "relative_center_unresolved": summary(
+            units(), metrics, RelativeLiftPrior(distribution=Normal(mu=1e6, sigma=1e-9))
+        ),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

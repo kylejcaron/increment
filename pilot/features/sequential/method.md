@@ -427,7 +427,7 @@ About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: th
 
 **What it lacks**, exactly:
 
-1. `numerics.log_bounds(value: Fraction, digits: int = 60) -> tuple[Fraction, Fraction]`, §12.1. `quantile` needs it too.
+1. `numerics.log_bounds(value: Fraction, digits: int = 60) -> tuple[Fraction, Fraction]`, §12.1.
 2. `analysis.analyze` has no branch that calls `look`, and `Result` no field for its state: `Result.state: object | None = None`, written by `spec.dump_value`, read by `spec.load_value` through `_units.find("look", "load")`. `UNITS` needs `"sequential"` and `"look"`.
 3. `analyze(data, previous=look)` must take the spec from `look.spec` and refuse a different one. A new code `changed_look` (`InvalidData`): `field` is `spec`, `exposed` or `unit`; `details` the position and what changed (`arm`, `values`, `order`, `missing`).
 4. A look returns rows, not cells, so the last step of `plan.settle` must be callable: `plan._finished(spec, metric, cell, row, test, lost)` without its `Cell`.

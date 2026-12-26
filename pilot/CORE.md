@@ -26,7 +26,7 @@ Written first, because every lane builds against them.
 | `Units` | one row per unit, in arrival order: id, arm, cluster, segment, first exposed. Every column of `values` aligns to it |
 | `Arms` | per arm the units, clusters, unassigned and mixed units, the planned shares and the scheme. `sample_ratio.py` reads nothing else |
 | `Reading` | metrics; control; `Arms`; `moments` by metric, segment, date, arm and set of units (enrolled, or kept for the metric); `values(metric, date)`; `Units`; notes; and `payload`, which only the unit that filled it opens. One `Reading` per segment column and trend, so two segment columns never share a key |
-| `Test` | `level`; `side`; the null, on `lift` or `diff`; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
+| `Test` | `level`; `side`; the null, on `lift` or `diff`; its methods say what a level means (one side, a selected row, clusters, which end opens), so no unit derives it; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
 | `Effect` | point, standard error, degrees of freedom, lower and upper end |
 | `Row` | its keys; the arm values; `lift`, `diff` and `own` (a custom statistic), each an `Effect` or none; `scale`, which names the one shown; the p-value and the method that gave it; the counts of a conversion; `reason`; extra columns |
 | `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; `reason`, when the counts alone already say there is no estimate; and notes on this pair of arms, given once and not again at a second cut. A unit returns a cell for every arm seen, also where it has no estimate, because families are counted from cells |
@@ -50,6 +50,7 @@ Written first, because every lane builds against them.
 | `cells.py` | the types above |
 | `metrics.py`, `design.py`, `spec.py` | every option on the API page as plain values; the checks that need no data and belong to no unit; save and load |
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
+| `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
 | `reading.py` | dataframes to a `Reading`: clusters, unassigned units, missing values, `cap` and `floor`, a summary the user built |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
@@ -79,7 +80,7 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
 | `Exposures`, `incr.measure`, `incr.warehouse.load`, `incr.artifacts.publish` | the warehouse unit, through `read` |
-| `sample_size`, `power`, `mde`, `Baseline` | `planning.py`, and a unit's `solve` and `baseline` |
+| `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
 | `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
