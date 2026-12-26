@@ -1,0 +1,468 @@
+"""Results that may be read at every look while units arrive, and an experiment stopped at any of
+them: `sequential=`, `previous=` and `freeze=`.
+
+The plan fixes each test before the first look; a look tests the units whose outcomes are final, and
+a family of rows is selected by evidence that holds at every look. Section numbers are those of
+pilot/features/sequential/method.md.
+"""
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from fractions import Fraction
+from functools import partial
+
+import numpy as np
+
+from incr.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
+from incr.columns import among
+from incr.errors import listed, one_of, refuse
+from incr.metrics import Metric, written
+from incr.moments import Moments, bernoulli, covariance, exact_mean
+from incr.numerics import SKEWED_GAP, down, gap_skewness, nearest
+from incr.plan import beyond_margin, finished, first_test, select
+from incr.sequential.boundary import Boundary, JointArms, LiftBounds, contrast
+from incr.sequential.counts import SeenCounts
+from incr.sequential.seen import Seen
+from incr.sequential.sizing import solve as solve
+from incr.spec import Spec
+from incr.unit_table import group_moments, group_rows
+
+PRICE = (  # sized for 14 looks
+    "which to find +10% on a 10% rate needs 4.6 times the users of one test at the end, or 3.8 times"
+    " with baseline_rate="
+)
+UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
+unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
+
+
+# What may be combined (§7.1, §7.2)
+
+
+def check(spec: Spec) -> None:
+    """Refuse what has no test that holds at every look."""
+    exact = spec.sequential.method == "exact"
+    for metric in spec.metrics or ():
+        _check_metric(spec, metric, exact=exact)
+    _check_design(spec, exact=exact)
+    _check_segments(spec, exact=exact)
+    if spec.trend is not None:
+        _refuse("trend", spec.trend, "without trend=", "each day's look is a call of its own")
+
+
+def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
+    own = written(metric)
+    if metric.kind not in ("mean", "ratio", "conversion"):
+        reason = "it is read once, at the end"
+        _refuse("metrics", metric.name, f"without {own}", reason)
+    if exact and metric.kind != "conversion":
+        reason = "the exact method tests conversions only"
+        route = f"sequential=incr.Sequential(method='asymptotic') or without {own}"
+        _refuse("metrics", metric.name, route, reason)
+    if exact and metric.adjusted:
+        reason = "the exact method takes no covariate"
+        route = f"sequential=incr.Sequential(method='asymptotic') or {own} without covariate="
+        _refuse("covariate", metric.covariates[0], route, reason)
+    if metric.prior is not None:
+        _refuse("prior", metric.prior, f"{own} without prior=", "it has no rule for looks")
+    if metric.margin_diff is not None:
+        route = f"{own} with margin_lift= in place of margin_diff="
+        _refuse("margin_diff", metric.margin_diff, route, "a look tests the lift")
+    if metric.missing == "skip":
+        route = written(metric, "missing='zero'") + " or without missing="
+        _refuse("missing", "skip", route, "who is left out may depend on the outcome")
+    if metric.covariate_missing == "mean":
+        route = written(metric, "covariate_missing='zero'") + " or without covariate_missing="
+        reason = "the mean changes with every look, and what a look has read may not"
+        _refuse("covariate_missing", "mean", route, reason)
+    if spec.date is not None and metric.days is None and (metric.band or (0, None))[1] is None:
+        route = written(metric, "days=<days after exposure>")
+        if metric.band:
+            route = written(metric, f"band=({metric.band[0]}, <the first day left out>)")
+        _refuse("days", None, route, "a total that never ends is never final")
+
+
+def _check_design(spec: Spec, *, exact: bool) -> None:
+    design = spec.design
+    if design.cluster is not None:
+        _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
+    arms = len(design.allocation)
+    if not exact and arms != 2:
+        reason = "the asymptotic method compares one treatment arm with control; the exact one"
+        reason += f" compares several, {PRICE}"
+        route = "sequential=incr.Sequential(method='exact') or allocation=<control and one arm>"
+        _refuse("allocation", arms, route, reason)
+    if design.kind != "encouragement":
+        return
+    for metric in spec.metrics or ():
+        if metric.margin_lift is not None:
+            route = f"{written(metric)} without margin_lift= or without role='guardrail'"
+            _refuse("margin_lift", metric.margin_lift, route, "an encouragement takes no margins")
+    if design.one_sided:
+        reason = "uptake is compared between the arms, and here control never has any"
+        _refuse("one_sided", True, "without one_sided=", reason)
+    if spec.date is not None and design.uptake_days is None:
+        _refuse(
+            "uptake_days", None, "uptake_days=<days>", "uptake that may still come is not final"
+        )
+
+
+def _check_segments(spec: Spec, *, exact: bool) -> None:
+    declared, (correction, _) = spec.sequential.segments or {}, spec.segment_rule
+    if tuple(declared) != (() if spec.by is None else (spec.by,)):
+        column = next(name for name in declared if name != spec.by)
+        reason = "one plan of looks is read by the one column of segments it declares"
+        route = f"by={column!r} or without segments="
+        if spec.by is not None:
+            route = f"segments={{{spec.by!r}: <its values>}}"
+        _refuse("segments", column, route, reason)
+    if spec.by is None:
+        return
+    if spec.design.kind == "encouragement" and correction != "none":
+        reason = "segments of an encouragement are reported without a correction"
+        _refuse("segment_correction", correction, "segment_correction='none'", reason)
+    if correction == "fdr" and not exact:
+        reason = "evidence from the asymptotic method is too rough to select many segments by"
+        route = "segment_correction='bonferroni' or sequential=incr.Sequential(method='exact')"
+        _refuse("segment_correction", correction, route, reason)
+    if correction == "bonferroni" and exact and spec.segment_fdr is not None:
+        reason = "here Bonferroni's correction divides alpha alone"
+        _refuse("segment_fdr", spec.segment_fdr, "without segment_fdr=", reason)
+
+
+def _refuse(field_name: str, value: object, route: str, reason: str) -> None:
+    refuse("unsupported", field=field_name, value=value, route=route, reason=reason)
+
+
+def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
+    """Every unit's values: a look checks each of them against the look before."""
+    for name in metric.covariates:
+        if schema.get(name) == "category":
+            route = f"{written(metric, 'covariate=<a column of numbers>')} or without covariate="
+            _refuse("covariate", name, route, "a look adjusts for one number")
+    encouraged = spec.design.kind == "encouragement"
+    return Needs(moments=False, values=True, columns=(UPTAKE,) if encouraged else ())
+
+
+# The plan: a test per cell, fixed before the first look (§4.2)
+
+
+@dataclass(slots=True, eq=False)
+class _PlannedCell:
+    """One comparison of the plan, whether or not its units have come."""
+
+    key: Key
+    metric: Metric | None  # None: uptake, which decides nothing
+    test: Test
+    arms: tuple[Moments | None, Moments | None]
+    estimate: JointArms | SeenCounts | None = None  # None: there is not even a value for each arm
+    reason: str | None = None  # why, a word of REASONS
+    row: Row | None = None
+
+
+def _tests(spec: Spec, arms: int) -> tuple[dict[str, Test], float | None]:
+    """The first test of each metric, by name, and the rate its family is selected at; no rate when
+    every member is judged at its own level.
+    """
+    exact, segments, rate = spec.sequential.method == "exact", 1, spec.fdr
+    correction = None
+    if spec.by is not None:
+        correction = spec.segment_rule[0]
+        segments = len(spec.sequential.segments[spec.by])
+        rate = spec.fdr if spec.segment_fdr is None else spec.segment_fdr
+    members = [metric.name for metric in spec.metrics if metric.role == "secondary"]
+    if spec.by is not None:
+        together = correction == "fdr" or (correction == "bonferroni" and not exact)
+        members = [metric.name for metric in spec.metrics] if together else []
+    tests = {}
+    for metric in spec.metrics:
+        test = first_test(metric, spec, arms, segments if correction == "bonferroni" else 1)
+        if metric.name in members:
+            most = down(Fraction(rate) / (len(members) * arms * segments))
+            if not most:
+                field, reason = "segment_fdr" if spec.segment_fdr else "fdr", "too small to divide"
+                route = f"{field}=<a larger rate>"
+                refuse("out_of_range", field=field, value=rate, route=route, reason=reason)
+            tests[metric.name] = replace(test, level=min(test.level, most), use="member")
+        else:
+            tests[metric.name] = replace(test, use="alone")
+    return tests, None if correction == "bonferroni" else rate
+
+
+# A look
+
+
+def look(
+    reading: Reading,
+    spec: Spec,
+    previous: Mapping[str, object] | None,
+    freeze: Sequence[str],
+) -> tuple[list[Row], list[Note], dict[str, object]]:
+    """The rows of one look, its notes, and what the next look needs of it.
+
+    `previous` is what the look before kept; a metric in `freeze` keeps to the units of that look, as
+    does one frozen before.
+    """
+    arms = tuple(reading.arms.units)
+    segments = (None,) if spec.by is None else spec.sequential.segments[spec.by]
+    _check_freeze(spec, freeze)
+    ids, group, columns, exposed = _final(reading, arms, segments)
+    # Adding 0 makes the two zeros one: a value is the same if it is the same number.
+    values = [column + 0.0 for held in columns.values() for column in held.values()]
+    seen, frozen = Seen(spec, ids, group, values, exposed), {}
+    if previous is not None:
+        seen.check(previous)
+        frozen = dict.fromkeys(freeze, previous["units"]) | previous["frozen"]
+    sums = _sums(reading.metrics, columns, group, (len(segments) + 1) * len(arms), frozen)
+    tests, rate = _tests(spec, len(arms) - 1)
+    metrics = {metric.name: metric for metric in reading.metrics}
+    encouraged = spec.design.kind == "encouragement"
+    cells, notes = [], []
+    for name, held in sums.items():
+        estimand = ("uptake" if name is None else "itt") if encouraged else None
+        test = Test(spec.alpha) if name is None else tests[name]
+        for at, segment in enumerate(segments):
+            here = dict(zip(arms, held[at * len(arms) :], strict=False))
+            control = here.pop(reading.control)
+            for arm, treatment in here.items():
+                key = Key(name, arm, segment, None, estimand)
+                cell = _cell(spec, key, metrics.get(name), test, (control, treatment))
+                if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
+                    read = group[: frozen.get(name)] // len(arms) == at
+                    columns_here = {
+                        column: held[: len(read)][read] for column, held in columns[name].items()
+                    }
+                    notes += _gate(cell, columns_here)
+                cells.append(cell)
+    _select(spec, cells, rate)
+    notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
+    if unplanned := [label for label in reading.segments if label not in segments]:
+        message = "no row has the units of segments the plan does not name: "
+        message += listed(unplanned, "segments")
+        notes.append(Note("unplanned_segments", message, details={"segments": len(unplanned)}))
+    if encouraged:
+        message = "a look compares the arms as assigned; the effect on takers has no such method"
+        notes.append(Note("late_not_sequential", message))
+    return [cell.row for cell in cells], notes, seen.state(frozen)
+
+
+def _final(
+    reading: Reading, arms: Sequence[str], segments: Sequence[str | None]
+) -> tuple[list[str], np.ndarray, dict[str, dict[str, np.ndarray]], np.ndarray]:
+    """The units with a value of every outcome, which on a table of days are those whose windows are
+    all over: their ids, a number for the arm and segment of each, each metric's columns, and when
+    they entered.
+    """
+    columns = {metric.name: reading.values(metric, None) for metric in reading.metrics}
+    group = among(reading.units.arm, arms)
+    if segments != (None,):  # units of a segment the plan does not name are read, and in no row
+        group += len(arms) * among(reading.units.segment, segments)
+    needed = {
+        (metric.name, name) for metric in reading.metrics for name in (metric.outcome, UPTAKE)
+    }
+    gone = np.zeros(len(group), dtype=bool)
+    for metric, name in needed:
+        if name in columns[metric]:
+            gone |= np.isnan(columns[metric][name])
+    ids, exposed = reading.units.id, reading.units.exposed
+    if gone.any():
+        kept = ~gone
+        ids, group, exposed = ids[kept], group[kept], exposed[kept]
+        columns = {
+            metric: {name: column[kept] for name, column in held.items()}
+            for metric, held in columns.items()
+        }
+    return list(map(str, ids.tolist())), group, columns, exposed
+
+
+def _check_freeze(spec: Spec, freeze: Sequence[str]) -> None:
+    """Refuse to freeze a metric that the plan does not have."""
+    names = tuple(metric.name for metric in spec.metrics)
+    for name in freeze:
+        if name not in names:
+            route = one_of("freeze", names)
+            refuse("unknown_metric", field="freeze", value=name, allowed=names, route=route)
+
+
+def _sums(
+    metrics: Sequence[Metric],
+    columns: Mapping[str, Mapping[str, np.ndarray]],
+    group: np.ndarray,
+    count: int,
+    frozen: Mapping[str, int],
+) -> dict[str | None, list[Moments | None]]:
+    """Each metric's moments by group, and under None those of uptake; None for an empty group."""
+    groups = {units: group_rows(group[:units], count) for units in {len(group), *frozen.values()}}
+    found = {}
+    for metric in metrics:
+        units = frozen.get(metric.name, len(group))
+        held = {name: columns[metric.name][name] for name in metric.columns}
+        found[metric.name] = group_moments(metric, held, groups[units])
+    uptake = columns[metrics[0].name].get(UPTAKE)
+    if uptake is not None:
+        units = np.bincount(group, minlength=count).tolist()
+        takers = np.bincount(group, weights=uptake, minlength=count).tolist()
+        found[None] = [
+            bernoulli(UPTAKE, n, int(x)) if n else None for n, x in zip(units, takers, strict=True)
+        ]
+    return found
+
+
+def _cell(
+    spec: Spec,
+    key: Key,
+    metric: Metric | None,
+    test: Test,
+    pair: tuple[Moments | None, Moments | None],
+) -> _PlannedCell:
+    """A comparison with its first row."""
+    cell, plan = _PlannedCell(key, metric, test, pair), spec.sequential
+    if None in pair:
+        cell.reason = "too_few_units"
+    elif metric is None or "exact" in (plan.method, metric.method):
+        counts = [(arm.successes, arm.n) for arm in pair]
+        cell.estimate = SeenCounts(*counts, plan.baseline_rate if metric else None)
+    else:
+        boundary = Boundary.tuned(test.level, plan.expected_units, pair[0].n + pair[1].n)
+        covariate = next(iter(metric.covariates), None)
+        found = contrast(metric.kind, pair, covariate, boundary, spec.alpha, test.level)
+        if isinstance(found, str):
+            cell.reason = found
+        else:
+            cell.estimate = found
+    cell.row = _row(cell, test)
+    return cell
+
+
+def _select(spec: Spec, cells: Sequence[_PlannedCell], rate: float | None) -> None:
+    """Select within the family, cut the selected rows again and finish them all (§4.3)."""
+    family = [cell for cell in cells if cell.test.use == "member"]
+    cut, chosen = None, [bool(cell.row.rejected) for cell in family]
+    if rate is not None:
+        # One over the evidence is a p-value at any look, and the step up on it is e-BH.
+        evidence = [
+            cell.estimate.log_e(cell.test) if cell.estimate else -math.inf for cell in family
+        ]
+        p_values = [None if one == -math.inf else math.exp(min(-one, 0.0)) for one in evidence]
+        chosen, cut = select(p_values, rate, "fdr" if spec.by is None else "segment_fdr")
+    numbers = {"family_size": len(family), "family_threshold": cut}
+    for cell, won in zip(family, chosen, strict=True):
+        if won and cut is not None:
+            cell.test = replace(cell.test, level=min(cut, spec.alpha), use="selected")
+            cell.row = _row(cell, cell.test)
+        cell.row = replace(cell.row, selected=won, extra={**cell.row.extra, **numbers})
+    for cell in cells:  # a row that is not selected did not reject at its first level either
+        again = partial(_row, cell)
+        cell.row, cell.test = beyond_margin(again, cell.row, cell.test, cell.test.level)
+        cell.row = finished(spec, cell.metric, cell.row, cell.test, lost=False)
+
+
+def _row(cell: _PlannedCell, test: Test) -> Row:
+    """The comparison under a test."""
+    estimate, (control, treatment) = cell.estimate, cell.arms
+    found = estimate.cut(test) if estimate else LiftBounds(reason=cell.reason)
+    lift = estimate.lift if estimate else None
+    point = None if lift is None else nearest(lift)
+    lower, upper = found.pieces[0] if len(found.pieces) == 1 else (None, None)
+    reason = found.reason
+    if reason is None and point is None:
+        reason = "nonpositive_mean" if lift is None else "not_representable"
+    if reason is None and None in (lower, upper):
+        one_end = test.side != "two-sided" and (lower, upper) != (None, None)
+        reason = "one_sided" if one_end else "disconnected_interval"
+    extra = {}
+    if isinstance(estimate, SeenCounts) and math.isfinite(evidence := estimate.log_e(test)):
+        extra["log_evidence"] = evidence
+    if len(found.pieces) > 1:
+        (_, below), (above, _) = found.pieces
+        extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
+    counted = cell.metric is None or cell.metric.kind == "conversion"
+    return Row(
+        key=cell.key,
+        method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
+        n_control=control.n if control else 0,
+        n_treatment=treatment.n if treatment else 0,
+        successes=(control.successes, treatment.successes) if counted and estimate else None,
+        lift=Effect(
+            point,
+            lower=lower,
+            upper=upper,
+            confidence=None if lower is None and upper is None else 1.0 - test.level,
+        ),
+        rejected=found.rejected,
+        direction=found.direction,
+        reason=reason,
+        extra=extra,
+    )
+
+
+def _imbalance(cell: _PlannedCell) -> Note | None:
+    """A note when a covariate differs between the arms by more than chance explains at any look
+    (§10).
+    """
+    adjusted = cell.metric is not None and cell.metric.adjusted
+    if not adjusted or cell.row.rejected is None:
+        return None
+    name = cell.metric.covariates[0]
+    x = cell.arms[0].names.index(name)
+    control, treatment = (exact_mean(arm, x) for arm in cell.arms)
+    variance = sum(covariance(arm, x, x) * (arm.n - 1) / arm.n**2 for arm in cell.arms)
+    square = (treatment - control) ** 2 / Fraction(variance)
+    evidence = cell.estimate.boundary.log_e(square)
+    if evidence <= -math.log(UNBALANCED):
+        return None
+    message = f"{name!r} differs between the arms by more than chance explains"
+    return note_on(
+        cell.key,
+        "covariate_imbalance",
+        message,
+        covariate=name,
+        difference=float(treatment - control),
+        se=math.sqrt(variance),
+        p_value=math.exp(-evidence),
+    )
+
+
+def _gate(cell: _PlannedCell, columns: Mapping[str, np.ndarray]) -> list[Note]:
+    """Withhold the verdict on skewed values in unequal arms, and say until when. The gap between
+    such arms is skewed too, which the asymptotic method takes for a difference too often.
+    """
+    one, other = (arm.n for arm in cell.arms)
+    if one == other:
+        return []
+    skewness = _skewness(cell.metric, columns, cell.estimate.slopes)
+    left = gap_skewness(skewness, one, other)
+    if left < SKEWED_GAP:
+        return []
+    cell.estimate = replace(cell.estimate, reason="skewed_for_looks", variance=None)
+    cell.row = _row(cell, cell.test)
+    needed = math.ceil((one + other) * (left / SKEWED_GAP) ** 2)
+    message = (
+        f"no verdict yet: its values are skewed ({skewness:.2g}) and the arms unequal ({one} and "
+        f"{other} units), so false alarms would exceed alpha. At this skewness and these shares "
+        f"one can come from about {needed} units on, in equal arms from the start"
+    )
+    if cell.metric.kind == "conversion":
+        route = written(cell.metric, "method='exact'")
+        route += " without covariate=" if cell.metric.adjusted else ""
+        message += f", and with {route} at any look"
+    details = {"skewness": skewness, "n_control": one, "n_treatment": other, "units_needed": needed}
+    return [note_on(cell.key, "skewed_for_looks", message, **details)]
+
+
+def _skewness(
+    metric: Metric, columns: Mapping[str, np.ndarray], slopes: Sequence[Fraction]
+) -> float:
+    """The skewness of what the test averages: the outcome, a ratio's less its share of the
+    denominator, less what the covariate explains of it.
+    """
+    outcome, by = columns[metric.outcome], slopes[0]
+    away = outcome - outcome.mean()
+    if metric.denominator is not None:
+        below = columns[metric.denominator]
+        ratio = outcome.mean() / below.mean()
+        away, by = away - ratio * (below - below.mean()), by - Fraction(ratio) * slopes[1]
+    for name in metric.covariates:
+        away = away - float(by) * (columns[name] - columns[name].mean())
+    away = away / np.abs(away).max()  # a cube of large values passes the floats
+    return float((away**3).mean() / (away**2).mean() ** 1.5)
