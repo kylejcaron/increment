@@ -165,7 +165,11 @@ No random procedure. The delta method and Satterthwaite's degrees of freedom (*B
 - **One row for each treatment arm** in place of `arm=`. A row has a `reason` where today a call refuses for the numbers alone (§4): a baseline at or below zero keeps `diff`, and one arm's fault leaves the others.
 - **No spread at all**: the point, no interval, `zero_variance`, as everywhere in the core.
 - **Level**: the spec's `alpha`.
-- **Triggered units**: chosen by the data, as for `incr.analyze`: an `Exposures` with `trigger=` is read for its triggered units, and `dataclasses.replace(exposures, trigger=None)` for all. Clusters, looks and an open `end` are served for them too: nothing in §3 differs.
+- **Student's t without clusters too**, by the formula of §3.4 with `m = n`. Today's Normal quantile covers 87% in place of 95% at 3 units per arm and 91% at 100 against 10. For a mean the gain's interval is then that of `incr.analyze`'s difference times `N`.
+- **One last day for a ratio**: when one of its two events tables stops before the other, both totals and all outcomes end with the earlier. How far a table counts is the reader's rule: the day before its last row, unless it goes on past `observed_through`.
+- **A plan of looks is refused**: the interval is for one reading. Today refuses it for triggered units only.
+- **A total given that is less than what the enrolled units had** comes with a note, `site_total_too_small`. It is no refusal, because a column below zero outside the experiment can make both true.
+- **Triggered units**: chosen by the data, as for `incr.analyze`: an `Exposures` with `trigger=` is read for its triggered units, and `dataclasses.replace(exposures, trigger=None)` for all. Clusters and an open `end` are served for them too: nothing in §3 differs.
 - **The test of arm sizes** is the core's, which holds at every look (note `srm_health`), for triggered and assigned units alike. It is not Pearson's.
 - **An arm that never triggers** refuses the call, and so does an enrolled arm the allocation leaves out, as `incr.analyze` does.
 - **A trigger after the last day of observation**: `incr.warehouse.load` ends `observed_through` at the experiment's own last day, so triggers after it are not seen there. An `Exposures` with a later `observed_through` counts them, as today.

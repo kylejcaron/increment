@@ -643,7 +643,7 @@ SIDE_BY_SIDE = [
     (
         "warehouse_defs",
         "`days` for the windows",
-        "Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, so that part can wait for `artifacts`.",
+        "Its SQL reader (`query/source.py`, 2,750 lines) ran only for a published artifact, and is not rebuilt.",
     ),
 ]
 

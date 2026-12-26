@@ -116,7 +116,7 @@ Units `segments`, `days` and `planning` as core files, side by side in separate 
 One small pull request: rule 10 of the engineering standard names `analyze` and the promised names of the API page instead of the builders and `run`; rule 7's base class name is left to the switch-over; `AGENTS.md` "Rebuilding on the small core" says features are rebuilt in parallel beside today's package and replace it once, and what may change in `increment/` meanwhile. **Waits for:** 5. **Verify:** CI green; branch review answered; merged by the coordinator.
 
 ### Task 36: Switchbacks finished
-`switchback`, `sbplan`, `sbplan_sim`, `sb_warehouse` on the finished core and the API page; the first unit to land. **Waits for:** 9, 10, 11, 33, 41. **Verify:** as task 33, and its reference script rerun on the newest main shows only differences brought over.
+`switchback`, `sbplan`, `sb_warehouse` on the finished core and the API page; the first unit to land. **Waits for:** 9, 10, 11, 33, 41. **Verify:** as task 33, and its reference script rerun on the newest main shows only differences brought over.
 
 ### Task 41: The rebuilt package in the repository's checks
 Today a pull request can be green without one pilot test running: the root configuration packages and tests only `increment`. Add a CI job that `ci-ok` requires, which runs the pilot suite and then the lasting tests with today's package unimportable; add the rebuilt package to the layer checks; say in `pyproject.toml` that it is not shipped yet. **Waits for:** 33. **Verify:** a planted failure in a pilot test turns the pull request red.

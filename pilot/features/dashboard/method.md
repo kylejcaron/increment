@@ -47,6 +47,7 @@ Results given together must agree on arm, control and on each metric they share,
 - The first call must succeed; its refusal is the page's. Any other view that is refused is listed under About with the refusal's own reason and route, and the rest stand. Today a refused view shows its code in place (`app:128`).
 - When some metrics have no rows by segment or by day (a quantile; a return within a band, on a single day), each metric is asked alone, those refused are named, and the others are asked together again, so that their levels and family are those of one call. Today asks each alone, with the same aim (`dat:1469`).
 - How segments are corrected is left out of the call for days: it says nothing of rows for all units, and `"fdr"` is refused by day.
+- A spec that holds a quantile cannot name `by` or `trend`. The page's own `by=` and `trend=` can: it asks metric by metric and lists those without rows.
 - Segments of all metrics of one column are one family under the plan's rule for segments. There is no family over several columns, and none over added metrics.
 
 ## 3. The words for a row
@@ -71,12 +72,14 @@ Today `tab:1401`; new from `row.finding`, which the plan gives (decisions note).
 
 | Verdict | Line | Coloured as harm when |
 |---|---|---|
-| `pass` | passes its plan | never |
-| `block` | does not pass its plan (a look: "yet") | a reason other than `primary_inconclusive` or `guardrail_inconclusive`, or a row wholly on the bad side |
+| `pass` | passes the plan | never |
+| `block` | does not pass the plan (a look: "yet") | a reason other than `primary_inconclusive` or `guardrail_inconclusive`, or a row wholly on the bad side |
 | `not_evaluated` | the plan gives no decision | never |
 | no metric is primary | shows results and no decision | never |
 
-Beneath it one sentence for each of `decision.reasons`. Every sentence behind a code comes from `incr.explain`, the one place that has them.
+With several treatment arms the line stands for each, from `decision.arms`: those that pass first, arms with the same verdict and reasons together, and after them the experiment's own, which passes only when every arm does. Arms that pass are not ranked, for no test compared them.
+
+Beneath each line one sentence for each of its `reasons`. Every sentence behind a code comes from `incr.explain`, the one place that has them.
 
 ## 4. Numbers as text
 

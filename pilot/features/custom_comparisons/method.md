@@ -76,7 +76,7 @@ Once per metric, slice and treatment arm; with all arms at once, once per metric
 
 ## 4. From answer to row
 
-An answer holds any of `estimate`, `p_value`, `lower`, `upper`, `confidence`, and `reason`. A number is any real number, NumPy's and fractions included; not a boolean, text or `Decimal` (`cmp:34-51`). These steps are taken in order and the first that applies ends them (`cmp:441-541`):
+An answer holds any of `estimate`, `p_value`, `lower`, `upper`, `confidence`, and `reason`; new, also `control` and `treatment`, what the statistic is in each arm. A number is any real number, NumPy's and fractions included; not a boolean, text or `Decimal` (`cmp:34-51`). These steps are taken in order and the first that applies ends them (`cmp:441-541`):
 
 | Step | Condition | Outcome |
 |---|---|---|
@@ -95,7 +95,7 @@ All comparisons are plain float comparisons without a tolerance (ran at, inside 
 
 With all arms at once, the answer is a mapping from arm label to such an answer, for exactly the treatment arms given; control among them, a missing or an unknown one is refused (`cmp:442`; ran: `refusals.evaluate_output`).
 
-**The row:** metric, treatment arm, day; `n_control`, `n_treatment`, the units whose values were given; the five numbers as stated; the reason. In the new package it is on `scale="own"`, no lift or difference being claimed; the arms' plain averages of the values given stand in `control` and `treatment` (today: not shown); `finding` is `reported`.
+**The row:** metric, treatment arm, day; `n_control`, `n_treatment`, the units whose values were given; the five numbers as stated; the reason. In the new package it is on `scale="own"`, no lift or difference being claimed; `control` and `treatment` hold what the answer states for the arms, else nothing, as today: an average of the column beside a difference in shares misleads; `finding` is `reported`.
 
 ## 5. Rows without an answer
 
@@ -105,7 +105,7 @@ With all arms at once, the answer is a mapping from arm label to such an answer,
 | the treatment has no unit there | `empty_arm` | the same two words | both counts |
 | a number is NaN or infinite | `non_finite_result` | `not_finite`, unless the answer gives its own reason | both counts |
 | `fn` says why it has none | `author_unavailable`, its text in `detail` | its text in `reason` | both counts |
-| the answer leaves out some number | none | `not_stated`, unless it gives a reason: no empty cell without one | all given |
+| the answer has no interval, or no estimate | none | `not_stated`, unless it gives a reason; a missing p-value or arm value beside an interval needs none | all given |
 | the slice cannot be served (`segment_view`, `not_built`, `windowed_metric`, `triggered_population`, `grain_not_requested`; `rc:254-271`) | a row without counts | no such row: served, or the call is refused | |
 
 The other rows of a call stand.
@@ -150,7 +150,7 @@ So it would have to be a function of level, side and null; or an estimate with i
 ## 8. Numerical care
 
 - The counts are exact; the p-value 0, and the smallest number above it, are kept as given.
-- The package's own arithmetic is the sum of a unit's days (days §11) and, new, each arm's average: the correctly rounded sum of the values over their number. It is null when the sum passes the largest float.
+- The package's own arithmetic is the sum of a unit's days (days §11), and nothing else.
 - The saved statistics come from SciPy 1.18.1 and NumPy 2.5.4: their last digits are those libraries', not the package's.
 
 ## 9. Result fields
@@ -177,7 +177,8 @@ So it would have to be a function of level, side and null; or an estimate with i
 | unit ids and arms as the table has them (arms as text) | ids as text |
 | all arms at once: a dict of arrays, `polars.DataFrame(units)` or `pandas.DataFrame(units)` makes a frame of it | a Narwhals frame over pyarrow |
 | any error of `fn` is refused in one way | an error of the package's class passes unchanged |
-| the averages of the arms; `not_stated` | not shown |
+| the arms' values, when the answer states them; `not_stated` | not shown |
+| a key that is none of an answer's is refused by its name | the constructor's `TypeError`, as `comparison.evaluate_failed` |
 | an empty or blank name or reason is refused | a blank one is accepted |
 
 **Not carried, with the route**

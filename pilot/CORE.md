@@ -47,6 +47,7 @@ data + spec
 | `metrics.py`, `design.py`, `spec.py` | every option on the API page as plain values; the checks that need no data and belong to no unit; save and load |
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
 | `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
+| `words.py` | `incr.explain`: one plain sentence for every reason, note, finding and method |
 | `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
 | `reading.py` | asks the design for its own reader, or turns a dataframe into a `Reading` |
@@ -137,7 +138,6 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
 - **A selected one-sided secondary** shows one end, as today.
 - **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. Today shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
-- **Levels below 1e-100** are refused; today answers. A listed difference that removes our own t quantile.
 - **Whole numbers above 2**53** are read as floats in every library, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.

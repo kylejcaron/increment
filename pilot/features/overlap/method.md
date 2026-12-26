@@ -18,7 +18,7 @@ Notation. Experiments `A`, `B`, ...; each has two arms, off (control) and on. A 
 
 Per unit and metric one number is left: a mean's value, or 0/1. Outcomes count for the assigned units only (`cap:480-498`). The new unit's metrics may have the core's `cap=` and `floor=`, applied to each value first; today's cannot.
 
-**The new unit's input** is a table with one row per unit, an arm column per experiment (null: not in it) and the outcome columns; or that table in a warehouse; or, instead of arm columns, a compiled assignment that replays each unit's arms from its id. The arithmetic below starts at the same per-unit numbers.
+**The new unit's input** is a table with one row per unit, an arm column per experiment (null: not in it) and the outcome columns; or that table in a warehouse; a compiled assignment gives such a column with `compiled.arms(<experiment>, ids)`. The arithmetic below starts at the same per-unit numbers.
 
 **Independence.** Each unit must be drawn on its own, and the draws of the experiments must be independent. The code can only refute it from declarations (§5.2). Nothing today tests the group sizes against the planned shares; the new unit does, with the core's arm-size test on all groups at once.
 
@@ -55,7 +55,7 @@ The two marginal rows use the **planned** shares, never the realized ones.
 
 ## 3. From groups to a row
 
-**Point** `sum c_g m_g`. **Error** `se = sqrt(sum h_g)`, `h_g = c_g^2 v_g`: units are independent, so group means are. **Degrees of freedom** (Welch and Satterthwaite; `est:220-236`)
+**Point** `sum c_g m_g`. **Error** `se = sqrt(sum h_g)`, `h_g = c_g^2 v_g`: units are independent, so group means are. The new unit first raises a small `v_g`, a departure from today: the least spread, §3.2. **Degrees of freedom** (Welch and Satterthwaite; `est:220-236`)
 
     df = 1 / sum_g ((h_g / sum h)^2 / (n_g - 1)),   over groups with c_g != 0.
 
@@ -120,6 +120,8 @@ For the experiment `A` and each other one, three rows per metric: `A with other 
 
 Unmeasured pairs count: name every experiment you would have looked at, also one no unit is in yet. In a family of all ordered pairs each interaction is counted twice, once from either side. Decisions are `detected` / `none_detected` by the interval.
 
+**The least spread. Departure from today: it changes numbers.** Today each group has its own variance only. In a scan, in `analyze` and in `simulate` the variance of a group's values, `S_g / (n_g - 1)`, is at least that of all units compared, each about its own group's average: `sum S_g / sum (n_g - 1)` over all groups. (About their common average it would grow with the experiments' own effects, and a large effect of one would hide that of another.) It goes into `se`, `df` and the lifts; a group whose values are all the same keeps its reason, and `to_frame("groups")` shows its own spread. Why: with mostly-zero values a small group misses the rare large ones by chance, its variance is then too small, and a level of `0.05 / M` reaches far out. Without it, scans of ten experiments with 10% treated and no effect found something about half of the time, and `analyze` with one interaction 0.12 of the time, where 0.05 is promised.
+
 ## 4. When a number is missing
 
 Judged over the groups with `c_g != 0` only; one group never empties another comparison (`est:150-194`). The first line that holds:
@@ -155,7 +157,7 @@ Thresholds: 30 units, 10 events and 10 non-events, on the *observed* counts. An 
 | nobody in two groups; no other arm and no allocation to name it | `InvalidData` `too_few_arms` | nothing to compare | rows without numbers |
 | an allocation without the control, with other than two arms, or a share not above 0 | `unknown_control`, `invalid_option`, `out_of_range` | input | `invalid_value` |
 | an arm the allocation does not have | `undeclared_arm` | input | `invalid_disposition` |
-| two experiments of one layer | `unsupported` | validity: no unit can be in both | `same_layer` |
+| two experiments of one layer | `too_few_arms` in `analyze`, rows with `no_units` in a scan | nobody is in both | `same_layer` |
 | a ratio, quantile, custom statistic, covariate, prior, `method="exact"`, `margin_lift`, `days`, a retention band | `unsupported` | no such estimate here | not declarable, or `unsupported_metric_kind` |
 | an unknown comparison or metric in `compare` | `invalid_option`, `unknown_metric` | input | `unknown_metric`, `invalid_value` |
 | `as planned` without shares | `missing_option` | validity: realized shares are not the plan | a plan always has them |
@@ -170,7 +172,7 @@ Thresholds: 30 units, 10 events and 10 non-events, on the *observed* counts. An 
 | law: `shared_arm_draw`, `joint_gate_impossible`, `admission_not_guaranteed`, `shared_gate_mismatch`, `mixed_archive_origins` (`sem:154-184`, `sdk:241-248`, `shi:757`) | one compiled configuration cannot have them, but for closed enrolment, which leaves nobody in both. For arm columns the user states independence; the group sizes are tested against the shares |
 | order of time: eligibility after entry, before either decision and before any delivery; decisions before the start; gates (`cap:239-325`) | the table has no times; the query of §12 leaves out what today refuses for |
 | receipts: feed coverage, cutoffs, archive, law and content digests (`sem:347-415`, `wq:719-1318`) | not carried. In a warehouse `Exposures(observed_through=)` leaves out units whose window is not over |
-| `assignment.replay_mismatch`: a recorded decision differs from its archive (`sdk:137-161`) | `delivered=` beside `assignment=` counts the units whose recorded arm differs, and withholds the decision |
+| `assignment.replay_mismatch`: a recorded decision differs from its archive (`sdk:137-161`) | `delivered=` beside columns from `compiled.arms` counts the units whose recorded arm differs, and withholds the decision |
 | saved documents: format, digest, order (`ev`, `est:470-700`) | not carried |
 
 Class order when an input has two faults: declarations, then columns, arms, then the core's order for a table.
@@ -188,13 +190,13 @@ Resampling: each imagined outcome table is the population of its group. This is 
 1. Groups `00, 10, 01, 11` have probabilities `p_g`, the products of the planned shares, exact fractions of the weights as given.
 2. For each group turn its table, metrics as columns in the declared order, into its distinct rows in lexicographic order with their frequencies divided by the number of rows (`numpy.unique(axis=0)`); `-0.0` is `0.0`.
 3. `rng = numpy.random.Generator(numpy.random.PCG64(seed))`, one stream for all runs.
-4. In each run, take the groups from the least likely to the most, ties by position. For all but the last draw `rng.binomial(left, p_g / P)`, where `P` is one minus the probabilities already taken, the ratio an exact fraction rounded once; subtract it from `left` and `p_g` from `P`. The last group gets the rest. (Small groups first, so that their chance is not a difference of rounded numbers.)
-5. Then in the order `00, 10, 01, 11`, for a group with units and more than one distinct row, `rng.multinomial(n_g, proportions)`. A group with one distinct row draws nothing.
+4. **Departure from today: a seed gives other counts.** In each run draw the group sizes at once, `rng.multinomial(n, p)`, in the order `00, 10, 01, 11`. Today draws them one after another from the least likely, `rng.binomial(left, p_g / P)`, `P` being one minus the chances already taken: the same law, other draws.
+5. Then in that order, for each group, `rng.multinomial(n_g, proportions)` over its distinct rows.
 6. Rows of the run by §3 with every value observed. A run counts as *ready* when its row has an interval and no reason, and as a *finding* when it concludes `better` for an effect of a metric that says which way is good, `no_worse` for a margin, and any difference for an interaction or a metric without a good side.
 
 Reported per comparison: the true effect from the group tables; the share of **all** runs with a finding, its 95% Clopper-Pearson interval (beta quantiles, 0 and 1 at the ends); the share of ready runs. If the true effect is not in the direction a finding claims (0 for a difference, at or past the null for the others), the share is a false-alarm rate, not power. A true effect below 1e-12 of the values' spread is 0: group averages of decimals differ by rounding. Also the share of runs in which launching both passes.
 
-Today's `benefit` or `difference` is chosen per claim; the rule in step 6 gives the same counts for every saved call. The draws assume nothing missing and nothing misdelivered. A seed repeats a run on one NumPy release: NumPy does not promise the streams of `Generator` methods across releases.
+Today's `benefit` or `difference` is chosen per claim; the rule in step 6 gives the same counts for every saved call, with today's draw of the sizes in step 4 and without the least spread. The draws assume nothing missing and nothing misdelivered. A seed repeats a run on one NumPy release: NumPy does not promise the streams of `Generator` methods across releases.
 
 ## 8. Not carried, with the route
 
@@ -207,7 +209,7 @@ Today's `benefit` or `difference` is chosen per claim; the rule in step 6 gives 
 | `VerifiedInteractionAttachment`, the interaction pages of the dashboard | | the dashboard unit draws these rows |
 | `benefit` / `difference` per claim | nothing in the numbers (§3) | read `finding` |
 | the 8 x 8 covariance of the comparisons | the variance of a sum of comparisons | `sum_g c_g d_g v_g` from `to_frame("groups")`: `v = sd^2 / n` |
-| two archives, one per experiment | | two arm columns, each from its own `assign_all` |
+| two archives, one per experiment | | two arm columns, each from its own `compiled.arms` |
 | gate and eligibility counts | why a unit is in one experiment only | `assign_all(...)` gives each unit's `status` |
 | sets of experiments beside a scan, in one family of sets | | one call of `analyze` per set, `alpha` divided by hand |
 
@@ -311,19 +313,21 @@ for row in result.rows:
         print(row.metric, row.comparison, *(f"{x:.6f}" for x in (row.effect, row.effect_lower, row.effect_upper)), row.finding)
 pair = incr.overlap.analyze(table, arms=["A", "B"], controls=["off"] * 2, delivered=["got_A", "got_B"], unit="unit_id",
                             allocations=[{"off": 1, "on": 1}] * 2, metrics=[incr.mean("spend", role="primary", better="higher")])
-print(pair.decision, pair.sample_ratio.finding, "units given another arm:", sum(row.other_arm for row in pair.delivered))
+print(pair.decision.verdict, pair.sample_ratio.finding, "units given another arm:", sum(row.other_arm for row in pair.delivered))
 ```
 
 It prints
 
 ```text
 spend other off 4.254771 3.620080 4.889462 higher
-spend other on -1.387500 -2.035307 -0.739693 lower
-spend interaction -5.642271 -6.542822 -4.741720 lower
-purchased other off -0.060168 -0.266262 0.145927 inconclusive
-purchased other on 0.106286 -0.116352 0.328924 inconclusive
-purchased interaction 0.166453 -0.134841 0.467748 inconclusive
-Decision(verdict='pass', reasons=()) consistent units given another arm: 0
+spend other on -1.387500 -2.054190 -0.720810 lower
+spend interaction -5.642271 -6.556371 -4.728171 lower
+purchased other off -0.060168 -0.268757 0.148422 inconclusive
+purchased other on 0.106286 -0.120663 0.333234 inconclusive
+purchased interaction 0.166453 -0.139672 0.472579 inconclusive
+pass consistent units given another arm: 0
 ```
 
-The `spend` rows are those of the saved call `guide.interaction_reports`, to the last digit shown.
+The `spend` effects are those of the saved call `guide.interaction_reports`. Its intervals are the same to the last digit shown with the least spread of §3.2 switched off, 3.620080 to 4.889462, -2.035307 to -0.739693 and -6.542822 to -4.741720; with it, as printed here, the second and third are a little wider.
+
+**What matches today.** Every saved call gives today's numbers, but for the differences §4, §9 and §11 name, when the two new rules are switched off: the least spread (§3.2) and the group sizes in one draw (§7, step 4). With them, intervals of `analyze` and `scan` can be wider and a seed of `simulate` gives other counts.

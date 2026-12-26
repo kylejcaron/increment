@@ -82,7 +82,7 @@ By `sql`: the columns `unit_id`, `ts`, `group_id` and, optionally, `experiment_i
 
 ### 3.2 Days
 
-`day_boundary` is `UTC` or `UTC±HH:MM` with quarter hours and at most 14 hours (`mod:2193-2220`); an experiment's own wins over the file's. A local day is the date of the instant plus the offset. `start`, `end` and `observation_end` without a zone are read as days of that clock; with one they are moved to it (`mod:2902-3070`). `week_start` matters for calendar reports only.
+`day_boundary` is `UTC` or `UTC±HH:MM` with quarter hours and at most 14 hours (`mod:2193-2220`); an experiment's own wins over the file's. A local day is the date of the instant plus the offset. `start`, `end` and `observation_end` without a zone are read as days of that clock; with one they are moved to it (`mod:2902-3070`). They are whole days: a time of day that is not midnight is refused, and 23:59 is allowed for the two ends. Today reads rows up to such an instant. `week_start` matters for calendar reports only.
 
 ### 3.3 A fact
 
@@ -147,7 +147,10 @@ Nothing here produces a number. What a definition cannot serve is refused before
 | no connection | an "offline" copy of the definitions is used, or `kernel.definitions.catalog_missing` | `spec()` works, `exposures()` refuses |
 | several experiments and no name | `kernel.request.invalid` | `invalid_option`, with the names |
 | the warehouse rejects a query | the driver's error | `invalid_definition` with the file and the place; the driver's text is not repeated, since it can hold data |
-| a dimension that would repeat rows | at the run | when the exposures are built |
+| a dimension that would repeat rows | at the run, rows without an entity too | when the exposures are built; rows without an entity match nobody and are dropped |
+| a mean or ratio of a fact with a column, without `aggregation` | counts its rows | `invalid_definition` |
+| `measure:` of a covariate with `window_days` | the key is ignored | `invalid_definition` |
+| inference by a confidence sequence for means without `expected_decision_sample_size` | at the run | `invalid_definition` |
 
 **Not carried**
 

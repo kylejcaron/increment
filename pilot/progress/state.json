@@ -1,32 +1,226 @@
 {
-  "_help": "Hand-kept notes for the progress page; it re-reads this file every minute. steps: status is done, in_progress or waiting. A status here can move a step forward where the files cannot show it; it never holds a step back, and a missing step is worked out from the files. note (top level, and per step) is one plain line. decided_for_you, being_decided and still_yours are the three lists of decisions, one plain line each; an empty list is left off the page. An entry of still_yours is {text, pending}: set pending to true when it is waiting on the owner now, and the headline then counts it. today_lines: today's line count for a feature, where the feature map does not give one for that feature alone.",
+  "_help": "Hand-kept notes for the progress page; it re-reads this file every minute, and keeps the last good page when it cannot. features: what the files cannot show. compared and landed (on the main branch) are true or false; reviewed is true, false, \"fixing\" (reviewed, fixes still running) or \"again\" (to be reviewed once more); note is one plain line, or left out. The first sentence, and steps 2, 4 and 5, are worked out from this table and the files. steps: the other steps; status is done, in_progress, next, waiting or yours. note (top level, and per step) is one plain line. better: what is better than today, at most eight. not_carried_over: name and why. decided_for_you, being_decided and still_yours are the three lists of decisions, one plain line each. An entry of still_yours is {text, pending}: set pending to true when it is waiting on the owner now, and the first sentence then counts it. today_lines: today's line count for a feature, where it is not the feature map's.",
   "note": "",
   "steps": {
     "1": {
       "status": "done",
       "note": "The new rules are on the main branch."
     },
-    "2": {
-      "status": "in_progress"
-    },
     "3": {
       "status": "done",
       "note": "The API page is written. Four fresh readers tried it over two rounds and an independent reviewer challenged it; it was revised after each."
     },
-    "4": {
-      "status": "in_progress",
-      "note": "The new core runs end to end. For the plain A/B test it gives today's results on every saved call it can express and on 1,000 random inputs, with no mismatch, and starts about four times faster. Two independent reviews are under way; results by segment and sample sizes are being built on it now."
-    },
-    "5": {
-      "status": "waiting"
-    },
     "6": {
-      "status": "waiting"
+      "status": "next"
     },
     "7": {
-      "status": "waiting"
+      "status": "yours"
     }
   },
+  "features": {
+    "cuped": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "heterogeneity": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "switchback": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "sbplan": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "sb_warehouse": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "cate_targeting": {
+      "compared": true,
+      "reviewed": "fixing",
+      "landed": false
+    },
+    "plain": {
+      "compared": true,
+      "reviewed": "again",
+      "landed": false,
+      "note": "The review was of the first version."
+    },
+    "decisions": {
+      "compared": true,
+      "reviewed": "again",
+      "landed": false,
+      "note": "The review was of the first version."
+    },
+    "planning": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "conversion_exact": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "segments": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "days": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "srm_health": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "quantile": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "winsor": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false,
+      "note": "Fixed caps only. Its code is inside the plain A/B test."
+    },
+    "bayes": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "sequential": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "sequential_sizing": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "encouragement": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "observational": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "logged_policy": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "custom_comparisons": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "overlap": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "sitewide": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "assignment": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "warehouse_defs": {
+      "compared": true,
+      "reviewed": "fixing",
+      "landed": false
+    },
+    "warehouse_reader": {
+      "compared": true,
+      "reviewed": "fixing",
+      "landed": false
+    },
+    "specification": {
+      "compared": true,
+      "reviewed": "again",
+      "landed": false,
+      "note": "The review was of the first version."
+    },
+    "store": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    },
+    "dashboard": {
+      "compared": true,
+      "reviewed": true,
+      "landed": false
+    }
+  },
+  "not_carried_over": [
+    {
+      "name": "Sizing switchbacks by simulation",
+      "why": "A formula gives the same answer within half a point of power, 47 times faster, and the simulation promised 84% power where 59% is true when stores differ."
+    },
+    {
+      "name": "Artifacts, the pinned copies of an experiment's data",
+      "why": "You save the table of units like any other table and analyse it later. Lost: proof that a copy was not edited."
+    },
+    {
+      "name": "Winsorization caps at a percentile",
+      "why": "Fixed upper and lower caps stay; take the number from earlier data."
+    }
+  ],
+  "better": [
+    {
+      "what": "Sample size from a pilot",
+      "text": "Asks for the 1,944 units that are needed. Today asks for 544 when CUPED is only the second method."
+    },
+    {
+      "what": "Segments, with missing values and several covariates",
+      "text": "An effect of -0.17 reads -0.17. Today it reads +0.07, the wrong sign."
+    },
+    {
+      "what": "A ratio adjusted by its own denominator",
+      "text": "Refused. Today a real -9.9% reads as -0.17%."
+    },
+    {
+      "what": "Day by day",
+      "text": "Every user's first day counts. Today that 1 day silently drops out when exposures carry a time of day."
+    },
+    {
+      "what": "Looking early, large-sample method",
+      "text": "No verdict before 20 users in each arm. Today, looking from the second user on gives up to 18% false alarms instead of 5%."
+    },
+    {
+      "what": "Sizing a test you will monitor",
+      "text": "Sized for the test the looks use. Today, with 10% treated, 80% power is promised and 63 to 76% given."
+    },
+    {
+      "what": "Which segments to roll out",
+      "text": "A gain is named only at a 95% chance. Today a segment is recommended in 52 to 63% of runs where nothing works."
+    },
+    {
+      "what": "Sizing a conversion with the exact test",
+      "text": "About 12 seconds for the same size. Today up to 155."
+    }
+  ],
   "decided_for_you": [
     "The rebuilt package is built beside today's and replaces it in one switch-over at the end. Nothing you use changes until then.",
     "Not rebuilt: the persistent holdout comparison (it was never public) and metric trends (one group-by does it).",
@@ -46,20 +240,25 @@
     "Six methods of today's package are changed at once instead of later, because their answers mislead: sizes for monitored experiments with unequal shares (80% power promised, as little as 63% given); segment effects pulled together on a money scale (95% intervals held the truth 24% of the time); the rollout advice, which recommended a segment in over half of the experiments where nothing worked; monitoring before 20 people per arm; \"chance better\" for a metric with no good side declared; and Bayesian intervals from a handful of people, which now carry a warning. Each is first shown equal to today's, then changed and listed.",
     "Sizing a switchback by simulation is not kept: a formula gives the same answer within half a point of power, 47 times faster, and the simulation promised 84% power where 59% is true when stores differ. An independent reviewer built and measured the cut (929 lines).",
     "To get a verdict, a plan needs the shares of the arms and nothing more. Today it also needs the words `scheme=\"independent\"`, and a winner is blocked without them. The assumption is printed instead. An independent reviewer compared four other tools; none asks for it.",
-    "Monitoring by the large-sample method withholds its verdict while values are very skewed and the arms unequal: a reviewer on another model repeated the simulation and found 8 to 15% false alarms there instead of 5%."
+    "Monitoring by the large-sample method withholds its verdict while values are very skewed and the arms unequal: a reviewer on another model repeated the simulation and found 8 to 15% false alarms there instead of 5%.",
+    "Sample sizes come out larger than today's in five cases where today's plan quietly promised more power than it gave: pilots with missing values (53% instead of 80%), secondary metrics (70%), lifts that scale spending (76%), a claimed covariate that is not used, and very small pilots, which now carry a warning.",
+    "Targeting rules: a shorter method that an independent reviewer built and simulated replaces today's. It finds a real pattern more often (67% against 39% with 20 shops) and a false one less often (about 5% against 9 to 17%), and it says whether acting is worth it, not only whether the pattern is real."
   ],
   "being_decided": [
-    "A bug in today's package that can cost you an experiment, already on your November repair list as P01 but still on the main branch and in the last two releases: when a pilot metric lists CUPED only as a sensitivity check, the planner sizes the test as if CUPED decided, for example 544 units where 1,944 are needed, with no warning. I reproduced it on fresh data. I recommend moving that repair to the front; say the word and I will do it. Until then, leave CUPED out of the pilot metric when you size.",
     "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `confidence`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it.",
     "The improvement I would make first once the new package matches today's: conversions with fewer than about 2,000 converting users per arm use an exact test that is much stricter than it needs to be. At 1,000 users per arm (10% against 14%) it finds the effect 69% of the time where standard tests find it 76 to 78%. A sharper version with the same guarantee is already on your list (`f4k5`). It changes p-values and intervals, so it waits until parity is proven and is listed before it is made."
   ],
   "still_yours": [
     {
-      "text": "Three faults in the released package that give wrong answers without a warning; shall they be fixed there now, or wait for the new package? (1) A sample size can come out far too small, 544 instead of 1,944, when a pilot metric lists CUPED only as a second method. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. (3) A ratio adjusted by its own denominator loses its effect: a real -9.9% reads as -0.2%. Recommendation: fix all three now.",
+      "text": "Four faults in the released package that mislead without a warning; shall they be fixed there now, or wait for the new package? (1) Sample sizes can come out far too small: 544 instead of 1,944 when a pilot metric lists CUPED only as a second method, and about half the promised power when a pilot has many missing values. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. (3) A ratio adjusted by its own denominator loses its effect: a real -9.9% reads as -0.2%. (4) Watching an experiment with the large-sample method from its first users on raises false alarms up to 18% of the time instead of 5%. Recommendation: fix 1 to 3 now, and wait with 4.",
       "pending": true
     },
     {
-      "text": "Confirm, or overrule: artifacts and the switchback variance envelope are not rebuilt (see \"decided for you\").",
+      "text": "Confirm, or overrule: artifacts, the switchback variance envelope and sizing switchbacks by simulation are not rebuilt (see \"decided for you\").",
+      "pending": true
+    },
+    {
+      "text": "The new dashboard is one page instead of four tabs and leaves out four things of today's: adding metrics live in the notebook, switching between all users and triggered users on one page, a chain of monitoring looks on one page, and counts of events and exclusions per arm. Does your team use any of them?",
       "pending": true
     },
     {

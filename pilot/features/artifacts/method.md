@@ -7,7 +7,7 @@ No number depends on this note. The numbers of a copy are those of `features/war
 ## 1. The two routes
 
 ```python
-units = exposures.units(keep=["country", "store_id"])        # a lazy Ibis table, a row per enrolled unit
+units = exposures.units(spec, keep=["country"])              # a lazy Ibis table, a row per enrolled unit
 con.create_table("checkout_units_2025_03_01", units)         # or units.to_parquet("checkout_units.parquet")
 incr.analyze(con.table("checkout_units_2025_03_01"), spec, arm="variant")
 
@@ -15,16 +15,15 @@ incr.summarize(exposures, spec.replace(by="country", trend="cumulative")).save("
 incr.analyze(incr.load("checkout.summary"), spec.replace(by="country", trend="cumulative"))
 ```
 
-- **A table of units** has the unit, arm, exposure, `exposed_day`, a column per measure and the kept columns of the log. It serves whole windows: segments, clusters, covariates, quantiles, own statistics and looks.
+- **A table of units** has the unit, arm, exposure, `exposed_day`, and what the spec needs: its measures, segments, clusters, covariates and uptake. Without a spec it has every measure. It serves whole windows: segments, clusters, covariates, quantiles, own statistics and looks.
 - **A summary** has sums by arm, segment and day, and no unit. It serves the readings it was made for, by day too.
 
 ## 2. Rules of a copy
 
-- **`keep=`** names columns of the log that a later `by=`, `cluster=` or `covariate=` needs. A unit has the value of its first row in the enrolment window, as a direct analysis gives it. Refused: a column the log lacks (`unknown_column`), and the name of the unit, arm, exposure, `exposed_day` or a measure (`conflicting_option`).
+- **`keep=`** adds measures, and columns of the log that another analysis will need. A unit has the value of its first row in the enrolment window, as a direct analysis gives it. Refused: a column the log lacks (`unknown_column`), and a name the table has already or that is both a measure and a column (`conflicting_option`).
 - **Open windows.** A measure is null for a unit whose window is not over. The metric needs `missing="skip"`; without it the copy is refused (`missing_values`), never read as zeros. A copy saved after `end` plus the longest window has no such nulls.
-- **What a direct analysis refuses is not copied.** One short query first looks for units with two arms or none (unless `conflicting="skip"`) and for nulls no rule explains, and refuses in the same words. Both would be invisible in the copy.
-- **A unit whose rows name two clusters** is refused directly; the copy has only its first cluster.
-- **An encouragement** gives its design: `units(design=spec.design)`. Uptake then counts from the instant of exposure and in days of 24 hours, as the reader note §2.7 has it; any other measure starts after that instant, and after a trigger. The rows say who took up in time, so the design that reads them goes without `uptake_days=`, which is refused there. The columns of the log a design names, such as its cluster, are kept too. **Without `design=` nothing is refused and the uptake is another number**: 0.241 for 0.517 in `ask.triggered_encouragement`.
+- **What a direct analysis refuses is not copied.** One short query first looks for units with two arms or none (unless `conflicting="skip"`), for units with two of the spec's clusters and for nulls that no rule explains, and refuses in the same words. None of these would show in the copy.
+- **An encouragement.** Uptake counts from the instant of exposure and in days of 24 hours (reader note §2.7), and any other measure starts after that instant, and after a trigger. So the copy must be made with the spec, `units(spec)`, and then has a column `taken_day`, null for who did not take up in time. A table with `exposed_day` that is read with an `Encouragement` is refused (`conflicting_option`, `uptake`) when `taken_day` is missing or disagrees with the uptake. A user's own table with a column of the name `exposed_day` is refused too; the route says to drop or rename it. The copy already says who took up in time, so the design that reads it goes without `uptake_days=`, which is refused there.
 - **A trigger.** The copy holds the triggered units. Its `sample_ratio` tests their arms, where a direct analysis says `allocation_not_checked`, so the decision can differ; the rows do not.
 - **Looks.** One copy per look, taken when the look is, without the units whose windows are open: `table.drop_null([...])`, with `unit=` and `exposed=`, then `previous=`.
 
@@ -32,9 +31,9 @@ incr.analyze(incr.load("checkout.summary"), spec.replace(by="country", trend="cu
 
 | Today | Route | Lost |
 |---|---|---|
-| `publish_unit_day_artifact(experiment, reader, store)` | `units(keep=)` and `con.create_table` or `to_parquet`; `summarize(...).save` | one call that copies everything; all measures from one moment is kept |
-| extension requests (`breakout_dimension`, `factor_dimension`, `cluster_identity`, `cuped_preperiod`) | `keep=`, and measures with `pre_days=` | nothing; what was not kept cannot be asked, as today |
-| `encouragement_uptake` | an `occurred` measure, and `units(design=)` | nothing |
+| `publish_unit_day_artifact(experiment, reader, store)` | `units(spec)` and `con.create_table` or `to_parquet`; `summarize(...).save` | one call that copies everything; all measures from one moment is kept |
+| extension requests (`breakout_dimension`, `factor_dimension`, `cluster_identity`, `cuped_preperiod`) | the spec, `keep=`, and measures with `pre_days=` | nothing; what was not kept cannot be asked, as today |
+| `encouragement_uptake` | an `occurred` measure, and `units(spec)` | nothing |
 | `trigger_population`, `trigger_measure_stats` | one copy with `trigger=` and one without | both populations in one copy |
 | `assignment_counts`, `assignment_rows` | the copy's rows; the result's `sample_ratio` | counts of units left out as conflicting; the daily assignment history |
 | `site_volume` | `incr.sitewide.impact` on the events, then `result.save` | site volume from a copy |
