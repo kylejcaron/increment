@@ -2011,25 +2011,19 @@ class FramePanelSource(SequentialSourceMixin):
                 else:
                     specs = [self._spec_for(metric)] if self._summary_reducer else self._specs
                     summary_metrics = [metric] if self._summary_reducer else list(synthesised)
-                    total_panel = self._sparse_panel
                     summary_roster = (
-                        total_panel.select(*reducer_by, "group_id").unique().rows(named=True)
+                        self._sparse_panel.select(*reducer_by, "group_id").unique().rows(named=True)
                         if self._summary_reducer and reducer_by and specs[0].missing == "skip"
                         else []
                     )
                     covariates, covariate_failures = self._total_covariates(
                         specs, include=include_covariate
                     )
-                    if self._summary_reducer and specs[0].missing == "skip":
-                        missing = nw.col(specs[0].y_column).is_null()
-                        if total_panel.schema[specs[0].y_column] in (nw.Float32, nw.Float64):
-                            missing = missing | nw.col(specs[0].y_column).is_nan()
-                        if specs[0].denominator is not None:
-                            denominator = specs[0].denominator
-                            missing = missing | nw.col(denominator).is_null()
-                            if total_panel.schema[denominator] in (nw.Float32, nw.Float64):
-                                missing = missing | nw.col(denominator).is_nan()
-                        total_panel = total_panel.filter(~missing)
+                    total_panel = (
+                        self._observed_panel(specs[0])
+                        if self._summary_reducer
+                        else self._sparse_panel
+                    )
 
                     def scalar_names(spec: MetricSpec) -> tuple[str, ...]:
                         return tuple(
@@ -2122,6 +2116,24 @@ class FramePanelSource(SequentialSourceMixin):
         if spec is None:
             _raise("frame.frame_totals.metric_was_declared", name=metric.name)
         return spec
+
+    def _observed_panel(self, spec: MetricSpec) -> nw.DataFrame[Any]:
+        """The rows *spec* is totalled over: a ``missing="skip"`` metric's observed rows only.
+
+        They are selected before units are totalled, because a sum reads a missing
+        value as 0.
+        """
+        panel = self._sparse_panel
+        if spec.missing != "skip":
+            return panel
+        observed = []
+        for column in (spec.y_column, spec.denominator):
+            if column is None:
+                continue
+            observed.append(~nw.col(column).is_null())
+            if panel.schema[column] in (nw.Float32, nw.Float64):
+                observed.append(~nw.col(column).is_nan())
+        return panel.filter(*observed)
 
     def _unit_total_spec(self, metric: Metric) -> MetricSpec:
         spec = self._spec_for(metric)
@@ -2345,7 +2357,7 @@ class FramePanelSource(SequentialSourceMixin):
             require_evidence(self, raw_outcomes=True)
         spec = self._unit_total_spec(metric)
         admitted = _admit_panel_totals(
-            self._sparse_panel,
+            self._observed_panel(spec),
             self._exposure,
             value_columns=[c for c in (spec.y_column, spec.denominator) if c],
             observation_end=self._observation_end,
