@@ -129,7 +129,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
-| `quantile` | nothing: its note shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
+| `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
 | `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |

@@ -74,7 +74,7 @@ Ranks `(A, B)` at level `α` (`q:308-339`), 1-based, the comparison `<=` exact:
 - `B = n - K + 1`, with `K` the largest with `P(Bin(n, q) >= n-K+1) <= t`. The second tail is read with `q` itself, not with a rounded `1-q`.
 - `A < 1` or `K < 1`: there is no bracket. `B <= A` is checked today and cannot happen: the two tails would sum past `α`.
 
-`low = y_A`, `high = y_B`. **Tied** means that two equal values lie at neighbouring ranks within `A..B` (`q:480-502`). The smallest `n` with a bracket: `n_min`, the smallest `n` with `max(q, 1-q)^n <= t` (`q:273-292`). At `α = 0.05`: 6 for the median, 29 for 0.1 and 0.9, 368 for 0.01 and 0.99.
+`low = y_A`, `high = y_B`. **Tied** means that two equal values lie at neighbouring ranks within `A..B` (`q:480-502`). The smallest `n` with a bracket: `n_min`, the smallest `n` with `max(q, 1-q)^n <= t` (`q:273-292`). At `α = 0.05`: 6 for the median, 36 for 0.1 and 0.9, 368 for 0.01 and 0.99.
 
 ### 3.3 How finely the outcome was recorded
 
@@ -288,7 +288,7 @@ solve(...)                     planning §3.4, §2.2
 
 About **230 lines** without sizing. The proof script's rules for the same parts are 424 lines with their exact-arithmetic and "plain float" switches. Today: `estimation/quantile.py` 930, about 115 of `_certified.py` used for it, and refusals named in 21 files.
 
-**Drop the certified logarithms.** `CORE.md` settles "`quantile` needs exact bounds on a logarithm" as a function in `numerics.py`. It is no longer needed: with SciPy's tails no saved rank, tie, selection or verdict changes (§11). Remove that row.
+**Drop the certified logarithms.** `CORE.md` settles "`quantile` needs exact bounds on a logarithm" as a function in `numerics.py`. It is no longer needed: with SciPy's tails no saved rank, tie, selection or verdict changes (§11). Done: that row is gone, and §11 here is the evidence.
 
 **What the core lacks, by name**
 

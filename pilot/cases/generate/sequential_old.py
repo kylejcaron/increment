@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sys
 import tempfile
@@ -2664,8 +2665,8 @@ def through_paths(  # noqa: PLR0913
 ) -> dict[str, Any]:
     """One request over the same units through each entry point; each path's capture and look.
 
-    The moments path replays the checkpoint exported from the definitions reader, and from
-    the summary reader when definitions are not among ``paths``.
+    The moments path replays the checkpoint exported from every summary and definitions
+    reader among ``paths``.
     """
     out: dict[str, Any] = {}
     frames = dict(frame_binding or {})
@@ -7114,6 +7115,410 @@ def _directed_three_arm_segments() -> Any:
             reading={"views": [BY_COUNTRY], "snapshot": "carried"},
         )
         for q in (0.05, 0.3)
+    }
+
+
+@call(
+    "directed.one_float_apart",
+    "A continuation whose earlier outcome moved to the next float; an alpha saved as a float",
+)
+def _directed_one_float() -> Any:
+    parent, child = enrolled_by(2), enrolled_by(3)
+    value = float(child[40]["revenue"])
+    moved = [
+        {**row, "revenue": math.nextafter(value, math.inf)} if i == 40 else row
+        for i, row in enumerate(child)
+    ]
+    experiment, reader = summary(parent, [REVENUE], plan("revenue", tuned()))
+    with reader:
+        saved = capture_sequential(experiment, reader, finalized=True).model_dump_json()
+
+    def alpha_as(value: Any) -> Any:
+        def change(payload: dict[str, Any]) -> None:
+            payload["registration"]["roster"][0]["alpha"] = value
+
+        return attempt(lambda: carried(snapshot_from_json(_edit_json(saved, change))))
+
+    return {
+        "outcome_at_the_next_float": _continue_from(parent, moved),
+        "alpha_as_a_float": alpha_as(0.05),
+        "alpha_as_another_spelling": alpha_as("7205759403792794/144115188075855872"),
+        "alpha_as_decimal_text": alpha_as("0.05"),
+    }
+
+
+# Four deviations over one denominator, whose squares sum to exactly 16/K for 16 units at
+# alpha 1/20 and rho 1/10: scaled by whole numbers they put the asymptotic set of ratios on
+# the cases its quadratic only meets by equality.
+BOUNDARY_DENOMINATOR = (
+    890283260072807013403569075138219592280494450447745938833636606494371514011177
+)
+BOUNDARY_NUMERATORS = (
+    110059894516644186720262081315897414771020390653528225201611567373157429936128,
+    258602620277072783506090291282026197057733272609770837596956665281625794281472,
+    399462252213209784763064794955842612314335451249184681728867458521159606206464,
+    215248825048745569261078995746979722895777648242725092802980238824561501536256,
+)
+
+
+@call(
+    "directed.set_on_its_boundary",
+    "Fraction outcomes whose asymptotic set is a ray, touches itself, or ends on the null",
+)
+def _directed_boundary_set() -> Any:
+    a, b, c, d = (Fraction(v, BOUNDARY_DENOMINATOR) for v in BOUNDARY_NUMERATORS)
+    base, turned = (a, b, c, d), (a + b, a - b, c + d, c - d)
+
+    def around(mean: int, steps: Sequence[Fraction], by: int = 1) -> list[Fraction]:
+        return [mean + sign * by * step for step in steps for sign in (1, -1)]
+
+    varied = [1, 2, 3, 2, 1, 3, 2, 2]
+
+    def of(control: Sequence[Any], treatment: Sequence[Any], **cells: Any) -> Any:
+        return mean_with(unit_records(control, treatment, metric="outcome"), **cells)
+
+    return {
+        "control_on_the_boundary": of(around(1, turned), varied),
+        "control_on_the_boundary_treatment_negative": of(
+            around(1, turned), [-value for value in varied]
+        ),
+        "control_on_the_boundary_treatment_mean_zero": of(around(1, turned), [1, -1] * 4),
+        "both_arms_touching": of(around(1, base, 2), around(2, base, 4)),
+        "null_on_the_edge": of(around(1, base), around(2, base)),
+        "null_on_the_edge_nearly": of(
+            around(1, base), [value + Fraction(1, 10**30) for value in around(2, base)]
+        ),
+    }
+
+
+@call(
+    "directed.exact_evidence_ties",
+    "An exact e-value equal to 1/alpha, at the null and at a probed ratio; an end never found",
+)
+def _directed_exact_ties() -> Any:
+    n, few, many = 96, 24, 48
+
+    def sequence(successes: int) -> Fraction:
+        """The flat-prior chance of one arm's outcomes in their order."""
+        ways = math.factorial(successes) * math.factorial(n - successes)
+        return Fraction(ways, math.factorial(n + 1))
+
+    pooled = Fraction(few + many, 2 * n)
+    likelihood = pooled ** (few + many) * (1 - pooled) ** (2 * n - few - many)
+    tie = likelihood / (sequence(few) * sequence(many))
+    control, treatment = ([1] * s + [0] * (n - s) for s in (few, many))
+
+    def of(c: Sequence[int], t: Sequence[int], **cells: Any) -> Any:
+        return estimated(
+            lambda: manual_registration(roster=(cell("conversion", **cells),)),
+            unit_records(c, t),
+            evidence=True,
+        )
+
+    nudge = Fraction(1, 10**40)
+    return {
+        "alpha": norm(tie),
+        "at_the_tie": of(control, treatment, alpha=tie),
+        "alpha_just_above": of(control, treatment, alpha=tie * (1 + nudge)),
+        "alpha_just_below": of(control, treatment, alpha=tie * (1 - nudge)),
+        "at_the_tie_greater": of(control, treatment, alpha=tie, alternative="greater"),
+        "upper_end_beyond_every_doubling": of(
+            [1] + [0] * 39, [0] + [1] * 39, alpha=Fraction(1, 10**12)
+        ),
+        "upper_end_beyond_every_doubling_less": of(
+            [1] + [0] * 39, [0] + [1] * 39, alpha=Fraction(1, 10**12), alternative="less"
+        ),
+        "upper_end_beyond_every_doubling_greater": of(
+            [1] + [0] * 39, [0] + [1] * 39, alpha=Fraction(1, 10**12), alternative="greater"
+        ),
+    }
+
+
+@call(
+    "directed.late_links", "A look captured without its parent, frozen, then linked to one or not"
+)
+def _directed_late_links() -> Any:
+    def captured(last_day: int, **options: Any) -> Any:
+        experiment, reader = summary(enrolled_by(last_day), [REVENUE], plan("revenue", tuned()))
+        with reader:
+            return capture_sequential(experiment, reader, finalized=True, **options)
+
+    plain, stopped = captured(1), captured(1, freeze=["revenue"])
+
+    def then_linked(parent: Any, **options: Any) -> Any:
+        experiment, reader = summary(enrolled_by(3), [REVENUE], plan("revenue", tuned()))
+        with reader:
+            capture_sequential(experiment, reader, finalized=True, **options)
+            linked = attempt(
+                lambda: carried(sequential_snapshot(experiment, reader, previous=parent))
+            )
+            return {"linked": linked, **look(experiment, reader)}
+
+    def panel_at(horizons: Sequence[int], parent: Any = None, freeze_at: int | None = None) -> Any:
+        experiment, reader = revenue_panel()
+        with reader:
+            for horizon in horizons:
+                last = capture_sequential(
+                    experiment,
+                    reader,
+                    finalized=True,
+                    as_of=day(horizon),
+                    freeze=["revenue"] if horizon == freeze_at else [],
+                )
+            if parent is None:
+                return last
+            return carried(sequential_snapshot(experiment, reader, previous=parent))
+
+    return {
+        "unfrozen_look": then_linked(plain),
+        "frozen_look_to_an_unfrozen_parent": then_linked(plain, freeze=["revenue"]),
+        "frozen_look_to_a_parent_frozen_earlier": then_linked(stopped, freeze=["revenue"]),
+        "unfrozen_look_to_a_frozen_parent": then_linked(stopped),
+        "freeze_at_a_look_the_parent_lacks": attempt(
+            lambda: panel_at((4, 6), parent=panel_at((3,)), freeze_at=4)
+        ),
+        "freeze_kept_on_a_linked_chain": attempt(
+            lambda: panel_at((4, 6), parent=panel_at((4,)), freeze_at=4)
+        ),
+    }
+
+
+@call(
+    "directed.two_metric_segments",
+    "How two metrics' segment families share q; segments with uptake; the prior of uptake alone",
+)
+def _directed_two_metric_segments() -> Any:
+    clicked = MetricSpec(name="clicked", type="conversion")
+    pair = ("purchase", "clicked")
+    reading = {"views": [BY_COUNTRY], "snapshot": "carried"}
+    exposed = {"design": encouraged(), "uptake": "clicked"}
+    corrections = {
+        "bh": MultiplicitySpec(correction="bh", q=0.2),
+        "bonferroni": MultiplicitySpec(correction="bonferroni"),
+        "none": MultiplicitySpec(correction="none"),
+    }
+
+    def both(inference: Callable[..., InferenceSpec], **options: Any) -> Any:
+        return summary_look(
+            [PURCHASE, clicked],
+            lambda: AnalysisPlan(primary=pair, inference=inference(segments=COUNTRIES), **options),
+            reading=reading,
+        )
+
+    def uptake_beside_segments(**options: Any) -> Any:
+        return summary_look(
+            [PURCHASE],
+            lambda: AnalysisPlan(
+                primary="purchase",
+                inference=exact(segments=COUNTRIES),
+                compliance=uptake_policy(),
+                **options,
+            ),
+            reading={"estimands": ("itt",), "snapshot": "whole"},
+            **exposed,
+        )
+
+    def uptake_only(**options: Any) -> Any:
+        return summary_look(
+            [],
+            lambda: AnalysisPlan(inference=exact(**options), compliance=uptake_policy()),
+            reading={"estimands": ("compliance",), "snapshot": "carried"},
+            **exposed,
+        )
+
+    return {
+        "exact_default": both(exact),
+        "asymptotic_default": both(tuned),
+        **{
+            f"{route}_{name}": both(inference, view_multiplicity=rule)
+            for route, inference in (("exact", exact), ("asymptotic", tuned))
+            for name, rule in corrections.items()
+        },
+        "segments_with_uptake": uptake_beside_segments(),
+        "segments_with_uptake_bonferroni": uptake_beside_segments(
+            view_multiplicity=corrections["bonferroni"]
+        ),
+        "uptake_alone": uptake_only(),
+        "uptake_alone_with_a_rate": uptake_only(baseline_rate=0.25),
+        "uptake_beside_a_rate": summary_look(
+            [PURCHASE],
+            lambda: AnalysisPlan(
+                primary="purchase",
+                inference=exact(baseline_rate=0.25),
+                compliance=uptake_policy(),
+            ),
+            reading={"estimands": ("itt", "compliance"), "snapshot": "carried"},
+            **exposed,
+        ),
+    }
+
+
+@call(
+    "directed.direction_of_a_rejection",
+    "Which way a rejection points: harm, a negative control, a set in two pieces, a margin",
+)
+def _directed_direction() -> Any:
+    def frame(control: Sequence[Any], treatment: Sequence[Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "user_id": f"{i:03d}-{arm}",
+                "variant": arm,
+                "enrolled_on": day(1 + i % 4),
+                "outcome": float(values[i]),
+            }
+            for i in range(len(control))
+            for arm, values in (("control", control), ("treatment", treatment))
+        ]
+
+    around_zero = [1.0, -1.0, 1.25, -0.75] * 30
+    shapes = {
+        "benefit": (MEAN_C, MEAN_T),
+        "harm": (MEAN_T, MEAN_C),
+        "negative_control_up": ([-v for v in MEAN_T], [-v for v in MEAN_C]),
+        "negative_control_down": ([-v for v in MEAN_C], [-v for v in MEAN_T]),
+        "control_near_zero": (around_zero, MEAN_T),
+        "control_near_zero_down": (around_zero, [-v for v in MEAN_T]),
+    }
+    out: dict[str, Any] = {}
+    for name, (control, treatment) in shapes.items():
+        for good in ("increase", "decrease"):
+            spec = MetricSpec(name="outcome", type="mean", preferred_direction=good)
+            out[f"{name}_{good}"] = summary_look(
+                [spec], lambda: plan("outcome", tuned()), rows=frame(control, treatment)
+            )
+    spec = MetricSpec(name="outcome", type="mean", preferred_direction="increase")
+    for name, (control, treatment) in shapes.items():
+        out[f"{name}_guardrail"] = summary_look(
+            [spec],
+            lambda: AnalysisPlan(
+                guardrails=(ExperimentMetric(metric="outcome", margin=0.2),), inference=tuned()
+            ),
+            rows=frame(control, treatment),
+        )
+    return out
+
+
+@call(
+    "directed.families_in_every_view",
+    "Two e-BH secondaries read whole, as of each day and among triggered units; numeric ids",
+)
+def _directed_family_views() -> Any:
+    pair = ("purchase", "revenue")
+    asof = View.asof(completion_policy=True)
+    declared = {"secondaries": list(pair), "inference": native_inference(tuned()), "q": 0.2}
+    out: dict[str, Any] = {
+        "panel": captured_look(
+            lambda: panel(
+                panel_rows(COHORT, *PANEL_COLUMNS),
+                [windowed(PURCHASE), windowed(REVENUE)],
+                AnalysisPlan(secondaries=pair, q=0.2, inference=tuned()),
+            ),
+            as_of=AS_OF,
+            views=[View.overall(), asof],
+        )
+    }
+    with warehouse(event_rows(COHORT)) as (connection, folder):
+        out["triggered"] = captured_look(
+            lambda: native(
+                connection,
+                folder,
+                trigger_definition(declared, list(pair)),
+                source_snapshot_evidence=evidence(),
+            ),
+            as_of=AS_OF,
+            views=[View.overall(), TRIGGERED],
+        )
+    out["numeric_ids_reveal_as_text"] = summary_look(
+        [REVENUE],
+        lambda: plan("revenue", tuned()),
+        rows=[{**row, "user_id": i} for i, row in enumerate(ROWS[:24])],
+        reading={"snapshot": "carried"},
+    )
+    return out
+
+
+@call("directed.sequential_refusals", "Refusals of this route that no other call reaches")
+def _directed_sequential_refusals() -> Any:
+    registration = manual_registration()
+
+    def cursors(before: Any, after: Any) -> Any:
+        def steps() -> Any:
+            parent = capture(registration, binary(24)[:20], reveal_cursor=before)
+            return carried(capture(registration, binary(24), previous=parent, reveal_cursor=after))
+
+        return attempt(steps)
+
+    observed = Observational(control_group="control", adjustment=AdjustmentSet(covariates=("pre",)))
+    noon = datetime(2025, 1, 1, 12)
+    experiment, reader = summary(enrolled_by(2), [REVENUE], plan("revenue", tuned()))
+    with reader:
+        capture_sequential(experiment, reader, finalized=True)
+        saved = saved_moments(experiment, reader)[0]
+    experiment, reader = summary(enrolled_by(2), [REVENUE], plan("revenue", None))
+    with reader:
+        fixed = saved_moments(experiment, reader)
+
+    def reopened(**changes: Any) -> Any:
+        return frame_look(lambda: replayed([{**saved, **changes}], [REVENUE]), snapshot=None)
+
+    def plan_wire(**changes: Any) -> str:
+        return json.dumps({**json.loads(saved["decision_plan"]), **changes})
+
+    def by_sql() -> Any:
+        declared = trigger_definition(
+            {"primary": "revenue", "inference": native_inference(tuned())}, ["revenue"]
+        )
+        declared["exposures"][-1] = {
+            "name": "first_trigger",
+            "sql": "SELECT user_id, event_at AS timestamp, NULL AS group_id FROM events"
+            " WHERE event = 'trigger'",
+        }
+        with warehouse(event_rows(COHORT)) as (connection, folder):
+            return captured_look(
+                lambda: native(connection, folder, declared, source_snapshot_evidence=evidence()),
+                as_of=AS_OF,
+                views=[View.overall(), TRIGGERED],
+            )
+
+    return {
+        "naive_then_aware_cursor": cursors(noon, noon.replace(tzinfo=UTC)),
+        "exact_observational": summary_look(
+            [PURCHASE], lambda: plan("purchase", exact()), design=observed
+        ),
+        "asymptotic_observational": summary_look(
+            [REVENUE], lambda: plan("revenue", tuned()), design=observed
+        ),
+        "compliance_without_sequential_inference": attempt(
+            lambda: norm(AnalysisPlan(primary="purchase", compliance=uptake_policy()))
+        ),
+        "family_share_underflows": summary_look(
+            [PURCHASE, REVENUE],
+            lambda: AnalysisPlan(secondaries=("purchase", "revenue"), q=5e-324, inference=tuned()),
+        ),
+        "asof_over_segments": captured_look(
+            lambda: panel(
+                panel_rows(COHORT, "purchase", "country"),
+                [windowed(PURCHASE)],
+                plan("purchase", exact(segments=COUNTRIES)),
+            ),
+            as_of=AS_OF,
+            views=[View.asof(completion_policy=True)],
+        ),
+        "trigger_written_as_sql": attempt(by_sql),
+        "envelope": {
+            "counts_not_json": reopened(assignment_counts="{"),
+            "counts_as_a_list": reopened(assignment_counts="[45, 45]"),
+            "no_snapshot": reopened(sequential_snapshot=None),
+            "plan_version_4": reopened(decision_plan=plan_wire(wire_version=4)),
+            "plan_version_2": reopened(decision_plan=plan_wire(wire_version=2)),
+            "plan_turned_fixed": reopened(decision_plan=plan_wire(inference={"kind": "fixed"})),
+            "sequential_plan_on_moment_rows": frame_look(
+                lambda: replayed(
+                    [{**row, "decision_plan": saved["decision_plan"]} for row in fixed], [REVENUE]
+                ),
+                snapshot=None,
+            ),
+        },
     }
 
 
