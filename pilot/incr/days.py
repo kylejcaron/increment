@@ -81,21 +81,22 @@ def read_line(column: nw.Series, role: str) -> DayLine:
 
 
 def entry_days(column: nw.Series) -> np.ndarray | None:
-    """The day each unit entered as a number, a time of day dropped, for counting arms by day.
+    """The day each unit entered as a number, a time of day dropped, for counting arms by day. A
+    time with a zone counts on its day in UTC, as in a warehouse, and a text on the day it begins with.
 
     None where the column does not tell a day of every unit: the arm sizes are then checked in all.
     """
     if missing(column).any():
         return None
     if getattr(column.dtype, "time_zone", None):
-        column = column.dt.replace_time_zone(None)  # a day begins where the clock was
+        column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
     try:
         line = read_line(column, "exposed")
     except IncrError:
         return None
-    if line.kind == "numbers" and len(line.number) and np.abs(line.number).max() > MOST_DAYS:
+    if line.kind != "dates" and len(line.number) and np.abs(line.number).max() > MOST_DAYS:
         return None  # a time in seconds, say, within whose days an arm may be written at once
     return np.floor(line.number)
 

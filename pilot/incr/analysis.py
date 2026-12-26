@@ -12,7 +12,7 @@ from incr.metrics import Kinded, Metric
 from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
-from incr.sample_ratio import check_arms, off_plan
+from incr.sample_ratio import check_arms, off_plan, undated
 from incr.segments import skewed_segments, small_groups
 from incr.spec import Spec, Unsplit, check_names, now
 from incr.summary import Summary
@@ -89,9 +89,14 @@ def analyze(  # noqa: PLR0913
         before = None if previous is None else previous.look
         frozen = (freeze,) if isinstance(freeze, str) else tuple(freeze)
         look = _units.require("sequential", "look")
-        rows, notes, state = look(reading, spec, before, frozen)
-    if sizes.finding == "mismatch" and reading.arms.entered:  # a rollout in steps is one reason
-        notes = [*notes, off_plan(sizes)]
+        rows, notes, state, sizes = look(reading, spec, before, frozen, sizes)
+    if sizes.finding == "mismatch" and (reading.arms.entered or sizes.then):
+        notes = [
+            *notes,
+            off_plan(sizes, looks=spec.sequential is not None),
+        ]  # a rollout in steps is one reason
+    if reading.arms.entered == {} and sizes.log_e_value is not None:
+        notes = [*notes, undated(spec.exposed)]
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
         spec=spec,

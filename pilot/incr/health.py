@@ -20,7 +20,7 @@ from incr.days import day_labels, read_line
 from incr.design import Randomized, in_order, label
 from incr.errors import check_alpha, refuse
 from incr.reading import read, source_of
-from incr.sample_ratio import ALPHA, check_arms
+from incr.sample_ratio import ALPHA, check_arms, evidence_by_day, found_at
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
 from incr.spec import Given, Spec, unmeasured
@@ -42,6 +42,7 @@ SPARSE = 5  # planned units in an arm below which the test of a single look is o
 REASONS = UNTESTED | {  # the words of `Check.reason`
     "sparse_arms": f"an arm was planned fewer than {SPARSE} units, so the p-value is only rough",
     "not_recorded": "the source cannot tell, such as a table without unit=",
+    "not_dated": "no day of entry could be read, so only the arm sizes in all were checked",
     "no_trigger": "no trigger was declared",
     "silent_arm": "the trigger fires in some arms only, so it is part of the treatment",
     "not_certified": "the source does not say through when its events are complete",
@@ -60,7 +61,9 @@ class Check:
     # was seen; "warning": something is there that should not be; "unavailable": the question
     # stands and cannot be answered; "not_asked": nothing declared raises it
     p_value: float | None = None
-    reason: str | None = None  # why it is "unavailable", "not_asked" or a "warning"
+    reason: str | None = (
+        None  # why it is "unavailable", "not_asked" or a "warning", or what a test leaves open
+    )
     segment: str | None = None
     metric: str | None = None
     feed: str | None = None  # the source of events it is about
@@ -259,13 +262,16 @@ def by_day(
     beta = 1.0 + so_far, 1.0 + total - so_far
     lower, upper = special.betaincinv(*beta, tail), special.betainccinv(*beta, tail)
     drawn = Arms({}, shares=planned, scheme=getattr(spec.design, "scheme", None))
-    rows, tested = [], None
+    rows, most = [], None
+    if planned is not None:
+        shares = check_arms(replace(drawn, units=dict.fromkeys(labels, 1))).expected
+        by_arm = new[:, [labels.index(arm) for arm in shares]].T
+        most = np.maximum.accumulate(evidence_by_day(by_arm, shares)).tolist()
     for at, date in enumerate(day_labels(line, days)):
         held = dict(zip(labels, so_far[at].tolist(), strict=True))
-        now = check_arms(replace(drawn, units=held))
-        # The most evidence so far, as `incr.analyze` has it: a day that failed is not taken back.
-        if None in (tested and tested.p_value, now.p_value) or now.p_value < tested.p_value:
-            tested = now
+        tested = check_arms(replace(drawn, units=held))
+        if tested.reason is None:  # as in `incr.analyze`, a day that failed is not taken back
+            tested = replace(tested, log_e_value=most[at], finding=found_at(most[at]))
         for arm, name in enumerate(labels):
             some = bool(total[at, 0])
             rows.append(
@@ -300,7 +306,8 @@ def _tested(
     details["log_e_value"] = found.log_e_value
     if found.then:
         details["plainest"] = found.plainest
-    p, reason, failed = found.p_value, None, found.log_e_value >= -math.log(alpha)
+    reason = "not_dated" if arms.entered == {} else None
+    p, failed = found.p_value, found.log_e_value >= -math.log(alpha)
     if once:
         total = sum(found.counts.values())
         planned = {arm: share * total for arm, share in found.expected.items()}

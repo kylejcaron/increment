@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 from incr import health
 from incr.cells import Arms, Reading, Trigger
+from incr.sample_ratio import evidence_by_day
 from scipy import stats
 
 from .warehouse_support import connect
@@ -310,10 +311,17 @@ def test_every_view_of_one_rollout_says_the_same():
 def test_without_days_to_go_by_the_total_is_checked_as_before(days):
     data = RAMP if days is None else RAMP.with_columns(day=days)
     found = incr.analyze(data, STAGED.replace(exposed=None if days is None else "day"))
-    assert found.sample_ratio.finding == "consistent" and not found.notes
+    said = [] if days is None else ["entry_not_dated"]
+    assert (found.sample_ratio.finding, note_codes(found)) == ("consistent", said)
+    asked = STAGED.replace(exposed=None if days is None else "day")
+    assert health.check(data, asked).rows[0].reason == ("not_dated" if said else None)
+    parts = [incr.summarize(data.filter((pl.col("unit") < 100) == half), asked) for half in (0, 1)]
+    assert note_codes(incr.analyze(parts[0] + parts[1], asked)) == said
+    nothing_planned = asked.replace(design=incr.Randomized())
+    assert not note_codes(incr.analyze(data, nothing_planned))
     halves = STAGED.replace(exposed=None if days is None else "day", design=SOUND)
     off = incr.analyze(data, halves)
-    assert off.sample_ratio.finding == "mismatch" and not off.notes
+    assert (off.sample_ratio.finding, note_codes(off)) == ("mismatch", said)
 
 
 @pytest.mark.parametrize("zone", [None, "Asia/Tokyo"])
@@ -329,7 +337,44 @@ def test_only_whole_days_count(zone, text):
             one.with_columns(day=pl.col("day").dt.to_string("iso")) for one in (batches, ramp)
         )
     assert incr.analyze(batches, SPEC).sample_ratio.finding == "consistent"
-    assert incr.analyze(ramp, STAGED).sample_ratio.then == {"control": 1960, "treatment": 40}
+    found = incr.analyze(ramp, STAGED).sample_ratio
+    assert found.finding == "mismatch"
+    if text or zone is None:  # of a time with a zone the day is that in UTC
+        assert found.then == {"control": 1960, "treatment": 40}
+
+
+def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
+    """Each arm may have had any number between the two days' ends: the least evidence of all."""
+    rng = np.random.default_rng(12)
+    for shares in ({"a": 0.5, "b": 0.5}, {"a": 0.8, "b": 0.2}):
+        new = rng.integers(0, 12, (2, 6)) * [[1], [3]]
+        found, held = evidence_by_day(new, shares), new.cumsum(axis=1)
+        for day in range(6):
+            ends = held[:, min(day + 1, 5)]
+            ways = np.meshgrid(
+                *(np.arange(low, high + 1) for low, high in zip(held[:, day], ends, strict=True))
+            )
+            least = min(
+                math.log(e_value([int(a), int(b)], [*shares.values()]))
+                for a, b in zip(*(way.ravel() for way in ways), strict=True)
+            )
+            assert found[day] <= least + 1e-9  # a part of a unit may fit still better
+            assert found[day] >= least - 0.3
+
+
+@pytest.mark.parametrize("ahead", range(-11, 15))
+def test_a_job_that_writes_arm_by_arm_is_sound_on_every_clock(ahead):
+    """Control at 01:00 and treatment at 12:00 of one day, which in UTC may be two."""
+    treated = pl.col("unit") % 2 == 1
+    hours = pl.when(treated).then(12).otherwise(1) - ahead
+    data = pl.DataFrame({"unit": range(8000)}).with_columns(
+        y=pl.col("unit") % 7 + 1.0,
+        arm=pl.when(treated).then(pl.lit("treatment")).otherwise(pl.lit("control")),
+        day=pl.lit(DAY).cast(pl.Datetime) + pl.duration(days=pl.col("unit") // 400, hours=hours),
+    )
+    found = incr.analyze(data, SPEC).sample_ratio
+    assert (found.finding, found.then) == ("consistent", None)
+    assert {row.finding for row in health.by_day(data, SPEC).rows} == {"consistent"}
 
 
 def test_the_days_of_clusters_are_not_checked():

@@ -434,11 +434,11 @@ def test_arms_that_fit_in_all_and_did_not_at_first_say_when():
     )
     metric = incr.conversion("refunded", role="primary", better="lower")
     page = read(units, spec(metrics=[metric], sequential=incr.Sequential(method="exact")))
-    plain = "of the first 200 25% were 'old', planned 50%"
+    plain = "of the first 150 24.7% were 'old', planned 50%"
     assert plain in page.said["answer"]
     assert plain in page.said["checks"]
     assert (
-        "Of the first 200 old 200 50.0% 50.0% 50 (25.0%) new 200 50.0% 50.0% 150 (75.0%)"
+        "Of the first 150 old 200 50.0% 50.0% 37 (24.7%) new 200 50.0% 50.0% 113 (75.3%)"
         in (page.said["checks"])
     )
     even = read(table().filter(pl.col("arm").eq("old") | (pl.col("id") % 4 == 2)), spec())

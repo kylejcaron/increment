@@ -280,11 +280,11 @@ class UnitTable:
         return Arms(self.count(), clusters, unassigned=0, mixed=mixed, entered=entered)
 
     def _entered(self) -> dict[tuple[float, str], int] | None:
-        """`Arms.entered`, where the table has the column of when a unit entered."""
+        """`Arms.entered`: how many units of each arm entered on each day."""
         if self.names["exposed"] is None:
             return None
         if (number := entry_days(self.frame[self.names["exposed"]])) is None:
-            return None
+            return {}
         days, day = np.unique(number, return_inverse=True)
         counts = np.bincount(day * len(self.arms) + self.arm, minlength=len(days) * len(self.arms))
         return dict(zip(product(days.tolist(), self.arms), counts.tolist(), strict=True))

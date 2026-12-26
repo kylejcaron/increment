@@ -5,6 +5,7 @@ gives what the per-unit values worked out here, row by row in Python, give as a 
 definitions in YAML give what the same `Exposures` and `Spec` give when written by hand.
 """
 
+import json
 import math
 from collections import defaultdict
 from dataclasses import fields, replace
@@ -1737,10 +1738,11 @@ def test_the_arms_are_checked_day_by_day_in_every_source(con):
         assert [note.code for note in there.notes] == ["arms_off_plan"]
     alone = incr.analyze(table, **given).sample_ratio
     assert alone.finding == "consistent" and alone.then is None
-    # Days that are not known of every user, or not days, leave the check on the total.
+    # Days that are not known of every user, or not days, leave the check on the total, and it is told.
     for days in (table["at"].epoch_seconds(), ibis.ifelse(table["day"] > 0, table["at"], None)):
         found = incr.analyze(table.mutate(at=days), exposed="at", **given)
         assert found.sample_ratio == alone
+        assert [note.code for note in found.notes] == ["entry_not_dated"]
     shops = given | {"design": incr.Randomized(cluster="shop", allocation={"a": 0.9, "b": 0.1})}
     clustered = incr.analyze(table, exposed="at", **shops).sample_ratio
     assert clustered.clusters and clustered.then is None
@@ -1760,6 +1762,55 @@ def test_the_arms_are_checked_day_by_day_in_every_source(con):
     late = replace(said, start=date(2025, 3, 6))
     given["design"] = incr.Randomized(allocation={"a": 0.82, "b": 0.18})
     assert incr.analyze(late, **given).sample_ratio.finding == "consistent"
+
+
+def test_the_arms_of_triggered_units_are_checked_by_their_own_counts(con):
+    """The share rose from 2% to 18% among all, and is a tenth of those whose trigger fired."""
+    rows = [
+        {"id": f"{day}-{at}", "arm": "b" if at < (8 if day < 5 else 72) else "a", "day": day,
+         "fired": at < 5 or 72 <= at < 117}
+        for day in range(10) for at in range(400)
+    ]  # fmt: skip
+    ramp = pl.DataFrame(rows).with_columns(at=datetime(2025, 3, 1, 9) + pl.duration(days="day"))
+    con.create_table("ramped", ramp.to_arrow(), overwrite=True)
+    later = {"ts": pl.col("at") + pl.duration(hours=1)}
+    last = pl.DataFrame({"id": ["nobody"], "ts": [datetime(2025, 3, 20)]})
+    for name, some in (("fired", ramp.filter("fired")), ("used", ramp)):
+        events = pl.concat([some.select("id", **later), last])
+        con.create_table(f"ramped_{name}", events.to_arrow(), overwrite=True)
+    fired, used = (
+        measure.Events(con.table(f"ramped_{name}"), time="ts") for name in ("fired", "used")
+    )
+    log = incr.Exposures(
+        con.table("ramped"),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 1),
+        end=date(2025, 3, 10),
+        observed_through=date(2025, 3, 15),
+        measures={"n": measure.count(used)},
+        trigger=measure.occurred(fired),
+    )
+    given = {"control": "a", "metrics": [incr.mean("n")]}
+    given["design"] = incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent")
+    picked = ramp.filter("fired").with_columns(n=1.0)
+    (alone, *_), checks = (
+        incr.health.check(data, **given, **more).rows
+        for data, more in ((picked, {"arm": "arm"}), (log, {}))
+    )
+    (sizes,) = (row for row in checks if row.check == "triggered_arm_sizes")
+    assert (sizes.finding, sizes.p_value, sizes.details) == (
+        alone.finding,
+        alone.p_value,
+        alone.details,
+    )
+    assert sizes.details["units"] == {"a": 450, "b": 50} and sizes.finding == "consistent"
+    site = incr.sitewide.impact(log, **given).sample_ratio
+    assert (site.counts, site.finding, site.then) == ({"a": 450, "b": 50}, "consistent", None)
+    # Of all the units it is the same rollout as without a trigger, and is told so.
+    whole = incr.health.check(replace(log, trigger=None), **given).rows[0]
+    assert whole.finding == "mismatch"
 
 
 @pytest.mark.parametrize("method", ["exact", "asymptotic"])
@@ -1828,6 +1879,41 @@ def test_a_day_of_entry_is_one_in_utc_whatever_the_clock_of_the_session(con):
     assert stored.arms.entered == incr.summarize(table, spec).arms.entered
 
 
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("kind", ["zone", "date text", "time text", "label", "words", "flag"])
+def test_the_day_of_entry_is_read_alike_in_every_source(con, kind, staged):
+    """One arm is written at 01:00 and the other at 12:00 in Tokyo, which are two days in UTC."""
+    share = pl.when(pl.col("day") < 5).then(0.02).otherwise(0.18) if staged else pl.lit(0.1)
+    users = pl.DataFrame({"id": range(4000)}).with_columns(day=pl.col("id") // 400, y=1.0)
+    treated = pl.col("id") % 400 < share * 400
+    hours = pl.when(treated).then(12).otherwise(1)
+    local = datetime(2025, 3, 1) + pl.duration(days="day", hours=hours, minutes=pl.col("id") % 3)
+    said = {
+        "zone": local.dt.replace_time_zone("Asia/Tokyo"),
+        "date text": local.dt.date().cast(pl.String),
+        "time text": local.dt.to_string("%Y-%m-%d %H:%M"),
+        "label": pl.lit("d") + pl.col("day").cast(pl.String),
+        "words": pl.lit("soon"),
+        "flag": pl.lit(True),
+    }[kind]
+    users = users.with_columns(
+        said.alias("at"), arm=pl.when(treated).then(pl.lit("b")).otherwise(pl.lit("a"))
+    )
+    con.create_table("entry_kinds", users.to_arrow(), overwrite=True)
+    design = incr.Randomized(allocation={"a": 0.9, "b": 0.1})
+    spec = incr.Spec(
+        arm="arm", control="a", unit="id", exposed="at", metrics=[incr.mean("y")], design=design
+    )
+    here, there = (incr.analyze(data, spec) for data in (users, con.table("entry_kinds")))
+    assert here.sample_ratio == there.sample_ratio
+    assert [note.code for note in here.notes] == [note.code for note in there.notes]
+    told = kind in ("words", "flag")
+    assert ("entry_not_dated" in [note.code for note in here.notes]) == told
+    seen = staged and not told
+    assert here.sample_ratio.finding == ("mismatch" if seen else "consistent")
+    assert (here.sample_ratio.then is not None) == seen
+
+
 def test_a_look_checks_the_arms_of_users_whose_days_are_not_over(con):
     """What blocked at one look must not pass at the next: 2% treated, then 18%, a tenth in all."""
     ramp = pl.DataFrame(
@@ -1864,3 +1950,146 @@ def test_a_look_checks_the_arms_of_users_whose_days_are_not_over(con):
         assert row.n_control + row.n_treatment < sum(sizes.counts.values()) == 4000
         assert sizes.then == {"a": 1960, "b": 40}
         assert "allocation_mismatch" in found.decision.reasons
+
+
+# A look that blocked on the split
+
+
+def day_one(until, hours=(9, 17)):
+    """Users of one day: 2% treated in the morning, 18% in the afternoon, a tenth in all."""
+    rows = [
+        (f"{half}-{at:03}", "b" if at < (20 if half == 0 else 180) else "a", hour, 10.0 * half)
+        for half, hour in enumerate(hours)
+        for at in range(1000)
+    ]
+    users = pl.DataFrame(rows, schema=["id", "arm", "hour", "late"], orient="row")
+    noise = np.random.default_rng(3).normal(10.0, 1.0, len(users))
+    users = users.with_columns(
+        at=pl.lit(datetime(2025, 3, 1)) + pl.duration(hours="hour"),
+        y=pl.col("late") + noise,
+        z=pl.lit(1.0) + noise,
+    )
+    return users.filter(pl.col("hour") <= until)
+
+
+def as_frame(con, users):
+    return users
+
+
+def as_table(con, users):
+    return con.create_table("one_day", users.to_arrow(), overwrite=True)
+
+
+def as_log(con, users, last=date(2025, 3, 1)):
+    paid = users.select("id", "y", "z", at=pl.col("at") + pl.duration(minutes=5))
+    events = measure.Events(
+        con.create_table("one_paid", paid.to_arrow(), overwrite=True), time="at"
+    )
+    measures = {
+        name: measure.total(events, column, days=1) for name, column in (("y", "y"), ("z", "z"))
+    }
+    return incr.Exposures(
+        con.create_table("one_log", users.select("id", "arm", "at").to_arrow(), overwrite=True),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=date(2025, 3, 1),
+        observed_through=last,
+        measures=measures,
+    )
+
+
+ONE_DAY = {
+    "design": incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent"),
+    "sequential": incr.Sequential(method="asymptotic", expected_units=2000),
+    "metrics": [
+        incr.mean("y", role="primary", better="higher"),
+        incr.mean("z", role="guardrail", better="higher", margin_lift=0.5),
+    ],
+}
+
+
+def saved(look, tmp_path, change=None):
+    look.save(tmp_path / "look.json")
+    if change is not None:
+        body = json.loads((tmp_path / "look.json").read_text())
+        change(body["body"]["look"])
+        (tmp_path / "look.json").write_text(json.dumps(body))
+    return incr.load(tmp_path / "look.json")
+
+
+@pytest.mark.parametrize("first", [as_frame, as_table, as_log])
+def test_a_look_that_blocked_on_the_split_never_passes_again(con, tmp_path, first):
+    """However it is continued: by the end of the day the two halves lie as planned."""
+    names = {"control": "a"}
+    names |= {} if first is as_log else {"arm": "arm", "unit": "id", "exposed": "at"}
+    begun = incr.analyze(first(con, day_one(9)), **names, **ONE_DAY)
+    assert "allocation_mismatch" in begun.decision.reasons
+    # Without the first look nobody could know: the day fits.
+    whole = first(con, day_one(17))
+    assert incr.analyze(whole, **names, **ONE_DAY).decision.verdict == "pass"
+
+    def still_blocks(data, previous=begun, **given):
+        found = incr.analyze(data, previous=previous, **given)
+        sizes = found.sample_ratio
+        assert (sizes.finding, sizes.then) == ("mismatch", {"a": 980, "b": 20})
+        assert "allocation_mismatch" in found.decision.reasons
+        assert found.decision.verdict != "pass"
+        assert "arms_off_plan" in [note.code for note in found.notes]
+        return found
+
+    again = still_blocks(whole)  # later on the same day
+    still_blocks(whole, freeze="y")
+    still_blocks(whole, freeze=["y", "z"])
+    still_blocks(whole, saved(begun, tmp_path))
+    still_blocks(whole, saved(still_blocks(whole, saved(again, tmp_path)), tmp_path))
+    if first is as_log:
+        # Read as of a later day, a table that stops on the first is not complete on it.
+        with pytest.raises(IncrError) as refusal:
+            incr.analyze(as_log(con, day_one(17), date(2025, 3, 2)), previous=begun)
+        assert refusal.value.code == "changed_look"
+        more = pl.concat(
+            day_one(17).with_columns(
+                id=pl.lit(f"{day}-") + pl.col("id"), at=pl.col("at") + pl.duration(days=day)
+            )
+            for day in range(1, 8)
+        )
+        for last in (date(2025, 3, 2), date(2025, 3, 5), date(2025, 3, 8)):
+            still_blocks(as_log(con, pl.concat([day_one(17), more]), last))
+    else:
+        for other in (as_frame, as_table):  # the same units from another source
+            still_blocks(other(con, day_one(17)))
+        # The column of entry turned into something that tells no days, in the same order.
+        seconds = day_one(17).with_columns(pl.col("at").dt.epoch("s"))
+        still_blocks(first(con, seconds))
+        still_blocks(first(con, day_one(17).with_columns(at=pl.lit("d1"))))
+
+    # A file is no way round either: what it says of the arms is sealed.
+    whole = first(con, day_one(17))
+    kept = begun.look["arms"]
+    assert kept["units"] == {"a": 980, "b": 20}
+
+    def refused(change):
+        with pytest.raises(IncrError) as refusal:
+            incr.analyze(whole, previous=saved(begun, tmp_path, change))
+        assert refusal.value.code in ("changed_look", "unreadable")
+
+    refused(lambda look: look["arms"].update(evidence=-3.0))
+    refused(lambda look: look["arms"].update(evidence=None))
+    refused(lambda look: look["arms"].update(units={"a": 900, "b": 100}))
+    refused(lambda look: look.pop("arms"))
+
+
+def test_a_look_after_a_sound_one_is_as_if_it_were_the_first(con):
+    """What is carried on is evidence, and there was none."""
+    sound = day_one(17, hours=(9, 9))
+    first = incr.analyze(sound, arm="arm", control="a", unit="id", exposed="at", **ONE_DAY)
+    assert first.sample_ratio.finding == "consistent"
+    more = sound.with_columns(
+        id=pl.lit("later-") + pl.col("id"), at=pl.col("at") + pl.duration(days=1)
+    )
+    data = pl.concat([sound, more])
+    then = incr.analyze(data, previous=first)
+    alone = incr.analyze(data, arm="arm", control="a", unit="id", exposed="at", **ONE_DAY)
+    assert then.sample_ratio.finding == alone.sample_ratio.finding == "consistent"
+    assert then.sample_ratio.then is None and then.rows == alone.rows

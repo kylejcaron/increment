@@ -21,6 +21,7 @@ from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
 from incr.numerics import Ends, down, gap_skewness, nearest
 from incr.plan import beyond_margin, finished, first_test, select
+from incr.sample_ratio import SampleRatio, worst
 from incr.sequential.boundary import (
     ADMITTED,
     Boundary,
@@ -207,8 +208,10 @@ def look(
     spec: Spec,
     previous: Mapping[str, object] | None,
     freeze: Sequence[str],
-) -> tuple[list[Row], list[Note], dict[str, object]]:
-    """The rows of one look, its notes, and what the next look needs of it.
+    sizes: SampleRatio,
+) -> tuple[list[Row], list[Note], dict[str, object], SampleRatio]:
+    """The rows of one look, its notes, what the next look needs of it, and the check of the arm
+    sizes, which is the worst of this look, whose `sizes` is, and of those before.
 
     `previous` is what the look before kept; a metric in `freeze` keeps to the units of that look, as
     does one frozen before.
@@ -223,6 +226,7 @@ def look(
     if previous is not None:
         seen.check(previous)
         frozen = dict.fromkeys(freeze, previous["units"]) | previous["frozen"]
+        sizes = worst(sizes, previous["arms"])
     sums = _sums(reading.metrics, columns, group, (len(segments) + 1) * len(arms), frozen)
     tests, rate = _tests(spec, len(arms) - 1)
     metrics = {metric.name: metric for metric in reading.metrics}
@@ -252,7 +256,7 @@ def look(
     if encouraged:
         message = "a look compares the arms as assigned; the effect on takers has no such method"
         notes.append(Note("late_not_sequential", message))
-    return [cell.row for cell in cells], notes, seen.state(frozen)
+    return [cell.row for cell in cells], notes, seen.state(frozen, sizes), sizes
 
 
 def _final(
@@ -454,23 +458,25 @@ def _level_arms(
     never fewer units, that leaves the gap nearly symmetric. It follows from the units of this comparison
     and not from the plan, from which a segment may be far.
     """
-    sizes, notes = [arm.n for arm in cell.arms], []
+    sizes, cut, lent = [arm.n for arm in cell.arms], None, None
     larger, (small, large) = int(sizes[1] > sizes[0]), sorted(sizes)
     skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
     left_out = _left_out(large, comparable(skewness, small) / large)
     if len(left_out):
         kept = pair[0] | pair[1]
         kept[np.flatnonzero(pair[larger])[left_out]] = False
+        pair = [one & kept for one in pair]
         held = {name: columns[name][: len(kept)][kept] for name in cell.metric.columns}
         arms = group_moments(cell.metric, held, group_rows(pair[1][kept].astype(np.intp), 2))
         cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms))
         needed = math.ceil(sum(sizes) * (gap_skewness(skewness, small, large) / ADMITTED) ** 2)
         within = needed <= spec.sequential.expected_units
-        notes.append(_held_note(cell, skewness, sizes, needed, labels, within=within))
+        cut = _held_note(cell, skewness, sizes, needed, labels, within=within)
     if isinstance(cell.estimate, JointArms) and cell.estimate.flat is not None:
-        cell, note = _lend_spread(cell, columns, pair, labels)
-        notes += [note] if note else []
-    return cell, notes
+        cell, lent = _lend_spread(cell, columns, pair, labels)
+    if not isinstance(cell.estimate, JointArms) or cell.estimate.variance is None:
+        return cell, []  # its reason says why there is no verdict
+    return cell, [note for note in (cut, lent) if note]
 
 
 def _lend_spread(

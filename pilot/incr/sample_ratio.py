@@ -6,8 +6,10 @@ pilot/features/srm_health/method.md.
 """
 
 import math
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from itertools import accumulate
+from typing import Any
 
 from incr.cells import Arms, Note
 from incr.errors import refuse
@@ -72,8 +74,8 @@ def check_arms(arms: Arms) -> SampleRatio:
     change, unless the design names another scheme. Most others hold the counts nearer to the plan,
     where the test keeps still; quotas and changing shares move them off it, where it alarms.
 
-    Where the arms know the day each unit entered, the evidence is the most there was when any day
-    ended. A share that rose from 2% to 18% is 10% in all, and was not in the first days. The chance
+    Where the arms know the day each unit entered, the evidence is the most there was at the end of
+    any day (`evidence_by_day`). A share that rose from 2% to 18% is 10% in all, and was not in the first days. The chance
     that sound arms ever fail is the same, as the test holds at every number of units (§12.1).
     """
     clustered = arms.clusters is not None
@@ -86,10 +88,9 @@ def check_arms(arms: Arms) -> SampleRatio:
     if reason is None:
         evidence = _log_e_value(counts, expected)
         if arms.entered:
-            once = _plainest(arms.entered, expected)
-            if (most := _log_e_value(once, expected)) > evidence:
-                evidence, then = most, once
-        finding = "mismatch" if evidence >= -math.log(ALPHA) else "consistent"
+            evidence, once = _by_day(arms.entered, expected)
+            then = once if once != counts else None
+        finding = found_at(evidence)
     if finding != "mismatch":
         then = None
     return SampleRatio(
@@ -97,33 +98,94 @@ def check_arms(arms: Arms) -> SampleRatio:
     )
 
 
-def off_plan(sizes: SampleRatio) -> Note:
-    """What a mismatch means for the rows, and the ordinary way out of a rollout in steps."""
+def worst(now: SampleRatio, before: Mapping[str, Any]) -> SampleRatio:
+    """The check at a look, or what an earlier one found if that is worse: its `evidence` and the
+    `units` of each arm then. A look that blocked never passes later.
+    """
+    evidence, units = before["evidence"], before["units"]
+    if evidence is None or evidence <= (now.log_e_value or -math.inf):
+        return now
+    finding = found_at(evidence)
+    if now.log_e_value is None and finding != "mismatch":
+        return now
+    then = dict(units) if finding == "mismatch" and units != now.counts else None
+    return replace(now, finding=finding, reason=None, log_e_value=evidence, then=then)
+
+
+def off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
+    """What a mismatch means, and the ways out of a rollout in steps or a look taken too early."""
     message = (
         "no row can be trusted, whatever its interval says, as the arms do not have the planned "
         f"shares: {sizes.plainest}. If the share was raised on the way, leave out the users who "
         "came before it reached the planned one (start= of an Exposures, or a filter on the "
         "table), or give each share a plan of its own"
     )
+    if looks:
+        message += (
+            ". If a look was taken before the data of its day were complete, continue from the look "
+            "before it (previous=)"
+        )
     return Note("arms_off_plan", message, details={"units": dict(sizes.then or sizes.counts)})
 
 
-def _plainest(
+def undated(column: str | None) -> Note:
+    """That a share raised on the way would not be seen, as no day of entry could be read."""
+    named = "" if column is None else f" from {column!r}"
+    message = (
+        f"the day each user entered cannot be read{named}, so only the arm sizes in all were checked: "
+        "a share that was raised on the way would not be seen"
+    )
+    return Note("entry_not_dated", message)
+
+
+def found_at(evidence: float) -> str:
+    """The finding of a test that has this much evidence."""
+    return "mismatch" if evidence >= -math.log(ALPHA) else "consistent"
+
+
+def _by_day(
     entered: Mapping[tuple[float, str], int], shares: Mapping[str, float]
-) -> dict[str, int]:
-    """The units each arm had at the end of the day when the evidence was greatest. Within a day
-    one arm may be written before the other.
+) -> tuple[float, dict[str, int]]:
+    """The most evidence at the end of any day; and the units each arm had when, of the days that
+    fail, it lay furthest from the plan.
+    """
+    days = sorted({day for day, _ in entered})
+    new = [[entered.get((day, arm), 0) for day in days] for arm in shares]
+    by_day = evidence_by_day(new, shares)
+    so_far = zip(*(accumulate(row) for row in new), strict=True)
+    failed = [
+        dict(zip(shares, held, strict=True))
+        for held, evidence in zip(so_far, by_day, strict=True)
+        if found_at(evidence) == "mismatch"
+    ]
+    plainest = max(failed, key=lambda held: _log_e_value(held, shares), default={})
+    return max(by_day), plainest
+
+
+def evidence_by_day(new: Sequence[Sequence[int]], shares: Mapping[str, float]) -> list[float]:
+    """The evidence against the shares at the end of each day, from the units that entered on it: a
+    row for each arm.
+
+    A job may write one arm in the morning and the other at night, and on another clock those are two
+    days, so that one arm is always ahead. So before the last day an arm counts as anything from what
+    it had to what it had a day later, whatever speaks least against the plan. That is never more
+    than the evidence of the counts as they were, whose bound it keeps.
     """
     import numpy as np  # a saved result opens without them
     from scipy import special
 
-    days = sorted({day for day, _ in entered})
-    new = [[entered.get((day, arm), 0) for day in days] for arm in shares]
+    share = np.array([*shares.values()])[:, None]
     held = np.cumsum(np.array(new, dtype=np.int64), axis=1)
-    log_shares = np.log([*shares.values()])[:, None]
-    evidence = (special.gammaln(held + 1.0) - held * log_shares).sum(axis=0)
-    evidence -= special.gammaln(len(shares) + held.sum(axis=0))
-    return dict(zip(shares, held[:, np.argmax(evidence)].tolist(), strict=True))
+    low, high = held[:, :-1], held[:, 1:]
+    # Units at which an arm begins or ceases to fit; between two of them lies any number that fits all.
+    totals = np.concatenate([low / share, high / share])
+    least = np.full(low.shape[1], np.inf)
+    for counts in (low, *(np.clip(total * share, low, high) for total in totals)):
+        evidence = (special.gammaln(counts + 1.0) - counts * np.log(share)).sum(axis=0)
+        evidence += special.gammaln(len(share)) - special.gammaln(len(share) + counts.sum(axis=0))
+        least = np.minimum(least, evidence)
+    whole = dict(zip(shares, held[:, -1].tolist(), strict=True))
+    return [*least.tolist(), _log_e_value(whole, shares)]
 
 
 def _unchecked(arms: Arms, counts: Mapping[str, int]) -> str | None:

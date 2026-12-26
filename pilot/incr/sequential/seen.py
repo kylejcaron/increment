@@ -1,8 +1,9 @@
 """What a look has read, kept so that the next look can tell whether any of it changed.
 
 The guarantee of a sequence of looks rests on two things only: the plan was fixed before the first
-look, and units already read stay as they were, in the same places. Nothing else is kept: every look
-is given every unit, so nothing is carried on from one to the next (§5).
+look, and units already read stay as they were, in the same places. Every look is given every unit, so
+nothing else is carried on but the check of the arm sizes: users of one day who came after a look
+would hide what it found (§5).
 """
 
 import hashlib
@@ -15,13 +16,16 @@ from typing import NamedTuple, NoReturn
 import numpy as np
 
 from incr.errors import refuse
+from incr.sample_ratio import SampleRatio
 from incr.spec import Spec
 
 # Units behind each digest that is kept. A digest of one unit gives it away to whoever tries every id
 # and outcome; one of a thousand leaves too many to try, and still says about where a change is.
 BLOCK = 1000
 DAY = re.compile(r"\d{4}-\d\d-\d\d")  # how a date, a time stamp or its text begins
-KEPT = ("units", "frozen", "blocks", "digest")  # `frozen`: metric -> the units it keeps to
+KEPT = ("units", "frozen", "blocks", "arms", "digest")
+# `frozen`: metric -> the units it keeps to; `arms`: the most evidence at any look so far that the
+# arms are not of the planned sizes, and the units each had then
 
 
 class Seen(NamedTuple):
@@ -48,15 +52,16 @@ class Seen(NamedTuple):
         whole = json.dumps([self.spec.to_dict(), *kept], sort_keys=True)
         return dict(zip(KEPT, (*kept, hashlib.sha256(whole.encode()).hexdigest()), strict=True))
 
-    def state(self, frozen: Mapping[str, int]) -> dict[str, object]:
+    def state(self, frozen: Mapping[str, int], sizes: SampleRatio) -> dict[str, object]:
         """What to save with a look: plain data, and nothing of a single unit."""
         units = len(self.ids)
-        return self._sealed(units, dict(frozen), self._blocks(units))
+        arms = {"evidence": sizes.log_e_value, "units": dict(sizes.then or sizes.counts)}
+        return self._sealed(units, dict(frozen), self._blocks(units), arms)
 
     def check(self, before: Mapping[str, object]) -> None:
         """Refuse a table that does not begin with the units of an earlier look, unchanged (§5.3)."""
         try:
-            units, frozen, blocks, _ = kept = [before[name] for name in KEPT]
+            units, _, blocks, _, _ = kept = [before[name] for name in KEPT]
             sealed = self._sealed(*kept[:-1])
         except (KeyError, TypeError, ValueError):
             _refuse_file("unreadable", "a damaged look", "what it keeps of its units is damaged")

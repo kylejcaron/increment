@@ -141,9 +141,7 @@ class Summary:
             None if self.arms.unassigned is None else self.arms.unassigned + other.arms.unassigned,
             mixed=None,  # a unit may be in both, under two arms, and no sum shows it
             unchecked=self.arms.unchecked,
-            entered=None
-            if None in (self.arms.entered, other.arms.entered)
-            else _added(self.arms.entered, other.arms.entered),
+            entered=_entered(self.arms.entered, other.arms.entered),
         )
         fills = _added(self.fills, other.fills)
         control = self.control if self.control == other.control else None
@@ -185,6 +183,13 @@ def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dic
     for key, sums in other.items():
         found[key] = found[key] + sums if key in found else sums
     return found
+
+
+def _entered(one: Mapping | None, other: Mapping | None) -> dict | None:
+    """`Arms.entered` of both; no days are known where one of them has none to tell."""
+    if one is None or other is None:
+        return None
+    return _added(one, other) if one and other else {}
 
 
 def _added(one: Mapping, other: Mapping) -> dict:

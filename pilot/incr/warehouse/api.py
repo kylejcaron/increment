@@ -10,12 +10,13 @@ from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
 
 import ibis
+import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
 from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import RESERVED
-from incr.days import MOST_DAYS, ONE_IN
+from incr.days import MOST_DAYS, ONE_IN, entry_days
 from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
@@ -46,6 +47,8 @@ from incr.warehouse.units import (
     refuse_relabelled,
     without_nan,
 )
+
+MOST_COUNTED = 1_000_000  # rows of units by day and arm: with more, the days are none
 
 
 def schema(data: object) -> dict[str, str]:
@@ -224,8 +227,11 @@ class _UnitStatement:
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
-        if not clustered and (day := self.entry_day()) is not None:
+        day = None if clustered else self.entry_day()
+        self.dated = day is not None
+        if self.dated:
             days = units.group_by("arm", entered=day).aggregate(assigned=units.count())
+            days = days.limit(MOST_COUNTED)  # a text may be another for every unit
             parts.append(step("entered", days.mutate(part=ibis.literal("entered"))))
         for at, name in enumerate(self.by):
             split = units.mutate(segment=without_nan(units[f"value_{name}"]))
@@ -239,7 +245,9 @@ class _UnitStatement:
         raise NotImplementedError
 
     def entry_day(self) -> object | None:
-        """The day each unit entered as a number, for counting the arms by day; None: not known."""
+        """The day each unit entered, or a text or number that `entry_days` reads as one, for counting
+        the arms by day; None: no column says it.
+        """
         raise NotImplementedError
 
     def rows(self) -> tuple[pa.Table, Spec]:
@@ -255,10 +263,7 @@ class _UnitStatement:
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
-        self.entered = {
-            (row["entered"], label(row["arm"])): row["assigned"]
-            for row in parts["entered"].to_pylist()
-        }
+        self.entered = _entered(parts["entered"]) if self.dated else None
         self.segment_arms = {
             (name, segment_of(row[f"value_{name}"]), label(row["arm"])): row["assigned"]
             for at, name in enumerate(self.by)
@@ -411,12 +416,12 @@ class _UnitStatement:
         )
 
     def arms(self, word: str = "assigned") -> Arms:
-        clusters = "clusters" if word == "assigned" else "clusters_used"
-        entered = self.entered
-        if not entered or any(day is None for day, _ in entered):
-            entered = None
-        clusters = self.by_arm(clusters) if self.cluster else None
-        return Arms(self.by_arm(word), clusters, entered=entered)
+        """The units, and clusters, that were assigned, or with "used" those whose trigger fired; the
+        days of entry are known of the first alone.
+        """
+        every = word == "assigned"
+        clusters = self.by_arm("clusters" if every else "clusters_used") if self.cluster else None
+        return Arms(self.by_arm(word), clusters, entered=self.entered if every else None)
 
     def shown(self, day: date) -> bool:
         return True
@@ -481,17 +486,18 @@ class _LazyTable(_UnitStatement):
         self.facts = self._facts()
 
     def entry_day(self) -> object | None:
-        """As in `days.entry_days`, but text, which few tables here hold, gives none."""
         if self.spec.exposed is None:
             return None
         found = self.units.exposed
         if found.type().is_timestamp() or found.type().is_date():
             # In UTC: a session has a clock of its own, on which a cast would take the day.
-            return _day_number(local_day(self.query.instant(found), timedelta(0)))
+            return local_day(self.query.instant(found), timedelta(0))
+        if found.type().is_string():
+            return ibis.ifelse(found.like("____-__-__%"), found.left(10), found)
         if not found.type().is_numeric():
-            return None
+            return ibis.null("int64")
         fits = found.between(-MOST_DAYS, MOST_DAYS)
-        return ibis.ifelse(fits, found, ibis.null(found.type())).floor().cast("int64")
+        return ibis.ifelse(fits, found, ibis.null(found.type())).floor()
 
     def _facts(self) -> object:
         units = self.units
@@ -667,7 +673,7 @@ class _Exposed(_UnitStatement):
         return self.found.by_day(trend)
 
     def entry_day(self) -> object:
-        return _day_number(self.units.exposed_day)
+        return self.units.exposed_day
 
     def check(self) -> None:
         said, fact = self.data, self.fact
@@ -921,6 +927,14 @@ def site(data: Exposures, spec: Spec) -> tuple[Reading, dict[str, float], tuple[
     return read_site(data, spec)
 
 
-def _day_number(day: object) -> object:
-    """A date as the days since 1970, as `days.read_line` has it."""
-    return day.delta(ibis.literal(date(1970, 1, 1)), unit="day").cast("int64")
+def _entered(counts: pa.Table) -> dict[tuple[float, str], int]:
+    """`Arms.entered` from the units by day and arm; empty unless every one of them has a day."""
+    if not len(counts) or len(counts) == MOST_COUNTED:
+        return {}
+    days = entry_days(nw.from_native(counts["entered"], series_only=True))
+    if days is None:
+        return {}
+    rows = zip(
+        days.tolist(), counts["arm"].to_pylist(), counts["assigned"].to_pylist(), strict=True
+    )
+    return {(day, label(arm)): units for day, arm, units in rows}

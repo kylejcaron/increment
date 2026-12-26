@@ -175,15 +175,17 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 
 Units drawn, and read at every look by the unit's own test: the report has the table. Known-variance paths, 100,000 each, 56 plans (a mean and a 10% rate; 50%, 20%, 10%, 80% treated; lifts ±2% to ±50%): planned at 0.80, simulated 0.798 to 0.808.
 
-**Skewed values in unequal arms** (§2.4; `held/planned.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.796 to 0.993. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
+**Skewed values in unequal arms** (§2.4; `split/planned_came.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.790 to 0.992, with the larger arm cut by the units that came; by the planned shares it was within 0.009 of that. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
 
 | Values, treated, change | Units planned | Power | Planned without the skewness | Power |
 |---|---|---|---|---|
-| exponential, 10%, -50% | 940 | 0.989 | 600 | 0.796 |
-| exponential, 10%, +20% | 6,200 | 0.804 | 5,170 | 0.639 |
-| exponential, 5%, +50% | 3,140 | 0.826 | 2,460 | 0.390 |
-| revenue, 10%, +50% | 42,170 | 0.818 | 32,950 | 0.532 |
-| 10% rate, 10%, -20% | 29,280 | 0.812 | | |
+| exponential, 10%, -50% | 940 | 0.983 | 600 | 0.780 |
+| exponential, 10%, +20% | 6,200 | 0.803 | 5,170 | 0.631 |
+| exponential, 5%, +50% | 3,140 | 0.823 | 2,460 | 0.387 |
+| revenue, 10%, +50% | 42,170 | 0.820 | 32,950 | 0.531 |
+| 10% rate, 10%, -20% | 29,280 | 0.805 | | |
+
+**False alarms of that cut**, a look after every user to 3,000, the worst of two-sided and both one-sided tests. Units that come as planned, 5 to 90% treated (`split/plain.py`, 10,000 runs a case, standard error 0.22%): at most 4.7% at 0.05 and 1.0% at 0.01. Segments and experiments that lie otherwise than planned, 2 to 90% treated where 10 to 90% was planned, and 60/40 and 55/45 with their crossings (`split/split.py`, 72 cases, 4,000 runs each, standard error 0.34%): at most 5.5% and 1.1%.
 
 What the plan does not know, and which way it errs:
 - A decrease that multiplies every value shrinks the spread, which the plan does not count on (§2.2): 0.84 to 0.99 for 0.80, with skewed values and without.
