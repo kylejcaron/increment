@@ -3118,5 +3118,68 @@ def _directed_large_panel() -> Any:
     }
 
 
+@call(
+    "directed.wrong_arms_named",
+    "wrong keys from evaluate: the refusal names the keys returned and the treatments, in any order",
+)
+def _directed_wrong_arms_named() -> Any:
+    good = ComparisonResult(estimate=1.0)
+    three = {"C": (1.0, 2.0), "B": (2.0, 3.0), "A": (4.0, 5.0)}
+    out: dict[str, Any] = {}
+    for name, make in (
+        ("missing_one", lambda control, treatments: {treatments[0]: good}),
+        ("control_too", lambda control, treatments: dict.fromkeys((control, *treatments), good)),
+        ("unknown_too", lambda control, treatments: dict.fromkeys((*treatments, "Z"), good)),
+        ("none_of_them", lambda control, treatments: {}),
+    ):
+        experiment, reader = small(three)
+        try:
+            with reader:
+                run(experiment, reader, comparisons={"orders": [Returning(make)]})
+        except InvalidRequestError as error:
+            returned, _, asked = error.context["reason"].partition("!=")
+            out[name] = {
+                "code": error.code,
+                "returned": sorted(returned.split("'")[1::2]),
+                "asked": sorted(asked.split("'")[1::2]),
+            }
+    return out
+
+
+@call(
+    "directed.warehouse_decisions",
+    "definitions with a primary and a secondary: the decisions are those of a run without comparisons",
+)
+def _directed_warehouse_decisions() -> Any:
+    with warehouse() as (experiment, reader, _con):
+        baseline = run(experiment, reader, run_id="same")
+        result = run(experiment, reader, run_id="same", comparisons={"orders": [MannWhitney()]})
+    return {
+        "decisions_close": rounded(norm(baseline.decisions)) == rounded(norm(result.decisions)),
+        "families": len(result.decisions.families),
+        "verdict": rounded(norm(result.decisions.program)),
+        "comparison_rows": len(result.comparisons),
+    }
+
+
+@call(
+    "directed.conversion_on_several_days",
+    "a panel whose 0/1 column is 1 on several days of a unit: whole window and days, with and without",
+)
+def _directed_conversion_on_several_days() -> Any:
+    rows = [{**row, "paid": float(row["orders"] > 0)} for row in panel_rows()]
+    out: dict[str, Any] = {}
+    for name, views in (("overall", ()), ("with_days", (DAILY, ASOF))):
+
+        def go(request: Any, views: Any = views) -> list[str]:
+            experiment, reader = panel(rows, views=views, metrics=(PAID,))
+            with reader:
+                return brief(run(experiment, reader, comparisons=request))
+
+        out[name] = outcome(lambda go=go: go({"paid": [MeanDifferenceFromControl()]}))
+        out[f"{name}:without_comparisons"] = outcome(lambda go=go: go(None))
+    return out
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))
