@@ -1,8 +1,10 @@
 """The plain comparison: from two arms' moments to a cell whose cut gives a mean's, a ratio's or a
 conversion's row. Section numbers are those of pilot/features/plain/method.md.
 
-`cells` serves a whole reading, `compare` any two arms. The pieces other units call on their own
-moments are `mean_of`, `ratio_of`, `slope`, `adjusted_difference` and `balance_note`.
+`cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
+"cuped" before a section means pilot/features/cuped/method.md. The pieces other units call on their
+own moments are `mean_of`, `ratio_of`, `slope`, `adjusted_difference` and `balance_note`; one with
+an estimate of its own makes the same rows by `fault`, `apart`, `unavailable` and `unit_row`.
 """
 
 import math
@@ -16,25 +18,21 @@ from typing import NamedTuple
 
 from scipy import special
 
-from incr.cells import Cell, Effect, Key, Moments, Note, Reading, Row, Slice, Test
+from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test
 from incr.errors import OutOfRange, refuse
 from incr.exact import Conversions, Counts, difference, difference_p_value
 from incr.metrics import Metric
+from incr.moments import Moments, bernoulli, covariance, exact_mean, mean
 from incr.numerics import (
     LOG_LARGEST,
     UNIT,
     Ends,
-    bernoulli,
-    covariance,
     critical,
-    exact_mean,
     fieller_p_value,
     fieller_set,
     interval,
     lift_interval,
-    mean,
     near_flat,
-    nearest,
     p_value,
     root,
     welch_df,
@@ -69,13 +67,11 @@ class Estimate(NamedTuple):
 
 
 def cells(reading: Reading, metric: Metric) -> list[Cell]:
-    """A mean's, ratio's or conversion's cells: by day, then segment, then treatment arm."""
-    if metric.adjusted:
-        reason = "this release does not adjust for a covariate yet"
-        value, route = metric.name, "without covariate="
-        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
-    found = []
-    arms = sorted(arm for arm in reading.arms.units if arm != reading.control)
+    """A mean's, ratio's or conversion's cells, adjusted by its one covariate if it has it: by day,
+    then segment, then arm, each in the reading's order.
+    """
+    found, covariate = [], next(iter(metric.covariates), None)
+    arms = [arm for arm in reading.arms.units if arm != reading.control]
     for date, segment, arm in product(reading.dates or (None,), reading.segments or (None,), arms):
         control, treatment = (
             reading.moments.get(Slice(metric.name, one, segment, date))
@@ -83,7 +79,9 @@ def cells(reading: Reading, metric: Metric) -> list[Cell]:
         )
         key = Key(metric.name, arm, segment, date)
         exact = metric.method == "exact"
-        found.append(compare(key, metric.kind, control, treatment, exact=exact))
+        found.append(
+            compare(key, metric.kind, control, treatment, exact=exact, covariate=covariate)
+        )
     return found
 
 
@@ -94,27 +92,61 @@ def compare(
     treatment: Moments | None,
     *,
     exact: bool = False,
+    covariate: str | None = None,
 ) -> Cell:
     """The cell of two arms, from the moments of the outcome and, second, any denominator.
 
-    `kind` is "mean", "ratio" or "conversion"; a rate given as a "mean" never takes the exact test.
+    `kind` is "mean", "ratio" or "conversion"; a rate given as a "mean", or one with a covariate,
+    never takes the exact test. `covariate` names the column of the moments to adjust by.
     """
-    if control is None or treatment is None:
-        return _unavailable(key, "no_units")
-    if not control.n or not treatment.n:
-        # By segment, today reads the single value first: that cell leaves the family (segments 3.2).
-        lone = key.segment is not None and kind != "conversion" and 1 in (control.n, treatment.n)
-        return _unavailable(key, "too_few_units" if lone else "no_values")
+    return apart(
+        key, partial(_compare, key, kind, control, treatment, exact=exact, covariate=covariate)
+    )
+
+
+def apart(key: Key, build: Callable[[], Cell]) -> Cell:
+    """The cell `build` makes. A number no float can hold refuses the call; by segment it is the
+    row's reason, as one segment must not take the others with it.
+    """
+    if key.segment is None:
+        return build()
+    lost = unavailable(key, "not_representable")
+    try:
+        cell = build()
+    except OutOfRange:
+        return lost
+
+    def cut(test: Test) -> Row:
+        try:
+            return cell.cut(test)
+        except OutOfRange:
+            return lost.cut(test)
+
+    return replace(cell, cut=cut)
+
+
+def _compare(
+    key: Key,
+    kind: str,
+    control: Moments | None,
+    treatment: Moments | None,
+    *,
+    exact: bool,
+    covariate: str | None,
+) -> Cell:
+    counted = kind == "conversion" and covariate is None
+    if control is None or treatment is None or not control.n or not treatment.n:
+        return unavailable(key, fault(key, kind if counted else "mean", control, treatment))
     if control.units is not None:
         return _over_clusters(key, kind, control, treatment)
-    if kind != "conversion":
-        return _over_units(key, kind, control, treatment)
+    if not counted:
+        return _over_units(key, kind, control, treatment, covariate)
     if control.successes is None or treatment.successes is None:
         reason = "a conversion is tested on its counts, and this source gives only sums"
         route = f"metrics=[incr.mean({control.names[0]!r})] or a source with the counts"
         refuse("unsupported", field="metrics", value=key.metric, route=route, reason=reason)
     if not (_counts_agree(control) and _counts_agree(treatment)):
-        return _unavailable(key, "inconsistent_counts")
+        return unavailable(key, "inconsistent_counts")
     # From the counts alone, so that no rounding of the sums shows in the row (§3.3).
     control, treatment = (
         bernoulli(arm.names[0], arm.n, arm.successes) for arm in (control, treatment)
@@ -127,7 +159,21 @@ def compare(
     return replace(cell, cut=row, reason=None)  # the exact test needs no second unit
 
 
-def _unavailable(key: Key, reason: str, notes: tuple[Note, ...] = ()) -> Cell:
+def fault(key: Key, kind: str, control: Moments | None, treatment: Moments | None) -> str | None:
+    """Why two arms of units have no estimate, from their counts and mean denominators alone."""
+    if control is None or treatment is None:
+        return "no_units"
+    least, most = sorted((control.n, treatment.n))
+    if not least:
+        # By segment, today reads the single value first: that cell leaves the family (segments 3.2).
+        lone = key.segment is not None and kind != "conversion" and most == 1
+        return "too_few_units" if lone else "no_values"
+    if least < 2:
+        return "too_few_units"
+    return _denominator_fault(control, treatment) if kind == "ratio" else None
+
+
+def unavailable(key: Key, reason: str, notes: tuple[Note, ...] = ()) -> Cell:
     """The cell of a pair with nothing to show, whatever the test."""
     row = Row(key=key, method="welch", scale="diff", reason=reason)
     return Cell(key, lambda _: row, notes=notes, reason=reason if reason in COUNTED else None)
@@ -203,20 +249,28 @@ def residual_variance(moments: Moments, slope: Fraction, y: int = 0, x: int = 1)
 # Units assigned one by one (§3.1, §3.2, §4.1)
 
 
-def _over_units(key: Key, kind: str, control: Moments, treatment: Moments) -> Cell:
+def _over_units(
+    key: Key, kind: str, control: Moments, treatment: Moments, covariate: str | None = None
+) -> Cell:
     """The log ratio and the difference of two arms, each with its own Welch t."""
-    if min(control.n, treatment.n) < 2:
-        return _unavailable(key, "too_few_units")
-    notes, unresolved = (), False
-    if kind == "ratio":
-        if reason := _denominator_fault(control, treatment):
-            return _unavailable(key, reason)
-        unresolved = max(map(_denominator_error, (control, treatment))) > IMPRECISE
-        notes = _denominator_notes(key, control, treatment)
-    one, other = map(ratio_of if kind == "ratio" else mean_of, (control, treatment))
+    if reason := fault(key, kind, control, treatment):
+        return unavailable(key, reason)
+    arms, notes = (control, treatment), ()
+    one, other = raw = tuple(map(ratio_of if kind == "ratio" else mean_of, arms))
+    errors = tuple(map(denominator_error, arms)) if kind == "ratio" else ()
+    if covariate is not None:
+        x = control.names.index(covariate)
+        found = _adjusted(kind, arms, x)
+        if isinstance(found, str):
+            return unavailable(key, found)
+        one, other, errors = found
+        notes = tuple(filter(None, [balance_note(key, control, treatment, x)]))
+    if errors:
+        notes += _denominator_notes(key, control, treatment, errors)
+    unresolved = max(errors, default=0.0) > IMPRECISE
     df = control.n - 1, treatment.n - 1
     reason = None
-    if not (one.se or other.se):
+    if not any((one.se, other.se, one.log_se, other.log_se)):
         reason = "zero_variance"
     elif min(one.value, other.value) <= 0:
         reason = "nonpositive_mean"
@@ -225,21 +279,29 @@ def _over_units(key: Key, kind: str, control: Moments, treatment: Moments) -> Ce
     elif math.hypot(one.log_se, other.log_se) >= UNRELIABLE:
         reason = "unreliable_lift"
     if reason and (unresolved or not (one.se or other.se)):
-        return _unavailable(key, reason, notes)
+        return unavailable(key, reason, notes)
     known = Row(key=key, method="welch", reason=reason)
-    if reason != "nonpositive_mean" or kind == "ratio":  # defect 14: today such a mean loses these
+    # Today such a mean loses its counts and its arms' values (defect 14), by segment the values only.
+    if reason == "nonpositive_mean" and kind != "ratio":
+        if key.segment is not None:
+            known = replace(known, n_control=control.n, n_treatment=treatment.n)
+    else:
         counts = control.successes, treatment.successes
         known = replace(
             known,
             n_control=control.n,
             n_treatment=treatment.n,
-            control=float(one.value),
-            treatment=float(other.value),
+            control=float(raw[0].value),
+            treatment=float(raw[1].value),
             successes=counts if kind == "conversion" else None,
         )
-    log = None if reason else _estimate(_log(other.value / one.value), one.log_se, other.log_se, df)
-    diff = _estimate(_float(other.value - one.value), one.se, other.se, df)
-    return Cell(key, partial(_unit_row, known, log, diff), notes=notes)
+    log = (
+        None
+        if reason
+        else _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
+    )
+    diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
+    return Cell(key, partial(unit_row, known, log, diff), notes=notes)
 
 
 def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int]) -> Estimate:
@@ -247,14 +309,14 @@ def _estimate(point: float, se_one: float, se_other: float, df: tuple[int, int])
     return Estimate(point, se, welch_df(se_one, df[0], se_other, df[1]) if se else 0.0)
 
 
-def _log(ratio: Fraction) -> float:
+def log_ratio(ratio: Fraction) -> float:
     """The logarithm of a positive ratio, to full precision near 1 and past the floats."""
     if abs(ratio - 1) <= 0.5:
         return math.log1p(float(ratio - 1))
     return math.log(ratio.numerator) - math.log(ratio.denominator)
 
 
-def _float(value: Fraction) -> float:
+def as_float(value: Fraction) -> float:
     try:
         return float(value)
     except OverflowError:
@@ -262,16 +324,14 @@ def _float(value: Fraction) -> float:
         refuse("not_representable", field="metrics", value=math.inf, route=route)
 
 
-def _unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Row:
-    """The row of units assigned one by one; without `log` the lift is withheld (§6.1)."""
-    spent, tail = _spent(test), _tail(test)
+def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Row:
+    """The row of two Welch tests; without `log` the lift is withheld (§6.1)."""
+    spent, tail = test.spent(clustered=known.clusters is not None), test.tail
     lift, reason, difference = None, known.reason, _effect(diff, spent)
     if log is not None:
         point, lower, upper = lift_interval(*near_flat(log.point, log.se), log.df, tail)
-        if _opens(test):
-            lower, upper = (lower, None) if test.side == "greater" else (None, upper)
-            reason = "one_sided"
-        lift = Effect(point, log.se, log.df, lower, upper, 1.0 - spent)
+        reason = "one_sided" if test.opens else reason
+        lift = Effect(point, log.se, log.df, *test.shown(lower, upper), 1.0 - spent)
     known = replace(known, lift=lift, diff=difference, reason=reason)
     if log is None and test.scale == "lift" and test.null:
         # There is no lift to hold a relative margin against: today's p-value of 1, no verdict.
@@ -280,31 +340,16 @@ def _unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> R
         scale, shown, tested, null = "diff", difference, diff, test.null
     else:
         scale, shown, tested, null = "lift", lift, log, math.log1p(test.null)
+    if (
+        not tested.se
+    ):  # a covariate that explains the whole outcome leaves an error to the lift only
+        return replace(known, scale=scale, reason="zero_variance")
     rejected, direction = _verdict(((shown.lower, shown.upper),), test.null, test.side)
     p = p_value((tested.point - null) / tested.se, tested.df, test.side)
     return replace(known, scale=scale, p_value=p, rejected=rejected, direction=direction)
 
 
 # From a test to an interval
-
-
-def _opens(test: Test) -> bool:
-    """Whether the lift shows one end only: a selected one-sided row (§4.4)."""
-    return test.use == "selected" and test.side != "two-sided"
-
-
-def _spent(test: Test, *, clustered: bool = False) -> float:
-    """One minus the confidence of the interval shown: a one-sided test shows both its bounds.
-
-    A selected one spends the family's level on both sides together, except over clusters (§4.4).
-    """
-    halved = _opens(test) and not clustered
-    return test.level if test.side == "two-sided" or halved else 2.0 * test.level
-
-
-def _tail(test: Test) -> float:
-    """The chance beyond each end a row of units shows for its lift."""
-    return _spent(test) if _opens(test) else _spent(test) / 2.0
 
 
 def _effect(estimate: Estimate, spent: float) -> Effect:
@@ -348,7 +393,7 @@ def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) ->
         message = f"with {both} clusters in both arms, intervals can be too narrow"
         notes = (_note(key, "few_clusters", message, clusters=both),)
     if reason := _denominator_fault(control, treatment):
-        return _unavailable(key, reason, notes)
+        return unavailable(key, reason, notes)
     one, other = ratio_of(control), ratio_of(treatment)
     df = control.n - 1, treatment.n - 1
     known = Row(
@@ -361,7 +406,7 @@ def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) ->
         treatment=None if kind == "ratio" else _per_unit(treatment),
         reason="unsupported_construction" if kind == "ratio" else None,
     )
-    diff = _estimate(_float(other.value - one.value), one.se, other.se, df)
+    diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
     cut = partial(_cluster_row, known, one, other, min(df), diff)
     return Cell(key, cut, notes=notes)
 
@@ -375,29 +420,26 @@ def _cluster_row(
     known: Row, control: ArmValue, treatment: ArmValue, df: int, diff: Estimate, test: Test
 ) -> Row:
     """The row of clusters: a set of lifts by Fieller's method, a Welch interval for the diff."""
-    spent = _spent(test, clustered=True)
+    spent = test.spent(clustered=True)
     change, base = treatment.value - control.value, control.value
+    if base <= 0:  # a ruling of CORE.md: today shows a lift whose sign the arms' values contradict
+        reason = "nonpositive_mean"
+        if test.scale == "diff":
+            return _cluster_margin_row(replace(known, diff=_effect(diff, spent)), reason, test)
+        row = unit_row(replace(known, method="welch", reason=reason), None, diff, test)
+        return replace(row, reason=reason)  # also where the difference has no error
     var_base = Fraction(control.se) ** 2
     joint = change, base, var_base + Fraction(treatment.se) ** 2, var_base, -var_base
-    quantile = critical(spent / 2.0, df)
-    certain = base and not treatment.se and not (control.se and treatment.value)
+    quantile = critical(test.tail, df)
+    certain = not treatment.se and not (control.se and treatment.value)
     pieces = None if certain else _lifts_not_ruled_out(joint, quantile)
-    point = nearest(change / base) if base else None
-    lift, reason = _cluster_lift(point, df, pieces, spent, test)
-    known = replace(
-        known,
-        scale="lift" if lift else "diff",
-        lift=lift,
-        diff=_effect(diff, spent),
-        reason=reason or known.reason,
-    )
+    lift, reason = _cluster_lift(as_float(change / base), df, pieces, spent, test)
+    known = replace(known, lift=lift, diff=_effect(diff, spent), reason=reason or known.reason)
     if test.scale == "diff":
         return _cluster_margin_row(known, reason, test)
     if certain:
         return known
     rejected, direction = _verdict(pieces, test.null, test.side)
-    if direction and base < 0:  # a larger lift of a negative control is a smaller value
-        direction = "lower" if direction == "higher" else "higher"
     p = fieller_p_value(*joint, df, test.null, test.side)
     return replace(known, p_value=p, rejected=rejected, direction=direction)
 
@@ -410,17 +452,15 @@ def _lifts_not_ruled_out(joint: tuple[Fraction, ...], quantile: float) -> tuple[
 
 
 def _cluster_lift(
-    point: float | None, df: int, pieces: tuple[Ends, ...] | None, spent: float, test: Test
-) -> tuple[Effect | None, str | None]:
+    point: float, df: int, pieces: tuple[Ends, ...] | None, spent: float, test: Test
+) -> tuple[Effect, str | None]:
     """The lift with the ends its set has, if it is one piece, and why a number is missing."""
-    if point is None:
-        return None, "nonpositive_mean"
     if pieces is None:
         return Effect(point, None, float(df)), "zero_relative_variance"
     lower, upper = pieces[0] if len(pieces) == 1 else (None, None)
     reason = "disconnected_interval" if None in (lower, upper) else None
-    if reason is None and _opens(test):
-        lower, upper = (lower, None) if test.side == "greater" else (None, upper)
+    if reason is None and test.opens:
+        lower, upper = test.shown(lower, upper)
         reason = "one_sided"
     confidence = None if lower is None and upper is None else 1.0 - spent
     return Effect(point, None, float(df), lower, upper, confidence), reason
@@ -456,7 +496,7 @@ def _conversion_row(
     """The large-count row where the counts allow it at this level, else the exact test's."""
     x_c, n_c, x_t, n_t = counts
     least = min(x_c, n_c - x_c, x_t, n_t - x_t)
-    needed = max(DENSE[0], DENSE[1] * float(special.ndtri(_tail(test))) ** 4)
+    needed = max(DENSE[0], DENSE[1] * float(special.ndtri(test.tail)) ** 4)
     if exact or least < needed:
         return small(test)
     row = large(test)
@@ -477,7 +517,7 @@ def _exact_row(
         except OutOfRange:
             p = limit
         return replace(large, method="exact", p_value=p)
-    on_diff, spent = test.scale == "diff", _spent(test)
+    on_diff, spent = test.scale == "diff", test.spent()
     try:
         found = pair.cut(test.level, test.side, 0.0 if on_diff else test.null)
     except OutOfRange:  # one cell's counts, so the others of the call stand
@@ -538,7 +578,7 @@ def _denominator_fault(control: Moments, treatment: Moments) -> str | None:
     return "nonpositive_denominator" if least else "zero_denominator"
 
 
-def _denominator_error(moments: Moments) -> float:
+def denominator_error(moments: Moments) -> float:
     """The relative standard error of the mean denominator."""
     n = moments.n
     # Root by root, as today: at exactly the limit of IMPRECISE the last digit decides.
@@ -565,12 +605,14 @@ def _denominator_skew(moments: Moments) -> float | None:
     return cube / square / math.sqrt(square) if found - bound <= allowed else None
 
 
-def _denominator_notes(key: Key, control: Moments, treatment: Moments) -> tuple[Note, ...]:
+def _denominator_notes(
+    key: Key, control: Moments, treatment: Moments, errors: Sequence[float]
+) -> tuple[Note, ...]:
     """What makes a ratio's interval doubtful: a denominator's mean that is imprecise or skewed."""
     notes = []
-    error = {"control": _denominator_error(control), "treatment": _denominator_error(treatment)}
-    if max(error.values()) > IMPRECISE:
+    if max(errors) > IMPRECISE:
         message = "a mean denominator is imprecise, so the ratio's interval may be unreliable"
+        error = dict(zip(("control", "treatment"), errors, strict=True))
         notes.append(_note(key, "imprecise_denominator", message, **error))
     skew = {"control": _denominator_skew(control), "treatment": _denominator_skew(treatment)}
     if any(one is not None and one > SKEWED for one in skew.values()):
@@ -586,7 +628,7 @@ def _note(key: Key, code: str, message: str, **details: object) -> Note:
     return Note(code, message, key.metric, key.arm, key.segment, key.date, details)
 
 
-# One covariate, for the units that adjust by it
+# One covariate
 
 
 def slope(arms: Sequence[Moments], x: int, y: int = 0) -> float | None:
@@ -606,8 +648,70 @@ def adjusted_difference(
     """The difference of means less `theta` times the covariate's, with its Welch reference."""
     arms, by = (control, treatment), Fraction(theta)
     one, other = (exact_mean(arm, y) - by * exact_mean(arm, x) for arm in arms)
-    errors = (math.sqrt(_float(residual_variance(arm, by, y, x)) / arm.n) for arm in arms)
-    return _estimate(_float(other - one), *errors, (control.n - 1, treatment.n - 1))
+    errors = (math.sqrt(as_float(residual_variance(arm, by, y, x)) / arm.n) for arm in arms)
+    return _estimate(as_float(other - one), *errors, (control.n - 1, treatment.n - 1))
+
+
+def _adjusted(
+    kind: str, arms: tuple[Moments, Moments], x: int
+) -> tuple[ArmValue, ArmValue, tuple[float, ...]] | str:
+    """Both arms' values at one mean of the covariate, and the relative errors of a ratio's
+    denominators; or why there are none (cuped §3.1, §3.2, §10.1).
+
+    Each of the metric's columns loses its own slope times the covariate. The slopes count as
+    known; the common mean of the covariate is estimated too, and moves a log ratio.
+    """
+    if any(math.isnan(mean(arm, x)) for arm in arms):
+        return "missing_covariate"
+    slopes = [slope(arms, x, y) for y in range(2 if kind == "ratio" else 1)]
+    if slopes[0] is None:
+        return "constant_covariate"
+    if not all(map(math.isfinite, slopes)):
+        _held(None, arms[0].names[x])
+    slopes = list(map(Fraction, slopes))
+    n = [Fraction(arm.n) for arm in arms]
+    at = [exact_mean(arm, x) for arm in arms]
+    centre = (n[0] * at[0] + n[1] * at[1]) / sum(n)
+    tops, bottoms = [], []
+    for arm, mean_x in zip(arms, at, strict=True):
+        means = [exact_mean(arm, y) - by * (mean_x - centre) for y, by in enumerate(slopes)]
+        tops.append(means[0])
+        bottoms.append(means[1] if kind == "ratio" else Fraction(1))
+    if min(bottoms) <= 0:
+        return "nonpositive_denominator" if min(bottoms) else "zero_denominator"
+
+    def errors(*weights: tuple[Fraction, Fraction]) -> list[float]:
+        """Each arm's part of the error of a contrast, from its columns' weights there."""
+        # What the covariate weighs is the same in both arms: the slopes at the other arm's share.
+        parts = zip(slopes, *weights, strict=False)
+        shared = sum(by * (one * n[1] + other * n[0]) for by, one, other in parts) / sum(n)
+        return [
+            _error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)])
+            for arm, own in zip(arms, weights, strict=True)
+        ]
+
+    values = [top / bottom for top, bottom in zip(tops, bottoms, strict=True)]
+    on_diff = [(1 / b, -v / b) for v, b in zip(values, bottoms, strict=True)]
+    log_errors = [0.0, 0.0]
+    if min(tops) > 0:
+        log_errors = errors(*((1 / t, -1 / b) for t, b in zip(tops, bottoms, strict=True)))
+    one, other = map(ArmValue, values, errors(*on_diff), log_errors)
+    if kind != "ratio":
+        return one, other, ()
+    imprecision = []
+    for own, there in ((0, 1), (1, 0)):
+        moved = slopes[1] * n[there] / sum(n)  # by the other arm's part of the common mean
+        parts = _error_of(arms[own], [(1, 1), (x, -moved)]), _error_of(arms[there], [(x, moved)])
+        imprecision.append(math.hypot(*parts) / float(bottoms[own]))
+    return one, other, tuple(imprecision)
+
+
+def _error_of(moments: Moments, weights: Sequence[tuple[int, Fraction]]) -> float:
+    """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none."""
+    variance = sum(
+        a * b * Fraction(covariance(moments, i, j)) for (i, a), (j, b) in product(weights, repeat=2)
+    )
+    return _held(root(variance / moments.n), moments.names[weights[0][0]]) if variance > 0 else 0.0
 
 
 def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note | None:
@@ -617,7 +721,7 @@ def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note
     one, other = mean_of(control, x), mean_of(treatment, x)
     if not (one.se or other.se):
         return None
-    gap = _float(other.value - one.value)
+    gap = as_float(other.value - one.value)
     found = _estimate(gap, one.se, other.se, (control.n - 1, treatment.n - 1))
     p = p_value(found.point / found.se, found.df, "two-sided")
     if p >= UNBALANCED:

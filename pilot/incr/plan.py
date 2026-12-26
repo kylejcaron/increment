@@ -14,10 +14,8 @@ from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.numerics import down, p_value
 from incr.sample_ratio import UNDECLARED, SampleRatio
-from incr.spec import Spec
+from incr.spec import GOOD, Spec
 
-# The side a one-sided call tests -> the good side of a primary that declares none.
-GOOD = {"greater": "higher", "less": "lower"}
 EXACT = frozenset({"exact", "score"})  # the methods of a row whose test is the finite-sample one
 
 # The codes behind a verdict: the words of `Decision.reasons`.
@@ -51,8 +49,7 @@ def first_test(metric: Metric, spec: Spec, arms: int = 1, cells: int = 1) -> Tes
     """The test of a metric in one treatment arm, before anything is selected.
 
     Primaries share the level among themselves and over `arms`, the treatment arms with units;
-    `cells` is what a Bonferroni correction over segments divides any level by. Before there is
-    data, a solver asks with the arms it plans.
+    `cells` is what a Bonferroni correction over segments divides any level by.
     """
     whole_level = _by_segment(spec)
     if metric.role == "primary" and not whole_level:
@@ -73,6 +70,22 @@ def first_test(metric: Metric, spec: Spec, arms: int = 1, cells: int = 1) -> Tes
     if metric.better == "higher":
         return Test(level, "greater", -margin, scale, use)
     return Test(level, "less", margin, scale, use)
+
+
+def planned_test(metric: Metric, spec: Spec, arms: int = 1) -> Test:
+    """The test a metric is sized for, before there is data: `first_test`, but for a secondary.
+
+    That one is sized to be selected even if it is the only one to be (planning §4.1), a level at
+    which no row is cut first.
+    """
+    test = first_test(metric, spec, arms)
+    if metric.role != "secondary":
+        return test
+    members = arms * sum(one.role == "secondary" for one in spec.metrics)
+    level = _part("fdr", spec.fdr, 1, members)
+    if spec.sequential is not None:
+        level = min(level, spec.alpha)
+    return replace(test, level=level, use="alone")
 
 
 def _by_segment(spec: Spec) -> bool:
@@ -116,7 +129,7 @@ def _bonferroni_parts(spec: Spec, members: Sequence[Cell]) -> int:
     """How many tests of one metric share each level over segments (§3.2, segments §4.1)."""
     if spec.by is None or spec.segment_rule[0] != "bonferroni":
         return 1
-    if spec.trend == "cumulative":
+    if spec.trend is not None:
         return len({cell.key.segment for cell in members})
     return sum(cell.reason not in NEVER_MEMBER for cell in members)
 
@@ -198,10 +211,11 @@ def _first_cut(spec: Spec, cell: Cell, test: Test) -> Row:
 
 def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
     """The selected cell's row. Its p-value stays the one it was selected by, unless the exact test
-    gives this row, whose p-value belongs to its own interval (§3.3).
+    gives this row, whose p-value belongs to its own interval (§3.3). A row this level leaves without
+    an effect, as it can a quantile's, has none.
     """
     row = cell.cut(test)
-    if row.method in EXACT:
+    if row.method in EXACT or not (row.lift or row.diff):
         return row
     return replace(row, p_value=first.p_value, method=first.method)
 

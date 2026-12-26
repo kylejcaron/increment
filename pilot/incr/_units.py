@@ -13,14 +13,18 @@ from types import ModuleType
 from incr.errors import refuse
 
 # The word a user's option, design or data source goes by -> the module with its functions.
-UNITS = {"switchback": "incr.switchback"}
+UNITS = {
+    "covariate": "incr.cuped",
+    "quantile": "incr.quantiles",
+    "switchback": "incr.switchback.api",
+}
 
 # The names reached as `incr.<name>` -> their module, loaded at first use.
 NAMESPACES = {"switchback": "incr.switchback"}
 
-# What such a module may define, with the parameters it is called with (None: `solve` is settled
-# with planning.py). Each returns what CORE.md says; the types are in cells.py.
-FUNCTIONS: dict[str, tuple[str, ...] | None] = {
+# What such a module may define, with the parameters it is called with. Each returns what CORE.md
+# says; the types are in cells.py, and those of sizing in planning.py.
+FUNCTIONS: dict[str, tuple[str, ...]] = {
     "check": ("spec",),  # -> None, or a refusal
     "needs": ("metric", "spec", "schema"),  # -> Needs
     # -> list[Cell]. Called for each metric; the leading design's is called once more, with None for
@@ -29,8 +33,8 @@ FUNCTIONS: dict[str, tuple[str, ...] | None] = {
     "read": ("data", "spec", "needs"),  # needs: metric name -> Needs; -> Reading
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
     "look": ("reading", "spec", "previous"),  # -> (list[Row], state)
-    "solve": None,  # -> Plan
-    "baseline": ("data", "metric", "design"),  # -> Baseline
+    "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
+    "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by
     "load": ("saved",),  # what `to_dict` gave, with its kind -> the value
 }
 
@@ -38,11 +42,13 @@ FUNCTIONS: dict[str, tuple[str, ...] | None] = {
 def words(design: object, metrics: Iterable, sequential: object) -> list[str]:
     """The words a declaration uses without its data, the leading unit first.
 
-    One covariate is no word here: the core serves a number, and only data tells a category.
+    One covariate is no word here, unless its gaps are marked: the core serves a number, and only
+    data tells a category.
     """
     metrics = tuple(metrics)
     found = [design.kind, *(metric.kind for metric in metrics)]
-    found += ["covariate" for metric in metrics if len(metric.covariates) > 1]
+    several = (len(m.covariates) > 1 or m.covariate_missing == "indicator" for m in metrics)
+    found += ["covariate"] if any(several) else []
     found += [metric.prior.kind for metric in metrics if metric.prior is not None]
     found += [sequential.kind] if sequential is not None else []
     return list(dict.fromkeys(found))

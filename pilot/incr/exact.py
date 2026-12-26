@@ -19,6 +19,7 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
+from incr.cells import Test
 from incr.errors import refuse
 from incr.numerics import critical
 
@@ -59,9 +60,9 @@ class Conversions:
 
     def __init__(self, counts: Counts) -> None:
         self.counts = counts
-        self._searches: dict[tuple[str, float, float, float], _Search] = {}
+        self._searches: dict[tuple[str, float, float, float], Search] = {}
         # Two, because the test of a large lift cuts the interval of the control rate short.
-        self._window = lru_cache(maxsize=2)(partial(_Window, counts))
+        self._window = lru_cache(maxsize=2)(partial(Window, counts))
 
     def cut(self, level: float, side: str = "two-sided", null: float = 0.0) -> Lift:
         """The lifts not rejected at a level, spent on `side`, and the test of `null`.
@@ -115,7 +116,7 @@ class _Test:
 
     def __init__(self, pair: Conversions, level: float, side: str) -> None:
         self.pair, self.level, self.side = pair, level, side
-        self.tail = level / 2.0 if side == "two-sided" else level
+        self.tail = Test(level, side).tail
         self.beta = min(1e-6, level / 32.0)  # the chance the control rate is not in `rates`
         self.excess = 0.0
 
@@ -126,11 +127,11 @@ class _Test:
             _refuse("units", max(n_c, n_t), "metrics=[incr.mean(...)]")
         if self.beta < 1e-9 and n_c > 1:  # past what the beta quantile is accurate to
             self._refuse_level()
-        self.rates = _control_rates(x_c, n_c, self.beta)
+        self.rates = control_rates(x_c, n_c, self.beta)
         # A sum is known to its margin: where that fills the level only a ratio that the control
         # rate alone rules out can be rejected.
         by_control = self.side != "greater" and self._highest(ratio) < self.rates[0]
-        if self.tail - self.beta <= _margin(1, n_c, n_t) and not by_control:
+        if self.tail - self.beta <= rounding_margin(1, n_c, n_t) and not by_control:
             self._refuse_level()
 
     def _refuse_level(self) -> None:
@@ -157,7 +158,7 @@ class _Test:
         key = side, ratio, a, b
         search = self.pair._searches.get(key)
         if search is None:
-            search = self.pair._searches[key] = _Search(window, side, ratio, a, b)
+            search = self.pair._searches[key] = Search(window, side, ratio, a, b)
         upper, gap = search.run(window, self.beta, self.tail, settle=settle, ceiling=ceiling)
         self.excess = max(self.excess, 2.0 * gap if self.side == "two-sided" else gap)
         return min(1.0, self.beta + upper)
@@ -178,7 +179,7 @@ def _refuse(field: str, value: float, route: str) -> NoReturn:
     refuse("out_of_range", field=field, value=value, route=route, reason=reason)
 
 
-def _control_rates(x: int, n: int, beta: float) -> tuple[float, float]:
+def control_rates(x: int, n: int, beta: float) -> tuple[float, float]:
     """Clopper and Pearson's interval, a millionth wider for the error of the beta quantiles."""
 
     def widened(rate: float, way: float) -> float:
@@ -197,12 +198,12 @@ def _control_rates(x: int, n: int, beta: float) -> tuple[float, float]:
 # The tail of K = n_c X_t - n_t X_c, the difference of the two rates in whole numbers (§2.3)
 
 
-def _margin(terms: int, n_c: int, n_t: int) -> float:
+def rounding_margin(terms: int, n_c: int, n_t: int) -> float:
     """The rounding error allowed for in a sum of this many products of binomial numbers."""
     return (max(2048, n_c) + max(2048, n_t) + terms) * EPS
 
 
-class _Window:
+class Window:
     """P(K >= k) and P(K <= k) for control rates in [a, b], at the observed k.
 
     They are summed over the control counts such rates can give, and rounded up.
@@ -216,12 +217,12 @@ class _Window:
             first, last = _likely_counts(n_c, a, b)
         self.controls = np.arange(first, last + 1, dtype=np.int64)
         self.omitted = OMITTED * ((first > 0) + (last < n_c))
-        self.margin = _margin(self.controls.size, n_c, n_t)
+        self.margin = rounding_margin(self.controls.size, n_c, n_t)
         self.noise = self.omitted + 2.0 * self.margin  # the most a tail lies above the true one
         # No cache holds the window itself, so its vectors are freed the moment it is dropped.
         kept = KEPT_BYTES // self.controls.nbytes + 1
         thresholds = lru_cache(maxsize=2)(partial(_thresholds, counts, self.controls))
-        self._weights = lru_cache(maxsize=kept)(partial(_weights, self.controls, n_c))
+        self._weights = lru_cache(maxsize=kept)(partial(binomial_chances, self.controls, n_c))
         self._tails = lru_cache(maxsize=kept)(partial(_tails, thresholds, self.controls.size))
 
     def tail(self, side: str, q: float, p: float) -> float:
@@ -230,7 +231,7 @@ class _Window:
         return min(1.0, (total + self.omitted) + self.margin)
 
 
-def _weights(controls: np.ndarray, n: int, q: float) -> np.ndarray:
+def binomial_chances(controls: np.ndarray, n: int, q: float) -> np.ndarray:
     """The probability of each control count."""
     try:
         return special._ufuncs._binom_pmf(controls, n, q)  # not public, and `stats` is slow to load
@@ -294,7 +295,7 @@ def _likely_counts(n: int, a: float, b: float) -> tuple[int, int]:
 # The largest tail over the control rate (§2.4)
 
 
-class _Search:
+class Search:
     """Bounds on the largest tail for control rates in [a, b] at one ratio, split by split.
 
     Each piece of [a, b] has an upper bound and the piece with the largest is halved. The order of
@@ -302,7 +303,7 @@ class _Search:
     the bounds after each split are kept and another question reads them again.
     """
 
-    def __init__(self, window: _Window, side: str, ratio: float, a: float, b: float) -> None:
+    def __init__(self, window: Window, side: str, ratio: float, a: float, b: float) -> None:
         self.side, self.ratio = side, ratio
         at_a, at_b = self._tail(window, a, a), self._tail(window, b, b)
         self.best = max(at_a, at_b)
@@ -311,7 +312,7 @@ class _Search:
         self.steps = [self._bounds(window)]
 
     def run(
-        self, window: _Window, beta: float, level: float, *, settle: bool, ceiling: float
+        self, window: Window, beta: float, level: float, *, settle: bool, ceiling: float
     ) -> tuple[float, float]:
         """An upper bound on the largest tail, tight enough to compare beta plus it with `level`.
 
@@ -329,11 +330,11 @@ class _Search:
                 return upper, 0.0
         return upper, max(0.0, upper - lower)
 
-    def _tail(self, window: _Window, q: float, at: float) -> float:
+    def _tail(self, window: Window, q: float, at: float) -> float:
         """The tail at the control rate q and the treatment rate that goes with the rate `at`."""
         return window.tail(self.side, q, min(self.ratio * at, 1.0))
 
-    def _bound(self, window: _Window, s: float, e: float, at_s: float, at_e: float) -> float:
+    def _bound(self, window: Window, s: float, e: float, at_s: float, at_e: float) -> float:
         """An upper bound on the tail between s and e."""
         # The tail is monotone in each rate, so its value at the worst corner bounds it.
         worst = (s, e) if self.side == "greater" else (e, s)
@@ -352,11 +353,11 @@ class _Search:
         treatment = (counts.n_t * self.ratio) / room if room else math.inf
         return counts.n_c / (q * (1.0 - q)) + treatment
 
-    def _bounds(self, window: _Window) -> tuple[float, float]:
+    def _bounds(self, window: Window) -> tuple[float, float]:
         upper = min(1.0, max(-self.pieces[0][0], self.best))
         return upper, max(0.0, self.best - window.noise)
 
-    def _split(self, window: _Window) -> bool:
+    def _split(self, window: Window) -> bool:
         """Halve the piece with the largest bound; False when no float lies inside it."""
         _, s, e, at_s, at_e = self.pieces[0]
         middle = (s + e) / 2.0

@@ -8,10 +8,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from incr import mean as mean_metric
-from incr.cells import SIZE, Arms, Key, Moments, Reading, Slice, Test
+from incr.cells import SIZE, Arms, Key, Reading, Slice, Test
 from incr.compare import adjusted_difference, balance_note, cells, compare, slope
 from incr.errors import IncrError
-from incr.numerics import bernoulli, centred
+from incr.moments import Moments, bernoulli, centred
 from scipy import stats
 
 KEY = Key("m", "t")
@@ -142,7 +142,10 @@ def test_a_withheld_lift_leaves_the_difference_and_its_test(control, treatment, 
     assert (row.control is not None) is arms_shown
     guard = cell.cut(Test(0.05, "greater", -0.1))
     assert (guard.p_value, guard.rejected) == (1.0, None)  # no lift to hold a margin against
-    assert cell.cut(Test(0.05, "greater", -5.0, "diff")).rejected is True
+    margin = Test(0.05, "greater", -5.0, "diff")
+    assert cell.cut(margin).rejected is True
+    split = compare(Key("m", "t", "eu"), "mean", arm(control), arm(treatment)).cut(margin)
+    assert (split.n_control, split.n_treatment, split.control) == (size, size, row.control)
 
 
 ONE = arm([1.0])
@@ -235,21 +238,40 @@ def test_a_margin_in_the_metrics_units_over_clusters_has_a_verdict_and_no_p_valu
 SAME = np.full(8, 10.0)
 
 
-@pytest.mark.parametrize(
-    ("shift", "reason", "direction"),
-    [
-        (-9.0, None, "higher"),  # control -5, treatment -4: a lift below zero, a value above
-        (-ratio_by_hand(TOTALS[0], SIZES[0])[0] + 0.01, "disconnected_interval", None),
-    ],
-)
-def test_clusters_with_a_control_near_or_below_zero(shift, reason, direction):
-    cell = grouped(*cluster_arms(shift))
+def test_clusters_with_a_control_near_zero_do_not_settle_the_lift():
+    near = 0.01 - ratio_by_hand(TOTALS[0], SIZES[0])[0]
+    cell = grouped(*cluster_arms(near))
     row = cell.cut(Test(0.05))
-    assert (row.reason, row.rejected, row.direction) == (reason, True, direction)
-    assert (row.lift.point is None, row.p_value is None) == (False, False)
-    assert (row.lift.lower is None) is (reason is not None)
-    # "greater" asks about the lift: below zero in the first case, on both sides in the second.
+    assert (row.reason, row.rejected, row.direction) == ("disconnected_interval", True, None)
+    assert (row.lift.point is None, row.lift.lower) == (False, None)
+    # Lifts on both sides of the null reject it as a whole, never toward one side.
     assert cell.cut(Test(0.05, "greater")).rejected is False
+
+
+@pytest.mark.parametrize("shift", [-9.0, None])  # control -5, treatment -4; or control exactly 0
+@pytest.mark.parametrize("side", ["two-sided", "greater"])
+def test_clusters_with_a_control_at_or_below_zero_are_tested_on_the_difference(shift, side):
+    control, treatment = cluster_arms(shift or 0.0)
+    if shift is None:
+        control = (0.0 * SIZES[0], SIZES[0])
+    cell = grouped(control, treatment)
+    row = cell.cut(Test(0.05, side))
+    (c, se_c), (t, se_t) = ratio_by_hand(*control), ratio_by_hand(*treatment)
+    se, df = welch(se_c, 12, se_t, 9)
+    p = stats.t.sf((t - c) / se, df) * (2 if side == "two-sided" else 1)
+    assert (row.lift, row.scale, row.reason) == (None, "diff", "nonpositive_mean")
+    assert (row.diff.point, row.diff.df, row.p_value) == close((t - c, df, p))
+    assert (row.rejected, row.direction) == (True, "higher")
+    guard = cell.cut(Test(0.05, "greater", -0.1))
+    assert (guard.p_value, guard.rejected) == (1.0, None)
+    margin = cell.cut(Test(0.05, "greater", -0.1, "diff"))
+    assert (margin.p_value, margin.rejected, margin.reason) == (None, True, "nonpositive_mean")
+
+
+def test_clusters_all_alike_over_a_control_of_zero_show_the_difference_untested():
+    row = grouped((0.0 * SAME, SAME), (2.0 * SAME, SAME)).cut(Test(0.05))
+    assert (row.diff.point, row.lift, row.reason) == (2.0, None, "nonpositive_mean")
+    assert (row.diff.lower, row.p_value, row.rejected) == (None, None, None)
 
 
 def test_clusters_that_are_all_alike_show_a_lift_without_error():
@@ -260,16 +282,6 @@ def test_clusters_that_are_all_alike_show_a_lift_without_error():
         "zero_relative_variance",
     )
     assert (row.p_value, row.rejected, row.lift.df) == (None, None, 7)
-
-
-def test_clusters_with_a_control_of_zero_show_the_difference():
-    row = grouped((0.0 * SAME, SAME), cluster_arms()[1]).cut(Test(0.05))
-    assert (row.lift, row.scale, row.reason, row.rejected) == (
-        None,
-        "diff",
-        "nonpositive_mean",
-        True,
-    )
 
 
 # Conversions
@@ -416,22 +428,26 @@ def test_a_covariate_that_differs_between_the_arms_is_noted():
 # A whole reading
 
 
+NOISY = arm([1.0, 1.7])  # a lift no float holds at a strict level: without segments a refusal
+
+
 @pytest.mark.parametrize(
-    ("segment", "kind", "reason"),
+    ("segment", "kind", "arms", "reason", "counted"),
     [
-        ("eu", "mean", "too_few_units"),
-        ("eu", "ratio", "too_few_units"),
-        ("eu", "conversion", "no_values"),
-        (None, "mean", "no_values"),
+        ("eu", "mean", (ONE, NONE), "too_few_units", True),
+        ("eu", "ratio", (NONE, ONE), "too_few_units", True),
+        ("eu", "conversion", (ONE, NONE), "no_values", True),
+        (None, "mean", (ONE, NONE), "no_values", True),
+        ("eu", "mean", (NOISY, NOISY), "not_representable", False),
     ],
 )
-def test_one_value_against_none_leaves_the_family_only_by_segment(segment, kind, reason):
-    for pair_of in ((ONE, NONE), (NONE, ONE)):
-        cell = compare(Key("m", "t", segment), kind, *pair_of)
-        assert (cell.reason, cell.cut(Test(0.05)).reason) == (reason, reason)
+def test_a_segment_that_cannot_be_estimated_says_why(segment, kind, arms, reason, counted):
+    cell = compare(Key("m", "t", segment), kind, *arms)
+    assert cell.reason == (reason if counted else None)
+    assert cell.cut(Test(1e-6)).reason == reason
 
 
-def test_a_reading_gives_a_cell_per_segment_and_arm():
+def test_a_reading_gives_a_cell_per_segment_and_arm_in_its_own_order():
     held = {
         Slice("y", "a", "eu"): WHOLE,
         Slice("y", "b", "eu"): WHOLE,
@@ -443,10 +459,10 @@ def test_a_reading_gives_a_cell_per_segment_and_arm():
     rows = [cell.cut(Test(0.05)) for cell in cells(reading, mean_metric("y"))]
     found = [(row.key.segment, row.key.arm, row.reason) for row in rows]
     assert found == [
-        ("eu", "a", None),
         ("eu", "c", "no_units"),
-        ("us", "a", "no_values"),
+        ("eu", "a", None),
         ("us", "c", "no_units"),
+        ("us", "a", "no_values"),
     ]
 
 
@@ -462,7 +478,6 @@ READING = Reading((), control="c", arms=Arms({"c": 2, "t": 2}), moments={})
         ("too_few_clusters", lambda: grouped((SAME[:1], SAME[:1]), (SAME, SAME))),
         ("impossible_moments", lambda: compare(KEY, "ratio", IMPOSSIBLE, IMPOSSIBLE)),
         ("not_representable", lambda: pair().cut(Test(5e-324))),
-        ("unsupported", lambda: cells(READING, mean_metric("y", covariate="x"))),
         ("unsupported", lambda: compare(KEY, "conversion", WHOLE, WHOLE)),
         ("not_representable", lambda: pair("ratio", ys=[1e-300 * y for y in Y])),
     ],

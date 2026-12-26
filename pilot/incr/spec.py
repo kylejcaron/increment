@@ -21,8 +21,11 @@ from incr.errors import (
 )
 from incr.metrics import Metric, as_call, from_call, has_kind, written
 
-TRENDS = ("daily", "cumulative")
+# A row for every day: from that day's data alone; from all data up to it; or from the same, with a
+# unit counted only once its metric's window is over.
+TRENDS = ("daily", "cumulative", "completed")
 CORRECTIONS = ("fdr", "bonferroni", "none")
+GOOD = {"greater": "higher", "less": "lower"}  # the good side a one-sided `alternative` points to
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
 RELEASE = "0.1.dev0"  # what a saved file says wrote it
@@ -76,8 +79,7 @@ class Spec:
         """How segments are selected together: the correction, and the rate "fdr" is held at."""
         rate = 0.10 if self.segment_fdr is None else self.segment_fdr
         if self.trend is not None:  # rows of days are for watching: none is selected
-            cumulative = self.trend == "cumulative" and self.segment_correction == "bonferroni"
-            return "bonferroni" if cumulative else "none", rate
+            return self.segment_correction or "none", rate
         by_design = "none" if self.design.kind == "encouragement" else "fdr"
         if self.sequential is not None and self.sequential.method == "asymptotic":
             by_design = "bonferroni"
@@ -294,7 +296,7 @@ def _check_metrics(spec: Spec) -> None:
 def _check_plan(spec: Spec) -> None:
     """The side and the level against the roles."""
     margins = [m for m in spec.metrics or () if (m.margin_lift or m.margin_diff) is not None]
-    good = {"greater": "higher", "less": "lower"}.get(spec.alternative)
+    good = GOOD.get(spec.alternative)
     primaries = [m for m in spec.metrics or () if m.role == "primary"]
     for metric in primaries:  # one with a margin too, though its test has a side of its own
         if good and metric.better not in (None, good):
@@ -319,7 +321,9 @@ def _check_combinations(spec: Spec) -> None:
             route = " or ".join(written(metric, f"missing={word!r}") for word in ("refuse", "zero"))
             reason = "rows are per unit and day, and a unit is left out as a whole"
             refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
-    if spec.by and spec.trend == "cumulative" and spec.segment_correction == "fdr":
+        if spec.trend is not None:
+            _check_days(spec, metric)
+    if spec.trend is not None and spec.segment_correction == "fdr":
         route = "segment_correction='bonferroni' or without segment_correction="
         if spec.segment_fdr is not None:
             route = route.replace(" or", " without segment_fdr= or") + " and segment_fdr="
@@ -335,6 +339,22 @@ def _check_combinations(spec: Spec) -> None:
         _conflict("segment_fdr", spec.segment_fdr, route, reason)
     if spec.sequential is not None:
         _check_sequential(spec)
+
+
+def _check_days(spec: Spec, metric: Metric) -> None:
+    """What a metric with rows by day cannot have, whatever the source."""
+    limits = [name for name in ("cap", "floor") if getattr(metric, name) is not None]
+    if limits:
+        value, without = getattr(metric, limits[0]), " and ".join(f"{name}=" for name in limits)
+        route = f"{written(metric)} without {without} or without trend="
+        reason = "a limit is on a unit's whole total, not on its total up to a day"
+        refuse("unsupported", field=limits[0], value=value, route=route, reason=reason)
+    if metric.band is not None and metric.band[1] is None and spec.trend != "cumulative":
+        first = metric.band[0]
+        route = written(metric, f"band=({first}, <the first day left out>)")
+        route += " or trend='cumulative'"
+        reason = "a band without an end is never over"
+        refuse("unsupported", field="band", value=first, route=route, reason=reason)
 
 
 def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:

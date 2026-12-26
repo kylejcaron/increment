@@ -8,6 +8,7 @@ from narwhals.dependencies import is_ibis_table
 
 from incr import _units, compare
 from incr.cells import Cell, Needs, Reading
+from incr.days import small_days, with_arms
 from incr.design import Randomized, Sequential
 from incr.errors import refuse
 from incr.metrics import Metric, written
@@ -45,9 +46,11 @@ def analyze(  # noqa: PLR0913
 ) -> Result:
     """Compare every arm with control on each metric, and decide if the metrics have roles.
 
-    `data` is a polars, pandas or pyarrow table with one row per unit, or a `Summary`. The keywords
-    are those of `Spec`, whose defaults they take: `arm` is the column of arms and `control` the arm
-    the others are compared with. A `spec` holds them as one value; what it leaves out may be given.
+    `data` is a polars, pandas or pyarrow table with one row per unit, or per unit and
+    day when `date` names the column of days; a `Summary`; or for a switchback schedule a table of
+    its steps or events, which may lie in a warehouse. The keywords are those of `Spec`, whose
+    defaults they take: `arm` is the column of arms and `control` the arm the others are compared
+    with. A `spec` holds them as one value; what it leaves out may be given.
     """
     spec = _declared(
         data,
@@ -69,9 +72,12 @@ def analyze(  # noqa: PLR0913
         sequential=sequential,
     )
     _check_served(data, spec, previous)
-    reading = read(data, spec, _needs(data, spec))
+    own_read = _units.find(spec.design.kind, "read")  # a schedule's table has a shape of its own
+    reading = own_read(data, spec, {}) if own_read else read(data, spec, _needs(data, spec))
     cells = [cell for metric in reading.metrics for cell in _cells(reading, metric, spec)]
     rows, sizes = settle(spec, cells), check_arms(reading.arms)
+    if reading.dates:
+        rows = with_arms(rows, reading, spec)
     now = datetime.now(UTC).isoformat(timespec="seconds")
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
@@ -82,9 +88,11 @@ def analyze(  # noqa: PLR0913
             *reading.notes,
             *(note for cell in cells for note in cell.notes),
             *small_segments(rows),
+            *small_days(rows),
         ),
         provenance={"release": RELEASE, "created": now, "source": reading.source},
         backend=reading.backend,
+        unfilled=_units.find(spec.design.kind, "unfilled") or (),
     )
 
 
@@ -95,13 +103,16 @@ def summarize(
     by: str | Sequence[str] | None = None,
     **given: object,
 ) -> Summary:
-    """The summary of a table with one row per unit: what `analyze` needs once the rows are gone.
+    """The summary of a table of units, or of units and days: what `analyze` needs once the rows
+    are gone.
 
     It takes `analyze`'s spec or keywords, and in `by` one column or several: the summary then
     serves the analysis without `by` and the one by each of them. The table may be a part of the
     experiment, even one without its control: summaries of different units add up.
     """
     spec = _declared(data, spec, **given)
+    if _units.find(spec.design.kind, "read"):
+        _not_yet("design", spec.design.kind, "incr.analyze(<the table>, design=<the schedule>)")
     _check_served(data, spec)
     return summary_of(data, spec, by)
 
@@ -145,24 +156,21 @@ def _cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
 
 def _check_served(data: object, spec: Spec, previous: object = None) -> None:
     """Refuse, before any data is read, what no part of this version serves: the one place that does."""
-    if is_ibis_table(data):
-        _not_yet("data", "an Ibis table", "data=<the table in memory, such as .to_polars()>")
     if previous is not None:
         _not_yet("previous", "a result", "without previous=")
-    for name in ("sequential", "date", "trend"):
-        if getattr(spec, name) is not None:
-            _not_yet(name, getattr(spec, name), f"without {name}=")
+    if _units.find(spec.design.kind, "read"):
+        return  # it reads tables of its own, a warehouse's too, and its `check` has judged the rest
+    if is_ibis_table(data):
+        _not_yet("data", "an Ibis table", "data=<the table in memory, such as .to_polars()>")
+    if spec.sequential is not None:
+        _not_yet("sequential", spec.sequential, "without sequential=")
     if _served_by_none(spec.design.kind):
         _not_yet("design", spec.design.kind, "design=incr.Randomized(...)")
     for metric in spec.metrics or ():
-        if metric.band or _served_by_none(metric.kind):
+        if _served_by_none(metric.kind):
             _not_yet("metrics", metric.name, f"without {written(metric)}")
-        if metric.adjusted and _served_by_none("covariate"):
-            route = f"{written(metric)} without covariate="
-            _not_yet("covariate", ", ".join(metric.covariates), route)
-        for name in ("prior", "days"):
-            if getattr(metric, name) is not None:
-                _not_yet(name, getattr(metric, name), f"{written(metric)} without {name}=")
+        if metric.prior is not None:
+            _not_yet("prior", metric.prior, f"{written(metric)} without prior=")
 
 
 def _served_by_none(word: str) -> bool:

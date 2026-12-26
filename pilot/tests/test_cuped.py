@@ -1,0 +1,374 @@
+"""What a user notices of `covariate=`: the effect and its error, the gaps, and what costs a row.
+
+One number is checked against the delta method with numerical derivatives, several and categories
+against the dense matrices of the weighted regression.
+"""
+
+import math
+
+import incr
+import numpy as np
+import polars as pl
+import pytest
+from scipy import stats
+
+RNG = np.random.default_rng(7)
+N = 240
+ARM = np.array(["c", "a", "b"])[np.repeat([0, 1, 2], [100, 60, 80])]
+X, Z = RNG.normal(10.0, 2.0, N), RNG.normal(0.0, 1.0, N)
+PLAN = np.array(["free", "pro", "team"])[RNG.choice(3, N, p=[0.5, 0.3, 0.2])]
+Y = 5.0 + 0.8 * X + Z + 2.0 * (PLAN == "pro") + 0.9 * (ARM == "a") + RNG.normal(0.0, 1.0, N)
+W = 2.0 + 0.1 * X + RNG.normal(0.0, 0.3, N)
+TABLE = pl.DataFrame(
+    {
+        "arm": ARM,
+        "y": Y,
+        "w": W,
+        "x": X,
+        "z": Z,
+        "plan": PLAN,
+        "won": Y > np.median(Y),
+        "gap": pl.Series(np.where(Z > 1.2, np.nan, X)).fill_nan(None),
+        "hole": pl.Series([None if z > 1.2 else p for z, p in zip(Z, PLAN, strict=True)]),
+        "flat": np.full(N, 4.1),
+        "twice": 2.0 * X + 1.0,
+        "id": [f"u{i}" for i in range(N)],
+        "where": np.where(np.arange(N) % 2, "eu", "us"),
+    }
+)
+LIBRARIES = {
+    "polars": lambda table: table,
+    "pandas": lambda table: table.to_pandas(),
+    "pyarrow": lambda table: table.to_arrow(),
+}
+
+
+def analyze(*metrics, data=TABLE, **given):
+    return incr.analyze(data, metrics=metrics, **{"arm": "arm", "control": "c", **given})
+
+
+def numbers(result):
+    """Every number of every row, to compare two ways to the same answer."""
+    names = ("metric", "arm", "reason", "lift", "lift_lower", "lift_upper", "diff", "diff_lower")
+    names += ("diff_upper", "df", "p_value", "n_control", "control", "treatment")
+    found = [[getattr(row, name) for name in names[3:]] for row in result.rows]
+    return [[math.nan if one is None else one for one in row] for row in found]
+
+
+def same(one, other, rel=1e-9):
+    np.testing.assert_allclose(numbers(one), numbers(other), rtol=rel, atol=1e-11)
+
+
+def close(value, rel=1e-6):
+    return pytest.approx(value, rel=rel)
+
+
+# One number
+
+
+def by_derivatives(contrast, columns, arm):
+    """A contrast of two arms at one mean of the last column, and its error by the delta method.
+
+    The slopes are the ones that leave the plain difference of each column the least variance.
+    """
+    held = [np.array([column[ARM == a] for column in columns]) for a in ("c", arm)]
+    sizes = np.array([one.shape[1] for one in held])
+    cov = [np.cov(one) / n for one, n in zip(held, sizes, strict=True)]
+    slopes = (cov[0][:-1, -1] + cov[1][:-1, -1]) / (cov[0][-1, -1] + cov[1][-1, -1])
+
+    def at(means):
+        means = means.reshape(2, -1)
+        middle = sizes @ means[:, -1] / sizes.sum()
+        return contrast(*(means[:, :-1] - slopes * (means[:, -1:] - middle)))
+
+    means = np.concatenate([one.mean(axis=1) for one in held])
+    step = 1e-5 * np.eye(len(means))
+    slope = np.array([(at(means + h) - at(means - h)) / 2e-5 for h in step]).reshape(2, -1)
+    parts = [math.sqrt(g @ c @ g) for g, c in zip(slope, cov, strict=True)]
+    df = (parts[0] ** 2 + parts[1] ** 2) ** 2 / sum(
+        part**4 / (n - 1) for part, n in zip(parts, sizes, strict=True)
+    )
+    return at(means), math.hypot(*parts), df
+
+
+def value(means):
+    return means[0] / means[1] if len(means) > 1 else means[0]
+
+
+CONTRASTS = {
+    "lift": lambda one, other: math.log(value(other) / value(one)),
+    "diff": lambda one, other: value(other) - value(one),
+}
+
+
+@pytest.mark.parametrize("scale", CONTRASTS)
+@pytest.mark.parametrize(
+    ("metric", "columns"),
+    [
+        (incr.mean("y", covariate="x"), [Y, X]),
+        (incr.ratio("y", "w", covariate="x"), [Y, W, X]),
+        (incr.conversion("won", covariate="x"), [(Y > np.median(Y)) * 1.0, X]),
+    ],
+    ids=["mean", "ratio", "conversion"],
+)
+def test_one_number_is_adjusted_for_as_the_delta_method_says(metric, columns, scale):
+    for row in analyze(metric).rows:
+        point, se, df = by_derivatives(CONTRASTS[scale], columns, row.arm)
+        half = stats.t.isf(0.025, df) * se
+        ends = np.array([point, point - half, point + half])
+        ends = np.expm1(ends) if scale == "lift" else ends
+        shown = [getattr(row, scale + end) for end in ("", "_lower", "_upper")]
+        assert shown == close(ends)
+        held = [columns[0][row.arm == ARM].mean(), columns[0][ARM == "c"].mean()]
+        if metric.kind != "ratio":  # the arms keep their plain averages
+            assert [row.treatment, row.control] == close(held)
+
+
+# Several numbers, and categories
+
+
+def by_matrices(jacobian, outcomes, columns):
+    """The weighted regression with every matrix written out: HC2 and Bell and McCaffrey's df.
+
+    `jacobian(means)` gives the contrast and its derivative by outcome and arm.
+    """
+    arms = np.array([ARM == a for a in ("c", "a", "b")]).T.astype(float)
+    n = arms.sum(axis=0)
+    root = np.sqrt(arms @ (1.0 / (n * (n - 1.0))))
+    design = np.column_stack([arms, columns])
+    inverse = np.linalg.pinv(root[:, None] * design) * root
+    centre = columns.mean(axis=0)
+    middle = np.column_stack([np.eye(3), np.tile(centre, (3, 1))])
+    fits = [inverse @ y for y in outcomes]
+    point, weights = jacobian(np.array([middle @ one for one in fits]))
+    rest = np.eye(N) - design @ inverse
+    shrink = np.sqrt(np.diag(rest))
+    parts, traces, squares = np.zeros(N), 0.0, 0.0
+    for y, one, weight in zip(outcomes, fits, weights, strict=True):
+        influence = weight @ middle @ inverse / shrink
+        # The common mean of the covariates is estimated from the same units.
+        parts += influence * (y - design @ one)
+        within = columns - arms @ (arms.T @ columns / n[:, None])
+        parts += weight.sum() / N * (within @ one[3:])
+        spread = influence[:, None] * (rest @ rest.T) * influence
+        traces, squares = traces + np.trace(spread), squares + (spread * spread).sum()
+    return point, math.sqrt(parts @ parts), traces**2 / squares
+
+
+def derivative(scale, at):
+    """The contrast of arm `at` with the first, and its derivative by outcome and arm."""
+
+    def jacobian(means):
+        found = np.zeros_like(means)
+        for arm, sign in ((0, -1.0), (at, 1.0)):
+            top, bottom = means[0, arm], means[1, arm] if len(means) > 1 else 1.0
+            own = (1 / top, -1 / bottom) if scale == "lift" else (1 / bottom, -top / bottom**2)
+            found[:, arm] = sign * np.array(own[: len(means)])
+        return CONTRASTS[scale](means[:, 0], means[:, at]), found
+
+    return jacobian
+
+
+LEVELS = np.column_stack([PLAN == "pro", PLAN == "team"]).astype(float)
+SEEN = np.where(Z > 1.2, 0.0, X)
+
+
+@pytest.mark.parametrize("scale", CONTRASTS)
+@pytest.mark.parametrize("outcome", ["mean", "ratio"])
+@pytest.mark.parametrize(
+    ("covariate", "rule", "columns"),
+    [
+        (["x", "z"], "refuse", [X, Z]),
+        ("plan", "refuse", [LEVELS]),
+        (["x", "plan", "z"], "refuse", [X, LEVELS, Z]),
+        ("gap", "indicator", [SEEN, Z > 1.2]),
+        ("hole", "indicator", [LEVELS * (Z <= 1.2)[:, None], Z > 1.2]),
+        (["gap", "hole"], "indicator", [SEEN, LEVELS * (Z <= 1.2)[:, None], Z > 1.2]),
+    ],
+    ids=["numbers", "category", "both", "gap", "gap in a category", "gaps of both"],
+)
+def test_several_are_one_regression_of_all_arms(covariate, rule, columns, outcome, scale):
+    given = {"covariate": covariate, "covariate_missing": rule}
+    metric = incr.mean("y", **given) if outcome == "mean" else incr.ratio("y", "w", **given)
+    outcomes = [Y] if outcome == "mean" else [Y, W]
+    rows = {row.arm: row for row in analyze(metric).rows}
+    if covariate == ["gap", "hole"]:  # a gap both share is told by one column
+        assert {row.reason for row in rows.values()} == {"redundant_covariates"}
+        return
+    for at, arm in ((1, "a"), (2, "b")):
+        found = by_matrices(derivative(scale, at), outcomes, np.column_stack(columns).astype(float))
+        half = stats.t.isf(0.025, found[2]) * found[1]
+        ends = np.array([found[0], found[0] - half, found[0] + half])
+        ends = np.expm1(ends) if scale == "lift" else ends
+        assert [getattr(rows[arm], scale + end) for end in ("", "_lower", "_upper")] == close(ends)
+        assert (rows[arm].n_control, rows[arm].n_treatment) == (100, (ARM == arm).sum())
+        shown = [value([one[ARM == own].mean() for one in outcomes]) for own in ("c", arm)]
+        assert [rows[arm].control, rows[arm].treatment] == close(shown)
+
+
+METRICS = {
+    "number": incr.mean("y", covariate="x"),
+    "ratio": incr.ratio("y", "w", covariate="x"),
+    "several": incr.mean("y", covariate=["x", "plan", "z"]),
+}
+
+
+@pytest.mark.parametrize("metric", METRICS.values(), ids=METRICS)
+def test_the_answer_does_not_depend_on_how_the_table_is_written(metric):
+    want = analyze(metric)
+    for library in LIBRARIES.values():
+        same(analyze(metric, data=library(TABLE)), want)
+    same(analyze(metric, data=TABLE.sample(fraction=1.0, shuffle=True, seed=3)), want)
+    moved = TABLE.with_columns(x=1e6 + pl.col("x") / 8.0, plan=pl.lit("the ") + pl.col("plan"))
+    same(analyze(metric, data=moved), want)
+    assert numbers(analyze(incr.mean("y", covariate=["x"]))) == numbers(analyze(METRICS["number"]))
+
+
+def test_a_segment_is_adjusted_on_its_own_units():
+    for covariate in ("x", ["x", "plan"]):
+        metric = incr.mean("y", covariate=covariate)
+        split = analyze(metric, by="where", segment_correction="none")
+        for where in ("eu", "us"):
+            rows = [row for row in split.rows if row.segment == where]
+            alone = analyze(metric, data=TABLE.filter(pl.col("where") == where))
+            assert [row.diff_lower for row in rows] == close(
+                [row.diff_lower for row in alone.rows], 1e-9
+            )
+
+
+# Gaps
+
+
+def test_a_gap_is_filled_as_the_rule_says_or_costs_the_row():
+    gap = np.where(Z > 1.2, np.nan, X)
+    by_hand = {"zero": np.nan_to_num(gap), "mean": np.where(Z > 1.2, np.nanmean(gap), gap)}
+    for rule, column in by_hand.items():
+        for others in ([], ["z"]):
+            metric = incr.mean("y", covariate=["gap", *others], covariate_missing=rule)
+            table = TABLE.with_columns(gap=pl.Series(column))
+            filled = analyze(incr.mean("y", covariate=["gap", *others]), data=table)
+            found = analyze(metric)
+            same(found, filled)
+            assert [note.code for note in found.notes] == ["covariate_filled"]
+    for covariate in ("gap", ["gap", "z"], "hole"):
+        result = analyze(incr.mean("y", covariate=covariate, name="lost"), incr.mean("y"))
+        assert [row.reason for row in result.rows] == ["missing_covariate"] * 2 + [None] * 2
+
+
+def test_a_unit_without_an_outcome_is_left_out_with_its_covariates():
+    lost = TABLE.with_columns(y=pl.when(pl.col("z") < 1.0).then("y"))
+    for covariate in ("x", ["x", "plan"]):
+        for make in (incr.mean, lambda y, **given: incr.ratio(y, "w", **given)):
+            found = analyze(make("y", covariate=covariate, missing="skip"), data=lost)
+            same(found, analyze(make("y", covariate=covariate), data=lost.drop_nulls("y")))
+
+
+# What costs a row
+
+
+LONE = TABLE.filter((pl.col("arm") != "b") | (pl.int_range(pl.len()) == N - 1))
+FEW = TABLE.group_by("arm", maintain_order=True).head(9)
+NEAR = TABLE.with_columns(w=pl.col("z") + 0.3 * pl.col("x") - 2.5)
+SPLIT = TABLE.with_columns(site=pl.col("arm").replace_strict({"c": 1.0, "a": 2.0, "b": 2.0}))
+FEWER = pl.int_range(pl.len()).is_in([0, 1, 2, 100, 101, 170])  # two or more, but one unit in "b"
+RARE = TABLE.with_columns(plan=pl.when(FEWER).then(pl.lit("few")).otherwise("plan"))
+MINUS = TABLE.with_columns(y=pl.when(pl.col("arm") == "b").then(-1.0 - pl.col("y")).otherwise("y"))
+LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w"))
+
+
+@pytest.mark.parametrize(
+    ("metric", "data", "reasons"),
+    [
+        (incr.mean("y", covariate="flat"), TABLE, ["constant_covariate"] * 2),
+        (incr.mean("y", covariate=["x", "twice"]), TABLE, ["redundant_covariates"] * 2),
+        (incr.mean("y", covariate="id"), TABLE, ["rare_category"] * 2),
+        (incr.mean("y", covariate=["x", "z"]), FEW, ["too_many_covariates"] * 2),
+        (incr.mean("y", covariate="x"), LONE, [None, "too_few_units"]),
+        (incr.mean("y", covariate=["x", "z"]), LONE, [None, "too_few_units"]),
+        (incr.ratio("y", "w", covariate="x"), LOW, [None, "nonpositive_denominator"]),
+        (incr.ratio("y", "w", covariate=["x", "z"]), LOW, [None, "nonpositive_denominator"]),
+        (incr.ratio("y", "w", covariate=["x", "plan"]), NEAR, ["unreliable_lift"] * 2),
+        (incr.mean("y", covariate=["x", "site"]), SPLIT, ["redundant_covariates"] * 2),
+        (incr.mean("y", covariate="plan"), RARE, ["rare_category"] * 2),
+        (incr.ratio("y", "w", covariate=["x", "z"]), MINUS, [None, "nonpositive_mean"]),
+    ],
+)
+def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, data, reasons):
+    result = analyze(metric, incr.mean("z", name="other"), data=data)
+    assert [row.reason for row in result.rows if row.metric == metric.name] == reasons
+    lost = [row for row in result.rows if row.metric == metric.name and row.reason]
+    assert {row.diff for row in lost} == {None} and {row.finding for row in lost} == {"unavailable"}
+    assert "u7" not in repr(result)  # nor does a note print what a column holds
+
+
+def test_a_secondary_that_cannot_be_adjusted_stays_in_its_family():
+    lost = incr.mean("y", covariate="flat", name="lost", role="secondary")
+    result = analyze(incr.mean("y", covariate="x", role="secondary"), lost)
+    assert [row.selected for row in result.rows] == [True, False, None, None]
+
+
+def test_a_mean_that_adjusting_takes_below_zero_leaves_the_difference():
+    moved = TABLE.with_columns(y=pl.col("y") - 13.9)
+    for covariate in ("x", ["x", "z"]):
+        row = analyze(incr.mean("y", covariate=covariate), data=moved).rows[1]
+        whole = analyze(incr.mean("y", covariate=covariate)).rows[1]
+        assert (row.lift, row.reason, row.scale) == (None, "nonpositive_mean", "diff")
+        assert row.diff_upper == close(whole.diff_upper, 1e-9)
+
+
+# Notes and refusals
+
+
+def test_what_a_reader_should_know_is_noted():
+    moved = TABLE.with_columns(x=pl.col("x") + 1.5 * (pl.col("arm") == "a"))
+    for covariate in ("x", ["x", "z"]):
+        (note,) = analyze(incr.mean("y", covariate=covariate), data=moved).notes
+        assert (note.code, note.arm) == ("covariate_imbalance", "a")
+    (note,) = analyze(incr.mean("y", covariate=["x", "flat"])).notes
+    assert (note.code, note.details["covariates"]) == ("constant_covariate", ["flat"])
+    same(analyze(incr.mean("y", covariate=["x", "z", "flat"])), analyze(METRICS_XZ))
+
+
+def test_a_ratio_is_doubted_for_its_adjusted_denominator():
+    result = analyze(incr.ratio("y", "w", covariate="x"), data=NEAR)
+    columns = [Y, NEAR["w"].to_numpy(), X]
+    for note in (one for one in result.notes if one.code == "imprecise_denominator"):
+        for at, arm in enumerate(("control", "treatment")):
+            mean, se, _ = by_derivatives(lambda *arms, at=at: arms[at][1], columns, note.arm)
+            assert note.details[arm] == close(se / mean)
+    assert {one.arm for one in result.notes if one.code == "imprecise_denominator"} == {"a", "b"}
+
+
+METRICS_XZ = incr.mean("y", covariate=["x", "z"])
+MARKED = incr.mean("y", covariate="gap", covariate_missing="indicator")
+HALVES = incr.Randomized(allocation={"c": 1, "a": 1}, scheme="independent")
+LOOKS = {"sequential": incr.Sequential(method="asymptotic"), "design": HALVES}
+
+
+@pytest.mark.parametrize("metric", [METRICS_XZ, MARKED], ids=["several", "marked"])
+@pytest.mark.parametrize(
+    "given",
+    [
+        LOOKS,
+        {"design": incr.Encouragement(uptake="z")},
+        {"design": incr.Randomized(cluster="where")},
+    ],
+    ids=["looks", "encouragement", "clusters"],
+)
+def test_several_beside_what_they_do_not_serve_are_refused_before_any_data(metric, given):
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.Spec(metrics=[metric], **given)
+    assert raised.value.field == "covariate" and "covariate" in raised.value.route
+
+
+def test_a_summary_serves_one_number_and_nothing_else():
+    same(
+        incr.analyze(
+            incr.summarize(TABLE, metrics=[METRICS["ratio"]], arm="arm", control="c"), control="c"
+        ),
+        analyze(METRICS["ratio"]),
+    )
+    for metric in (METRICS_XZ, MARKED, incr.mean("y", covariate="plan")):
+        with pytest.raises(incr.Unsupported) as raised:
+            incr.summarize(TABLE, metrics=[metric], arm="arm", control="c")
+        assert raised.value.route

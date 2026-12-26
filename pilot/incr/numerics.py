@@ -1,11 +1,10 @@
-"""Numbers shared by every estimator: exact sums, tails and quantiles, intervals, rounding outward.
+"""Numbers shared by every estimator: tails and quantiles, intervals, rounding outward.
 
 Section numbers are those of pilot/features/plain/method.md.
 """
 
 import math
 import sys
-from collections.abc import Mapping
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 from functools import partial
@@ -14,8 +13,7 @@ from typing import NoReturn
 import numpy as np
 from scipy import special
 
-from incr.cells import Moments, exact_sum
-from incr.errors import InternalError, refuse
+from incr.errors import refuse
 
 DIGITS = 80  # decimal digits of a root before it is rounded to a float
 UNIT = 2.0**-53  # half the spacing of floats at 1
@@ -80,78 +78,6 @@ def root(variance: Fraction) -> float | None:
         return scaled_root(variance) or None
     except OverflowError:
         return None
-
-
-def share(alpha: float, parts: int) -> float:
-    """The largest float not above alpha / parts: a level split evenly; refused when that is 0."""
-    found = down(Fraction(alpha) / parts)
-    if not found:
-        reason = f"split into {parts} parts it is below the smallest number"
-        route = "alpha=<a larger level>"
-        refuse("out_of_range", field="alpha", value=alpha, route=route, reason=reason)
-    return found
-
-
-# Sums and moments (§1.4)
-
-
-@np.errstate(over="ignore", invalid="ignore")
-def centred(
-    columns: Mapping[str, np.ndarray],
-    *,
-    third: bool = False,
-    successes: int | None = None,
-    units: int | None = None,
-    clipped: tuple[int, int] | None = None,
-) -> Moments:
-    """The moments of one group's columns, in order; `third` adds the second column's c3."""
-    values = [np.asarray(column, dtype=float) for column in columns.values()]
-    n = len(values[0]) if values else 0
-    if any(len(column) != n for column in values):
-        raise InternalError("the columns of one group differ in length")
-    ref = tuple(exact_sum(column.tolist()) / n if n else 0.0 for column in values)
-    residuals = [column - at for column, at in zip(values, ref, strict=True)]
-    c2 = [[0.0] * len(ref) for _ in ref]
-    for i, one in enumerate(residuals):
-        for j in range(i + 1):
-            c2[i][j] = c2[j][i] = exact_sum((one * residuals[j]).tolist())
-    c3 = exact_sum((residuals[1] * residuals[1] * residuals[1]).tolist()) if third else None
-    return Moments(
-        tuple(columns),
-        n,
-        ref,
-        tuple(exact_sum(column.tolist()) for column in residuals),
-        tuple(map(tuple, c2)),
-        None if c3 is None or math.isnan(c3) else c3,
-        successes,
-        units,
-        clipped,
-    )
-
-
-def bernoulli(name: str, n: int, successes: int) -> Moments:
-    """The moments of n zeros and ones from their exact counts (§3.3)."""
-    ref = successes / n
-    c1 = float(successes - n * Fraction(ref))
-    c2 = float(Fraction(successes * (n - successes), n)) + (c1 / math.sqrt(n)) ** 2
-    return Moments((name,), n, (ref,), (c1,), ((c2,),), successes=successes)
-
-
-def mean(moments: Moments, column: int = 0) -> float:
-    """A column's mean, as a float."""
-    return moments.ref[column] + moments.c1[column] / moments.n
-
-
-def exact_mean(moments: Moments, column: int = 0) -> Fraction:
-    """A column's mean, exact in the sums held: use it wherever two means are subtracted."""
-    return Fraction(moments.ref[column]) + Fraction(moments.c1[column]) / moments.n
-
-
-def covariance(moments: Moments, one: int = 0, other: int = 0) -> float:
-    """The sample covariance (n - 1) of two columns, or one column's variance, never negative."""
-    size = math.sqrt(moments.n)
-    left = moments.c2[one][other] - (moments.c1[one] / size) * (moments.c1[other] / size)
-    return (max(left, 0.0) if one == other else left) / (moments.n - 1)
 
 
 def welch_df(se_one: float, df_one: float, se_other: float, df_other: float) -> float:

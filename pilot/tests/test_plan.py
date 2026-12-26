@@ -10,9 +10,9 @@ from fractions import Fraction
 import pytest
 from incr import conversion, mean
 from incr.cells import Arms, Cell, Effect, Key, Row
-from incr.design import Encouragement, Randomized
+from incr.design import Encouragement, Randomized, Sequential
 from incr.errors import IncrError
-from incr.plan import decide, first_test, select, settle
+from incr.plan import decide, first_test, planned_test, select, settle
 from incr.sample_ratio import check_arms
 from incr.spec import Spec
 from scipy import stats
@@ -105,6 +105,37 @@ def test_the_test_a_role_gets(metric, given, asked, expected):
     assert test.level == close(expected[0])
 
 
+LOOKS = {
+    "design": Randomized(allocation={"c": 1, "t": 1}, scheme="independent"),
+    "sequential": Sequential(method="exact"),
+}
+
+
+@pytest.mark.parametrize(
+    ("metric", "given", "arms", "expected"),
+    [
+        (TWO[2], {}, 1, (0.05, "two-sided", 0.0)),  # 0.10 over two secondaries
+        (TWO[2], {"fdr": 0.3}, 3, (0.05, "two-sided", 0.0)),
+        (TWO[2], {"fdr": 0.3, "alternative": "less"}, 1, (0.15, "less", 0.0)),
+        (TWO[2], {"fdr": 0.3} | LOOKS, 1, (0.05, "two-sided", 0.0)),  # never above alpha
+        (TWO[2], {"fdr": 0.02} | LOOKS, 1, (0.01, "two-sided", 0.0)),
+        (UP, {}, 3, (0.05 / 3, "two-sided", 0.0)),
+        (KEEP, {}, 3, (0.05, "greater", -0.05)),
+    ],
+)
+def test_the_test_a_metric_is_sized_for(metric, given, arms, expected):
+    """A secondary is sized to be selected when it is the only one that is."""
+    others = [mean("s2", role="secondary")] if metric.role == "secondary" else []
+    test = planned_test(metric, Spec(metrics=[metric, *others], **given), arms)
+    assert (test.level, test.side, test.null) == (close(expected[0]), *expected[1:])
+
+
+def test_a_rate_too_small_to_divide_is_refused_before_there_is_data():
+    with pytest.raises(IncrError) as refused:
+        planned_test(FOUR[0], Spec(metrics=FOUR, fdr=5e-324))
+    assert (refused.value.code, refused.value.field) == ("out_of_range", "fdr")
+
+
 def test_a_divided_level_never_spends_more_than_alpha():
     for parts in range(1, 60):
         test = first_test(UP, Spec(metrics=[UP]), parts)
@@ -169,6 +200,16 @@ def test_a_selected_row_keeps_the_p_value_it_was_selected_by_unless_it_is_exact(
         key, lambda test: Row(key=key, method=method, lift=Effect(1.0), p_value=p[test.use])
     )
     assert settle(Spec(metrics=FOUR[:1]), [only])[0].p_value == shown
+
+
+def test_a_selected_row_that_its_stricter_level_withholds_has_no_p_value():
+    """A quantile's error depends on the level, so it can be shown at one and withheld at another."""
+    key = Key("a", "t")
+    shown = Row(key=key, method="z", lift=Effect(1.0), p_value=0.001, rejected=True)
+    withheld = Row(key=key, method="z", scale="diff", reason="unreliable_lift")
+    only = Cell(key, lambda test: withheld if test.use == "selected" else shown)
+    (row,) = settle(Spec(metrics=FOUR[:1]), [only])
+    assert (row.p_value, row.reason, row.finding) == (None, "unreliable_lift", "unavailable")
 
 
 def test_a_margin_over_clusters_is_selected_by_the_t_value_its_row_does_not_show():
@@ -279,10 +320,12 @@ def test_an_arm_without_a_value_still_takes_its_share_of_a_primary():
     assert level(settle(Spec(metrics=[UP]), cells)[0]) == close(0.025)
 
 
-def test_days_by_segment_divide_over_the_segments_of_every_day():
-    cells = [cell("up", 1.0, segment="x", date=1), cell("up", 1.0, segment="y", date=2)]
-    rows = settle(Spec(metrics=[UP], **CORRECTED, **DAYS), cells)
-    assert [level(row) for row in rows] == close([0.025, 0.025])
+@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
+def test_days_by_segment_divide_over_the_segments_of_every_day(trend):
+    """Two segments, however many days each has rows for."""
+    cells = [cell("up", 1.0, segment=at, date=day) for at, day in (("x", 1), ("x", 2), ("y", 2))]
+    rows = settle(Spec(metrics=[UP], **CORRECTED, **DAYS | {"trend": trend}), cells)
+    assert [level(row) for row in rows] == close([0.025] * 3)
 
 
 def test_which_p_values_must_hold_at_stricter_levels():

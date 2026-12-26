@@ -15,6 +15,9 @@ from typing import NamedTuple
 
 import incr
 import numpy as np
+import pandas as pd
+import polars as pl
+import pyarrow as pa
 import pytest
 from incr import (
     Encouragement,
@@ -26,16 +29,19 @@ from incr import (
     conversion,
     custom,
     mean,
+    moments,
     numerics,
     quantile,
     ratio,
     retention,
 )
-from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Moments
+from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Moments, Test
+from incr.design import in_order, label
 from incr.errors import CODES, check_alpha, hidden, refuse
 from incr.metrics import as_call
 from scipy import special, stats
 
+Test.__test__ = False  # not one of pytest's
 HALVES = {"control": 0.5, "treatment": 0.5}
 DRAWN = Randomized(allocation=HALVES, scheme="independent")
 EXACT = Sequential(method="exact")
@@ -86,6 +92,7 @@ def spec(*metrics, **given):
 
 Y, X = mean("y"), mean("y", covariate="x")
 CLUSTERS = Randomized(cluster="store")
+FDR = {"by": "c", "segment_correction": "fdr"}
 WHERE = {"metrics": [mean("y", days=7)], "arm": "a", "control": "c", "date": "d", "unit": "u"}
 LOOKS = {"metrics": [Y], "arm": "a", "control": "control", "sequential": EXACT, "design": DRAWN}
 UP = mean("y", role="primary", better="higher")
@@ -111,6 +118,7 @@ REFUSALS = [
     ("invalid_option", "band", None, retention, {"column": "y", "band": None}),
     ("out_of_range", "q", 1, quantile, {"column": "y", "q": 1}),
     ("invalid_option", "prior", 0.1, mean, {"column": "y", "prior": 0.1}, "Toy()"),
+    ("invalid_option", "prior", 0.1, quantile, {"column": "y", "q": 0.9, "prior": 0.1}, "Toy()"),
     ("invalid_option", "prior", "<type>", mean, {"column": "y", "prior": Toy}, "Toy()"),
     ("invalid_option", "fn", "mean", custom, {"column": "y", "fn": "mean"}, "max"),
     (
@@ -199,6 +207,12 @@ REFUSALS = [
     ("unsupported", "covariate", "x", Spec, {"design": CLUSTERS, "metrics": [X]}),
     ("unsupported", "metrics", "p", Spec, {"design": CLUSTERS, "metrics": [Y, quantile("p", 0.5)]}),
     ("unsupported", "missing", "skip", Spec, {"date": "d", "metrics": [mean("y", missing="skip")]}),
+    (
+        *("unsupported", "cap", 5),
+        *(Spec, {"trend": "cumulative", "metrics": [mean("y", cap=5, floor=1)]}),
+    ),
+    ("unsupported", "band", 7, Spec, {"trend": "daily", "metrics": [Y, retention("r", 7)]}, "14"),
+    ("unsupported", "segment_correction", "fdr", Spec, {"trend": "daily", **FDR}),
     ("conflicting_option", "metrics", "a", Spec, {"arm": "a", "metrics": [mean("a")]}),
     ("conflicting_option", "metrics", "d", Spec, {"date": "d", "metrics": [ratio("y", "d")]}),
     ("conflicting_option", "metrics", "e", Spec, {"exposed": "e", "metrics": [mean("e")]}),
@@ -371,14 +385,14 @@ SPECS = [
         conversion("bought", method="exact", **GUARD),
         retention("active", (7, 14), missing="zero"),
         retention("active", 7, name="ever"),
-        quantile("ms", 0.9),
         control=True,
         alpha=0.01,
-        trend="daily",
         design=Randomized(allocation={True: 3, False: 1}),
     ),
+    spec(quantile("ms", 0.9, role="secondary", better="lower")),
     spec(design=Encouragement(uptake="clicked", exclusion="only by the click", scheme="quota")),
     spec(design=Observational(adjust=["age"], seed=7)),
+    spec(mean("y", days=7), trend="completed", by="c", segment_correction="bonferroni"),
     spec(
         design=DRAWN,
         by="country",
@@ -418,8 +432,9 @@ def test_the_plain_data_of_a_spec_is_a_copy():
 
 def test_a_units_values_and_rules_reach_a_spec(toy, tmp_path):
     declared = spec(mean("y", prior=Toy(2)), design=Toy(3))
-    declared.save(tmp_path / "plan")
-    assert incr.load(tmp_path / "plan") == declared
+    for saved in (declared, spec(quantile("ms", 0.9, prior=Toy(4)))):
+        saved.save(tmp_path / "plan")
+        assert incr.load(tmp_path / "plan") == saved
     assert declared.names()["unit"] == "store"
     with pytest.raises(incr.Unsupported):
         declared.replace(by="country")
@@ -484,12 +499,71 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
         ({"design": DRAWN, "sequential": EXACT}, ("fdr", 0.10)),
         ({"trend": "cumulative"}, ("none", 0.10)),
         ({"trend": "cumulative", "segment_correction": "bonferroni"}, ("bonferroni", 0.10)),
-        ({"trend": "daily", "segment_correction": "bonferroni"}, ("none", 0.10)),
-        ({"trend": "daily", "segment_correction": "fdr", "segment_fdr": 0.2}, ("none", 0.2)),
+        ({"trend": "daily", "segment_correction": "bonferroni"}, ("bonferroni", 0.10)),
     ],
 )
 def test_segments_are_selected_as_the_design_calls_for(given, rule):
     assert spec(**given).segment_rule == rule
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (1.0, "1"),
+        (np.float32(3), "3"),
+        (-0.0, "0"),
+        (1e16, "10000000000000000"),
+        (0.5, "0.5"),
+        (1e300, "1e+300"),
+        (math.inf, "inf"),
+        (math.nan, None),
+        (True, "true"),
+        ("1.0", "1.0"),
+        (None, None),
+    ],
+)
+def test_a_label_reads_the_same_from_every_library(value, text):
+    assert label(value) == text
+
+
+def test_labels_are_ordered_as_numbers_then_as_text():
+    ordered = ["-3", "0.5", "1", "1.0", "2", "10", "9007199254740992", "9007199254740993"]
+    ordered += ["1_0", "b", "inf", "nan", "true"]
+    assert in_order(reversed(ordered)) == ordered
+
+
+@pytest.mark.parametrize(
+    ("side", "use", "tail", "of_units", "of_clusters", "ends"),
+    [
+        ("two-sided", "alone", 0.02, 0.04, 0.04, (1, 2)),
+        ("two-sided", "selected", 0.02, 0.04, 0.04, (1, 2)),
+        ("greater", "alone", 0.04, 0.08, 0.08, (1, 2)),
+        ("less", "member", 0.04, 0.08, 0.08, (1, 2)),
+        ("greater", "selected", 0.04, 0.04, 0.08, (1, None)),
+        ("less", "selected", 0.04, 0.04, 0.08, (None, 2)),
+    ],
+)
+def test_a_level_of_four_percent_means(side, use, tail, of_units, of_clusters, ends):
+    test = Test(0.04, side, use=use)
+    assert (test.tail, test.spent(), test.spent(clustered=True)) == (tail, of_units, of_clusters)
+    assert test.shown(1, 2) == ends
+
+
+@pytest.mark.parametrize("library", [pl.DataFrame, pd.DataFrame, pa.table])
+@pytest.mark.parametrize("kind", [int, float, str])
+def test_a_number_names_an_arm_or_a_segment_however_it_is_written(library, kind):
+    names = [kind(value) for value in (10, 1, 2)]
+    pairs = [(arm, place) for arm in names for place in names for _ in range(4)]
+    arms, places = zip(*pairs, strict=True)
+    data = library({"arm": arms, "place": places, "y": [float(i % 7) for i in range(36)]})
+    for one in (int, float, str):
+        design = Randomized(allocation={one(1): 0.5, one(2): 0.25, one(10): 0.25})
+        given = {"arm": "arm", "control": one(1), "by": "place", "design": design}
+        result = incr.analyze(data, metrics=[mean("y")], **given)
+        assert [(row.arm, row.segment) for row in result.rows] == [
+            (arm, place) for place in ("1", "2", "10") for arm in ("2", "10")
+        ]
+        assert result.row(arm=one(2), segment=one(10)).n_control == 4
 
 
 def test_a_metric_knows_its_columns_and_its_days():
@@ -511,18 +585,18 @@ def test_only_an_arm_short_of_units_leaves_the_family(reason, member):
 # Moments
 
 
-def moments(rows, **counts):
+def summed(rows, **counts):
     columns = dict(zip(("y", "w", "x"), rows.T, strict=True))
     ones = int((rows[:, 0] > 0).sum())
-    return numerics.centred(columns, third=True, successes=ones, units=2 * len(rows), **counts)
+    return moments.centred(columns, third=True, successes=ones, units=2 * len(rows), **counts)
 
 
 @pytest.mark.parametrize("offset", [0.0, 1e9])
 def test_moments_add_up_in_any_order_and_split(offset):
     rows = np.random.default_rng(3).normal(size=(60, 3)) * [1.0, 5.0, 0.01] + offset
-    whole = moments(rows, clipped=(3, 6))
-    parts = [moments(part, clipped=(1, 2)) for part in (rows[:1], rows[1:20], rows[20:])]
-    for order in itertools.permutations([*parts, moments(rows[:0])]):
+    whole = summed(rows, clipped=(3, 6))
+    parts = [summed(part, clipped=(1, 2)) for part in (rows[:1], rows[1:20], rows[20:])]
+    for order in itertools.permutations([*parts, summed(rows[:0])]):
         total = sum(order[1:], order[0])
         assert (total.n, total.successes, total.units, total.clipped) == (
             60,
@@ -536,14 +610,14 @@ def test_moments_add_up_in_any_order_and_split(offset):
         )
         assert total.c3 == pytest.approx(whole.c3, rel=1e-6 if offset else 1e-10)
     assert parts[1] + parts[2] == parts[2] + parts[1]
-    shuffled = moments(np.random.default_rng(1).permutation(rows), clipped=(3, 6))
+    shuffled = summed(np.random.default_rng(1).permutation(rows), clipped=(3, 6))
     assert shuffled == whole
 
 
 def test_moments_that_lack_a_sum_lack_it_in_total():
     rows = np.arange(12.0).reshape(4, 3)
-    bare = numerics.centred(dict(zip("ywx", rows.T, strict=True)))
-    total = bare + moments(rows)
+    bare = moments.centred(dict(zip("ywx", rows.T, strict=True)))
+    total = bare + summed(rows)
     assert (total.n, total.c3, total.successes, total.units, total.clipped) == (
         8,
         None,
@@ -554,15 +628,15 @@ def test_moments_that_lack_a_sum_lack_it_in_total():
 
 
 def test_moments_past_the_floats_add_up_to_infinity():
-    one, other = (numerics.centred({"y": np.array([at, at])}) for at in (1e154, -1e154))
+    one, other = (moments.centred({"y": np.array([at, at])}) for at in (1e154, -1e154))
     assert (one + other).c2 == ((math.inf,),)
 
 
 def test_counts_give_the_moments_of_their_zeros_and_ones():
-    counted = numerics.bernoulli("y", 7, 3)
-    listed = numerics.centred({"y": np.array([1.0] * 3 + [0.0] * 4)})
-    assert numerics.exact_mean(counted) == Fraction(3, 7)
-    assert numerics.covariance(counted) == pytest.approx(numerics.covariance(listed), rel=1e-15)
+    counted = moments.bernoulli("y", 7, 3)
+    listed = moments.centred({"y": np.array([1.0] * 3 + [0.0] * 4)})
+    assert moments.exact_mean(counted) == Fraction(3, 7)
+    assert moments.covariance(counted) == pytest.approx(moments.covariance(listed), rel=1e-15)
     assert counted.successes == 3
 
 
@@ -578,12 +652,12 @@ def test_means_and_covariances_are_those_of_the_rows():
         tuple(tuple(float(math.sumprod(one, two)) for two in about) for one in about),
     )
     for i, one in enumerate(exact):
-        assert numerics.mean(held, i) == pytest.approx(float(sum(one) / 4), rel=1e-15)
-        assert numerics.exact_mean(held, i) == pytest.approx(sum(one) / 4, rel=1e-15)
+        assert moments.mean(held, i) == pytest.approx(float(sum(one) / 4), rel=1e-15)
+        assert moments.exact_mean(held, i) == pytest.approx(sum(one) / 4, rel=1e-15)
         for j, two in enumerate(exact):
             pairs = ((x - sum(one) / 4) * (y - sum(two) / 4) for x, y in zip(one, two, strict=True))
             want = float(sum(pairs) / 3)
-            assert numerics.covariance(held, i, j) == pytest.approx(want, rel=1e-12)
+            assert moments.covariance(held, i, j) == pytest.approx(want, rel=1e-12)
 
 
 # Numerics: the edge cases of pilot/features/plain/method.md, against closed forms
@@ -601,7 +675,7 @@ def test_means_and_covariances_are_those_of_the_rows():
     ],
 )
 def test_sums_are_correctly_rounded(values, total):
-    found = numerics.exact_sum(np.array(values, dtype=float))
+    found = moments.exact_sum(np.array(values, dtype=float))
     assert found == total or (math.isnan(found) and math.isnan(total))
 
 
@@ -717,11 +791,10 @@ def test_a_lift_and_its_interval():
             numerics.lift_interval(log, 0.1, None, 0.025)
 
 
-def test_a_split_level_never_adds_up_to_more():
-    for parts in range(1, 60):
-        assert parts * Fraction(numerics.share(0.05, parts)) <= Fraction(0.05)
-    with pytest.raises(incr.OutOfRange):
-        numerics.share(5e-324, 2)
-    assert numerics.down(Fraction(1, 3)) < numerics.up(Fraction(1, 3))
+def test_rounding_outward_encloses_the_number():
+    assert numerics.down(Fraction(1, 3)) < Fraction(1, 3) < numerics.up(Fraction(1, 3))
+
+
+def test_degrees_of_freedom_of_two_arms():
     assert numerics.welch_df(1.0, 9, 1.0, 9) == pytest.approx(18.0)
     assert numerics.welch_df(1.0, 9, 0.0, 4) == pytest.approx(9.0)

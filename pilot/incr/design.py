@@ -1,8 +1,9 @@
 """How units got their arms, and how often results are looked at: plain values, checked at once."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from numbers import Number
 from typing import ClassVar
 
@@ -19,14 +20,31 @@ SCHEMES = ("independent", "blocked", "fixed_counts", "quota", "adaptive")
 
 
 def label(value: object) -> str | None:
-    """An arm or segment label as text, a boolean as "true" or "false"; None if it is no label.
+    """An arm or segment label as text; None if it is no label.
 
-    The one rule for labels: reading a table and declaring a control or a share must agree.
+    A boolean is "true" or "false", and a whole float reads as the integer it equals, because a
+    library may turn integers into floats beside a null. The one rule for labels: reading a table and declaring a control or a share must agree.
     """
     value = value.item() if type(value).__module__ == "numpy" and hasattr(value, "item") else value
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer() and abs(value) < 2**63:
+        value = int(value)
     return str(value) if isinstance(value, str | Number | date) and value == value else None
+
+
+def in_order(labels: Iterable[str]) -> list[str]:
+    """Labels in the order rows show them: numbers by size, then the rest as text."""
+
+    def place(text: str) -> tuple[bool, Decimal | int, str]:
+        try:
+            number = Decimal(text)
+        except InvalidOperation:
+            return True, 0, text
+        reads = number.is_finite() and "_" not in text  # Python alone reads 1_0 as ten
+        return (False, number, text) if reads else (True, 0, text)
+
+    return sorted(labels, key=place)
 
 
 def _set(design: object, **values: object) -> None:

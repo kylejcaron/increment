@@ -1,0 +1,169 @@
+"""What every estimator owes the plan, whichever file it is in: what a test means for a cell.
+
+A new entry of `_units.UNITS` whose module makes cells needs an example here.
+"""
+
+from dataclasses import replace
+from typing import NamedTuple
+
+import incr
+import numpy as np
+import polars as pl
+import pytest
+from incr import _units, compare
+from incr.cells import Row, Test
+from incr.reading import open_table, read, schema
+
+Test.__test__ = False  # not one of pytest's
+SIDES = ("greater", "less")
+RNG = np.random.default_rng(11)
+TREATED = np.repeat([0, 1], 240)
+Y = RNG.lognormal(2.0, 0.4, 480) * (1.0 + 0.09 * TREATED)
+WIDTH = RNG.uniform(1.0, 3.0, 480)
+TABLE = pl.DataFrame(
+    {
+        "arm": np.where(TREATED, "b", "a"),
+        "shop": np.arange(480) // 6,
+        "y": Y,
+        "w": WIDTH,
+        "before": Y * RNG.uniform(0.5, 1.5, 480),
+        "few": np.arange(480) % 240 < np.where(TREATED, 40, 24),
+        "plan": np.array(["free", "pro", "team"])[np.arange(480) % 3],
+    }
+)
+MANY = pl.DataFrame(
+    {
+        "arm": np.repeat(["a", "b"], 10_000),
+        "often": np.tile(np.arange(10_000), 2) < np.repeat([5_000, 5_130], 10_000),
+    }
+)
+# Eighty shops that run "a" and "b" in one of the two orders, for one cycle of two periods.
+SHOPS = [
+    (f"{shop:02d}", period, "ab"[(shop % 2) ^ period]) for shop in range(80) for period in (0, 1)
+]
+ORDERS = pl.DataFrame(SHOPS, schema=["unit", "period", "arm"], orient="row").with_columns(
+    cycle=0, step=0, y=pl.Series(Y[:160]) + 0.6 * pl.col("arm").eq("b")
+)
+SCHEDULE = incr.switchback.Schedule(
+    incr.switchback.Paired(shared=False, washout=0, observe=1), control="a"
+)
+
+
+class Example(NamedTuple):
+    """One metric that a unit serves, on data where its p-value is neither tiny nor large."""
+
+    metric: object
+    data: pl.DataFrame = TABLE
+    sides: tuple[str, ...] = SIDES  # the one-sided tests it answers
+    given: dict = {}  # what else the call declares
+
+
+# By the word of `_units.UNITS` that serves them; the plain comparison is not one of those.
+EXAMPLES = {
+    "plain": {
+        "mean": Example(incr.mean("y")),
+        "ratio": Example(incr.ratio("y", "w", name="r")),
+        "many conversions": Example(incr.conversion("often"), MANY),
+        "few conversions": Example(incr.conversion("few")),
+        "clusters": Example(incr.mean("y"), given={"design": incr.Randomized(cluster="shop")}),
+    },
+    "covariate": {
+        "one number": Example(incr.mean("y", covariate="before")),
+        "one number, a ratio": Example(incr.ratio("y", "w", covariate="w", name="r")),
+        "several": Example(incr.mean("y", covariate=["before", "plan"])),
+        "a category, a ratio": Example(incr.ratio("y", "w", covariate="plan", name="r")),
+    },
+    "switchback": {
+        "paired orders": Example(
+            incr.mean("y"), ORDERS, given={"design": SCHEDULE, "arm": None, "control": None}
+        ),
+    },
+    "quantile": {"median": Example(incr.quantile("y", 0.5, name="median"), sides=())},
+}
+CASES = [(word, name) for word, examples in EXAMPLES.items() for name in examples]
+
+
+def test_every_unit_that_makes_cells_has_an_example():
+    assert {word for word in _units.UNITS if _units.find(word, "cells")} <= set(EXAMPLES)
+
+
+@pytest.fixture(scope="module", params=CASES, ids=" ".join)
+def made(request):
+    """An example, and the cell its estimator makes of it."""
+    word, name = request.param
+    example = EXAMPLES[word][name]
+    given = {"arm": "arm", "control": "a"} | example.given
+    spec = incr.Spec(metrics=[example.metric], **given)
+    metric = spec.metrics[0]
+    needs = _units.find(word, "needs")
+    asks = {metric.name: needs(metric, spec, schema(open_table(example.data)))} if needs else {}
+    reading = (_units.find(word, "read") or read)(example.data, spec, asks)
+    if word == "plain":
+        return example, compare.cells(reading, metric)[0]
+    return example, _units.require(word, "cells")(reading, metric, spec)[0]
+
+
+@pytest.fixture
+def made_of(made):
+    return made[0]
+
+
+@pytest.fixture
+def cell(made):
+    return made[1]
+
+
+def _ends(row: Row) -> tuple[float | None, float | None]:
+    return row.lift.lower, row.lift.upper
+
+
+def test_a_test_has_one_answer(cell, made_of):
+    """A cell keeps what it searched for; that may not show in a later cut."""
+    tests = [
+        Test(level, side, use=use)
+        for level in (0.1, 0.02)
+        for side in ("two-sided", *made_of.sides)
+        for use in ("alone", "member", "selected")
+    ]
+    first = [cell.cut(test) for test in tests]
+    assert [cell.cut(test) for test in reversed(tests)] == first[::-1]
+
+
+def test_a_level_is_the_chance_of_a_false_alarm(cell, made_of):
+    """The p-value is one number, the level at which the verdict turns, and so are the ends."""
+    for side in ("two-sided", *made_of.sides):
+        p = cell.cut(Test(0.05, side)).p_value
+        if side != "less":
+            assert 1e-4 < p < 0.2, "an example must be able to turn"
+            looser, stricter = cell.cut(Test(1.2 * p, side)), cell.cut(Test(p / 1.2, side))
+            assert (looser.rejected, stricter.rejected) == (True, False)
+            assert stricter.lift.lower < 0.0 < looser.lift.lower
+    wide, narrow = cell.cut(Test(0.01)), cell.cut(Test(0.1))
+    assert wide.lift.lower < narrow.lift.lower < narrow.lift.upper < wide.lift.upper
+    clustered = wide.clusters is not None
+    for use in ("alone", "selected"):
+        for side in ("two-sided", *made_of.sides):
+            test = Test(0.04, side, use=use)
+            row = cell.cut(test)
+            shown = [effect for effect in (row.lift, row.diff) if effect]
+            confidence = 1.0 - test.spent(clustered=clustered)
+            assert [effect.confidence for effect in shown] == [confidence] * len(shown)
+
+
+def test_a_one_sided_end_is_a_bound_at_the_whole_level(cell, made_of):
+    lower, upper = _ends(cell.cut(Test(0.08)))
+    if "greater" in made_of.sides:
+        assert _ends(cell.cut(Test(0.04, "greater")))[0] == pytest.approx(lower, rel=1e-9)
+    if "less" in made_of.sides:
+        assert _ends(cell.cut(Test(0.04, "less")))[1] == pytest.approx(upper, rel=1e-9)
+
+
+def test_a_selected_row_opens_the_end_it_was_not_tested_at(cell, made_of):
+    """No lift is below -1, where the exact test's set ends by itself: as open as None is."""
+    test = Test(0.03, use="selected")
+    assert _ends(cell.cut(test)) == _ends(cell.cut(replace(test, use="alone")))
+    for side in made_of.sides:
+        alone, row = (_ends(cell.cut(Test(0.03, side, use=use))) for use in ("alone", "selected"))
+        kept, opened = (0, 1) if side == "greater" else (1, 0)
+        assert row[kept] == alone[kept] != None  # noqa: E711
+        assert row[opened] in ((None,) if side == "greater" else (None, -1.0))

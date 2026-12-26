@@ -1,9 +1,9 @@
 """Import boundaries of the rebuilt package, read from the source without importing it.
 
-Nothing under ``incr/`` imports today's package. A unit (a package ``incr/<unit>/``) imports, of
-``incr``, only the core (the modules directly under ``incr/``) and itself; the core imports no unit
-but through the table of ``_units.py``, whose entries are loaded here. The package loads its own
-public names when they are first used.
+Nothing under ``incr/`` imports today's package. A unit is a folder of ``incr/`` or a file that
+``_units.py`` names; every other file is the core. A unit imports, of ``incr``, only the core and
+itself; the core imports no unit but through the tables of ``_units.py``, which are loaded here. The
+package loads its own public names when they are first used.
 """
 
 import ast
@@ -19,6 +19,7 @@ from incr import _units
 INCR = Path(__file__).parents[1] / "incr"
 HEAVY = ("increment", "pydantic", "numpy", "scipy", "narwhals")
 UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != "__pycache__"}
+UNITS |= {name.split(".")[1] for name in (_units.UNITS | _units.NAMESPACES).values()}
 
 
 def imported(path: Path) -> set[str]:
@@ -36,34 +37,24 @@ def imported(path: Path) -> set[str]:
     return found
 
 
-def crossings(folder: Path, top: str, second: set[str] | None = None) -> list[str]:
-    """Imports below ``folder`` of ``top``, or of ``top.<one of second>``, as ``file: path``."""
-    return sorted(
-        f"{path.relative_to(INCR)}: {name}"
-        for path in folder.rglob("*.py")
-        for name in imported(path)
-        for parts in [name.split(".")]
-        if parts[0] == top and (second is None or parts[1:2] and parts[1] in second)
-    )
+def imports() -> list[tuple[str, str, list[str]]]:
+    """Every import under ``incr/``: the file, the unit or core module it is in, and the path."""
+    return [
+        (str(path.relative_to(INCR)), path.relative_to(INCR).parts[0].removesuffix(".py"), parts)
+        for path in sorted(INCR.rglob("*.py"))
+        for parts in (name.split(".") for name in sorted(imported(path)))
+    ]
 
 
 def test_nothing_imports_todays_package():
-    assert not crossings(INCR, "increment")
+    assert not [(file, path) for file, _, path in imports() if path[0] == "increment"]
 
 
-def test_a_unit_imports_only_the_core_and_itself():
+def test_no_file_imports_a_unit_but_the_units_own():
     found = [
-        line for unit in sorted(UNITS) for line in crossings(INCR / unit, "incr", UNITS - {unit})
-    ]
-    assert not found, found
-
-
-def test_the_core_imports_no_unit():
-    found = [
-        f"{path.name}: {name}"
-        for path in INCR.glob("*.py")
-        for name in imported(path)
-        if name.startswith("incr.") and name.split(".")[1] in UNITS
+        (file, path)
+        for file, home, path in imports()
+        if path[0] == "incr" and path[1:] and path[1] in UNITS - {home}
     ]
     assert not found, found
 
@@ -88,7 +79,7 @@ def test_a_unit_loads_and_takes_what_the_core_passes(word):
     unit = import_module(_units.UNITS[word])
     for name, parameters in _units.FUNCTIONS.items():
         function = getattr(unit, name, None)
-        if function is not None and parameters is not None:
+        if function is not None:
             assert tuple(inspect.signature(function).parameters) == parameters, name
 
 

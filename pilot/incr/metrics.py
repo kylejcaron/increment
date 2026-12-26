@@ -17,7 +17,7 @@ from incr.errors import (
 ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
 MISSING = ("refuse", "zero", "skip")
-COVARIATE_MISSING = ("refuse", "zero", "mean")
+COVARIATE_MISSING = ("refuse", "zero", "mean", "indicator")
 
 _MARGINS = ("margin_lift", "margin_diff")
 
@@ -224,6 +224,7 @@ def quantile(
     role: str | None = None,
     better: str | None = None,
     missing: str = "refuse",
+    prior: object = None,
     **others: object,
 ) -> Metric:
     """A quantile of a column over units, such as the 0.9 quantile of latency."""
@@ -236,6 +237,7 @@ def quantile(
         role=role,
         better=better,
         missing=missing,
+        prior=prior,
     )
 
 
@@ -373,6 +375,9 @@ def _check_limits(metric: Metric) -> dict[str, object]:
 
 def _check_kind(metric: Metric) -> dict[str, object]:
     """A kind's own option, refused when missing, unusable or at odds with a covariate."""
+    if metric.prior is not None and not has_kind(metric.prior):
+        route = "prior=<a prior of incr.bayes> or without prior="
+        refuse("invalid_option", field="prior", value=metric.prior, route=route)
     if metric.kind == "quantile":
         if metric.role == "guardrail":
             _refuse_option("quantile", metric.outcome, "role", metric.role)
@@ -386,9 +391,6 @@ def _check_kind(metric: Metric) -> dict[str, object]:
             route, reason = "without covariate= or without method=", "the exact test takes none"
             value = ", ".join(metric.covariates)
             refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
-    if metric.prior is not None and not has_kind(metric.prior):
-        route = "prior=<a prior of incr.bayes> or without prior="
-        refuse("invalid_option", field="prior", value=metric.prior, route=route)
     return {}
 
 

@@ -9,7 +9,6 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date as Date
 from decimal import Decimal
 from functools import partial
 from itertools import pairwise, product
@@ -20,11 +19,13 @@ import narwhals as nw
 import numpy as np
 from scipy import special
 
-from incr.cells import SIZE, Arms, Moments, Needs, Note, Reading, Slice, Units
+from incr.cells import SIZE, Arms, Day, Needs, Note, Reading, Slice, Units
+from incr.days import Panel, not_over, read_panel, windowed
+from incr.days import check as check_days
 from incr.design import in_order, label
 from incr.errors import InternalError, hidden, refuse
 from incr.metrics import Metric, as_call, written
-from incr.moments import bernoulli, centred, exact_sum
+from incr.moments import Moments, bernoulli, centred, exact_sum
 from incr.segments import SHOWN, Split, split, split_by
 from incr.spec import Spec
 
@@ -48,18 +49,18 @@ FILLED = {  # what became of a covariate's missing values, by `covariate_missing
 # One column
 
 
-def open_table(data: object) -> nw.DataFrame:
+def open_table(data: object, field: str = "data") -> nw.DataFrame:
     """The table behind narwhals, refused unless one of BACKENDS with a name for each column."""
     try:
         frame = nw.from_native(data, eager_only=True)
     except nw.exceptions.DuplicateError:
-        route = "data=<the table with a different name for every column>"
-        refuse("invalid_option", field="data", value=data, route=route)
+        route = f"{field}=<the table with a different name for every column>"
+        refuse("invalid_option", field=field, value=data, route=route)
     except TypeError:
         frame = None
     if frame is None or str(frame.implementation) not in BACKENDS:
-        route = "data=<a polars, pandas or pyarrow table in memory; .collect() a lazy one>"
-        refuse("invalid_option", field="data", value=data, allowed=BACKENDS, route=route)
+        route = f"{field}=<a polars, pandas or pyarrow table in memory; .collect() a lazy one>"
+        refuse("invalid_option", field=field, value=data, allowed=BACKENDS, route=route)
     return frame
 
 
@@ -186,8 +187,9 @@ def _moments(
     cluster: np.ndarray | None,
 ) -> Moments:
     """The moments of one group's rows (§1.4)."""
-    if metric.missing == "skip":
-        rows = rows[~np.isnan(columns[metric.outcome][rows])]
+    gone = np.isnan(columns[metric.outcome][rows])
+    if gone.any():
+        rows = rows[~gone]
     held = {name: column[rows] for name, column in columns.items()}
     held[metric.outcome], clipped = _limited(metric, held[metric.outcome])
     ones = units = None
@@ -237,24 +239,32 @@ def _totals(
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Table:
-    """A table of one row per unit that passed every check; nothing in it changes."""
+    """A table that passed every check, with one row per unit; nothing in it changes."""
 
     frame: nw.DataFrame
     metrics: tuple[Metric, ...]
-    names: Mapping[str, str | None]  # the columns of "arm", "unit", "exposed" and "cluster"
+    names: Mapping[str, str | None]  # the columns of "arm", "unit", "exposed", "date", "cluster"
     numbers: Mapping[str, np.ndarray]  # by column: floats, NaN where missing
     arms: tuple[str, ...]  # their labels, in order
     arm: np.ndarray  # of each row, as its place in `arms`
     cluster: np.ndarray | None  # of each row, as a number; None without clusters
     splits: Mapping[str, Split]  # by segment column: the segment of each row
+    panel: Panel | None = (
+        None  # the rows the table had by unit and day, before one was kept of each
+    )
+    daily: Mapping[str, np.ndarray] = field(default_factory=dict)
+    # by column of a metric's own, on the rows of `panel`: floats, NaN where missing
 
     def columns(self, metric: Metric) -> dict[str, np.ndarray]:
         """A metric's columns with its rules for missing values applied (§1.3 step 6).
 
         A category is text, None where missing. `cap` and `floor` are not applied yet.
         """
-        found = {name: self.numbers[name] for name in _own(metric)}
-        if metric.missing == "zero":
+        if self.panel is not None:
+            found = self.panel.whole(metric, self._by_row(metric))
+        else:
+            found = {name: self.numbers[name] for name in _own(metric)}
+        if metric.missing == "zero" and self.panel is None:
             found = {name: _filled(col, np.isnan(col), 0.0) for name, col in found.items()}
         elif metric.missing == "skip":
             outcome = found[metric.outcome]
@@ -265,6 +275,10 @@ class Table:
             elif name not in found:
                 found[name] = self._covariate(metric, name)
         return found
+
+    def _by_row(self, metric: Metric) -> dict[str, np.ndarray]:
+        """A metric's own columns by unit and day."""
+        return {name: self.daily[name] for name in _own(metric)}
 
     def left_out(self, metric: Metric) -> np.ndarray:
         """The units without a value of a metric, a ratio's when either column lacks one."""
@@ -285,11 +299,11 @@ class Table:
         return _filled(column, gone, exact_sum(seen.tolist()) / len(seen))
 
     def values(
-        self, order: np.ndarray | None, metric: Metric, date: Date | None = None
+        self, order: np.ndarray | None, metric: Metric, date: Day | None = None
     ) -> dict[str, np.ndarray]:
         """`Reading.values`, once the order of its units is known."""
         if date is not None:
-            raise InternalError("a table with one row per unit has no days")
+            raise InternalError("a table gives every unit's value over its whole window only")
         found = self.columns(metric)
         found[metric.outcome], _ = _limited(metric, found[metric.outcome])
         return found if order is None else {name: column[order] for name, column in found.items()}
@@ -330,13 +344,19 @@ class Table:
             zip(self.arms, np.bincount(arm, minlength=len(self.arms)).tolist(), strict=True)
         )
 
-    def moments(self, metrics: Iterable[Metric], by: Split | None) -> dict[Slice, Moments]:
-        """Each metric's moments by arm, in every segment when there is a split."""
+    def moments(
+        self, metrics: Iterable[Metric], by: Split | None, trend: str | None = None
+    ) -> dict[Slice, Moments]:
+        """Each metric's moments by arm, in every segment when there is a split and on every day
+        when there is a trend.
+        """
         segments, group = (None,), self.arm
         if by is not None:
             segments, group = by.labels, by.place * len(self.arms) + self.arm
         slices = list(product(segments, self.arms))
         groups = group_rows(group, len(slices), self.cluster)
+        if trend is not None:
+            return self._by_day(metrics, slices, groups, trend)
         return {
             Slice(metric.name, arm, segment): sums
             for metric in metrics
@@ -345,6 +365,31 @@ class Table:
             )
             if sums is not None
         }
+
+    def _by_day(
+        self, metrics: Iterable[Metric], slices: Sequence[tuple], groups: Groups, trend: str
+    ) -> dict[Slice, Moments]:
+        """The moments of the units that count on each day, sorted into their groups only once."""
+        found = {}
+        for metric in metrics:
+            for day, counted, columns in self.panel.by_day(metric, self._by_row(metric), trend):
+                here = counted[groups.order]
+                before = np.concatenate([[0], np.cumsum(here)])
+                now = Groups(groups.order[here], before[groups.stops].tolist(), None)
+                sums = group_moments(metric, columns, now)
+                for (segment, arm), one in zip(slices, sums, strict=True):
+                    if one is not None:
+                        found[Slice(metric.name, arm, segment, day)] = one
+        return found
+
+    def not_over(self) -> list[Note]:
+        """A note on each metric that leaves many units out, their window not being over."""
+        notes = []
+        for metric in self.metrics if self.panel is not None else ():
+            if windowed(metric):
+                early = ~self.panel.over(metric, self._by_row(metric))
+                notes.append(not_over(metric, self.count(early), self.count()))
+        return list(filter(None, notes))
 
     def fills(self) -> dict[tuple[str, str, str], int]:
         """How many units of each arm had a gap in a covariate that the metric has a rule for, by
@@ -395,7 +440,9 @@ def check_table(
 ) -> Table:
     """The table, refused at its first fault; without `control` a part of an experiment will do."""
     frame = open_table(data)
-    names = {role: getattr(spec, role) for role in ("unit", "arm", "exposed")}
+    if spec.date is not None:
+        check_days(spec)
+    names = {role: getattr(spec, role) for role in ("unit", "arm", "exposed", "date")}
     names["cluster"] = getattr(spec.design, "cluster", None)
     metrics = spec.metrics
     _check_columns(frame, names, by, metrics)
@@ -414,9 +461,10 @@ def check_table(
             route = f"data=<the table with a number or a null for each infinite {name!r}>"
             _refuse_missing("metrics", name, np.isinf(column), route, "it holds infinite values")
     _check_present(frame, names, "arm")
-    if spec.sequential is not None:  # nothing else served here uses the order units came in
+    _check_present(frame, names, "date")
+    if spec.sequential is not None or spec.date is not None:  # nothing else here uses it
         _check_present(frame, names, "exposed")
-    if names["unit"] is not None:
+    if names["unit"] is not None and spec.date is None:
         repeated = len(frame) - frame[names["unit"]].n_unique()
         if repeated:
             route = "data=<the table with one row per unit>"
@@ -428,7 +476,7 @@ def check_table(
     for metric in metrics:
         _check_missing(metric, numbers)
     for metric in metrics:
-        if metric.kind == "conversion":
+        if metric.kind == "conversion" and metric.band is None:
             _check_binary(metric, numbers[metric.outcome])
     arm = _places(frame[names["arm"]], list(labels.values()))
     cluster = None
@@ -436,7 +484,44 @@ def check_table(
         _check_present(frame, names, "cluster")
         cluster = _clusters(frame[names["cluster"]], arm)
     splits = {name: split(frame[name], _absent(frame[name])) for name in by}
-    return Table(frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
+    table = Table(frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
+    return table if spec.date is None else _one_per_unit(table, spec)
+
+
+def _one_per_unit(table: Table, spec: Spec) -> Table:
+    """A table of unit-days as one of units, each with its days; refused when they do not fit."""
+    frame, names, own = table.frame, table.names, {c for m in table.metrics for c in _own(m)}
+    unit = _numbered(frame[names["unit"]])
+    first = np.unique(unit, return_index=True)[1]
+    exposed = None if names["exposed"] is None else frame[names["exposed"]]
+    panel, enters = read_panel(frame[names["date"]], exposed, unit, first, spec.trend)
+    repeated = len(unit) - len(np.unique(unit * len(panel.labels) + panel.day))
+    if repeated:
+        route = "data=<the table with one row per unit and day>"
+        value, details = names["unit"], {"repeated_rows": repeated}
+        refuse("duplicate_units", field="unit", value=value, route=route, details=details)
+    held = [("arm", names["arm"], table.arm), ("exposed", names["exposed"], enters)]
+    held += [("by", column, by.place) for column, by in table.splits.items()]
+    for metric in table.metrics:
+        for name in metric.covariates:
+            if name in table.numbers:
+                column = np.unique(table.numbers[name], return_inverse=True)[1]
+            else:
+                column = split(frame[name], _absent(frame[name])).place
+            held.append(("covariate", name, column))
+    for role, column, value in held:
+        if value is not None and (value != value[first][unit]).any():
+            route = f"data=<the table with the same {column!r} in every row of a unit>"
+            refuse("varying_unit", field=role, value=column, route=route)
+    return replace(
+        table,
+        frame=frame[first],
+        numbers={name: column[first] for name, column in table.numbers.items()},
+        arm=table.arm[first],
+        splits={name: Split(by.labels, by.place[first]) for name, by in table.splits.items()},
+        panel=panel,
+        daily={name: column for name, column in table.numbers.items() if name in own},
+    )
 
 
 def _check_columns(
@@ -493,11 +578,17 @@ def _check_binary(metric: Metric, column: np.ndarray) -> None:
         refuse("not_binary", field="metrics", value=value, route=route, details=details)
 
 
+def _numbered(column: nw.Series) -> np.ndarray:
+    """A number from 0 for each distinct value of a column without nulls."""
+    if column.dtype.is_numeric():
+        return np.unique(column.to_numpy(), return_inverse=True)[1]
+    return _places(column, column.unique().to_list())
+
+
 def _clusters(column: nw.Series, arm: np.ndarray) -> np.ndarray:
     """The number of each row's cluster, refused when one has units in two arms."""
-    values = column.unique().to_list()
-    cluster = _places(column, values)
-    home = np.zeros(len(values), dtype=np.int64)
+    cluster = _numbered(column)
+    home = np.zeros(cluster.max(initial=-1) + 1, dtype=np.int64)
     home[cluster] = arm
     split = np.unique(cluster[home[cluster] != arm]).size
     if split:
@@ -526,7 +617,7 @@ def _refuse_missing(
 
 
 def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> Reading:
-    """The data of one analysis: a table with one row per unit, or a `Summary`.
+    """The data of one analysis: a table with a row per unit, or unit and day, or a `Summary`.
 
     `needs` holds, by metric name, what its unit asks for; the plain estimator needs moments only.
     """
@@ -546,11 +637,15 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         table.metrics,
         control,
         arms,
-        table.moments(_summed(table.metrics, needs), by),
+        table.moments(_summed(table.metrics, needs), by, spec.trend),
         segments=() if by is None else by.labels,
+        dates=() if spec.trend is None else table.panel.shown,
         units=table.units(order, by) if per_unit else None,
         values=partial(table.values, order) if per_unit else None,
-        notes=_notes(table.metrics, arms, left, table.fills()),
+        notes=(
+            *_notes(table.metrics, arms, left, table.fills()),
+            *(() if spec.trend else table.not_over()),
+        ),
         backend=str(table.frame.implementation),
     )
 
@@ -727,6 +822,10 @@ class Summary:
         if not same or self.arms.unchecked != other.arms.unchecked:
             route = "summaries made by the same call, each on a part of the units"
             refuse("conflicting_option", field="summary", value=other, route=route)
+        if "date" in self.columns:
+            route = "incr.summarize(<the whole table>, ...)"
+            reason = "each part has a last day of its own, and windows are over by the last day"
+            refuse("unsupported", field="summary", value=other, route=route, reason=reason)
         for metric in self.metrics:
             filled = any(name == metric.name for name, _, _ in (*self.fills, *other.fills))
             if metric.covariate_missing == "mean" and filled:
@@ -753,7 +852,7 @@ class Summary:
         if spec.control is None:
             route, reason = "control='<the control arm>'", "it is the arm others are compared with"
             refuse("missing_option", field="control", value=None, route=route, reason=reason)
-        given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed")}
+        given = {role: getattr(spec, role) for role in ("arm", "unit", "exposed", "date")}
         given["cluster"] = getattr(spec.design, "cluster", None)
         for role, column in given.items():
             if column is not None and column != self.columns.get(role):
@@ -836,6 +935,9 @@ def _check_summed(metrics: Iterable[Metric], spec: Spec, needs: Mapping[str, Nee
             _refuse_summed(metric)
     if spec.sequential is not None:
         refuse("unsupported", field="sequential", value=spec.sequential.method, **PER_UNIT)
+    if spec.trend is not None:
+        reason, route = "a summary holds whole windows and no days", PER_UNIT["route"]
+        refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
 
 
 def _refuse_summed(metric: Metric) -> NoReturn:
