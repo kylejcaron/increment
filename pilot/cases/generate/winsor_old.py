@@ -26,8 +26,8 @@ a content digest, the extremes, the exact sum and fixed order statistics.
 Only modules and names without a leading underscore are imported: ``increment``,
 ``increment.artifacts``, ``increment.estimators``, ``increment.frame``, ``increment.power``,
 ``increment.results``, ``increment.winsor``, ``increment.workflows`` and the estimator modules
-``increment.estimation.engine``, ``increment.estimation.results`` and
-``increment.estimation.winsor``. Inputs are literal or seeded. The warehouse path runs on an
+``increment.estimation.adjust``, ``increment.estimation.engine``,
+``increment.estimation.results`` and ``increment.estimation.winsor``. Inputs are literal or seeded. The warehouse path runs on an
 in-memory DuckDB connection; definitions and exported moments are written to a temporary
 directory. Nothing touches the network or a clock.
 

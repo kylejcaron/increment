@@ -2275,7 +2275,8 @@ def option_plan_roles():
 @call(
     "option.views",
     "each view under the design: whole window, breakout, daily (compliance only), as-of and "
-    "completed-window as-of; one row per unit offers only the whole window and breakouts",
+    "completed-window as-of; one row per unit offers only the whole window and breakouts; "
+    "panel.asof_ratio reads a mean (directed.asof_ratio reads a ratio)",
 )
 def option_views():
     panel = staggered(UNITS)
@@ -2710,7 +2711,7 @@ def refusal_declarations():
 @call(
     "refusal.columns",
     "columns and domains: the uptake column absent, not binary or null; arms absent; units "
-    "repeated",
+    "repeated; no_rows has no columns either (directed.frame_without_rows has them)",
 )
 def refusal_columns():
     def with_clicked(value: Any, index: int = 0) -> Any:
@@ -5503,6 +5504,466 @@ def directed_refusals_other_routes():
             },
         )
     return out
+
+
+# --------------------------------------------------------------------------------------
+# directed.*, appended by the method lane: rules of the method note no call above reaches
+# --------------------------------------------------------------------------------------
+
+
+def retention_beside_uptake(plan: AnalysisPlan) -> dict[str, Any]:
+    """Definitions whose only outcome is a retention metric without an upper day."""
+    return definitions(
+        plan,
+        metrics=("retained",),
+        design={"uptake": {"fact": "clicked", "window_days": 1}},
+        experiment={"allocation": ALLOCATION, "end": "2026-01-03", "observation_end": "2026-01-04"},
+    )
+
+
+def uptake_registration(declared_: Mapping[str, Any]) -> SequentialRegistration:
+    """An explicit registration of uptake alone over the definitions' whole metric catalog."""
+    from increment.semantics.models import Definitions
+    from increment.sequential_source import native_observation_mapping
+
+    prior = PredictivePrior(kind="beta", a=1, b=1)
+    defs = Definitions.model_validate(declared_)
+    return SequentialRegistration(
+        source_id="exp",
+        control_group=C,
+        committed_before_data=True,
+        definitions_id=sequential_definition_id(
+            list(defs.metrics),
+            monitored_design(),
+            source_mapping=native_observation_mapping(defs, defs.experiments[0]),
+        ),
+        reveal=JointReveal(
+            filtration_id="finalized-units",
+            independent_unit_vectors=True,
+            simultaneous_metrics=True,
+            outcome_independent_order=True,
+            immutable_finalized_outcomes=True,
+            longest_window_days=1,
+        ),
+        models=(
+            SequentialModel(
+                metric="uptake",
+                observable="uptake",
+                law="bernoulli",
+                control_prior=prior,
+                treatment_prior=prior,
+                positive_population_control=True,
+            ),
+        ),
+        roster=(SequentialCell(metric="uptake", group_id=E, estimand="compliance"),),
+    )
+
+
+@call(
+    "directed.retention_registered",
+    "uptake monitored beside an unbounded retention metric under an explicit registration of "
+    "uptake alone: definitions, an artifact and moments serve compliance and refuse ITT",
+)
+def directed_retention_registered():
+    roles = {"secondaries": ("retained",)}
+    registration = uptake_registration(retention_beside_uptake(AnalysisPlan(**roles)))
+    plan = AnalysisPlan(
+        **roles,
+        inference=increment.InferenceSpec(kind="always_valid", registration=registration),
+        compliance=SequentialCompliancePolicy(alpha=registration.roster[0].alpha),
+    )
+    declared_ = retention_beside_uptake(plan)
+    readings: dict[str, dict[str, Any]] = {
+        "compliance": {"detail": "rows", "estimands": ("compliance",)},
+        "itt": {"detail": "rows", "estimands": ("itt",)},
+        "asof_compliance": {"detail": "rows", "view": COMPLETED, "estimands": ("compliance",)},
+        "asof_itt": {"detail": "rows", "view": COMPLETED, "estimands": ("itt",)},
+        "asof_itt_open": {"detail": "rows", "view": ASOF, "estimands": ("itt",)},
+    }
+    retained = MetricSpec(name="retained", type="retention", threshold_days=1)
+    out: dict[str, Any] = {}
+    with warehouse(event_rows(UNITS)) as house:
+        out["definitions"] = house.many(declared_, readings, before=capture(LOOK))
+        out["artifact"] = house.many(declared_, readings, artifact=True, before=capture(LOOK))
+        experiment, reader = house.bind(declared_)
+        with reader:
+            moments = {"capture": attempt(lambda: capture(LOOK)(experiment, reader))}
+            replayed = replay(experiment, reader, [retained], design=monitored_design())
+            for name, reading in readings.items():
+                moments[name] = read(*replayed, **reading)
+        out["moments"] = scrub(moments, house.directory)
+    return out
+
+
+def earlier_purchases(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The event log with a purchase of ``pre_revenue`` two days before each unit enrolled; one
+    unit in ten has none."""
+    events = event_rows(rows)
+    for index, row in enumerate(rows):
+        if index % 10 == 9:
+            continue
+        events.append(
+            {
+                "experiment_id": None,
+                "user_id": row["user_id"],
+                "group_id": None,
+                "ts": ENROLLED_AT - timedelta(hours=48),
+                "event": "purchase",
+                "value": float(row["pre_revenue"]),
+                "country": row["country"],
+                "store_id": row["store"],
+            }
+        )
+    return events
+
+
+@call(
+    "directed.cuped_warehouse",
+    "a CUPED-adjusted LATE from definitions and an artifact, on each unit's total before "
+    "exposure (n_pre_periods), by view; the moments they save; without n_pre_periods",
+)
+def directed_cuped_warehouse():
+    adjusted = ExperimentMetric(
+        metric="revenue", decision_method={"name": "cuped", "variance_reduction": "cuped"}
+    )
+    more = {"n_pre_periods": 7, "breakouts": [{"property": "country"}]}
+    in_plan = definitions(AnalysisPlan(secondaries=(adjusted,)), experiment=more)
+    plain = AnalysisPlan(secondaries=("revenue",))
+    cuped = Method.cuped()
+    readings: dict[str, dict[str, Any]] = {
+        "whole_window": {"detail": "rows"},
+        "asof": {"detail": "rows", "view": ASOF},
+        "by_country": {"detail": "rows", "view": BY_COUNTRY},
+    }
+    on_run: dict[str, dict[str, Any]] = {
+        "decision": {"detail": "rows", "decision_method": cuped},
+        "sensitivity": {"detail": "rows", "sensitivity_methods": (cuped,)},
+        "asof": {"detail": "rows", "view": ASOF, "decision_method": cuped},
+        "asof_sensitivity": {"detail": "rows", "view": ASOF, "sensitivity_methods": (cuped,)},
+    }
+    out: dict[str, Any] = {}
+    with warehouse(earlier_purchases(UNITS)) as house:
+        out["definitions"] = house.many(in_plan, readings)
+        out["artifact"] = house.many(in_plan, readings, artifact=True)
+        asked = definitions(plain, experiment={"n_pre_periods": 7})
+        out["definitions_asked_on_run"] = house.many(asked, on_run)
+        out["artifact_asked_on_run"] = house.many(asked, on_run, artifact=True)
+        out["no_pre_periods"] = house.many(definitions(plain), on_run)
+        experiment, reader = house.bind(in_plan)
+        with reader:
+            moments = read_moments(
+                experiment,
+                reader,
+                [REVENUE],
+                binding={"design": encouragement(), "plan": plain},
+                detail="rows",
+                decision_method=cuped,
+            )
+        out["moments"] = scrub(moments, house.directory)
+    return out
+
+
+@call(
+    "directed.cluster_family_one_sided",
+    "clustered secondaries under a one-sided plan: a selected LATE keeps its tested end, cut at "
+    "the family's whole level where an unclustered one is cut at half of it",
+)
+def directed_cluster_family_one_sided():
+    rows = clustered(25)
+    lower = [REVENUE, MetricSpec(name="latency", type="mean")]
+    return {
+        side: {
+            grain: light(
+                rows,
+                lower,
+                plan=AnalysisPlan(secondaries=("revenue", "latency"), alternative=side, q=q),
+                **options,
+            )
+            for grain, options, q in (
+                ("clustered", {"cluster": "store"}, 0.1),
+                ("clustered_small_q", {"cluster": "store"}, 0.02),
+                ("units", {}, 0.1),
+            )
+        }
+        for side in ("greater", "less")
+    }
+
+
+@call(
+    "directed.breakout_policy",
+    "a segment read ignores the plan's side and its split over arms: ITT and LATE stay "
+    "two-sided at the plan's alpha; a prior reaches the segment's uptake row too",
+)
+def directed_breakout_policy():
+    by_country = {"breakouts": ["country"], "reading": {"view": BY_COUNTRY}}
+    three = unit_rows(n=600, arms=(C, E, B))
+    primary = {"primary": "revenue"}
+    prior = MetricSpec(name="revenue", type="mean", prior=Normal(mu=0.0, sigma=0.5))
+    return {
+        "greater": light(
+            UNITS, [REVENUE], plan=AnalysisPlan(**primary, alternative="greater"), **by_country
+        ),
+        "alpha": light(UNITS, [REVENUE], plan=AnalysisPlan(**primary, alpha=0.01), **by_country),
+        "three_arms": light(three, [REVENUE], plan=AnalysisPlan(**primary), **by_country),
+        "prior": light(UNITS, [prior], **by_country),
+        "corrected": attempt(
+            lambda: light(
+                UNITS,
+                [REVENUE],
+                plan=AnalysisPlan(
+                    secondaries=("revenue",),
+                    view_multiplicity=increment.MultiplicitySpec(correction="bh"),
+                ),
+                **by_country,
+            )
+        ),
+        "correction_none": light(
+            UNITS,
+            [REVENUE],
+            plan=AnalysisPlan(
+                secondaries=("revenue",),
+                view_multiplicity=increment.MultiplicitySpec(correction="none"),
+            ),
+            **by_country,
+        ),
+    }
+
+
+@call(
+    "directed.asof_policy",
+    "as-of reads by role: a primary splits its alpha over the arms seen by that day, a one-sided "
+    "plan moves ITT and LATE and not uptake, secondaries are not selected",
+)
+def directed_asof_policy():
+    panel = staggered(unit_rows(n=360, arms=(C, E, B)), days=2, cohorts=2)
+    two = [REVENUE, CONVERTED]
+    asof = {"reading": {"view": ASOF}, **FOLLOWED}
+    return {
+        "primary_three_arms": light(panel, [REVENUE], plan=AnalysisPlan(primary="revenue"), **asof),
+        "greater": light(
+            panel, [REVENUE], plan=AnalysisPlan(primary="revenue", alternative="greater"), **asof
+        ),
+        "secondaries": light(
+            panel, two, plan=AnalysisPlan(secondaries=("revenue", "converted")), **asof
+        ),
+    }
+
+
+@call(
+    "directed.which_refusal_wins",
+    "requests with two faults, read once each: the refusal that is raised",
+)
+def directed_which_refusal_wins():
+    open_design = encouragement(exclusion_restriction=None)
+    guarded = AnalysisPlan(
+        primary="revenue", guardrails=(ExperimentMetric(metric="latency", margin=0.05),)
+    )
+    stores = clustered(25)
+    one_sided = encouragement(one_sided=True)
+    by_country = {"breakouts": ["country"], "reading": {"view": BY_COUNTRY}}
+
+    def reading(**options: Any) -> dict[str, Any]:
+        return {"reading": options}
+
+    return {
+        "exclusion_and_unknown_estimand": light(
+            UNITS, [REVENUE], design=open_design, **reading(estimands=("late", "ate"))
+        ),
+        "exclusion_and_value_scale": light(
+            UNITS, [REVENUE], design=open_design, **reading(value_scale={"revenue": "absolute"})
+        ),
+        "value_scale_and_unknown_estimand": light(
+            UNITS, [REVENUE], **reading(value_scale={"revenue": "absolute"}, estimands=("ate",))
+        ),
+        "exclusion_and_no_outcome": light(
+            UNITS, [], design=open_design, **reading(estimands=("late", "compliance"))
+        ),
+        "margin_and_exclusion": light(
+            UNITS,
+            [REVENUE, LATENCY],
+            design=open_design,
+            plan=guarded,
+            **reading(estimands=("late",)),
+        ),
+        "one_sided_and_ratio_late": light(UNITS, [PER_ORDER], design=one_sided),
+        "one_sided_and_ratio_late_without_compliance": light(
+            UNITS, [PER_ORDER], design=one_sided, **reading(estimands=("itt", "late"))
+        ),
+        "weak_and_ratio_late": light(WEAK, [PER_ORDER]),
+        "ratio_late_after_a_mean": light(UNITS, [REVENUE, PER_ORDER]),
+        "clustered_ratio_and_exclusion": light(
+            stores, [PER_ORDER], design=open_design, cluster="store"
+        ),
+        "clustered_cuped_and_ratio": light(stores, [ADJUSTED, PER_ORDER], cluster="store"),
+        "breakout_exclusion_and_correction": attempt(
+            lambda: light(
+                UNITS,
+                [REVENUE],
+                design=open_design,
+                plan=AnalysisPlan(
+                    secondaries=("revenue",),
+                    view_multiplicity=increment.MultiplicitySpec(correction="bh"),
+                ),
+                **by_country,
+            )
+        ),
+        "no_treatment_and_control_uptake": light(
+            [row for row in UNITS if row["variant"] == C], [REVENUE], design=one_sided
+        ),
+    }
+
+
+@call(
+    "directed.compliance_state",
+    "the design-level uptake summary built by hand and read from its saved form: every "
+    "inconsistency it refuses, and the as-of labels it keeps",
+)
+def directed_compliance_state():
+    family = {
+        "n_clusters": 4,
+        "ref_uptake": 2.0,
+        "cluster_uptake1": 0.0,
+        "cluster_uptake2": 2.0,
+        "ref_size": 5.0,
+        "cluster_size1": 0.0,
+        "cluster_size2": 2.0,
+        "cluster_cross": 1.0,
+    }
+
+    def arm(group: str = C, **more: Any) -> ComplianceArm:
+        return ComplianceArm(**{"group_id": group, "n_units": 20, "uptake_total": 8.0, **more})
+
+    def summary(**more: Any) -> ComplianceSummary:
+        fields: dict[str, Any] = {
+            "study_id": "s",
+            "cohort": "clicked",
+            "window_days": 1,
+            "one_sided": False,
+            "cluster": None,
+            "as_of": None,
+            "arms": (arm(E), arm(C)),
+        }
+        return ComplianceSummary(**{**fields, **more})
+
+    def saved(**more: Any) -> Any:
+        payload = {**summary().to_wire(), **more}
+        return ComplianceSummary.from_wire(payload, study_id="s")
+
+    arms: dict[str, dict[str, Any]] = {
+        "clustered": family,
+        "family_without_count": {**family, "n_clusters": None},
+        "count_without_family": {"n_clusters": 4},
+        "no_clusters": {**family, "n_clusters": 0},
+        "more_clusters_than_units": {**family, "n_clusters": 21},
+        "not_finite": {**family, "cluster_cross": math.inf},
+        "totals_disagree": {**family, "ref_uptake": 2.5},
+        "sizes_disagree": {**family, "cluster_size1": 1.0},
+        "negative_square_sum": {**family, "cluster_uptake2": -1.0},
+        "cross_beyond_bound": {**family, "cluster_cross": 2.5},
+        "empty_label": {"group": ""},
+        "boolean_units": {"n_units": True},
+        "uptake_nan": {"uptake_total": math.nan},
+    }
+    summaries: dict[str, Callable[[], Any]] = {
+        "arms_sorted": lambda: summary().to_wire(),
+        "clustered_arm_undeclared": lambda: summary(arms=(arm(C, **family),)),
+        "cluster_declared_unit_arm": lambda: summary(cluster="store"),
+        "empty_study": lambda: summary(study_id=""),
+        "one_sided_text": lambda: summary(one_sided="no"),
+        "window_zero": lambda: summary(window_days=0),
+        "cluster_empty": lambda: summary(cluster=""),
+        "as_of_list": lambda: summary(as_of=[1]),
+        "cutoff_naive": lambda: summary(observation_cutoff=datetime(2026, 1, 4)),
+        "arms_not_arms": lambda: summary(arms=({"group_id": C},)),
+        "as_of_date": lambda: summary(as_of=date(2026, 1, 2)).to_wire(),
+        "as_of_datetime": lambda: summary(as_of=datetime(2026, 1, 2, 3)).to_wire(),
+        "as_of_text": lambda: summary(as_of="day 2").to_wire(),
+        "as_of_number": lambda: summary(as_of=2).to_wire(),
+        "saved_as_is": lambda: saved().to_wire(),
+        "saved_version_2": lambda: saved(version=2),
+        "saved_extra_field": lambda: saved(extra=1),
+        "saved_other_study": lambda: saved(study_id="other"),
+        "saved_arms_text": lambda: saved(arms="none"),
+        "saved_as_of_tag": lambda: saved(as_of={"day": "x"}),
+        "saved_as_of_text": lambda: saved(as_of="not a date"),
+        "saved_cutoff": lambda: saved(observation_cutoff="2026-01-04T00:00:00+00:00").to_wire(),
+    }
+    return {
+        "arm": grid(arms, lambda more: arm(**more).to_wire()),
+        "summary": grid(summaries, lambda thunk: thunk()),
+    }
+
+
+@call(
+    "directed.arm_order",
+    "three arms whose first units appear in the reverse of the labels' order: the row order of "
+    "each view, and of segments",
+)
+def directed_arm_order():
+    rows = unit_rows(n=360, arms=(B, E, C))
+    two_methods = MetricSpec(
+        name="revenue",
+        type="mean",
+        decision_method=Method.unadjusted(name="unadjusted"),
+        sensitivity_methods=(CUPED,),
+    )
+    panel = staggered(rows, days=2, cohorts=2)
+    return {
+        "whole_window": light(rows, [two_methods, LATENCY]),
+        "clustered": light(rows, [REVENUE], cluster="store"),
+        "by_country": light(
+            rows, [two_methods], breakouts=["country"], reading={"view": BY_COUNTRY}
+        ),
+        "asof": light(panel, [REVENUE], reading={"view": ASOF}, **FOLLOWED),
+        "daily_uptake": light(
+            panel, [REVENUE], reading={"view": DAILY, "estimands": ("compliance",)}, **FOLLOWED
+        ),
+    }
+
+
+@call(
+    "directed.frame_without_rows",
+    "a frame with every column and no rows: one row per unit, uptake alone, and a panel "
+    "(refusal.columns' no_rows has no columns either)",
+)
+def directed_frame_without_rows():
+    units, panel = table(UNITS).head(0), table(staggered(UNITS)).head(0)
+    return {
+        "summary": light(units, [REVENUE]),
+        "summary_uptake_only": light(units, [], reading={"estimands": ("compliance",)}),
+        "summary_other_control": light(
+            units, [REVENUE], design=encouragement(control_group="holdout")
+        ),
+        "panel": light(panel, [REVENUE], **FOLLOWED),
+    }
+
+
+@call(
+    "directed.asof_ratio",
+    "a ratio on a panel that carries its denominator, as of each day: ITT with uptake is served, "
+    "the default request, which includes LATE, is not unless the first stage is weak",
+)
+def directed_asof_ratio():
+    def panel(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        orders = {row["user_id"]: row["orders"] for row in rows}
+        return changed(
+            staggered(rows),
+            lambda i, r: r.update(
+                orders=orders[r["user_id"]] if r["day"] == r["exposed_on"] else 0.0
+            ),
+        )
+
+    pair = ("itt", "compliance")
+    return {
+        "itt_compliance": light(
+            panel(UNITS), [PER_ORDER], reading={"view": ASOF, "estimands": pair}, **FOLLOWED
+        ),
+        "default": light(panel(UNITS), [PER_ORDER], reading={"view": ASOF}, **FOLLOWED),
+        "default_weak": light(panel(WEAK), [PER_ORDER], reading={"view": ASOF}, **FOLLOWED),
+        "whole_window_itt_compliance": light(
+            panel(UNITS), [PER_ORDER], reading={"estimands": pair}, **FOLLOWED
+        ),
+    }
 
 
 if __name__ == "__main__":

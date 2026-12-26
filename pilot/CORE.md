@@ -69,15 +69,19 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | Option | File or unit |
 |---|---|
 | `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
-| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)` | `reading.py` |
+| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `reading.py` |
 | `by` | `segments.py` for the moments, `plan.py` for the family |
 | `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
-| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational`, `Sequential` with `previous`, the switchback laws, `Exposures` with `incr.measure` | their units, through the table below |
+| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational` with `incr.observational.sensitivity` | their units, through the table below |
+| `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
+| the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
+| `Exposures`, `incr.measure`, `incr.warehouse.load`, `incr.artifacts.publish` | the warehouse unit, through `read` |
 | `sample_size`, `power`, `mde`, `Baseline` | `planning.py`, and a unit's `solve` and `baseline` |
-| `incr.load`, `Spec.from_dict` | `result.py`, `spec.py`, and a unit's `load` |
+| `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
+| a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
 | `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
 
 ## How a unit attaches
@@ -96,6 +100,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `baseline(data, metric, design)` | `incr.Baseline.from_data` |
 | `load(saved)` | a value or a state of the unit inside a saved spec or result |
 
+- A design's `cells` is also called once with no metric, for rows that belong to the call and not to a metric, such as uptake per arm.
 - When several modules are named, the design's leads, then the metric's kind, then the covariate's. A design with its own `read` comes before a data source's.
 - A value that belongs to a unit, such as a schedule or a prior, carries a `kind` word. The core stores the word and never imports the class.
 - A saved result carries the names and types of its extra columns, so it reads back without the unit.
@@ -124,6 +129,9 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
+| `quantile` | `sequential`: exact bounds on a logarithm | a core function in `numerics.py` |
+| `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
+| `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |
 | `store` | the specification | saving one result is `result.py`. Keeping many runs, their history and the decision log stays a small unit over saved results; the API page still needs its calls |
 
