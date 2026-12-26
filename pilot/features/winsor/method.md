@@ -106,7 +106,7 @@ On the guide's example (400 units, `guide.metric_types_yaml_percentile`), with `
 
 The point moves by 0.008, under a tenth of its standard error, because the cap is another number. The interval at today's cutoff differs by the bootstrap; the route's is narrower because its cap is lower.
 
-**What a user loses.** A cap without earlier data, that adapts to the table, with an interval that allows for it. Passing the quantile of the analysed table as `cap=` gives the same point and an interval that takes the cutoff as given. In one simulated design (lognormal, 1,000 units per arm, lift 10%) that interval covered 95.3% at the 0.99 quantile and 95.5% at the 0.9 one, against a nominal 95% (`core/reports/caps.md`); that is no proof for other designs, and looks need a cap fixed beforehand in any case.
+**What a user loses.** A cap without earlier data, that adapts to the table, with an interval that allows for it. Passing the quantile of the analysed table as `cap=` gives the same point and an interval that takes the cutoff as given. In one simulated design (lognormal, 1,000 units per arm, lift 10%) that interval covered 95.3% at the 0.99 quantile and 95.5% at the 0.9 one, against a nominal 95% (`/Users/kylejcaron/.local/share/increment-rebuild/core/reports/caps.md`); that is no proof for other designs, and looks need a cap fixed beforehand in any case.
 
 ## 8. What the core has to save
 

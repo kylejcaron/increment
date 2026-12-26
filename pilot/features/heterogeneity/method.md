@@ -49,6 +49,8 @@ Under an encouragement the effect on takers (`late`) and uptake are read the sam
 - *lost to counts*: no units in an arm, or too few (reasons `few_units`, `no_control_arm`, `no_treatment_arm`). Arm sizes say nothing about the effect, so the rest is still a fair picture.
 - *lost to outcomes*: any other reason, or no usable variance on this scale. Leaving these out depends on what was measured, so what describes the spread over **all** segments is withheld (§2).
 
+Estimates made elsewhere enter as the same rows: a point and its standard error for each segment, one row a segment for each metric, estimand and arm.
+
 ## 2. Is there a difference: Cochran's Q
 
 For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `alpha` two-sided (default 0.05):
@@ -93,7 +95,7 @@ A segment that does not take part has neither its own effect here nor a shrunken
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:237-265`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: today `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: today `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 
@@ -202,5 +204,5 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 | `baseline`, role, selection, family columns copied onto each segment | they are on the analysis's own rows |
 | errors solved back from an interval for rows saved without their moments | a saved result keeps the errors |
 | costs and directions declared in definitions | `cost=`, and `better=` on the metric |
-| the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the calls on a result; lost for estimates that do not come from an analysis here |
+| the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the same calls on a table of estimates, a row for each segment: `segment`, and `lift` with `lift_se` or `diff` with `diff_se` |
 | a refusal when the two lifts of a pairwise plan take a rate above 1 | only their ratio is asked for; the user checks the rates |
