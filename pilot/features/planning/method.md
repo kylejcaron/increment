@@ -420,7 +420,7 @@ About **870 lines** (the proof script's parts, plus docstrings) against 7,446 to
 
 **What the core lacks for this unit**
 
-1. **`solve(...)` has no signature.** Proposed: `solve(question, baseline, shape, lift, test) -> Plan`, `question` one of `size`, `power`, `effect`. Three units need their own search, because power is not monotone (counts, quantiles) or is certified (sequential); a unit with only its own power hands back `power_at`.
+1. **`solve(...)` has no signature.** Proposed: `solve(question, baseline, shape, lift, test) -> Plan`, `question` one of `size`, `power`, `effect`. Three units need their own search, because power is not monotone (counts, quantiles) or is certified (sequential); a unit with only its own power hands back `power_at`. **Settled since:** `solve(request)`, in `pilot/CORE.md`.
 2. **`plan.py` must say what test a metric would be planned at, without data**: `planned_test(spec, metric) -> Test`. A secondary is planned at `fdr/m`, a level no cell is ever cut at first, so the split `plan.py` makes for `cut` does not give it. Sequential members use `min(alpha·m, fdr)/m`.
 3. **The covariate slope is needed over every arm of the pilot**, weighted by `1/n`; `CORE.md` offers it for two arms.
 4. **A clustered baseline needs the spread between units**, and `Moments` of a clustered reading are over cluster totals. `needs` must be able to ask for values, or the reader must also return per arm the unit-level sums of squares and per cluster `Σy` and count; from those §1.3 step 4 follows without rows.

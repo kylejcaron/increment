@@ -145,9 +145,12 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 - **One metric never refuses the others** when its trouble shows only in the outcomes: a quantile with too few units, or a CUPED denominator that adjusts to zero or below, gives its own row a reason. A secondary like that still counts in its family and is never selected, which can only make the selection stricter. Today the whole call is refused; the comparison lists these calls. For means, ratios and conversions a secondary with too few units still refuses the selection, as today.
 - **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
 - **A selected one-sided secondary** shows one end, as today.
+- **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. Today shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
+- **Levels below 1e-100** are refused; today answers. A listed difference that removes our own t quantile.
+- **Whole numbers above 2**53** are read as floats in every library, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
-- **Defects in today's behaviour** are fixed after the comparison with today ends, one listed change at a time.
+- **Improvements that change a number** wait in [LATER.md](LATER.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.
 
 ## Order of building
 

@@ -533,7 +533,7 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 | `plan.py` | §4.3 to §4.5: roles, level split (metrics, arms, segments), margins, selection, verdict | 420 | `dec`, `pa`, `fam`, `rnd`, `decide/` |
 | `sample_ratio.py` | the arm-size check, because `analyze` always runs it | 120 | part of `srm-health` |
 | `segments.py`, `days.py`, `planning.py` | their units; `planning` holds the solvers' search | own notes | own notes |
-| `result.py`, `analyze.py`, `_units.py` | rows to frames, print, save; the one entry; the table below | 500 | `interp`, `result_envelope.py`, `run` |
+| `result.py`, `analysis.py`, `_units.py` | rows to frames, print, save; the one entry; the table below | 500 | `interp`, `result_envelope.py`, `run` |
 
 Measured: the script that follows this note is 3,595 lines with its comparisons, of which the method itself (`notebased.py`, `reading.py`) is 2,058 including all float variants. What `pilot/incr` has today and what must change: `Moments` sums in float, has no third moment, no counts, no clusters; `estimate_pair` lacks the guards, the additive p-value convention, one-sided central intervals, clusters and the dense rule; there is no plan; `errors.py`, `Metric`, `Result` and the frame checks are the right shape and can grow.
 

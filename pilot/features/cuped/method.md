@@ -201,7 +201,7 @@ One fit per metric and method, then one row per treatment (`eng:4152-4326`), at 
 
 - `abs_diff`, `abs_se` (null when 0), `abs_lb`, `abs_ub` from the difference; `lift = expm1(g)`, `lb`, `ub`, `log_mean`, `log_se` from the log ratio; `reference_kind = "t"`, `reference_df = dof =` its own degrees of freedom, `abs_reference_df` the difference's.
 - No guard on a noisy mean, no near-flat update, no counts, no means, `note` null.
-- An adjusted mean at or below 0 leaves the difference: `scale = "linear"`, `relative_unavailable_reason = nonpositive_arm_mean`, the test on the difference (plain §4.4's rule for a withheld lift). A lift that no float holds is `relative_unrepresentable` and has no test. When the difference is unavailable too, the cell fails with the projection's code.
+- An adjusted mean at or below 0 leaves the difference: `scale = "linear"`, `relative_unavailable_reason = nonpositive_arm_mean`, the test on the difference (plain §6.1's rule for a withheld lift). A lift that no float holds is `relative_unrepresentable` and has no test. When the difference is unavailable too, the cell fails with the projection's code.
 - A lift whose bound alone has no float keeps its point and test and loses `lb`, `ub`, `level`; `relative_error_code` says why.
 - `log_se = 0`: `p_value` null with reason `estimation.results.lift.liftestimate_log_se`, `stat_sig` from the interval (`res:3000-3006`).
 - A selected secondary's row is cut again from the same estimate, error and degrees of freedom.
