@@ -281,7 +281,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `covariate` | a pre-experiment column, numeric or categorical, or a list of them | `None` | never |
 | `role` | `"primary"`, `"guardrail"`, `"secondary"` | `None`: reported, decides nothing | never |
 | `better` | `"higher"`, `"lower"` | `None`: findings read `higher` or `lower` | for a guardrail; and a two-sided primary without it cannot pass |
-| `margin_lift`, `margin_diff` | a fraction of the control arm's value, tested on `lift`; the metric's own units, tested on `diff`. Positive | `None` | exactly one of them for a guardrail; refused on other roles |
+| `margin_lift`, `margin_diff` | a fraction of the control arm's value, tested on `lift`; the metric's own units, tested on `diff`. Positive | `None` | exactly one of them for a guardrail. On any other metric with `better`, one may be given: the metric is then tested one-sided for not being worse than the margin, whatever `alternative` says |
 | `missing` | `"refuse"`, `"zero"`, `"skip"` (leave the unit out of this metric) | `"refuse"` | never |
 | `covariate_missing` | `"refuse"`, `"zero"`, `"mean"` | `"refuse"` | never |
 | `cap`, `floor` | fixed upper and lower values, applied after `missing` | `None` | never. `mean` only |
@@ -360,7 +360,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `_lower`, `_upper`; confidence | The ends of an interval; the share of the time such an interval covers the truth, 0.95 at `alpha=0.05` | `lb`, `ub`, `abs_lb`, `lift_lb`; `abs_alpha`, `set_level` |
 | alternative | The side a test looks at: `two-sided`, `greater`, `less` | `AnalysisPlan(alternative=)` (kept) |
 | role | `primary`, `guardrail` or `secondary` | `AnalysisPlan(primary=, secondaries=, guardrails=)`, `ExperimentMetric` |
-| better; margin | Which way is good, `higher` or `lower`; the loss a guardrail tolerates, as a `lift` or a `diff` | `preferred_direction`; `margin`, `margin_abs` |
+| better; margin | Which way is good, `higher` or `lower`; the loss a guardrail, or any metric given one, tolerates, as a `lift` or a `diff` | `preferred_direction`; `margin`, `margin_abs` |
 | finding | A row's conclusion: `better`, `worse`, `higher`, `lower`, `no_worse`, `inconclusive`, `monitoring`, `unavailable` | `stat_sig()`, `discovery`, `status`, `interpretation` |
 | decision | The experiment's verdict: `pass`, `block`, `not_evaluated`, with `reasons` | `result.decisions.program`, `ProgramVerdict`, `reason_codes` |
 | reason; note | Why a number is missing; a caution attached to a result | `failure_code`, `relative_unavailable_reason`; advisories, warnings |
