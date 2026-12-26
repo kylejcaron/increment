@@ -1,0 +1,248 @@
+"""The asymptotic test that may be read at every look: means, ratios and conversions, one covariate.
+
+The gap between treatment's value and (1 + lift) times control's is compared with a boundary that a
+running mean of independent units crosses, at any number of units, with chance at most the level; so
+the lifts whose gap stays inside it are a confidence set at every look. It is an approximation that
+improves with units. Section numbers are those of pilot/features/sequential/method.md.
+"""
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import product
+from typing import NamedTuple
+
+from scipy import special
+
+from incr.cells import Test
+from incr.compare import slope
+from incr.moments import Moments, covariance, exact_mean
+from incr.numerics import Ends, quadratic_set, up
+
+OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
+LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alarms exceed the level
+DIGIT = Fraction(1, 2**104)  # the square of a float's last digit, relative to it
+ROUNDING = Fraction(1, 2**40)  # a variance this small beside its terms is what rounding left of 0
+
+
+def least(level: float) -> int:
+    """The units in each arm before a verdict: twice as many for each tenth of the level."""
+    tenths = max(math.log10(0.05) - math.log10(level), 0.0)
+    return math.ceil(LEAST * 2.0**tenths - 1e-9)
+
+
+class LiftBounds(NamedTuple):
+    """What a test at one level says of the lift."""
+
+    pieces: tuple[Ends, ...] = OPEN  # the lifts not ruled out; None: no end on that side
+    rejected: bool | None = None  # None: nothing could be tested
+    direction: str | None = None  # "higher" or "lower", of the metric itself; None: not settled
+    reason: str | None = None  # why there is no set, a word of REASONS
+
+
+class Boundary(NamedTuple):
+    """How far an estimate may stray at any number of units (§2.2, §12.2)."""
+
+    information: float  # units times the squared width of the mixture over effects
+
+    @classmethod
+    def tuned(cls, level: float, expected: int, units: int) -> "Boundary":
+        """The one that is narrowest at `expected` units, read at `units`."""
+        # Solves x - ln(1 + x) = -2 ln(level). It moves width and not validity, so a level whose
+        # square no float holds takes that of a larger one.
+        best = -1.0 - special.lambertw(-(max(level, 1e-150) ** 2) / math.e, -1).real
+        return cls(float(best) / expected * units)
+
+    def log_e(self, square: Fraction | float) -> float:
+        """The evidence of an estimate this many squared standard errors from the null."""
+        shrunk = float(square) * self.information / (1.0 + self.information)
+        return (shrunk - math.log1p(self.information)) / 2.0
+
+    def square(self, level: float) -> Fraction:
+        """The squared standard errors within which a level rules nothing out, rounded up."""
+        found = math.log1p(self.information) - 2.0 * math.log(level)
+        return up(Fraction(found) * (1 + 1 / Fraction(self.information)) * (1 + Fraction(1, 2**50)))
+
+
+@dataclass(frozen=True, slots=True)
+class JointArms:
+    """Two arms' values with their joint error, before the level of a test is known."""
+
+    control: Fraction
+    treatment: Fraction
+    boundary: Boundary
+    alpha: float  # the plan's level, at which a ratio's denominators must be told from 0
+    reason: str | None = None  # why there is no set, a word of REASONS
+    # The variance of the gap at a lift x is `gap + 2 cross x + base x^2`; None beside a reason, and
+    # when an arm has none of its own.
+    variance: tuple[Fraction, Fraction, Fraction] | None = None
+    steady: Fraction | None = None  # the least squared mean over variance of a ratio's denominators
+    slopes: tuple[Fraction, ...] = ()  # of the metric's own columns, on the covariate
+
+    @property
+    def lift(self) -> Fraction | None:
+        """The estimate; None when control's value is 0."""
+        return self.treatment / self.control - 1 if self.control else None
+
+    def _gap(self, null: float) -> tuple[Fraction, Fraction]:
+        """The gap at a lift, and its variance."""
+        x, (gap, cross, base) = Fraction(null), self.variance
+        return self.treatment - (1 + x) * self.control, gap + 2 * x * cross + x * x * base
+
+    def log_e(self, test: Test) -> float:
+        """The evidence against the null, comparable with that of other cells (§2.3)."""
+        if self.variance is None or not self._resolved(self.boundary.square(self.alpha)):
+            return -math.inf
+        gap, variance = self._gap(test.null)
+        wrong_side = gap <= 0 if test.side == "greater" else gap >= 0
+        if variance <= 0 or (test.side != "two-sided" and wrong_side):
+            return -math.inf
+        square = gap * gap / variance
+        return self.boundary.log_e(square if self.steady is None else min(square, self.steady))
+
+    def _resolved(self, square: Fraction) -> bool:
+        return self.steady is None or self.steady > square
+
+    def cut(self, test: Test) -> LiftBounds:
+        """The lifts not ruled out at the level of a test, and its verdict (§2.2, §4.1)."""
+        if self.reason:
+            return LiftBounds(reason=self.reason)
+        # A one-sided test spends one tail of a boundary with two; in a family its set must agree
+        # with the evidence it is selected by, which has both.
+        k = Fraction(self.boundary.square(test.spent() if test.use == "alone" else test.level))
+        if not self._resolved(k):
+            return LiftBounds(reason="weak_denominator")
+        gap, variance = self._gap(test.null) if self.variance else (0, 0)
+        if variance <= 0:
+            return LiftBounds(reason="zero_variance")
+        at_none, cross, base = self.variance
+        change, control = self.treatment - self.control, self.control
+        try:
+            pieces = quadratic_set(
+                control * control - k * base,
+                -2 * (change * control + k * cross),
+                change * change - k * at_none,
+            )
+        except ArithmeticError:  # an end is past the floats, or two pieces touch
+            pieces = OPEN
+        rejected = gap * gap > k * variance
+        if test.side != "two-sided":
+            rejected = rejected and (gap > 0) == (test.side == "greater")
+            pieces = self._joined(pieces, test.side)
+        if not rejected:
+            return LiftBounds(pieces, False)
+        # Where control may be negative or positive, only some nulls say which way the metric moved.
+        settled = control * control > k * base or not test.null or (test.null < 0) == (gap > 0)
+        return LiftBounds(pieces, True, ("higher" if gap > 0 else "lower") if settled else None)
+
+    def _joined(self, pieces: tuple[Ends, ...], side: str) -> tuple[Ends, ...]:
+        """The set and every lift on the side that a one-sided test never rules out."""
+        if not self.control:
+            within = self.treatment <= 0 if side == "greater" else self.treatment >= 0
+            return OPEN if within else pieces
+        lift = self.lift
+        at = next(i for i, piece in enumerate(pieces) if _holds(piece, lift))
+        if (side == "greater") == (self.control > 0):
+            return (*pieces[:at], (pieces[at][0], None))
+        return ((None, pieces[at][1]), *pieces[at + 1 :])
+
+
+def _holds(piece: Ends, value: Fraction) -> bool:
+    lower, upper = piece
+    return (lower is None or lower <= value) and (upper is None or value <= upper)
+
+
+def contrast(
+    kind: str,
+    arms: tuple[Moments, Moments],
+    covariate: str | None,
+    boundary: Boundary,
+    alpha: float,
+    level: float,
+) -> JointArms | str:
+    """Control and treatment compared, each with a unit or more, for a test first made at `level`; a
+    reason when not even their values can be given (§3).
+    """
+    own, names, n = 2 if kind == "ratio" else 1, arms[0].names, [arm.n for arm in arms]
+    means = [[exact_mean(arm, j) for j in range(own)] for arm in arms]
+    slopes, x = [Fraction(0)] * own, None
+    if covariate is not None:
+        x = names.index(covariate)
+        varying = [arm for arm in arms if arm.n > 1]
+        found = [slope(varying, x, y) for y in range(own)]
+        if found[0] is None:
+            return "constant_covariate" if min(n) > 1 else "too_few_units"
+        slopes, at = list(map(Fraction, found)), [exact_mean(arm, x) for arm in arms]
+        centre = (n[0] * at[0] + n[1] * at[1]) / sum(n)
+        for held, moved in zip(means, at, strict=True):
+            held[:] = [mean - by * (moved - centre) for mean, by in zip(held, slopes, strict=True)]
+    bottoms = [held[1] if own == 2 else Fraction(1) for held in means]
+    if not all(bottoms):
+        return "zero_denominator"
+    values = [held[0] / bottom for held, bottom in zip(means, bottoms, strict=True)]
+
+    def weights(arm: int, lead: Sequence[Fraction]) -> tuple[list[Fraction], list[Fraction]]:
+        """What each column's mean, in control and in treatment, weighs in a number of one arm that
+        `lead` takes from that arm's own columns; the covariate's common mean moves with both arms.
+        """
+        found = [Fraction(0)] * len(names), [Fraction(0)] * len(names)
+        for j, by in enumerate(lead):
+            found[arm][j] += by
+        if x is not None:
+            pull = sum(by * lead[y] for y, by in enumerate(slopes)) * Fraction(n[1 - arm], sum(n))
+            found[arm][x] -= pull
+            found[1 - arm][x] += pull
+        return found
+
+    if min(n) < least(level):
+        return JointArms(*values, boundary, alpha, "too_few_units")
+    if min(bottoms) < 0:
+        return JointArms(*values, boundary, alpha, "nonpositive_denominator")
+    leads = [
+        [1 / bottom, -value / bottom][:own] for value, bottom in zip(values, bottoms, strict=True)
+    ]
+    control, treatment = (weights(arm, lead) for arm, lead in enumerate(leads))
+    gap = tuple(
+        [a - b for a, b in zip(*pair, strict=True)] for pair in zip(treatment, control, strict=True)
+    )
+    steady = None
+    if own == 2:
+        errors = [_joint(arms, part, part) for part in (weights(arm, [0, 1]) for arm in (0, 1))]
+        held = [b * b / error for b, error in zip(bottoms, errors, strict=True) if error]
+        steady = min(held, default=None)
+    if not all(_varies(arm, lead, slopes, x) for arm, lead in zip(arms, leads, strict=True)):
+        return JointArms(*values, boundary, alpha, steady=steady)
+    variance = _joint(arms, gap, gap), -_joint(arms, gap, control), _joint(arms, control, control)
+    return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes))
+
+
+def _joint(arms: Sequence[Moments], one: Sequence, other: Sequence) -> Fraction:
+    """The covariance of two weighted sums of the means of both arms' columns."""
+    return sum(_spread(arm, left, right) for arm, left, right in zip(arms, one, other, strict=True))
+
+
+def _spread(arm: Moments, left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
+    """One arm's part, over n where the plain comparison has n - 1; what rounding leaves is 0."""
+    total = size = Fraction(0)
+    for i, j in product(range(len(left)), repeat=2):
+        if by := left[i] * right[j]:
+            held = Fraction(covariance(arm, i, j))
+            total += by * held
+            # A column that never varies leaves squares of its last digit, not 0.
+            size += abs(by) * (abs(held) + abs(Fraction(arm.ref[i]) * Fraction(arm.ref[j])) * DIGIT)
+    if abs(total) <= ROUNDING * size:
+        return Fraction(0)
+    return total * (arm.n - 1) / arm.n**2
+
+
+def _varies(
+    arm: Moments, lead: Sequence[Fraction], slopes: Sequence[Fraction], x: int | None
+) -> bool:
+    """Whether an arm's units differ in what its value is made of."""
+    own = [Fraction(0)] * len(arm.names)
+    for y, by in enumerate(lead):
+        own[y] += by
+        if x is not None:
+            own[x] -= by * slopes[y]
+    return bool(_spread(arm, own, own))

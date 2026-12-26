@@ -278,6 +278,11 @@ default CI selection; the Make targets define supported tiers:
 | `make test-tier TIER=tooling` | `tooling and not benchmark` (repository tooling; conditional CI job) |
 | `make test-all` | `(slow or not slow) and not benchmark` (includes tooling) |
 
+`make test-pilot` tests the rebuilt package in `pilot/`, which `make test` does
+not collect. A pull request that touches only `pilot/` runs lint and these
+tests, not the tests of `increment/`; it needs the `ready-to-merge` label like
+any other.
+
 The parameter-recovery, numerical-certification, scientific and examples tests
 also carry `slow`; the marker expressions keep their purpose-specific gates
 separate. `pytest-timeout` supplies the 300-second per-test hang guard. There

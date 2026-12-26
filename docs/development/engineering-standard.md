@@ -6,7 +6,7 @@
 
 | Tier | Covers | Sufficient evidence |
 |---|---|---|
-| 1 Validity | Every number a decision reads | Reference and campaign (rule 5) |
+| 1 Validity | Every number a decision reads | Reference and simulation study (rule 5) |
 | 2 Contract | Inputs, errors, saved files, default frame, promised names | One table row per behaviour |
 | 3 Ordinary | Everything else | It works |
 
@@ -31,7 +31,7 @@ Outside it nothing is computed, under one code, `out_of_range`, naming field, va
 - A construction with no outside reference (the package's own sequential boundaries, the exact risk-ratio set, mixed-covariate CUPED, switchback inference) is labelled experimental until one simulation check of its error rate has been run and published.
 - Known small-sample limits are documented in the method's guide. Simulation is one on-demand file that publishes a coverage table in the docs; it gates nothing.
 
-**6. Defaults.** The default is the peer convention (Statsig, GrowthBook, Eppo, R) wherever its campaign passes. A stricter guarantee is a named option (`finite_sample`, `exact`) documented with its measured cost in width, power or seconds.
+**6. Defaults.** The default is the peer convention (Statsig, GrowthBook, Eppo, R) wherever its simulation study passes. A stricter guarantee is a named option (`finite_sample`, `exact`) documented with its measured cost in width, power or seconds.
 
 **7. Errors.** `IncrementError` has six public subclasses: `InvalidArgument`, `InvalidDefinition`, `InvalidData`, `Unsupported`, `OutOfRange`, `StaleArtifact`. At most 50 stable codes, one per hazard on every entry point. A refusal carries `code`, `field`, `value`, `allowed`, `route` (the call that works) and `reason` (a short token); wording is unpromised. A broken internal invariant raises `InternalError`: no code, no catalogue entry, no test.
 
@@ -43,4 +43,4 @@ Outside it nothing is computed, under one code, `out_of_range`, naming field, va
 
 **11. Felt properties.** On a laptop: `run` on 1,000,000 rows and 10 metrics, and any planning call, 2 seconds; any documented example 10 seconds; a rendered report 2 MB. A documented call over budget is a defect of the same standing as a wrong number.
 
-**12. Tests.** Tier 1: one fast table per method against its frozen reference; campaigns run on demand. Tier 2: one row per code, saved file and entry point. Tier 3: rows through public calls where a realistic regression would reach a user. Never test private structure, wording, exact bits or `InternalError`. Fast lane two minutes; removing a test needs one line on what it missed.
+**12. Tests.** Tier 1: one fast table per method against its frozen reference; simulation studies run on demand. Tier 2: one row per code, saved file and entry point. Tier 3: rows through public calls where a realistic regression would reach a user. Never test private structure, wording, exact bits or `InternalError`. Fast lane two minutes; removing a test needs one line on what it missed.

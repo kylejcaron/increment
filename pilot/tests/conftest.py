@@ -1,0 +1,61 @@
+"""What the test files share: one thread per process, the tier of a test, and the dataframe libraries."""
+
+import os
+import subprocess
+
+for limit in (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "POLARS_MAX_THREADS",
+):  # set before NumPy or Polars loads: pytest-xdist supplies the parallelism
+    os.environ.setdefault(limit, "1")
+
+import duckdb  # noqa: E402
+import polars as pl  # noqa: E402
+import pytest  # noqa: E402
+from incr.cells import Test  # noqa: E402
+
+Test.__test__ = False  # a level and a side, and no test of pytest's
+
+# A test that is given a folder, a warehouse or its tables is an integration test, without a mark.
+OUTSIDE = {"tmp_path", "tmp_path_factory", "con", "logs", "pilot", "stored", "store"}
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if OUTSIDE & {*item.fixturenames}:
+            item.add_marker(pytest.mark.integration)
+
+
+@pytest.fixture(autouse=True)
+def tier(request, monkeypatch):
+    """Any other test that opens a warehouse or starts a process has to say so."""
+    if not request.node.get_closest_marker("integration"):
+
+        def refuse(*_, **__):
+            pytest.fail("this test opens a warehouse or a process: mark it `integration`")
+
+        monkeypatch.setattr(duckdb, "connect", refuse)
+        monkeypatch.setattr(subprocess.Popen, "__init__", refuse)
+
+
+def as_pandas(table: pl.DataFrame) -> object:
+    """A pandas table; a boolean column with gaps needs pandas' own type for it."""
+    gaps = [one.name for one in table if one.dtype == pl.Boolean and one.null_count()]
+    return table.to_pandas().astype(dict.fromkeys(gaps, "boolean"))
+
+
+LIBRARIES = {
+    "polars": lambda table: table,
+    "pandas": as_pandas,
+    "pyarrow": pl.DataFrame.to_arrow,
+}
+
+
+@pytest.fixture(params=LIBRARIES)
+def library(request: pytest.FixtureRequest):
+    """Turns a polars table into the same table in one of the libraries."""
+    return LIBRARIES[request.param]

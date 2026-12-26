@@ -49,21 +49,21 @@ the engineering standard asks for and a guide — not every loader.
 
 - Today's package, `increment/`, takes bug fixes and performance fixes only.
   It gets no new features.
-- Features are rewritten one at a time on `pilot/*` branches to the
-  engineering standard (`docs/development/engineering-standard.md`). A
-  rewritten feature replaces its old code when it reproduces today's results.
-- The reference for today's results is the tag `answer-key-2026-12-25`.
-- From the time a feature's reference is saved until the feature is replaced,
-  its code in `increment/` does not change, except for a fix, which is then
-  added to the reference.
+- The rebuilt package is `pilot/incr/`. It stands beside `increment/`, is
+  written to the engineering standard (`docs/development/engineering-standard.md`),
+  is not shipped, and replaces today's package in one switch-over. Its rules
+  are in `pilot/CORE.md`: the core never imports a unit, a unit never imports
+  another unit, and `make lint` checks both.
+- The reference for today's results is the tag `answer-key-2026-12-25`. The
+  saved answers and the comparisons with them are on the branch `pilot/core`
+  (`make test-pilot-today` there). A fix in `increment/` is made in
+  `pilot/incr/` as well, or shown not to be needed there.
 - New and rewritten code follows the engineering standard, except where
   reproducing today's results requires otherwise. Where the standard and a
   rule below disagree, the standard wins for new and rewritten code.
-- A rewrite first reproduces today's results, oddities included, so that the
-  comparison with today's package can pass. That can require things the
-  standard does not otherwise ask for, such as exact rational arithmetic where
-  today's outputs depend on it. Each later change toward the standard that
-  alters a result is made on its own and listed for the owner.
+- A change in `pilot/incr/` that alters a number, an interval or a verdict is
+  made on its own and listed in `pilot/DIFFERENCES.md`; what is still to be
+  improved is in `pilot/LATER.md`.
 
 ## Layers
 

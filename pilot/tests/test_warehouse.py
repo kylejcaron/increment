@@ -1,0 +1,1387 @@
+"""The same analysis when the rows stay in a warehouse, on DuckDB in memory.
+
+Identical rows give identical results as a dataframe and as a table; an exposure log with events
+gives what the per-unit values worked out here, row by row in Python, give as a dataframe; and
+definitions in YAML give what the same `Exposures` and `Spec` give when written by hand.
+"""
+
+import math
+from collections import defaultdict
+from dataclasses import fields, replace
+from datetime import date, datetime, timedelta
+
+import ibis
+import incr
+import numpy as np
+import polars as pl
+import pytest
+from ibis import _
+from incr import measure
+from incr.errors import IncrError
+from incr.result import ResultRow
+from incr.warehouse.api import units as fetch_units
+
+RNG = np.random.default_rng(5)
+N = 480
+ARM = np.where(RNG.random(N) < 0.45, "a", np.where(RNG.random(N) < 0.6, "b", "c"))
+Y = np.round(RNG.lognormal(2.0, 0.5, N) * (1.0 + 0.06 * (ARM == "b")), 2)
+CATEGORY = np.array(["free", "pro", "team"])[RNG.integers(0, 3, N)]
+HOLES = RNG.random(N) < 0.1
+USERS = pl.DataFrame(
+    {
+        "id": [f"u{i:03d}" for i in range(N)],
+        "arm": ARM,
+        "y": Y,
+        "w": RNG.poisson(3.0, N) + 1,
+        "far": Y + 1e8,
+        "few": RNG.random(N) < 0.04,
+        "often": RNG.random(N) < 0.4,
+        "before": np.round(Y * RNG.uniform(0.5, 1.5, N), 2),
+        "gappy": pl.Series([None if hole else y for hole, y in zip(HOLES, Y, strict=True)]),
+        "plan": pl.Series([None if hole else y for hole, y in zip(HOLES, CATEGORY, strict=True)]),
+        "plan_known": CATEGORY,
+        "shop": [f"{arm}{i % 14}" for i, arm in enumerate(ARM)],
+        "took": RNG.random(N) < np.where(ARM == "a", 0.1, 0.7),
+        "at": [datetime(2025, 3, 1) + timedelta(hours=i % 100, minutes=i) for i in range(N)],
+    }
+)
+DAYS = pl.concat(
+    [
+        USERS.select(
+            "id",
+            "arm",
+            "plan_known",
+            "took",
+            on=pl.col("at").dt.date(),
+            day=pl.lit(date(2025, 3, 1) + timedelta(days=k)),
+            y=pl.Series(np.round(Y * RNG.random(N), 2)),
+            w=pl.lit(1),
+            often=pl.Series(RNG.random(N) < 0.2),
+        )
+        for k in range(8)
+    ]
+)
+
+
+@pytest.fixture(scope="module")
+def con():
+    con = ibis.duckdb.connect()
+    con.create_table("users", USERS.to_arrow())
+    con.create_table("days", DAYS.to_arrow())
+    con.create_table("log", LOG.to_arrow())
+    con.create_table("events", EVENTS.to_arrow())
+    return con
+
+
+def near(one: object, other: object) -> bool:
+    if isinstance(one, float) and isinstance(other, float):
+        return one == other or math.isclose(one, other, rel_tol=1e-12, abs_tol=1e-12)
+    if isinstance(one, ResultRow) and isinstance(other, ResultRow):
+        return all(near(getattr(one, name.name), getattr(other, name.name)) for name in fields(one))
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(near(one[name], other[name]) for name in one)
+    if isinstance(one, list | tuple) and isinstance(other, list | tuple):
+        return len(one) == len(other) and all(map(near, one, other))
+    return one == other
+
+
+# What events and their days say of the units, and a table of values cannot.
+OF_EVENTS = ("window_not_over", "values_skipped", "events_skipped", "exposed_before_start")
+
+
+def assert_same(found: incr.Result, expected: incr.Result, *, but: tuple[str, ...] = ()) -> None:
+    """Every number, word and note of a result, except the notes named in `but`."""
+    assert len(found.rows) == len(expected.rows) > 0
+    for mine, theirs in zip(found.rows, expected.rows, strict=True):
+        for one in fields(ResultRow):
+            held = getattr(mine, one.name), getattr(theirs, one.name)
+            assert near(*held), (mine.metric, mine.arm, mine.date, one.name, *held)
+    assert found.decision == expected.decision
+    assert found.sample_ratio.counts == expected.sample_ratio.counts
+    assert near(found.sample_ratio.p_value, expected.sample_ratio.p_value)
+    kept = [note.code for note in found.notes if note.code not in but]
+    assert kept == [note.code for note in expected.notes if note.code not in but]
+
+
+# A table with a row per unit
+
+
+def gap_of_largest(treated: np.ndarray, control: np.ndarray) -> dict:
+    return {"estimate": float(np.max(treated) - np.max(control))}
+
+
+MEAN = incr.mean("y")
+PLAIN = [
+    incr.mean("y", role="primary", better="higher"),
+    incr.ratio("y", "w", role="secondary"),
+    incr.conversion("few", role="secondary"),
+    incr.conversion("often", role="secondary"),
+    incr.mean("far", role="secondary"),
+]
+SHARES = {"a": 0.45, "b": 0.33, "c": 0.22}
+SHARED = {
+    "plain": {"metrics": PLAIN},
+    "exact": {"metrics": [incr.conversion("few", method="exact")]},
+    "levels and sides": {"metrics": PLAIN, "alpha": 0.1, "fdr": 0.2, "alternative": "greater"},
+    "margins": {
+        "metrics": [
+            incr.mean("y", role="guardrail", better="higher", margin_lift=0.1),
+            incr.mean("w", role="guardrail", better="lower", margin_diff=0.3),
+        ]
+    },
+    "segments": {"metrics": PLAIN, "by": "plan_known"},
+    "segments with nulls": {"metrics": [MEAN], "by": "plan"},
+    "segments, corrected": {
+        "metrics": [MEAN],
+        "by": "plan_known",
+        "segment_correction": "fdr",
+        "segment_fdr": 0.2,
+    },
+    "clusters": {
+        "metrics": [MEAN, incr.ratio("y", "w"), incr.conversion("often")],
+        "design": incr.Randomized(cluster="shop"),
+    },
+    "clusters by segment": {
+        "metrics": [MEAN, incr.ratio("y", "w"), incr.conversion("often")],
+        "design": incr.Randomized(cluster="shop"),
+        "by": "plan",
+    },
+    "shares": {"metrics": [MEAN], "design": incr.Randomized(allocation=SHARES), "unit": "id"},
+    "one covariate": {
+        "metrics": [
+            incr.mean("y", covariate="before"),
+            incr.ratio("y", "w", covariate="before"),
+            incr.conversion("often", covariate="before"),
+        ]
+    },
+    "one covariate by segment": {
+        "metrics": [incr.mean("y", covariate="before")],
+        "by": "plan_known",
+    },
+    "gaps in a covariate": {
+        "metrics": [
+            incr.mean("y", covariate="gappy", covariate_missing=way, name=way)
+            for way in ("mean", "zero")
+        ]
+    },
+    "gaps that have an effect": {
+        "metrics": [incr.mean("y", covariate=["gappy", "plan"], covariate_missing="indicator")]
+    },
+    "several covariates": {"metrics": [incr.mean("y", covariate=["before", "plan_known"])]},
+    "limits": {"metrics": [incr.mean("y", cap=15.0, floor=3.0, covariate="before")]},
+    "gaps skipped": {"metrics": [incr.mean("gappy", missing="skip")]},
+    "gaps as zero": {"metrics": [incr.mean("gappy", missing="zero", covariate="before")]},
+    "a prior": {"metrics": [incr.mean("y", prior=incr.bayes.Normal(0.0, 0.05))]},
+    "a quantile": {"metrics": [incr.quantile("y", 0.9)]},
+    "a statistic of your own": {"metrics": [incr.custom("y", gap_of_largest, name="largest")]},
+    "looks": {
+        "metrics": [incr.conversion("often")],
+        "design": incr.Randomized(allocation=SHARES, scheme="independent"),
+        "sequential": incr.Sequential(method="exact"),
+        "unit": "id",
+        "exposed": "at",
+    },
+    "encouraged": {
+        "metrics": [MEAN, incr.conversion("often")],
+        "design": incr.Encouragement(uptake="took", exclusion="it does nothing else"),
+    },
+    "encouraged by cluster": {
+        "metrics": [MEAN, incr.conversion("often")],
+        "design": incr.Encouragement(uptake="took", exclusion="none", cluster="shop"),
+    },
+    "chosen": {
+        "metrics": [MEAN],
+        "design": incr.Observational(adjust=["before", "plan_known"]),
+        "unit": "id",
+    },
+}
+
+
+@pytest.mark.parametrize("given", SHARED.values(), ids=SHARED)
+def test_a_table_gives_what_the_same_dataframe_gives(given, con):
+    given = {"arm": "arm", "control": "a"} | given
+    found = incr.analyze(con.table("users"), **given)
+    assert_same(found, incr.analyze(USERS, **given), but=("skewed_segments",))  # needs every value
+
+
+ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")
+
+
+@pytest.mark.parametrize(
+    ("took", "design"),
+    [
+        (pl.col("took").cast(pl.Int64) * 2, ENCOURAGED),
+        (pl.when(pl.col("y") > 5.0).then("took"), ENCOURAGED),
+        (pl.lit("yes"), ENCOURAGED),
+        (pl.col("took"), replace(ENCOURAGED, uptake_days=2)),
+    ],
+    ids=["not binary", "gaps", "text", "days without a day"],
+)
+def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
+    users = USERS.with_columns(took=took)
+    table = con.create_table("odd_uptake", users.to_arrow(), overwrite=True)
+    given = {"arm": "arm", "control": "a", "metrics": [MEAN], "design": design}
+    refused = []
+    for data in (users, table):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(data, **given)
+        refused.append((caught.value.code, caught.value.field))
+    assert refused[0] == refused[1]
+
+
+@pytest.mark.parametrize(
+    ("trend", "by"), [("daily", "plan_known"), ("cumulative", None), ("completed", "plan_known")]
+)
+def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
+    metrics = [incr.mean("y", days=3), incr.ratio("y", "w", days=3), incr.conversion("often")]
+    given = {"arm": "arm", "control": "a", "unit": "id", "date": "day", "exposed": "on"}
+    given |= {"metrics": metrics, "trend": trend, "by": by}
+    assert_same(incr.analyze(con.table("days"), **given), incr.analyze(DAYS, **given))
+
+
+def test_a_summary_made_in_the_warehouse_serves_every_split(con):
+    given = {"metrics": PLAIN[:4], "control": "a"}
+    summary = incr.summarize(con.table("users"), arm="arm", by=["plan_known", "shop"], **given)
+    for by in (None, "plan_known", "shop"):
+        expected = incr.analyze(USERS, arm="arm", by=by, **given)
+        assert_same(incr.analyze(summary, by=by, **given), expected, but=("skewed_segments",))
+
+
+@pytest.mark.parametrize("call", [incr.analyze, incr.summarize])
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("y", covariate="gappy"),
+        incr.mean("gappy", covariate="empty", missing="skip"),
+        incr.mean("gappy", covariate="empty", missing="zero"),
+    ],
+    ids=["a gap", "gaps in both", "gaps in both, one counted as zero"],
+)
+def test_a_gap_in_a_covariate_is_refused_as_for_a_dataframe(metric, call, con):
+    """Only units that the metric counts need a covariate."""
+    empty = pl.when(pl.col("y") > 5.0).then("before")
+    users = USERS.with_columns(empty=empty)
+    table = con.create_table("gaps", users.to_arrow(), overwrite=True)
+    refused = []
+    for data in (users, table):
+        with pytest.raises(IncrError) as caught:
+            call(data, arm="arm", control="a", metrics=[metric])
+        refused.append(caught.value)
+    assert str(refused[0]) == str(refused[1])
+    assert refused[0].field == "covariate" and refused[0].details["rows"] > 0
+
+
+def test_a_gap_that_no_counted_unit_has_is_no_gap(con):
+    users = USERS.with_columns(gappy_too=pl.when(pl.col("gappy").is_not_null()).then("before"))
+    table = con.create_table("no_gaps", users.to_arrow(), overwrite=True)
+    metric = incr.mean("gappy", covariate="gappy_too", missing="skip")
+    given = {"arm": "arm", "control": "a", "metrics": [metric]}
+    assert_same(incr.analyze(table, **given), incr.analyze(users, **given))
+
+
+# An exposure log and tables of events
+
+DAY = timedelta(days=1)
+START, END, SEEN = date(2025, 3, 3), date(2025, 3, 8), date(2025, 3, 10)
+HOUR = 3600
+
+
+def _logged() -> pl.DataFrame:
+    """Units enter over ten days, some before the first day or after the last, some again."""
+    rows = []
+    for i in range(260):
+        first = datetime(2025, 3, 1) + timedelta(seconds=int(RNG.integers(0, 9 * 24 * HOUR)))
+        times = [first, first + timedelta(hours=30)] if i % 10 == 0 else [first]
+        rows += [(f"u{i}", "ab"[i % 2], at, f"s{i % 2}{i % 17}") for at in times]
+    return pl.DataFrame(rows, schema=["user", "arm", "at", "shop"], orient="row")
+
+
+def _happened() -> pl.DataFrame:
+    rows = [
+        (
+            f"u{RNG.integers(0, 270)}",
+            datetime(2025, 2, 24) + timedelta(seconds=int(RNG.integers(0, 20 * 24 * HOUR))),
+            None if RNG.random() < 0.05 else round(float(RNG.lognormal(1.0, 0.8)), 2),
+            ["paid", "seen"][RNG.integers(0, 2)],
+        )
+        for _row in range(5000)
+    ]
+    return pl.DataFrame(rows, schema=["user", "ts", "amount", "kind"], orient="row")
+
+
+LOG, EVENTS = _logged(), _happened()
+# Some at the instant of exposure, and some of both kinds at one instant just before it.
+EVENTS = pl.concat([EVENTS, LOG[:9].select("user", ts="at", amount=50.0, kind=pl.lit("paid"))])
+JUST = LOG[20:60].select("user", ts=pl.col("at") - timedelta(seconds=1), amount=1.0)
+EVENTS = pl.concat([EVENTS, *(JUST.with_columns(kind=pl.lit(kind)) for kind in ("seen", "paid"))])
+
+
+@pytest.fixture(scope="module")
+def logs(con):
+    return con.table("log"), measure.Events(con.table("events"), time="ts")
+
+
+def exposures(logs, measures: dict, **given: object) -> incr.Exposures:
+    log, _events = logs
+    given = {"start": START, "end": END, "observed_through": SEEN} | given
+    return incr.Exposures(log, unit="user", arm="arm", exposed="at", measures=measures, **given)
+
+
+def enrolled(offset: float = 0.0) -> dict[str, datetime]:
+    """Each unit's first exposure inside the enrolment window, on the clock of days."""
+    clock = timedelta(hours=offset)
+    found: dict[str, datetime] = {}
+    for user, at in LOG.select("user", pl.col("at") + clock).iter_rows():
+        found[user] = min(at, found.get(user, at))
+    return {user: at for user, at in found.items() if START <= at.date() <= END}
+
+
+def worked_out(rule: object, first: int, last: int | None, offset: float = 0.0) -> dict:
+    """By unit what `rule` makes of its rows after exposure, on days `first` to `last` after it;
+    null while day `last` is not over.
+    """
+    clock, rows = timedelta(hours=offset), defaultdict(list)
+    for user, ts, amount, kind in EVENTS.iter_rows():
+        rows[user].append((ts + clock, amount, kind))
+    found = {}
+    for user, at in enrolled(offset).items():
+        day = at.date()
+        edge = SEEN if last is None else day + last * DAY
+        held = [
+            (ts, amount, kind)
+            for ts, amount, kind in rows[user]
+            if ts > at and day + first * DAY <= ts.date() <= min(edge, SEEN)
+        ]
+        seen = (min(edge, SEEN) - day).days + 1
+        found[user] = rule(held, seen) if edge <= SEEN else None
+    return found
+
+
+def amounts(rows: list) -> list[float]:
+    return [amount for _ts, amount, _kind in rows if amount is not None]
+
+
+AMOUNT = {"column": "amount", "missing": "skip"}
+
+
+def by_hand(values: dict[str, dict], offset: float = 0.0) -> pl.DataFrame:
+    users = list(enrolled(offset))
+    arm = dict(LOG.select("user", "arm").iter_rows())
+    columns = {
+        name: pl.Series([held[user] for user in users], dtype=pl.Float64)
+        for name, held in values.items()
+    }
+    return pl.DataFrame({"user": users, "arm": [arm[user] for user in users], **columns})
+
+
+def test_covariates_segments_and_clusters_are_read_before_exposure(logs):
+    log, events = logs
+    data = exposures(
+        logs,
+        {
+            "x": measure.total(events, days=4, **AMOUNT),
+            "before": measure.total(events, pre_days=5, **AMOUNT),
+            "last_kind": measure.latest(events, "kind"),
+        },
+    )
+    before, last_kind, shop = {}, {}, {}
+    for user, at in enrolled().items():
+        earlier = [row for row in EVENTS.filter(user=user).iter_rows() if row[1] < at]
+        recent = [amount for _u, ts, amount, _k in earlier if ts.date() >= at.date() - 5 * DAY]
+        before[user] = math.fsum(amount for amount in recent if amount is not None)
+        last_kind[user] = max(((ts, kind) for _u, ts, _a, kind in earlier), default=(0, None))[1]
+        shop[user] = LOG.filter(user=user, at=at)["shop"][0]
+    frame = by_hand(
+        {"x": worked_out(lambda r, _days: math.fsum(amounts(r)), 0, 3), "before": before}
+    )
+    more = [
+        pl.Series(name, [held[user] for user in frame["user"]], dtype=pl.String)
+        for name, held in (("last_kind", last_kind), ("shop", shop))
+    ]
+    frame = frame.with_columns(*more)
+    metric = incr.mean("x", covariate="before")
+    given = {"control": "a"}
+    for more in ({"by": "last_kind"}, {"design": incr.Randomized(cluster="shop")}):
+        metrics = [metric] if "by" in more else [incr.mean("x")]
+        skipping = [replace(one, missing="skip") for one in metrics]
+        found = incr.analyze(data, metrics=metrics, **given, **more)
+        expected = incr.analyze(frame, arm="arm", unit="user", metrics=skipping, **given, **more)
+        assert_same(found, expected, but=OF_EVENTS)
+
+
+@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
+def test_days_since_exposure_are_those_of_a_panel(trend, logs):
+    """The same log as a table of units and days that a user could have made."""
+    users, rows = enrolled(), []
+    arm = dict(LOG.select("user", "arm").iter_rows())
+    totals = defaultdict(float)
+    for user, ts, amount, _kind in EVENTS.iter_rows():
+        if user in users and ts > users[user]:
+            totals[user, ts.date()] += amount or 0.0
+    for user, at in users.items():
+        for k in range((SEEN - START).days + 1):
+            day = START + k * DAY
+            rows.append((user, arm[user], at.date(), day, totals[user, day]))
+    panel = pl.DataFrame(rows, schema=["user", "arm", "on", "day", "x"], orient="row")
+    found = incr.analyze(
+        exposures(logs, {"x": measure.total(logs[1], days=4, column="amount", missing="zero")}),
+        control="a",
+        metrics=[incr.mean("x")],
+        trend=trend,
+    )
+    expected = incr.analyze(
+        panel,
+        arm="arm",
+        control="a",
+        unit="user",
+        date="day",
+        exposed="on",
+        metrics=[incr.mean("x", days=4)],
+        trend=trend,
+    )
+    assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_unit_without_rows_before_exposure_has_what_its_measure_says(logs):
+    events = logs[1]
+    given = {"control": "a", "metrics": [incr.mean("spend", covariate="before")]}
+    spend = measure.total(events, days=4, **AMOUNT)
+    narrow = {"pre_days": 1, **AMOUNT}
+    zero = exposures(logs, {"spend": spend, "before": measure.total(events, **narrow)})
+    assert incr.analyze(zero, **given).rows[0].lift is not None
+    no_rows, units = measure.total(events, no_rows="missing", **narrow), []
+    for made, trend in ((no_rows, None), (measure.average(events, **narrow), "cumulative")):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(exposures(logs, {"spend": spend, "before": made}), trend=trend, **given)
+        assert (caught.value.code, caught.value.field) == ("missing_values", "covariate")
+        assert ("no_rows='zero'" in caught.value.route) == (made is no_rows)
+        units.append(caught.value.details["rows"])
+    assert units[0] < units[1]  # by day a unit counts before its window is over
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("n"),
+        incr.quantile("n", 0.5),
+        incr.mean("n", covariate=["shop", "before"], covariate_missing="indicator"),
+    ],
+    ids=["mean", "quantile", "covariates"],
+)
+def test_triggered_units_are_held_to_the_planned_shares(metric, logs):
+    fired = measure.occurred(logs[1], where=_.amount > 9.0)
+    before = measure.count(logs[1], pre_days=7)
+    data = exposures(logs, {"n": measure.count(logs[1]), "before": before}, trigger=fired)
+    design = incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent")
+    checks = incr.health.check(data, control="a", metrics=[metric], design=design)
+    (sizes,) = (row for row in checks.rows if row.check == "triggered_arm_sizes")
+    assert sizes.finding == "mismatch"
+
+
+def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
+    """The day before the last event ends what is counted, no later than `observation_end`."""
+    measures = {"x": measure.total(logs[1], days=4, **AMOUNT), "n": measure.count(logs[1])}
+    given = {"control": "a", "metrics": [incr.mean("x"), incr.mean("n")]}
+    said = incr.analyze(exposures(logs, measures), **given)
+    read = exposures(logs, measures, observed_through="latest_event", observation_end=SEEN)
+    assert_same(incr.analyze(read, **given), said)
+    last = EVENTS["ts"].max().date()
+    open_ended = exposures(logs, measures, observed_through="latest_event")
+    assert_same(
+        incr.analyze(open_ended, **given),
+        incr.analyze(exposures(logs, measures, observed_through=last - DAY), **given),
+    )
+
+
+def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
+    empty = pl.when(pl.int_range(pl.len()) < 12).then(None)
+    rows = USERS.with_columns(arm=empty.otherwise(pl.col("arm")))
+    twice = pl.concat([rows.head(1).with_columns(arm=pl.lit("a")), rows])  # an arm in one row
+    for name, frame in (("armless", rows), ("half", twice)):
+        con.create_table(name, frame.to_arrow(), overwrite=True)
+    given = {"arm": "arm", "control": "a", "by": "plan_known"}
+    for unit in ({}, {"unit": "id"}):
+        found = incr.health.check(con.table("armless"), **given, **unit)
+        assert found.rows == incr.health.check(rows, **given, **unit).rows
+        (row,) = (row for row in found.rows if row.check == "unassigned_units")
+        assert (row.finding, row.details["units"]) == ("warning", 12)
+    for data in (twice, con.table("half")):  # its empty row is a fault of the table
+        with pytest.raises(IncrError) as caught:
+            incr.health.check(data, **given, unit="id")
+        assert caught.value.code == "missing_values"
+
+
+@pytest.mark.parametrize(
+    ("table", "given"),
+    [
+        ("users", {"metrics": [incr.quantile("y", 0.5)]}),
+        ("days", {"metrics": [incr.mean("y")], "date": "day"}),
+        ("users", {"metrics": [incr.mean("y")]}),
+    ],
+    ids=["values", "days", "sums"],
+)
+def test_the_statement_of_a_table_is_written_and_runs(table, given, con):
+    """Also where the analysis fetches a row per unit, or per unit and day."""
+    text = incr.warehouse.sql(
+        con.table(table), incr.Spec(arm="arm", control="a", unit="id", **given)
+    )
+    fetched = given["metrics"][0].kind == "quantile" or "date" in given
+    rows = con.sql(text).to_polars()
+    assert (len(rows) == con.table(table).count().execute()) == fetched
+    assert ({"arm", "y"} <= {*rows.columns}) == fetched
+
+
+def test_a_summary_refuses_the_option_that_was_given(con):
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    given = {"arm": "arm", "control": "a", "unit": "id", "metrics": [incr.conversion("often")]}
+    two = {name: con.table(name).filter(_.arm != "c") for name in ("users", "days")}
+    looks = {"sequential": incr.Sequential(method="exact"), "exposed": "entered", "design": design}
+    entered = two["users"].mutate(entered=ibis.date("2025-03-01"))
+    for data, field, more in (
+        (two["days"], "date", {"date": "day"}),
+        (entered, "sequential", looks),
+    ):
+        with pytest.raises(IncrError) as caught:
+            incr.summarize(data, **given, **more)
+        assert (caught.value.code, caught.value.field) == ("unsupported", field)
+    # The route of the first.
+    assert incr.summarize(two["days"].to_polars(), **given, date="day").moments
+
+
+def test_a_table_with_a_unit_twice_is_refused_with_code_that_finds_its_rows(con):
+    rows = pl.DataFrame({"user": ["x", "y", "z", "x", "x"], "arm": [*"ababa"], "n": range(5)})
+    con.create_table("twice", rows.to_arrow(), overwrite=True)
+    data = con.table("twice")
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(data, arm="arm", control="a", unit="user", metrics=[incr.mean("n")])
+    assert (caught.value.code, caught.value.details["repeated_rows"]) == ("duplicate_units", 2)
+    found = eval(caught.value.details["find"], {"data": data, "ibis": ibis})
+    assert sorted(found.n.to_pyarrow().to_pylist()) == [0, 3, 4]
+
+
+def test_values_fetched_per_unit_are_those_of_a_dataframe(logs):
+    """What needs every unit's value reads one row per unit, and leaves out open windows alike."""
+    table = logs[1].table
+    events = measure.Events(table.mutate(amount=table.amount / 7), time="ts")
+    data = exposures(logs, {"x": measure.total(events, days=4, **AMOUNT)})
+    sevenths = worked_out(lambda r, _days: math.fsum(v / 7 for v in amounts(r)), 0, 3)
+    frame = by_hand({"x": sevenths})
+    metrics = [incr.quantile("x", 0.8), incr.custom("x", gap_of_largest, name="largest")]
+    skipping = [replace(one, missing="skip") for one in metrics]
+    found = incr.analyze(data, control="a", metrics=metrics)
+    expected = incr.analyze(frame, arm="arm", unit="user", control="a", metrics=skipping)
+    assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_total_of_many_rows_is_the_correctly_rounded_one(con):
+    """A plain sum of a million tenths is off in its last digits."""
+    at = datetime(2025, 3, 3)
+    log = pl.DataFrame({"user": ["u0"], "arm": ["a"], "at": [at]}).to_arrow()
+    log = con.create_table("one_unit", log, overwrite=True)
+    query = "SELECT 'u0' AS \"user\", TIMESTAMP '2025-03-03 01:00:00' AS ts, 0.1::DOUBLE AS amount"
+    events = measure.Events(con.sql(f"{query} FROM range(1000000)"), time="ts")
+    data = exposures((log, events), {"x": measure.total(events, "amount")}, observed_through=START)
+    assert data.units().to_polars()["x"].to_list() == [100_000.0]
+
+
+@pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
+def test_who_took_up_by_each_day_is_what_a_panel_says(trend, con):
+    """Exposed at midnight, so that days of 24 hours are the panel's days."""
+    logged = pl.DataFrame(
+        {
+            "user": [f"u{i}" for i in range(300)],
+            "arm": ["a", "b"] * 150,
+            "at": [datetime(2025, 3, 3) + (i % 5) * DAY for i in range(300)],
+        }
+    )
+    clicks = [
+        (user, at + int(RNG.integers(0, 5)) * DAY + timedelta(hours=2))
+        for user, arm, at in logged.iter_rows()
+        if RNG.random() < (0.7 if arm == "b" else 0.2)
+    ]
+    clicks = pl.DataFrame(clicks, schema=["user", "ts"], orient="row")
+    log = con.create_table("asked", logged.to_arrow(), overwrite=True)
+    clicked = measure.Events(
+        con.create_table("clicks", clicks.to_arrow(), overwrite=True), time="ts"
+    )
+    events = measure.Events(con.table("events"), time="ts")
+    first = {user: at for user, _arm, at in logged.iter_rows()}
+    totals = defaultdict(float)
+    for user, ts, _amount, _kind in EVENTS.iter_rows():
+        if ts > first.get(user, datetime.max):
+            totals[user, ts.date()] += 1.0
+    took = {(user, ts.date()) for user, ts in clicks.iter_rows()}
+    days = [START + k * DAY for k in range((SEEN - START).days + 1)]
+    panel = [
+        (user, arm, at.date(), day, totals[user, day], (user, day) in took)
+        for user, arm, at in logged.iter_rows()
+        for day in days
+    ]
+    panel = pl.DataFrame(panel, schema=["user", "arm", "on", "day", "n", "took"], orient="row")
+    design = incr.Encouragement(uptake="took", uptake_days=3, exclusion="it says nothing else")
+    given = {"control": "a", "design": design, "trend": trend}
+    found = incr.analyze(
+        exposures(
+            (log, events), {"n": measure.count(events, days=2), "took": measure.occurred(clicked)}
+        ),
+        metrics=[incr.mean("n")],
+        **given,
+    )
+    columns = {"arm": "arm", "unit": "user", "date": "day", "exposed": "on"}
+    expected = incr.analyze(panel, metrics=[incr.mean("n", days=2)], **columns, **given)
+    assert_same(found, expected, but=OF_EVENTS)
+
+
+def test_a_look_reads_only_units_whose_window_is_over(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], days=4, **AMOUNT)})
+    frame = by_hand({"x": worked_out(lambda r, _days: math.fsum(amounts(r)), 0, 3)}).drop_nulls()
+    first = enrolled()
+    frame = frame.with_columns(at=pl.Series([first[user] for user in frame["user"]]))
+    given = {
+        "control": "a",
+        "metrics": [incr.mean("x")],
+        "design": incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent"),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=500),
+    }
+    found = incr.analyze(data, **given)
+    expected = incr.analyze(frame, arm="arm", unit="user", exposed="at", **given)
+    assert all(near(*pair) for pair in zip(found.rows, expected.rows, strict=True))
+    assert sum(found.sample_ratio.counts.values()) == len(first) > len(frame)
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(exposures(logs, {"x": measure.total(logs[1], **AMOUNT)}), **given)
+    assert (caught.value.code, caught.value.field) == ("unsupported", "days")
+
+
+def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs):
+    again = LOG.filter(pl.col("user").is_in(["u1", "u2", "u3"])).with_columns(
+        arm=pl.lit("a"), at=pl.lit(datetime(2025, 3, 5))
+    )
+    log = con.create_table("log_twice", pl.concat([LOG, again]).to_arrow(), overwrite=True)
+    measures = {"n": measure.count(logs[1])}
+    given = {"control": "a", "metrics": [incr.mean("n")]}
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(exposures((log, logs[1]), measures), **given)
+    assert (caught.value.code, caught.value.field) == ("varying_unit", "arm")
+    assert not any(user in str(caught.value) for user in ("u1", "u2", "u3"))
+    found = incr.analyze(exposures((log, logs[1]), measures, conflicting="skip"), **given)
+    plain = incr.analyze(exposures(logs, measures), **given)
+    assert found.sample_ratio.mixed > 0
+    assert "conflicting_units" in {note.code for note in found.notes}
+    kept = sum(found.sample_ratio.counts.values())
+    assert kept + found.sample_ratio.mixed >= sum(plain.sample_ratio.counts.values())
+
+
+def test_what_is_declared_prints_in_a_line(logs):
+    """Names only: an Ibis table prints its whole schema."""
+    events = logs[1]
+    seen = measure.occurred(events, band=(7, 14), where=_.kind == "seen")
+    data = exposures(logs, {"spend": measure.total(events, days=4, **AMOUNT), "again": seen})
+    for one, words in (
+        (data, ["log", "user", "arm", str(START), str(END), str(SEEN), "spend", "again"]),
+        (events, ["events", "ts"]),
+        (data.measures["spend"], ["total", "events.amount", "days=4", "missing='skip'"]),
+        (seen, ["occurred", "band=(7, 14)"]),
+    ):
+        text = repr(one)
+        assert all(word in text for word in words) and "\n" not in text
+
+
+def test_a_log_alone_gives_the_units_and_their_arms(logs):
+    found = incr.Exposures(
+        logs[0], unit="user", arm="arm", exposed="at", start=START, end=END, observed_through=SEEN
+    )
+    rows = found.units().to_polars()
+    assert dict(rows.select("user", "at").iter_rows()) == enrolled()
+
+
+def test_a_cluster_counts_once_in_the_segment_without_a_value(con, logs):
+    third = pl.col("user").str.slice(1).cast(int) % 3
+    held = pl.when(third == 0).then(None).when(third == 1).then(float("nan")).otherwise(1.0)
+    log = con.create_table("log_nan", LOG.with_columns(f=held).to_arrow(), overwrite=True)
+    data = exposures((log, logs[1]), {"n": measure.count(logs[1])})
+    design = incr.Randomized(cluster="shop")
+    spec = incr.Spec(control="a", metrics=[incr.mean("n")], design=design, by="f")
+    copied = incr.analyze(data.units(spec).to_polars(), spec, arm="arm")
+    assert near(incr.analyze(data, spec).rows, copied.rows)
+
+
+COPIED = {
+    "whole": {},
+    "by segment": {"by": "shop"},
+    "by cluster": {"design": incr.Randomized(cluster="shop")},
+    "by exposure day": {"by": "exposed_day"},
+}
+
+
+@pytest.mark.parametrize(
+    ("asked", "stored"),
+    [*((asked, "table") for asked in COPIED.values()), (COPIED["by exposure day"], "parquet")],
+    ids=[*COPIED, "by exposure day, in a file"],
+)
+def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_path, con, logs):
+    """Units whose window is not over, more for one metric than for another, stay left out."""
+    events = logs[1]
+    data = exposures(
+        logs,
+        {
+            "spend": measure.total(events, days=4, **AMOUNT),
+            "orders": measure.count(events, days=2),
+            "again": measure.occurred(events, band=(3, 6)),
+            "before": measure.total(events, pre_days=7, **AMOUNT),
+        },
+    )
+    metrics = [
+        incr.mean("spend", covariate=None if "design" in asked else "before", role="primary"),
+        incr.ratio("spend", "orders", role="secondary"),
+        incr.conversion("again", role="secondary"),
+    ]
+    metrics += [] if asked else [incr.quantile("orders", 0.7)]
+    spec = incr.Spec(control="a", metrics=metrics, **asked)
+    units = data.units(spec)
+    if stored == "table":
+        copy = con.create_table("copied", units, overwrite=True)
+    else:
+        units.to_parquet(tmp_path / "units.parquet")
+        copy = pl.read_parquet(tmp_path / "units.parquet")
+    skipping = spec.replace(metrics=[replace(one, missing="skip") for one in metrics])
+    found = incr.analyze(copy, skipping, arm="arm")
+    assert_same(found, incr.analyze(data, spec), but=OF_EVENTS)
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(copy, spec, arm="arm")
+    assert caught.value.code == "missing_values"
+
+
+@pytest.mark.parametrize(
+    ("way", "days", "trigger"),
+    [
+        ("frame", None, None),
+        ("table", 2, None),
+        ("table", None, measure.occurred),
+        ("frame", 2, measure.occurred),
+    ],
+    ids=["frame", "table, days", "table, triggered", "frame, days, triggered"],
+)
+def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trigger, con, logs):
+    """Some take up at the very instant of exposure, which no other measure counts."""
+    events = logs[1]
+    data = exposures(
+        logs,
+        {
+            "orders": measure.count(events, days=4),
+            "took": measure.occurred(events, where=_.amount > 9.0),
+        },
+        trigger=trigger and trigger(events, where=_.kind == "seen"),
+    )
+    design = incr.Encouragement(uptake="took", exclusion="none", cluster="shop", uptake_days=days)
+    metric = incr.mean("orders")
+    spec = incr.Spec(control="a", metrics=[metric], design=design)
+    reads = spec.replace(
+        metrics=[replace(metric, missing="skip")], design=replace(design, uptake_days=None)
+    )
+
+    def read(units: pl.DataFrame) -> incr.Result:
+        rows = units if way == "frame" else con.create_table("made", units, overwrite=True)
+        return incr.analyze(rows, reads, arm="arm")
+
+    copy, plain = data.units(spec).to_polars(), data.units(keep="shop").to_polars()
+    assert near(read(copy).rows, incr.analyze(data, spec).rows)
+    assert near(read(copy.drop("exposed_day", "taken_day")).rows, read(copy).rows)
+    first = pl.int_range(pl.len()) == 0
+    changed = copy.with_columns(took=pl.when(first).then(1.0 - pl.col("took")).otherwise("took"))
+    counted = [dict(one.select("user", "took").iter_rows()) for one in (plain, copy)]
+    assert counted[0] != counted[1]
+    for wrong in (plain, plain.join(copy.select("user", "taken_day"), on="user"), changed):
+        with pytest.raises(IncrError) as caught:
+            read(wrong)
+        assert (caught.value.code, caught.value.field) == ("conflicting_option", "uptake")
+        assert "exposures.units(" in caught.value.route and "exposed_day" in caught.value.route
+
+
+def test_a_table_of_units_has_what_its_spec_needs(logs):
+    events = logs[1]
+    measures = {name: measure.count(events) for name in ("one", "two", "three")}
+    data = exposures(logs, measures)
+    spec = incr.Spec(control="a", metrics=[incr.mean("one")], by="shop")
+    base = {"user", "arm", "at", "exposed_day"}
+    assert set(data.units().columns) == base | set(measures)
+    assert set(data.units(spec).columns) == base | {"one", "shop"}
+    assert set(data.units(spec, keep=["two", "shop"]).columns) == base | {"one", "two", "shop"}
+
+
+def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
+    """Windows not over are null and uptake is counted in time, as the spec that comes back says."""
+    events = logs[1]
+    measures = {
+        "spend": measure.total(events, days=4, **AMOUNT),
+        "took": measure.occurred(events, where=_.amount > 9.0),
+    }
+    design = incr.Encouragement(uptake="took", exclusion="none", cluster="shop", uptake_days=2)
+    spec = incr.Spec(control="a", metrics=[incr.mean("spend")], design=design)
+    data = exposures(logs, measures)
+    rows, reads = fetch_units(data, spec)
+    assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
+    days = {"exposed_day", "taken_day"}
+    assert set(rows.column_names) == {"user", "arm", "at", "shop", "spend", "took"} | days
+    given = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y", covariate="before")])
+    rows, reads = fetch_units(con.table("users"), given)
+    assert set(rows.column_names) == {"arm", "y", "before"}
+    assert near(incr.analyze(rows, reads).rows, incr.analyze(USERS, given).rows)
+
+
+def test_a_copy_of_triggered_units_holds_no_others(logs):
+    fired = measure.occurred(logs[1], where=_.amount > 9.0)
+    data = exposures(logs, {"spend": measure.total(logs[1], days=4, **AMOUNT)}, trigger=fired)
+    metric = incr.mean("spend")
+    found = incr.analyze(data, control="a", metrics=[metric])
+    copy, skipping = data.units().to_polars(), replace(metric, missing="skip")
+    copied = incr.analyze(copy, arm="arm", control="a", metrics=[skipping])
+    assert near(copied.rows, found.rows)
+    assert len(copy) < sum(found.sample_ratio.counts.values())
+
+
+@pytest.mark.parametrize(
+    ("code", "keep"),
+    [
+        ("unknown_column", ["shop", "shoe"]),
+        ("conflicting_option", "arm"),
+        ("conflicting_option", ["exposed_day"]),
+        ("conflicting_option", ["kind"]),
+        ("invalid_option", 3),
+    ],
+)
+def test_a_column_that_cannot_be_kept_is_refused(code, keep, con, logs):
+    log = con.table("log").mutate(kind=_.shop)
+    data = exposures((log, logs[1]), {"kind": measure.count(logs[1])})
+    with pytest.raises(IncrError) as caught:
+        data.units(keep=keep)
+    assert (caught.value.code, caught.value.field) == (code, "keep")
+
+
+def test_units_that_an_analysis_would_refuse_are_not_copied(con, logs):
+    def logged(**other: object) -> tuple:
+        """The log with three units logged once more, otherwise."""
+        again = LOG[50:53].with_columns(**{name: pl.lit(one) for name, one in other.items()})
+        table = pl.concat([LOG, again]).to_arrow()
+        return con.create_table(f"torn_{next(iter(other))}", table, overwrite=True), logs[1]
+
+    count = {"n": measure.count(logs[1])}
+    clustered = incr.Randomized(cluster="shop")
+    two_arms = exposures(logged(arm="c"), count)
+    for data, design in (
+        (exposures(logs, {"n": measure.total(logs[1], "amount")}), incr.Randomized()),
+        (two_arms, incr.Randomized()),
+        (exposures(logged(shop="elsewhere"), count, conflicting="skip"), clustered),
+    ):
+        spec = incr.Spec(control="a", metrics=[incr.mean("n")], design=design)
+        with pytest.raises(IncrError) as copying:
+            data.units(spec)
+        with pytest.raises(IncrError) as reading:
+            incr.analyze(data, spec)
+        assert str(copying.value) == str(reading.value)
+    assert replace(two_arms, conflicting="skip").units().count().execute() > 100
+
+
+def test_one_statement_is_sent_and_nothing_is_created(con, logs, monkeypatch):
+    before = con.list_tables()
+    data = exposures(logs, {"x": measure.total(logs[1], days=4, **AMOUNT)})
+    spec = incr.Spec(control="a", metrics=[incr.mean("x")])
+    text = incr.warehouse.sql(data, spec)
+    assert text.lstrip().upper().startswith("WITH")
+    assert ";" not in text and "CREATE" not in text.upper()
+    incr.analyze(data, spec)
+    assert con.list_tables() == before
+
+
+@pytest.mark.parametrize(
+    ("code", "change"),
+    [
+        ("missing_option", {"observed_through": None}),
+        ("invalid_option", {"observed_through": "10/3/2025"}),
+        ("conflicting_option", {"end": date(2025, 3, 1)}),
+        ("unknown_column", {"exposed": "when"}),
+        ("out_of_range", {"utc_offset": 20}),
+        ("invalid_option", {"conflicting": "first"}),
+    ],
+)
+def test_an_impossible_log_is_refused(code, change, logs):
+    log, events = logs
+    given = {
+        "unit": "user",
+        "arm": "arm",
+        "exposed": "at",
+        "start": START,
+        "observed_through": SEEN,
+        "measures": {"n": measure.count(events)},
+    }
+    with pytest.raises(IncrError) as caught:
+        incr.Exposures(log, **given | change)
+    assert caught.value.code == code
+
+
+def test_what_events_and_their_days_do_to_units_is_told(con, logs):
+    """Each fault of a table that leaves an analysis standing has its note, once and with a count."""
+    amount = 7.0
+    rows = pl.DataFrame(
+        [("u0", date(2025, 3, 2), amount), ("u1", date(2025, 3, 6), None), ("u2", date(2099, 1, 1), amount)],
+        schema=["user", "ts", "amount"],
+        orient="row",
+    )  # fmt: skip
+    con.create_table("by_date", rows.to_arrow(), overwrite=True)
+    events = measure.Events(con.table("by_date"), time="ts")
+    given = {
+        "few": measure.total(events, "amount", days=2, missing="skip"),
+        "none": measure.occurred(events, days=2, where=_.amount > 1000.0),
+    }
+    data = exposures(logs, given)
+    metrics = [incr.mean(name) for name in given]
+    found = {}
+    for note in incr.analyze(data, control="a", metrics=metrics).notes:
+        found.setdefault(note.code, []).append(note)
+    ((early,), (late,), (whole,)) = (
+        found[code] for code in ("events_end_early", "events_in_future", "exposure_day_whole")
+    )
+    assert early.details == {
+        "table": "by_date",
+        "last_event": "2025-03-06",
+        "last_day": "2025-03-05",
+    }
+    assert late.details == {"table": "by_date", "events": 1} and whole.details["table"] == "by_date"
+    (before,) = found["exposed_before_start"]
+    first = LOG.group_by("user").agg(pl.col("at").min())
+    assert before.details["units"] == (first["at"].dt.date() < START).sum() > 0
+    assert "none" in {note.details["measure"] for note in found["no_events"]}
+    assert [note.metric for note in found["window_not_over"]] == ["few", "none"]
+    assert "values_skipped" not in found  # the same units are told once
+
+
+def test_events_of_nobody_enrolled_are_told_and_ids_of_another_type_refused(con, logs):
+    """A daily job on an experiment's first day has no events of its units yet, and must not fail."""
+    other = EVENTS.with_columns(user=pl.format("id-{}", "user"))
+    con.create_table("foreign", other.to_arrow(), overwrite=True)
+    events = measure.Events(con.table("foreign"), time="ts")
+    data = exposures(logs, {"n": measure.count(events), "ever": measure.occurred(events)})
+    metrics = [incr.mean("n"), incr.conversion("ever")]
+    for trend in (None, "cumulative"):
+        found = incr.analyze(data, control="a", metrics=metrics, trend=trend)
+        assert {row.control for row in found.rows if row.metric == "ever"} == {0.0}
+        (note,) = (note for note in found.notes if note.code == "no_events")
+        assert note.details == {"table": "foreign", "events": len(EVENTS)}
+    numbered = EVENTS.with_columns(user=pl.int_range(pl.len()))
+    numbered = con.create_table("numbered", numbered.to_arrow(), overwrite=True)
+    with pytest.raises(IncrError) as caught:
+        exposures(logs, {"n": measure.count(measure.Events(numbered, time="ts"))})
+    assert (caught.value.code, caught.value.field) == ("invalid_option", "unit")
+
+
+def test_names_that_a_warehouse_reads_as_one_are_refused(con, logs):
+    count, total = measure.count(logs[1]), measure.total(logs[1], **AMOUNT)
+    for measures in ({"Spend": total, "spend": count}, {"User": count}):
+        with pytest.raises(IncrError) as caught:
+            exposures(logs, measures)
+        assert (caught.value.code, caught.value.field) == ("conflicting_option", "measures")
+
+
+def test_one_spec_reads_a_warehouse_and_the_units_saved_from_it(con, logs):
+    data = exposures(logs, {"n": measure.count(logs[1], days=4)})
+    spec = incr.Spec(arm="arm", control="a", metrics=[incr.mean("n", missing="skip")])
+    copy = data.units(spec).to_polars()
+    assert near(incr.analyze(copy, spec).rows, incr.analyze(data, spec).rows)
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(data, spec.replace(arm="shop"))
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "arm")
+    for rows in (copy, con.create_table("open", copy.to_arrow(), overwrite=True)):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(rows, spec.replace(metrics=[incr.mean("n")]))
+        route = caught.value.route  # a unit whose window is not over has no zero yet
+        assert route.index("skip") < route.index("zero")
+
+
+def test_a_missing_amount_is_refused_by_default_and_counted(logs):
+    data = exposures(logs, {"x": measure.total(logs[1], "amount")})
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(data, control="a", metrics=[incr.mean("x")])
+    gone = worked_out(lambda r, _days: sum(one[1] is None for one in r), 0, None)
+    assert caught.value.code == "missing_values"
+    assert caught.value.details["rows"] == sum(gone.values()) > 0
+
+
+def test_a_query_over_a_dataframe_is_refused():
+    """Ibis would copy it into a table of the warehouse."""
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(ibis.memtable(USERS), arm="arm", control="a", metrics=[MEAN])
+    assert caught.value.code == "unsupported"
+
+
+# Definitions in files
+
+FILES = """
+day_boundary: UTC-05:30
+fact_sources:
+  - name: events
+    sql: SELECT "user", ts, amount, kind AS event, 1 AS one FROM events
+    timestamp_column: ts
+    entities: [user]
+    dims: [people]
+    facts:
+      - {name: paid, column: amount, missing: skip}
+      - {name: seen, column: null}
+    properties: [{name: kind, column: event, dtype: string}]
+dim_sources:
+  - name: people
+    sql: SELECT id AS "user", plan_known AS plan FROM users
+    entity: user
+    properties: [{name: plan, column: plan, dtype: string, as_of: static}]
+exposures:
+  - name: log
+    sql: SELECT "user" AS unit_id, "at" AS ts, arm AS group_id FROM log
+metrics:
+  - {name: spend, type: mean, entity: user, fact: paid, aggregation: sum, window_days: 4,
+     preferred_direction: increase}
+  - {name: bought, type: conversion, entity: user, fact: paid, window_days: 2,
+     preferred_direction: decrease}
+  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [2, 4]}
+  - name: per_visit
+    type: ratio
+    preferred_direction: increase
+    entity: user
+    numerator: {fact: paid, aggregation: sum, window_days: 4}
+    denominator: {fact: seen, window_days: 4}
+experiments:
+  - name: checkout
+    exposure: log
+    unit: user
+    start: 2025-03-03
+    end: 2025-03-08
+    observation_end: 2025-03-10
+    control_group: a
+    n_pre_periods: 5
+    allocation: {a: 1, b: 1}
+    plan:
+      alpha: 0.1
+      q: 0.2
+      primary:
+        metric: spend
+        decision_method: {name: cuped, variance_reduction: cuped}
+        sensitivity_methods: [{name: plain, variance_reduction: none}]
+      secondaries: [bought, back]
+      guardrails: [{metric: per_visit, margin: 0.2}]
+"""
+
+
+def written(tmp_path, text: str = FILES):
+    path = tmp_path / "shop.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_definitions_give_what_the_same_call_gives_in_python(tmp_path, con, logs):
+    held = incr.warehouse.load(written(tmp_path), con)
+    log, events = logs
+    paid, seen = (
+        measure.Events(events.table.filter(_.kind == kind), time="ts") for kind in ("paid", "seen")
+    )
+    by_hand = exposures(
+        logs,
+        {
+            "spend": measure.total(paid, days=4, **AMOUNT),
+            "before": measure.total(paid, pre_days=5, **AMOUNT),
+            "bought": measure.occurred(paid, days=2, **AMOUNT),
+            "back": measure.occurred(seen, band=(2, 4)),
+            "visits": measure.count(seen, days=4),
+        },
+        utc_offset=-5.5,
+        observed_through="latest_event",
+        observation_end=SEEN,
+    )
+    spec = incr.Spec(
+        control="a",
+        alpha=0.1,
+        fdr=0.2,
+        design=incr.Randomized(allocation={"a": 1, "b": 1}),
+        metrics=[
+            incr.mean(
+                "spend",
+                role="primary",
+                better="higher",
+                covariate="before",
+                covariate_missing="zero",
+            ),
+            incr.mean("spend", name="spend (plain)", better="higher"),
+            incr.conversion("bought", role="secondary", better="lower"),
+            incr.conversion("back", role="secondary"),
+            incr.ratio(
+                "spend",
+                "visits",
+                name="per_visit",
+                role="guardrail",
+                better="higher",
+                margin_lift=0.2,
+            ),
+        ],
+    )
+    mine = held.spec("checkout")
+    assert mine.fdr == spec.fdr
+    assert [one.better for one in mine.metrics] == [one.better for one in spec.metrics]
+    assert_same(
+        incr.analyze(held.exposures("checkout"), held.spec("checkout")),
+        incr.analyze(by_hand, spec),
+        but=("events_skipped",),  # the files make a measure for each metric
+    )
+
+
+@pytest.mark.parametrize(
+    ("word", "kind"),
+    [
+        ("sum", "total"),
+        ("count", "count"),
+        ("count_distinct", "distinct"),
+        ("avg_event", "average"),
+        ("avg_calendar_day", "daily_average"),
+        ("min", "min"),
+        ("max", "max"),
+    ],
+)
+def test_an_aggregation_in_a_file_is_a_measure(word, kind, tmp_path, con, logs):
+    changed = FILES.replace(
+        "aggregation: sum, window_days: 4,\n", f"aggregation: {word}, window_days: 4,\n"
+    )
+    assert changed != FILES or word == "sum"
+    held = incr.warehouse.load(written(tmp_path, changed), con).exposures(observed_through=SEEN)
+    events = measure.Events(logs[1].table.filter(_.kind == "paid"), time="ts")
+    made = getattr(measure, kind)(events, days=4, **AMOUNT)
+    by_hand = exposures(logs, {"spend": made}, utc_offset=-5.5)
+    columns = ["user", "spend"]
+    mine, theirs = (
+        dict(one.units().to_polars().select(columns).iter_rows()) for one in (held, by_hand)
+    )
+    assert near(mine, theirs) and any(value is not None for value in mine.values())
+
+
+@pytest.mark.parametrize("named", ["checkout", None])
+def test_rows_of_another_experiment_are_left_out(named, tmp_path, con):
+    """A log that names no experiment at all belongs to whoever reads it."""
+    half = pl.int_range(pl.len()) % 2 == 0
+    keyed = LOG.with_columns(test=pl.when(half).then(pl.lit(named, dtype=pl.String)))
+    if named is not None:
+        keyed = keyed.with_columns(test=pl.col("test").fill_null("other"))
+    con.create_table("keyed", keyed.to_arrow(), overwrite=True)
+    text = FILES.replace(
+        "arm AS group_id FROM log", "arm AS group_id, test AS experiment_id FROM keyed"
+    )
+    held = incr.warehouse.load(written(tmp_path, text), con)
+    found = set(held.exposures().units().to_polars()["user"])
+    mine = keyed.filter(pl.col("test") == named) if named else keyed
+    clock = timedelta(hours=-5.5)
+    first = mine.group_by("user").agg(day=(pl.col("at").min() + clock).dt.date())
+    assert found == set(first.filter(pl.col("day").is_between(START, END))["user"])
+
+
+def test_no_day_after_the_experiment_is_read(tmp_path, con):
+    held = incr.warehouse.load(written(tmp_path), con)
+    late, last = (held.exposures(observed_through=day) for day in ("2025-03-14", SEEN))
+    assert_same(incr.analyze(late, held.spec()), incr.analyze(last, held.spec()))
+
+
+def test_every_fault_in_the_files_is_told_at_once(tmp_path):
+    text = FILES.replace("secondaries: [bought, back]", "secondaries: [bougt]")
+    text = text.replace("exposure: log", "exposure: logs").replace(
+        "user, fact: seen, threshold", "user, fact: sean, threshold"
+    )
+    with pytest.raises(IncrError) as caught:
+        incr.warehouse.load(written(tmp_path, text))
+    assert caught.value.code == "invalid_definition"
+    for word in ("bougt", "logs", "sean"):
+        assert word in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("SELECT id", "DROP TABLE users; SELECT id"),
+        ('SELECT id AS "user", plan_known AS plan FROM users', "DELETE FROM users"),
+        ("allocation:", "allocations:"),
+        ("name: seen", "name: paid"),
+        ("start: 2025-03-03", "start: 2025-03-09"),
+        ("margin: 0.2", "margin: 0.2, margin_abs: 1"),
+        ("day_boundary: UTC-05:30", "day_boundary: America/New_York"),
+        ("plan:\n", "plan:\n      alpha: 0.05\n"),
+        ("plan_known AS plan FROM users", "plan_known AS plan FROM users FOR UPDATE"),
+        ("plan_known AS plan FROM users", "plan_known AS plan INTO copy FROM users"),
+        ("SELECT id AS", "SELECT nextval('s'), id AS"),
+        ("fact: paid, aggregation: sum, window_days: 4,\n", "fact: paid, window_days: 4,\n"),
+        ("start: 2025-03-03", "start: 2025-03-03 18:00:00"),
+        (
+            "variance_reduction: cuped}",
+            "variance_reduction: cuped_multicovariate, covariates: [{name: b, kind: continuous, "
+            "measure: {fact: paid, aggregation: sum, window_days: 3}}]}",
+        ),
+        ("      q: 0.2\n", "      inference: {kind: asymptotic_mean}\n"),
+    ],
+)
+def test_definitions_that_cannot_be_meant_are_refused(old, new, tmp_path, con):
+    assert old in FILES
+    with pytest.raises(IncrError) as caught:
+        incr.warehouse.load(written(tmp_path, FILES.replace(old, new, 1)), con)
+    assert caught.value.code == "invalid_definition"
+    assert con.table("users").count().execute() == N
+
+
+@pytest.mark.parametrize("key", ["decision_method: {}", "sensitivity_methods: [{}]"])
+def test_a_quantile_with_a_covariate_is_refused_when_the_files_are_read(key, tmp_path):
+    median = "  - {name: med, type: quantile, quantile: 0.5, entity: user, fact: paid,\n     "
+    text = FILES.replace(
+        "experiments:", f"{median}aggregation: sum, window_days: 4}}\nexperiments:"
+    )
+    method = key.format("{name: cuped, variance_reduction: cuped}")
+    text = text.replace("[bought, back]", f"[{{metric: med, {method}}}]")
+    with pytest.raises(IncrError, match="quantile") as caught:
+        incr.warehouse.load(written(tmp_path, text))
+    assert caught.value.code == "invalid_definition"
+
+
+def test_the_clock_and_the_days_of_an_experiment_come_before_those_of_the_files(tmp_path, con):
+    text = FILES.replace("unit: user\n    start: 2025-03-03", "unit: user\n    day_boundary: UTC+02:00\n"
+                         "    start: 2025-03-02T22:00:00+00:00")  # fmt: skip
+    text = text.replace("end: 2025-03-08", "end: 2025-03-07T22:00:00+00:00")
+    text = text.replace("observation_end: 2025-03-10", "observation_end: 2025-03-09T22:00:00Z")
+    found = incr.warehouse.load(written(tmp_path, text), con).exposures()
+    assert (found.utc_offset, found.start, found.end) == (2.0, START, END)
+    assert found.observation_end == SEEN
+
+
+FILTERS = {
+    "equals": ([2.0], lambda v: v == 2.0),
+    "not_equals": ([2.0], lambda v: v != 2.0),
+    "in": ([1.0, 2.0], lambda v: v in (1.0, 2.0)),
+    "not_in": ([1.0, 2.0], lambda v: v not in (1.0, 2.0)),
+    "gt": ([2.0], lambda v: v > 2.0),
+    "gte": ([2.0], lambda v: v >= 2.0),
+    "lt": ([2.0], lambda v: v < 2.0),
+    "lte": ([2.0], lambda v: v <= 2.0),
+    "between": ([1.0, 2.0], lambda v: 1.0 <= v <= 2.0),
+}
+
+
+def test_a_filter_in_a_file_keeps_the_events_it_says(tmp_path, con):
+    """Each user has one event a day of each value; a null meets no filter."""
+    values, days = [0.0, 1.0, 2.0, 3.0, None], range(8)
+    users = pl.DataFrame({"user": ["x", "y"], "at": [datetime(2025, 3, 3)] * 2, "arm": ["a", "b"]})
+    made = [("x", datetime(2025, 3, 3 + d, 12), "seen", v) for d in days for v in values]
+    events = pl.DataFrame(made, schema=["user", "ts", "event", "size"], orient="row")
+    con.create_table("few", users.to_arrow(), overwrite=True)
+    con.create_table("sized", events.to_arrow(), overwrite=True)
+    metrics = "".join(
+        f"  - {{name: {op}, type: mean, entity: user, fact: seen, window_days: 2, "
+        f"filters: [{{property: size, op: {op}, values: {given}}}]}}\n"
+        for op, (given, _rule) in FILTERS.items()
+    )
+    metrics += (
+        "  - {name: back, type: retention, entity: user, fact: seen, threshold_days: [7, 9]}\n"
+    )
+    text = f"""
+fact_sources:
+  - {{name: events, sql: SELECT * FROM sized, timestamp_column: ts, entities: [user],
+     facts: [{{name: seen, column: null}}],
+     properties: [{{name: size, column: size, dtype: float}}]}}
+exposures:
+  - {{name: log, sql: 'SELECT "user" AS unit_id, "at" AS ts, arm AS group_id FROM few'}}
+metrics:
+{metrics}
+experiments:
+  - {{name: one, exposure: log, unit: user, start: 2025-03-03, end: 2025-03-03,
+     observation_end: 2025-03-10, control_group: a, plan: {{primary: gt, secondaries:
+     [{", ".join(name for name in (*FILTERS, "back") if name != "gt")}]}}}}
+"""
+    held = incr.warehouse.load(written(tmp_path, text), con)
+    (row,) = (
+        held.exposures(observed_through="2025-03-10")
+        .units()
+        .filter(_.user == "x")
+        .to_pyarrow()
+        .to_pylist()
+    )
+    for op, (_given, rule) in FILTERS.items():
+        assert row[op] == 2 * sum(rule(value) for value in values if value is not None), op
+    assert row["back"] is None  # days 7 and 8 after 3 March end on the 11th
+    text = text.replace("threshold_days: [7, 9]", "threshold_days: [7, 8]")
+    held = incr.warehouse.load(written(tmp_path, text), con)
+    (row,) = (
+        held.exposures(observed_through="2025-03-10")
+        .units()
+        .filter(_.user == "x")
+        .to_pyarrow()
+        .to_pylist()
+    )
+    assert row["back"] == 1.0
+
+
+def test_rows_of_a_dimension_hold_to_the_instant_before_the_next(tmp_path, con):
+    at = datetime(2025, 3, 1, 12)
+    text = FILES.replace(
+        """SELECT id AS "user", plan_known AS plan FROM users
+    entity: user
+    properties: [{name: plan, column: plan, dtype: string, as_of: static}]""",
+        """SELECT * FROM spans
+    entity: user
+    validity: {valid_from: valid_from, valid_to: valid_to}
+    properties: [{name: plan, column: plan, dtype: string, as_of: pre_exposure}]""",
+    ).replace("control_group: a", "control_group: a\n    breakouts: [{property: plan}]")
+    spans = [("free", datetime(2025, 1, 1), at), ("pro", at, None)]
+    rows = [(f"u{i}", *span) for i in range(260) for span in spans]
+    nobody = [(None, *spans[1])] * 2  # they match no user, so they are no fault
+
+    def read(rows: list) -> dict:
+        table = pl.DataFrame(rows, schema=["user", "plan", "valid_from", "valid_to"], orient="row")
+        con.create_table("spans", table.to_arrow(), overwrite=True)
+        units = incr.warehouse.load(written(tmp_path, text), con).exposures().units()
+        return dict(units.to_polars().select("user", "plan").iter_rows())
+
+    last = {}
+    for user, ts in EVENTS.select("user", "ts").iter_rows():
+        if user in (first := enrolled(-5.5)) and ts - timedelta(hours=5.5) < first[user]:
+            last[user] = max(ts, last.get(user, ts))
+    assert read(rows + nobody) == {
+        user: None if user not in last else "free" if last[user] < at else "pro"
+        for user in enrolled(-5.5)
+    }
+    overlap = datetime(2024, 1, 1), datetime(2025, 1, 2)
+    for twice in (("u1", "old", *overlap), ("u1", *spans[1]), ("u1", "never", at, at)):
+        with pytest.raises(IncrError) as caught:
+            read([*rows, twice])
+        assert (caught.value.code, caught.value.field) == ("duplicate_units", "dims")
+
+
+def test_a_dimension_holds_from_one_day_to_the_next(tmp_path, con):
+    """Of two rows for a user, the one that held at its last event before exposure is its segment;
+    a change at the instant of that event holds already.
+    """
+    clock, first, last = timedelta(hours=-5.5), enrolled(-5.5), {}
+    for user, ts, _amount, _kind in EVENTS.iter_rows():
+        if user in first and ts + clock < first[user]:
+            last[user] = max(ts, last.get(user, ts))
+    changes = {f"u{i}": datetime(2025, 3, 5) for i in range(260)}
+    changes |= {user: ts for user, ts in last.items() if user.endswith("3")}
+    changed = [
+        (user, since, plan)
+        for user, change in changes.items()
+        for since, plan in ((datetime(2025, 1, 1), "free"), (change, "pro"))
+    ]
+    table = pl.DataFrame(changed, schema=["id", "since", "plan"], orient="row")
+    con.create_table("plans", table.to_arrow(), overwrite=True)
+    text = FILES.replace(
+        """sql: SELECT id AS "user", plan_known AS plan FROM users
+    entity: user
+    properties: [{name: plan, column: plan, dtype: string, as_of: static}]""",
+        """sql: SELECT id AS "user", since, plan FROM plans
+    entity: user
+    validity: {changed_at: since}
+    properties: [{name: plan, column: plan, dtype: string, as_of: pre_exposure}]""",
+    ).replace("control_group: a", "control_group: a\n    breakouts: [{property: plan}]")
+    held = incr.warehouse.load(written(tmp_path, text), con)
+    rows = held.exposures().units().to_polars()
+    for user, day, plan in rows.select("user", "exposed_day", "plan").iter_rows():
+        assert first[user].date() == day
+        expected = None
+        if user in last:
+            expected = "free" if last[user] < changes[user] else "pro"
+        assert plan == expected

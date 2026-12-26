@@ -1,0 +1,270 @@
+"""The pages a user reads, `API.md` and `guides/`: what they print, name and promise is so."""
+
+import ast
+import contextlib
+import doctest
+import inspect
+import io
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import get_type_hints
+
+import incr
+import pytest
+from incr import _units, errors
+from incr.spec import KEYWORDS, Given
+
+PILOT = Path(__file__).parents[1]
+API = PILOT / "API.md"
+MOVING = PILOT / "MOVING.md"
+PAGES = [API, *sorted((PILOT / "guides").glob("*.md")), MOVING]
+FENCED = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+CODE = re.compile(r"`([^`\n]+)`")
+
+every_page = pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
+
+
+def examples(page: Path) -> list[tuple[str, str]]:
+    """Each Python block with the text block right after it, or "" when none follows."""
+    text = page.read_text(encoding="utf-8")
+    blocks = [(found[1], found[2], found.span()) for found in FENCED.finditer(text)]
+    if not blocks:
+        return []
+    found = []
+    for (kind, code, (_, end)), (after, shown, (start, _)) in zip(
+        blocks, [*blocks[1:], ("", "", (0, 0))], strict=True
+    ):
+        if kind == "python":
+            answers = after == "text" and not text[end:start].strip()
+            found.append((code, shown if answers else ""))
+    return found
+
+
+def printed(code: str, names: dict[str, object]) -> str:
+    """What a Python prompt shows when the code is typed into it; a refusal ends the block."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            for statement in ast.parse(code).body:
+                exec(compile(ast.Interactive([statement]), "<page>", "single"), names)
+        except incr.IncrError as refused:
+            print(f"{type(refused).__name__}: {refused}")
+    return out.getvalue()
+
+
+@every_page
+def test_examples_print_what_the_page_shows(page, tmp_path, monkeypatch):
+    """In order, in one session; a guide starts with the tables of `API.md`. `...` is left out."""
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, object] = {}
+    if page != API:
+        printed(examples(API)[0][0], names)
+    checker, wrong = doctest.OutputChecker(), []
+    for code, shown in examples(page):
+        got = printed(code, names)
+        if not checker.check_output(shown, got, doctest.ELLIPSIS):
+            asked = doctest.Example(code, shown)
+            wrong.append(f"{code}\n{checker.output_difference(asked, got, doctest.REPORT_NDIFF)}")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_a_type_checker_accepts_the_examples_and_finds_mistakes(tmp_path):
+    """What a user's editor shows: nothing on the pages' code, and each of `MISTAKES`."""
+    tables = examples(API)[0][0]
+    refusal = re.compile(rf"^({'|'.join(n for n in incr.__all__ if n in vars(errors))}): ")
+    for page in PAGES:
+        code = [code for code, shown in examples(page) if not refusal.match(shown)]
+        written = "\n".join(code if page == API else [tables, *code])
+        (tmp_path / f"page_{page.stem.replace('-', '_')}.py").write_text(written)
+    (tmp_path / "accepted.py").write_text("\n".join([tables, *ACCEPTED]))
+    (tmp_path / "mistakes.py").write_text("\n".join([tables, *MISTAKES]))
+    ty = [sys.executable, "-m", "ty", "check", "--output-format=concise", "--no-progress"]
+    places = [f"--project={tmp_path}", f"--python={sys.prefix}", f"--extra-search-path={PILOT}"]
+    ran = subprocess.run([*ty, *places], cwd=tmp_path, capture_output=True, text=True)
+    found = re.findall(r"^(\S+\.py):(\d+):\d+: (.*)$", ran.stdout, re.MULTILINE)
+    assert not [one for one in found if one[0] != "mistakes.py"], ran.stdout
+    first = tables.count("\n") + 2
+    seen = {int(line) - first for _, line, _ in found}
+    assert seen == set(range(len(MISTAKES))), ran.stdout + ran.stderr
+
+
+def test_the_keywords_a_type_checker_knows_are_those_of_a_spec():
+    assert get_type_hints(Given).keys() == set(KEYWORDS)
+
+
+ACCEPTED = [  # what the pages do not show, one line each
+    "spec = incr.Spec(metrics=(incr.mean('revenue'),), arm='arm', control=True)",
+    "spec = spec.replace(control=0, design=incr.Randomized(allocation={True: 1, False: 1}))",
+    "incr.analyze(df, spec, sequential=None).to_frame().head()",
+    "incr.analyze(df, spec, design=incr.Observational(adjust=['country'], method='aipw'))",
+    "incr.Sequential(method='asymptotic', segments={'country': ['US', 'BR']})",
+    "incr.mean('revenue', prior=incr.bayes.Mixture([0.5, 0.5], [0, 0], [0.1, 1]))",
+    "incr.summarize(df, spec, by=['country'], unit='user_id').save('summary')",
+    "incr.health.check(df, spec, by='country').to_frame().head()",
+]
+MISTAKES = [  # `ty` does not yet report an unknown keyword where a call takes those of a spec
+    "incr.analyse(df)",
+    "incr.switchback.Pared",
+    "incr.mean('revenue', caps=3.0)",
+    "incr.mean('revenue', prior='normal')",
+    "incr.Spec(metrics=['revenue'])",
+    "incr.Spec(metrics=[incr.mean('revenue')]).replace(arm=['arm'])",
+    "incr.analyze(df, metrics=[incr.mean('revenue')], design='randomized')",
+    "incr.summarize(df, metrics=['revenue'], arm='arm')",
+    "incr.health.check(df, arm='arm', design='randomized')",
+    "incr.analyze(df, metrics=[incr.mean('revenue')], confidence=0.9)",
+]
+
+
+def reached(name: str) -> object:
+    """The value of a dotted name that starts at `incr`."""
+    found: object = incr
+    for part in name.split(".")[1:]:
+        found = getattr(found, part)
+    return found
+
+
+@every_page
+def test_names_and_keywords_in_the_text_exist(page):
+    """The calls in sentences and tables are not run, so their names and keywords are looked up."""
+    for code in CODE.findall(FENCED.sub("", page.read_text(encoding="utf-8"))):
+        for name in re.findall(r"\bincr(?:\.[A-Za-z_]\w*)+", code):
+            reached(name)
+        with contextlib.suppress(SyntaxError):
+            for call in (node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Call)):
+                name = ast.unparse(call.func)
+                if re.fullmatch(r"incr(\.\w+)+", name):
+                    taken = {*inspect.signature(reached(name)).parameters}
+                    taken |= set(KEYWORDS) if "given" in taken else set()  # those of a spec
+                    assert {one.arg for one in call.keywords} <= taken, code
+
+
+def test_every_moved_name_has_a_route():
+    """Each row of `MOVING.md` names what a user writes now, or says it is not carried."""
+    rows = [line.split("|")[1:-1] for line in MOVING.read_text(encoding="utf-8").splitlines()]
+    moved = [[cell.strip() for cell in row] for row in rows if len(row) == 2 and row[0].strip()]
+    assert moved
+    for today, new in moved:
+        if today != "Today":
+            assert new, today
+
+
+@every_page
+def test_links_lead_somewhere(page):
+    text = page.read_text(encoding="utf-8")
+    titles = re.findall(r"^#+ (.*)$", FENCED.sub("", text), re.MULTILINE)
+    anchors = {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
+    for target in re.findall(r"\]\(([^)]+)\)", text):
+        if target.startswith("#"):
+            assert target[1:] in anchors
+        elif "://" not in target:
+            assert (page.parent / target).is_file(), target
+
+
+def public() -> dict[str, object]:
+    """Every name a user can call, by its dotted name."""
+    found = {f"incr.{name}": getattr(incr, name) for name in incr.__all__}
+    for space in _units.NAMESPACES:
+        module = getattr(incr, space)
+        own = [name for name in vars(module) if name not in _units.FUNCTIONS and name[0] != "_"]
+        names = getattr(module, "__all__", None) or [
+            name for name in own if inspect.isfunction(getattr(module, name))
+        ]
+        for name in names:
+            value = getattr(module, name)
+            if getattr(value, "__module__", "").startswith(module.__name__):
+                found[f"incr.{space}.{name}"] = value
+    return found
+
+
+NOTES = sorted((PILOT / "features").glob("*/method.md"))
+NOTES += [PILOT / f"{name}.md" for name in ("CORE", "LATER", "DIFFERENCES", "switchback-method")]
+
+
+@pytest.mark.parametrize("note", NOTES, ids=lambda note: note.parent.name + "/" + note.stem)
+def test_the_files_a_note_names_exist(note):
+    """A part that proposed a design keeps its names, once it says so and where the unit stands."""
+    before, _, rest = note.read_text(encoding="utf-8").partition("A proposed clean design\n")
+    proposal, _, after = rest.partition("\n## ")
+    stands = proposal.strip().partition("\n")[0]
+    assert not rest or stands.startswith("*The proposal from before the unit was built")
+    named = re.findall(r"`(?:pilot/)?(incr/[\w/]+(?:\.py|/))", before + stands + after)
+    assert [name for name in named if not (PILOT / name).exists()] == []
+
+
+def test_every_public_call_is_on_a_page():
+    text = "\n".join(page.read_text(encoding="utf-8") for page in PAGES)
+    calls = {name for name, value in public().items() if inspect.isfunction(value)}
+    assert not sorted(name for name in calls if name not in text)
+
+
+@pytest.mark.parametrize("call", ["analyze", "mean", "ratio", "conversion", "retention"])
+def test_every_keyword_of_the_main_calls_is_in_the_reference(call):
+    text = API.read_text(encoding="utf-8")
+    options = inspect.signature(getattr(incr, call)).parameters.values()
+    keywords = [one.name for one in options if one.kind is one.KEYWORD_ONLY]
+    assert not [name for name in keywords if f"`{name}`" not in text]
+
+
+HALF = incr.Randomized(allocation={"control": 1, "treatment": 1})
+KINDS = {  # a column of "What combines": the metric of that kind
+    "mean": lambda **given: incr.mean("y", **given),
+    "ratio": lambda **given: incr.ratio("y", "w", **given),
+    "conversion": lambda **given: incr.conversion("y", **given),
+    "retention": lambda **given: incr.retention("y", (7, 14), **given),
+    "quantile": lambda **given: incr.quantile("y", 0.9, **given),
+    "custom": lambda **given: incr.custom("y", max, **given),
+}
+COMBINED = {  # a row, by how it begins: the options of the metric, and those of the call
+    "`covariate=`": ({"covariate": "x"}, {}),
+    '`role="primary"`': ({"role": "primary", "better": "lower"}, {}),
+    '`role="guardrail"`': ({"role": "guardrail", "better": "lower", "margin_diff": 0.1}, {}),
+    '`alternative="greater"`': ({}, {"alternative": "greater"}),
+    "`cap=`": ({"cap": 3.0}, {}),
+    "`days=`": ({"days": 7}, {}),
+    "`prior=`": ({"prior": incr.bayes.Normal(0, 0.1)}, {}),
+    "`by=`": ({}, {"by": "country"}),
+    "`trend=`": ({}, {"trend": "daily", "date": "day", "exposed": "since", "unit": "user"}),
+    "`Randomized(cluster=)`": ({}, {"design": incr.Randomized(cluster="store")}),
+    '`Sequential(method="exact")`': (
+        {},
+        {"design": HALF, "sequential": incr.Sequential(method="exact")},
+    ),
+    '`Sequential(method="asymptotic")`': (
+        {},
+        {"design": HALF, "sequential": incr.Sequential(method="asymptotic", expected_units=600)},
+    ),
+    "`Encouragement(...)`": (
+        {},
+        {"design": incr.Encouragement(uptake="took", exclusion="nothing else")},
+    ),
+    "`Observational(...)`": ({}, {"design": incr.Observational(adjust=["age"])}),
+    "a switchback schedule": (
+        {},
+        {
+            "design": incr.switchback.Schedule(
+                incr.switchback.Coin(probability=0.5, shared=False, washout=0, observe=1),
+                control="control",
+            )
+        },
+    ),
+}
+
+
+def test_the_table_of_what_combines_is_what_a_spec_accepts():
+    section = API.read_text(encoding="utf-8").split("## What combines", 1)[1].split("\n## ", 1)[0]
+    lines = [line.strip("|").split("|") for line in section.splitlines() if line.startswith("|")]
+    head, _, *rows = ([cell.strip() for cell in line] for line in lines)
+    assert set(head[1:]) == KINDS.keys()
+    assert len(rows) == len(COMBINED)
+    for label, *cells in rows:
+        of_metric, of_call = next(v for name, v in COMBINED.items() if label.startswith(name))
+        for kind, said in zip(head[1:], cells, strict=True):
+            try:
+                incr.Spec(metrics=[KINDS[kind](**of_metric)], **of_call)
+                found = "yes"
+            except incr.Unsupported:
+                found = "no"
+            assert (label, kind, said) == (label, kind, found)

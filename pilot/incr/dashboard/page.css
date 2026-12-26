@@ -1,0 +1,137 @@
+/* Each colour is for a light page, then for a dark one. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#ffffff, #14171c);
+  --raised: light-dark(#f5f6f8, #1d2127);
+  --ink: light-dark(#1b1f24, #e8eaed);
+  --quiet: light-dark(#565e69, #a3abb6);
+  --rule: light-dark(#d9dde3, #363c45);
+  --good: light-dark(#0b6b3a, #5fd397);
+  --bad: light-dark(#b3261e, #ff9a90);
+  --found: light-dark(#1457b8, #8ab8ff);
+  --open: light-dark(#565e69, #a3abb6);
+  --margin: light-dark(#9a5b00, #f0b45c);
+  --control: light-dark(#656d78, #aab2bd);
+  --arm1: light-dark(#1457b8, #8ab8ff);
+  --arm2: light-dark(#a3470b, #ffa66b);
+  --arm3: light-dark(#7a3fa8, #cfa1f0);
+  --arm4: light-dark(#0b6f75, #63cfd5);
+  --arm5: light-dark(#a02860, #f59abf);
+}
+/* The box turns the system's choice around. */
+@media (prefers-color-scheme: light) { :root:has(#other-light:checked) { color-scheme: dark; } }
+@media (prefers-color-scheme: dark) { :root:has(#other-light:checked) { color-scheme: light; } }
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 4rem; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header, main { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem; }
+header > p { margin: 0 0 .75rem; color: var(--quiet); }
+h1 { margin: 1.5rem 0 .25rem; font-size: 1.75rem; line-height: 1.2; overflow-wrap: anywhere; }
+h2 { margin: 0 0 1rem; font-size: 1.35rem; }
+h3 { margin: 1.75rem 0 .5rem; font-size: 1.05rem; }
+h4 { margin: 1.25rem 0 .25rem; font-size: 1rem; }
+main > section { padding: 1.75rem 0; border-top: 1px solid var(--rule); }
+p { margin: .4rem 0; max-width: 46rem; }
+a { color: var(--found); }
+small { display: block; color: var(--quiet); font-size: .85rem; }
+code { font-size: .85rem; overflow-wrap: anywhere; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; padding-bottom: 1rem; }
+nav label { margin-left: auto; color: var(--quiet); font-size: .9rem; }
+ul { margin: .5rem 0; padding-left: 1.25rem; max-width: 46rem; }
+li { margin: .25rem 0; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:focus-visible { outline: 2px solid var(--found); outline-offset: 2px; }
+
+.verdict { font-size: 1.25rem; font-weight: 600; }
+.good { --tone: var(--good); }
+.bad { --tone: var(--bad); }
+.found { --tone: var(--found); }
+.open { --tone: var(--open); }
+.verdict.good, .verdict.bad { color: var(--tone); }
+.alarm { padding: .6rem .9rem; border-left: 4px solid var(--bad); background: var(--raised); }
+.headlines { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+.headline { flex: 1 1 18rem; max-width: 30rem; padding: .9rem 1.1rem; background: var(--raised);
+  border-top: 3px solid var(--tone); }
+.headline h3 { margin: 0; overflow-wrap: anywhere; }
+.headline .big { margin: 0; font-size: 2rem; font-weight: 600; line-height: 1.25; }
+.label { display: inline-block; font-weight: 600; color: var(--tone); }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--rule); text-align: left;
+  vertical-align: top; }
+thead th { color: var(--quiet); font-size: .85rem; font-weight: 500; white-space: nowrap; }
+tbody th { font-weight: 600; white-space: nowrap; }
+tbody th small { font-weight: 400; }
+.group th { padding-top: 1.5rem; color: var(--quiet); font-size: .9rem; }
+.effects tbody th { min-width: 9rem; white-space: normal; overflow-wrap: break-word; }
+.effects td:last-child { min-width: 11rem; }
+@media screen and (min-width: 60rem) { .effects td:nth-last-child(2) { white-space: nowrap; } }
+
+svg { display: block; }
+.forest { width: 200px; height: 24px; }
+.forest .bar { stroke: var(--tone); stroke-width: 3; }
+.forest circle, .forest .tip { fill: var(--tone); }
+.zero { stroke: var(--quiet); stroke-width: 1; }
+.margin { stroke: var(--margin); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.days { width: 100%; height: auto; }
+.days text { fill: var(--quiet); font-size: 12px; }
+.days .up { text-anchor: end; }
+.grid { stroke: var(--rule); stroke-width: 1; }
+.control { --tone: var(--control); }
+.arm1 { --tone: var(--arm1); }
+.arm2 { --tone: var(--arm2); }
+.arm3 { --tone: var(--arm3); }
+.arm4 { --tone: var(--arm4); }
+.arm5 { --tone: var(--arm5); }
+.line { fill: none; stroke: var(--tone); stroke-width: 2; }
+.band { fill: var(--tone); opacity: .16; }
+.days circle { fill: var(--tone); }
+.legend { margin: .25rem 0; font-size: .9rem; }
+.key { margin-right: 1rem; }
+.key::before { content: ""; display: inline-block; width: .8rem; height: .25rem; margin-right: .4rem;
+  vertical-align: middle; background: var(--tone); }
+
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: 1.5rem 2rem; }
+figure { margin: .5rem 0; min-width: 0; max-width: 34rem; }
+figcaption { margin-bottom: .4rem; font-size: .95rem; }
+details { margin: .6rem 0; }
+summary { cursor: pointer; color: var(--found); }
+dl { margin: .5rem 0; }
+dl > div { display: grid; grid-template-columns: 14rem 1fr; gap: .1rem 1rem; padding: .2rem 0; }
+dt { color: var(--quiet); overflow-wrap: anywhere; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.exact { padding: .25rem 0 .75rem; border-bottom: 1px solid var(--rule); }
+
+/* A phone: each result is a small card, its numbers under one another. */
+@media (max-width: 60rem) {
+  .forest { width: 120px; }
+  .effects td:last-child { min-width: 9rem; }
+}
+@media (max-width: 44rem) {
+  .effects thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .effects, .effects tbody, .effects tr, .effects th, .effects td { display: block; }
+  .effects tr { padding: .75rem 0; border-bottom: 1px solid var(--rule); }
+  .effects th, .effects td { padding: .1rem 0; border: 0; }
+  .effects td[data-name]::before { content: attr(data-name) " "; color: var(--quiet); }
+  .forest { width: 100%; max-width: 20rem; height: auto; margin: .25rem 0; }
+  dl > div { grid-template-columns: 1fr; padding: .35rem 0; }
+  nav label { margin-left: 0; }
+}
+@media print {
+  :root { color-scheme: light; }
+  :root { font-size: 12px; }
+  .scroll { overflow: visible; }
+  .forest { width: 110px; height: auto; }
+  .effects td:last-child { min-width: 0; }
+  nav, a[download] { display: none; }
+  tr, figure, .headline { break-inside: avoid; }
+  h2, h3, h4 { break-after: avoid; }
+}

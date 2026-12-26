@@ -154,6 +154,8 @@ docs = [
     "mkdocstrings[python]>=1.0.8",
 ]
 
+# The rebuilt package, `pilot/incr`, is tested in CI but not shipped: no wheel or sdist has it until
+# it replaces `increment`.
 [tool.hatch.build.targets.wheel]
 packages = ["increment"]
 
