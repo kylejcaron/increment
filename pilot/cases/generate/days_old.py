@@ -18,7 +18,8 @@ views over warehouse definitions.
 
 Only public entry points are imported: ``increment``, ``increment.frame``,
 ``increment.workflows``, ``increment.evidence``, ``increment.artifacts`` and
-``increment.estimators``.
+``increment.estimators``. Four calls (``readouts.*`` and ``directed.source_readout_edges``) also
+import ``increment.readouts``, which can be imported but is not a promised name.
 Inputs are literal or seeded; nothing touches the network, and the warehouse is an in-memory
 DuckDB database with its definitions in a temporary directory.
 
@@ -4666,6 +4667,272 @@ def _() -> Any:
 )
 def _() -> Any:
     return _late(2)
+
+
+# Columns that repeat a list of the view's cells on every row.
+REPEATED_CELLS = ("retained_family", "unavailable_cells")
+
+
+@call(
+    "directed.warehouse_aggregations",
+    "the event aggregations other than a sum, each metric read alone: on one day, over the days so "
+    "far and over the window, with two purchases on some days and none on others",
+)
+def _() -> Any:
+    kinds = ("count", "avg_event", "avg_calendar_day", "min", "max", "count_distinct")
+    purchase = {"type": "mean", "fact": "purchase"}
+    metrics = [
+        {"name": f"{kind}_{window or 'open'}", "aggregation": kind, "window_days": window}
+        | purchase
+        for kind in kinds
+        for window in (3, None)
+    ]
+    metrics.append(
+        {
+            "name": "per_visit",
+            "type": "ratio",
+            "numerator": {"fact": "purchase", "aggregation": "avg_event", "window_days": 3},
+            "denominator": {"fact": "visit", "aggregation": "count", "window_days": 3},
+        }
+    )
+    events = event_rows()
+    again = [
+        {**row, "ts": row["ts"] + timedelta(hours=1), "revenue": row["revenue"] / 2 + 1.0}
+        for i, row in enumerate(events)
+        if row["event"] == "purchase" and i % 3 == 0
+    ]
+    return each_metric(
+        definitions(metrics), warehouse([*events, *again]), views=("daily_values", "asof_values")
+    ) | {
+        "lift": each_metric(
+            definitions(metrics[2:4]), warehouse([*events, *again]), views=LIFTS, whole=False
+        )
+    }
+
+
+@call(
+    "directed.margins_on_poor_days",
+    "relative and absolute margins on a mean and a conversion while an arm's mean is zero, negative "
+    "or constant on some days: the reason of each lost day beside the whole window",
+)
+def _() -> Any:
+    from increment import ExperimentMetric
+
+    def shaped(control: Sequence[float], treatment: Sequence[float]) -> Any:
+        return table(
+            {
+                **_row(
+                    unit, ARMS[unit % 2], day, 0, values[day] * scale, 1, 1, int(unit == day), 0
+                ),
+                "country": "US",
+            }
+            for unit in range(16)
+            for values in ((control, treatment)[unit % 2],)
+            for day in range(4)
+            for scale in (1.0 + unit // 2 % 4 / 8,)
+        )
+
+    shapes = {
+        "control": shaped((0.0, -4.0, 3.0, 9.0), (2.0, 2.0, 2.0, 2.0)),
+        "treatment": shaped((2.0, 2.0, 2.0, 2.0), (0.0, -4.0, 3.0, 9.0)),
+        "both": shaped((-1.0, 0.0, 0.0, 5.0), (-2.0, 0.0, 1.0, 5.0)),
+    }
+    better = [
+        MetricSpec(name="revenue", preferred_direction="increase"),
+        MetricSpec(name="bought", type="conversion", preferred_direction="increase"),
+    ]
+    out = {}
+    for label, margin in (("relative", {"margin": 0.05}), ("absolute", {"margin_abs": 0.5})):
+        plan = AnalysisPlan(
+            primary=(),
+            guardrails=tuple(ExperimentMetric(metric=m.name, **margin) for m in better),
+        )
+        for name, data in shapes.items():
+            out[f"{label}:{name}"] = read(
+                data,
+                metrics=better,
+                plan=plan,
+                views=("daily", "asof"),
+                drop=REPEATED_CELLS,
+            )
+    return out
+
+
+@call(
+    "directed.levels_by_day",
+    "the level of a day's cell: two primaries and three arms of which one starts on day 2 and has "
+    "no unit in one country, with and without a correction over segments, on one and two sides",
+)
+def _() -> Any:
+    from increment import MultiplicitySpec
+
+    rows = [
+        row
+        for row in panel_rows(54, days=4, cohorts=3, arms=("control", "treatment", "variant_b"))
+        if row["variant"] != "variant_b" or (row["country"] == "US" and row["exposed_on"] >= 2)
+    ]
+    metrics = [REVENUE_3D, BOUGHT_3D, PER_ORDER_3D]
+    out = {}
+    for name, extra in (
+        ("two_sided", {}),
+        ("less", {"alternative": "less"}),
+        ("bonferroni", {"view_multiplicity": MultiplicitySpec(correction="bonferroni")}),
+        ("none", {"view_multiplicity": MultiplicitySpec(correction="none")}),
+    ):
+        plan = AnalysisPlan(
+            primary=("revenue_3d", "bought_3d"), secondaries=("per_order_3d",), alpha=0.1, **extra
+        )
+        views = {
+            "two_sided": ("daily", "asof", segmented("daily"), segmented("asof")),
+            "less": ("daily", "asof"),
+        }.get(name, (segmented("asof"),))
+        out[name] = read(
+            table(rows),
+            metrics=metrics,
+            plan=plan,
+            breakouts=["country"],
+            views=views,
+            drop=REPEATED_CELLS,
+        )
+    return out
+
+
+@call(
+    "directed.edge_of_missing_values",
+    "columns that stop before the panel does, with missing=zero: the last day of a windowed metric "
+    "is the earlier of its columns' last values, and a unit whose window runs past it is dropped",
+)
+def _() -> Any:
+    def stopped(**last: int) -> Any:
+        return table_with_nulls(
+            {**row, **{name: None for name, day in last.items() if row["day"] > day}}
+            for row in ROWS
+        )
+
+    zero = {"missing": "zero"}
+    metrics = [
+        metric.model_copy(update=zero) for metric in (REVENUE, REVENUE_3D, PER_ORDER_3D, RETURNED)
+    ]
+    views = ("daily_values", "asof_values", "asof_values_done")
+    return {
+        "revenue_stops": read(stopped(revenue=4), metrics=metrics, views=views),
+        "orders_stop": read(stopped(orders=3), metrics=metrics, views=views),
+        "both_stop": read(stopped(revenue=4, orders=3), metrics=metrics, views=views),
+        "end_after_the_values": read(
+            stopped(revenue=3), metrics=metrics, views=views, observation_end=as_day(5, "date")
+        ),
+        "moments": moments_of(stopped(revenue=4), metrics=metrics),
+    }
+
+
+@call(
+    "directed.which_day_refusal_wins",
+    "requests with two faults: which one a panel binding and a day view report",
+)
+def _() -> Any:
+    from increment import AdjustmentSet, InferenceSpec, MultiplicitySpec, Winsorization
+
+    capped = MetricSpec(name="revenue", winsorization=Winsorization(upper_value=8.0))
+    observed = Observational(control_group="control", adjustment=AdjustmentSet(covariates=("pre",)))
+    by_bh = AnalysisPlan(primary="revenue", view_multiplicity=MultiplicitySpec(correction="bh"))
+    registered = AnalysisPlan(primary="revenue", inference=InferenceSpec(kind="asymptotic_mean"))
+    ever = [RETURNED_EVER]
+    region = [segmented(name, "region") for name in ("daily", "daily_values", "asof", "asof_done")]
+    through = View.asof().model_copy(update={"through_day": as_day(3, "date")})
+
+    def asked(metrics: Any = (REVENUE,), views: Any = LIFTS, **more: Any) -> Any:
+        return read(PANEL, metrics=list(metrics), views=views, whole=False, **more)
+
+    views = {
+        "population_and_unknown_metric": asked(
+            options={"population": "triggered", "metrics": ["profit"]}
+        ),
+        "unknown_metric_and_through_day": asked(
+            views=[("through", through)], options={"metrics": ["profit"]}
+        ),
+        "through_day_and_estimand": asked(
+            views=[("through", through)], options={"estimands": ["late"]}
+        ),
+        "estimand_and_no_exposure": asked(exposure_date=None, options={"estimands": ["late"]}),
+        "estimand_and_no_trigger": asked(
+            views=[triggered("asof")], options={"estimands": ["late"]}
+        ),
+        "trigger_and_no_exposure": asked(views=[triggered("asof")], exposure_date=None),
+        "no_exposure_and_capped": asked([capped], exposure_date=None),
+        "capped_and_quantile": asked([capped, MEDIAN], views=EVERY),
+        "capped_and_unknown_segment": asked([capped], views=region),
+        "quantile_and_retention": asked([MEDIAN, RETURNED], views=EVERY),
+        "quantile_and_unknown_segment": asked([MEDIAN], views=region),
+        "retention_and_unknown_segment": asked([RETURNED], views=region),
+        "open_retention_and_unknown_segment": asked(ever, views=region),
+        "observational_and_unknown_segment": asked(design=observed, control=..., views=region),
+        "observational_and_open_retention": asked(ever, design=observed, control=...),
+        "bh_and_unknown_segment": asked(plan=by_bh, breakouts=["country"], views=region),
+        "registered_and_unknown_segment": asked(
+            plan=registered, design=INDEPENDENT, control=..., views=region
+        ),
+    }
+    zoned = PANEL.with_columns(pl.col("day").cast(pl.Datetime("us", "UTC")))
+    twice = pl.concat([PANEL, PANEL.head(1)])
+    moved = edited(lambda row: {**row, "variant": "treatment" if row["day"] == 0 else "control"})
+    window = {"metrics": [REVENUE_3D]}
+    numbered = PANEL.with_columns(pl.lit(3).alias("exposed_on"))
+    bindings = {
+        "zoned_days_and_number_exposure": refusal(
+            zoned.with_columns(pl.lit(3).alias("exposed_on")), metrics=[REVENUE]
+        ),
+        "kinds_and_bad_end": refusal(numbered, metrics=[REVENUE], observation_end="soon"),
+        "kinds_and_duplicate_days": refusal(pl.concat([numbered, numbered.head(1)])),
+        "bad_end_and_duplicate_days": refusal(twice, metrics=[REVENUE], observation_end="soon"),
+        "duplicate_days_and_moved_unit": refusal(pl.concat([moved, moved.head(1)])),
+        "moved_unit_and_window_without_exposure": refusal(moved, exposure_date=None, **window),
+        "window_without_exposure_and_duplicate_days": refusal(twice, exposure_date=None, **window),
+        "missing_column_and_window_without_exposure": refusal(
+            PANEL, metrics=[REVENUE_3D, MetricSpec(name="profit")], exposure_date=None
+        ),
+        "absent_control_and_duplicate_days": refusal(twice, metrics=[REVENUE], control="holdout"),
+        "absent_control_and_bad_end": refusal(
+            PANEL, metrics=[REVENUE], control="holdout", observation_end="soon"
+        ),
+        "null_exposure_and_duplicate_days": refusal(
+            pl.concat([twice, PANEL.head(1).with_columns(pl.lit(None).alias("exposed_on"))]),
+            metrics=[REVENUE],
+        ),
+        "reserved_segment_and_missing_column": refusal(
+            PANEL, metrics=[MetricSpec(name="profit")], breakouts=["n"]
+        ),
+    }
+    from increment import ExclusionRestriction, ExperimentMetric, UptakeSpec
+
+    claim = ExclusionRestriction(justification="the reminder acts only through uptake")
+    better = MetricSpec(name="revenue", preferred_direction="increase")
+    guarded = AnalysisPlan(guardrails=(ExperimentMetric(metric="revenue", margin=0.05),))
+    done = segmented("asof_done", "region")
+
+    def nudged(chosen: Any, exclusion: Any = claim, **more: Any) -> Any:
+        return read(
+            table(uptake_rows()),
+            **{"metrics": [better], "views": chosen, "whole": False, **more},
+            design=Encouragement(
+                control_group="control",
+                uptake=UptakeSpec(fact="took"),
+                exclusion_restriction=exclusion,
+            ),
+            control=...,
+            uptake="took",
+        )
+
+    encouraged = {
+        "late_without_exclusion": nudged(LIFTS, None),
+        "itt_without_exclusion": nudged(LIFTS, None, options={"estimands": ["itt"]}),
+        "margin_and_unknown_segment": nudged(region, plan=guarded),
+        "margin_on_itt": nudged(("asof",), plan=guarded, options={"estimands": ["itt"]}),
+        "daily_late_and_unknown_segment": nudged(region),
+        "exclusion_and_unknown_segment": nudged(region, None),
+        "open_uptake_and_unknown_segment": nudged([done]),
+        "exclusion_and_open_uptake": nudged(("asof_done",), None),
+    }
+    return {"views": views, "bindings": bindings, "encouraged": encouraged}
 
 
 if __name__ == "__main__":
