@@ -159,9 +159,9 @@ Every refusal of the additive SE is raised as `estimation.engine.ratio.negative_
 
 A conversion is a mean of zeros and ones. The arm is rebuilt from its integer counts, so no stored rounding survives (`arm:1754-1788`, `bern:9-15`): `ref = x/n`, `c1 = rnd(x - n·F(ref))`, `c2 = rnd(x(n-x)/n) + (c1/√n)²`. Then §3.1.
 
-**Which test** (`route:161-190`, `eng:3579-3636`): `need(p) = max(9, 412, ceil(145·Z(p)^4))` at the one-sided tail `p = alpha_eff/2`. If all of `x_c, n_c - x_c, x_t, n_t - x_t` are at least `need(p)` the row is a delta-method row by §3.1; otherwise, or with `conversion_inference="finite_sample"`, it belongs to `conversion-exact`. At `alpha = 0.05` two-sided `need` is 2,140. **The route depends on the level the row is tested at**, so a metric can change test when the plan splits its level or its family reissues it.
+**Which test** (`route:161-190`, `eng:3579-3636`): `need(p) = max(9, 412, ceil(145·Z(p)^4))` at the one-sided tail `p = alpha_eff/2`. If all of `x_c, n_c - x_c, x_t, n_t - x_t` are at least `need(p)` the row is a delta-method row by §3.1; otherwise, or with `conversion_inference="finite_sample"`, it belongs to `conversion-exact`. At `alpha = 0.05` two-sided `need` is 2,140. **The route depends on the level the row is tested at**, so a metric can change test when the plan splits its level or its family reissues it. The one row not routed at `alpha_eff/2` is a selected one-sided secondary: §4.4 step 3.
 
-A delta-method row also records its four counts and `dense_level`: the smallest level at which the counts would still be dense, twice the smallest one-sided tail `p` with `need(p) <= min(counts)` (the tail itself for a one-sided test), found by bisection over the floats of `(0, 1/2)` (`route:207-263`). It is absent under an absolute margin (`eng:3637-3639`). Its use, replacing a p-value below `dense_level` when a family reads it, belongs to `conversion-exact` (`route:287-323`).
+A delta-method row also records its four counts and `dense_level`: the smallest level at which the counts would still be dense, twice the smallest one-sided tail `p` with `need(p) <= min(counts)` (the tail itself for a one-sided test), found by bisection over the floats of `(0, 1/2)` (`route:207-263`). It is absent under an absolute margin (`eng:3637-3639`). Its use, replacing a p-value below `dense_level` when a family reads it, belongs to `conversion-exact` (`route:287-323`). So does an exact row with no conversion in control; what reaches the plain row is a lower end without a point: `lb` a number, `lift` and `ub` null, no `relative_unavailable_reason`, `scale = "linear"` with the difference beside it (ran: `combo.conversion_exact.zero_control`).
 
 Before the counts are used they are compared with the stored moments (`arm:1680-1751`): `|n·F(ref) + c1 - x|` at most `max(1e-6, g·(x|1-ref| + (n-x)|ref|))` with `k = (n+8)·u`, `g = k/(1-k)`; and `|c2 - x(n-x)/n|` at most `max(1024·(4+√n)·eps·m, g·m)`, `m = max(|c2|, x(n-x)/n, 1)`. A failure is a failed cell; missing counts refuse the run.
 
@@ -192,9 +192,9 @@ Before the counts are used they are compared with the stored moments (`arm:1680-
 3. The five numbers are stored as floats; the variances are rounded up, and widened by the covariance's own rounding error `e` (`Va + e·k`, `Vc + e/k`, `k` the power of two nearest `√(Va/Vc)` from bit lengths), so the stored matrix contains the exact one (`res:3610-3641`).
 4. **Set of ratios** (`res:4033-4056`): `q` at tail `alpha/2` two-sided or `alpha` one-sided; all `x` with `(c² - q²Vc)x² + (-2ac + 2q²Cov)x + (a² - q²Va) <= 0`, coefficients exact. Leading coefficient positive: an interval; negative with real roots: the two outer rays; negative without: everything; positive without: empty; zero: the half-line of the linear inequality, or everything, or nothing. Roots are found at 80 digits and each endpoint is the nearest float **outside** the root (`res:3660-3711`). `geometry` is `bounded`, `one_sided`, `disconnected`, `all_real` or `empty`.
 5. A one-sided test closes the set toward its alternative: `greater` keeps `[lowest end, ∞)`, `less` keeps `(-∞, highest end]` (`res:4059-4074`). That set decides: `stat_sig` is "null not in the set". The row's `lb`, `ub` are the central set's ends, shown when it is bounded or one-sided; `lift = rnd(a/c)`; `alpha`, `level` as in §4.1.
-6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series.
+6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. The turning point has no effect: it is the largest value of `S` anywhere (`S(r) <= w'Σ⁻¹w`, with equality there), so new code leaves it out. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series.
 7. Additive interval: `a ± T(alpha_eff/2, Welch df over clusters)·√Va` (`eng:1935-1948`).
-8. Counts (`eng:1978-1986`): `n_control`, `n_treat` are units, `round(K·ref_size + c1_size)`; `n_clusters = K_c + K_t`; the arm means are per-unit means `(K·ref_y + cy1)/units`, null for a ratio.
+8. Counts (`eng:1978-1986`): `n_control`, `n_treat` are units, `round(K·ref_size + c1_size)`; `n_clusters = K_c + K_t`; the arm means are per-unit means `(K·ref_y + cy1)/units`. A ratio's are null, although step 1 knows both arms' ratios (ran: `cluster.all_kinds`).
 
 An absolute margin decides on the additive interval, as unclustered; its p-value is refused on the row (defect 17).
 
@@ -217,14 +217,14 @@ An absolute margin decides on the additive interval, as unclustered; its p-value
 
 1. **Members**: one cell per secondary metric and treatment arm with an enrolled unit, its decision-method row at level `alpha`. An arm declared and never seen is not a member. A failed cell stays as a sure non-rejection when its code is `estimation.engine.lift_guard` or `readout.cell.missing_metric_observations`, or when the row's relative variance is zero (`mult:30-53`); any other failed member refuses the run with `family.evidence.incomplete`.
 2. **Selection** at `q` (default 0.10): the largest `k` with `p_(k) <= down(k·q/m)`; selected are all cells at or below that threshold. `down` rounds toward zero (`comp:300-340`).
-3. **Reissue**: with `r` selected, `f = min(down(r·q/m), alpha)`. A selected cell's row is computed again at level `f` two-sided; at `down(f/2)` one-sided, so that `alpha_eff = f`; a clustered row at `f` whatever the side (`res:3323-3330`, `rnd:523-528`). Its p-value does not change. Unselected rows, and rows of sensitivity methods, stay at `alpha`.
+3. **Reissue**: with `r` selected, `f = min(down(r·q/m), alpha)`. A selected cell's row is computed again at level `f` two-sided; at `down(f/2)` one-sided, so that `alpha_eff = f`; a clustered row at `f` whatever the side (`res:3323-3330`, `rnd:523-528`). Its p-value does not change. A conversion's test is chosen again, by §3.3 at the one-sided tail of the end the row finally shows: `f/2` two-sided, **all of `f`** one-sided, though the one-sided interval is computed at `down(f/2)` (`route:107-112`, `rnd:551`). With 1,500 conversions of 6,000 and `f = 0.05` a one-sided row stays large-sample (`need` is 1,062), where half of `f` would ask for 2,140 (ran: `directed.selected_conversion_route`). Unselected rows, and rows of sensitivity methods, stay at `alpha`.
 4. **A selected one-sided row opens its far end** (`res:3423-3562`): `lb = expm1(L - T(f, df)·SE)` with `ub` null for `greater`, mirrored for `less`; `open_side` names the open end. It uses the stored `L` and `SE`. A clustered row keeps the end it had and drops the other. The additive interval stays central at `f` (at `2f` when clustered). Rows without a lift are not touched.
 
 `discovery` is the selection; `family_size = m`, `family_threshold`, `family_q`, `family_procedure = "bh"`; `family_nominal_alpha` (the plan's `alpha`) only on selected rows. The row's own `stat_sig` stays separate.
 
 ### 4.5 The verdict
 
-`decisions.program` belongs to unit `decisions`. A plain row supplies its role, `stat_sig`, the side of its rejection and its reason. That side is the interval's side of the null; for a relative row it is turned round when the control mean is negative (`res:2745-2800`).
+`decisions.program` belongs to unit `decisions`. A plain row supplies its role, `stat_sig`, the side of its rejection and its reason. That side is the interval's side of the null (`res:2745-2800`). For a clustered relative row it is turned round when the control ratio is negative and its sign is established: `c < 0` and `c² > q²·Vc`, with `q` of §4.2 step 4 (`res:4077-4094`). That is the leading coefficient of step 4 being positive, so an established sign and a bounded central set are the same thing; without it the row names no side. A row decided on the difference is never turned (`res:2803-2824`).
 
 ### 4.6 Which rows, in which order
 
@@ -264,7 +264,7 @@ On these rows `lift`, `lb`, `ub`, `alpha` are null and `scale = "linear"`. The d
 
 - no margin: the additive interval against 0, p-value from the additive t;
 - an absolute margin: the additive interval against `null_abs`;
-- a relative margin: none; `p_value = 1`, `stat_sig = False`, `decision_available = False`.
+- a relative margin: none; `p_value = 1`, `stat_sig = False`, `decision_available = False`. That `False` is not a finding: the decision reads the cell as `not_evaluated` with `decision.evidence.unavailable` (ran: `directed.guardrails_without_lift.constant_control.margin`).
 
 The row **fails** instead (next table) when both additive SEs are 0, or for a ratio when an arm's denominator has a relative SE above 0.15 (`eng:2110-2114`, `eng:2847-2863`).
 
@@ -275,7 +275,7 @@ The row **fails** instead (next table) when both additive SEs are 0, or for a ra
 | zero relative variance | the lift without an interval, the additive interval if its SE is positive; `failure_code = evidence.p_value.unavailable`, reason `zero_relative_variance`; `stat_sig`, `p_value` null |
 | control ratio exactly 0 | no lift; the set and p-value stand |
 | set disconnected or all real | the lift without an interval; `stat_sig` and `p_value` from the set |
-| control ratio negative | a lift with a negative base; the verdict's side is turned round |
+| control ratio negative | a lift with a negative base; the verdict's side is turned round (§4.5). The alternative asks about the lift, not the value: with control -2 and treatment 20 the lift is -11, so `greater` has p = 1 although the value rose (ran: `directed.cluster_set_shapes.negative_control`) |
 | arithmetic of the set fails | geometry `unavailable` with a reason; p-value still tried (read) |
 
 There is no guard on a non-positive mean or a noisy log scale here.
@@ -412,7 +412,7 @@ None. Every result is a function of its inputs. Run identifiers and warehouse sn
 | What | Condition | Where it shows | Cite |
 |---|---|---|---|
 | Small number of clusters `estimation.engine.small_total_clusters` | `K_c + K_t < 40`, per metric and arm pair | warning, advisory | `eng:184`, `eng:353-375` |
-| Imprecise denominator `estimation.engine.ratio_denominator_precision` | an arm's `se(w̄)/w̄ > 0.15`, `se = √(Vw/n)` | advisory, row's `note` | `var:479-498`, `eng:2411-2433` |
+| Imprecise denominator `estimation.engine.ratio_denominator_precision` | an arm's `se(w̄)/w̄ > 0.15`, `se = √S2/√n/√(n-1)` with `S2` of §10.2, in that order: at exactly 0.15 the last digit decides, and `√(Vw/n)` decides otherwise (ran: `advisory.ratio_denominator_precision.at_0.15`) | advisory, row's `note` | `var:479-498`, `eng:2411-2433` |
 | Skewed denominator `estimation.engine.ratio_denominator_skew` | an arm's `g1/√n > 0.30`; a left skew never flags | warning per arm, advisory, `note` | `var:501-513`, `eng:2436-2523` |
 | Missing by arm `frame.validation.metric_missing_differs_by_arm` | §10.3 | warning when binding | `fv:1842-1862` |
 | Failed cell `readouts.run.cell_refused` | §6.3 | warning per cell | `pas:252-259` |

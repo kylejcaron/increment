@@ -15,7 +15,7 @@
     },
     "4": {
       "status": "in_progress",
-      "note": "The core's design is written. An independent reviewer walked seven promised calls through it and broke five; it was corrected and re-checked. The first core code is being written now."
+      "note": "The core's design is written and was corrected after an independent review. Its types, options, plain comparison and exact conversion test are written and match today's results; the reader and the plan are being written now."
     },
     "5": {
       "status": "waiting"
@@ -40,7 +40,8 @@
   ],
   "being_decided": [
     "A bug in today's package that can cost you an experiment, already on your November repair list as P01 but still on the main branch and in the last two releases: when a pilot metric lists CUPED only as a sensitivity check, the planner sizes the test as if CUPED decided, for example 544 units where 1,944 are needed, with no warning. I reproduced it on fresh data. I recommend moving that repair to the front; say the word and I will do it. Until then, leave CUPED out of the pilot metric when you size.",
-    "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `confidence`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it."
+    "One thing on the API page I would like your eye on, when you have a minute: the default result table shows `effect`, `effect_lower`, `effect_upper` with a `scale` column (lift or diff) and the interval's `confidence`, the same for every design, instead of columns named `lift`. Journey 1 on the page shows it.",
+    "The improvement I would make first once the new package matches today's: conversions with fewer than about 2,000 converting users per arm use an exact test that is much stricter than it needs to be. At 1,000 users per arm (10% against 14%) it finds the effect 69% of the time where standard tests find it 76 to 78%. A sharper version with the same guarantee is already on your list (`f4k5`). It changes p-values and intervals, so it waits until parity is proven and is listed before it is made."
   ],
   "still_yours": [
     {

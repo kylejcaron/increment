@@ -5490,5 +5490,42 @@ def _() -> Any:
     return out
 
 
+@call("directed.selected_conversion_route", "Which test a selected conversion takes when cut again")
+def _() -> Any:
+    def selected(control: int, treatment: int, alternative: str, flat: tuple[str, ...] = ()) -> Any:
+        rows = [
+            {"metric": "steady", "group_id": arm, "mean": 10.0, "var": 4.0, "n": 6000}
+            for arm in ARMS
+        ]
+        counts = {"bought": (control, treatment), **dict.fromkeys(flat, (3000, 3000))}
+        rows += [
+            {"metric": name, "group_id": arm, "successes": ones, "n": 6000}
+            for name, both in counts.items()
+            for arm, ones in zip(ARMS, both, strict=True)
+        ]
+        kinds = {"steady": "mean", **dict.fromkeys(counts, "conversion")}
+        moments = moments_from_summaries(rows, metrics=kinds, control="control")
+        return attempt(
+            lambda: read(
+                *from_moments(
+                    moments,
+                    metrics=[MetricSpec(name=name, type=kind) for name, kind in kinds.items()],
+                    control="control",
+                    plan=AnalysisPlan(primary="steady", alternative=alternative),
+                )
+            )
+        )
+
+    # The smallest count is 1,500 or 1,700. The large-sample test needs 1,062 at a one-sided
+    # tail of 0.05, 1,641 at 0.1 / 3, 2,140 at 0.025 and 2,974 at 0.05 / 3.
+    return {
+        "one.greater": selected(1500, 1650, "greater"),
+        "one.less": selected(1650, 1500, "less"),
+        "one.two_sided": selected(1500, 1650, "two-sided"),
+        "one_of_three.1500": selected(1500, 1650, "greater", ("flat", "level")),
+        "one_of_three.1700": selected(1700, 1850, "greater", ("flat", "level")),
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

@@ -18,7 +18,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 | The noncentral-t series omits at most 2^-53 of the tail (`nt:612-613`) | True of the terms it leaves out, not of the value: the incomplete-beta routine under it is off by 1e-12 at 3e5 degrees of freedom, 1.6e-11 at 6e6 and 9e-11 at 1e7. The integral branch is not | ran: `tkern.py`, 1,500 random requests |
 | `cuped_rho` is an absolute correlation (`core:480-482`) | Any value in (-1, 1) is accepted and the sign is ignored | ran: `options.baseline_cuped_rho` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first is new and changes answers by a factor.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first changes answers by a factor; it is known (`p1gc`, repair P01) and still in today's package. When it is fixed there, the difference is listed for the comparison.
 
 1. **A pilot metric with CUPED only as a sensitivity method is sized as if CUPED were the decision** (first row above). The experiment is 2.6 times too small for the test it will run.
 2. A pilot's uncertainty is dropped for rates planned from counts (second row above).
