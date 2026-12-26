@@ -872,6 +872,7 @@ def test_observational_explicit_unadjusted_keeps_result_label(cluster: str | Non
             "unit": range(80),
             "group": ["control"] * 40 + ["treatment"] * 40,
             "outcome": [float(i % 5 + (i >= 40)) for i in range(80)],
+            "tenure": [float(i % 7) for i in range(80)],
             "cluster_id": [f"c{i}" for i in range(80)],
         }
     )
@@ -882,7 +883,7 @@ def test_observational_explicit_unadjusted_keeps_result_label(cluster: str | Non
         group="group",
         metrics=[MetricSpec(name="outcome", type="mean")],
         design=Observational(
-            control_group="control", adjustment=AdjustmentSet(covariates=("outcome",))
+            control_group="control", adjustment=AdjustmentSet(covariates=("tenure",))
         ),
         cluster=cluster,
     )

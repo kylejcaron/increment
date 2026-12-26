@@ -229,6 +229,77 @@ def test_summary_breakout_imputes_before_outcome_deletion():
         assert row["ref_x"] + row["cx1"] / row["n"] == pytest.approx(expected_mean)
 
 
+@pytest.mark.parametrize("metric_type", ["mean", "conversion", "ratio"])
+def test_segment_with_unobserved_outcomes_matches_its_own_analysis(metric_type):
+    records: list[dict[str, Any]] = []
+    for i in range(240):
+        arm, segment = ("control", "treatment")[i % 2], ("east", "west")[i // 2 % 2]
+        history, tenure = float(i * 7 % 13), float(i * 5 % 11)
+        noise = float(i * 17 % 19) / 4
+        value = 20 + history - tenure + noise + (arm == "treatment") * (1 + (segment == "west"))
+        records.append(
+            {
+                "unit": f"u{i}",
+                "arm": arm,
+                "segment": segment,
+                "history": history,
+                "tenure": tenure,
+                "region": ("north", "south", "coast")[i // 4 % 3],
+                "outcome": float(value > 25) if metric_type == "conversion" else value,
+                "orders": 2 + noise,
+            }
+        )
+    for i in range(0, 240, 9):
+        records[i]["outcome"] = None
+    if metric_type == "ratio":
+        for i in range(4, 240, 9):
+            records[i]["orders"] = None
+    region = CupedCovariate(name="region", kind="categorical")
+    spec = MetricSpec(
+        name="outcome",
+        type=metric_type,
+        missing="skip",
+        decision_method=Method.cuped_multicovariate(
+            name="numeric", covariates=["history", "tenure"]
+        ),
+        sensitivity_methods=(
+            Method.cuped_multicovariate(name="categorical", covariates=region),
+            Method.cuped_multicovariate(name="mixed", covariates=["history", region]),
+        ),
+        **({"numerator": "outcome", "denominator": "orders"} if metric_type == "ratio" else {}),
+    )
+
+    def rows(selected, **options):
+        experiment, reader = from_frame(
+            pa.Table.from_pylist(selected),
+            shape="summary",
+            unit="unit",
+            group="arm",
+            control="control",
+            metrics=[spec],
+            **options,
+        )
+        view = View(view="breakout", grain="total") if options else None
+        return view_readout(experiment, reader, *([view] if view else []))
+
+    segmented = rows(records, breakouts=["segment"])
+    assert len(segmented) == 6
+    for segment in ("east", "west"):
+        alone = {row.method: row for row in rows([r for r in records if r["segment"] == segment])}
+        for row in segmented:
+            if row.dimension_value != segment:
+                continue
+            expected = alone[row.method]
+            assert row.require_lift().value == pytest.approx(
+                expected.require_lift().value, rel=1e-10
+            )
+            assert row.require_lift().log_se == pytest.approx(
+                expected.require_lift().log_se, rel=1e-10
+            )
+            assert row.abs_diff == pytest.approx(expected.abs_diff, rel=1e-10)
+            assert row.abs_se == pytest.approx(expected.abs_se, rel=1e-10)
+
+
 def test_panel_scalar_fixed_caps_are_applied_once():
     table = pa.Table.from_pylist(
         [{**row, "history": float(i % 7)} for i, row in enumerate(_records())]

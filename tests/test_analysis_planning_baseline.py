@@ -28,7 +28,13 @@ from increment.artifacts import SourceSnapshotEvidence
 from increment.errors import CapabilityError, CodedError, IncrementWarning
 from increment.estimation.results import LiftEstimate
 from increment.kernel.contracts import View
-from increment.power import Baseline
+from increment.power import (
+    Baseline,
+    achieved_power,
+    minimum_detectable_effect,
+    power_curve,
+    required_sample_size,
+)
 from increment.semantics.models import CupedCovariateBinding, Measure, MethodSpec
 from increment.workflows import export_moments, planning_baseline, srm, trigger_rates
 from increment.workflows import metrics as workflow_metrics
@@ -501,6 +507,63 @@ class TestPlanningBaselineOnDataframeRoutes:
         runtime_reduction = (_abs_se(adjusted) / _abs_se(unadjusted)) ** 2
         assert baseline.cuped_rho > 0.4
         assert baseline.effective_var / baseline.var == pytest.approx(runtime_reduction, rel=1e-12)
+
+    @pytest.mark.parametrize("metric_type", ["mean", "ratio"])
+    def test_a_plan_from_a_pilot_credits_cuped_only_when_cuped_decides(self, metric_type):
+        """CUPED reported beside an unadjusted decision leaves that decision's
+        standard error alone, so every solver plans as if it were not there;
+        a pilot that decides on CUPED keeps the reduction."""
+        rng = np.random.default_rng(3)
+        n = 400
+        x = rng.normal(10.0, 2.0, n)
+        den = 1.0 + rng.poisson(2.0, n)
+        frame = pd.DataFrame(
+            {
+                "unit_id": range(n),
+                "group_id": ["control", "treatment"] * (n // 2),
+                "y": 5.0 + 1.5 * x + rng.normal(0.0, 1.0, n),
+                "num": den * (2.0 + 0.5 * x) + rng.normal(0.0, 1.0, n),
+                "den": den,
+                "x": x,
+            }
+        )
+        spec = (
+            {"name": "m", "type": "mean", "value_column": "y"}
+            if metric_type == "mean"
+            else {"name": "m", "type": "ratio", "numerator": "num", "denominator": "den"}
+        )
+        cuped = Method.cuped(covariates=CupedCovariate(name="x", kind="continuous"))
+
+        def plans(**methods):
+            baseline = _plan(
+                from_frame(
+                    frame,
+                    shape="summary",
+                    unit="unit_id",
+                    group="group_id",
+                    control="control",
+                    metrics=[{**spec, **methods}],
+                ),
+                "m",
+            )
+            return {
+                "n_per_arm": required_sample_size(0.02, baseline).n_per_arm,
+                "power": achieved_power(200, 0.02, baseline).power,
+                "mde": minimum_detectable_effect(200, baseline).mde_relative,
+                "curve_power": power_curve(n_per_arm=200, relative_lift=0.02, baseline=baseline)[
+                    0
+                ].power,
+                "curve_mde": power_curve(n_per_arm=200, target_power=0.8, baseline=baseline)[
+                    0
+                ].mde_relative,
+            }
+
+        plain = plans()
+        assert plans(sensitivity_methods=(cuped,)) == pytest.approx(plain, rel=1e-12)
+        decides = plans(decision_method=cuped)
+        assert decides["n_per_arm"] < 0.5 * plain["n_per_arm"]
+        assert decides["power"] > plain["power"]
+        assert decides["mde"] < plain["mde"]
 
     def test_cluster_fields_derived_from_a_declared_cluster_on_unit_summary(self):
         """avg_cluster_size/cluster_icc/cluster_size_cv must be derived
@@ -1806,17 +1869,15 @@ experiments:
         assert baseline.trigger_rate == 1.0
 
 
-_CUPED = (
-    MethodSpec(
-        name="cuped",
-        variance_reduction="cuped",
-        covariates=(
-            CupedCovariateBinding(
-                name="pre_revenue",
-                kind="continuous",
-                missing="zero",
-                measure=Measure(fact="purchase", aggregation="sum"),
-            ),
+_CUPED = MethodSpec(
+    name="cuped",
+    variance_reduction="cuped",
+    covariates=(
+        CupedCovariateBinding(
+            name="pre_revenue",
+            kind="continuous",
+            missing="zero",
+            measure=Measure(fact="purchase", aggregation="sum"),
         ),
     ),
 )
@@ -1880,19 +1941,16 @@ def _parity_metrics(*, covariate):
         ),
     ]
     if covariate:
+        cuped = Method.cuped(
+            covariates=CupedCovariate(name="pre_revenue", kind="continuous", missing="zero")
+        )
         metrics += [
             MetricSpec(
                 name="revenue_cuped",
                 type="mean",
                 value_column="revenue",
                 missing="zero",
-                sensitivity_methods=(
-                    Method.cuped(
-                        covariates=CupedCovariate(
-                            name="pre_revenue", kind="continuous", missing="zero"
-                        )
-                    ),
-                ),
+                decision_method=cuped,
             ),
             MetricSpec(
                 name="rps_cuped",
@@ -1900,13 +1958,14 @@ def _parity_metrics(*, covariate):
                 numerator="revenue",
                 denominator="sessions",
                 missing="zero",
-                sensitivity_methods=(
-                    Method.cuped(
-                        covariates=CupedCovariate(
-                            name="pre_revenue", kind="continuous", missing="zero"
-                        )
-                    ),
-                ),
+                decision_method=cuped,
+            ),
+            MetricSpec(
+                name="revenue_cuped_beside",
+                type="mean",
+                value_column="revenue",
+                missing="zero",
+                sensitivity_methods=(cuped,),
             ),
         ]
     return metrics
@@ -1964,12 +2023,16 @@ def _parity_pilots(tmp_path, *, clustered):
     secondaries: list[str | ExperimentMetric] = ["revenue", "purchase_rate", "rps"]
     if not clustered:
         secondaries += [
-            ExperimentMetric(metric=name, sensitivity_methods=_CUPED)
-            for name in ("revenue_cuped", "rps_cuped")
+            ExperimentMetric(metric="revenue_cuped", decision_method=_CUPED),
+            ExperimentMetric(metric="rps_cuped", decision_method=_CUPED),
+            ExperimentMetric(metric="revenue_cuped_beside", sensitivity_methods=(_CUPED,)),
         ]
     defs = ds.definitions_dict(plan=AnalysisPlan(secondaries=tuple(secondaries)))
-    rps = next(m for m in defs["metrics"] if m["name"] == "rps")
-    defs["metrics"].append({**rps, "name": "rps_cuped"})
+    declared = {m["name"]: m for m in defs["metrics"]}
+    defs["metrics"] += [
+        {**declared["rps"], "name": "rps_cuped"},
+        {**declared["revenue_cuped"], "name": "revenue_cuped_beside"},
+    ]
     if clustered:
         defs["experiments"][0]["cluster"] = "store"
     connections = [ds.duckdb_connection(rows), ds.duckdb_connection(rows)]
@@ -2019,6 +2082,7 @@ def _parity_pilots(tmp_path, *, clustered):
                 type=m.type,
                 numerator=m.numerator,
                 denominator=m.denominator,
+                decision_method=m.decision_method,
                 sensitivity_methods=m.sensitivity_methods,
             )
             for m in metrics
@@ -2124,6 +2188,9 @@ class TestPlanningBaselineParity:
                     _assert_baselines_match(actual, expected, rel=1e-9)
             assert _plan(oracle, "revenue_cuped").cuped_rho > 0.2
             assert _plan(oracle, "rps_cuped").cuped_rho > 0.05
+            unadjusted = _plan(oracle, "revenue")
+            for pilot in pilots.values():
+                _assert_baselines_match(_plan(pilot, "revenue_cuped_beside"), unadjusted, rel=1e-9)
         finally:
             for con in connections:
                 con.disconnect()

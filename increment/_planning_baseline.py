@@ -15,7 +15,7 @@ use that analyzed population; recruitment metadata retains assigned membership:
   freedom, or contributing control clusters - 1 under a cluster; a quantile
   baseline is not bounded, since its solvers re-read the pilot values;
 - ``cuped_rho`` from the runtime's own CUPED fit over the pilot's arms,
-  evaluated on the control arm, when the metric declares CUPED;
+  evaluated on the control arm, when the metric's decision method is CUPED;
 - ``compliance`` from the source's design-level uptake state under an
   encouragement;
 - ``cluster_icc``/``cluster_size_cv`` from contributing control clusters,
@@ -214,9 +214,7 @@ def _baseline_from_population(
             )
     else:
         config = next(c for c in context.configs if c.metric.name == spec.name)
-        wants_cuped = config.decision_method.variance_reduction == "cuped" or any(
-            m.variance_reduction == "cuped" for m in config.sensitivity_methods
-        )
+        wants_cuped = config.decision_method.variance_reduction == "cuped"
         baseline = _unit_baseline(
             population_source, spec, control_group, wants_cuped=wants_cuped, population=population
         )

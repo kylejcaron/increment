@@ -2060,17 +2060,19 @@ def without_metric_outcome_columns(expected: Any, actual: Any) -> Any:
 
     Only a context whose capture lacks the field is projected, and only when its value follows
     from the captured source inputs: a declared dataframe's metric specs name each metric's value
-    column (the numerator for a ratio) and any denominator; every other source names none.
+    column (the numerator for a ratio) and any denominator, and the source names any uptake column;
+    every other source names none.
     """
     derived: dict[str, set[str]] = {}
     for source_input in expected["source_inputs"]:
         if source_input["kind"] != "declared_source_frame":
             continue
-        for spec in source_input["configuration"]["source_declaration"]["specs"]:
+        declaration = source_input["configuration"]["source_declaration"]
+        for spec in declaration["specs"]:
             value = spec["numerator"] if spec["type"] == "ratio" else spec["value_column"]
-            derived[spec["name"]] = {value or spec["name"]} | (
-                {spec["denominator"]} if spec["denominator"] else set()
-            )
+            derived[spec["name"]] = {value or spec["name"]} | {
+                column for column in (spec["denominator"], declaration["uptake"]) if column
+            }
 
     def project(captured: Any, live: Any) -> Any:
         if isinstance(captured, Mapping) and isinstance(live, Mapping):

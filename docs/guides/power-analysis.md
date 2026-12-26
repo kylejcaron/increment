@@ -238,8 +238,9 @@ release, cannot plan; restoring it refuses with
 
 CUPED credit follows the **decision** method: `cuped_rho` reduces its planning
 variance by `1 - cuped_rho**2`. A sensitivity-only CUPED result earns no credit
-for an unadjusted decision. Scalar CUPED can compose with prospective
-`asymptotic_mean` planning. Multicovariate `cuped_linear` planning refuses
+for an unadjusted decision, so to plan a test that CUPED will decide, declare
+CUPED as the pilot metric's `decision_method`. Scalar CUPED can compose with
+prospective `asymptotic_mean` planning. Multicovariate `cuped_linear` planning refuses
 with `power.cuped_linear_unavailable`; a scalar substitute is an approximation,
 not guaranteed conservative when extra fitted columns cost degrees of freedom.
 

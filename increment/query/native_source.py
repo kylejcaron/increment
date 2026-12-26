@@ -206,6 +206,9 @@ from increment.semantics.models import (
     QuantileMetric,
     RatioMetric,
     RetentionMetric,
+    covariate_properties,
+    outcome_properties,
+    refuse_outcome_properties,
 )
 from increment.semantics.shared import (
     _refuse_shared_trigger,
@@ -872,6 +875,11 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
             cluster=self._experiment.cluster,
             intervention_grain=self._experiment.intervention_grain,
             trigger_name=self._experiment.trigger,
+            metric_outcome_columns={
+                metric.name: frozenset(name for _, name in measured)
+                for metric in self._metrics
+                if (measured := outcome_properties(self._defs, metric))
+            },
         )
         from increment._analysis_config import validate_scalar_route
         from increment.estimation.sequential import SEQUENTIAL_POLICIES
@@ -2140,6 +2148,12 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
         from increment.plan import with_unassigned_procedures
 
         added = tuple(metrics)
+        adjustment = getattr(self._experiment.design, "covariates", ())
+        for metric in added:
+            # Loading checked the design's covariates against the plan's metrics only.
+            refuse_outcome_properties(
+                self._defs, metric, ((c.property, c.source) for c in adjustment), caller="run"
+            )
         plan = with_unassigned_procedures(self._context.plan, added, design=self._context.design)
         sibling = DefinitionsMomentSource(
             self._session,
@@ -2458,6 +2472,21 @@ class DefinitionsMomentSource(_NativeMaterializationMixin, SequentialSourceMixin
                             update={"kind": covariate.kind, "missing": covariate.missing}
                         )
         return covariate
+
+    def _check_method_covariates(self, metric: str, methods: Sequence[Any]) -> None:
+        """Refuse a requested covariate bound to a property that reads what *metric* measures."""
+        for declared in self._metrics:
+            if declared.name == metric:
+                refuse_outcome_properties(
+                    self._defs,
+                    declared,
+                    covariate_properties(
+                        self._resolve_covariate_binding(covariate, declared)
+                        for method in methods
+                        for covariate in method.covariates or ()
+                    ),
+                    caller="run",
+                )
 
     def _declared_covariate_rows(
         self, covariate: Any, metric: Metric, exposures: Table

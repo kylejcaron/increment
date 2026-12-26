@@ -331,6 +331,19 @@ values.
 
 ### Current changes
 
+- A covariate that the metric itself measures is refused with `cate.covariate.is_outcome` for
+  CUPED, observational and factor adjustment: its value column, a ratio's numerator or
+  denominator, the uptake column, or on definitions a `static` property on the aggregated
+  column. Such a covariate removed the effect: a true -9.9% read -0.17%. Use a column recorded
+  before the experiment.
+- A breakout of a `from_frame(shape="summary")` metric with `missing="skip"` and
+  `Method.cuped_multicovariate` leaves out units without a value. Each segment's fit counted
+  them as 0, so its effect and interval were wrong, once in sign; unsegmented results are
+  unchanged.
+- A sample size, power or smallest effect planned from a pilot credits CUPED only when CUPED is
+  the pilot's decision method. A pilot that listed it as a sensitivity method was sized as if it
+  decided: 214 users per arm where 744 are needed. Declare CUPED as the `decision_method` to plan
+  on it.
 - Switchback pilots can be sized by stores or by duration. `switchback_required_blocks_or_units`
   and `switchback_minimum_detectable_effect` accept a `SwitchbackTrajectoryBaseline` or
   `SwitchbackConversionBaseline` and answer by simulation. On an independent schedule,
