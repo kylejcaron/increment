@@ -47,9 +47,10 @@ the `trigger_population` and `assignment_counts` extensions) refuses with
 `analysis.planning_baseline.trigger_evidence_unavailable`.
 
 From that population's control arm: per-unit mean/var (or a ratio's
-linearized moments); `cuped_rho` when this metric declares CUPED, as the
-control arm's variance reduction under the runtime's own CUPED fit;
-`compliance` from the source's design-level uptake when the design is
+linearized moments); `cuped_rho` when this metric's decision method is CUPED,
+as the control arm's variance reduction under the runtime's own CUPED fit
+(CUPED among `sensitivity_methods` leaves it 0); `compliance` from the
+source's design-level uptake when the design is
 `Encouragement`, which needs one scalar first stage: every treatment arm's
 uptake contrast against control must agree exactly, or the pilot refuses with
 `analysis.planning_baseline.ambiguous_compliance`; and `cluster_icc`/
