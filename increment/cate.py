@@ -65,6 +65,7 @@ from increment.estimation.targeting import (
     validate_cate_arrays,
 )
 from increment.readouts._evidence import load_unit_rows
+from increment.semantics.design import refuse_outcome_covariates
 from increment.sources import EvidenceSource
 
 if TYPE_CHECKING:
@@ -150,8 +151,6 @@ def _fittable_metric(
 
     As a covariate the outcome makes the design collinear with itself.
     """
-    from increment.semantics.design import refuse_outcome_covariates
-
     resolved = _resolve_metric(source, metric)
     refuse_outcome_covariates(
         metric,
