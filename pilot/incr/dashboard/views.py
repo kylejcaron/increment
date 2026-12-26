@@ -207,7 +207,8 @@ def check_parts(parts: Sequence[str], views: Views) -> None:
     }
     for part, (found, view) in held.items():
         if part in parts and not found:
-            lack = next(one for one in views.missing if one.view.startswith(view))
+            unasked = Missing(view, "it was not asked for", "parts=<without it>")
+            lack = next((one for one in views.missing if one.view.startswith(view)), unasked)
             _refuse(f"{part!r} has nothing to show: {lack.why}", lack.route, "parts", value=part)
 
 

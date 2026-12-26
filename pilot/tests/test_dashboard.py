@@ -471,6 +471,11 @@ def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
         ({"parts": "segments"}, "invalid_option", "parts"),
         ({"data": table(), "spec": spec(), "parts": "days"}, "invalid_option", "parts"),
         (
+            {"data": table(), "spec": spec(), "trend": (), "parts": ["answer", "days"]},
+            "invalid_option",
+            "parts",
+        ),
+        (
             {"data": table(), "spec": spec(), "by": "country", "parts": "answer"},
             "conflicting_option",
             "parts",

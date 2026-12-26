@@ -262,8 +262,9 @@ def from_dict(saved: Mapping[str, object]) -> Schedule:
 
 def roster(units: object) -> tuple[str, ...] | tuple[int, ...]:
     """The units in the order of their labels as text; whole numbers stay numbers."""
-    given = [] if isinstance(units, str) or hasattr(units, "columns") else units
-    texts = [label(unit) for unit in given] if isinstance(given, Iterable) else []
+    several = isinstance(units, Iterable) and not isinstance(units, str)
+    given = list(units) if several and not hasattr(units, "columns") else []
+    texts = [label(unit) for unit in given]
     if not texts or not all(texts) or len(set(texts)) < len(texts):
         route = "units=['<unit>', '<another unit>'], or their whole numbers"
         reason = "each unit has a label of its own, and none is empty"

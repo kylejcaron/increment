@@ -600,6 +600,12 @@ def test_labels_may_be_whole_numbers(con):
         assert numbers(incr.analyze(data, design=design, metrics=METRICS[:1])) == numbers(want)
 
 
+@pytest.mark.parametrize("given", [list, iter])
+def test_labels_that_look_like_numbers_stay_text(given):
+    schedule = draw(LAWS["paired"], units=given(["2", "10"]), cycles=4, seed=1, control="a")
+    assert schedule.units == ("10", "2")
+
+
 @pytest.mark.parametrize("unit", ["ms", "us", "ns"])
 def test_an_event_before_a_first_step_between_two_ticks_is_outside(unit):
     start = START + timedelta(microseconds=500)
