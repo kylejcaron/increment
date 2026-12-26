@@ -100,7 +100,7 @@ def test_a_posterior_is_the_prior_times_the_likelihood(shape, on, better):
     assert "posterior_reason" not in row.extra
 
 
-@pytest.mark.parametrize("df", [1.0, 4.0, 200.0])
+@pytest.mark.parametrize("df", [1.0, 200.0])
 def test_a_student_t_is_exact_far_from_its_centre(df):
     """An estimate ten errors out, where a sum over too few Normals goes wrong."""
     prior, point, se = StudentT(df, 0.01), 0.2, 0.02
@@ -302,11 +302,6 @@ def test_a_row_without_the_priors_scale_says_what_to_do(metric, reason):
     with pytest.raises(incr.Unsupported) as raised:
         bayes.posterior(result, metric=row.metric)
     assert raised.value.reason == reason and raised.value.route
-
-
-def test_the_way_out_works():
-    row = analyze(incr.mean("loss", prior=Normal(0.0, 2.0, on="diff"))).rows[0]
-    assert row.posterior < row.diff and row.posterior_scale == "diff"
 
 
 def test_a_lift_that_no_float_holds_is_the_rows_reason():

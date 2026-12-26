@@ -179,6 +179,21 @@ def public() -> dict[str, object]:
     return found
 
 
+NOTES = sorted((PILOT / "features").glob("*/method.md"))
+NOTES += [PILOT / f"{name}.md" for name in ("CORE", "LATER", "DIFFERENCES", "switchback-method")]
+
+
+@pytest.mark.parametrize("note", NOTES, ids=lambda note: note.parent.name + "/" + note.stem)
+def test_the_files_a_note_names_exist(note):
+    """A part that proposed a design keeps its names, once it says so and where the unit stands."""
+    before, _, rest = note.read_text(encoding="utf-8").partition("A proposed clean design\n")
+    proposal, _, after = rest.partition("\n## ")
+    stands = proposal.strip().partition("\n")[0]
+    assert not rest or stands.startswith("*The proposal from before the unit was built")
+    named = re.findall(r"`(?:pilot/)?(incr/[\w/]+(?:\.py|/))", before + stands + after)
+    assert [name for name in named if not (PILOT / name).exists()] == []
+
+
 def test_every_public_call_is_on_a_page():
     text = "\n".join(page.read_text(encoding="utf-8") for page in PAGES)
     calls = {name for name, value in public().items() if inspect.isfunction(value)}

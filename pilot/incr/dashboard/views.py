@@ -192,7 +192,7 @@ def _by_day(data: object, plan: incr.Spec) -> object:
     """Each arm's share by day of enrollment; a warehouse counts its own units."""
     if not _logged(data):
         return incr.health.by_day(data, plan)
-    units = data.units()
+    units = data.units(incr.Spec())  # no metric, so no events are read
     counts = units.group_by([data.arm, "exposed_day"]).agg(**{DAY_COUNT: units.count()})
     named = {"arm": data.arm, "exposed": "exposed_day", "count": DAY_COUNT}
     return incr.health.by_day(counts.to_pyarrow(), design=plan.design, alpha=plan.alpha, **named)

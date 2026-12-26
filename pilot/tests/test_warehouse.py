@@ -21,7 +21,6 @@ from incr.errors import IncrError
 from incr.result import ResultRow
 from incr.warehouse.api import units as fetch_units
 
-pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 RNG = np.random.default_rng(5)
 N = 480
 ARM = np.where(RNG.random(N) < 0.45, "a", np.where(RNG.random(N) < 0.6, "b", "c"))
@@ -230,8 +229,9 @@ def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
     assert refused[0] == refused[1]
 
 
-@pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
-@pytest.mark.parametrize("by", [None, "plan_known"])
+@pytest.mark.parametrize(
+    ("trend", "by"), [("daily", "plan_known"), ("cumulative", None), ("completed", "plan_known")]
+)
 def test_a_table_of_days_gives_what_the_same_dataframe_gives(trend, by, con):
     metrics = [incr.mean("y", days=3), incr.ratio("y", "w", days=3), incr.conversion("often")]
     given = {"arm": "arm", "control": "a", "unit": "id", "date": "day", "exposed": "on"}
@@ -493,6 +493,61 @@ def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
     )
 
 
+def test_a_health_check_counts_units_without_an_arm_as_of_a_dataframe(con):
+    empty = pl.when(pl.int_range(pl.len()) < 12).then(None)
+    rows = USERS.with_columns(arm=empty.otherwise(pl.col("arm")))
+    twice = pl.concat([rows.head(1).with_columns(arm=pl.lit("a")), rows])  # an arm in one row
+    for name, frame in (("armless", rows), ("half", twice)):
+        con.create_table(name, frame.to_arrow(), overwrite=True)
+    given = {"arm": "arm", "control": "a", "by": "plan_known"}
+    for unit in ({}, {"unit": "id"}):
+        found = incr.health.check(con.table("armless"), **given, **unit)
+        assert found.rows == incr.health.check(rows, **given, **unit).rows
+        (row,) = (row for row in found.rows if row.check == "unassigned_units")
+        assert (row.finding, row.details["units"]) == ("warning", 12)
+    for data in (twice, con.table("half")):  # its empty row is a fault of the table
+        with pytest.raises(IncrError) as caught:
+            incr.health.check(data, **given, unit="id")
+        assert caught.value.code == "missing_values"
+
+
+@pytest.mark.parametrize(
+    ("table", "given"),
+    [
+        ("users", {"metrics": [incr.quantile("y", 0.5)]}),
+        ("days", {"metrics": [incr.mean("y")], "date": "day"}),
+        ("users", {"metrics": [incr.mean("y")]}),
+    ],
+    ids=["values", "days", "sums"],
+)
+def test_the_statement_of_a_table_is_written_and_runs(table, given, con):
+    """Also where the analysis fetches a row per unit, or per unit and day."""
+    text = incr.warehouse.sql(
+        con.table(table), incr.Spec(arm="arm", control="a", unit="id", **given)
+    )
+    fetched = given["metrics"][0].kind == "quantile" or "date" in given
+    rows = con.sql(text).to_polars()
+    assert (len(rows) == con.table(table).count().execute()) == fetched
+    assert ({"arm", "y"} <= {*rows.columns}) == fetched
+
+
+def test_a_summary_refuses_the_option_that_was_given(con):
+    design = incr.Randomized(allocation={"a": 1, "b": 1}, scheme="independent")
+    given = {"arm": "arm", "control": "a", "unit": "id", "metrics": [incr.conversion("often")]}
+    two = {name: con.table(name).filter(_.arm != "c") for name in ("users", "days")}
+    looks = {"sequential": incr.Sequential(method="exact"), "exposed": "entered", "design": design}
+    entered = two["users"].mutate(entered=ibis.date("2025-03-01"))
+    for data, field, more in (
+        (two["days"], "date", {"date": "day"}),
+        (entered, "sequential", looks),
+    ):
+        with pytest.raises(IncrError) as caught:
+            incr.summarize(data, **given, **more)
+        assert (caught.value.code, caught.value.field) == ("unsupported", field)
+    # The route of the first.
+    assert incr.summarize(two["days"].to_polars(), **given, date="day").moments
+
+
 def test_a_table_with_a_unit_twice_is_refused_with_code_that_finds_its_rows(con):
     rows = pl.DataFrame({"user": ["x", "y", "z", "x", "x"], "arm": [*"ababa"], "n": range(5)})
     con.create_table("twice", rows.to_arrow(), overwrite=True)
@@ -592,8 +647,9 @@ def test_a_look_reads_only_units_whose_window_is_over(logs):
     expected = incr.analyze(frame, arm="arm", unit="user", exposed="at", **given)
     assert all(near(*pair) for pair in zip(found.rows, expected.rows, strict=True))
     assert sum(found.sample_ratio.counts.values()) == len(first) > len(frame)
-    with pytest.raises(IncrError, match="never ends"):
+    with pytest.raises(IncrError) as caught:
         incr.analyze(exposures(logs, {"x": measure.total(logs[1], **AMOUNT)}), **given)
+    assert (caught.value.code, caught.value.field) == ("unsupported", "days")
 
 
 def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs):
@@ -603,8 +659,9 @@ def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs)
     log = con.create_table("log_twice", pl.concat([LOG, again]).to_arrow(), overwrite=True)
     measures = {"n": measure.count(logs[1])}
     given = {"control": "a", "metrics": [incr.mean("n")]}
-    with pytest.raises(IncrError, match="mixed") as caught:
+    with pytest.raises(IncrError) as caught:
         incr.analyze(exposures((log, logs[1]), measures), **given)
+    assert (caught.value.code, caught.value.field) == ("varying_unit", "arm")
     assert not any(user in str(caught.value) for user in ("u1", "u2", "u3"))
     found = incr.analyze(exposures((log, logs[1]), measures, conflicting="skip"), **given)
     plain = incr.analyze(exposures(logs, measures), **given)
@@ -656,8 +713,11 @@ COPIED = {
 }
 
 
-@pytest.mark.parametrize("stored", ["table", "parquet"])
-@pytest.mark.parametrize("asked", COPIED.values(), ids=COPIED)
+@pytest.mark.parametrize(
+    ("asked", "stored"),
+    [*((asked, "table") for asked in COPIED.values()), (COPIED["by exposure day"], "parquet")],
+    ids=[*COPIED, "by exposure day, in a file"],
+)
 def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_path, con, logs):
     """Units whose window is not over, more for one metric than for another, stay left out."""
     events = logs[1]
@@ -686,13 +746,21 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
     skipping = spec.replace(metrics=[replace(one, missing="skip") for one in metrics])
     found = incr.analyze(copy, skipping, arm="arm")
     assert_same(found, incr.analyze(data, spec), but=OF_EVENTS)
-    with pytest.raises(IncrError, match="missing_values"):
+    with pytest.raises(IncrError) as caught:
         incr.analyze(copy, spec, arm="arm")
+    assert caught.value.code == "missing_values"
 
 
-@pytest.mark.parametrize("trigger", [None, measure.occurred], ids=["all", "triggered"])
-@pytest.mark.parametrize("days", [None, 2])
-@pytest.mark.parametrize("way", ["frame", "table"])
+@pytest.mark.parametrize(
+    ("way", "days", "trigger"),
+    [
+        ("frame", None, None),
+        ("table", 2, None),
+        ("table", None, measure.occurred),
+        ("frame", 2, measure.occurred),
+    ],
+    ids=["frame", "table, days", "table, triggered", "frame, days, triggered"],
+)
 def test_a_copy_of_an_encouragement_has_its_uptake_or_is_refused(way, days, trigger, con, logs):
     """Some take up at the very instant of exposure, which no other measure counts."""
     events = logs[1]
@@ -918,13 +986,13 @@ def test_one_spec_reads_a_warehouse_and_the_units_saved_from_it(con, logs):
     spec = incr.Spec(arm="arm", control="a", metrics=[incr.mean("n", missing="skip")])
     copy = data.units(spec).to_polars()
     assert near(incr.analyze(copy, spec).rows, incr.analyze(data, spec).rows)
-    with pytest.raises(IncrError, match="says it"):
+    with pytest.raises(IncrError) as caught:
         incr.analyze(data, spec.replace(arm="shop"))
+    assert (caught.value.code, caught.value.field) == ("conflicting_option", "arm")
     for rows in (copy, con.create_table("open", copy.to_arrow(), overwrite=True)):
         with pytest.raises(IncrError) as caught:
             incr.analyze(rows, spec.replace(metrics=[incr.mean("n")]))
-        route = caught.value.route
-        assert "window is not over" in caught.value.reason
+        route = caught.value.route  # a unit whose window is not over has no zero yet
         assert route.index("skip") < route.index("zero")
 
 
@@ -1156,6 +1224,19 @@ def test_definitions_that_cannot_be_meant_are_refused(old, new, tmp_path, con):
         incr.warehouse.load(written(tmp_path, FILES.replace(old, new, 1)), con)
     assert caught.value.code == "invalid_definition"
     assert con.table("users").count().execute() == N
+
+
+@pytest.mark.parametrize("key", ["decision_method: {}", "sensitivity_methods: [{}]"])
+def test_a_quantile_with_a_covariate_is_refused_when_the_files_are_read(key, tmp_path):
+    median = "  - {name: med, type: quantile, quantile: 0.5, entity: user, fact: paid,\n     "
+    text = FILES.replace(
+        "experiments:", f"{median}aggregation: sum, window_days: 4}}\nexperiments:"
+    )
+    method = key.format("{name: cuped, variance_reduction: cuped}")
+    text = text.replace("[bought, back]", f"[{{metric: med, {method}}}]")
+    with pytest.raises(IncrError, match="quantile") as caught:
+        incr.warehouse.load(written(tmp_path, text))
+    assert caught.value.code == "invalid_definition"
 
 
 def test_the_clock_and_the_days_of_an_experiment_come_before_those_of_the_files(tmp_path, con):

@@ -392,6 +392,8 @@ How a result prints is presentation and was not compared.
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/planning.py`, `incr/closed_form.py` and `incr/pilot.py`. File names and line counts below are the proposal's.*
+
 `planning.py`, one core file, owns three declared values and one loop.
 
 ```

@@ -468,6 +468,8 @@ Plain §11 covers the steps inside ITT. So, for ordinary magnitudes and levels, 
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/encouragement.py`. File names and line counts below are the proposal's.*
+
 It fits `pilot/CORE.md` (a draft): the unit is the entry `design=Encouragement` of `_units.py`, `read(data, spec)`, and hands back `Cell`s. The surface is `pilot/API.md`'s: `design=incr.Encouragement(uptake="clicked", ...)` on the one `analyze`; rows gain the key `estimand`, with `itt` on `lift` and `uptake` and `late` on `diff`; the relative LATE and relative uptake go to full detail. The structure from "read the data" to "compute the row" is, per arm and per metric (one more with no metric, for uptake):
 
 ```

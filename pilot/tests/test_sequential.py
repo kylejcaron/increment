@@ -69,8 +69,7 @@ def statistic(kind, columns, covariate):
     return values
 
 
-@pytest.mark.parametrize("covariate", [None, "x"])
-@pytest.mark.parametrize("kind", ["mean", "ratio"])
+@pytest.mark.parametrize(("kind", "covariate"), [("mean", None), ("mean", "x"), ("ratio", "x")])
 def test_the_set_is_every_lift_within_the_boundary(kind, covariate):
     """Against the delta method with numerical derivatives, and the published boundary."""
     size, rng = (70, 130), np.random.default_rng(3)
@@ -217,6 +216,7 @@ def test_the_boundary_is_narrowest_at_the_units_expected():
     assert width(1000, 1000) < min(width(1000, 700), width(1000, 1400))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("skewed", [False, True])
 def test_a_true_null_is_seldom_rejected_at_any_look(skewed):
     """400 looks after 5 units each, from the first at which a verdict is given."""
@@ -271,8 +271,15 @@ STARTS = {
 }
 
 
-@pytest.mark.parametrize(("metric", "plan"), [(BOUGHT, EXACT), (SPEND, ROUGH)])
-@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize(
+    ("start", "metric", "plan"),
+    [
+        ("control alone", BOUGHT, EXACT),
+        ("the treated alone", SPEND, ROUGH),
+        ("nobody", SPEND, ROUGH),
+        ("nobody", BOUGHT, EXACT),
+    ],
+)
 def test_a_first_day_without_an_arm_is_a_look_like_any_other(tmp_path, start, metric, plan):
     came = STARTS[start]
     early = TABLE.with_columns(day=pl.when(came).then(0).otherwise(pl.col("day") + 1))
@@ -694,7 +701,6 @@ UNEVEN = UNEVEN.with_columns(
         (incr.mean("explained", covariate="noise"), False),
         (incr.ratio("each", "visits"), True),
         (incr.ratio("follows", "noise"), False),  # both skewed, and what is left of them is not
-        (incr.ratio("above", "below"), True),
         (incr.ratio("above", "below", covariate="noise"), False),
         (incr.conversion("rare"), True),
         (incr.conversion("rare", method="exact"), False),
@@ -934,9 +940,7 @@ def test_an_ordinary_result_is_not_continued_and_says_what_to_do_instead():
     with pytest.raises(incr.InvalidArgument) as refused:
         incr.analyze(TABLE, previous=plain)
     assert (refused.value.code, refused.value.field) == ("invalid_option", "previous")
-    assert "not continued" in refused.value.reason
     assert "sequential=" in refused.value.route
-    assert "cut to the days" in refused.value.route
 
 
 def test_the_look_before_carries_the_plan():

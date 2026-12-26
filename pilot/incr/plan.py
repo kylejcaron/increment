@@ -50,8 +50,6 @@ def first_test(metric: Metric, spec: Spec, arms: int = 1, cells: int = 1) -> Tes
     else:
         together = metric.role == "secondary" and spec.trend is None
     use = "member" if together else "alone"
-    if by_segment and spec.design.kind == "encouragement":
-        return Test(level, use=use)  # today neither sides nor margins there (encouragement §2.5)
     scale = "diff" if metric.margin_lift is None else "lift"
     margin = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
     if margin is None:

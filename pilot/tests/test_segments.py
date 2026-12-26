@@ -342,17 +342,16 @@ def somewhat(draw, n):
     return draw.gamma(4.0, 5.0, n)  # skewness 1
 
 
-@pytest.mark.parametrize("metric", METRICS[:2], ids=["mean", "ratio"])
 @pytest.mark.parametrize(
-    ("sizes", "values", "cautioned"),
+    ("metric", "sizes", "values", "cautioned"),
     [
-        ((900, 100), skewed, True),
-        ((100, 900), skewed, True),
-        ((500, 500), skewed, False),
-        ((900, 60), somewhat, True),
-        ((900, 300), somewhat, False),
-        ((900, 100), even, False),  # the effect in one arm is no skewness
-        ((40, 6), even, False),  # nor is noise
+        (METRICS[1], (900, 100), skewed, True),
+        (METRICS[0], (100, 900), skewed, True),
+        (METRICS[0], (500, 500), skewed, False),
+        (METRICS[0], (900, 60), somewhat, True),
+        (METRICS[0], (900, 300), somewhat, False),
+        (METRICS[0], (900, 100), even, False),  # the effect in one arm is no skewness
+        (METRICS[0], (40, 6), even, False),  # nor is noise
     ],
 )
 def test_skewed_values_in_unequal_arms_are_noted_once(metric, sizes, values, cautioned):

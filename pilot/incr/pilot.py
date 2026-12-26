@@ -48,11 +48,14 @@ class Pilot:
     clusters: int | None = None
 
 
-def refuse_other(measured: Metric, metric: Metric, *, gains: bool = False) -> None:
+def refuse_other(
+    measured: Metric, metric: Metric, *, gains: bool = False, designed: bool = False
+) -> None:
     """Refuse a baseline of another measure than the metric it is to size.
 
     A name, a role or a test changes nothing that was read. A covariate counts only once the
-    baseline gains by one; without that the size is larger than needed.
+    baseline gains by one; without that the size is larger than needed. `designed`: it was read with a
+    `design=`, which the right one needs too.
     """
     read, asked = (_measure(one, covariates=gains) for one in (measured, metric))
     if read.missing == "refuse":  # there was no gap for a rule to fill
@@ -60,11 +63,12 @@ def refuse_other(measured: Metric, metric: Metric, *, gains: bool = False) -> No
     if read == asked:
         return
     right = _measure(metric, covariates=True)
+    design = ", design=<the same design>" if designed else ""
     refuse(
         "conflicting_option",
         field="baseline",
         value=measured.name,
-        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r})",
+        route=f"baseline=incr.Baseline.from_data(<the same past users>, {right!r}{design})",
         reason=f"it was read from {_measure(measured, covariates=gains)!r}, not from {right!r}",
     )
 

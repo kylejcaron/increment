@@ -165,6 +165,8 @@ At true rates `(p_c, p_t)`, `p_t = min(1, exp(ln p_c + θ))`:
 
 ### 2.11 The smallest effect (`pc:3224-3735`)
 
+**This is today's search; the core has another.** Where the closed form plans the counts, its answer stands, as here. Elsewhere the core starts beside that answer and halves between a lift without the power and one with it, until they are within `1e-10·(1 + |lift|)`; the upper one is the answer. There are no bounds, no budget and no `numerical_resolution`. Today's search refused where the pairs left undecided moved the power by about 1e-7 between neighbouring lifts, such as at 12,600 per arm and a rate of 6%, though the power at those sizes is given. Where both answer, all saved lifts agree within 6e-8. The core's lift can be the later of two that lie so close: it is one with the power, beside one without. The rest of this section, and `pairs.most` in §14, describe today.
+
 Effects `m` are measured from the null as in planning §2.3, with its nearest and farthest effects. When every effect from the null to the closed form's answer is planned by the closed form, that answer stands.
 
 `search(lo, hi)` looks for the first effect whose **lower** end reaches the target, the half nearer the null first:
@@ -447,6 +449,8 @@ What the plain row has is in plain §13; here, what an exact row puts there.
 
 
 ## 14. A proposed clean design
+
+*The proposal from before the unit was built. The unit stands in `incr/exact.py`, sizes in `incr/exact_power.py`. File names and line counts below are the proposal's.*
 
 `exact.py` already stands in the core (538 lines, written from §2 by another lane and bit-equal to today on 2,500 random cuts too) and follows §2.1 to §2.8 and §11.2: `Conversions(counts).cut(level, side, null) -> Lift`, `.p_value(...)`, `difference(counts, spent)`, `difference_p_value(...)`. `compare.py` holds the route (§3.2), the family's p-value (§3.3) and the row. What is missing is planning.
 

@@ -320,6 +320,11 @@ def test_a_check_is_read_as_a_sentence_with_its_counts():
     assert "Check(" not in shown
 
 
+def test_a_check_about_units_is_not_read_as_arm_sizes():
+    shown = repr(health.check(TABLE, SPEC.replace(unit=None)).rows[1])
+    assert shown.startswith("unassigned_units: ") and "arm sizes" not in shown
+
+
 def by_day(data=TABLE, **given):
     return health.by_day(data, **{"arm": "arm", "exposed": "day", **given})
 

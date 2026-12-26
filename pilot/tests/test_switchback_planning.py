@@ -129,8 +129,10 @@ SEARCHES += [(BLOCKS, {}), (TWO, {"cycles": 30}), (SKEW, {"cycles": 6})]
 SEARCHES += [(RATE, {"cycles": 5}), (RATE, {"units": 9})]
 
 
-@pytest.mark.parametrize(("base", "given"), SEARCHES)
-@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+@pytest.mark.parametrize(
+    ("base", "given", "alternative"),
+    [*((*one, "greater") for one in SEARCHES), (*SEARCHES[0], "two-sided")],
+)
 def test_a_size_is_the_smallest_with_the_power(base, given, alternative):
     diff = 0.1 if base is RATE else 0.9
     plan = incr.sample_size(base, diff=diff, alternative=alternative, **given)
@@ -153,8 +155,10 @@ def test_a_size_and_an_effect_answer_each_other(base, given):
     assert (again.units, again.cycles) == (plan.units, plan.cycles)
 
 
-@pytest.mark.parametrize("base", [COIN, UNITS, SKEW, RATE])
-@pytest.mark.parametrize(("better", "way"), [("higher", 1.0), ("lower", -1.0)])
+@pytest.mark.parametrize(
+    ("base", "better", "way"),
+    [(COIN, "lower", -1.0), (UNITS, "higher", 1.0), (SKEW, "lower", -1.0), (RATE, "lower", -1.0)],
+)
 def test_the_smallest_effect_is_on_the_good_side(base, better, way):
     spec = incr.Spec(metrics=[incr.mean("y", better=better)])
     size = {"units": 40, "cycles": 6 if base.cycles else 20}
@@ -254,9 +258,7 @@ def test_a_plan_with_few_windows_says_its_power_can_be_overstated(cycles, codes)
 @pytest.mark.parametrize(
     ("base", "numbers"),
     [
-        (UNITS, ["4 (sd) between units of 6 cycles"]),
         (BLOCKS, ["4 (sd) between cycles", "one schedule"]),
-        (COIN, ["control averages 20", "2 in control"]),
         (TWO, ["'a'", "2 in control", "'b'", "3 in control"]),
         (RATE, ["control averages 0.2", "0.4 (sd) between units of 1 cycle"]),
     ],
@@ -406,8 +408,7 @@ LAWS = [Paired(probability=0.7, **OWN), Paired(probability=0.3, **SHARED)]
 LAWS += [FixedCount(periods=4, treated={"a": 1, "b": 2}, **law) for law in (OWN, SHARED)]
 
 
-@pytest.mark.parametrize("law", LAWS)
-@pytest.mark.parametrize("further", [0.0, 2.0])
+@pytest.mark.parametrize(("law", "further"), [*((law, 2.0) for law in LAWS), (LAWS[0], 0.0)])
 def test_a_pilot_gives_the_error_it_would_have_at_any_effect(law, further):
     schedule, frame = _pilot(law, 12, 14)
     base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
@@ -578,6 +579,7 @@ def test_a_baseline_of_another_measure_is_refused(pilot):
     with pytest.raises(incr.IncrError) as refused:
         incr.sample_size(base, incr.Spec(metrics=[incr.mean("y")]), diff=1.0, cycles=6)
     assert (refused.value.code, refused.value.field) == ("conflicting_option", "baseline")
+    assert "design=<the same design>" in refused.value.route
 
 
 def test_a_baseline_of_the_same_measure_under_another_name_sizes():

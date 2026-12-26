@@ -105,9 +105,17 @@ def by_hand(method, y, d, e, m, cluster):
     return change, m.mean() + rests[0], *errors
 
 
-@pytest.mark.parametrize("cluster", [None, "shop"])
-@pytest.mark.parametrize("method", ["iptw", "aipw", "dml"])
-@pytest.mark.parametrize("least", [1e-9, 0.2])
+@pytest.mark.parametrize(
+    ("method", "cluster", "least"),
+    [
+        ("iptw", None, 0.2),
+        ("iptw", "shop", 1e-9),
+        ("aipw", None, 1e-9),
+        ("aipw", "shop", 0.2),
+        ("dml", None, 0.2),
+        ("dml", "shop", 1e-9),
+    ],
+)
 def test_the_estimate_is_the_formula_when_the_models_are_known(method, cluster, least):
     given = KNOWN | ({} if method == "iptw" else {"outcome": Last})
     row = analyze(method=method, cluster=cluster, min_overlap=least, trim=True, **given).row()
@@ -310,8 +318,10 @@ def test_each_arm_has_an_outcome_model_of_its_own():
     assert row.diff_se == pytest.approx(3.0 * PAST.std() / math.sqrt(N), rel=0.01)
 
 
-@pytest.mark.parametrize("method", ["iptw", "aipw", "dml", "unadjusted"])
-@pytest.mark.parametrize("cluster", [None, "shop"])
+@pytest.mark.parametrize(
+    ("method", "cluster"),
+    [("iptw", None), ("dml", None), ("aipw", "shop"), ("unadjusted", "shop")],
+)
 def test_an_effect_is_found_whatever_the_rows_order_the_library_and_the_level(method, cluster):
     users = USERS.with_columns((pl.col("spend") * 64).round() / 64)  # exact when shifted, too
     rows = analyze(users, method=method, cluster=cluster).rows
@@ -515,8 +525,9 @@ def test_balance_with_gaps_is_of_filled_values_and_of_what_the_gaps_change():
     worst = max(map(abs, found.values()))
     given = {"missing": "model", "propensity": Flat}
     assert not noted(analyze(data, max_imbalance=worst, **given), "unbalanced")
-    with pytest.raises(incr.InvalidData, match="unbalanced"):
+    with pytest.raises(incr.InvalidData) as refused:
         analyze(data, max_imbalance=worst * (1 - 1e-9), **given)
+    assert refused.value.code == "unbalanced"
 
 
 def test_balance_is_read_after_weighting():
@@ -588,12 +599,13 @@ def test_an_arm_of_one_unit_is_not_compared():
     known, thin = KNOWN["adjust"], np.arange(N) == np.flatnonzero(~CHOSE)[0]
     given = {"adjust": known, "propensity": First, "trim": True, "min_overlap": 0.2}
     lone = USERS.with_columns(chance=np.where(CHOSE | thin, 0.5, 0.1))
-    with pytest.raises(incr.InvalidData, match="no_overlap") as refused:
+    with pytest.raises(incr.InvalidData) as refused:
         analyze(lone, **given)
-    assert "min_overlap" not in refused.value.route
+    assert refused.value.code == "no_overlap" and "min_overlap" not in refused.value.route
     gaps = USERS.with_columns(age=pl.when(pl.Series(CHOSE | thin)).then("age"))
-    with pytest.raises(incr.InvalidData, match="missing_values"):
+    with pytest.raises(incr.InvalidData) as refused:
         analyze(gaps, missing="skip")
+    assert refused.value.code == "missing_values"
     few = THREE.filter((pl.col("arm") != "out") | (pl.col("id") < 12))
     assert {row.reason for row in analyze(few, method="aipw").rows} == {"too_few_units"}
 
@@ -661,8 +673,9 @@ def test_covariates_of_a_table_by_unit_and_day():
     days = pl.concat([USERS.with_columns(day=day, spend=pl.col("spend") / 2) for day in (1, 2)])
     days, given = days.sort("id", "day", descending=True), {"date": "day", "exposed": None}
     assert analyze(days, given=given).row().diff == pytest.approx(analyze().row().diff, rel=1e-9)
-    with pytest.raises(incr.InvalidData, match="varying_unit"):
+    with pytest.raises(incr.InvalidData) as refused:
         analyze(days.with_columns(age=pl.col("age") + pl.col("day")), given=given)
+    assert refused.value.code == "varying_unit"
 
 
 # Refusals

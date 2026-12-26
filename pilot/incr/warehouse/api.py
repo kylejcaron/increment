@@ -72,10 +72,14 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
     """The sums for the analysis without `by` and by each of its columns, and for a trend."""
     source = _source(data, spec, needs, split_by(by, spec), (spec.trend,) if spec.trend else ())
     if source.fetched:
+        if spec.sequential is not None:
+            refuse("unsupported", field="sequential", value=spec.sequential.method, **PER_UNIT)
         for metric in source.metrics:
             if needs.get(metric.name, Needs()).values:
                 refuse_summed(metric)
-        refuse("unsupported", field="sequential", value=spec.sequential, **PER_UNIT)
+        reason = "a unit's days are put together from its rows in memory, not in the warehouse"
+        route = "incr.summarize(<the table as a dataframe>, ...) or incr.analyze(<the table>, ...)"
+        refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
     source.kept = True
     return source.summary()
 
@@ -87,6 +91,23 @@ def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
     source = _source(data, spec, {}, split_by(None, spec), ())
     source.fetched = True
     return source.rows()
+
+
+def armed(data: object, spec: Spec) -> tuple[object, int | None]:
+    """A table without the units that have no arm in any row, and how many those are. An
+    `Exposures` counts its own.
+    """
+    if isinstance(data, Exposures) or spec.arm not in data.columns:
+        return data, None
+    held = without_nan(data[spec.arm]).notnull()
+    if spec.unit is None or spec.unit not in data.columns:
+        units = data.select(held=held)
+    else:
+        units = data.group_by(spec.unit).aggregate(held=held.any())
+        held = held.any().over(group_by=spec.unit)
+    lost = units.aggregate(lost=units.count(where=~units.held))
+    lost = Statement(connection([data])).look(lost)["lost"]
+    return (data.filter(held) if lost else data), lost
 
 
 def _source(
@@ -406,10 +427,15 @@ class _LazyTable(_UnitStatement):
         return facts if self.cluster is None else facts.cross_join(_split(units))
 
     def rows(self) -> tuple[pa.Table, Spec]:
-        self.query = Statement(connection([self.data]))
-        wanted = dict.fromkeys([*self.columns.values(), *self.named()])
-        self.query.step("rows", self.data.select(*wanted))
-        return self.query.run(), self.spec
+        return self.fetching().run(), self.spec
+
+    def fetching(self) -> Statement:
+        """The statement for the rows of the columns that an analysis needs."""
+        query = Statement(connection([self.data]))
+        query.step(
+            "rows", self.data.select(*dict.fromkeys([*self.columns.values(), *self.named()]))
+        )
+        return query
 
     def reading(self) -> Reading:
         """The analysis of the columns it needs, fetched."""
@@ -775,7 +801,7 @@ def statement(data: object, spec: Spec, needs: Mapping[str, Needs]) -> str:
     """The SQL that `read` sends."""
     source = _source(data, spec, needs, split_by(None, spec), (spec.trend,) if spec.trend else ())
     if source.fetched and isinstance(source, _LazyTable):
-        return source.query.sql()
+        return source.fetching().sql()
     source.ask()
     return source.query.sql()
 

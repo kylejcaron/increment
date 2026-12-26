@@ -363,6 +363,8 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/switchback/planning/`. File names and line counts below are the proposal's.*
+
 One structure passes from "read the pilot" to "compute":
 
 ```

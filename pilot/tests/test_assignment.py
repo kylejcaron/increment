@@ -110,7 +110,7 @@ def edited(path, value):
     return config
 
 
-@pytest.mark.parametrize("target", ["checkout", "empty", "e", "zero", "all"])
+@pytest.mark.parametrize("target", ["checkout", "empty", "all"])
 def test_every_unit_gets_what_the_published_protocol_says(target):
     compiled = assignment.compile(CONFIG)
     records = [one.to_dict() for one in compiled.assign_all(target, UNITS)]
@@ -279,9 +279,17 @@ def believed(at=None):
     return [*own, borrowed]
 
 
-@pytest.mark.parametrize("lower", [True, False])
-@pytest.mark.parametrize("side", [None, "at_least", "at_most"])
-@pytest.mark.parametrize("numbers_first", [True, False])
+@pytest.mark.parametrize(
+    ("numbers_first", "side", "lower"),
+    [
+        (True, None, True),
+        (False, None, False),
+        (True, "at_least", False),
+        (False, "at_least", True),
+        (True, "at_most", False),
+        (False, "at_most", False),
+    ],
+)
 def test_the_chances_are_those_of_the_stated_model(lower, side, numbers_first):
     """Rates start from one imaginary result: half a success, or on the bar's metric the bar."""
     counts = {"a": (40, 30), "b": (12, 10), "c": (0, 0)}

@@ -50,7 +50,7 @@ On average the treatment does nothing here. For the users the rule treats it is 
 | `finding` | Meaning | `rule.predict(users)` |
 |---|---|---|
 | `target` | the ranking holds, and those it treats are shown to gain more than `cost=` | true for those |
-| `treat_nobody` | even those ranked highest lose, or gain less than the cost | false for all |
+| `treat_nobody` | the ranking holds, and even those ranked highest lose, or gain less than the cost; or no share in your list was worth it | false for all |
 | `treat_alike` | it is not shown that ranking users helps: decide by the row `everybody` | refused |
 | `inconclusive` | the ranking holds, but not that those it treats gain | refused |
 | `unavailable` | something is wrong with the comparison; the print says what | refused |

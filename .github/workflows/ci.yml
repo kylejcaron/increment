@@ -669,10 +669,13 @@ jobs:
         run: |
           required=true
           only=false
+          needed_for=(pilot/ pyproject.toml uv.lock Makefile noxfile.py .github/workflows/ci.yml)
+          # Where the comparisons with today's package are, a change to it can fail them.
+          if [ -e pilot/tests/test_plain_reference.py ]; then needed_for+=(increment/); fi
           # diff --quiet fails on either a change or an unknown diff; both keep the jobs.
           unchanged() { git diff --quiet --no-ext-diff --no-renames "$BASE...$HEAD" -- "$@"; }
           if [[ "$EVENT" == pull_request && "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            if unchanged pilot/ pyproject.toml uv.lock Makefile noxfile.py .github/workflows/ci.yml; then
+            if unchanged "${needed_for[@]}"; then
               required=false
             elif unchanged . ':(exclude)pilot/'; then
               only=true

@@ -475,6 +475,8 @@ Summary tables: `experiment_id`, `metric`, the property, `group_id`, `ds` (daily
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/segments.py`, the family in `incr/plan.py`. File names and line counts below are the proposal's.*
+
 `pilot/CORE.md` makes segments a core file, `segments.py`, that hands `reading.py` moments keyed by segment, and puts the family in `plan.py`. This suits the feature: no estimator knows about segments. The words are `pilot/API.md`'s: `by="country"`, `segment_correction`, `segment_fdr`.
 
 ```

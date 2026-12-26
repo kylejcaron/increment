@@ -62,7 +62,7 @@ def _check_metric(request: Request) -> None:
     """Refuse a baseline of another measure than the metric, or a metric with a role or margin."""
     metric, measured = request.metric, request.baseline.metric
     if measured is not None:
-        refuse_other(measured, metric)
+        refuse_other(measured, metric, designed=True)
     check_judged(metric)
 
 

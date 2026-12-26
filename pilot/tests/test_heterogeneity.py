@@ -442,11 +442,12 @@ def spanning_and_missing():
     ],
     ids=["spanning", "missing", "too few in one"],
 )
-@pytest.mark.parametrize("ask", [HET.test, HET.rollout, lambda one: HET.contrast(one, "x", "y")])
-def test_segments_that_may_share_a_cluster_are_not_compared(result, ask):
-    with pytest.raises(incr.Unsupported) as refused:
-        ask(result())
-    assert (refused.value.code, refused.value.field) == ("unsupported", "by")
+def test_segments_that_may_share_a_cluster_are_not_compared(result):
+    found = result()
+    for ask in (HET.test, HET.rollout, lambda one: HET.contrast(one, "x", "y")):
+        with pytest.raises(incr.Unsupported) as refused:
+            ask(found)
+        assert (refused.value.code, refused.value.field) == ("unsupported", "by")
 
 
 # Which segments take part
@@ -832,6 +833,7 @@ def test_a_segment_too_small_to_analyse_is_refused(baseline, least):
     assert incr.sample_size(pair, lift=1e6).n_control == least
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("spread", [0.0, 0.2])
 def test_the_power_of_the_test_is_what_simulation_finds(spread):
     errors, draws = np.array([0.5, 0.6, 0.7]), 40_000
@@ -884,6 +886,19 @@ def test_both_baselines_must_be_of_the_metric_they_size():
             with pytest.raises(incr.IncrError) as refused:
                 ask(HET.Pair(baseline, HALVES), spec, **given)
             assert (refused.value.code, refused.value.field) == ("conflicting_option", "baseline")
+
+
+def test_the_way_out_of_a_wrong_baseline_keeps_its_clusters():
+    data = SHOPS.with_columns(other=pl.col("spend") * 2.0)
+    shops = {"design": incr.Randomized(cluster="shop"), "arm": "arm", "control": "c"}
+    right, wrong = (
+        incr.Baseline.from_data(data, incr.mean(name), **shops) for name in ("spend", "other")
+    )
+    spec = incr.Spec(metrics=[incr.mean("spend")], design=shops["design"])
+    assert incr.sample_size(HET.Pair(right, HALVES), spec, lift=0.1).pilot_clusters == 60
+    with pytest.raises(incr.IncrError) as refused:
+        incr.sample_size(HET.Pair({"us": right, "eu": wrong}, HALVES), spec, lift=0.1)
+    assert refused.value.code == "conflicting_option" and "design=" in refused.value.route
 
 
 # Refusals

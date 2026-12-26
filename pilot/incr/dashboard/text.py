@@ -23,6 +23,7 @@ LABELS = {
     "reported": "Reported",
 }
 TONES = {"better": "good", "no_worse": "good", "worse": "bad", "higher": "found", "lower": "found"}
+NO_MARGIN = ("uptake", "late")  # a margin is about the effect of assignment
 ESTIMANDS = {
     "itt": "effect of the encouragement",
     "uptake": "uptake",
@@ -132,10 +133,12 @@ class Words:
         form = self.effect_format(row.metric, row.scale)
         return between(form, row.effect_lower, row.effect_upper, signed=True)
 
-    def margin(self, name: str | None) -> str | None:
-        """What a metric may lose, or None when no loss was declared."""
-        metric = self.metrics.get(name)
-        if metric is None or (metric.margin_lift, metric.margin_diff) == (None, None):
+    def margin(self, row: "ResultRow") -> str | None:
+        """What a row's metric may lose, or None when no loss was declared for such a row."""
+        name, metric = row.metric, self.metrics.get(row.metric)
+        if metric is None or row.estimand in NO_MARGIN:
+            return None
+        if (metric.margin_lift, metric.margin_diff) == (None, None):
             return None
         scale = "diff" if metric.margin_lift is None else "lift"
         size = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
@@ -149,20 +152,20 @@ class Words:
         if metric is None:
             return []
         found = [ESTIMANDS.get(row.estimand, row.estimand)] if row.estimand else []
-        if metric.better and self.margin(row.metric) is None:
-            found.append(f"{metric.better} is better")
-        found += filter(None, [self.margin(row.metric)])
+        margin = self.margin(row)
+        if margin or metric.better:
+            found.append(margin or f"{metric.better} is better")
         if metric.covariates:
             found.append(f"adjusted for {', '.join(metric.covariates)}")
         return found
 
     def meaning(self, row: "ResultRow") -> str | None:
         """What a row's conclusion says of its metric; None where the label says it all."""
-        margin = self.margin(row.metric)
+        margin = self.margin(row)
         if row.finding == "worse" and self.null(row):
             return "The whole interval lies beyond the margin: more is lost than the plan allows."
         if self.adverse(row):
-            where = "beyond the margin" if margin else "on the bad side"
+            where = "beyond the margin" if self.null(row) else "on the bad side"
             among = ", which is not enough among the results judged together"
             return f"The whole interval lies {where}{among if row.selected is False else ''}."
         if row.finding == "no_worse":
@@ -188,7 +191,7 @@ class Words:
         """The effect a row was tested against, on the scale it is shown on."""
         metric = self.metrics.get(row.metric)
         size = metric and getattr(metric, f"margin_{row.scale}", None)
-        if not size or row.estimand in ("uptake", "late"):
+        if not size or row.estimand in NO_MARGIN:
             return 0.0
         return -size if metric.better == "higher" else size
 

@@ -380,6 +380,8 @@ The fields are SB §11, computed from the declaration instead of a frame. What t
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/switchback/warehouse.py`. File names and line counts below are the proposal's.*
+
 **Recommendation.** One new file, `incr/switchback/warehouse.py`, that turns tables into the `Panel` the rebuilt unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
 
 ```python

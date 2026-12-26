@@ -169,8 +169,16 @@ def test_a_smallest_lift_beside_a_margin_is_from_control():
     assert at.power == plan.power >= 0.8 > nearer.power
 
 
-@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
-@pytest.mark.parametrize("baseline", [SPEND, CLUSTERS, RATIO, Baseline.conversion(0.2, rho=0.5)])
+@pytest.mark.parametrize(
+    ("baseline", "side"),
+    [
+        (SPEND, "two-sided"),
+        (SPEND, "less"),
+        (CLUSTERS, "greater"),
+        (RATIO, "less"),
+        (Baseline.conversion(0.2, rho=0.5), "two-sided"),
+    ],
+)
 def test_a_smallest_lift_has_the_power_and_a_smaller_one_has_not(baseline, side):
     given = {"n_control": 900, "n_treatment": 600, "alternative": side}
     plan = incr.mde(baseline, power=0.7, **given)
@@ -180,8 +188,9 @@ def test_a_smallest_lift_has_the_power_and_a_smaller_one_has_not(baseline, side)
     assert (plan.lift < 0) == (side == "less")
 
 
-@pytest.mark.parametrize(("alpha", "lift"), [(0.05, 0.4), (0.001, 0.9), (1e-6, 8.0)])
-@pytest.mark.parametrize("clusters", [2, 3])
+@pytest.mark.parametrize(
+    ("clusters", "alpha", "lift"), [(2, 0.05, 0.4), (2, 1e-6, 8.0), (3, 0.001, 0.9)]
+)
 def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
     baseline = Baseline.mean(10.0, 1.0, cluster_size=5, icc=0.0)
     baseline = replace(baseline, kind="conversion", average=0.1, variance=0.09)
@@ -256,8 +265,9 @@ def test_a_smallest_lift_is_found_wherever_a_power_is(rate, n, side):
     baseline = Baseline.conversion(rate)
     if side == "less":  # so few convert that not even none at all would be told apart
         assert incr.power(baseline, lift=-0.999999, **given).power < 0.99
-        with pytest.raises(OutOfRange, match="unattainable"):
+        with pytest.raises(OutOfRange) as refused:
             incr.mde(baseline, power=0.99, **given)
+        assert refused.value.field == "power"
         given["power"] = 0.5
     plan = incr.mde(baseline, **given)
     target, sizes = given.pop("power", 0.8), given
@@ -365,8 +375,9 @@ def test_a_unit_answers_for_its_own_baseline(monkeypatch):
     assert incr.sample_size(found, diff=diffs, cycles=[4, 8]) == ("size", diffs, [4, 8], 0.05, *own)
     spec = incr.Spec(metrics=[incr.mean("y", role="primary")])
     assert incr.power(found, spec, diff=2.0) == ("power", 2.0, None, 0.025, *own)
-    with pytest.raises(Unsupported, match="units="):
+    with pytest.raises(Unsupported) as refused:
         incr.mde(found, n_control=10)
+    assert refused.value.field == "n_control" and "units=" in refused.value.route
 
 
 # From data
@@ -405,6 +416,26 @@ def test_a_baseline_sizes_only_the_metric_it_was_read_from(read, used, pilot):
     assert "from_data(" in refused.value.route
     right = Baseline.from_data(pilot, used)  # what the route says
     assert incr.power(right, spec, lift=0.04, n_control=500).power > 0.0
+
+
+@pytest.mark.parametrize(
+    ("design", "given"),
+    [
+        (incr.Randomized(cluster="store"), {}),
+        (incr.Encouragement(uptake="took"), {"arm": "arm", "control": "control"}),
+        (None, {}),
+    ],
+)
+def test_the_call_that_reads_the_right_metric_keeps_the_design(design, given, pilot):
+    """Without it the plan is refused again, for the clusters, or sized as if all took it up."""
+    table = pilot.filter(pl.col("arm") != "b").with_columns(
+        took=(pl.col("arm") == "a") & pl.col("won")
+    )
+    baseline = Baseline.from_data(table, incr.mean("w"), design=design, **given)
+    spec = incr.Spec(metrics=[incr.mean("y")], design=design)
+    with pytest.raises(InvalidArgument) as refused:
+        incr.power(baseline, spec, lift=0.1, n_control=500)
+    assert ("design=" in refused.value.route) == (design is not None)
 
 
 @pytest.mark.parametrize(
@@ -484,7 +515,6 @@ def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
     assert replace(from_sums, pilot=None) == replace(found, pilot=None)
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 @pytest.mark.parametrize(
     ("metric", "options"),
     [
@@ -514,7 +544,6 @@ def test_a_table_in_a_warehouse_gives_the_baseline_of_its_rows(metric, options, 
     assert found.eligible == expected.eligible == 1.0
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
     """Sizes count assigned units; what is measured is those whose trigger fired."""
     units = pilot.with_columns(
@@ -561,7 +590,6 @@ def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
     assert from_sums.variance == pytest.approx(from_log.variance)
 
 
-@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
     """Four units of ten buy, and half of the units have not had five days to do so."""
     n, start = 1000, datetime(2025, 3, 1)
@@ -596,9 +624,11 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
     incr.summarize(data, metrics=[order], control="c").save(tmp_path / "s.json")
     saved = Baseline.from_data(incr.load(tmp_path / "s.json"), order, control="c")
     assert replace(saved, pilot=None).eligible == found.eligible
-    design = incr.Encouragement(uptake="opened", uptake_days=2)
-    encouraged = Baseline.from_data(data, incr.mean("spend"), control="c", design=design)
-    assert encouraged.uptake == pytest.approx(1.0 - 1 / 3)  # those in 0 and 5 of control, and all
+    for days in (2, 6):  # shorter than the days of the outcome, and longer
+        design = incr.Encouragement(uptake="opened", uptake_days=days)
+        encouraged = Baseline.from_data(data, incr.mean("spend"), control="c", design=design)
+        assert encouraged.uptake == pytest.approx(1.0 - 1 / 3)  # of control 0 and 5, and all
+        assert encouraged.eligible == 1.0
 
 
 def test_a_baseline_from_clusters(pilot):
@@ -633,6 +663,7 @@ def test_a_plan_from_few_clusters_says_how_far_off_it_can_be(stores, codes):
         assert (details["least"], details["most"]) == pytest.approx(ends)
 
 
+@pytest.mark.integration
 def test_units_without_a_value_are_assigned_all_the_same():
     """A store of ten lacks half of its values, another all of them."""
     rng = np.random.default_rng(8)

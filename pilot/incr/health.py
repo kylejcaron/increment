@@ -61,7 +61,10 @@ class Check:
     def __repr__(self) -> str:
         why = f" ({REASONS.get(self.reason, self.reason)})" if self.reason else ""
         numbers = _numbers(self)
-        return f"{_about(self)}: {SAYS[self.finding]}{why}" + (f"; {numbers}" if numbers else "")
+        says = SAYS[self.finding]
+        if self.finding == "consistent" and self.check not in ("arm_sizes", "triggered_arm_sizes"):
+            says = "none found"
+        return f"{_about(self)}: {says}{why}" + (f"; {numbers}" if numbers else "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,12 +169,13 @@ def _armed(data: object, spec: Spec) -> tuple[object, int | None]:
     """The table without the units that have no arm, and how many: counted, not refused.
 
     A unit with an arm in some of its rows keeps them, and `read` refuses the empty ones. None where
-    the data is not a table in memory, as a source counts its own.
+    the data is no table, as a source counts its own.
     """
-    if spec.arm is None or source_of(data) or isinstance(data, Summary):
+    if spec.arm is None or isinstance(data, Summary) or _units.find(spec.design.kind, "read"):
         return data, None
-    if _units.find(spec.design.kind, "read"):
-        return data, None
+    if word := source_of(data):
+        own = _units.find(word, "armed")
+        return own(data, spec) if own else (data, None)
     try:
         frame = nw.from_native(data, eager_only=True)
     except (TypeError, nw.exceptions.DuplicateError):

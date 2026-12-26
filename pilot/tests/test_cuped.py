@@ -5,6 +5,7 @@ against the dense matrices of the weighted regression.
 """
 
 import math
+from itertools import product
 
 import incr
 import numpy as np
@@ -96,7 +97,6 @@ CONTRASTS = {
 }
 
 
-@pytest.mark.parametrize("scale", CONTRASTS)
 @pytest.mark.parametrize(
     ("metric", "columns"),
     [
@@ -106,8 +106,8 @@ CONTRASTS = {
     ],
     ids=["mean", "ratio", "conversion"],
 )
-def test_one_number_is_adjusted_for_as_the_delta_method_says(metric, columns, scale):
-    for row in analyze(metric).rows:
+def test_one_number_is_adjusted_for_as_the_delta_method_says(metric, columns):
+    for row, scale in product(analyze(metric).rows, CONTRASTS):
         point, se, df = by_derivatives(CONTRASTS[scale], columns, row.arm)
         half = stats.t.isf(0.025, df) * se
         ends = np.array([point, point - half, point + half])
@@ -177,29 +177,24 @@ LEVELS = np.column_stack([PLAN == "pro", PLAN == "team"]).astype(float)
 SEEN = np.where(Z > 1.2, 0.0, X)
 
 
-@pytest.mark.parametrize("scale", CONTRASTS)
-@pytest.mark.parametrize("outcome", ["mean", "ratio"])
 @pytest.mark.parametrize(
-    ("covariate", "rule", "columns"),
+    ("outcome", "covariate", "rule", "columns"),
     [
-        (["x", "z"], "refuse", [X, Z]),
-        ("plan", "refuse", [LEVELS]),
-        (["x", "plan", "z"], "refuse", [X, LEVELS, Z]),
-        ("gap", "indicator", [SEEN, Z > 1.2]),
-        ("hole", "indicator", [LEVELS * (Z <= 1.2)[:, None], Z > 1.2]),
-        (["gap", "hole"], "indicator", [SEEN, LEVELS * (Z <= 1.2)[:, None], Z > 1.2]),
+        ("mean", ["x", "z"], "refuse", [X, Z]),
+        ("ratio", "plan", "refuse", [LEVELS]),
+        ("mean", ["x", "plan", "z"], "refuse", [X, LEVELS, Z]),
+        ("mean", "gap", "indicator", [SEEN, Z > 1.2]),
+        ("ratio", "gap", "indicator", [SEEN, Z > 1.2]),
+        ("ratio", "hole", "indicator", [LEVELS * (Z <= 1.2)[:, None], Z > 1.2]),
     ],
-    ids=["numbers", "category", "both", "gap", "gap in a category", "gaps of both"],
+    ids=["numbers", "category", "both", "gap", "gap of a ratio", "gap in a category"],
 )
-def test_several_are_one_regression_of_all_arms(covariate, rule, columns, outcome, scale):
+def test_several_are_one_regression_of_all_arms(outcome, covariate, rule, columns):
     given = {"covariate": covariate, "covariate_missing": rule}
     metric = incr.mean("y", **given) if outcome == "mean" else incr.ratio("y", "w", **given)
     outcomes = [Y] if outcome == "mean" else [Y, W]
     rows = {row.arm: row for row in analyze(metric).rows}
-    if covariate == ["gap", "hole"]:  # a gap both share is told by one column
-        assert {row.reason for row in rows.values()} == {"redundant_covariates"}
-        return
-    for at, arm in ((1, "a"), (2, "b")):
+    for (at, arm), scale in product(((1, "a"), (2, "b")), CONTRASTS):
         found = by_matrices(derivative(scale, at), outcomes, np.column_stack(columns).astype(float))
         half = stats.t.isf(0.025, found[2]) * found[1]
         ends = np.array([found[0], found[0] - half, found[0] + half])
@@ -371,6 +366,10 @@ LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w
     [
         (incr.mean("y", covariate="flat"), TABLE, ["constant_covariate"] * 2),
         (incr.mean("y", covariate=["x", "twice"]), TABLE, ["redundant_covariates"] * 2),
+        (  # a gap both share is told by one column
+            incr.mean("y", covariate=["gap", "hole"], covariate_missing="indicator"),
+            *(TABLE, ["redundant_covariates"] * 2),
+        ),
         (incr.mean("y", covariate="id"), TABLE, ["rare_category"] * 2),
         (incr.mean("y", covariate=["x", "z"]), FEW, ["too_many_covariates"] * 2),
         (incr.mean("y", covariate="x"), LONE, [None, "too_few_units"]),
@@ -600,14 +599,11 @@ def converted(control, treatment, units):
     ("counts", "given", "role"),
     [
         ((10, 22, 1000), {}, None),
-        ((2500, 2600, 9000), {}, None),
         ((2500, 2600, 9000), {"alpha": 0.01}, None),
         ((1500, 1586, 10000), {"alternative": "greater"}, None),
         ((1500, 1586, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
         ((1500, 1700, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
-        ((2500, 2600, 9000), {}, "secondary"),
         ((2500, 2629, 9000), {}, "secondary"),
-        ((2500, 2800, 9000), {}, "secondary"),
         ((2500, 2800, 9000), {}, None),
     ],
 )
@@ -641,15 +637,15 @@ HALVES = incr.Randomized(allocation={"c": 1, "a": 1}, scheme="independent")
 LOOKS = {"sequential": incr.Sequential(method="asymptotic"), "design": HALVES}
 
 
-@pytest.mark.parametrize("metric", [SEVERAL, MARKED], ids=["several", "marked"])
 @pytest.mark.parametrize(
-    "given",
+    ("metric", "given"),
     [
-        LOOKS,
-        {"design": incr.Encouragement(uptake="clicked")},
-        {"design": incr.Randomized(cluster="where")},
+        (SEVERAL, LOOKS),
+        (MARKED, LOOKS),
+        (SEVERAL, {"design": incr.Encouragement(uptake="clicked")}),
+        (SEVERAL, {"design": incr.Randomized(cluster="where")}),
     ],
-    ids=["looks", "encouragement", "clusters"],
+    ids=["looks", "looks, marked", "encouragement", "clusters"],
 )
 def test_several_beside_what_they_do_not_serve_are_refused_before_any_data(metric, given):
     with pytest.raises(incr.Unsupported) as raised:

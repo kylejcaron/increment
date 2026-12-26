@@ -104,12 +104,13 @@ Two effects, by 5.1 at `1 - alpha`: on those it treats, which is the choice agai
 | Finding | When | `predict` |
 |---|---|---|
 | `unavailable` | §6 | refuses |
-| `treat_nobody` | the interval of the treated lies below `c`; or nobody was the best share | nobody |
-| `treat_alike` | the ranking is not confirmed | refuses |
-| `target` | confirmed, and the interval of the treated lies above `c` | the rule |
-| `inconclusive` | confirmed, and it holds `c`; or no block fits the share | refuses |
+| `treat_nobody` | nobody was the best share | nobody |
+| `treat_alike` | the ranking is not confirmed, whatever the interval of the treated | refuses |
+| `target` | the interval of the treated lies above `c` | the rule |
+| `treat_nobody` | it lies below `c` | nobody |
+| `inconclusive` | it holds `c`, or there is none, as when no block fits the share | refuses |
 
-`unconfirmed=True` applies the cut whatever was found. A rule for everybody needs no ranking. Two tests must both pass for `target`, so neither needs a stricter level.
+The first row that holds decides. Without a confirmed ranking the treated are no better a group than any other, so the effect on everybody decides, not theirs. A rule for everybody needs no ranking and skips that row. `unconfirmed=True` applies the cut whatever was found. Two tests must both pass for `target`, so neither needs a stricter level.
 
 The others are said to gain too, to lose, or neither. *After a confirmed ranking the distance between the treated and the average runs high*, the more so the less likely the experiment was to confirm at all; for one and the same truth a smaller `p` goes with a higher number, so `p` is no guide. The print says it; the intervals still hold about as they say, except in experiments with hardly any power (§8).
 

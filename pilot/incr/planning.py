@@ -471,7 +471,9 @@ def _asked(
     metric = None if spec is None and name is None else _metric(spec, name)
     pilot = getattr(baseline, "pilot", None)
     if metric is not None and pilot is not None:
-        refuse_other(pilot.metric, metric, gains=bool(getattr(baseline, "rho", 0.0)))
+        designed = pilot.clusters is not None or getattr(baseline, "uptake", 1.0) != 1.0
+        gains = bool(getattr(baseline, "rho", 0.0))
+        refuse_other(pilot.metric, metric, gains=gains, designed=designed)
     spec = (spec or Spec()).adding(alpha=alpha, alternative=alternative)
     for option in ("by", "trend"):
         if getattr(spec, option) is not None:

@@ -77,7 +77,8 @@ test-integration-fast:
 # Fast tiers stop at the first failure; long tiers report every failure.
 test-tier:
 	$(SLOT) $(PYTEST) --benchmark-skip -m '$(TIER_MARKER)' $(if $(filter unit fast integration-fast,$(TIER)),-x) -q $(PYTEST_XDIST_ARGS) $(UNIT_CPU_ARGS) $(PYTEST_ARGS) $(SHARD_ARGS)
-# The rebuilt package, from its own folder, where `increment/` is not on the import path.
+# The rebuilt package, from its own folder. An installed `increment` can still be imported here; CI
+# moves `increment/` away first, so a lasting test that imports it fails there.
 PILOT_PYTEST = uv run --directory pilot --extra demo --extra tables --extra dashboard pytest
 # The only tests that may import today's package. They live on the branch `pilot/core`, not on main;
 # where one of them is present, all must be.

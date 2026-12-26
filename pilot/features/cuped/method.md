@@ -407,6 +407,8 @@ Plain §13 covers every column. This unit fills or empties: `method` (the label)
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/cuped/`. File names and line counts below are the proposal's.*
+
 One unit, `incr/covariates.py`, for the word `covariate` beyond one number. One number, a ratio included, stays the core's (`compare.py`), because looks and compliers use its slope too.
 
 **The word a user needs.** Today's API page can say everything here except `impute-indicator`. The smallest addition is a fourth value: **`covariate_missing="indicator"`**, "keep the units, and let a gap have an effect of its own". It serves one number (which then has two columns and goes to this unit), a list, and a category (a gap is a level). A policy per covariate is not needed: an indicator that marks nobody adds no column, so `"indicator"` and `"refuse"` give the same answer for a column without gaps. What is lost is refusing gaps in one column while marking them in another. For a list or a category, `"zero"` and `"mean"` fill numbers as they do for one; a category under either is a conflict to refuse. `covariate=["pre_revenue", "plan"]` and `covariate="plan"` need no other word: the data say what is a category (text, Boolean, category columns), so "a number stored as a category" is written by casting the column.

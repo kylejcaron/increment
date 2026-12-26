@@ -506,6 +506,8 @@ One result object per call (`est:34-79`); no dataframe is returned.
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/logged_policy.py`. File names and line counts below are the proposal's.*
+
 One structure goes from "read the data" to "compute the row":
 
 ```

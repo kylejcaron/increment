@@ -248,6 +248,7 @@ def test_a_ranking_is_confirmed_when_there_is_one():
     assert targeting.validate(late, spec(), vary_by=["plan"]).finding == "inconclusive"
 
 
+@pytest.mark.slow
 def test_false_confirmations_stay_rare_for_skewed_values_and_unequal_arms():
     """A tenth of the units treated, lognormal values, no effect on anybody (§5.3)."""
     confirmed = 0
@@ -414,6 +415,7 @@ def test_a_rule_treats_the_top_share_and_is_judged_on_other_units():
         (1.0, 1.0, {"cost": 9.0}, "treat_nobody", "less than the cost"),
         (-1.1, 1.0, {}, "inconclusive", "not shown that those it treats gain"),
         (1.0, 0.0, {}, "treat_alike", "treat everybody alike"),
+        (-6.0, 0.0, {}, "treat_alike", "treat everybody alike"),
         (1.0, 1.0, {"cost": 9.0, "fraction": [0.2, 0.4]}, "treat_nobody", "no share gained"),
     ],
 )

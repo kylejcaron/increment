@@ -12,7 +12,6 @@ import pytest
 from incr import overlap
 from scipy import optimize, stats
 
-pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 ARMS = {"arms": ["checkout", "banner"], "controls": ["old", False]}
 SHARES = [{"old": 0.4, "new": 0.6}, {False: 3, True: 1}]
 LABELS = (("old", "new"), (False, True))
@@ -230,6 +229,17 @@ def test_findings(shift, option, finding):
         assert whole.finding == ("higher" if shift > 0 else "lower")
 
 
+@pytest.mark.parametrize(("shift", "finding"), [(8.0, "no_worse"), (-8.0, "worse")])
+def test_a_margin_judges_an_interaction_too(shift, finding):
+    """A metric's margin applies to every comparison of it, the interaction included."""
+    values = {g: spread(60, 10.0) for g in GROUPS} | {(1, 1): spread(60, 10.0 + shift)}
+    metric = incr.mean("orders", role="guardrail", better="higher", margin_diff=4.0)
+    row = analyze(units(values), [metric], compare=["interaction"]).row(comparison="interaction")
+    assert row.finding == finding
+    null = -4.0
+    assert row.p_value == pytest.approx(2 * stats.t.sf(abs(row.effect - null) / row.se, row.df))
+
+
 @pytest.mark.parametrize(
     ("last", "kind", "reason", "shows"),
     [
@@ -313,6 +323,7 @@ def test_the_print_says_what_a_reader_may_miss():
 # Tables
 
 
+@pytest.mark.integration
 def test_who_is_counted_and_what_does_not_matter():
     alone = pl.DataFrame(
         {"checkout": ["new", None], "banner": [None, True], "orders": [1e9, None], "id": ["p", "q"]}
@@ -474,6 +485,7 @@ def test_planning_repeats_the_published_example():
     assert list(found.expected.values()) == [864, 216, 96, 24] and found.launches is None
 
 
+@pytest.mark.slow
 def test_planning_agrees_with_analyzing_drawn_experiments():
     """The share of 300 drawn tables in which `analyze` finds it, within four simulation errors."""
     metrics = [incr.mean("orders", role="primary", better="higher")]

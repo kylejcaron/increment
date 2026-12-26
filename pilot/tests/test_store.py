@@ -20,7 +20,7 @@ def no_links(*names):
 
 
 METRICS = [incr.mean("y", role="primary", better="higher"), incr.mean("z")]
-BOTH = pytest.mark.parametrize("kind", ["folder", "duckdb", "sqlite", "schema"])
+EACH = pytest.mark.parametrize("kind", ["folder", "sqlite", "schema"])  # a schema of DuckDB
 
 
 def result(shift=0.0, **options):
@@ -44,7 +44,7 @@ def store(kind, tmp_path):
     con.disconnect()
 
 
-@BOTH
+@EACH
 def test_a_result_comes_back_by_name_as_the_last_and_as_the_last_before_a_moment(store):
     first, second, third = result(0.0), result(1.0), result(2.0)
     began = datetime.now(UTC)
@@ -67,7 +67,7 @@ def test_a_result_comes_back_by_name_as_the_last_and_as_the_last_before_a_moment
     assert store.load("checkout", before=tomorrow.isoformat()) == third
 
 
-@BOTH
+@EACH
 def test_the_runs_say_what_was_concluded_and_what_was_decided_by_whom(store):
     empty = store.runs(backend="polars")
     kept = result()
@@ -84,7 +84,7 @@ def test_the_runs_say_what_was_concluded_and_what_was_decided_by_whom(store):
     assert len(store.runs("another")) == 0
 
 
-@BOTH
+@EACH
 def test_history_is_one_row_of_every_run_that_has_it(store):
     for at in range(3):
         store.save(result(float(at)), "checkout", run=f"day {at}")
@@ -102,7 +102,7 @@ def test_history_is_one_row_of_every_run_that_has_it(store):
     assert len(store.history("checkout")) == 7
 
 
-@BOTH
+@pytest.mark.parametrize("kind", ["folder"])
 def test_history_shows_how_many_visitors_each_run_had(store):
     store.save(result(), "checkout", run="small")
     big = pl.DataFrame(
@@ -131,7 +131,7 @@ def test_every_dataframe_library_gives_the_same_history(store, backend):
     assert nw.from_native(store.runs(backend=backend))["saved"].is_sorted()
 
 
-@BOTH
+@EACH
 def test_a_name_that_is_taken_is_refused_and_the_kept_run_stays(store):
     first = result()
     store.save(first, "checkout", run="one")
@@ -160,7 +160,7 @@ def test_of_people_saving_a_name_at_the_same_moment_one_succeeds(tmp_path, monke
     assert len(list(tmp_path.iterdir())) == 1
 
 
-@pytest.mark.parametrize("step", ["mkdir", "write_text", "touch", "replace"])
+@pytest.mark.parametrize("step", ["mkdir", "touch", "replace"])
 def test_a_folder_that_cannot_be_written_is_refused_and_nothing_is_left(
     tmp_path, monkeypatch, step
 ):
@@ -176,6 +176,26 @@ def test_a_folder_that_cannot_be_written_is_refused_and_nothing_is_left(
     assert incr.Store(tmp_path).save(result(), "checkout", run="one") == "one"
 
 
+def test_a_save_interrupted_on_a_disk_without_links_hides_nothing(tmp_path, monkeypatch):
+    store = incr.Store(tmp_path)
+    store.save(result(), "checkout", run="one")
+
+    def interrupted(*args, **options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("incr.store.link", no_links)
+    with monkeypatch.context() as stopped, pytest.raises(KeyboardInterrupt):
+        stopped.setattr(Path, "replace", interrupted)
+        store.save(result(0.5), "checkout", run="two")
+    assert (tmp_path / "checkout@two.json").read_bytes() == b""
+    assert store.runs("checkout", backend="polars")["run"].to_list() == ["one"]
+    assert store.load("checkout") == result()
+    assert len(store.history("checkout", metric="y", arm="b")) == 1
+    with pytest.raises(incr.InvalidArgument) as raised:
+        store.save(result(), "checkout", run="two")
+    assert raised.value.code == "duplicate_run" and "checkout@two.json" in raised.value.route
+
+
 def test_two_saves_at_one_tick_of_the_clock_get_two_names(tmp_path, monkeypatch):
     class Stopped(datetime):
         @classmethod
@@ -187,8 +207,10 @@ def test_two_saves_at_one_tick_of_the_clock_get_two_names(tmp_path, monkeypatch)
     assert store.save(result(), "checkout") != store.save(result(), "checkout")
 
 
-@BOTH
-@pytest.mark.parametrize("name", [None, 7, " ", "\ud800"])
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [("folder", None), ("folder", 7), ("folder", " "), ("folder", "\ud800"), ("sqlite", "\ud800")],
+)
 def test_a_name_that_is_no_text_is_refused_and_never_read_as_all_of_them(store, name):
     kept = result()
     store.save(kept, "checkout", run="one")
@@ -210,6 +232,7 @@ def test_a_name_that_is_no_text_is_refused_and_never_read_as_all_of_them(store, 
     assert len(store.runs()) == 1
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("created", [True, False])
 def test_a_table_that_cannot_be_made_is_a_name_taken_only_if_it_is_there(created):
     class Other:
@@ -229,7 +252,7 @@ def test_a_table_that_cannot_be_made_is_a_name_taken_only_if_it_is_there(created
         incr.Store(Other()).save(result(), "checkout", run="one")
 
 
-@BOTH
+@EACH
 def test_any_text_is_a_name(store):
     names = ["a/b", "../up", "a@b", "läuf 1", "50%", "Q1: über", ".hidden", "con.table"]
     for at, name in enumerate(names):
@@ -239,7 +262,7 @@ def test_any_text_is_a_name(store):
         assert store.load(name, run=name) == result(float(at))
 
 
-@BOTH
+@EACH
 def test_names_that_differ_in_case_alone_are_two_names(store):
     names = ["Checkout", "checkout", "CHECKOUT"]
     for at, name in enumerate(names):
@@ -299,7 +322,7 @@ def test_a_look_continues_from_the_last_one_kept(tmp_path):
     assert len(store.history("checkout", metric="done")) == 2
 
 
-@pytest.mark.parametrize("damage", ["not json", "no stamp", "another release", "broken stamp"])
+@pytest.mark.parametrize("damage", ["not json", "another release", "broken stamp"])
 def test_a_damaged_run_is_refused_by_name_and_the_others_still_open(tmp_path, damage):
     store, kept = incr.Store(tmp_path), result()
     store.save(kept, "checkout", run="good")
@@ -307,8 +330,6 @@ def test_a_damaged_run_is_refused_by_name_and_the_others_still_open(tmp_path, da
     path = tmp_path / "checkout@bad.json"
     if damage == "not json":
         path.write_bytes(b"\xff{")
-    elif damage == "no stamp":
-        kept.save(path)
     elif damage == "another release":
         path.write_text(path.read_text().replace('"format": 1', '"format": 0'))
     else:

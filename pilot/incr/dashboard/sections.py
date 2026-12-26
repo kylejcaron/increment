@@ -26,10 +26,11 @@ ROLES = {
     "secondary": "Secondary metrics",
     None: "Other metrics, which decide nothing",
 }
-# Who, how "pass" and "do" end for them, and whom no decision is for.
+HARM = {"primary_worse", "guardrail_worse", "allocation_mismatch"}  # not merely unsettled
+# Who, how "pass" and "do" end for them, whom no decision is for, and whether a look may follow.
 VERDICTS = {
     "pass": "{0} pass{1} the plan.",
-    "block": "{0} {2} not pass the plan.",
+    "block": "{0} {2} not pass the plan{4}.",
     "not_evaluated": "The plan gives no decision{3}.",
 }
 
@@ -51,7 +52,8 @@ def answer(page: Page) -> Section:
         for arm in order:
             alike.setdefault((arms[arm].verdict, arms[arm].reasons), []).append(arm)
         said = [part for some in alike.values() for part in _verdict(page, arms[some[0]], some)]
-        text = VERDICTS[decision.verdict].format("The experiment as a whole", "es", "does", "")
+        who = "The experiment as a whole"
+        text = VERDICTS[decision.verdict].format(who, "es", "does", "", _yet(whole))
         said.append(h("p", h("strong", text), " It passes only when every arm does."))
     else:
         said = _verdict(page, decision)
@@ -70,18 +72,20 @@ def _verdict(page: Page, decided: object, arms: Sequence[str] = ()) -> list[Html
     """The verdict of the experiment, or of arms that share it, in words and why."""
     whole = page.views.whole
     rows = [row for row in whole.rows if not arms or row.arm in arms]
-    unsettled = {"primary_inconclusive", "guardrail_inconclusive"}
-    harm = {*decided.reasons} - unsettled or any(map(page.words.adverse, rows))
+    harm = HARM & {*decided.reasons} or any(map(page.words.adverse, rows))
     tone = {"pass": "good", "block": "bad" if harm else "open"}.get(decided.verdict, "open")
     who, verb = (
         listing(arms) if arms else "The experiment",
         ("", "do") if arms[1:] else ("es", "does"),
     )
-    text = VERDICTS[decided.verdict].format(who, *verb, f" for {who}" if arms else "")
-    if whole.spec.sequential is not None and decided.verdict == "block":
-        text = f"{text[:-1]} yet."  # a look may be followed by another
+    whom = f" for {who}" if arms else ""
+    text = VERDICTS[decided.verdict].format(who, *verb, whom, _yet(whole))
     why = listed(map(incr.explain, decided.reasons or [decided.verdict]))
     return [h("p", text, class_=f"verdict {tone}"), why]
+
+
+def _yet(result: incr.Result) -> str:
+    return "" if result.spec.sequential is None else " yet"
 
 
 def _leads(row: "ResultRow") -> bool:

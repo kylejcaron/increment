@@ -224,6 +224,8 @@ Status: `not_evaluated` when the selection failed or a member is `not_evaluated`
 
 Every order above ran: `verdict.program_statuses`, `directed.verdict_with_two_reasons`, `verdict.multi_arm`, `warehouse.populations`, `combine.encouragement`.
 
+**The core adds a verdict per treatment arm**, `Decision.arms`: the same lines over the cells of that arm alone. Nothing is tested again. The primaries' level is already shared over the arms, so the chance that any arm passes by mistake stays at `alpha`; a guardrail has its level in each arm, so of k arms exactly at their margin one or more passes its guardrail in up to k times `alpha` of experiments.
+
 ### 4.4 Which rows, in which order
 
 Plain §4.6 and segments §4.7. Cell verdicts follow the rows; members of a family follow the canonical text of their keys; families follow their digest, so their order carries no meaning.
@@ -395,6 +397,8 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 | `family_id`, `identity_hash`, `source_snapshot_id`, `evidence_digest` | digests of the `store` unit; not needed by the method |
 
 ## 14. A proposed clean design
+
+*The proposal from before the unit was built. The unit stands in `incr/plan.py`. File names and line counts below are the proposal's.*
 
 **One core file, `plan.py`, about 330 lines** (estimate; my script's rules for §2 to §4 with their refusals, without finished rows, saved plan and log, measure 513 lines, comments and e-BH included). Pure functions over `Spec` and `Cell`; it reads no data and imports `cells`, `errors`, `numerics`, `spec`. Today: `dec` 1,053, `pln` 752, `pa` 93, `fam` 646, `msc` 785, `evl` 822, parts of `rnd`, `be`, `xf`, `fcr`.
 

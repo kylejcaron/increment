@@ -85,6 +85,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "summary": ("data", "spec", "by", "needs"),
     # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
     "units": ("data", "spec"),
+    # of a source -> (it without the units that have no arm, how many), or (it, None) if it says so
+    "armed": ("data", "spec"),
     # of a source with events -> (Reading, {column: the whole site's total}, (first day, last day))
     "site": ("data", "spec"),
     "add": ("row", "metric", "test"),  # -> extra columns, name to value

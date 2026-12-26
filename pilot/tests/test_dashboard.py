@@ -158,6 +158,16 @@ def test_the_answer_comes_first_in_plain_words(data, changes, said):
         assert one in page.said["answer"], page.said["answer"]
 
 
+def test_an_open_result_is_no_harm_when_the_arm_sizes_were_not_checked():
+    page = read(table(new=1.0), spec(design=incr.Randomized()))
+    assert incr.explain("allocation_not_declared") in page.said["answer"]
+    classes = {given.get("class") for _, given in page.tags}
+    assert "verdict open" in classes
+    assert "verdict bad" not in classes
+    worse = read(table(new=0.9), spec(design=incr.Randomized()))
+    assert "verdict bad" in {given.get("class") for _, given in worse.tags}
+
+
 def test_each_of_several_arms_has_its_verdict_and_those_that_pass_come_first():
     dear = table(refunds=60).filter(pl.col("arm") == "new").with_columns(arm=pl.lit("dear"))
     fine = table().with_columns(arm=pl.col("arm").replace("new", "fine"))
@@ -175,6 +185,33 @@ def test_each_of_several_arms_has_its_verdict_and_those_that_pass_come_first():
     result = incr.analyze(table(refunds=60), spec())
     alone = read(replace(result, decision=replace(result.decision, arms={}))).said["answer"]
     assert "Worse The whole interval lies beyond the margin" in alone
+
+
+def test_at_a_look_neither_an_arm_nor_the_whole_is_told_as_final():
+    lost = table(refunds=60).filter(pl.col("arm") == "new")
+    lost = lost.with_columns(arm=pl.lit("dear"), id=pl.col("id") + N)
+    shares = incr.Randomized(allocation=dict.fromkeys(("old", "dear", "new"), 1))
+    refunded = incr.conversion("refunded", role="primary", better="lower")
+    plan = incr.Sequential(method="exact")
+    looks = spec(design=shares, metrics=[refunded], sequential=plan)
+    said = read(pl.concat([table(), lost]), looks).said["answer"]
+    assert "as a whole does not pass the plan yet." in said
+    assert "not pass the plan." not in said
+
+
+def test_a_margin_is_named_only_beside_a_row_that_was_tested_against_it():
+    took = table(new=0.97).with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
+    metric = incr.mean("spend", role="guardrail", better="higher", margin_lift=0.5)
+    moved = incr.Encouragement(uptake="took", exclusion="it says nothing else")
+    said = read(took, spec(design=moved, metrics=[metric])).said["results"]
+    assert re.search(
+        r"on those it moved; higher is better .* The whole interval lies on the bad", said
+    )
+    assert "beyond the margin" not in said
+    assert said.count("Tested above its margin") == 1
+    below = table(new=0.9).with_columns(spend=pl.col("spend") - 12)  # so there is no lift to test
+    said = read(below, spec(metrics=[metric])).said["results"]
+    assert "The whole interval lies on the bad side" in said
 
 
 def test_the_results_name_the_arms_values_the_margin_and_the_test():
@@ -366,6 +403,18 @@ def test_a_warehouse_gives_the_page_its_table_would():
     assert "Units without an arm Look into it. 3 units" in warned.said["checks"]
 
 
+@pytest.mark.integration
+def test_the_days_are_counted_without_reading_a_measure_the_plan_does_not_use():
+    log = logged(table())
+    con = log.table.get_backend()
+    con.create_table("visits", con.table("orders"))
+    seen = incr.measure.occurred(incr.measure.Events(con.table("visits"), time="at"), days=1)
+    log = replace(log, measures={**log.measures, "seen": seen})
+    con.drop_table("visits")
+    plan = incr.Spec(control="old", design=HALVES, metrics=[incr.mean("spend")])
+    assert "Arm sizes by day" in read(log, plan).said["checks"]
+
+
 # What it holds
 
 HOSTILE = '"><script>alert(1)</script><img src=x onerror=alert(1)>'
@@ -438,7 +487,7 @@ def test_a_call_that_cannot_be_honoured_says_the_way_on(given, code, field):
     data = given.pop("data", result)
     with pytest.raises(incr.IncrError) as refused:
         incr.dashboard.show(named.get(data, data) if isinstance(data, str) else data, **given)
-    assert refused.value.code == code
+    assert (refused.value.code, refused.value.field) == (code, field)
     assert refused.value.route
 
 
@@ -538,7 +587,7 @@ def test_a_phone_shows_the_page_without_scrolling_sideways(tmp_path):
          f"--user-data-dir={tmp_path / 'user'}", "--dump-dom", (tmp_path / "page.html").as_uri()],
         capture_output=True, text=True, timeout=60,
     )  # fmt: skip
-    if ran.returncode:
+    if "<title>" not in ran.stdout:
         pytest.skip(f"the browser did not start: {ran.stderr[-200:]}")
     shown = Reader(ran.stdout)
     assert "<title>0</title>" in ran.stdout

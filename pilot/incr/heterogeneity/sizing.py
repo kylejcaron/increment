@@ -152,7 +152,8 @@ def _check(request: Request) -> None:
         refuse("unsupported", field=field, value=value, route=route, reason=reason)
     for one in request.baseline.baseline.values():
         if metric is not None and one.pilot is not None:
-            refuse_other(one.pilot.metric, metric, gains=bool(one.rho))
+            clustered = one.pilot.clusters is not None
+            refuse_other(one.pilot.metric, metric, gains=bool(one.rho), designed=clustered)
 
 
 def _check_lift(request: Request) -> float:

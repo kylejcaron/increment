@@ -266,17 +266,16 @@ def test_every_value_of_every_unit_is_what_plain_python_reads(seed, con):
 def test_a_day_of_a_series_is_an_analysis_that_ends_there(seed, con):
     world = World(100 + seed)
     world.latest, world.ends = False, None
-    names = [f"{kind}_{span}" for kind in KINDS for span in ("all", "three")]
-    metrics = [incr.mean(name) for name in names]
     whole = min(world.edge(name) for name in world.events)
     # "completed" counts a unit from the day after its window's last day on.
     for trend, span, late in (("cumulative", "all", 0), ("completed", "three", 1)):
+        metrics = [incr.mean(f"{kind}_{span}") for kind in KINDS]
         data = world.exposures(con, measures)
         series = incr.analyze(data, control="a", metrics=metrics, trend=trend).rows
         for day in (whole - late * DAY, whole - 2 * DAY):
             ends = world.exposures(con, measures, observed_through=day)
             for row in incr.analyze(ends, control="a", metrics=metrics).rows:
-                if row.control is None or not row.metric.endswith(span):
+                if row.control is None:
                     continue
                 key = row.metric, day + late * DAY
                 (shown,) = (one for one in series if (one.metric, one.date) == key)

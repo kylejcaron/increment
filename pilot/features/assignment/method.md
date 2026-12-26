@@ -383,6 +383,8 @@ Limits: 50 arms because time grows with the square of the count (`bguide:358-360
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/assignment/`. File names and line counts below are the proposal's.*
+
 `incr.assignment` with three calls, as in `pilot/API.md`:
 
 ```python

@@ -416,6 +416,8 @@ Filled beyond the plain row (plain §13). Every field was compared on every reco
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/observational/`. File names and line counts below are the proposal's.*
+
 One unit, `incr/observational/`, also serving `incr.targeting`. The design leads, so `cells` is called once per metric.
 
 **The smallest set of words**, with today's defaults:

@@ -1,6 +1,7 @@
 """What the test files share: one thread per process, the tier of a test, and the dataframe libraries."""
 
 import os
+import subprocess
 
 for limit in (
     "OPENBLAS_NUM_THREADS",
@@ -11,6 +12,7 @@ for limit in (
 ):  # set before NumPy or Polars loads: pytest-xdist supplies the parallelism
     os.environ.setdefault(limit, "1")
 
+import duckdb  # noqa: E402
 import polars as pl  # noqa: E402
 import pytest  # noqa: E402
 from incr.cells import Test  # noqa: E402
@@ -18,7 +20,7 @@ from incr.cells import Test  # noqa: E402
 Test.__test__ = False  # a level and a side, and no test of pytest's
 
 # A test that is given a folder, a warehouse or its tables is an integration test, without a mark.
-OUTSIDE = {"tmp_path", "tmp_path_factory", "con", "logs", "stored", "store"}
+OUTSIDE = {"tmp_path", "tmp_path_factory", "con", "logs", "pilot", "stored", "store"}
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -26,6 +28,18 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if OUTSIDE & {*item.fixturenames}:
             item.add_marker(pytest.mark.integration)
+
+
+@pytest.fixture(autouse=True)
+def tier(request, monkeypatch):
+    """Any other test that opens a warehouse or starts a process has to say so."""
+    if not request.node.get_closest_marker("integration"):
+
+        def refuse(*_, **__):
+            pytest.fail("this test opens a warehouse or a process: mark it `integration`")
+
+        monkeypatch.setattr(duckdb, "connect", refuse)
+        monkeypatch.setattr(subprocess.Popen, "__init__", refuse)
 
 
 def as_pandas(table: pl.DataFrame) -> object:

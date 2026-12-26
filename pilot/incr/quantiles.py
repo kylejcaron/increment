@@ -351,7 +351,7 @@ def _pilot(request: Request) -> "QuantileSpread":
     given, test, metric = request.baseline, request.test, request.metric
     if getattr(given, "q", None) is None:
         route = "baseline=incr.Baseline.from_data(<past units>, incr.quantile(...))"
-        reason = "it was read from a mean, not a quantile"
+        reason = "a quantile is sized from the values of past units, and this one keeps none"
         refuse("conflicting_option", field="baseline", value=given, route=route, reason=reason)
     if test.side != "two-sided":
         route, reason = "alternative='two-sided'", "a quantile's interval is two-sided"

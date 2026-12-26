@@ -1,6 +1,6 @@
 # The core
 
-What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`pilot/features/plain/method.md`). The calls a user writes are in [API.md](API.md); the units' methods are in `pilot/features/<unit>/method.md`. What those notes cite under `pilot/cases/` (the saved answers of today's package) and `pilot/evidence/` (reports, reviews, scripts) is on the branch `pilot/core`.
+What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`pilot/features/plain/method.md`). The calls a user writes are in [API.md](API.md); the units' methods are in `pilot/features/<unit>/method.md`. What those notes cite under `pilot/cases/` (the saved answers of today's package) and `pilot/evidence/` (reports and reviews; the scripts are inside its `scripts.tar.xz`, under the same paths) is on the branch `pilot/core`.
 
 ## In one paragraph
 
@@ -47,7 +47,7 @@ data + spec
 | `metrics.py`, `design.py`, `spec.py` | every option on the API page as plain values; the checks that need no data and belong to no unit; save and load |
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
 | `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
-| `words.py` | `incr.explain`: one plain sentence for every reason, note, finding and method |
+| `words.py` | every word a user can read: one plain sentence for each reason, note, finding and method, which `incr.explain` says |
 | `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
 | `reading.py` | asks the design for its own reader, or turns a dataframe into a `Reading` |
@@ -60,7 +60,7 @@ data + spec
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
 | `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
 | `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
-| `stored.py`, `words.py` | what the warehouse's saved tables hold and how their values are read; every word a user can read, and the sentence `incr.explain` says for it |
+| `stored.py` | what the warehouse's saved tables hold, and how their values are read |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
 
 ## Where each option on the API page lives
@@ -103,7 +103,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
-4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The two exceptions are public words, `Plan` and `Baseline`, which a switchback has of its own under `incr.switchback`.
+4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The one exception is a public word, `Baseline`, which a switchback has of its own under `incr.switchback`.
 
 `pilot/tests/test_boundaries.py` checks all but the third.
 

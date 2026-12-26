@@ -1,8 +1,8 @@
 """An experiment of the size that was planned, drawn and analysed, finds its effect as often as said.
 
 Each case sizes a metric for its role, draws the data the plan describes and runs `incr.analyze` with
-the same spec. The slow test counts how often the effect is found; the fast one compares the average
-score of a few p-values, which moves by 0.3 when a power of 0.80 is really 0.70.
+the same spec. The slow test counts how often the effect is found. The fast one compares the average
+score of 40 p-values, and sees only a gross fault: a power of 0.80 that is really below 0.63.
 """
 
 import math

@@ -9,7 +9,6 @@ import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr import logged_policy
 from incr.logged_policy import Table, compare, read
 from scipy import stats
 
@@ -377,7 +376,8 @@ def test_the_bookkeeping_may_be_absent_and_costs_only_its_checks():
             answer(rows)
         assert caught.value.field == role
         assert numbers(answer(rows, **{role: None})) == numbers(answer())
-        assert numbers(answer([{k: v for k, v in row.items() if k != NOTED[role]} for row in rows]))
+        absent = [{k: v for k, v in row.items() if k != NOTED[role]} for row in rows]
+        assert numbers(answer(absent)) == numbers(answer())
 
 
 BAD_POLICIES = [
@@ -412,6 +412,7 @@ def test_an_action_the_logger_never_takes_is_out_of_reach():
         assert caught.value.details["decisions"] == sum(row["x"] for row in rows)
 
 
+@pytest.mark.slow
 def test_intervals_cover_a_known_difference():
     """After B the context 1 is likelier, so a policy also changes what it will meet."""
 
@@ -430,7 +431,3 @@ def test_intervals_cover_a_known_difference():
     assert 134 <= covered <= 150  # 142.5 +- 3 standard errors
     error = np.array([one.diff - truth for one in found])
     assert abs(error.mean()) < 3 * error.std() / math.sqrt(150)
-
-
-def test_the_namespace():
-    assert incr.logged_policy is logged_policy

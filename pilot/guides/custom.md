@@ -33,10 +33,8 @@ not_stated: your statistic gives no interval, or no estimate
 
 Return any of `estimate`, `p_value`, `lower` and `upper` with their `confidence`, `control` and `treatment` (your statistic in each arm; empty when you leave them out), or a `reason` why there is none. With `takes="units"` the function is called once as `fn(units, control)`, with the arrays `"unit"`, `"arm"` and `"value"` of everyone, and returns such a dict for each treatment arm.
 
-The row reads `reported`: shown as you gave it. It has no role and decides nothing, and its p-value is corrected for nothing. Users must be independent: there is no version for whole clusters.
+The row reads `reported`: shown as you gave it. It has no role and decides nothing, and its p-value is corrected for nothing. Your function chooses its own test: `alpha=` and `alternative=` hold for the other metrics of the call and do not reach it. Users must be independent: there is no version for whole clusters.
 
-A share is no case for this: `incr.conversion` on a true/false column, such as orders above 100, has a test, a role and a size.
-
-For the share of users above a limit you need no function: `incr.conversion` on a true/false column, such as `df.with_columns(big=pl.col("revenue") > 100)`.
+For the share of users above a limit you need no function: `incr.conversion` on a true/false column, such as `df.with_columns(big=pl.col("revenue") > 100)`, has a test, a role and a size.
 
 A result that holds a function cannot be saved. Save the numbers with `result.to_frame()`, or make the call without that metric.

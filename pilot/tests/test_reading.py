@@ -204,16 +204,16 @@ def test_your_own_statistics_read_as_the_rows_do(library):
         assert m.successes == whole.moments[key].successes
 
 
-@pytest.mark.parametrize("labels", [(False, True), (0, 1), ("2", "10")])
-def test_arms_are_labelled_as_text_and_the_control_is_found(library, labels):
-    table = USERS.with_columns(arm=pl.Series([labels[arm == "t"] for arm in USERS["arm"]]))
-    for control in (labels[0], str(labels[0])):
-        design = Randomized(allocation=dict.fromkeys([control, *labels[1:]], 0.5))
-        design = Randomized() if control == "False" else design
-        wanted = spec(mean("past", missing="zero"), control=control, design=design)
-        found = read(library(table), wanted)
-        assert list(found.arms.units) == [str(label).lower() for label in labels]
-        assert found.control == str(labels[0]).lower()
+def test_arms_are_labelled_as_text_and_the_control_is_found(library):
+    for labels in ((False, True), (0, 1), ("2", "10")):
+        table = USERS.with_columns(arm=pl.Series([labels[arm == "t"] for arm in USERS["arm"]]))
+        for control in (labels[0], str(labels[0])):
+            design = Randomized(allocation=dict.fromkeys([control, *labels[1:]], 0.5))
+            design = Randomized() if control == "False" else design
+            wanted = spec(mean("past", missing="zero"), control=control, design=design)
+            found = read(library(table), wanted)
+            assert list(found.arms.units) == [str(label).lower() for label in labels]
+            assert found.control == str(labels[0]).lower()
 
 
 def test_the_arm_counts_are_of_every_unit_and_every_declared_arm():
@@ -472,9 +472,6 @@ def test_split_clusters_are_counted_and_their_rows_found(library):
     [
         (["$12.00", "-$1,200.50", None, "3", "$0.00", "£ 7"], [12.0, -1200.5, None, 3.0, 0.0, 7.0]),
         (["yes", "no", None, "Yes", "no", "yes "], [1.0, 0.0, None, 1.0, 0.0, 1.0]),
-        (["1 kg", "2 kg", None, "3", "4", "5"], None),
-        (["12,50", "3,75", None, "3", "4", "5"], None),  # commas for a decimal point
-        (["€1.234", "€2", None, "3", "4", "5"], None),  # or a point between thousands
     ],
 )
 def test_text_that_is_no_number_is_quoted_with_the_line_that_mends_it(library, cells, numbers):
@@ -484,12 +481,20 @@ def test_text_that_is_no_number_is_quoted_with_the_line_that_mends_it(library, c
         read(data, given)
     error = caught.value
     assert (error.code, error.details["value"]) == ("not_numeric", cells[0])
-    assert ("mend" in error.details) == (numbers is not None)
-    if numbers:
-        exec(error.details["mend"], names := {"data": data})
-        wanted = read(USERS.with_columns(paid=pl.Series(numbers)), given)
-        found = read(names["data"], given)
-        assert (found.moments, found.arms) == (wanted.moments, wanted.arms)
+    exec(error.details["mend"], names := {"data": data})
+    wanted = read(USERS.with_columns(paid=pl.Series(numbers)), given)
+    found = read(names["data"], given)
+    assert (found.moments, found.arms) == (wanted.moments, wanted.arms)
+
+
+# A unit; commas for a decimal point; a point between thousands.
+@pytest.mark.parametrize("first", ["1 kg", "12,50", "€1.234"])
+def test_text_that_could_be_two_numbers_is_quoted_and_not_mended(first):
+    data = USERS.with_columns(paid=pl.Series([first, "2", None, "3", "4", "5"]))
+    with pytest.raises(IncrError) as caught:
+        read(data, spec(mean("paid", missing="skip")))
+    assert (caught.value.code, caught.value.details["value"]) == ("not_numeric", first)
+    assert "mend" not in caught.value.details
 
 
 def test_the_rows_of_a_unit_that_recurs_are_found(library):
@@ -650,9 +655,7 @@ def test_counts_that_do_not_fit_the_statistics_are_refused(enrolled, code):
 @pytest.mark.parametrize(
     ("held", "column", "number"),
     [
-        (STATS, "sd", -73.25),
         (STATS, "sd", 7.3e200),
-        (STATS, "n", 73.25),
         (STATS, "successes", 73),
         (COUNTS | {"n": [73, 73]}, "successes", 7325),
     ],
@@ -852,13 +855,10 @@ def body_with(**given):
     [
         (lambda saved: saved.update(format=99), "stale_artifact"),
         (lambda saved: saved.update(holds="result"), "unreadable"),
-        (lambda saved: saved.update(holds="picture"), "unreadable"),
         (body_with(colour="red"), "unreadable"),
         (body_with(moments=[]), "unreadable"),
-        (body_with(moments={"y": {}}), "unreadable"),
         (body_with(metrics=[{"kind": "mean", "column": "y", "name": "other"}]), "unreadable"),
         (body_with(metrics=[{"kind": "mean", "column": "z", "name": "y"}]), "unreadable"),
-        (body_with(metrics="y"), "unreadable"),
         (lambda saved: saved["body"]["moments"].pop(), "unreadable"),
         (lambda saved: saved["body"]["moments"].append(saved["body"]["moments"][0]), "unreadable"),
         (

@@ -329,6 +329,8 @@ class Held:
             fault("its name says another variance_reduction")
         if kind == "none" and covariates:
             fault("it takes no covariates")
+        if kind != "none" and metric["type"] == "quantile":
+            fault("a quantile has no mean to adjust, so no variance_reduction")
         if kind == "cuped" and method["covariates"] is not None:
             if [covariate["kind"] for covariate in covariates] != ["continuous"]:
                 fault("it takes one continuous covariate")

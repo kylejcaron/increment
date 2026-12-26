@@ -192,7 +192,7 @@ Before the counts are used they are compared with the stored moments (`arm:1680-
 3. The five numbers are stored as floats; the variances are rounded up, and widened by the covariance's own rounding error `e` (`Va + e·k`, `Vc + e/k`, `k` the power of two nearest `√(Va/Vc)` from bit lengths), so the stored matrix contains the exact one (`res:3610-3641`).
 4. **Set of ratios** (`res:4033-4056`): `q` at tail `alpha/2` two-sided or `alpha` one-sided; all `x` with `(c² - q²Vc)x² + (-2ac + 2q²Cov)x + (a² - q²Va) <= 0`, coefficients exact. Leading coefficient positive: an interval; negative with real roots: the two outer rays; negative without: everything; positive without: empty; zero: the half-line of the linear inequality, or everything, or nothing. Roots are found at 80 digits and each endpoint is the nearest float **outside** the root (`res:3660-3711`). `geometry` is `bounded`, `one_sided`, `disconnected`, `all_real` or `empty`.
 5. A one-sided test closes the set toward its alternative: `greater` keeps `[lowest end, ∞)`, `less` keeps `(-∞, highest end]` (`res:4059-4074`). That set decides: `stat_sig` is "null not in the set". The row's `lb`, `ub` are the central set's ends, shown when it is bounded or one-sided; `lift = rnd(a/c)`; `alpha`, `level` as in §4.1.
-6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. The turning point has no effect: it is the largest value of `S` anywhere (`S(r) <= w'Σ⁻¹w`, with equality there), so new code leaves it out. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series.
+6. p-value (`res:3736-3793`): `S(r) = (a - rc)²/(Va - 2rCov + r²Vc)`. Two-sided: `S(null)`. One-sided: 1 if `a/c` is on the null side; else the smallest of `S(null)`, the limit `c²/Vc`, and `S` at its turning point `(a·Cov - c·Va)/(a·Vc - c·Cov)` if that lies on the null side. The turning point has no effect: it is the largest value of `S` anywhere (`S(r) <= w'Σ⁻¹w`, with equality there), so new code leaves it out. Then `P(|t_df| > √S)`, halved for one-sided (0 where the statistic has no variance, 1 where its numerator is 0 too), from the log tail at the largest float not above `√S`, and rounded up one float; for `S >= 256` the tail is the upper bound of §12.1's series. The core differs in one place (§14, settled 6): with `a/c` on the null side the p-value is that of `S(null)` on the other tail, one half or more.
 7. Additive interval: `a ± T(alpha_eff/2, Welch df over clusters)·√Va` (`eng:1935-1948`).
 8. Counts (`eng:1978-1986`): `n_control`, `n_treat` are units, `round(K·ref_size + c1_size)`; `n_clusters = K_c + K_t`; the arm means are per-unit means `(K·ref_y + cy1)/units`. A ratio's are null, although step 1 knows both arms' ratios (ran: `cluster.all_kinds`).
 
@@ -469,7 +469,7 @@ Welch (1947) and Satterthwaite (1946): `(v_a + v_b)²/(v_a²/(n_a-1) + v_b²/(n_
 
 ### 12.3 Fieller's set
 
-Fieller (1954), for the ratio `a/c` of two correlated estimates; §4.2 steps 4 to 6. Its one-sided p-value is the smallest statistic over the null half-line, so it matches the closed set exactly.
+Fieller (1954), for the ratio `a/c` of two correlated estimates; §4.2 steps 4 to 6. Its one-sided p-value is that of the smallest statistic over the null half-line, so it matches the closed set exactly; an estimate inside the null is tested at the null's end (§14, settled 6).
 
 ### 12.4 Benjamini-Hochberg and the reissued interval
 
@@ -516,6 +516,8 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 `result.to_frame()` puts `scope_view`, `scope_values`, `scope_key` in front. On the row object, `lift` also carries `level`, `alpha`, `log_mean`, `log_se`. The remaining columns are null on a plain row and belong to the units named in their prefix (`posterior_`, `set_`, `sequential_`, `winsor_`, weights, quantile).
 
 ## 14. A proposed clean design
+
+*The proposal from before the unit was built. The unit stands in `incr/compare.py`, and the core files that [CORE.md](../../CORE.md) lists. File names and line counts below are the proposal's.*
 
 **Recommendation.** Core files own every declared word and the plan; units only turn data into *cells*; one core file, `_units.py`, is the only place that names units.
 
@@ -564,9 +566,10 @@ Take (a). The rule for the boundary test: no file under `incr/` imports a unit; 
 
 1. The API page has one rule: a metric with no role is tested on the call's side, reported unadjusted and decides nothing. In a two-sided call that is today's `exploratory_metrics` (§4.3); under a one-sided plan those stay two-sided (ran: `directed.metrics_added_without_a_role.greater`), so there the new row is a one-sided primary's row (§4.1) without a decision. Today's dataframe route, which makes unnamed metrics secondaries and selects them together, one-sided or not, is spelled `role="secondary"`, and the comparison with today translates it so (defect 13).
 2. A selected one-sided secondary shows one end (§4.4), as today. The API page is corrected.
-3. A row whose lift is withheld reads `scale="diff"`. What today leaves null stays null with its reason; keeping the arm values (defect 14) is a listed later change.
+3. A row whose lift is withheld reads `scale="diff"`. What today leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `DIFFERENCES.md`).
 4. A disconnected set reads `reason="disconnected_interval"`.
 5. Defects are fixed after the comparison with today ends, one listed change at a time.
+6. Three rules of today were changed since, each listed in `DIFFERENCES.md`; the comparison switches them back (`tests/plain_support.py`, `todays_rules`). A one-sided p-value over clusters is 1 today when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
 
 ## 15. Today's known-truth checks
 

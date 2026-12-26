@@ -266,6 +266,8 @@ As a plain lift row (plain §13), except:
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/quantiles.py`. File names and line counts below are the proposal's.*
+
 **One module, `incr/quantiles.py`** (not `incr/quantile.py`: importing a submodule of that name would replace the function `incr.quantile`). `UNITS["quantile"] = "incr.quantiles"`. No own value or state, no `payload`.
 
 ```

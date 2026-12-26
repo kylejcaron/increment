@@ -234,7 +234,7 @@ def test_the_last_cumulative_day_is_the_whole_window():
         (lambda df: df.sample(fraction=1.0, shuffle=True, seed=3), "completed"),
         (lambda df: df.to_pandas(), None),
         (lambda df: df.to_arrow(), "completed"),
-        (lambda df: df.with_columns(pl.col("day", "seen").dt.to_string()), None),
+        (lambda df: df.with_columns(pl.col("day", "seen").dt.to_string()), "daily"),
         (lambda df: df.with_columns(pl.col("day", "seen").cast(pl.Datetime("ns"))), "completed"),
         (lambda df: df.with_columns(seen=pl.col("seen") + pl.duration(hours=17)), "daily"),
         (lambda df: df.with_columns(unit=pl.format("user {}", "unit")), None),

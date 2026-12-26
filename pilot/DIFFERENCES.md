@@ -52,6 +52,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | have an outcome that never changes | the relative effect on takers can read 2e-16 with p = 1e-94, "significant" | `zero_variance` |
 | have an outcome far from zero (around 1e9) | small relative effects on takers lose digits, or read 0 | they keep them |
+| look one way at an encouragement by segment (`alternative="greater"` with `by=`) | the side is ignored: every row is two-sided, without a word | the side holds, as without `by=` |
 | select a one-sided effect on takers over clusters | its bound is shown at twice the level it was tested at | at the level of the test |
 
 ### Priors
@@ -87,7 +88,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | size a plan with looks and the large-sample method | sized on another scale than the looks test: with 10% treated, 80% power is promised and 63 to 76% given; at equal shares up to three times too large | sized on what the looks test |
 | size a secondary metric | sized at `fdr` divided by the number of secondaries, though no row is judged above `alpha`: 1,244 per arm where 1,579 are needed | sized at the level it is judged at |
 | size from a pilot in which half of the users have no value, with `missing="skip"` | counts only users with a value but says users to enroll: 53% power where 80% is promised | `eligible` is read from the pilot, and all users are counted |
-| ask for the smallest lift of a conversion at some sizes: 12,000 to 14,000 per arm at a rate of 6%, 80,000 at 1%, 3,000 at 50% | refused, though the power at the same sizes is given | answered wherever a power is |
+| ask for the smallest lift of a conversion at some sizes: 12,000 to 14,000 per arm at a rate of 6%, 80,000 at 1%, 3,000 at 50% | refused, though the power at the same sizes is given | answered wherever a power is; where both answer, the lifts agree to seven digits |
 | size a metric with a baseline read from another one: another column, cap, floor, denominator, kind or rule for gaps | sized without a word: 7,591 per arm from a capped `revenue` where 10,504 are needed | refused, with the call that reads the right one; a typed baseline is taken as it is |
 | size for an increase of a mean or a ratio | the spread is taken to stay the same, though a lift usually multiplies: 76% power at +10%, 72% at +30% | the spread grows with the lift: 9.5% more users at +10% |
 | size a small treatment arm for a large lift | the error is taken at the true average, but falls short together with it: 77% power at nine to one and +30% | the error where the test just rejects |
@@ -99,7 +100,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | have an events table whose last day is only half loaded | that day counts as whole, and so do the users whose days end on it | a day is over when later events follow or `observed_through=` names it; other users wait |
 | say `observed_through=` a day that the events do not reach | the table's last day is taken, without a word | the day before the last event, and the note `events_end_early` |
-| join an events table that shares no user with the experiment | everybody has zero | refused |
+| join an events table that shares no user with the experiment | everybody has zero | the same zeros, and the note `no_events` with the number of events in that table |
 | have an events table without a row | everybody has zero, with a warning | nobody has a value |
 | have events dated in the future | they are read, and make the table look complete | left out, with the note `events_in_future` |
 | count different values over several days (`count_distinct`) | the different daily totals are counted | the different values |

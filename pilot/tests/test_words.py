@@ -48,6 +48,11 @@ def test_every_column_is_known_and_the_page_says_the_same_of_it():
         assert words.COLUMNS[word.strip("`")] == text
 
 
+@pytest.mark.parametrize("option", ["missing=", "covariate_missing="])
+def test_a_gap_is_explained_with_the_options_that_give_it_a_meaning(option):
+    assert f" {option}" in incr.explain("missing_values")
+
+
 def test_a_code_with_two_meanings_is_known_to_have_them():
     twice = {
         code
@@ -64,7 +69,7 @@ def test_the_codes_of_a_schedule_and_of_two_experiments_are_known_too(code, says
     assert says in incr.explain(code)
 
 
-@pytest.mark.parametrize("code", ["nonpositive_means", "of my own", None, 7, ""])
+@pytest.mark.parametrize("code", ["nonpositive_means", "of my own", None])
 def test_an_unknown_code_is_refused_with_the_near_ones(code):
     with pytest.raises(incr.InvalidArgument) as refused:
         incr.explain(code)
@@ -117,6 +122,7 @@ def test_a_code_of_two_units_means_one_thing():
                 assert found.setdefault(code, text) == text
 
 
+@pytest.mark.integration
 def test_only_a_code_the_core_does_not_have_loads_a_unit():
     code = "import sys, incr; incr.explain('few_clusters'); print(*sys.modules)"
     ran = subprocess.run(

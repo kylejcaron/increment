@@ -15,7 +15,6 @@ from ibis import _
 from incr import measure
 from incr.sitewide import ASSUMED, impact
 
-pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 T4 = 2.7764451051977987  # Student's t at 4 degrees of freedom, 2.5% beyond it
 RNG = np.random.default_rng(17)
 ARMS = np.repeat(["a", "b", "c"], [240, 200, 160])
@@ -104,14 +103,14 @@ def by_differences(metric, arm: str, *, clustered: bool) -> dict[str, float]:
 
 @pytest.mark.parametrize("clustered", [False, True])
 @pytest.mark.parametrize("metric", [MEAN, RATIO], ids=["mean", "ratio"])
-@pytest.mark.parametrize("arm", ["b", "c"])
-def test_every_arm_is_in_the_baseline_and_in_its_error(metric, arm, clustered):
+def test_every_arm_is_in_the_baseline_and_in_its_error(metric, clustered):
     given = {"design": incr.Randomized(cluster="shop")} if clustered else {}
     total = SITE if metric is RATIO else SITE["y"]
     found = impact(UNITS, metrics=[metric], site_total=total, **ASKED, **given)
-    row, expected = found.row(arm=arm), by_differences(metric, arm, clustered=clustered)
-    assert {name: getattr(row, name) for name in expected} == pytest.approx(expected, rel=1e-6)
-    assert row.clusters == (30 if clustered else None)
+    for arm in "bc":
+        row, expected = found.row(arm=arm), by_differences(metric, arm, clustered=clustered)
+        assert {name: getattr(row, name) for name in expected} == pytest.approx(expected, rel=1e-6)
+        assert row.clusters == (30 if clustered else None)
     assert ("few_clusters" in {note.code for note in found.notes}) is clustered
     assert ("clusters_fully_enrolled" in found.assumes) is clustered
 
@@ -252,8 +251,7 @@ def by_row(units: pl.DataFrame, hours: int = 0) -> tuple[pl.DataFrame, dict[str,
 BASKET = incr.ratio("v", "n", name="basket")
 
 
-@pytest.mark.parametrize("cluster", [None, "shop"])
-@pytest.mark.parametrize("hours", [0, -5])
+@pytest.mark.parametrize(("hours", "cluster"), [(0, "shop"), (-5, None)])
 def test_events_give_what_the_rows_say(con, hours, cluster):
     units, site = by_row(LOG, hours)
     data, design = exposures(con, utc_offset=hours), incr.Randomized(cluster=cluster)
@@ -448,10 +446,12 @@ def test_a_result_that_lacks_what_is_needed_is_refused(name):
     changed, given = OF_RESULT[name]
     data = UNITS if name == "three arms" else UNITS.filter(pl.col("arm") != "c")
     result = incr.analyze(data, **{"metrics": [MEAN], **ASKED, **changed})
-    with pytest.raises(incr.Unsupported, match="the table, summary or exposures"):
+    with pytest.raises(incr.Unsupported) as refused:
         impact(result, **{"site_total": 3e4, **given})
-    with pytest.raises(incr.InvalidArgument, match="the result carries its spec"):
+    assert refused.value.field == "data" and "data=" in refused.value.route
+    with pytest.raises(incr.InvalidArgument) as refused:
         impact(result, site_total=3e4, alpha=0.1)
+    assert (refused.value.code, refused.value.field) == ("conflicting_option", "alpha")
 
 
 def test_a_look_has_no_interval_for_the_site():

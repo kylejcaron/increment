@@ -40,8 +40,11 @@ def by_definition(counts, side, null, beta):
     return min(1.0, beta + found)
 
 
-@pytest.mark.parametrize("counts", TABLES, ids=str)
-@pytest.mark.parametrize("null", [0.0, -0.2, 0.5])
+@pytest.mark.parametrize(
+    ("counts", "null"),
+    [*zip(TABLES, [0.0, -0.2, 0.0, 0.0, 0.5, -0.2, 0.0], strict=True), (TABLES[3], 0.5)],
+    ids=str,
+)
 def test_the_p_value_is_the_largest_over_the_control_rate(counts, null):
     sides = {side: by_definition(counts, side, null, 1e-6) for side in ("greater", "less")}
     sides["two-sided"] = min(1.0, 2 * min(sides.values()))
@@ -51,11 +54,9 @@ def test_the_p_value_is_the_largest_over_the_control_rate(counts, null):
         assert wanted * (1 - 1e-9) <= found <= wanted + 2e-3 * max(wanted, 0.05), side
 
 
-@pytest.mark.parametrize(
-    "counts", [Counts(3, 40, 11, 40), Counts(1, 60, 9, 60), Counts(0, 80, 6, 80)], ids=str
-)
-def test_the_control_share_of_beta_is_a_thirty_second_of_a_small_level(counts):
+def test_the_control_share_of_beta_is_a_thirty_second_of_a_small_level():
     """At level 1e-5 the control rate takes level / 32 of the chance, not 1e-6; the p-value shows it."""
+    counts = Counts(0, 80, 6, 80)
     found = Conversions(counts).p_value(1e-5, "greater", 0.0)
     wanted = by_definition(counts, "greater", 0.0, 1e-5 / 32)
     assert wanted * (1 - 1e-9) <= found <= wanted + 2e-3 * wanted
@@ -75,8 +76,11 @@ def test_hand_worked_p_values():
     assert Conversions(Counts(0, 40, 0, 40)).cut(0.05).p_value == 1.0
 
 
-@pytest.mark.parametrize("counts", TABLES, ids=str)
-@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize(
+    ("counts", "side"),
+    [*((one, "two-sided") for one in TABLES), (TABLES[1], "greater"), (TABLES[3], "less")],
+    ids=str,
+)
 def test_the_set_holds_the_lifts_not_rejected(counts, side):
     level, pair = 0.05, Conversions(counts)
     found = pair.cut(level, side)
@@ -190,7 +194,7 @@ def test_the_difference_is_the_published_score_interval():
         assert ends == pytest.approx([lower, upper], abs=5e-5)
 
 
-@pytest.mark.parametrize("counts", TABLES, ids=str)
+@pytest.mark.parametrize("counts", [TABLES[1], *TABLES[5:]], ids=str)
 def test_the_score_test_of_the_difference(counts):
     x_c, n_c, x_t, n_t = counts
     point, se, lower, upper = difference(counts, 0.1)

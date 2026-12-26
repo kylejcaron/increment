@@ -353,6 +353,8 @@ Step 8's second search was in no saved call. It runs when the standard error is 
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/bayes.py`. File names and line counts below are the proposal's.*
+
 **One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query, and today's 1,355 lines of solvers become one sum. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, today's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
 
 | Module in `pilot/incr/bayes/` | Holds | Lines (est.) | Today |

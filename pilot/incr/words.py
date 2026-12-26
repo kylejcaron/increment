@@ -190,6 +190,8 @@ ADVICE = {
     "is wrong.",
     "allocation_not_declared": _RANDOMIZED,
     # Refusals, whose own route says more
+    "missing_values": "Fill or drop such rows on purpose. For a metric, missing= can say what they "
+    "mean, and covariate_missing= for its covariate.",
     "changed_look": "Continue from an earlier look, if one was saved before the change. If there is "
     "none and the change has nothing to do with the results and follows one rule in both arms, call "
     "again with the same plan, the corrected table and no previous=: every look reads the whole "

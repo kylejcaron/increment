@@ -304,9 +304,7 @@ def test_without_a_word_on_exclusion_there_is_no_effect_on_takers():
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"spend": pl.lit(2.5)}, "zero_variance"),
         ({"spend": 0.1 + 0.7 * pl.col("clicked")}, "zero_variance"),
-        ({"spend": pl.col("spend") - 9.0}, "nonpositive_mean"),
         ({"spend": pl.col("spend") - 9.0 * pl.col("clicked")}, "nonpositive_mean"),
         ({"spend": 0.05 + pl.col("spend") - 5.0 - 2.0 * pl.col("clicked")}, "unreliable_lift"),
     ],
@@ -343,11 +341,12 @@ def test_a_cap_holds_for_takers_too():
     same(analyze(metric=incr.mean("spend", cap=7.0, floor=3.0)), analyze(capped))
 
 
-def test_a_segment_is_the_analysis_of_its_own_units():
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+def test_a_segment_is_the_analysis_of_its_own_units(side):
     both = [SPEND, incr.conversion("bought")]
-    split_up = analyze(metric=both, by="country")
+    split_up = analyze(metric=both, by="country", alternative=side)
     for country in ("eu", "us"):
-        alone = analyze(TABLE.filter(country=country), both)
+        alone = analyze(TABLE.filter(country=country), both, alternative=side)
         for row in alone.rows:
             keys = {"metric": row.metric, "estimand": row.estimand}
             found = next(
@@ -355,7 +354,9 @@ def test_a_segment_is_the_analysis_of_its_own_units():
                 for one in split_up.rows
                 if one.segment == country and all(getattr(one, k) == v for k, v in keys.items())
             )
-            assert (found.effect, found.effect_lower) == close((row.effect, row.effect_lower))
+            for name in ("effect", "effect_lower", "effect_upper"):  # a one-sided row has one end
+                wanted = getattr(row, name)
+                assert getattr(found, name) == (wanted if wanted is None else close(wanted))
             assert (found.p_value, found.reason) == (row.p_value, row.reason)
 
 

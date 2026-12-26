@@ -103,7 +103,7 @@ def exact(page: Page, row: "ResultRow") -> Html:
     names = [str(one) for one in keys if one is not None]
     sides = {"greater": "above", "less": "below", "two-sided": "either side of"}
     side = sides.get(row.alternative)  # a statistic of your own may not say
-    margin = words.margin(row.metric)
+    margin = words.margin(row)
     judged = {None: None, True: "yes", False: "no"}[row.selected]
     size = row.extra.get("family_size")
     held = [

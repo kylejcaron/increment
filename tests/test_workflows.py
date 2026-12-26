@@ -749,6 +749,53 @@ def test_ci_ok_fails_a_required_slow_tier_that_did_not_run() -> None:
     assert ci_ok("false", "skipped", "false").returncode == 0
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("comparisons", "changed", "required", "only"),
+    [
+        (True, "increment/a.py", "true", "false"),
+        (False, "increment/a.py", "false", "false"),
+        (True, "docs/a.md", "false", "false"),
+        (True, "pilot/incr/a.py", "true", "true"),
+        (False, "pilot/incr/a.py", "true", "true"),
+    ],
+)
+def test_a_change_to_todays_package_runs_the_comparisons_where_they_are(
+    comparisons: bool, changed: str, required: str, only: str, tmp_path: Path
+) -> None:
+    """The comparisons with `increment/` are on one branch; elsewhere it cannot fail the pilot."""
+    step = next(
+        step
+        for step in yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["changes"][
+            "steps"
+        ]
+        if step.get("id") == "pilot"
+    )
+
+    def commit(path: str, text: str) -> str:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+        _scratch_git(tmp_path, "add", ".")
+        _scratch_git(tmp_path, "commit", "-qm", "Change")
+        return _scratch_git(tmp_path, "rev-parse", "HEAD")
+
+    _scratch_git(tmp_path, "init", "-q")
+    base = commit("README.md", "")
+    if comparisons:
+        base = commit("pilot/tests/test_plain_reference.py", "")
+    head = commit(changed, "x = 1\n")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env=_outside_this_repository()
+        | {"EVENT": "pull_request", "BASE": base, "HEAD": head, "GITHUB_OUTPUT": str(output)},
+        check=True,
+        timeout=30,
+    )
+    assert output.read_text().split() == [f"required={required}", f"only={only}"]
+
+
 def _makefile_recipes() -> dict[str, str]:
     """Recipe text of each Makefile target."""
     recipes: dict[str, str] = {}

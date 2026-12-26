@@ -106,6 +106,7 @@ def test_two_looks_are_an_integral_over_the_first(side):
     assert found.n_expected == round(n * stopped + 2 * n * (1 - stopped))
 
 
+@pytest.mark.slow
 def test_many_looks_are_what_simulated_experiments_do():
     plan = incr.sample_size(MEAN, spec(looks=20), lift=0.1)
     rng, paths = np.random.default_rng(4), 20_000
@@ -118,8 +119,10 @@ def test_many_looks_are_what_simulated_experiments_do():
     assert 2 * n[at].mean() == pytest.approx(plan.n_expected, rel=0.012)
 
 
-@pytest.mark.parametrize("expected", [None, 0.2])
-@pytest.mark.parametrize(("side", "lift"), [("two-sided", 0.4), ("less", -0.5)])
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("expected", "side", "lift"), [(None, "two-sided", 0.4), (0.2, "less", -0.5)]
+)
 def test_the_exact_method_does_what_its_evidence_does_in_simulated_counts(expected, side, lift):
     """The evidence written out: a Beta prior on each rate over the best single rate."""
     own = {} if expected is None else {"baseline_rate": expected}

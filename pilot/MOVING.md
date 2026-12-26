@@ -4,6 +4,8 @@ Every public name of the released package `increment`, with the call that replac
 
 Answers that change on purpose are listed in [DIFFERENCES.md](DIFFERENCES.md). "Not carried" has no counterpart; what to do instead follows it.
 
+Files do not move: a result, a plan, an artifact or a store saved by today's package is not opened here. Analyze the data again, or write today's rows to a table with `result.to_frame()` before the switch.
+
 **`increment`**
 
 | Today | New |

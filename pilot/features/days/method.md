@@ -452,6 +452,8 @@ Moments of a panel source (`moments(metric, grain=)`): `ds`, `experiment_id`, `m
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/days.py`. File names and line counts below are the proposal's.*
+
 `CORE.md` makes days a core file, `days.py`, that hands `reading.py` moments keyed by date. This suits the feature: after §2 a day is a plain comparison. The words are `API.md`'s: `date`, `exposed`, `trend="daily" | "cumulative"`, `days=`, `incr.retention(column, band=)`.
 
 ```

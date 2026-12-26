@@ -446,6 +446,8 @@ Pearson's chi-square for a multinomial and for a 2 × k table; the threshold 5 i
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/health.py`, the arm-size test in `incr/sample_ratio.py`. File names and line counts below are the proposal's.*
+
 It serves three things of `pilot/API.md`: `result.sample_ratio`, the arm-size part of `result.decision`, and `incr.health.check(data, spec)`.
 
 One structure goes from "read the data" to "compute the row", filled by the reader of each unit:

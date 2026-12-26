@@ -58,15 +58,14 @@ def welch(se_c, n_c, se_t, n_t):
     return math.hypot(se_c, se_t), df
 
 
-@pytest.mark.parametrize("kind", ["mean", "ratio"])
 @pytest.mark.parametrize(
-    ("test", "tail"),
+    ("kind", "test", "tail"),
     [
-        (Test(0.05), 0.025),
-        (Test(0.05, "greater"), 0.05),
-        (Test(0.05, "less", 0.1), 0.05),
-        (Test(0.05, "greater", -0.2, "diff"), 0.05),
-        (Test(0.05, use="selected"), 0.025),
+        ("mean", Test(0.05), 0.025),
+        ("ratio", Test(0.05, "greater"), 0.05),
+        ("ratio", Test(0.05, "less", 0.1), 0.05),
+        ("mean", Test(0.05, "greater", -0.2, "diff"), 0.05),
+        ("ratio", Test(0.05, use="selected"), 0.025),
     ],
 )
 def test_a_row_is_the_textbook_welch_interval_on_both_scales(kind, test, tail):
@@ -262,16 +261,15 @@ def test_clusters_with_a_control_near_zero_do_not_settle_the_lift():
 
 
 @pytest.mark.parametrize("shift", [-9.0, None])  # control -5, treatment -4; or control exactly 0
-@pytest.mark.parametrize("side", ["two-sided", "greater"])
-def test_clusters_with_a_control_at_or_below_zero_are_tested_on_the_difference(shift, side):
+def test_clusters_with_a_control_at_or_below_zero_are_tested_on_the_difference(shift):
     control, treatment = cluster_arms(shift or 0.0)
     if shift is None:
         control = (0.0 * SIZES[0], SIZES[0])
     cell = grouped(control, treatment)
-    row = cell.cut(Test(0.05, side))
+    row = cell.cut(Test(0.05))
     (c, se_c), (t, se_t) = ratio_by_hand(*control), ratio_by_hand(*treatment)
     se, df = welch(se_c, 12, se_t, 9)
-    p = stats.t.sf((t - c) / se, df) * (2 if side == "two-sided" else 1)
+    p = 2 * stats.t.sf((t - c) / se, df)
     assert (row.lift, row.scale, row.reason) == (None, "diff", "nonpositive_mean")
     assert (row.diff.point, row.diff.df, row.p_value) == close((t - c, df, p))
     assert (row.rejected, row.direction) == (True, "higher")

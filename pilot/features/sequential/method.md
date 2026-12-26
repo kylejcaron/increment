@@ -409,6 +409,8 @@ Compared for every saved row, with every field of the retained result (`sequenti
 
 ## 14. A proposed clean design
 
+*The proposal from before the unit was built. The unit stands in `incr/sequential/`. File names and line counts below are the proposal's.*
+
 **Two modules**, `incr/sequential/`, one unit with its sizing (sizing's lines are its own note's):
 
 | Module | Does | Lines |

@@ -216,10 +216,21 @@ def _refuse_unknown(field: str, value: str, have: tuple[str, ...]) -> NoReturn:
     refuse("unknown_run", field=field, value=value, allowed=allowed, route=route)
 
 
-def _refuse_taken(experiment: str, run: str) -> NoReturn:
-    reason = f"{experiment!r} has a run of this name, and a kept run never changes"
-    route = "run='<another name>' or without run="
+def _refuse_taken(experiment: str, run: str, empty: Path | None = None) -> NoReturn:
+    if empty is not None:
+        reason = "a save of this name is running, or stopped before it wrote its file"
+        route = f"delete {empty.name!r} if no save is running, or run='<another name>'"
+    else:
+        reason = f"{experiment!r} has a run of this name, and a kept run never changes"
+        route = "run='<another name>' or without run="
     refuse("duplicate_run", field="run", value=run, route=route, reason=reason)
+
+
+def _is_empty(path: Path) -> bool:
+    try:
+        return path.stat().st_size == 0
+    except OSError:
+        return False
 
 
 def _moment(before: object) -> datetime:
@@ -298,7 +309,8 @@ class _Folder:
                 "invalid_option", field="place", value=str(self.path), route=route, reason=reason
             )
         if not added:
-            _refuse_taken(experiment, run)
+            held = self.path / name
+            _refuse_taken(experiment, run, held if _is_empty(held) else None)
 
     def _put(self, name: str, text: str) -> bool:
         """Make a file; False when its name is taken."""
@@ -327,7 +339,10 @@ class _Folder:
         for path in self.path.glob("*@*.json"):
             names = tuple(map(unquote, path.name.removesuffix(".json").split("@")))
             if len(names) == 2 and experiment in (None, names[0]) and run in (None, names[1]):
-                yield Kept(*names, path.read_bytes(), str(path))
+                text = path.read_bytes()
+                # Empty: a save that is running or stopped before it wrote, and holds no run.
+                if text:
+                    yield Kept(*names, text, str(path))
 
 
 class _Warehouse:
