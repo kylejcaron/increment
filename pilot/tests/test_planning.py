@@ -1,0 +1,853 @@
+"""Sizing: values from R, what a size and a smallest lift promise, pilots, and refusals."""
+
+import math
+import pickle
+import sys
+from dataclasses import replace
+from datetime import datetime, timedelta
+from types import ModuleType, SimpleNamespace
+
+import ibis
+import incr
+import numpy as np
+import polars as pl
+import pytest
+from incr import _units, cells
+from incr.compare import compare
+from incr.errors import InvalidArgument, InvalidData, OutOfRange, Unsupported
+from incr.moments import bernoulli
+from incr.planning import Baseline, Plan
+from scipy import optimize, special, stats
+
+SPEND = Baseline.mean(20.0, 20.0)
+CLUSTERS = Baseline.mean(20.0, 20.0, cluster_size=10, icc=0.1, cluster_size_cv=0.5)
+RATIO = Baseline.ratio(
+    numerator_mean=10.0, denominator_mean=4.0, numerator_sd=3.0, denominator_sd=1.0, correlation=0.5
+)
+
+
+def by_hand(baseline, lift, n_control, n_treatment, alpha=0.05, alternative="two-sided"):
+    """The power against a change of a mean that multiplies its values, or lowers each by as much.
+
+    The test rejects once the effect seen is `beyond` of its own errors; that error is the one at the
+    means seen there, where an effect smaller than the truth comes with a noisier small arm.
+    """
+    sides = 2 if alternative == "two-sided" else 1
+    beyond, full = stats.norm.isf(alpha / sides), abs(math.log1p(lift))
+    unit = baseline.variance / baseline.average**2
+    treatment = unit / n_treatment / min(1.0 + lift, 1.0) ** 2
+    control, sign = unit / n_control, 1.0 if lift > 0 else -1.0
+    whole = treatment + control
+
+    def left(short):
+        seen = treatment * math.exp(2.0 * sign * short * treatment / whole)
+        seen += control * math.exp(-2.0 * sign * short * control / whole)
+        return full - short - beyond * math.sqrt(seen)
+
+    away = full / math.sqrt(whole)
+    if left(0.0) > 0.0:
+        away = min(away, beyond + optimize.brentq(left, 0.0, full, xtol=1e-15) / math.sqrt(whole))
+    return stats.norm.cdf(away - beyond) + (sides - 1) * stats.norm.cdf(-away - beyond)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "options"),
+    [
+        (Baseline.mean(1.0, math.sqrt(2.0)), {"lift": 0.2}),
+        (RATIO, {"lift": 0.1}),
+        (SPEND, {"lift": -0.05}),
+        (SPEND, {"lift": 0.05, "alternative": "greater"}),
+        (SPEND, {"lift": -0.05, "alternative": "less"}),
+        (SPEND, {"lift": 0.05, "alpha": 0.01}),
+        (SPEND, {"lift": 0.3, "allocation": {"control": 9, "treatment": 1}}),
+        (SPEND, {"lift": 0.3, "allocation": {"control": 1, "treatment": 9}}),
+    ],
+)
+def test_the_size_the_power_and_the_smallest_lift_of_a_mean(baseline, options):
+    plan = incr.sample_size(baseline, **options)
+    given = {name: options[name] for name in ("alpha", "alternative") if name in options}
+    sizes = {"n_control": plan.n_control, "n_treatment": plan.n_treatment}
+    assert plan.power == pytest.approx(by_hand(baseline, plan.lift, **sizes, **given), abs=1e-9)
+    fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
+    assert plan.power >= 0.8 > fewer.power
+    if options.get("alternative") == "less" or plan.lift > 0:
+        smallest = incr.mde(baseline, **sizes, power=plan.power, **given)
+        assert smallest.lift == pytest.approx(plan.lift, rel=1e-6)
+
+
+# Values worked out in R at fifty digits (cases of the first pilot)
+@pytest.mark.parametrize(
+    ("baseline", "options", "power"),
+    [
+        (SPEND, {"lift": -0.05, "n_control": 6289}, 0.8),
+        (Baseline.conversion(0.3), {"lift": 0.05, "n_control": 20_000}, 0.9014485651148488),
+    ],
+)
+def test_powers(baseline, options, power):
+    plan = incr.power(baseline, **options)
+    assert plan.power == pytest.approx(power, rel=1e-4 if power == 0.8 else 1e-9)
+    assert plan.n_total == plan.n_control + plan.n_treatment
+
+
+def test_a_conversions_smallest_lift_and_the_size_it_is_planned_with():
+    rate = Baseline.conversion(0.3)
+    lift = incr.mde(rate, n_control=20_000).lift
+    assert lift == pytest.approx(0.04306050541159459, rel=1e-6)
+    assert incr.sample_size(Baseline.conversion(0.1), lift=0.05).n_treatment == 57_780
+
+
+@pytest.mark.parametrize(
+    ("baseline", "options"),
+    [
+        (SPEND, {"lift": 0.05}),
+        (SPEND, {"lift": -0.07, "allocation": {"control": 0.3, "treatment": 0.7}}),
+        (CLUSTERS, {"lift": 0.05, "alternative": "greater"}),
+        (replace(SPEND, uptake=0.4, eligible=0.5), {"lift": 0.2}),
+        (replace(CLUSTERS, eligible=0.4, clusters_eligible=0.8), {"lift": 0.1}),
+        (Baseline.conversion(0.2, rho=0.5), {"lift": 0.1}),
+    ],
+)
+def test_one_unit_fewer_is_not_enough(baseline, options):
+    plan = incr.sample_size(baseline, **options, power=0.9)
+    fewer = incr.power(baseline, **options, n_treatment=plan.n_treatment - 1)
+    assert plan.power >= 0.9 > fewer.power
+    shares = options.get("allocation", {"control": 1, "treatment": 1})
+    assert plan.n_control == pytest.approx(
+        plan.n_treatment * shares["control"] / shares["treatment"], abs=1.0
+    )
+
+
+def test_uptake_dilutes_the_lift_and_only_eligible_units_count():
+    whole = incr.sample_size(SPEND, lift=0.05)
+    assert incr.sample_size(replace(SPEND, uptake=0.5), lift=0.1) == replace(whole, lift=0.1)
+    some = incr.sample_size(replace(SPEND, eligible=0.25), lift=0.05)
+    assert abs(some.n_treatment - 4 * whole.n_treatment) <= 4
+    assert (some.eligible_control, some.eligible_treatment) == (whole.n_control,) * 2
+    clusters = incr.sample_size(CLUSTERS, lift=0.05)
+    spread = replace(CLUSTERS, eligible=0.5, clusters_eligible=0.5)  # as large where any are
+    assert abs(incr.sample_size(spread, lift=0.05).n_treatment - 2 * clusters.n_treatment) <= 20
+
+
+def test_units_that_repeat_each_other_count_for_less():
+    # Kish: 1 + ((1 + 0.5^2) 10 - 1) 0.1 = 2.15 times the variance of 400
+    assert CLUSTERS.effective_variance == pytest.approx(860.0)
+    needed = incr.sample_size(CLUSTERS, lift=0.05).n_treatment
+    assert needed == pytest.approx(2.15 * incr.sample_size(SPEND, lift=0.05).n_treatment, rel=2e-3)
+
+
+def test_a_size_says_when_the_error_set_it():
+    noisy = Baseline.mean(1.0, 10.0)
+    plan = incr.sample_size(noisy, lift=4.0)
+    assert plan.set_by == "error"
+    assert plan.n_control == 801  # the first with an error below one half: 100 (2 / n) < 0.25
+    assert incr.power(noisy, lift=4.0, n_control=800).power > 0.8
+    assert incr.sample_size(noisy, lift=0.4).set_by is None
+    # Only some take it up: the analysis then reports the effect of the assignment, however noisy.
+    assert incr.sample_size(replace(noisy, uptake=0.99), lift=4.0).set_by is None
+
+
+def test_the_arm_left_out_is_rounded_up():
+    shares = {"control": 0.3, "treatment": 0.7}
+    one = incr.power(SPEND, lift=0.1, n_treatment=100, allocation=shares)
+    other = incr.power(SPEND, lift=0.1, n_control=100, allocation=shares)
+    assert (one.n_control, other.n_treatment) == (43, 234)
+    shares = {"control": 0.5, "treatment": 0.2}  # 1000 (0.2 / 0.7) / (0.5 / 0.7) is 400, not 401
+    assert incr.power(SPEND, lift=0.1, n_control=1000, allocation=shares).n_treatment == 400
+    clusters = incr.power(CLUSTERS, lift=0.1, n_control=41, n_treatment=44)
+    assert (clusters.clusters_control, clusters.clusters_treatment) == (5, 5)
+
+
+def test_a_smallest_lift_beside_a_margin_is_from_control():
+    spec = incr.Spec(metrics=[incr.mean("y", better="higher", margin_lift=0.2)])
+    baseline = replace(SPEND, uptake=0.5)
+    plan = incr.mde(baseline, spec, n_control=5000)
+    assert -0.4 < plan.lift < 0.0  # the margin is 0.4 among the half that take up
+    at, nearer = (
+        incr.power(baseline, spec, lift=lift, n_control=5000)
+        for lift in (plan.lift, plan.lift - 1e-9)
+    )
+    assert at.power == plan.power >= 0.8 > nearer.power
+
+
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+@pytest.mark.parametrize("baseline", [SPEND, CLUSTERS, RATIO, Baseline.conversion(0.2, rho=0.5)])
+def test_a_smallest_lift_has_the_power_and_a_smaller_one_has_not(baseline, side):
+    given = {"n_control": 900, "n_treatment": 600, "alternative": side}
+    plan = incr.mde(baseline, power=0.7, **given)
+    nearer = incr.power(baseline, lift=plan.lift * (1 - 1e-9), **given)
+    assert incr.power(baseline, lift=plan.lift, **given).power == plan.power
+    assert plan.power >= 0.7 > nearer.power
+    assert (plan.lift < 0) == (side == "less")
+
+
+@pytest.mark.parametrize(("alpha", "lift"), [(0.05, 0.4), (0.001, 0.9), (1e-6, 8.0)])
+@pytest.mark.parametrize("clusters", [2, 3])
+def test_few_clusters_use_the_t_distribution(clusters, alpha, lift):
+    baseline = Baseline.mean(10.0, 1.0, cluster_size=5, icc=0.0)
+    baseline = replace(baseline, kind="conversion", average=0.1, variance=0.09)
+    df, n = clusters - 1, clusters * 5
+    plan = incr.power(baseline, lift=lift, n_control=n, alpha=alpha, alternative="greater")
+    treated = 0.1 * (1.0 + lift)
+    error = math.sqrt((0.9 / 0.1 + (1.0 - treated) / treated) / n)
+    t, away = stats.t.isf(alpha, df), math.log1p(lift) / error
+    if df == 1:  # by Owen's function
+        across = away / math.hypot(1.0, t)
+        expected = special.ndtr(across) - 2.0 * special.owens_t(across, t)
+    else:
+        part = t / math.sqrt(2.0 + t * t)
+        expected = special.ndtr(away) - part * math.exp(-(away**2) / (2 + t * t)) * special.ndtr(
+            away * part
+        )
+    assert plan.power == pytest.approx(expected, rel=1e-8)
+    assert (plan.clusters_control, plan.clusters_treatment) == (clusters, clusters)
+
+
+# Conversions decided from their counts
+
+
+@pytest.mark.parametrize(
+    ("side", "margin", "n_control", "n_treatment"),
+    [("two-sided", None, 14, 11), ("less", 0.3, 12, 16), ("greater", None, 9, 13)],
+)
+def test_a_conversions_power_is_the_chance_that_the_analysis_rejects(
+    side, margin, n_control, n_treatment
+):
+    role = {} if margin is None else {"margin_lift": margin, "better": "lower"}
+    spec = incr.Spec(
+        metrics=[incr.conversion("y", **role)], alternative=side if margin is None else "two-sided"
+    )
+    lift = 1.6 if side != "less" else -0.8
+    test, expected = cells.Test(0.05, side, margin or 0.0), 0.0
+    for x_c in range(n_control + 1):
+        for x_t in range(n_treatment + 1):
+            arms = bernoulli("y", n_control, x_c), bernoulli("y", n_treatment, x_t)
+            if compare(cells.Key("y", "t"), "conversion", *arms).cut(test).rejected:
+                chance = stats.binom.pmf(x_c, n_control, 0.35)
+                expected += chance * stats.binom.pmf(x_t, n_treatment, 0.35 * (1 + lift))
+    sizes = {"n_control": n_control, "n_treatment": n_treatment}
+    plan = incr.power(Baseline.conversion(0.35), spec, lift=lift, **sizes)
+    assert plan.power == pytest.approx(expected, abs=1e-9)
+
+
+def test_a_conversion_is_sized_for_the_test_its_counts_will_get():
+    rate = Baseline.conversion(0.1)
+    plan = incr.sample_size(rate, lift=0.1)
+    assert plan.n_treatment == 15_597
+    small = incr.sample_size(rate, lift=1.0)
+    some = incr.sample_size(replace(rate, eligible=0.335), lift=1.0)
+    assert some.eligible_treatment == pytest.approx(small.n_treatment, abs=3)
+    fewer = incr.power(rate, lift=1.0, n_control=small.n_control - 1)
+    assert small.power >= 0.8 > fewer.power
+
+
+@pytest.mark.parametrize(
+    ("rate", "n", "side"),
+    [
+        (0.06, 12_600, "two-sided"),
+        (0.5, 3000, "two-sided"),
+        (0.001, 2000, "greater"),
+        (0.02, 800, "less"),
+        (0.3, 1_000_000, "two-sided"),
+    ],
+)
+def test_a_smallest_lift_is_found_wherever_a_power_is(rate, n, side):
+    """Some counts are left out of a power here, and which ones changes with the lift."""
+    given = {"n_control": n, "alternative": side}
+    baseline = Baseline.conversion(rate)
+    if side == "less":  # so few convert that not even none at all would be told apart
+        assert incr.power(baseline, lift=-0.999999, **given).power < 0.99
+        with pytest.raises(OutOfRange, match="unattainable"):
+            incr.mde(baseline, power=0.99, **given)
+        given["power"] = 0.5
+    plan = incr.mde(baseline, **given)
+    target, sizes = given.pop("power", 0.8), given
+    assert incr.power(baseline, lift=plan.lift, **sizes).power >= target
+    nearer = plan.lift - math.copysign(1e-5 * (1 + abs(plan.lift)), plan.lift)
+    assert incr.power(baseline, lift=nearer, **sizes).power < target
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("rate", [0.001, 0.005, 0.01, 0.05, 0.06, 0.1, 0.2, 0.5])
+def test_a_smallest_lift_is_found_at_every_size(rate):
+    baseline = Baseline.conversion(rate)
+    for n in (100, 300, 1000, 3000, 5000, 10_000, 12_600, 15_000, 40_000, 80_000, 300_000):
+        lift = incr.mde(baseline, n_control=n).lift
+        assert incr.power(baseline, lift=lift, n_control=n).power >= 0.8, n
+
+
+def test_a_total_is_divided_among_all_arms():
+    pair = incr.mde(SPEND, n_total=25_201)
+    assert (pair.n_control, pair.n_treatment, pair.n_total) == (12_601, 12_600, 25_201)
+    assert incr.mde(SPEND, n_control=12_601, n_treatment=12_600) == pair
+    design = incr.Randomized(allocation={"c": 0.5, "s": 0.2, "t": 0.3})
+    spec = incr.Spec(control="c", design=design, metrics=[incr.mean("y", role="primary")])
+    plan = incr.power(SPEND, spec, lift=0.1, n_total=10_001)
+    assert (plan.n_control, plan.n_treatment, plan.other_arms) == (5001, 2000, {"t": 3000})
+    assert plan.n_total == 10_001
+    shares = {"control": 0.9, "treatment": 0.1}
+    assert incr.power(SPEND, lift=0.1, n_total=1000, allocation=shares).n_treatment == 100
+
+
+def test_a_conversions_smallest_lift_has_the_power():
+    rate = Baseline.conversion(0.3)
+    plan = incr.mde(rate, n_control=150)
+    assert incr.power(rate, lift=plan.lift, n_control=150).power >= 0.8
+    nearer = incr.power(rate, lift=plan.lift - 1e-6, n_control=150)
+    assert nearer.power < 0.8
+
+
+def test_a_very_rare_conversion_is_sized_by_its_counts():
+    """Beyond a thousand million units the exact test has no answer: all counts must be large."""
+    plan = incr.sample_size(Baseline.conversion(1e-7), lift=0.2)
+    assert plan.set_by == "counts" and plan.n_control > 10**9
+    assert incr.sample_size(Baseline.conversion(0.02), lift=1.0).set_by is None
+
+
+def test_a_count_that_can_be_small_is_not_planned_by_formula():
+    """One in 30,000 such experiments has a count too small for the usual test, which moves the power
+    of the formula, 0.40860, by the sum over the counts that `increment` gives.
+    """
+    plan = incr.power(Baseline.conversion(0.05), lift=0.05, n_control=46_500)
+    assert plan.power == pytest.approx(0.40801748, abs=1e-6)
+
+
+# With a spec
+
+
+def test_a_metric_is_sized_for_its_role():
+    spec = incr.Spec(
+        control="c",
+        design=incr.Randomized(allocation={"c": 0.5, "s": 0.2, "t": 0.3}),
+        metrics=[
+            incr.mean("a", role="primary", better="higher"),
+            incr.mean("b", role="guardrail", better="higher", margin_lift=0.05),
+            incr.mean("d", role="secondary"),
+            incr.mean("e", role="secondary"),
+            incr.mean("f"),
+        ],
+    )
+    pair = {"control": 0.5, "treatment": 0.2}  # the smaller treatment arm
+    for name, alpha in (("a", 0.025), ("d", 0.025), ("f", 0.05)):
+        plan = incr.sample_size(SPEND, spec, metric=name, lift=0.04)
+        alone = incr.sample_size(SPEND, lift=0.04, alpha=alpha, allocation=pair)
+        rest = {"t": math.ceil(1.5 * alone.n_treatment)}
+        assert plan == replace(alone, arm="s", other_arms=rest)
+        assert plan.n_total == plan.n_control + plan.n_treatment + rest["t"]
+        assert f"arm='s', other_arms={rest}, n_total={plan.n_total}" in repr(plan)
+    guard = incr.sample_size(SPEND, spec, metric="b", lift=0.0)
+    assert (guard.alpha, guard.alternative, guard.margin_lift) == (0.05, "greater", 0.05)
+    assert "margin_lift=0.05" in repr(guard)
+    # From -5% to 0 is as far as a lift of 1 / 0.95 - 1 from no margin, but for control's variance.
+    z = special.ndtri(0.95) + special.ndtri(0.8)
+    expected = (z / math.log(1 / 0.95)) ** 2 * (1 + 0.2 / 0.5)
+    # A small treatment arm that falls short is noisier still, which costs another one per cent.
+    assert expected < guard.n_treatment < 1.02 * expected
+    assert incr.mde(SPEND, spec, metric="b", n_control=2000).lift > -0.05
+
+
+def test_a_unit_answers_for_its_own_baseline(monkeypatch):
+    unit = ModuleType("unit_of_a_test")
+
+    def solve(request):
+        asked = request.diff, request.cycles, request.test.level
+        return request.question, *asked, *request.baseline.answer
+
+    def baseline(data, metric, spec):
+        answer = data, metric.name, spec.design.kind
+        return SimpleNamespace(kind="staggered", answer=answer, treatments=("s", "t"))
+
+    unit.solve, unit.baseline = solve, baseline
+    monkeypatch.setitem(sys.modules, "unit_of_a_test", unit)
+    monkeypatch.setitem(_units.UNITS, "staggered", "unit_of_a_test")
+    design = SimpleNamespace(kind="staggered")
+    found = Baseline.from_data("table", incr.mean("y"), design=design)
+    diffs, own = {"s": 1.0, "t": 2.0}, ("table", "y", "staggered")
+    assert incr.sample_size(found, diff=diffs, cycles=[4, 8]) == ("size", diffs, [4, 8], 0.05, *own)
+    spec = incr.Spec(metrics=[incr.mean("y", role="primary")])
+    assert incr.power(found, spec, diff=2.0) == ("power", 2.0, None, 0.025, *own)
+    with pytest.raises(Unsupported, match="units="):
+        incr.mde(found, n_control=10)
+
+
+# From data
+
+
+REVENUE = incr.mean("y", role="primary", better="higher")
+
+
+@pytest.mark.parametrize(
+    ("read", "used"),
+    [
+        (incr.mean("y", cap=9), REVENUE),
+        (incr.mean("y"), incr.mean("y", cap=9)),
+        (incr.mean("y", floor=6), REVENUE),
+        (incr.mean("x", name="y"), REVENUE),
+        (incr.ratio("y", "w", name="y"), REVENUE),
+        (incr.ratio("y", "w"), incr.ratio("y", "x")),
+        (incr.conversion("won"), incr.mean("won")),
+        (incr.mean("y", missing="zero"), incr.mean("y", missing="skip")),
+        (incr.mean("y", covariate="x"), incr.mean("y", covariate="w")),
+        (incr.mean("y", covariate="x"), REVENUE),
+        (incr.quantile("y", 0.5), REVENUE),
+        (incr.quantile("y", 0.5), incr.quantile("y", 0.9)),
+    ],
+)
+def test_a_baseline_sizes_only_the_metric_it_was_read_from(read, used, pilot):
+    baseline = Baseline.from_data(pilot, read)
+    spec = incr.Spec(metrics=[used])
+    for ask in (incr.sample_size, incr.power):
+        sizes = {} if ask is incr.sample_size else {"n_control": 500}
+        with pytest.raises(InvalidArgument) as refused:
+            ask(baseline, spec, lift=0.04, **sizes)
+        assert (refused.value.code, refused.value.field) == ("conflicting_option", "baseline")
+        columns = [repr(column) for column in (*read.measured, *used.measured)]
+        assert all(column in str(refused.value) for column in columns)
+    assert "from_data(" in refused.value.route
+    right = Baseline.from_data(pilot, used)  # what the route says
+    assert incr.power(right, spec, lift=0.04, n_control=500).power > 0.0
+
+
+@pytest.mark.parametrize(
+    ("read", "used"),
+    [
+        (incr.mean("y"), incr.mean("y", name="spend", role="secondary", better="lower")),
+        (incr.mean("y"), incr.mean("y", role="guardrail", better="higher", margin_lift=0.1)),
+        (incr.mean("y"), incr.mean("y", missing="skip")),  # the pilot had no gaps to fill
+        (incr.mean("y"), incr.mean("y", covariate="x")),  # a larger size than is needed
+        (incr.conversion("won"), incr.conversion("won", method="exact")),
+    ],
+)
+def test_a_role_a_name_or_a_rule_without_effect_is_no_other_metric(read, used, pilot):
+    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    spec, lift = incr.Spec(metrics=[used]), 0.04 if used.better != "lower" else -0.04
+    plans = [
+        incr.power(Baseline.from_data(data, read), spec, lift=lift, n_control=500)
+        for data in (pilot, stored)
+    ]
+    assert plans[0].power == pytest.approx(plans[1].power, rel=1e-9)
+    typed = Baseline.conversion(0.3) if read.kind == "conversion" else SPEND
+    assert incr.power(typed, spec, lift=lift, n_control=500).power > 0.0
+
+
+@pytest.fixture(scope="module")
+def pilot():
+    rng = np.random.default_rng(5)
+    n = 400
+    before = rng.normal(5.0, 2.0, n)
+    store = np.sort(rng.integers(0, 40, n))
+    return pl.DataFrame(
+        {
+            "arm": np.where(store % 2, "control", np.where(store % 4, "a", "b")),
+            "y": before + rng.normal(4.0, 2.0, n) + rng.normal(0.0, 1.0, 40)[store],
+            "w": rng.integers(1, 5, n),
+            "x": before,
+            "won": rng.random(n) < 0.3,
+            "store": store,
+        }
+    )
+
+
+def raised(variance, df):
+    return variance * df / stats.chi2.isf(0.8, df)
+
+
+def test_a_baseline_from_past_units(pilot):
+    y, x, w = (pilot[name].to_numpy() for name in "yxw")
+    found = Baseline.from_data(pilot, incr.mean("y", covariate="x"))
+    assert found.average == pytest.approx(y.mean())
+    assert found.variance == pytest.approx(raised(y.var(ddof=1), 399))
+    assert found.rho**2 == pytest.approx(1 - (1 - np.corrcoef(y, x)[0, 1] ** 2) * 399 / 398)
+    ratio = Baseline.from_data(pilot, incr.ratio("y", "w"))
+    residual = (y - y.mean() / w.mean() * w) / w.mean()
+    assert ratio.average == pytest.approx(y.mean() / w.mean())
+    assert ratio.variance == pytest.approx(raised(residual.var(ddof=1), 399))
+    assert Baseline.from_data(pilot, incr.conversion("won")).kind == "conversion"
+
+
+def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
+    metric = incr.mean("y", covariate="x")
+    arms = {"arm": "arm", "control": "control"}
+    found = Baseline.from_data(pilot, metric, **arms)
+    held = {arm: pilot.filter(pl.col("arm") == arm) for arm in ("control", "a", "b")}
+    top = sum(np.cov(one["y"], one["x"])[0, 1] / len(one) for one in held.values())
+    slope = top / sum(one["x"].var() / len(one) for one in held.values())  # of every arm
+    y, x = held["control"]["y"].to_numpy(), held["control"]["x"].to_numpy()
+    left = (y - slope * x).var(ddof=1) / y.var(ddof=1)
+    assert found.average == pytest.approx(y.mean())
+    n = len(y)
+    assert found.rho == pytest.approx(math.sqrt(1 - left * (n - 1) / (n - 2)))
+    summary = incr.summarize(pilot, metrics=[metric], **arms)
+    tables = [pilot.sample(fraction=1.0, shuffle=True, seed=3), pilot.to_pandas(), pilot.to_arrow()]
+    for data in tables:
+        assert Baseline.from_data(data, metric, **arms) == found
+    from_sums = Baseline.from_data(summary, metric, **arms)  # which do not say how skewed units are
+    assert replace(from_sums, pilot=None) == replace(found, pilot=None)
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.parametrize(
+    ("metric", "options"),
+    [
+        (incr.mean("y"), {}),
+        (incr.mean("y", covariate="x"), {"arm": "arm", "control": "control"}),
+        (incr.ratio("y", "w"), {"arm": "arm", "control": "a"}),
+        (incr.conversion("won"), {}),
+        (incr.quantile("y", 0.5), {"arm": "arm", "control": "b"}),
+        (incr.quantile("y", 0.5), {}),
+        (incr.mean("y"), {"design": incr.Randomized(cluster="store")}),
+        (
+            incr.mean("y"),
+            {"arm": "two", "control": "no", "design": incr.Encouragement(uptake="took")},
+        ),
+    ],
+)
+def test_a_table_in_a_warehouse_gives_the_baseline_of_its_rows(metric, options, pilot):
+    row = pl.int_range(pl.len())
+    pilot = pilot.with_columns(
+        two=pl.when(row % 2 == 0).then(pl.lit("yes")).otherwise(pl.lit("no")), took=row % 4 != 1
+    )
+    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    found = Baseline.from_data(stored, metric, **options)
+    expected = Baseline.from_data(pilot, metric, **options)
+    lift = {"n_control": 5000}
+    assert incr.mde(found, **lift).lift == pytest.approx(incr.mde(expected, **lift).lift, rel=1e-9)
+    assert found.eligible == expected.eligible == 1.0
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
+    """Sizes count assigned units; what is measured is those whose trigger fired."""
+    units = pilot.with_columns(
+        id=pl.int_range(pl.len()),
+        shop=pl.format("{}{}", "arm", "store"),
+        seen=pl.int_range(pl.len()) % 5 < 2,
+        at=datetime(2025, 3, 1),
+    )
+    some = units.filter("seen")
+    con = ibis.duckdb.connect()
+    log = con.create_table("log", units.select("id", "arm", "shop", "at").to_arrow())
+    other = pl.DataFrame({"id": [-1], "y": [0.0], "ts": [datetime(2025, 3, 9)]})  # the last day
+    shown = pl.concat([some.select("id", ts=datetime(2025, 3, 2)), other.drop("y")])
+    paid = pl.concat([some.select("id", "y", ts=datetime(2025, 3, 3)), other])
+    shown = con.create_table("shown", shown.to_arrow())
+    paid = con.create_table("paid", paid.to_arrow())
+    data = incr.Exposures(
+        log,
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-09",
+        measures={"y": incr.measure.total(incr.measure.Events(paid, time="ts"), "y")},
+        trigger=incr.measure.occurred(incr.measure.Events(shown, time="ts")),
+    )
+    mean, median, by_shop = incr.mean("y"), incr.quantile("y", 0.5), incr.Randomized(cluster="shop")
+    control, picked = (one.filter(arm="control") for one in (units, some))
+    share = len(picked) / len(control)
+    for metric, design in ((mean, None), (median, None), (mean, by_shop)):
+        found = Baseline.from_data(data, metric, control="control", design=design)
+        alone = Baseline.from_data(some, metric, arm="arm", control="control", design=design)
+        assert found.eligible == pytest.approx(share)
+        assigned, analysed = (incr.sample_size(one, lift=0.5).n_control for one in (found, alone))
+        assert assigned * share == pytest.approx(analysed, abs=2)
+    shops, picked_in = control["shop"].n_unique(), picked["shop"].n_unique()
+    assert (found.cluster_size, found.clusters_eligible) == pytest.approx(
+        (len(control) / shops, picked_in / shops)
+    )
+    given = {"control": "control"}
+    summary = incr.summarize(data, metrics=[mean], **given)
+    from_sums, from_log = (Baseline.from_data(one, mean, **given) for one in (summary, data))
+    assert from_sums.eligible == pytest.approx(share)
+    assert from_sums.variance == pytest.approx(from_log.variance)
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
+    """Four units of ten buy, and half of the units have not had five days to do so."""
+    n, start = 1000, datetime(2025, 3, 1)
+    unit = np.arange(n)
+    at = [start if early else datetime(2025, 3, 8) for early in unit // 10 % 2 == 0]
+    users = pl.DataFrame({"id": unit, "arm": np.where(unit % 4 < 2, "c", "t"), "at": at})
+    buyers = unit % 10 < 4
+    bought = [one + timedelta(hours=30) for one in users.filter(buyers)["at"]]
+    sales = pl.DataFrame({"id": unit[buyers], "paid": 5.0 + unit[buyers] % 7, "ts": bought})
+    took = users.filter((unit % 5 == 0) | ((unit % 4 >= 2) & (unit % 5 < 4)))
+    con = ibis.duckdb.connect()
+    events = incr.measure.Events(con.create_table("sales", sales.to_arrow()), time="ts")
+    opened = con.create_table("opened", took.select("id", ts=pl.col("at").dt.offset_by("1h")))
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-09",
+        measures={
+            "order": incr.measure.average(events, "paid", days=5),
+            "spend": incr.measure.total(events, "paid", days=5),
+            "opened": incr.measure.occurred(incr.measure.Events(opened, time="ts")),
+        },
+    )
+    order = incr.mean("order")
+    found = Baseline.from_data(data, order, control="c")
+    # Control's units in time are 300 of 500, those that end in 0, 1, 4, 5, 8 or 9: a third buy.
+    assert (found.eligible, found.pilot.units) == (pytest.approx(1 / 3), 100)
+    assert Baseline.from_data(data, incr.mean("spend"), control="c").eligible == 1.0
+    incr.summarize(data, metrics=[order], control="c").save(tmp_path / "s.json")
+    saved = Baseline.from_data(incr.load(tmp_path / "s.json"), order, control="c")
+    assert replace(saved, pilot=None).eligible == found.eligible
+    design = incr.Encouragement(uptake="opened", uptake_days=2)
+    encouraged = Baseline.from_data(data, incr.mean("spend"), control="c", design=design)
+    assert encouraged.uptake == pytest.approx(1.0 - 1 / 3)  # those in 0 and 5 of control, and all
+
+
+def test_a_baseline_from_clusters(pilot):
+    design = incr.Randomized(cluster="store")
+    found = Baseline.from_data(pilot, incr.mean("y"), design=design)
+    groups = [one["y"].to_numpy() for _, one in pilot.group_by("store")]
+    sizes, k = np.array([len(one) for one in groups]), len(groups)
+    f = stats.f_oneway(*groups).statistic  # the two mean squares, one over the other
+    typical = (400 - (sizes**2).sum() / 400) / (k - 1)
+    assert found.icc == pytest.approx((f - 1) / (f - 1 + typical))
+    assert found.cluster_size == pytest.approx(sizes.mean())
+    assert found.cluster_size_cv == pytest.approx(sizes.std() / sizes.mean())
+    assert found.variance == pytest.approx(raised(pilot["y"].var(), k - 1))
+    far = pilot.with_columns(y=pl.col("y") + 1e8)
+    moved = Baseline.from_data(far, incr.mean("y"), design=design)
+    assert (moved.icc, moved.variance) == pytest.approx((found.icc, found.variance), rel=1e-6)
+
+
+@pytest.mark.parametrize(("stores", "codes"), [(13, ["small_pilot"]), (30, [])])
+def test_a_plan_from_few_clusters_says_how_far_off_it_can_be(stores, codes):
+    rng = np.random.default_rng(4)
+    store = np.repeat(np.arange(stores), 40)
+    y = 20.0 + rng.normal(0.0, 3.0, stores)[store] + rng.normal(0.0, 8.0, len(store))
+    pilot = pl.DataFrame({"store": store, "y": y})
+    found = Baseline.from_data(pilot, incr.mean("y"), design=incr.Randomized(cluster="store"))
+    assert f"sd={math.sqrt(found.variance):.6g} ({y.std(ddof=1):.6g} measured)" in repr(found)
+    plan = incr.sample_size(found, lift=0.1)
+    assert [note.code for note in plan.notes] == codes
+    if codes:  # the variance is planned as its upper bound at 80%
+        details, at = plan.notes[0].details, stats.chi2(stores - 1).ppf
+        ends = at(0.2) / at(0.9), at(0.2) / at(0.1)
+        assert (details["least"], details["most"]) == pytest.approx(ends)
+
+
+def test_units_without_a_value_are_assigned_all_the_same():
+    """A store of ten lacks half of its values, another all of them."""
+    rng = np.random.default_rng(8)
+    store = np.repeat(np.arange(40), 10)
+    y = np.where((store % 2 == 0) & (np.arange(400) % 2 == 0), np.nan, rng.normal(20, 5, 400))
+    y[store < 8] = np.nan
+    pilot = pl.DataFrame({"store": store, "y": y}).with_columns(pl.col("y").fill_nan(None))
+    metric, known = incr.mean("y", missing="skip"), np.isfinite(y)
+    by_unit = Baseline.from_data(pilot, metric)
+    assert by_unit.eligible == pytest.approx(known.mean())
+    plan = incr.sample_size(by_unit, lift=0.1)
+    assert plan.eligible_control == pytest.approx(plan.n_control * known.mean(), abs=1)
+    assert Baseline.from_data(pilot.filter(known), incr.mean("y")).eligible == 1.0
+    found = Baseline.from_data(pilot, metric, design=incr.Randomized(cluster="store"))
+    assert (found.eligible, found.clusters_eligible) == pytest.approx((known.mean(), 32 / 40))
+    assert found.cluster_size == pytest.approx(10.0)
+    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    assert Baseline.from_data(stored, metric).eligible == pytest.approx(known.mean())
+
+
+def test_a_ratio_of_clusters_is_as_alike_as_its_scores(pilot):
+    """The numerator differs between stores by their size alone, which the ratio takes out."""
+    rng = np.random.default_rng(9)
+    store = np.repeat(np.arange(40), 25)
+    w = 1.0 + store % 5
+    table = pl.DataFrame({"store": store, "w": w, "y": 3.0 * w + rng.normal(0.0, 1.0, len(w))})
+    design = incr.Randomized(cluster="store")
+    assert Baseline.from_data(table, incr.mean("y"), design=design).icc > 0.5
+    assert Baseline.from_data(table, incr.ratio("y", "w"), design=design).icc < 0.05
+
+
+@pytest.mark.parametrize(
+    ("draw", "n", "noted"),
+    [
+        (lambda rng, n: rng.normal(20.0, 5.0, n), 20, True),
+        (lambda rng, n: rng.normal(20.0, 5.0, n), 400, False),
+        (lambda rng, n: np.exp(special.ndtri((np.arange(n) + 0.5) / n)), 100, True),
+        (lambda rng, n: (rng.random(n) < 0.05) * rng.lognormal(0.0, 1.0, n), 1000, True),
+        (lambda rng, n: (rng.random(n) < 0.05) * rng.lognormal(0.0, 1.0, n), 60_000, False),
+    ],
+)
+def test_a_plan_says_what_it_rests_on_and_when_that_is_too_little(draw, n, noted):
+    """Few units, or a thousand of whom few spend anything, tell the size badly."""
+    past = pl.DataFrame({"y": draw(np.random.default_rng(6), n)})
+    plan = incr.sample_size(Baseline.from_data(past, incr.mean("y")), lift=0.1)
+    assert plan.pilot_units == n and f"pilot_units={n}" in repr(plan)
+    assert [note.code for note in plan.notes] == ["small_pilot"] * noted
+    if noted:
+        assert plan.notes[0].details["least"] < 1.0 < plan.notes[0].details["most"]
+
+
+def test_a_rate_is_known_as_well_as_its_events_are_many():
+    codes = {}
+    for n in (200, 20_000):
+        past = pl.DataFrame({"won": np.arange(n) % 33 == 0})
+        plan = incr.sample_size(Baseline.from_data(past, incr.conversion("won")), lift=0.2)
+        codes[n] = [note.code for note in plan.notes]
+    assert codes == {200: ["small_pilot"], 20_000: []}
+
+
+def test_a_covariate_of_noise_gains_nothing():
+    rng = np.random.default_rng(12)
+    gains = []
+    for _ in range(200):
+        table = pl.DataFrame({"y": rng.normal(20.0, 5.0, 12), "x": rng.normal(size=12)})
+        gains.append(Baseline.from_data(table, incr.mean("y", covariate="x")).rho ** 2)
+    assert np.median(gains) == 0.0 and np.mean(gains) < 0.08
+
+
+def test_uptake_is_what_the_encouragement_adds():
+    table = pl.DataFrame(
+        {
+            "arm": ["c"] * 10 + ["t"] * 20,
+            "took": [1] * 2 + [0] * 8 + [1] * 14 + [0] * 6,
+            "y": [1.0, 2.0] * 15,
+        }
+    )
+    design = incr.Encouragement(uptake="took")
+    found = Baseline.from_data(table, incr.mean("y"), arm="arm", control="c", design=design)
+    assert found.uptake == pytest.approx(0.5)
+
+
+# Refusals
+
+RATE = Baseline.conversion(0.8)
+TABLE = pl.DataFrame(
+    {
+        "y": [1.0, 2.0, 4.0] * 4,
+        "same": [1.0] * 12,
+        "g": range(12),
+        "x": [2.0, 4.0, 8.0] * 4,
+    }
+)
+SPEC = incr.Spec(metrics=[incr.mean("y"), incr.mean("z", margin_diff=1.0, better="higher")])
+STORES = incr.Randomized(cluster="g")
+
+
+def ratio(**given):
+    names = ("numerator_mean", "denominator_mean", "numerator_sd", "denominator_sd")
+    return Baseline.ratio(**dict.fromkeys(names, 1.0) | {"correlation": 0.0} | given)
+
+
+def size(baseline=SPEND, *spec, lift=0.05, **options):
+    return incr.sample_size(baseline, *spec, lift=lift, **options)
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "field", "route"),
+    [
+        (lambda: Baseline.mean(-1.0, 1.0), OutOfRange, "mean", "mean="),
+        (lambda: Baseline.mean(1.0, 0.0), OutOfRange, "sd", "sd="),
+        (lambda: Baseline.conversion(1.0), OutOfRange, "rate", "rate="),
+        (lambda: ratio(denominator_mean=0.0), OutOfRange, "denominator_mean", "="),
+        (lambda: ratio(correlation=1.0), OutOfRange, "correlation", "below 1"),
+        (lambda: Baseline.mean(1.0, 1.0, rho=1.0), OutOfRange, "rho", "below 1"),
+        (lambda: Baseline.mean(1.0, 1.0, uptake=0.0), OutOfRange, "uptake", "above 0"),
+        (lambda: Baseline.mean(1.0, 1.0, icc=0.1), InvalidArgument, "cluster_size", "without icc="),
+        (lambda: replace(CLUSTERS, rho=0.5), Unsupported, "rho", "without rho="),
+        (lambda: replace(CLUSTERS, eligible=0.5), Unsupported, "eligible", "from_data"),
+        (lambda: Baseline.mean(1.0, 1.0, sigma=2.0), InvalidArgument, "sigma", "without sigma="),
+        (lambda: size(lift=-1.0), OutOfRange, "lift", "above -1"),
+        (lambda: size(lift=0.0), InvalidArgument, "lift", "other than 0"),
+        (lambda: size(alternative="less"), InvalidArgument, "lift", "below 0"),
+        (lambda: size(RATE, lift=0.2500001), OutOfRange, "lift", "at most 0.25"),
+        (lambda: size(lift=None), InvalidArgument, "lift", "lift="),
+        (lambda: size(diff=2.0), InvalidArgument, "lift", "without diff="),
+        (lambda: size(lift=None, diff=-20.0), OutOfRange, "diff", "above -20"),
+        (lambda: size(allocation={"a": 1, "b": 1}), InvalidArgument, "allocation", "'control'"),
+        (lambda: size(SPEND, SPEC), InvalidArgument, "metric", "'y'"),
+        (lambda: size(SPEND, SPEC, metric="q"), InvalidArgument, "metric", "'y'"),
+        (lambda: size(SPEND, SPEC, metric="z"), Unsupported, "margin_diff", "margin_lift=0.05"),
+        (lambda: size(replace(SPEND, rho=0.5), SPEC, metric="y"), InvalidArgument, "rho", "covar"),
+        (lambda: size(CLUSTERS, SPEC, metric="y"), InvalidArgument, "cluster_size", "Randomized"),
+        (lambda: size(SPEND, SPEC.replace(by="k"), metric="y"), Unsupported, "by", "replace(by="),
+        (lambda: size(cycles=4), Unsupported, "cycles", "n_control="),
+        (lambda: incr.power(SPEND, lift=0.1), InvalidArgument, "n_control", "n_total="),
+        (lambda: incr.mde(SPEND, n_total=3), OutOfRange, "n_total", "n_total="),
+        (lambda: incr.mde(SPEND, n_total=90, n_control=9), InvalidArgument, "n_total", "without"),
+        (lambda: incr.power(SPEND, lift=0.1, n_control=1), OutOfRange, "n_control", "n_control=2"),
+        (
+            lambda: Baseline.from_data(
+                pl.DataFrame({"y": [1.0, 2.0]}),
+                incr.mean("y"),
+                design=incr.Randomized(allocation={"a": 1, "b": 1}),
+            ),
+            InvalidArgument,
+            "arm",
+            "and control=",
+        ),
+        (lambda: incr.power(CLUSTERS, lift=0.1, n_control=9), InvalidData, "n_control", "clusters"),
+        (lambda: incr.mde(RATE, n_control=8), OutOfRange, "power", "larger n_control="),
+        (lambda: incr.mde(SPEND, n_control=50, power=0.05), OutOfRange, "power", "above 0.05"),
+        (lambda: Baseline.from_data(TABLE, incr.mean("same")), OutOfRange, "data", "incr.Basel"),
+        (lambda: Baseline.from_data(TABLE[:9], incr.mean("y")), OutOfRange, "data", "incr.Basel"),
+        (lambda: Baseline.mean(1e200, 1e200), OutOfRange, "sd", "power of ten"),
+        (lambda: size(lift=2e6), OutOfRange, "lift", "at most"),
+        (lambda: size(lift=1e-9), OutOfRange, "lift", "further"),
+        (
+            lambda: size(replace(SPEND, absorbed=0.5), SPEC, metric="y"),
+            InvalidArgument,
+            "absorbed",
+            "without absorbed=",
+        ),
+        (
+            lambda: Baseline.from_data(TABLE, incr.mean("y", covariate="same")),
+            OutOfRange,
+            "covariate",
+            "typed",
+        ),
+        (
+            lambda: Baseline.from_data(TABLE, incr.mean("y", covariate="x")),
+            OutOfRange,
+            "covariate",
+            "typed",
+        ),
+        (
+            lambda: Baseline.from_data(TABLE, incr.mean("y"), design=STORES),
+            OutOfRange,
+            "cluster",
+            "typed",
+        ),
+    ],
+)
+def test_refusals_name_the_field_and_a_way_on(call, error, field, route):
+    with pytest.raises(error) as raised_:
+        call()
+    copy = pickle.loads(pickle.dumps(raised_.value))
+    assert (type(copy), copy.field, copy.route) == (error, field, raised_.value.route)
+    assert route in copy.route
+
+
+def test_a_rate_may_reach_one_and_a_plan_prints_as_one_line():
+    assert size(RATE, lift=0.25).power >= 0.8
+    text = repr(incr.power(SPEND, lift=0.02, n_control=25_000))
+    assert text == (
+        "Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.02 (+2%), power=0.6003, "
+        "alpha=0.05, alternative='two-sided')"
+    )
+    assert "lift=5.0 (+500%)" in repr(size(lift=5))  # typed for 5%
+    assert isinstance(size(), Plan)
+
+
+def test_an_effect_can_be_given_in_the_metrics_units():
+    assert incr.sample_size(SPEND, diff=-1.0) == incr.sample_size(SPEND, lift=-0.05)
+    assert incr.power(SPEND, diff=0.5, n_control=900) == incr.power(
+        SPEND, lift=0.025, n_control=900
+    )
+    for percent in range(1, 100):  # up to a rate of 1 exactly, however the quotient rounds
+        rate = Baseline.conversion(percent / 100)
+        assert incr.power(rate, diff=(100 - percent) / 100, n_control=30).power <= 1.0
+
+
+def test_a_baseline_prints_what_a_user_would_type():
+    assert repr(Baseline.mean(16.692, 16.97, rho=0.5)) == "Baseline(mean=16.692, sd=16.97, rho=0.5)"
+    assert repr(Baseline.conversion(0.0012)) == "Baseline(rate=0.0012)"
+    assert "icc=0.1, cluster_size_cv=0.5" in repr(CLUSTERS)
+    past = Baseline.from_data(pl.DataFrame({"won": [0, 1, 0, 0] * 5}), incr.conversion("won"))
+    assert repr(past) == "Baseline(rate=0.25, pilot_units=20)"  # a rate is planned as it is
