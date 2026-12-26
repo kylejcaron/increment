@@ -9,6 +9,9 @@ package loads its own public names when they are first used.
 import ast
 import collections
 import inspect
+import json
+import os
+import shutil
 import subprocess
 import sys
 from functools import cache
@@ -122,27 +125,87 @@ def test_importing_the_package_is_light_and_loads_no_unit_and_nothing_of_today()
     assert "incr" in loaded and not unwanted, unwanted
 
 
-@pytest.mark.parametrize(
-    ("files", "said"),
-    [
-        (["incr/__init__.py,sha256=0,1"], "1.2.3"),
-        (["increment/__init__.py,sha256=0,1"], "unreleased"),  # the package before this one
-        (None, "unreleased"),
-    ],
-)
-def test_the_version_is_that_of_the_release_that_holds_the_package(files, said, tmp_path):
-    (tmp_path / "incr").symlink_to(INCR)
-    if files is not None:
-        held = tmp_path / "increment-1.2.3.dist-info"
-        held.mkdir()
-        (held / "METADATA").write_text("Metadata-Version: 2.1\nName: increment\nVersion: 1.2.3\n")
-        (held / "RECORD").write_text("\n".join(files))
-    code = "import incr; print(incr.__version__)"
+def _package(root: Path) -> Path:
+    """As much of the package as `import incr` loads, in a folder of its own."""
+    (root / "incr").mkdir(parents=True)
+    for name in ("__init__.py", "_units.py", "errors.py"):
+        shutil.copy(INCR / name, root / "incr")
+    return root
+
+
+def _installed(site: Path, origin: dict | None = None) -> Path:
+    """What an installer writes of version 1.2.3 beside the packages, and where it had it from."""
+    held = site / "increment-1.2.3.dist-info"
+    held.mkdir(parents=True)
+    (held / "METADATA").write_text("Metadata-Version: 2.1\nName: increment\nVersion: 1.2.3\n")
+    packages = ["incr/__init__.py,sha256=0,1"] if (site / "incr").exists() else []
+    (held / "RECORD").write_text("\n".join(packages))
+    if origin is not None:
+        (held / "direct_url.json").write_text(json.dumps(origin))
+    return site
+
+
+def _editable(root: Path, *, editable: bool = True) -> dict:
+    return {"url": root.as_uri(), "dir_info": {"editable": True} if editable else {}}
+
+
+INSTALLS = {  # the folders on the path, in order, and what a package there says it is
+    "a wheel": (lambda at: [_installed(_package(at / "site"))], "1.2.3"),
+    "a checkout before a wheel": (
+        lambda at: [_package(at / "mine"), _installed(_package(at / "site"))],
+        "unreleased",
+    ),
+    "a checkout beside a release without it": (
+        lambda at: [_package(at / "mine"), _installed(at / "site")],
+        "unreleased",
+    ),
+    "a checkout alone": (lambda at: [_package(at / "mine")], "unreleased"),
+    "an editable install": (
+        lambda at: [
+            _installed(at / "site", _editable(at / "my (own) copy")),
+            _package(at / "my (own) copy"),
+        ],
+        "1.2.3",
+    ),
+    "an editable install of another checkout": (
+        lambda at: [
+            _package(at / "mine"),
+            _installed(at / "site", _editable(_package(at / "other"))),
+        ],
+        "unreleased",
+    ),
+    "the checkout a wheel was built from": (
+        lambda at: [
+            _package(at / "mine"),
+            _installed(_package(at / "site"), _editable(at / "mine", editable=False)),
+        ],
+        "unreleased",
+    ),
+    "a wheel behind the leavings of another": (
+        lambda at: [_installed(at / "old"), _installed(_package(at / "site"))],
+        "1.2.3",
+    ),
+}
+
+
+@pytest.mark.parametrize("lost", ["METADATA", "direct_url.json"])
+def test_a_damaged_install_still_loads(lost, tmp_path):
+    site = _installed(_package(tmp_path))
+    (site / "increment-1.2.3.dist-info" / lost).write_text("{")
+    ran = [sys.executable, "-S", "-c", "import incr; print(incr.__version__)"]
+    given = {"env": {"PYTHONPATH": str(site)}, "capture_output": True, "text": True}
+    said = subprocess.run(ran, **given, check=True, cwd=tmp_path).stdout.strip()
+    assert said == "unreleased"
+
+
+@pytest.mark.parametrize("install", INSTALLS)
+def test_the_version_is_that_of_the_install_the_running_file_lies_in(install, tmp_path):
+    lay_out, said = INSTALLS[install]
+    path = os.pathsep.join(map(str, lay_out(tmp_path)))
     # Without the environment's own packages, among which another build may be.
-    ran = [sys.executable, "-S", "-c", code]
-    env = {"PYTHONPATH": str(tmp_path)}
-    found = subprocess.run(ran, env=env, cwd=tmp_path, capture_output=True, text=True, check=True)
-    assert found.stdout.strip() == said
+    ran = [sys.executable, "-S", "-c", "import incr; print(incr.__version__)"]
+    given = {"env": {"PYTHONPATH": path}, "cwd": tmp_path, "capture_output": True, "text": True}
+    assert subprocess.run(ran, **given, check=True).stdout.strip() == said
 
 
 def test_a_type_checker_sees_the_names_a_user_gets():

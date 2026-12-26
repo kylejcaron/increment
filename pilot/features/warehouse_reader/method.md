@@ -133,6 +133,8 @@ With `n` units and values `x_j` (outcome, denominator, covariate, uptake, and up
 
 `c` need not be the mean exactly: `mean = c + r/n`, `Σ(x - mean)(y - mean) = q - r_x r_y / n`. Because residuals are added, an offset of 1e8 costs no digits; adding raw squares would lose all of them (ran: `edges.large_offset`). For 0/1 outcomes the number of ones is also counted, as a whole number.
 
+For the size of a coming experiment (`pilot` in `api.py`) the statement also adds up the products of any three columns' residuals. Each residual is first divided by its column's largest in the arm, and the sum multiplied back in Python: a cube of 1e120 is past every float, on which PostgreSQL ends the statement.
+
 ### 3.2 Limits and gaps
 
 A cap or floor is applied to the unit's total, after §2.4, and the units it touched are counted (note `winsor`). A gap in a covariate becomes 0, or the mean over *all* analysed units with a value, both arms together (`bld:1408-1412`; with a trigger today averages over every unit whose trigger fires before the certified cutoff, also after `H`, when it is not analysed), or withholds the metric.
@@ -164,7 +166,7 @@ A null value in a row that is read (inside the window, of an enrolled unit) is, 
 | clusters with breakouts or by day; a trigger without a certified cutoff | not built | `facade.analysis.clustered_day_axis`, `source.native.trigger_evidence_required` | ran: `cluster.unsupported`, `trigger.without_evidence` |
 | infinite or NaN values | data | in the estimator, by method | ran: `edges.near_overflow`, `directed.cuped_property_nan` |
 
-In the new package NaN is a null everywhere, in events and in columns of the exposures, as a dataframe has it. Under `zero` a null in `distinct` is the value 0, and a column of words, which has no 0, refuses it. A column of the exposures that says who took up holds 0 or 1 in every row, or is refused; it is known at exposure, on every day of a series.
+In the new package NaN is a null everywhere, in events and in columns of the exposures, as a dataframe has it. Under `zero` a null in `distinct` is the value 0, and a column of words, which has no 0, refuses it. A column of the exposures that says who took up holds 0 or 1 in every row, or is refused; it is known at exposure, on every day of a series. A measure that says it is `occurred`, without days of its own: no other says when.
 
 With two faults: assignment first, then nulls, then arms.
 
@@ -215,7 +217,7 @@ The new package gives the first also under `exclude`.
 
 ## 8. Other warehouses
 
-DuckDB is run in the tests. On a scratch PostgreSQL 16, with the session on New York time, 15 random worlds of the test `test_warehouse_world.py` gave the same values per unit and the same 75 analyses to 1e-9. For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. They were **not run**.
+The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with the session on New York time (`tests/warehouse_support.py`). For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. They were **not run**.
 
 The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
 

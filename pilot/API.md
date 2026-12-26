@@ -182,7 +182,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-The interval is wider than an ordinary one. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and waits longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users. Keep a file for each look: when an order is corrected, [you go back to the one before](guides/looks.md).
+The interval is wider than an ordinary one. Pass every user so far, once their outcomes no longer change; `previous=` checks that the earlier ones are as they were. `"asymptotic"` starts at 20 users per arm, and takes longer for [skewed data in unequal arms](guides/looks.md); for conversions `method="exact"` holds at every look, at the price of more users. Keep a file for each look: when an order is corrected, [you go back to the one before](guides/looks.md).
 
 ## 6. How many users do I need?
 
@@ -434,7 +434,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
 | `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
-| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it | required to analyze with `"asymptotic"` |
+| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
 | `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
 | `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
 | `looks` | how many looks you plan; read only when sizing | `14` |

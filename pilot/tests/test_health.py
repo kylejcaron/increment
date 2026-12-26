@@ -5,7 +5,6 @@ import datetime as dt
 import math
 from fractions import Fraction
 
-import ibis
 import incr
 import narwhals as nw
 import numpy as np
@@ -14,6 +13,8 @@ import pytest
 from incr import health
 from incr.cells import Arms, Reading, Trigger
 from scipy import stats
+
+from .warehouse_support import connect
 
 HALF = {"control": 0.5, "treatment": 0.5}
 SOUND = incr.Randomized(allocation=HALF, scheme="independent")
@@ -130,7 +131,7 @@ def test_a_schedule_needs_no_metric_either():
 
 @pytest.mark.integration
 def test_a_warehouse_needs_no_metric_either():
-    con = ibis.duckdb.connect()
+    con = connect()
     con.create_table("units", TABLE.to_arrow())
     table, found = con.table("units"), health.check(TABLE, SPEC).rows
     assert health.check(table, SPEC.replace(metrics=None)).rows[0] == found[0]
@@ -149,7 +150,7 @@ def test_a_warehouse_needs_no_metric_either():
 
 @pytest.mark.integration
 def test_every_segment_is_tested_on_a_warehouse_table_an_exposures_and_a_summary():
-    con = ibis.duckdb.connect()
+    con = connect()
     con.create_table("units", TABLE.to_arrow())
     days = {"start": DAY, "end": DAY + dt.timedelta(days=5)}
     days |= {"observed_through": DAY + dt.timedelta(days=6)}
@@ -165,7 +166,7 @@ def test_every_segment_is_tested_on_a_warehouse_table_an_exposures_and_a_summary
 
 @pytest.mark.integration
 def test_whole_clusters_are_counted_by_segment_from_every_source():
-    con = ibis.duckdb.connect()
+    con = connect()
     stores = TABLE.with_columns(store=pl.format("{}-{}", "arm", pl.col("unit") % 9))
     con.create_table("units", stores.to_arrow())
     design = incr.Randomized(allocation=HALF, cluster="store")

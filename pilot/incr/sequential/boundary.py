@@ -10,6 +10,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from itertools import product
 from typing import NamedTuple
 
@@ -22,6 +23,9 @@ from incr.numerics import Ends, quadratic_set, up
 
 OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
 LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alarms exceed the level
+# The `gap_skewness` below which arms are compared. It is less than SKEWED_GAP because looks at arms
+# that are cut to a limit all sit at it: from 0.05 on, one-sided false alarms exceed the level.
+ADMITTED = 0.04
 DIGIT = Fraction(1, 2**104)  # the square of a float's last digit, relative to it
 ROUNDING = Fraction(1, 2**40)  # a variance this small beside its terms is what rounding left of 0
 
@@ -32,6 +36,17 @@ def least(level: float) -> int:
     return math.ceil(LEAST * 2.0**tenths - 1e-9)
 
 
+def comparable(skewness: float, small: float) -> float:
+    """The most units of a larger arm that, beside `small` units of the other, leave the
+    `gap_skewness` of such values below ADMITTED; infinite where any number does.
+    """
+    share = small * (ADMITTED / skewness) ** 2 if skewness else math.inf
+    if share >= 1.0:
+        return math.inf
+    # Solves (m - small)^2 = share * m * (m + small) for the larger m.
+    return small * (2.0 + share + math.sqrt(share * (share + 8.0))) / (2.0 * (1.0 - share))
+
+
 class LiftBounds(NamedTuple):
     """What a test at one level says of the lift."""
 
@@ -39,7 +54,7 @@ class LiftBounds(NamedTuple):
     rejected: bool | None = None  # None: nothing could be tested
     direction: str | None = None  # "higher" or "lower", of the metric itself; None: not settled
     reason: str | None = None  # why there is no set, a word of REASONS
-    difference: Ends = OPEN[0]  # those not ruled out, where control is 0 or below: no lift there
+    difference: Ends = OPEN[0]  # those not ruled out, where the difference is what is tested
 
 
 class Boundary(NamedTuple):
@@ -76,28 +91,35 @@ class JointArms:
     alpha: float  # the plan's level, at which a ratio's denominators must be told from 0
     reason: str | None = None  # why there is no set, a word of REASONS
     # The variance of the gap at a lift x is `gap + 2 cross x + base x^2`; None beside a reason, and
-    # when an arm has none of its own.
+    # when neither arm has a spread.
     variance: tuple[Fraction, Fraction, Fraction] | None = None
     steady: Fraction | None = None  # the least squared mean over variance of a ratio's denominators
     slopes: tuple[Fraction, ...] = ()  # of the metric's own columns, on the covariate
+    flat: int | None = None  # the place of an arm whose units are all alike, treatment's being 1
 
     @property
     def lift(self) -> Fraction | None:
         """The estimate; None where control's value is 0 or below, which no lift can say the way of."""
         return self.treatment / self.control - 1 if self.control > 0 else None
 
-    def _gap(self, null: float) -> tuple[Fraction, Fraction]:
-        """The gap at a lift, and its variance."""
-        x, (gap, cross, base) = Fraction(null), self.variance
+    def _on_difference(self, test: Test) -> bool:
+        """Whether the difference is tested: a lift over 0 or below would have the wrong sign."""
+        return test.scale == "diff" or self.control <= 0
+
+    def _gap(self, test: Test) -> tuple[Fraction, Fraction]:
+        """How far treatment lies from what the null makes of control, and the variance of that."""
+        x, (gap, cross, base) = Fraction(test.null), self.variance
+        if test.scale == "diff":
+            return self.treatment - self.control - x, gap
         return self.treatment - (1 + x) * self.control, gap + 2 * x * cross + x * x * base
 
     def log_e(self, test: Test) -> float:
         """The evidence against the null, comparable with that of other cells (§2.3)."""
         if self.variance is None or not self._resolved(self.boundary.square(self.alpha)):
             return -math.inf
-        if test.null and self.control <= 0:
+        if test.null and test.scale == "lift" and self.control <= 0:
             return -math.inf
-        gap, variance = self._gap(test.null)
+        gap, variance = self._gap(test)
         wrong_side = gap <= 0 if test.side == "greater" else gap >= 0
         if variance <= 0 or (test.side != "two-sided" and wrong_side):
             return -math.inf
@@ -116,11 +138,26 @@ class JointArms:
         k = Fraction(self.boundary.square(test.spent() if test.use == "alone" else test.level))
         if not self._resolved(k):
             return LiftBounds(reason="weak_denominator")
-        gap, variance = self._gap(test.null) if self.variance else (0, 0)
+        gap, variance = self._gap(test) if self.variance else (0, 0)
         if variance <= 0:
             return LiftBounds(reason="zero_variance")
-        if self.control <= 0:
-            return self._cut_difference(test, k)
+        pieces = self._lifts(k, test.side) if self.control > 0 else OPEN
+        difference = self._differences(k, test.side) if self._on_difference(test) else OPEN[0]
+        if test.null and test.scale == "lift" and self.control <= 0:
+            return LiftBounds(reason="nonpositive_mean", difference=difference)
+        rejected = gap * gap > k * variance
+        if test.side != "two-sided":
+            rejected = rejected and (gap > 0) == (test.side == "greater")
+        if not rejected:
+            return LiftBounds(pieces, False, difference=difference)
+        # Where control may be negative or positive, only some lifts say which way the metric moved.
+        settled = not test.null or test.scale == "diff" or (test.null < 0) == (gap > 0)
+        settled = settled or self.control**2 > k * self.variance[2]
+        direction = ("higher" if gap > 0 else "lower") if settled else None
+        return LiftBounds(pieces, True, direction, difference=difference)
+
+    def _lifts(self, k: Fraction, side: str) -> tuple[Ends, ...]:
+        """The lifts whose gap is within the boundary."""
         at_none, cross, base = self.variance
         change, control = self.treatment - self.control, self.control
         try:
@@ -131,33 +168,17 @@ class JointArms:
             )
         except ArithmeticError:  # an end is past the floats, or two pieces touch
             pieces = OPEN
-        rejected = gap * gap > k * variance
-        if test.side != "two-sided":
-            rejected = rejected and (gap > 0) == (test.side == "greater")
-            pieces = self._joined(pieces, test.side)
-        if not rejected:
-            return LiftBounds(pieces, False)
-        # Where control may be negative or positive, only some nulls say which way the metric moved.
-        settled = control * control > k * base or not test.null or (test.null < 0) == (gap > 0)
-        return LiftBounds(pieces, True, ("higher" if gap > 0 else "lower") if settled else None)
+        return pieces if side == "two-sided" else self._joined(pieces, side)
 
-    def _cut_difference(self, test: Test, k: Fraction) -> LiftBounds:
-        """The same where control is 0 or below: a lift over it would have the wrong sign, so the
-        difference is tested, and a margin, which is a lift, cannot be.
-        """
-        change, square = self.treatment - self.control, k * self.variance[0]
+    def _differences(self, k: Fraction, side: str) -> Ends:
+        """The differences whose gap is within the boundary."""
+        change = self.treatment - self.control
+        square = change * change - k * self.variance[0]
         try:
-            ((lower, upper),) = quadratic_set(Fraction(1), -2 * change, change * change - square)
+            ((lower, upper),) = quadratic_set(Fraction(1), -2 * change, square)
         except ArithmeticError:  # an end is past the floats
-            lower = upper = None
-        rejected = change * change > square
-        if test.side != "two-sided":
-            rejected = rejected and (change > 0) == (test.side == "greater")
-            lower, upper = (lower, None) if test.side == "greater" else (None, upper)
-        if test.null:
-            return LiftBounds(reason="nonpositive_mean", difference=(lower, upper))
-        direction = ("higher" if change > 0 else "lower") if rejected else None
-        return LiftBounds(OPEN, rejected, direction, difference=(lower, upper))
+            return OPEN[0]
+        return (lower if side != "less" else None), (upper if side != "greater" else None)
 
     def _joined(self, pieces: tuple[Ends, ...], side: str) -> tuple[Ends, ...]:
         """The set and every lift on the side that a one-sided test never rules out."""
@@ -228,22 +249,37 @@ def contrast(
     )
     steady = None
     if own == 2:
-        errors = [_joint(arms, part, part) for part in (weights(arm, [0, 1]) for arm in (0, 1))]
+        errors = [_joint(arms, one, one, n=n) for one in (weights(arm, [0, 1]) for arm in (0, 1))]
         held = [b * b / error for b, error in zip(bottoms, errors, strict=True) if error]
         steady = min(held, default=None)
-    if not all(_varies(arm, lead, slopes, x) for arm, lead in zip(arms, leads, strict=True)):
+    # Before the covariate, too: what that explains varies also where the outcome has one value.
+    varying = [
+        all(_varies(arm, lead, slopes, column) for column in {x, None})
+        for arm, lead in zip(arms, leads, strict=True)
+    ]
+    if not any(varying):
         return JointArms(*values, boundary, alpha, steady=steady)
-    variance = _joint(arms, gap, gap), -_joint(arms, gap, control), _joint(arms, control, control)
-    return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes))
+    # Units that are all alike do not show how such units differ. If treatment did nothing they
+    # differ as the other arm's do, so that arm's spread stands in, over their own number.
+    flat = None if all(varying) else varying.index(False)
+    spreads = arms if flat is None else (arms[1 - flat],) * 2
+    joint = partial(_joint, spreads, n=n)
+    variance = joint(gap, gap), -joint(gap, control), joint(control, control)
+    return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes), flat)
 
 
-def _joint(arms: Sequence[Moments], one: Sequence, other: Sequence) -> Fraction:
-    """The covariance of two weighted sums of the means of both arms' columns."""
-    return sum(_spread(arm, left, right) for arm, left, right in zip(arms, one, other, strict=True))
+def _joint(
+    arms: Sequence[Moments], one: Sequence, other: Sequence, *, n: Sequence[int]
+) -> Fraction:
+    """The covariance of two weighted sums of the means of both arms' columns, over `n` units."""
+    parts = zip(arms, one, other, n, strict=True)
+    return sum(_spread(arm, left, right) / units for arm, left, right, units in parts)
 
 
 def _spread(arm: Moments, left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
-    """One arm's part, over n where the plain comparison has n - 1; what rounding leaves is 0."""
+    """One arm's part, for each of its units: over n where the plain comparison has n - 1. What
+    rounding leaves is 0.
+    """
     total = size = Fraction(0)
     for i, j in product(range(len(left)), repeat=2):
         if by := left[i] * right[j]:
@@ -253,7 +289,7 @@ def _spread(arm: Moments, left: Sequence[Fraction], right: Sequence[Fraction]) -
             size += abs(by) * (abs(held) + abs(Fraction(arm.ref[i]) * Fraction(arm.ref[j])) * DIGIT)
     if abs(total) <= ROUNDING * size:
         return Fraction(0)
-    return total * (arm.n - 1) / arm.n**2
+    return total * (arm.n - 1) / arm.n
 
 
 def _varies(

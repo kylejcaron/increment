@@ -570,7 +570,7 @@ def test_a_covariate_that_the_treatment_moved_gives_no_rule():
     rule = targeting.rule(data, spec(), vary_by=["visits"], fraction=0.4)
     assert rule.finding == "unavailable" == rule.validation.finding
     (note,) = (one for one in rule.validation.notes if one.code == "covariate_imbalance")
-    assert note.details.keys() == {"visits"} and "do not act on it" in repr(rule)
+    assert note.details["covariates"] == ["visits"] and "do not act on it" in repr(rule)
     late = targeting.fit(data, spec(), vary_by=["spend"], adjust=["visits"])
     assert "covariate_imbalance" in [one.code for one in late.notes]
     shops = table(1800, shops=60).with_columns(late=(arm.head(1) == "") | (pl.col("shop") > ""))

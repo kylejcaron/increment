@@ -182,7 +182,7 @@ class Overlap:
         lines = aligned(as_text(self.rows, self._names()))
         lines += _not_shown(self.rows)
         if any(
-            row.comparison == BOTH and row.role in _LAUNCH and row.reason != "not_tested"
+            row.comparison == BOTH and row.role in _LAUNCH and row.finding != "not_tested"
             for row in self.rows
         ):
             because = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
@@ -271,9 +271,8 @@ def analyze(
         rows += _rows(metric, contrasts, _least_spread(found), test, tested[metric.name])
     got = _delivered(frame, sides, delivered)
     sizes = check_arms(held.arms)
-    # Without a primary, the decision says so; with one, it needs a launch row for it to judge.
-    primaries = [one.name for one in spec.metrics if one.role == "primary"]
-    launch = not primaries or any(BOTH in tested[name] for name in primaries)
+    # The launch decision needs a both row of a primary or guardrail; without one the scope is incomplete.
+    launch = any(BOTH in tested[one.name] for one in spec.metrics if one.role in _LAUNCH)
     decision = _decision(spec, rows, sizes) if launch else _NO_LAUNCH
     if any(row.other_arm for row in got):
         decision = Decision("not_evaluated", tuple(sorted({*decision.reasons, DELIVERED})))
@@ -721,7 +720,7 @@ def _row(
     row = OverlapRow(
         metric=metric.name,
         comparison=contrast.name,
-        finding="unavailable",
+        finding="not_tested" if test is None else "unavailable",
         reason=reason,
         lift_reason=reason,
         role=metric.role,
@@ -750,7 +749,7 @@ def _row(
     df = 1.0 / math.fsum((part / total) ** 2 / free for part, free in parts)
     row = replace(row, se=se, df=df)
     if test is None:
-        return replace(row, finding="not_tested")
+        return row
     half = _critical(test, df) * se
     lower, upper = effect - half, effect + half
     if not (math.isfinite(lower) and math.isfinite(upper)):

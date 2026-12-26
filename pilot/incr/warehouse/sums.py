@@ -8,6 +8,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import reduce
+from itertools import combinations_with_replacement
 from operator import and_
 
 import ibis
@@ -69,8 +70,9 @@ class Sums:
         clustered: bool,
         uptake: str | None,
         units: object,
+        cubed: bool = False,
     ) -> None:
-        self.query, self.asked, self.splits = query, asked, splits
+        self.query, self.asked, self.splits, self.cubed = query, asked, splits, cubed
         self.clustered, self.uptake = clustered, uptake
         self.means = self._means(units)
 
@@ -101,7 +103,11 @@ class Sums:
         centres = {}
         for name in names:  # a constant is its own centre, whatever its average rounds to
             held = used[name]
-            centres[f"p{name}"] = ibis.ifelse(held.min() == held.max(), held.min(), held.mean())
+            low, high = held.min(), held.max()
+            centre = ibis.ifelse(low == high, low, held.mean())
+            centres[f"p{name}"] = centre
+            if self.cubed:  # how far from it any value is
+                centres[f"q{name}"] = ibis.greatest(high - centre, centre - low)
         centres = self.query.step(f"{part}_centres", used.group_by(keys).aggregate(**centres))
         same = [used[key].identical_to(centres[key]) for key in keys]
         found = used.join(centres, same, rname="{name}_right")
@@ -191,6 +197,8 @@ class Sums:
                     found[f"b{m}_{j}_{k}"] = self.query.total(residual * left[k], has)
             if self._third(one):
                 found[f"c{m}"] = self.query.total(left[1] * left[1] * left[1], has)
+            if self.cubed and one.metric is not None:
+                found |= self._cubes(table, m, left)
             if self.clustered:
                 found[f"units{m}"] = table[f"units{m}"].sum()
             elif self._counted(one):
@@ -200,6 +208,29 @@ class Sums:
                     held = table[f"{word}{m}"]
                     moved = held.sum() if self.clustered else table.count(where=held)
                     found[f"{word}{m}"] = moved
+        return found
+
+    def _cubes(self, table: object, m: int, left: Sequence[object]) -> dict[str, object]:
+        """The sums of the products of three residuals, each as a share of its column's largest: a
+        cube of what a float holds may be more than one holds, on which some warehouses fail.
+        """
+        has, size = table[f"has{m}"], [table[f"qx{m}_{j}"] for j in range(len(left))]
+        part = [one / most.nullif(0) for one, most in zip(left, size, strict=True)]
+        found = {f"most{m}_{j}": most.max() for j, most in enumerate(size)}
+        for i, j, k in combinations_with_replacement(range(len(left)), 3):
+            found[f"cube{m}_{i}_{j}_{k}"] = self.query.total(part[i] * part[j] * part[k], has)
+        return found
+
+    def cubes(self, rows: Iterable[Mapping]) -> dict[str, dict[tuple[int, int, int], float]]:
+        """By arm, the sums of `_cubes` in the metric's own units; an infinity where none holds it."""
+        ((m, one),) = ((m, one) for m, one in enumerate(self.asked) if one.metric is not None)
+        found = {}
+        for row in rows:
+            most = [row[f"most{m}_{j}"] or 0.0 for j in range(len(one.names))]
+            found[label(row["arm"])] = {
+                (i, j, k): (row[f"cube{m}_{i}_{j}_{k}"] or 0.0) * most[i] * most[j] * most[k]
+                for i, j, k in combinations_with_replacement(range(len(most)), 3)
+            }
         return found
 
     def _third(self, one: SumRequest) -> bool:

@@ -3,6 +3,7 @@
 A new entry of `_units.UNITS` whose module makes cells needs an example here.
 """
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -15,6 +16,8 @@ import pytest
 from incr import _units, compare
 from incr.cells import Row, Test
 from incr.reading import read, schema
+
+from .warehouse_support import connect
 
 SIDES = ("greater", "less")
 RNG = np.random.default_rng(11)
@@ -264,8 +267,9 @@ def test_a_look_has_no_standard_error():
 
 # A switchback in a warehouse: its first step of each period is washed out, its second is read.
 ONE_READ = {"shared": False, "washout": 1, "observe": 1}
-START = datetime(2026, 1, 5, tzinfo=UTC)
-CLOCK = {"first_step": START, "step_length": timedelta(hours=1)}
+# Clocks change in New York on March 8, which a warehouse on that clock must not count.
+START = datetime(2026, 3, 7, tzinfo=UTC)
+CLOCK = {"first_step": START, "step_length": timedelta(hours=3)}
 ROW = pl.int_range(pl.len())
 
 
@@ -300,19 +304,20 @@ TABLES = {
 
 @pytest.fixture(scope="module")
 def con():
-    return ibis.duckdb.connect()
+    return connect()
 
 
 def _drawn(*, timed):
-    """A schedule and a row for each of its steps."""
+    """A schedule and a row for each of its steps, or two events in each."""
     law = incr.switchback.Paired(**ONE_READ, **CLOCK if timed else {})
     drawn = {"units": [*range(4)], "cycles": 6, "seed": 3, "control": "c"}
     schedule = incr.switchback.draw(law, **drawn, **{"time": "at"} if timed else {})
     table = schedule.to_frame("polars").join(pl.DataFrame({"step": [0, 1]}), how="cross")
     table = table.with_columns(y=(ROW * 7 % 11).cast(pl.Float64), w=ROW * 5 % 7 % 2)
     if timed:
-        hours = (pl.col("cycle") * 2 + pl.col("period")) * 2 + pl.col("step")
-        table = table.with_columns(at=START + pl.duration(hours=hours))
+        hours = ((pl.col("cycle") * 2 + pl.col("period")) * 2 + pl.col("step")) * 3
+        early, late = (START + pl.duration(hours=hours, minutes=m) for m in (10, 170))
+        table = pl.concat([table.with_columns(at=early), table.with_columns(at=late)])
         table = table.drop("cycle", "period", "step")
     return schedule, table
 
@@ -343,3 +348,37 @@ def test_a_switchback_is_read_or_refused_in_a_warehouse_as_in_a_dataframe(name, 
             answers.append((error.code, error.field, error.value, error.route))
     assert answers[0] == answers[1]
     assert answers[0][0] == codes[timed]
+
+
+# The functions a switchback's statement may call: those of all four, then each one's own.
+EVERYWHERE = {"COUNT", "MIN", "MAX", "SUM", "FLOOR", "ABS", "CAST"}
+CALLS = {
+    "duckdb": "BOOL_OR ISNAN ISINF DATE_DIFF MAKE_TIMESTAMP TIMEZONE MAKE_TIMESTAMPTZ",
+    "postgres": "BOOL_OR EXTRACT TIMEZONE TIMESTAMPTZ",
+    "bigquery": "LOGICAL_OR IF IS_NAN IS_INF TIMESTAMP TIMESTAMP_DIFF",
+    "snowflake": "BOOLOR_AGG IFF DATEDIFF CONVERT_TIMEZONE TIMESTAMP_FROM_PARTS TIMESTAMP_TZ_FROM_PARTS",
+}
+
+
+@pytest.mark.parametrize("timed", [False, True], ids=["steps", "events"])
+@pytest.mark.parametrize("dialect", CALLS)
+def test_a_switchbacks_statement_calls_what_each_warehouse_has(dialect, timed, con, monkeypatch):
+    """PostgreSQL has no `FIRST`, turns no flag into a BIGINT, and reads a bare instant as a
+    timestamp on the session's clock."""
+    schedule, table = _drawn(timed=timed)
+    table = table.with_columns(flag=pl.col("w") > 0, share=pl.col("w").cast(pl.Float64))
+    stored, sent = con.create_table("four", table, overwrite=True), []
+
+    def send(statement, **_):
+        sent.append(statement.unbind())
+        raise InterruptedError
+
+    monkeypatch.setattr(type(con), "name", dialect)
+    monkeypatch.setattr(ibis.Table, "to_pyarrow", send)
+    asked = [incr.mean("y"), incr.mean("flag"), *map(incr.conversion, ("w", "flag", "share"))]
+    for metric in asked:
+        with pytest.raises(InterruptedError):
+            incr.analyze(stored, design=schedule, metrics=[metric])
+        sql = ibis.to_sql(sent[-1], dialect=dialect)
+        assert {*re.findall(r"\b([A-Z_]+)\(", sql)} <= EVERYWHERE | {*CALLS[dialect].split()}
+        assert dialect != "postgres" or not re.search(r'CAST\("t0"\."\w+" AS', sql)

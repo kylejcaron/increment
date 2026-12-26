@@ -275,7 +275,7 @@ def _few_windows(windows: float) -> tuple[Note, ...]:
         f"{FEW_WINDOWS}: the power can be overstated. With 6 of 20 windows treated, 0.815 was "
         "claimed and 0.754 found in simulated experiments"
     )
-    return (Note("few_windows", message, details={"windows": windows}),)
+    return (Note("few_windows", message, details={"arm": None, "windows": windows}),)
 
 
 def _time(cycle: timedelta | None, cycles: int | None) -> timedelta | None:

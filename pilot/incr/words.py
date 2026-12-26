@@ -170,15 +170,14 @@ ADVICE = {
     # Reasons
     "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
     "chance.",
-    "nonpositive_mean": "Read the difference, in the metric's units.",
+    "nonpositive_mean": "Read the difference, in the metric's units. A guardrail takes "
+    "margin_diff= in place of margin_lift=.",
     "zero_variance": "Check that the column holds what you expect.",
     "unreliable_lift": _BOTH_ENDS,
     "no_values": "Check the column's missing values, and that the metric's days are over.",
     "no_units": "Wait for units, or leave out this arm, segment or day.",
     "too_few_units": "Wait for more units, or merge small segments.",
     "weak_denominator": _NUMERATOR,
-    "skewed_for_looks": "Wait for more units, as its note says. Before a first look: plan equal "
-    "arms, or method='exact' for a conversion.",
     "zero_denominator": _NUMERATOR,
     "nonpositive_denominator": _NUMERATOR,
     "too_few_for_quantile": "Wait for more units, or take a quantile nearer the median.",
@@ -231,6 +230,11 @@ ADVICE = {
     "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
     "unbalanced": "Adjust for more covariates, or compare units that are alike.",
     "unplanned_segments": "Name every segment in the plan before the first look.",
+    "skewed_for_looks": "Nothing to do: in simulations such verdicts kept to alpha. For an earlier one, plan equal arms, or add "
+    "incr.conversion(..., method='exact') before the first look.",
+    "no_spread": "Check that the column is still filled: a broken log looks like this too.",
+    "arms_off_plan": "Find out why. If the share was changed on the way, give each share a plan of its "
+    "own, of the users who came under it.",
     # Findings and decisions
     "higher": _DIRECTION,
     "lower": _DIRECTION,

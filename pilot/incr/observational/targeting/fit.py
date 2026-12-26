@@ -145,7 +145,7 @@ def fit(
             "skewed values and arms of unequal size: where the effect is the same for all, it "
         )
         message += "is said to differ in about 10% of experiments at a level of 5%"
-        notes = (*notes, Note("skewed_segments", message, name))
+        notes = (*notes, Note("skewed_segments", message, name, details={"segments": {}}))
     return Fit(
         rows=rows,
         metric=name,

@@ -36,7 +36,18 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 | `"exact"` | conversions | at every look, however few the users; it needs [far more of them](planning.md) to find the same lift |
 | `"asymptotic"` | means, ratios, conversions, covariates; one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
 
-**`"asymptotic"` wants equal arms when values are skewed.** With equal arms it raised a false alarm in at most 4.5% of simulated experiments at `alpha=0.05`. With a 20/80 split and revenue-like values it was up to 15%. So such a row gives no verdict, with the reason `skewed_for_looks`, until there are enough users; its note says about how many. For lognormal values at 20/80 that withheld 91% of the looks at the first 5,000 users. Equal arms never wait, and neither does a conversion with its own `method="exact"`, as in `incr.conversion("purchased", method="exact")`.
+**`"asymptotic"` is quickest with equal arms when values are skewed.** From 20 users in each arm it raised a false alarm in at most 5% of simulated experiments at `alpha=0.05`, whatever the split. With skewed values in unequal arms it gets there by leaving part of the larger arm out, spread evenly over its arrival; the row counts the users compared, and the note `skewed_for_looks` says how many and why. So the verdict comes later. Half the experiments had seen an exponential metric halve by user 510 in a 10% canary, and by user 1,030 in a 5% one; a revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs. For "did it break", add `incr.conversion("purchased", method="exact")`: it compares everyone.
+
+**A metric that dies** in one arm, zero for everybody, shows no spread there. The other arm's stands in for it, with the note `no_spread`: revenue gone from a 10% canary was seen in half the experiments by user 300 for exponential values, and by user 3,500 where 90% are zero anyway.
+
+**A guardrail on a metric that can be zero or below**, such as a balance, takes `margin_diff=`, in the metric's units: no lift can be given there.
+
+**Keep the share of each arm fixed within one plan.** Say it goes from 2% to 25% treated while the metric moves, with a season or a growing product. Then the treated users are mostly late ones and the control users early ones. In 1,000 simulated rollouts of a metric that grew by half, without any effect, every one was called different. So a look checks the arm sizes at every moment so far, and a share that was ever off the plan blocks for good, also when the total fits by now (`allocation_mismatch`, and the note `arms_off_plan` says when).
+
+- **Raise how many users enter, not the split.** 2% treated beside 2% in control, then 10% beside 10%, with `allocation=` half and half all along. That is one plan and one series of looks, and equal arms are the quickest. Whoever is in neither arm is not in the experiment. With [our assignment](assignment.md) it is `enrollment_bps`.
+- **The share has to change, or already did.** Take a plan for each share, with its own `allocation=`, of the users who came under it alone: `df.filter(pl.col("enrolled_on") >= raised_on)`. Decide by the last one, at your `alpha`; if any of them may decide, divide `alpha` by their number.
+
+A change too small for the counts goes unseen: 8% and then 12% treated, in more than 8 of 10 experiments with 5,000 users. That misleads only for a metric that hardly varies but for its movement in time.
 
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 

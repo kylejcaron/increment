@@ -712,7 +712,7 @@ def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note
     if p >= UNBALANCED:
         return None
     name = control.names[x]
-    details = {"covariate": name, "difference": gap, "se": found.se, "p_value": p}
+    details = {"covariates": [name], "difference": gap, "se": found.se, "p_value": p}
     return note_on(key, "covariate_imbalance", f"{name!r} {DIFFERS}", **details)
 
 
@@ -774,6 +774,5 @@ def _over_keys(code: str, message: str, found: Mapping[Key, int], counted: str) 
     arms, segments, dates = ({getattr(key, name) for key in found} for name in KEYS)
     shared = [next(iter(one)) if len(one) == 1 else None for one in (arms, segments, dates)]
     details = {"rows": len(found), counted: min(found.values())}
-    if len(segments) > 1:
-        details["segments"] = sorted(segments)
+    details["segments"] = sorted(segments - {None})
     return Note(code, message, next(iter(found)).metric, *shared, details)

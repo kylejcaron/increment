@@ -11,19 +11,21 @@ from datetime import datetime, timedelta
 from functools import cache, partial
 from types import ModuleType, SimpleNamespace
 
-import ibis
 import incr
 import numpy as np
 import polars as pl
 import pytest
 from incr import _units, cells, exact_power
 from incr import compare as compare_module
+from incr import pilot as pilot_module
 from incr.cells import Key, Test
 from incr.compare import compare
 from incr.errors import IncrError, InvalidArgument, InvalidData, OutOfRange, Unsupported
 from incr.moments import bernoulli
 from incr.planning import Baseline, Plan
 from scipy import optimize, special, stats
+
+from .warehouse_support import connect
 
 SPEND = Baseline.mean(20.0, 20.0)
 CLUSTERS = Baseline.mean(20.0, 20.0, cluster_size=10, icc=0.1, cluster_size_cv=0.5)
@@ -585,7 +587,7 @@ def test_the_call_that_reads_the_right_metric_keeps_the_design(design, given, pi
     ],
 )
 def test_a_role_a_name_or_a_rule_without_effect_is_no_other_metric(read, used, pilot):
-    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    stored = connect().create_table("pilot", pilot.to_arrow())
     spec, lift = incr.Spec(metrics=[used]), 0.04 if used.better != "lower" else -0.04
     plans = [
         incr.power(Baseline.from_data(data, read), spec, lift=lift, n_control=500)
@@ -648,7 +650,8 @@ def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
     for data in tables:
         assert Baseline.from_data(data, metric, **arms) == found
     from_sums = Baseline.from_data(summary, metric, **arms)  # which do not say how skewed units are
-    assert replace(from_sums, pilot=None) == replace(found, pilot=None)
+    assert from_sums.skewness is None
+    assert replace(from_sums, pilot=None) == replace(found, pilot=None, skewness=None)
 
 
 @pytest.mark.parametrize(
@@ -672,7 +675,7 @@ def test_a_table_in_a_warehouse_gives_the_baseline_of_its_rows(metric, options, 
     pilot = pilot.with_columns(
         two=pl.when(row % 2 == 0).then(pl.lit("yes")).otherwise(pl.lit("no")), took=row % 4 != 1
     )
-    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    stored = connect().create_table("pilot", pilot.to_arrow())
     found = Baseline.from_data(stored, metric, **options)
     expected = Baseline.from_data(pilot, metric, **options)
     lift = {"n_control": 5000}
@@ -689,7 +692,7 @@ def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
         at=datetime(2025, 3, 1),
     )
     some = units.filter("seen")
-    con = ibis.duckdb.connect()
+    con = connect()
     log = con.create_table("log", units.select("id", "arm", "shop", "at").to_arrow())
     other = pl.DataFrame({"id": [-1], "y": [0.0], "ts": [datetime(2025, 3, 9)]})  # the last day
     shown = pl.concat([some.select("id", ts=datetime(2025, 3, 2)), other.drop("y")])
@@ -736,7 +739,7 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
     bought = [one + timedelta(hours=30) for one in users.filter(buyers)["at"]]
     sales = pl.DataFrame({"id": unit[buyers], "paid": 5.0 + unit[buyers] % 7, "ts": bought})
     took = users.filter((unit % 5 == 0) | ((unit % 4 >= 2) & (unit % 5 < 4)))
-    con = ibis.duckdb.connect()
+    con = connect()
     events = incr.measure.Events(con.create_table("sales", sales.to_arrow()), time="ts")
     opened = con.create_table("opened", took.select("id", ts=pl.col("at").dt.offset_by("1h")))
     data = incr.Exposures(
@@ -816,7 +819,7 @@ def test_units_without_a_value_are_assigned_all_the_same():
     found = Baseline.from_data(pilot, metric, design=incr.Randomized(cluster="store"))
     assert (found.eligible, found.clusters_eligible) == pytest.approx((known.mean(), 32 / 40))
     assert found.cluster_size == pytest.approx(10.0)
-    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    stored = connect().create_table("pilot", pilot.to_arrow())
     assert Baseline.from_data(stored, metric).eligible == pytest.approx(known.mean())
 
 
@@ -932,7 +935,7 @@ def test_a_baseline_gains_what_the_regression_of_an_analysis_does(options, arms)
 @pytest.mark.parametrize("metric", [incr.mean, partial(incr.ratio, "y", "w", name="y")])
 def test_several_covariates_in_a_warehouse_are_read_as_from_the_table(metric):
     past = _known_before()
-    stored = ibis.duckdb.connect().create_table("past", past.to_arrow())
+    stored = connect().create_table("past", past.to_arrow())
     make = metric if isinstance(metric, partial) else partial(metric, "y")
     for options in (
         {"covariate": ["one", "kind"]},
@@ -971,6 +974,43 @@ def test_a_covariate_that_control_shares_gains_nothing_and_says_so_in_numbers():
     plain = Baseline.from_data(past, incr.mean("y"), arm="arm", control="c")
     assert found.rho == 0.0 and found.pilot.df == plain.pilot.df
     assert all(math.isfinite(note.details[name]) for name in ("factor", "least", "most"))
+
+
+@pytest.mark.parametrize("make", [incr.mean, incr.conversion, partial(incr.ratio, "y", "w")])
+def test_a_covariate_that_fits_control_alone_is_judged_by_the_slope_of_every_arm(make):
+    """Of control it would leave nothing; the slope that an analysis takes leaves nearly all."""
+    x = np.tile([0.0, 1.0, 1.0, 0.0, 1.0], 20)
+    past = pl.DataFrame(
+        {"arm": ["c"] * 100 + ["t"] * 100, "x": [*x, *x], "y": [*x, *(1.0 - x)], "w": [1.0] * 200}
+    )
+    make = make if isinstance(make, partial) else partial(make, "y")
+    metric = make(covariate="x")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = Baseline.from_data(past, metric, arm="arm", control="c")
+        plan = incr.sample_size(found, incr.Spec(metrics=[metric]), lift=0.05)
+    assert found.rho == 0.0 and math.isfinite(found.pilot.df)
+    assert all(math.isfinite(note.details["most"]) for note in plan.notes)
+    if found.skewness is not None:
+        assert found.skewness == pytest.approx(stats.skew(x), abs=1e-6)
+
+
+@pytest.mark.parametrize("arms", [{}, {"arm": "arm", "control": "c"}], ids=["alone", "in arms"])
+@pytest.mark.parametrize("make", [incr.mean, incr.conversion, partial(incr.ratio, "y", "w")])
+def test_a_rule_for_gaps_changes_nothing_where_there_is_none(make, arms):
+    rng = np.random.default_rng(4)
+    x = rng.normal(size=100)
+    past = pl.DataFrame({"arm": ["c", "t"] * 50, "x": x, "w": 1.0 + rng.integers(0, 3, 100)})
+    past = past.with_columns(y=(x + rng.normal(size=100) > 0.0) * 1.0)
+    make = make if isinstance(make, partial) else partial(make, "y")
+    read = {
+        rule: Baseline.from_data(past, make(covariate="x", covariate_missing=rule), **arms)
+        for rule in ("refuse", "mean", "zero", "indicator")
+    }
+    for one in read.values():
+        assert one.variance == pytest.approx(read["refuse"].variance)
+        assert one.pilot.variance == pytest.approx(read["refuse"].pilot.variance)
+        assert one.rho == pytest.approx(read["refuse"].rho, abs=0.02)  # arms are weighed otherwise
 
 
 def test_a_size_that_no_unit_moves_is_known_by_its_skewness():
@@ -1030,13 +1070,14 @@ def _odd_pilots(n=120):
     }
     beside = {"arm": np.where(at % 2 == 0, "c", "t"), "w": 1.0 * (at % 5), **known}
     for name, y in outcomes.items():
-        table = pl.DataFrame({"y": y, **beside})
-        yield name, table.with_columns(pl.col("y", "gappy").fill_nan(None))
+        fits = np.where(at % 2 == 0, y, 20.0 - y)
+        table = pl.DataFrame({"y": y, "fits control": fits, **beside})
+        yield name, table.with_columns(pl.col("y", "gappy", "fits control").fill_nan(None))
 
 
 def _every_option():
     known = [{}, *({"covariate": one} for one in ("x", "same", "level", "each its own"))]
-    known += [{"covariate": "same in control"}, {"covariate": ["x", "level"]}]
+    known += [{"covariate": one} for one in ("same in control", "fits control", ["x", "level"])]
     gaps = ("refuse", "zero", "mean", "indicator")
     known += [{"covariate": "gappy", "covariate_missing": one} for one in gaps]
     for missing in ("refuse", "zero", "skip"):
@@ -1079,9 +1120,112 @@ def test_every_metric_of_every_pilot_is_planned_or_refused_in_words(name, past):
                         assert not re.search(r"\bnan\b", str(refused)), metric
                     else:
                         told = f"{baseline} {plan} {[note.details for note in plan.notes]}"
-                        assert not re.search(r"\bnan\b", told), metric
+                        assert not re.search(r"\b(nan|inf)\b", told), metric
                         planned += 1
     assert planned or name in ("one value", "zeros", "one known", "around zero")
+
+
+def test_a_baseline_knows_how_skewed_its_values_are():
+    rng = np.random.default_rng(8)
+    x, noise = rng.normal(size=4000), rng.exponential(size=4000)
+    past = pl.DataFrame({"y": 20.0 + 5.0 * x + noise, "w": np.ones(4000), "x": x})
+    plain, gained = (Baseline.from_data(past, incr.mean("y", covariate=one)) for one in (None, "x"))
+    assert plain.skewness == pytest.approx(stats.skew(past["y"].to_numpy()), abs=1e-6)
+    slope, start = np.polyfit(x, past["y"].to_numpy(), 1)
+    assert gained.skewness == pytest.approx(
+        stats.skew(past["y"].to_numpy() - start - slope * x), abs=1e-6
+    )
+    ratio = Baseline.from_data(past, incr.ratio("y", "w"))
+    assert ratio.skewness == pytest.approx(plain.skewness)
+    assert replace(SPEND, skewness=2) == Baseline.mean(20.0, 20.0, skewness=2.0)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("given", [{}, {"arm": "arm", "control": "c"}], ids=["alone", "in arms"])
+@pytest.mark.parametrize("covariate", [None, "x", "gappy"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        partial(incr.mean, "y"),
+        partial(incr.mean, "y", cap=1e5 + 4.0),
+        partial(incr.ratio, "y", "w"),
+    ],
+)
+def test_a_large_pilot_in_a_warehouse_tells_how_skewed_it_is(make, covariate, given, monkeypatch):
+    """Its values stay there; the sums say it, also where all values lie far from 0."""
+    rng = np.random.default_rng(12)
+    x, noise = rng.normal(size=600), rng.exponential(3.0, 600)
+    past = pl.DataFrame(
+        {
+            "arm": ["c", "t", "c"] * 200,
+            "x": 1e6 + x,
+            "gappy": pl.Series([None if at % 7 == 0 else one for at, one in enumerate(x)]),
+            "w": 1.0 + rng.integers(0, 3, 600),
+            "y": np.where(np.arange(600) % 9 == 0, 0.0, 1e5 + 2.0 * x + noise),
+        }
+    )
+    filled = {"covariate_missing": "mean"} if covariate == "gappy" else {}
+    metric = make(covariate=covariate, **filled)
+    expected = Baseline.from_data(past, metric, **given)
+    stored = connect().create_table("past", past.to_arrow())
+    with monkeypatch.context() as patch:
+        patch.setattr(pilot_module, "MOST_FETCHED", 20)
+        patch.setattr(pilot_module, "_pilot_table", None)  # no value is fetched
+        read = Baseline.from_data(stored, metric, **given)
+    assert read.skewness == pytest.approx(expected.skewness, abs=1e-9, rel=1e-9)
+    assert read.rho == pytest.approx(expected.rho)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("size", [1e120, 1e-120])
+def test_a_skewness_that_no_float_holds_is_not_known(size, monkeypatch):
+    past = pl.DataFrame({"y": size * (1.0 + np.arange(50) % 7)})
+    monkeypatch.setattr(pilot_module, "MOST_FETCHED", 20)
+    stored = connect().create_table("past", past.to_arrow())
+    assert Baseline.from_data(stored, incr.mean("y")).skewness is None
+
+
+@pytest.mark.integration
+def test_looks_at_unequal_arms_are_planned_alike_from_a_large_table(monkeypatch):
+    values = np.random.default_rng(5).lognormal(3.0, 1.2, 400)
+    past = pl.DataFrame({"y": values})
+    stored = connect().create_table("past", past.to_arrow())
+    spec = incr.Spec(
+        control="control",
+        metrics=[incr.mean("y")],
+        sequential=incr.Sequential(method="asymptotic", looks=4),
+        design=incr.Randomized(allocation={"control": 0.9, "treatment": 0.1}),
+    )
+    fetched = incr.sample_size(Baseline.from_data(stored, incr.mean("y")), spec, lift=0.1)
+    monkeypatch.setattr(pilot_module, "MOST_FETCHED", 20)
+    summed = incr.sample_size(Baseline.from_data(stored, incr.mean("y")), spec, lift=0.1)
+    assert summed.n_total == fetched.n_total
+    assert "skewness_unknown" not in [note.code for note in summed.notes]
+
+
+def test_values_far_from_zero_are_as_skewed_as_near_it():
+    near = np.random.default_rng(6).integers(0, 200, 301) ** 2 / 2.0**20  # exact where it is moved
+    both = [
+        Baseline.from_data(pl.DataFrame({"y": near + away}), incr.mean("y")).skewness
+        for away in (1.0, 2.0**24)
+    ]
+    assert both[0] == pytest.approx(both[1], abs=1e-9)
+
+
+def test_a_skewness_that_is_not_known_or_not_used_is_none_or_refused():
+    past = pl.DataFrame({"y": [0.0, 1.0] * 30, "g": np.arange(60) // 4})
+    assert SPEND.skewness is None
+    assert Baseline.from_data(past, incr.conversion("y")).skewness is None
+    clusters = incr.Randomized(cluster="g")
+    assert Baseline.from_data(past, incr.mean("y"), design=clusters).skewness is None
+    for typed in (
+        lambda: Baseline.conversion(0.1, skewness=2.0),
+        lambda: Baseline.mean(20.0, 20.0, cluster_size=5.0, icc=0.1, skewness=2.0),
+        lambda: Baseline.mean(20.0, 20.0, skewness=math.nan),
+    ):
+        with pytest.raises(IncrError) as refused:
+            typed()
+        assert refused.value.field == "skewness"
 
 
 def test_covariates_in_another_order_are_the_same_metric():

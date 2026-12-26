@@ -21,6 +21,8 @@ from incr.reading import read, schema, summary_of
 from incr.summary import Summary
 from scipy import stats
 
+from .warehouse_support import connect
+
 NAN = float("nan")
 USERS = pl.DataFrame(
     {
@@ -717,7 +719,7 @@ BOUGHT = USERS.with_columns(k=pl.col("bought").fill_null(value=False))
 
 def warehouse():
     """Exposures and events in a warehouse, whose summary holds days."""
-    con, on = ibis.duckdb.connect(), pl.date(2025, 1, 1) + pl.duration(days=pl.col("n") % 3)
+    con, on = connect(), pl.date(2025, 1, 1) + pl.duration(days=pl.col("n") % 3)
     users = pl.DataFrame({"n": range(200)}).with_columns(user=pl.format("person-{}", "n"), at=on)
     users = users.with_columns(arm=pl.col("n") % 2, plan=pl.format("p{}", pl.col("n") % 5 % 2))
     bought = users.select("user", ts=on + pl.duration(days=1), amount=(pl.col("n") * 7 % 11) + 1.0)

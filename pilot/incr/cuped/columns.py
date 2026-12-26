@@ -80,7 +80,7 @@ def columns(covariates: Mapping[str, np.ndarray], arm: np.ndarray, *, marked: bo
             marked_gaps.append(names)
             found.append(("+".join(names), gone))
     if len(found) > MOST_COLUMNS:
-        raise Unfit("too_many_covariates", columns=len(found))
+        raise Unfit("too_many_covariates", covariate=None, columns=len(found), most=MOST_COLUMNS)
     x = np.empty((len(arm), len(found)), order="F")
     for at, (_, column) in enumerate(found):
         x[:, at] = column
@@ -100,6 +100,7 @@ def _levels(name: str, held: np.ndarray, gone: np.ndarray, arm: np.ndarray) -> S
     if rare:
         raise Unfit("rare_category", covariate=name, levels=len(known), rare=rare)
     if len(known) > MOST_LEVELS:
-        raise Unfit("too_many_covariates", covariate=name, levels=len(known))
+        most = MOST_LEVELS - 1
+        raise Unfit("too_many_covariates", covariate=name, columns=len(known) - 1, most=most)
     most = int(units.sum(axis=1).argmax())
     return [level == one for one in range(len(known)) if one != most]

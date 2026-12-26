@@ -14,6 +14,8 @@ import narwhals as nw
 import polars as pl
 import pytest
 
+from .warehouse_support import connect, new_schema
+
 
 def no_links(*names):
     """What `os.link` does on a disk without hard links."""
@@ -38,10 +40,8 @@ def store(kind, tmp_path):
     if kind == "folder":
         yield incr.Store(tmp_path / "deep" / "results")
         return
-    con = ibis.sqlite.connect() if kind == "sqlite" else ibis.duckdb.connect()
-    if kind == "schema":
-        con.create_database("experiments")
-    yield incr.Store(con, schema="experiments" if kind == "schema" else None)
+    con = ibis.sqlite.connect() if kind == "sqlite" else connect()
+    yield incr.Store(con, schema=new_schema(con) if kind == "schema" else None)
     con.disconnect()
 
 
@@ -241,7 +241,7 @@ def test_a_table_that_cannot_be_made_is_a_name_taken_only_if_it_is_there(created
     class Other:
         """A connection on which another writer comes first, or that fails."""
 
-        con = ibis.duckdb.connect()
+        con = connect()
 
         def __getattr__(self, name):
             return getattr(self.con, name)
@@ -371,7 +371,7 @@ OFF = datetime(2020, 1, 1, tzinfo=UTC)
         (lambda s: incr.Store("x", schema="y"), "conflicting_option", "schema"),
         (lambda s: incr.Store(POSTGRES, schema="s" * 64), "out_of_range", "schema"),
         (
-            lambda s: incr.Store(ibis.duckdb.connect(), schema="none").save(result(), "x"),
+            lambda s: incr.Store(connect(), schema="none").save(result(), "x"),
             "invalid_option",
             "schema",
         ),

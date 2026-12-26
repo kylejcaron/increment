@@ -116,6 +116,7 @@ Without looks the same question took 37,140 users: monitoring costs three quarte
 | only some users can react, or have a value | `eligible=`, their share |
 | only some take it up | `uptake=`, the share moved by the encouragement |
 | a category taken out | `absorbed=`, the share of the variance between its levels |
+| skewed values, for looks at arms of unequal size | `skewness=`, of the users' values |
 
 `set_by='error'` in a plan means that the size is set by how well control's average must be known for a lift to be shown at all, not by the power. `set_by='counts'` means that the event is so rare that it can be analyzed only once every count is large.
 

@@ -4,12 +4,13 @@ values limited by hand, and the result says how many values of each arm were mov
 
 import datetime as dt
 
-import ibis
 import incr
 import numpy as np
 import polars as pl
 import pytest
 from scipy.stats import chi2_contingency
+
+from .warehouse_support import connect
 
 LIMITS = {"cap": 14.0, "floor": 3.0}
 HALVES = incr.Randomized(allocation={"c": 0.5, "t": 0.5}, scheme="independent")
@@ -62,7 +63,7 @@ COMBINED = {  # options of the metric, then of the call
 @pytest.fixture(scope="module")
 def stored():
     """The same rows in a warehouse."""
-    return ibis.duckdb.connect().create_table("users", USERS.to_arrow())
+    return connect().create_table("users", USERS.to_arrow())
 
 
 def analyze(data, *, column="spend", limits=LIMITS, metric=None, **given):
@@ -120,7 +121,7 @@ def test_segments_are_counted_beside_the_total():
     for found in (analyze(USERS, by="plan"), incr.analyze(whole, control="c", by="plan")):
         for name, held in noted(found).details["segments"].items():
             assert LIMITS | held == counted(parts[name])
-    assert "segments" not in noted(analyze(USERS)).details
+    assert noted(analyze(USERS)).details["segments"] == {}
 
 
 def test_an_arm_that_is_limited_more_often_is_told():

@@ -1,23 +1,33 @@
 """incr: compare the arms of an experiment, from a dataframe or a summary of one."""
 
+import json
+import os
 from importlib import import_module
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import distributions
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from incr import _units
 
 
 def _installed() -> str:
-    """The version of the installed release this file belongs to; "unreleased" from a checkout,
-    also where another build of the package is installed beside it.
+    """The version of the install that this very file lies in, a wheel or an editable one;
+    "unreleased" from a checkout, whatever is installed beside it.
     """
-    try:
-        found = distribution("increment")
-    except PackageNotFoundError:
-        return "unreleased"
-    files = (found.read_text("RECORD") or "").splitlines()
-    ours = any(line.startswith(f"{__name__}/__init__.py,") for line in files)
-    return found.version if ours else "unreleased"
+    here, own = Path(__file__).resolve(), Path(__name__, "__init__.py")
+    for found in distributions(name="increment"):
+        places = [Path(str(found.locate_file(own)))]
+        try:
+            origin = json.loads(found.read_text("direct_url.json") or "{}")
+            if origin.get("dir_info", {}).get("editable"):  # then it names the folder it runs from
+                root = unquote(origin["url"].removeprefix("file://"))
+                places.append(Path(root.lstrip("/") if os.name == "nt" else root) / own)
+            if here in (place.resolve() for place in places):
+                return (found.metadata or {}).get("Version") or "unreleased"
+        except (OSError, LookupError, ValueError):  # damaged: no reason not to load the package
+            continue
+    return "unreleased"
 
 
 __version__ = _installed()  # also what a saved file says wrote it

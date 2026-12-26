@@ -99,8 +99,8 @@ class Regression:
             square += float((turned * turned.T).sum())
         return trace * trace / square
 
-    def imbalance(self, one: int, other: int) -> dict[str, float] | None:
-        """Hotelling's test that two arms have the same covariate means; None when these arms alone
+    def imbalance(self, one: int, other: int) -> float | None:
+        """The p-value of Hotelling's test that two arms have the same covariate means; None when these arms alone
         do not tell the covariates apart (§10.2).
         """
         p, sizes = self.q.shape[1], [int(self.n[a]) for a in (one, other)]
@@ -118,8 +118,7 @@ class Regression:
         gap = np.linalg.solve(self.r.T, self.away[other] - self.away[one]) / spread
         distance = float(gap @ np.linalg.solve(correlation, gap))
         statistic = sizes[0] * sizes[1] / sum(sizes) * distance * below / (p * (sum(sizes) - 2))
-        chance = float(special.fdtrc(p, below, statistic))
-        return {"statistic": statistic, "df": p, "df_within": below, "p_value": chance}
+        return float(special.fdtrc(p, below, statistic))
 
     def _by_arm(self, rows: np.ndarray) -> list[np.ndarray]:
         return np.split(rows, np.cumsum(self.n)[:-1])
@@ -158,17 +157,22 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
     root = np.repeat(_roots(n), n)
     q, r = _factors(x * root[:, None], columns.owners)
     leverage = np.repeat(1.0 / n, n) + (q * q).sum(axis=1)
-    over = leverage > MOST_LEVERAGE
-    crowded = [at for at in range(p - len(columns.gaps), p) if columns.x[over, at].any()]
-    if crowded:  # the rarest alone, as that can be enough
-        rarest = min(crowded, key=lambda at: columns.x[:, at].sum())
-        return fit(columns.without(rarest), outcomes, sums)
+    over, known = leverage > MOST_LEVERAGE, p - len(columns.gaps)
+    # The gaps come last, so the covariates' own part of a weight does not count them.
+    own, gaps = ((part * part).sum(axis=1) for part in (q[:, :known], q[:, known:]))
+    crowded = over & (gaps > own)
+    if crowded.any():
+        # By how much each column of gaps alone raises the weights: the worst may be enough.
+        raised = (q @ np.linalg.solve(r.T, np.eye(p)[:, known:])) ** 2
+        worst = (raised[crowded] / raised.sum(axis=0)).max(axis=0).argmax()
+        return fit(columns.without(known + int(worst)), outcomes, sums)
     if p > MOST_PER_UNIT * n.min():
-        raise Unfit("too_many_covariates", columns=p, units=int(n.min()))
-    if over.any():
+        most = int(MOST_PER_UNIT * n.min())
+        raise Unfit("too_many_covariates", covariate=None, columns=p, most=most)
+    if p and over.any():  # without a column this is the plain comparison, sound from two units on
         most = int(leverage.argmax())
         # The covariate to look at is the one in which the unit alone would weigh the most.
-        alone = np.abs(x[most]) / np.linalg.norm(x * root[:, None], axis=0)
+        alone = np.abs(x[most, :known]) / np.linalg.norm(x[:, :known] * root[:, None], axis=0)
         numbers = {"leverage": float(leverage[most]), "units": int(over.sum())}
         raise Unfit("high_leverage", covariate=columns.owners[int(alone.argmax())], **numbers)
     means, explained, residual, size = [], [], [], []

@@ -21,6 +21,8 @@ from incr import spec as specs
 from incr.metrics import KINDS
 from incr.switchback.declare import LAWS
 
+from .warehouse_support import connect
+
 # The data: units in two arms, their days, and the same as events in a warehouse
 
 
@@ -47,6 +49,8 @@ def _units(n: int = 240) -> pl.DataFrame:
         gap=pl.when(pl.col("user") % 9 > 1).then("older"),
         hole=pl.when(pl.col("user") % 11 > 1).then("y"),
         lapse=pl.when(pl.col("user") % 11 > 1).then(pl.col("hit").cast(int)),
+        rare=pl.when(pl.col("user") > 1).then("older"),
+        moved=pl.col("older") + 3 * (pl.col("arm") == "t"),
     )
 
 
@@ -129,6 +133,8 @@ def options() -> dict[str, dict]:
         }
         for word in metrics.COVARIATE_MISSING
     }
+    metric["a rare gap"] = {"covariate": "rare", "covariate_missing": "indicator"}
+    metric |= {"moved": {"covariate": "moved"}, "moved, of two": {"covariate": ["past", "moved"]}}
     found |= {name: {"metric": given} for name, given in metric.items()}
 
     call = {"by": {"by": "country"}, "date": {"date": "day"}, "unit": {"unit": "user"}}
@@ -324,7 +330,7 @@ def of_days(shape: str, call: dict) -> incr.Result:
 @pytest.fixture(scope="module")
 def warehouse():
     """Asks the same of the tables where they are stored, and of a log with its events."""
-    con = ibis.duckdb.connect()
+    con = connect()
     for shape in ("units", "days", "steps"):
         con.create_table(shape, data_of(shape))
     moment = pl.col("since").cast(pl.Datetime) + pl.duration(hours=9)
@@ -334,12 +340,16 @@ def warehouse():
         "events", DAYS.select("user", "y", "w", "hole", "hit", "lapse", "took", at=later)
     )
     earlier = moment - pl.duration(days=1)
-    con.create_table("before", UNITS.select("user", "past", "older", "gap", at=earlier))
+    con.create_table(
+        "before", UNITS.select("user", "past", "older", "gap", "rare", "moved", at=earlier)
+    )
     events, before = (
         incr.measure.Events(con.table(one), time="at") for one in ("events", "before")
     )
     measures = {name: incr.measure.total(events, name) for name in ("y", "w")}
-    measures |= {name: incr.measure.total(before, name, pre_days=7) for name in ("past", "older")}
+    measures |= {
+        name: incr.measure.total(before, name, pre_days=7) for name in ("past", "older", "moved")
+    }
     measures |= {
         name: incr.measure.occurred(events, where=ibis._[name]) for name in ("hit", "took")
     }
@@ -347,7 +357,10 @@ def warehouse():
         name: incr.measure.max(events, name, missing="skip", no_rows="missing")
         for name in ("hole", "lapse")
     }
-    measures["gap"] = incr.measure.max(before, "gap", pre_days=7, missing="skip", no_rows="missing")
+    measures |= {
+        name: incr.measure.max(before, name, pre_days=7, missing="skip", no_rows="missing")
+        for name in ("gap", "rare")
+    }
     log = incr.Exposures(
         con.table("log"),
         unit="user",
@@ -409,14 +422,37 @@ def test_two_options_of_a_summary_are_answered_as_the_table_or_refused():
     assert not faults(of_summary, PAIRS, of_table)
 
 
+@cache
+def answers() -> list[incr.Result]:
+    """Those to every pair, and to the laws of a switchback that differ in what they show."""
+    results = [asked(ask, names)[0] for ask in (of_table, of_summary) for names in PAIRS]
+    for law, chance, shared in (("coin", 0.5, True), ("coin", 0.2, False), ("paired", None, True)):
+        given = {} if chance is None else {"probability": chance}
+        drawn = LAWS[law](shared=shared, washout=0, observe=2, **given)
+        drawn = incr.switchback.draw(drawn, units=[*range(12)], cycles=9, seed=3, control="c")
+        results.append(incr.analyze(_steps(drawn), design=drawn, metrics=[incr.mean("y")]))
+    return [result for result in results if result]
+
+
+def shapes(results) -> dict[str, set[tuple[str, ...]]]:
+    """The names of a note's details, by its code: a reader looks them up without asking first."""
+    found = {}
+    for note in (note for result in results for note in result.notes):
+        found.setdefault(note.code, set()).add(tuple(note.details))
+    return found
+
+
+def test_every_note_of_a_code_has_the_same_details():
+    found = shapes(answers())
+    assert {"covariate_filled", "covariate_gap_filled", "covariate_imbalance"} < found.keys()
+    assert {"approximate_t", "units_left_out", "values_limited"} < found.keys()
+    assert not {code: kinds for code, kinds in found.items() if len(kinds) > 1}
+
+
 def test_every_word_of_these_answers_is_explained():
     """The columns, also those a feature adds, and what stands in them for a person to read."""
-    words, results = set(), [asked(of_table, names)[0] for names in PAIRS]
-    for shared in (True, False):  # the other law with columns of its own
-        coin = LAWS["coin"](probability=0.5, shared=shared, washout=0, observe=2)
-        drawn = incr.switchback.draw(coin, units=[*range(12)], cycles=40, seed=3, control="c")
-        results.append(incr.analyze(_steps(drawn), design=drawn, metrics=[incr.mean("y")]))
-    for result in filter(None, results):
+    words = set()
+    for result in answers():
         words |= {*result.columns("full"), *result.decision.reasons, result.decision.verdict}
         words |= {result.sample_ratio.finding, result.sample_ratio.reason}
         words |= {note.code for note in result.notes}
@@ -470,6 +506,15 @@ def test_an_option_that_changes_the_answer_does_so_beside_any_other():
 @pytest.mark.parametrize(("place", "beside"), [("stored", of_table), ("logged", of_days)])
 def test_two_options_in_a_warehouse_are_answered_as_the_table_or_refused(place, beside, warehouse):
     assert not faults(warehouse[place], combinations(STATEMENTS, 2), beside)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("place", "beside"), [("stored", of_table), ("logged", of_days)])
+def test_a_note_from_a_warehouse_has_the_details_of_its_code(place, beside, warehouse):
+    pairs = [*combinations(STATEMENTS, 2)]
+    results = [asked(ask, names)[0] for ask in (warehouse[place], beside) for names in pairs]
+    found = shapes(filter(None, results))
+    assert found and not {code: kinds for code, kinds in found.items() if len(kinds) > 1}
 
 
 @pytest.mark.slow

@@ -88,8 +88,8 @@ A conversion is a mean of zeros and ones, with `S = k (n - k) / n`; no pooled or
 
 | Today | When, first that holds | New `decision` |
 |---|---|---|
-| `not_requested` | no primary is declared | `not_evaluated`, `primary_unavailable` |
-| `not_requested` | a primary exists, but no primary's `both` is tested (three or more experiments, or `compare=` without `both`) | `not_evaluated`, `incomplete_scope`; no `launching both` line is printed |
+| `not_requested` | no primary's or guardrail's `both` is tested (three or more experiments, `compare=` without `both`, or no role) | `not_evaluated`, `incomplete_scope`; no `launching both` line is printed |
+| `not_requested` | a guardrail's `both` is tested, no primary's | `not_evaluated`, `primary_unavailable` |
 | `insufficient_evidence` | a delivery contradicts an assignment, or one of the rows has too few units (§4) or no interval | `not_evaluated` |
 | `criteria_met` | every one is `clear` | `pass` |
 | `not_met` | otherwise | `block` |

@@ -15,12 +15,12 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from incr.cells import Test
+from incr.cells import Note, Test
 from incr.closed_form import Shift, SizedPlan
 from incr.errors import refuse
 from incr.numerics import LOG_LARGEST
 from incr.planning import Plan, Request, answer, model_for
-from incr.sequential.boundary import Boundary, least
+from incr.sequential.boundary import Boundary, comparable, least
 from incr.sequential.counts import SeenCounts
 
 MOST_LOOKS = 256  # beyond, more looks change a size by about 1%, and take seconds each
@@ -35,12 +35,13 @@ class Stop(NamedTuple):
 
 
 class Limits(NamedTuple):
-    """The looks that can give a verdict, as shares of the planned units, and at each how far from
-    0 the path must be to stop: the standardized estimate times the root of the share.
+    """The looks that can give a verdict, and at each how far from 0 the path must be to stop: the
+    standardized estimate times the root of the share.
     """
 
-    shares: tuple[float, ...]
+    shares: tuple[float, ...]  # of what the last look knows, one over the variance of its estimate
     ends: tuple[float, ...]
+    came: tuple[float, ...]  # of the planned units, how many have come
 
 
 def solve(request: Request) -> Plan:
@@ -53,12 +54,15 @@ def solve(request: Request) -> Plan:
         reason = "more looks change the size by about 1%"
         refuse("out_of_range", field="looks", value=declared.looks, route=route, reason=reason)
     exact = "exact" in (declared.method, request.metric.method)
+    skewness = None if exact else request.baseline.skewness
     stop: Callable[[SizedPlan, Shift], Stop]
     if exact:
         stop = partial(_stop_by_counts, looks=declared.looks, expected=declared.baseline_rate)
     else:
         member = request.metric.role == "secondary"
-        stop = partial(_stop_by_estimate, looks=declared.looks, member=member)
+        stop = partial(
+            _stop_by_estimate, looks=declared.looks, member=member, skewness=skewness or 0.0
+        )
     model = replace(
         model_for(request),
         counted=None,  # looks have a test of their own, and withhold no lift for its error
@@ -68,54 +72,107 @@ def solve(request: Request) -> Plan:
         rising=True,
     )
     plan = answer(request, model)
-    arms = SizedPlan(model, plan.n_control, plan.n_treatment)
+    arms, shift = SizedPlan(model, plan.n_control, plan.n_treatment), model.shift(plan.lift)
     if declared.method == "asymptotic":  # the boundary is narrowest at the units planned (§2)
-        declared = replace(declared, expected_units=round(sum(arms.analysed)))
-    share = stop(arms, model.shift(plan.lift)).share
-    return replace(plan, sequential=declared, n_expected=round(share * plan.n_total))
+        units = arms.analysed if exact else _compared(arms, shift, skewness or 0.0, 1.0)
+        declared = replace(declared, expected_units=round(sum(units)))
+    notes = plan.notes
+    if not (exact or model.rate) and skewness is None and plan.n_control != plan.n_treatment:
+        message = (
+            "the plan takes the values to be symmetric, as its baseline does not say how skewed "
+            "they are. With skewed values and unequal arms a look leaves a part of the larger arm "
+            "out, and more units are needed: read the baseline from a table of units, or give it "
+            "skewness="
+        )
+        notes += (Note("skewness_unknown", message, request.metric.name),)
+    expected = round(stop(arms, shift).share * plan.n_total)
+    return replace(plan, sequential=declared, n_expected=expected, notes=notes)
 
 
 # The two methods: the boundary at each look, and how far the estimate drifts (§2, §3)
 
 
-def _stop_by_estimate(arms: SizedPlan, shift: Shift, *, looks: int, member: bool) -> Stop:
+def _stop_by_estimate(
+    arms: SizedPlan, shift: Shift, *, looks: int, member: bool, skewness: float
+) -> Stop:
     """The asymptotic method: a boundary for the estimate over its standard error (§2)."""
     first = math.ceil(least(arms.model.test.level) * looks / min(arms.analysed) - 1e-9)
     if first > looks:
         return Stop(0.0, 1.0)
-    test = arms.model.test
-    return _stop(_limits(test, looks, first, member=member), _gap(arms, shift), test)
-
-
-def _gap(arms: SizedPlan, shift: Shift) -> float:
-    """How many standard errors from 0 the gap lies that a look tests: treatment less what the null
-    makes of control. One test at the end is planned on the log ratio, as it is analysed.
-    """
-    model, null = arms.model, 1.0 + arms.model.test.null
-    # Treatment's standard deviation, over control's: an increase multiplies every value, and a
-    # decrease takes the same from each, whichever needs more units.
-    spread = math.exp(max(shift.log_ratio, 0.0))
-    if model.rate:
-        treated = min(model.average * math.exp(shift.log_ratio), 1.0)
-        spread = math.sqrt(treated * (1.0 - treated) / (model.average * (1.0 - model.average)))
-    control, treatment = arms.analysed
-    error = math.hypot(spread / math.sqrt(treatment), null / math.sqrt(control))
+    test, came = arms.model.test, [look / looks for look in range(max(first, 1), looks + 1)]
+    units = [_compared(arms, shift, skewness, share) for share in came]
+    last, error = sum(units[-1]), _error(arms, shift, units[-1])
+    if sum(units[0]) == sum(arms.analysed) * came[0]:  # and so has every later look all its units
+        shares = compared = came
+    else:
+        shares = [(error / _error(arms, shift, held)) ** 2 for held in units]
+        compared = [sum(held) / last for held in units]
+    limits = _limits(test, tuple(shares), tuple(compared), tuple(came), member=member)
+    model = arms.model
     scale = math.log(model.average) - math.log(model.variance) / 2.0
-    gap = null * math.expm1(shift.distance)
-    return gap / error * math.exp(min(scale, LOG_LARGEST))
+    gap = (1.0 + test.null) * math.expm1(shift.distance)
+    return _stop(limits, gap / error * math.exp(min(scale, LOG_LARGEST)), test)
+
+
+def _compared(arms: SizedPlan, shift: Shift, skewness: float, share: float) -> tuple[float, float]:
+    """The units of control and of treatment that a look compares once this share has come, when the
+    values of each arm have the skewness and the spread that are planned.
+    """
+    control, treatment = arms.analysed
+    if control == treatment:
+        return control * share, treatment * share
+    spread, skewed = _spread(arms, shift), (skewness, skewness)
+    if arms.model.rate:
+        rates = arms.model.average, _treated(arms, shift)
+        skewed = tuple(
+            (1.0 - 2.0 * p) / math.sqrt(p * (1.0 - p)) if 0.0 < p < 1.0 else 0.0 for p in rates
+        )
+    # The skewness of both arms' values together, each around its own mean, as a look measures it.
+    total = control + treatment
+    third = (control * skewed[0] + treatment * skewed[1] * spread**3) / total
+    both = third / ((control + treatment * spread**2) / total) ** 1.5
+    most = comparable(both, min(control, treatment) * share)
+    return min(control * share, most), min(treatment * share, most)
+
+
+def _treated(arms: SizedPlan, shift: Shift) -> float:
+    return min(arms.model.average * math.exp(shift.log_ratio), 1.0)
+
+
+def _spread(arms: SizedPlan, shift: Shift) -> float:
+    """Treatment's standard deviation over control's: an increase multiplies every value, and a
+    decrease takes the same from each, whichever needs more units.
+    """
+    if not arms.model.rate:
+        return math.exp(max(shift.log_ratio, 0.0))
+    rate, treated = arms.model.average, _treated(arms, shift)
+    return math.sqrt(treated * (1.0 - treated) / (rate * (1.0 - rate)))
+
+
+def _error(arms: SizedPlan, shift: Shift, units: tuple[float, float]) -> float:
+    """The standard error of the gap that a look tests, treatment less what the null makes of
+    control, over control's standard deviation. One test at the end is planned on the log ratio, as
+    it is analysed.
+    """
+    (control, treatment), null = units, 1.0 + arms.model.test.null
+    return math.hypot(_spread(arms, shift) / math.sqrt(treatment), null / math.sqrt(control))
 
 
 @lru_cache(maxsize=64)
-def _limits(test: Test, looks: int, first: int, *, member: bool) -> Limits:
-    """The boundary of a look, tuned to the units at the last one."""
-    # A one-sided member of a family is held to both tails, as `Contrast.cut` holds it.
+def _limits(
+    test: Test,
+    shares: tuple[float, ...],
+    compared: tuple[float, ...],
+    came: tuple[float, ...],
+    *,
+    member: bool,
+) -> Limits:
+    """The boundary of each look, tuned to the units `compared` at the last one, as shares of them."""
+    # A one-sided member of a family is held to both tails, as `JointArms.cut` holds it.
     level = test.level if member else test.spent()
-    shares, ends = [], []
-    for look in range(max(first, 1), looks + 1):
-        square = Boundary.tuned(test.level, looks, look).square(level)
-        shares.append(look / looks)
-        ends.append(math.sqrt(float(square) * shares[-1]))
-    return Limits(tuple(shares), tuple(ends))
+    squares = (Boundary.tuned(test.level, 1, part).square(level) for part in compared)
+    ends = (math.sqrt(float(one) * share) for one, share in zip(squares, shares, strict=True))
+    return Limits(shares, tuple(ends), came)
 
 
 def _stop_by_counts(arms: SizedPlan, shift: Shift, *, looks: int, expected: float | None) -> Stop:
@@ -136,7 +193,7 @@ def _stop_by_counts(arms: SizedPlan, shift: Shift, *, looks: int, expected: floa
         ends.append(math.sqrt(2.0 * share * max(cost - math.log(test.level), 0.0)))
     square = 2.0 * (counts.log_e(replace(test, side="two-sided")) + cost)
     away = math.copysign(math.sqrt(max(square, 0.0)), shift.distance)
-    return _stop(Limits(shares, tuple(ends)), away, test)
+    return _stop(Limits(shares, tuple(ends), shares), away, test)
 
 
 # The chance to cross (§4)
@@ -146,16 +203,16 @@ def _stop(limits: Limits, away: float, test: Test) -> Stop:
     """How looks end when the estimate lies `away` standard errors from the null at the last one."""
     away = min(max(away, -FAR), FAR)
     above = below = spent = then = 0.0
-    for (at, mass), share, end in zip(_walk(limits), *limits, strict=True):
+    for (at, mass), share, end, came in zip(_walk(limits), *limits, strict=True):
         step = share - then
         # The likelihood ratio of a path with this drift to one without rests on its end alone.
         held = mass * np.exp(away * (at - away * then / 2.0))
         moved, root = at + away * step, math.sqrt(step)
         up = float(held @ special.ndtr((moved - end) / root))
         down = float(held @ special.ndtr((-end - moved) / root))
-        above, below, spent, then = above + up, below + down, spent + (up + down) * share, share
+        above, below, spent, then = above + up, below + down, spent + (up + down) * came, share
     chance = {"two-sided": above + below, "greater": above, "less": below}[test.side]
-    return Stop(min(chance, 1.0), min(spent + max(1.0 - above - below, 0.0) * then, 1.0))
+    return Stop(min(chance, 1.0), min(spent + max(1.0 - above - below, 0.0) * came, 1.0))
 
 
 @lru_cache(maxsize=64)

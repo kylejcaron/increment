@@ -7,6 +7,7 @@ one row per unit, which `incr.reading` then reads as it reads any table.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import MappingProxyType
 
 import ibis
 import numpy as np
@@ -70,6 +71,24 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
 
 def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) -> Summary:
     """The sums for the analysis without `by` and by each of its columns, and for a trend."""
+    return _summed(data, spec, by, needs).summary()
+
+
+def pilot(data: object, spec: Spec) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]]]:
+    """The sums of one metric, and by arm those of the products of three of its columns, for how
+    skewed it is; without the latter by cluster or segment, and for a conversion.
+    """
+    source = _summed(data, spec, None, {})
+    (metric,) = source.metrics
+    alone = source.cluster is None and not source.by
+    source.cubed = alone and metric.kind != "conversion"
+    return source.summary(), source.cubes
+
+
+def _summed(
+    data: object, spec: Spec, by: object, needs: Mapping[str, Needs]
+) -> "_LazyTable | _Exposed":
+    """The source of a summary, refused if it needs a value of every unit."""
     source = _source(data, spec, needs, split_by(by, spec), (spec.trend,) if spec.trend else ())
     if source.fetched:
         if spec.sequential is not None:
@@ -81,7 +100,7 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
         route = "incr.summarize(<the table as a dataframe>, ...) or incr.analyze(<the table>, ...)"
         refuse("unsupported", field="date", value=spec.date, route=route, reason=reason)
     source.kept = True
-    return source.summary()
+    return source
 
 
 def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
@@ -125,6 +144,8 @@ class _UnitStatement:
     units: object  # the step with a row per unit, its columns those of `UnitSteps.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
+    cubed = False  # whether products of three columns are summed too, and by arm what they came to
+    cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
 
     def __init__(
@@ -199,6 +220,7 @@ class _UnitStatement:
                 clustered=clustered,
                 uptake=self.uptake,
                 units=units,
+                cubed=self.cubed,
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
@@ -340,6 +362,7 @@ class _UnitStatement:
         self.ask()
         parts = self.answer()
         whole = parts["whole"].to_pylist()
+        self.cubes = self.sums.cubes(whole) if self.cubed else {}
         trends = {}
         for trend in self.trends:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
@@ -719,16 +742,20 @@ class _Exposed(_UnitStatement):
             table, events = name_of(self.found.sources[at].table), int(fact[f"held_{at}"])
             message = f"none of the {events:,} events in {table!r} belongs to an enrolled unit: a "
             message += "wrong id column, a filter, or an experiment too young to have events"
-            found.append(Note("no_events", message, details={"table": table, "events": events}))
+            details = {"table": table, "measure": None, "events": events}
+            found.append(Note("no_events", message, details=details))
         for name, measure in self.found.windows.items():
             if self.found.source(measure) in others:
                 continue
             if not self.total(f"events_{name}"):
-                empty = fact[f"last_{self.found.source(measure)}"] is None
+                at = self.found.source(measure)
+                empty = fact[f"last_{at}"] is None
+                table = name_of(self.found.sources[at].table)
                 message = f"no event of {name!r} falls into its days for any unit"
                 if empty:
                     message = f"the events table of {name!r} has no rows, so no day of it is over"
-                found.append(Note("no_events", message, details={"measure": name}))
+                details = {"table": table, "measure": name, "events": 0}
+                found.append(Note("no_events", message, details=details))
             if measure.missing == "skip" and (events := int(self.total(f"skipped_{name}"))):
                 message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
                 details = {"measure": name, "column": measure.column, "events": events}
@@ -761,7 +788,7 @@ class _Exposed(_UnitStatement):
                 for one in outcomes
                 if said.observed_through != LATEST and fact["last_day"]
             ]
-            if last and ends and edge < max(ends):
+            if last and edge and ends and edge < max(ends):
                 message = (
                     f"the last event in {name!r} is of {last}, so its days count up to {edge} "
                 )

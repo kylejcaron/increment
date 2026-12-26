@@ -82,13 +82,14 @@ def analyze(  # noqa: PLR0913
     spec = _declared(data, spec, **given) if previous is None else _planned(previous, spec, **given)
     _check_kinds(spec)
     reading = read(data, spec, needs_of(data, spec))
+    sizes = check_arms(reading.arms, None if spec.sequential is None else reading.units)
     if spec.sequential is None:
         (rows, notes), state = _rows(reading, spec), None
     else:
         before = None if previous is None else previous.look
         frozen = (freeze,) if isinstance(freeze, str) else tuple(freeze)
-        rows, notes, state = _units.require("sequential", "look")(reading, spec, before, frozen)
-    sizes = check_arms(reading.arms)
+        look = _units.require("sequential", "look")
+        rows, notes, state = look(reading, spec, before, frozen, sizes)
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
         spec=spec,
