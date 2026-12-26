@@ -4164,5 +4164,395 @@ def _directed_method_lanes() -> Any:
     }
 
 
+def _lost_arms() -> dict[str, dict[str, list[Any]]]:
+    """Data in which a CUPED row and an unadjusted row are lost, or kept, for different reasons."""
+    cells = list(zip(UNITS["country"], UNITS["pre_revenue"], UNITS["revenue"], strict=True))
+    return {
+        "one_unit_arms": trim(UNITS, {("US", "control"): 1, ("GB", "treatment"): 1}),
+        "one_unit_beside_a_live_arm": trim(
+            THREE_ARMS,
+            {("US", "variant_b"): 1, ("GB", "control"): 1, ("DE", "treatment"): 2},
+        ),
+        "negative_treatment_mean": _shifted(UNITS, {("GB", "treatment"): -40.0}),
+        "negative_control_mean": _shifted(UNITS, {("US", "control"): -40.0}),
+        "covariate_explains_everything_in_us": {
+            **UNITS,
+            "revenue": [2 * pre if country == "US" else value for country, pre, value in cells],
+        },
+        "constant_in_us": {
+            **UNITS,
+            "revenue": [20.0 if country == "US" else value for country, _pre, value in cells],
+        },
+    }
+
+
+@call(
+    "directed.cuped_lost_arms",
+    "a CUPED decision or sensitivity row where an arm has one unit, a mean is not positive, or "
+    "the covariate explains the outcome: a refused family, an uncoded error, a row left out",
+)
+def _directed_cuped_lost_arms() -> Any:
+    quiet = {"reading": {"backend": None}}
+    decision = MetricSpec(
+        name="revenue",
+        type="mean",
+        decision_method=CUPED,
+        sensitivity_methods=(Method.unadjusted(),),
+    )
+    sensitivity = MetricSpec(name="revenue", type="mean", sensitivity_methods=(CUPED,))
+    out = {}
+    for name, columns in _lost_arms().items():
+        out[f"{name}:decision"] = by_correction(columns, metrics=[decision], **quiet)
+        out[f"{name}:sensitivity"] = by_correction(columns, metrics=[sensitivity], **quiet)
+    few = trim(UNITS, {("US", "control"): 1, ("GB", "treatment"): 1})
+    cells = zip(UNITS["country"], UNITS["arm"], UNITS["converted"], strict=True)
+    none_in_gb = {
+        **UNITS,
+        "converted": [0 if (c, a) == ("GB", "treatment") else v for c, a, v in cells],
+    }
+    for name, columns in (("one_unit_arms", few), ("no_conversions", none_in_gb)):
+        for kind, others in (("alone", ()), ("beside_unadjusted", (Method.unadjusted(),))):
+            metric = MetricSpec(
+                name="converted",
+                type="conversion",
+                decision_method=CUPED,
+                sensitivity_methods=others,
+            )
+            out[f"{name}:conversion_{kind}"] = by_correction(columns, metrics=[metric], **quiet)
+    return out
+
+
+@call(
+    "directed.dense_conversions",
+    "conversions dense enough for the delta method: the route follows the level a segment is "
+    "tested at, so a correction or a selection changes the test",
+)
+def _directed_dense_conversions() -> Any:
+    count = 20_000
+    rng = np.random.default_rng(4)
+    country = [("A", "B")[i % 2] for i in range(count)]
+    arm = [("control", "treatment")[(i // 2) % 2] for i in range(count)]
+    rate = {("A", "treatment"): 0.34, ("B", "treatment"): 0.302}
+    data = {
+        "unit": list(range(count)),
+        "arm": arm,
+        "country": country,
+        "converted": [
+            int(u < rate.get(cell, 0.3))
+            for u, cell in zip(rng.random(count), zip(country, arm, strict=True), strict=True)
+        ],
+    }
+    quiet = {"metrics": [CONVERTED], "reading": {"backend": None}}
+    return {
+        "two_sided": by_correction(data, plan={"alpha": 0.2}, **quiet),
+        "greater": by_correction(data, plan={"alternative": "greater"}, **quiet),
+        "greater_small_q": analyze(
+            table(data), plan=multiplicity("bh", 0.01, alternative="greater"), **quiet
+        ),
+        "less": by_correction(
+            {**data, "arm": [{"control": "treatment"}.get(a, "control") for a in arm]},
+            plan={"alternative": "less"},
+            **quiet,
+        ),
+    }
+
+
+@call(
+    "directed.arm_order",
+    "three arms by path: segment rows list the arms as the segment's units arrive on a "
+    "dataframe, and by label on definitions; a windowed panel has no fixed order",
+)
+def _directed_arm_order() -> Any:
+    quiet = {"reading": {"backend": None}}
+    windowed = MetricSpec(name="revenue", type="mean", window_days=2)
+    experiment, reader = from_frame(
+        table(panel(THREE_ARMS)),
+        shape="panel",
+        unit="unit",
+        group="arm",
+        control="control",
+        date="day",
+        exposure_date="exposure",
+        metrics=[windowed],
+        breakouts=["country"],
+    )
+    with reader:
+        result = run(experiment.with_views(ALL_SEGMENTS), reader, views=(ALL_SEGMENTS,))
+        rows = result.readout(ALL_SEGMENTS)
+    return {
+        "panel": analyze_panel(panel(THREE_ARMS), metrics=[REVENUE], **quiet),
+        "definitions": read_warehouse(THREE_ARMS, definitions(metrics=("revenue",)), **quiet),
+        "unit_day_artifact": read_artifact(THREE_ARMS, definitions(metrics=("revenue",)), **quiet),
+        # Their order changes from run to run (an unordered join): recorded sorted.
+        "panel_windowed_sorted": sorted(
+            (row.dimension_value, row.group_id, row.lift.value, row.n_control, row.n_treat)
+            for row in rows
+        ),
+    }
+
+
+@call(
+    "directed.segment_labels",
+    "segment columns of floats, dates, times, numbers, Booleans with gaps, categories and mixed "
+    "types on each library: the text each value becomes, and values that fall together",
+)
+def _directed_segment_labels() -> Any:
+    base = units(480, seed=5)
+    count = len(base["unit"])
+    columns = {
+        "floats": [(1.0, 2.5, 1e20)[i % 3] for i in range(count)],
+        "floats_with_nan": [(1.0, float("nan"), 2.0)[i % 3] for i in range(count)],
+        "dates": [dt.date(2025, 1, 1 + i % 3) for i in range(count)],
+        "times": [dt.datetime(2025, 1, 1 + i % 2, 3) for i in range(count)],
+        "text_like_missing": [("__null__", None, "a")[i % 3] for i in range(count)],
+        "empty_text": [("", "a")[i % 2] for i in range(count)],
+        "integers": [(2, 10)[i % 2] for i in range(count)],
+        "booleans_with_missing": [(True, False, None)[i % 3] for i in range(count)],
+        "upper_and_lower_case": [("b", "B", "a")[i % 3] for i in range(count)],
+    }
+    options = {"metrics": [REVENUE], "breakouts": ["label"], "reading": {"backend": None}}
+    out = {
+        f"{name}:{backend}": analyze(table({**base, "label": values}, backend), **options)
+        for name, values in columns.items()
+        for backend in ("polars", "pandas", "pyarrow")
+    }
+    mixed = pd.DataFrame(base)
+    mixed["label"] = pd.Series([(1, "1", "a")[i % 3] for i in range(count)], dtype=object)
+    out["number_and_its_text:pandas"] = analyze(mixed, **options)
+    named = pd.DataFrame(base)
+    named["label"] = pd.Categorical(
+        [("x", "y")[i % 2] for i in range(count)], categories=["y", "x", "unused"]
+    )
+    out["categories:pandas"] = analyze(named, **options)
+    return out
+
+
+@call(
+    "directed.retention_warehouse",
+    "retention by segment from definitions and an artifact with a certified cutoff, so that "
+    "cohorts are mature (without one, path.capability_cells has no rows)",
+)
+def _directed_retention_warehouse() -> Any:
+    retention = {
+        name: {
+            "type": "retention",
+            "entity": "user_id",
+            "fact": "signup",
+            "threshold_days": days,
+        }
+        for name, days in (("kept", [1, 3]), ("ever", 1))
+    }
+    bounded = definitions(metrics={"kept": retention["kept"]})
+    options = {
+        "source_snapshot_evidence": snapshot_evidence(),
+        "reading": {"backend": None},
+    }
+    return {
+        "definitions": read_warehouse(UNITS, definitions(metrics=retention), **options),
+        "definitions_bounded": read_warehouse(UNITS, bounded, **options),
+        "unit_day_artifact": read_artifact(UNITS, bounded, **options),
+    }
+
+
+@call(
+    "directed.warehouse_views",
+    "a property taken before exposure with values there; an exploratory metric beside a "
+    "one-sided plan",
+)
+def _directed_warehouse_views() -> Any:
+    quiet = {"reading": {"backend": None}}
+    return {
+        "pre_exposure_property": read_warehouse(
+            UNITS, definitions(properties={"country": "pre_exposure"}), pre_period=True, **quiet
+        ),
+        "exploratory_beside_one_sided": read_warehouse(
+            UNITS,
+            definitions(plan={"primary": "revenue", "alternative": "greater"}),
+            reading={"backend": None, "run_options": {"exploratory_metrics": ["converted"]}},
+        ),
+    }
+
+
+@call(
+    "directed.observed_only",
+    "missing=skip by segment on a conversion and a ratio: arms with no observed unit, or one",
+)
+def _directed_observed_only() -> Any:
+    data = {name: list(values) for name, values in THREE_ARMS.items()}
+    seen: dict[tuple[Any, str], int] = {}
+    for i, cell in enumerate(zip(THREE_ARMS["country"], THREE_ARMS["arm"], strict=True)):
+        seen[cell] = seen.get(cell, 0) + 1
+        if cell in (("US", "control"), ("GB", "treatment"), ("DE", "variant_b")):
+            data["converted"][i] = None
+            data["sessions"][i] = None
+        if cell == ("GB", "variant_b") and seen[cell] > 1:
+            data["converted"][i] = None
+            data["orders"][i] = None
+    skipping = [
+        MetricSpec(name="converted", type="conversion", missing="skip"),
+        PER_SESSION.model_copy(update={"missing": "skip"}),
+    ]
+    return by_correction(data, metrics=skipping, reading={"backend": None})
+
+
+@call(
+    "directed.registered_allocations",
+    "registered segments of two metrics and of two treatment arms: the level of one cell under "
+    "each correction, with q below and above the metrics' own levels",
+)
+def _directed_registered_allocations() -> Any:
+    data = arrivals()
+    data["bought"] = [int(value > 24.0) for value in data["revenue"]]
+    data["spend"] = [1.5 * value for value in data["orders"]]
+    bought = MetricSpec(name="bought", type="conversion")
+    spend = MetricSpec(name="spend", type="mean")
+    corrected = {
+        "default": {},
+        "bonferroni": {"view_multiplicity": MultiplicitySpec(correction="bonferroni")},
+        "none": {"view_multiplicity": MultiplicitySpec(correction="none")},
+    }
+    out: dict[str, Any] = {}
+    for name, extra in corrected.items():
+        out[f"asymptotic:{name}"] = looks(
+            data,
+            (400,),
+            "asymptotic_mean",
+            [REVENUE, spend],
+            inference={"expected_decision_sample_size": 800},
+            plan={"primary": "revenue", "secondaries": ("spend",), "q": 0.04, **extra},
+        )[0]
+        out[f"exact:{name}"] = looks(
+            data,
+            (400,),
+            "always_valid",
+            [CONVERTED, bought],
+            plan={"primary": ("converted", "bought"), "q": 0.9, **extra},
+        )[0]
+    three = units(400, seed=13, arms=("control", "treatment", "variant_b"), lift=ARRIVALS_LIFT)
+    order = sorted(range(400), key=lambda i: (three["exposed"][i], three["unit"][i]))
+    out["exact_three_arms:bonferroni"] = looks(
+        keep(three, order),
+        (400,),
+        "always_valid",
+        [CONVERTED],
+        design=Randomized(
+            control_group="control",
+            allocation={"control": 1 / 3, "treatment": 1 / 3, "variant_b": 1 / 3},
+        ),
+        plan={"primary": "converted", **corrected["bonferroni"]},
+    )[0]
+    return out
+
+
+@call(
+    "directed.which_refusal_wins",
+    "requests with two faults: which one breakout declarations and breakout views report",
+)
+def _directed_which_refusal_wins() -> Any:
+    data = {**UNITS, "n": UNITS["country"]}
+    absent_metric = [MetricSpec(name="absent", type="mean")]
+    declarations = {
+        "clusters_and_absent": {"cluster": "team", "breakouts": ["region"]},
+        "repeated_and_reserved": {"breakouts": ["n", "n"]},
+        "reserved_and_absent": {"breakouts": ["_absent"]},
+        "role_and_reserved": {"breakouts": ["unit", "n"]},
+        "absent_and_role": {"breakouts": ["region", "unit"]},
+        "metric_column_and_absent": {"breakouts": ["revenue", "region"]},
+        "absent_metric_and_reserved": {"metrics": absent_metric, "breakouts": ["n"]},
+        "absent_control_and_reserved": {"control": "holdout", "breakouts": ["n"]},
+        "unknown_primary_and_reserved": {
+            "plan": AnalysisPlan(primary="absent"),
+            "breakouts": ["n"],
+        },
+    }
+    capped = MetricSpec(
+        name="revenue", type="mean", winsorization=Winsorization(upper_percentile=0.95)
+    )
+    other_capped = MetricSpec(
+        name="orders", type="mean", winsorization=Winsorization(upper_percentile=0.95)
+    )
+    quantile = MetricSpec(name="revenue", type="quantile", quantile=0.5)
+    several = Method.cuped_multicovariate(covariates=["pre_revenue", "sessions"])
+    adjusted = MetricSpec(
+        name="revenue", type="mean", decision_method=several, preferred_direction="increase"
+    )
+    margin = AnalysisPlan(guardrails=(ExperimentMetric(metric="revenue", margin=0.05),))
+    region = View.breakout(segment("region"))
+    triggered = View.breakout((), population="triggered")
+
+    def asked(**run_options: Any) -> dict[str, Any]:
+        return {"backend": None, "run_options": run_options}
+
+    twice = asked(decision_method=CUPED, sensitivity_methods=[CUPED])
+    without_exclusion = Encouragement(
+        control_group="control", uptake=increment.UptakeSpec(fact="took_up")
+    )
+    observational = increment.Observational(
+        control_group="control", adjustment=increment.AdjustmentSet(covariates=("pre_revenue",))
+    )
+    views = {
+        "repeated_property_and_capped": {
+            "metrics": [capped],
+            "view": View.breakout(segment("country", "country")),
+        },
+        "triggered_and_unknown_metric": {"view": triggered, "reading": asked(metrics=["absent"])},
+        "triggered_and_no_breakouts": {"view": triggered, "breakouts": []},
+        "population_option_and_capped": {
+            "metrics": [capped],
+            "reading": asked(population="triggered"),
+        },
+        "no_breakouts_and_unknown_metric": {
+            "breakouts": [],
+            "reading": asked(metrics=["absent"]),
+        },
+        "no_breakouts_and_quantile": {"metrics": [quantile], "breakouts": []},
+        "unknown_property_and_undeclared_metric": {
+            "view": View.breakout(segment("region"), metrics=(_other_metric(),))
+        },
+        "unknown_property_and_exploratory": {
+            "view": region,
+            "reading": asked(exploratory_metrics=["absent"]),
+        },
+        "unknown_property_and_repeated_method": {"view": region, "reading": twice},
+        "unknown_property_and_margin": {"metrics": [adjusted], "plan": margin, "view": region},
+        "exploratory_and_unknown_metric": {
+            "reading": asked(exploratory_metrics=["absent"], metrics=["absent"])
+        },
+        "unknown_metric_and_capped": {"metrics": [capped], "reading": asked(metrics=["absent"])},
+        "repeated_method_and_capped": {"metrics": [capped], "reading": twice},
+        "margin_and_repeated_method": {
+            "metrics": [adjusted],
+            "plan": margin,
+            "reading": asked(sensitivity_methods=[several]),
+        },
+        "quantile_before_capped": {"metrics": [quantile, other_capped]},
+        "observational_and_no_breakouts": {
+            "control": None,
+            "design": observational,
+            "breakouts": [],
+        },
+        "observational_and_capped": {
+            "control": None,
+            "design": observational,
+            "metrics": [capped],
+        },
+        "exclusion_and_margin": {
+            "control": None,
+            "design": without_exclusion,
+            "metrics": [
+                MetricSpec(name="revenue", type="mean", preferred_direction="increase"),
+            ],
+            "plan": margin,
+        },
+    }
+    return {
+        "declarations": {name: bind_only(data, **faults) for name, faults in declarations.items()},
+        "views": {
+            name: analyze(table(UNITS), **{"metrics": [REVENUE], "reading": asked(), **faults})
+            for name, faults in views.items()
+        },
+    }
+
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:], CALLS, __doc__))

@@ -29,7 +29,7 @@ Written first, because every lane builds against them.
 | `Test` | `level`; `side`; the null, on `lift` or `diff`; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
 | `Effect` | point, standard error, degrees of freedom, lower and upper end |
 | `Row` | its keys; the arm values; `lift`, `diff` and `own` (a custom statistic), each an `Effect` or none; `scale`, which names the one shown; the p-value and the method that gave it; the counts of a conversion; `reason`; extra columns |
-| `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; and notes on this pair of arms, given once and not again at a second cut |
+| `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; `reason`, when the counts alone already say there is no estimate; and notes on this pair of arms, given once and not again at a second cut. A unit returns a cell for every arm seen, also where it has no estimate, because families are counted from cells |
 
 **Why `use`.** A level, a side and a null do not fix the row. The same conversion reads p = 0.0201 alone and p = 0.0236 as a secondary, at the same level and with the same interval, because a p-value that a selection will compare at far stricter levels must hold there. A selected one-sided row opens its far end, which no plain cut gives. The plan keeps the p-value of the first cut, unless the second cut used the exact test.
 
@@ -139,7 +139,9 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 - **Same behaviour first.** The core accepts what today accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
 - **A metric with no role** is tested on the call's side, reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
-- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms, and the segments form one family of their own, as today.
+- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as today.
+- **One segment never refuses a call.** Today a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; the comparison lists these calls.
+- **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
 - **A selected one-sided secondary** shows one end, as today.
 - **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
