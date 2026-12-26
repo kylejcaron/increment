@@ -1,0 +1,228 @@
+"""What a word of a result or a refusal means, in a sentence, and what to do about it."""
+
+from difflib import get_close_matches
+
+from incr import _units, cells, errors, sample_ratio
+from incr.errors import refuse
+
+# The words a result is printed and read with. The table in `API.md` has the same sentences.
+_TABLE = {
+    ("metric",): "what was measured, by the name the metric has in the call",
+    ("segment",): "the units the row is about: those with this value in the column of by=",
+    ("date",): "the day the row is about, when trend= asks for one a day",
+    ("arm",): "the treatment arm that the row compares with control",
+    ("control_arm",): "the arm that the others are compared with",
+    ("control", "treatment"): "each arm's plain average, ratio or rate; where people chose for "
+    "themselves, the averages after adjustment, with the plain ones as unadjusted_control and "
+    "unadjusted_treatment in full detail",
+    ("effect",): "the estimate, on the scale beside it",
+    ("effect_lower", "effect_upper", "lift_lower", "lift_upper", "diff_lower", "diff_upper"): "the "
+    "ends of the interval: every effect between them still fits the data",
+    ("scale",): "what the effect is: lift, diff, or own for a statistic of your own",
+    ("lift",): "treatment over control minus one, so 0.05 is 5% more",
+    ("diff",): "treatment minus control, in the metric's units",
+    ("confidence",): "how often an interval made this way covers the truth. A guardrail and a "
+    "one-sided test show 0.9 at alpha=0.05 with both ends, each of which fails in 5%, and 0.95 with "
+    "one end",
+    ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
+    "from the margin of a metric that has one. It is not the chance that there is no effect",
+    (
+        "finding",
+    ): "better, worse, which with a margin means beyond it; higher, lower when the metric "
+    "does not say which way is good; no_worse; inconclusive; unavailable; monitoring for a row of one "
+    "day; reported for your own statistic",
+    ("reason",): "why a number on the row is missing",
+    (
+        "decision",
+    ): "pass, block or not_evaluated, with its reasons, the metrics of each, and the same "
+    "for each treatment arm in arms. A call with by= or trend= never decides",
+    (
+        "arm sizes",
+    ): "whether the arms have the shares planned: consistent, mismatch or unavailable. "
+    "The check may be repeated daily and raises a false alarm once in 1,000 experiments",
+    (
+        "estimand",
+    ): "whose effect, under an encouragement: itt of being encouraged, late of taking it "
+    "up; unadjusted where people chose their arm and nothing is adjusted for",
+    ("n_control", "n_treatment"): "the units of each arm that the row is about",
+    ("clusters_control", "clusters_treatment"): "the clusters of each arm that the row is about",
+    ("successes_control", "successes_treatment"): "the units of each arm that converted",
+    ("se",): "the standard error of the effect; for a lift it is that of log(1 + lift)",
+    ("log_lift_se",): "the standard error of log(1 + lift), the scale on which a lift is tested",
+    ("diff_se",): "the standard error of the diff, in the metric's units",
+    ("df",): "the degrees of freedom of the test: the fewer, the wider the interval",
+    ("role",): "what the metric is for: a primary or a guardrail decides, a secondary informs",
+    (
+        "alternative",
+    ): "the changes that the test looks for: two-sided for both ways, greater or less for one",
+    ("method",): "how the row was tested; its word can be explained too",
+    ("selected",): "whether the row is reported as changed once all rows it was selected with are "
+    "weighed together; empty when it stands alone",
+}
+COLUMNS = {word: text for words, text in _TABLE.items() for word in words}
+FINDINGS = {
+    "better": "the metric moved its good way, by more than chance explains",
+    "worse": "the metric moved its bad way by more than chance explains, and past its margin if it "
+    "has one",
+    "higher": "treatment lies above control, and the metric does not say which way is good",
+    "lower": "treatment lies below control, and the metric does not say which way is good",
+    "no_worse": "any loss is shown to stay within the metric's margin, which proves no gain",
+    "inconclusive": "the test does not settle it, which is no proof that there is no effect",
+    "unavailable": "it could not be tested, which is not the same as finding no effect",
+    "monitoring": "a row of one day is for watching and concludes nothing",
+    "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
+    "consistent": "the arm sizes fit the planned shares: a gap like this is ordinary chance",
+    "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
+    "chance",
+}
+# What the answers of other calls conclude: `incr.health`, `.heterogeneity`, `.targeting`.
+ELSEWHERE = {
+    "described": "nothing was tested: this is what was seen",
+    "warning": "something is there that should not be",
+    "not_asked": "nothing you declared raises the question",
+    "differs": "the effect is not the same in all segments, by more than chance explains",
+    "gains": "a rollout to the chosen segments is worth more than it costs, and at least one of them "
+    "very likely gains",
+    "expected_gain": "a rollout is worth more than it costs on average, but no segment is shown to "
+    "gain, and without any effect this comes up about half of the time",
+    "no_gain": "no gain over the cost is expected, once the luck of choosing is taken out",
+    "confirmed": "units ranked higher do gain more",
+    "target": "treat the units the rule picks: the ranking is confirmed, and they are shown to gain "
+    "more than the cost",
+    "treat_nobody": "treat nobody: those ranked highest are shown to lose, or to gain less than the "
+    "cost",
+    "treat_alike": "the ranking is not confirmed, so treat all units the same",
+}
+VERDICTS = {
+    "pass": "every primary metric and guardrail is shown to be as declared, and the arm sizes fit",
+    "block": "a primary metric, a guardrail or the arm sizes stand in the way",
+    "not_evaluated": "something a decision needs is missing",
+}
+
+_WAIT = "Wait for more units."
+_BOTH_ENDS = "Read the difference in the metric's units, or wait for more units."
+_NUMERATOR = "Compare the numerator by itself with incr.mean, or check the denominator's column."
+_DIRECTION = "Add better='higher' or better='lower' to the metric."
+_ASSIGNMENT = "Read the effect of the encouragement itself, the row 'itt'."
+_RANDOMIZED = "Add design=incr.Randomized(allocation={...}) with the planned share of each arm."
+_CYCLES = "Run more cycles, or more units."
+
+# What to do, for the codes where something can be done.
+ADVICE = {
+    # Reasons
+    "not_selected": "Do not read its own interval as a finding: with many rows some exclude zero by "
+    "chance.",
+    "nonpositive_mean": "Read the difference, in the metric's units.",
+    "zero_variance": "Check that the column holds what you expect.",
+    "unreliable_lift": _BOTH_ENDS,
+    "no_values": "Check the column's missing values, and that the metric's days are over.",
+    "no_units": "Wait for units, or leave out this arm, segment or day.",
+    "too_few_units": "Wait for more units, or merge small segments.",
+    "weak_denominator": _NUMERATOR,
+    "skewed_for_looks": "Wait for more units, as its note says. Before a first look: plan equal "
+    "arms, or method='exact' for a conversion.",
+    "zero_denominator": _NUMERATOR,
+    "nonpositive_denominator": _NUMERATOR,
+    "too_few_for_quantile": "Wait for more units, or take a quantile nearer the median.",
+    "nonpositive_quantile": "Compare the share of units over a limit with incr.conversion.",
+    "beyond_exact_test": "Leave out method='exact', or use a larger alpha.",
+    "not_representable": "Measure the metric in larger or smaller units.",
+    "disconnected_interval": _BOTH_ENDS,
+    "one_sided": "Use alternative='two-sided' to see both ends.",
+    "missing_covariate": "Say what a gap means with covariate_missing=.",
+    "constant_covariate": "Leave the covariate out.",
+    "redundant_covariates": "Leave one of them out.",
+    "too_many_covariates": "Name fewer covariates, or merge levels.",
+    "unsupported_construction": "Read the difference, in the metric's units.",
+    "not_finite": "Handle empty or constant values inside your function.",
+    "not_stated": "Return the missing keys from your function if you want them shown.",
+    "weak_first_stage": _ASSIGNMENT,
+    "negative_first_stage": _ASSIGNMENT,
+    "unobserved_response": "Add missing='zero' to the metric if no row means none.",
+    "missing_forecast": "Give every period a forecast, or leave out covariate=.",
+    "too_few_windows": _CYCLES,
+    "too_few_repeats": _CYCLES,
+    "high_leverage": "Look at that unit, or leave out covariate=.",
+    # Notes
+    "few_clusters": "Read a result near the edge as inconclusive.",
+    "imprecise_denominator": _WAIT,
+    "skewed_denominator": _WAIT,
+    "covariate_imbalance": "Check the assignment, and that the covariate was measured before it.",
+    "near_weak_first_stage": "Decide on the effect of the encouragement itself, the row 'itt'.",
+    "covariate_widens": "Leave the covariate out next time, not after seeing this result.",
+    "adjusted_small_arm": "Read a result near the edge as inconclusive.",
+    "adjusted_small_counts": "Compare without covariate=: such counts are then tested exactly.",
+    "missing_differs_by_arm": "Find out why: the treatment may decide who is measured.",
+    "segments_differ_by_arm": "Split by what was known before the experiment. If the shares were "
+    "planned to differ by segment, there is nothing to do.",
+    "skewed_segments": "Read a reported segment as a lead. Arms of equal size help most, and a cap= "
+    "taken from earlier data helps.",
+    "small_segments": "Read these segments as rough.",
+    "small_days": "Read these days as rough.",
+    "window_not_over": "Look again when they are.",
+    "table_starts_late": "Start the table on the day the first unit entered, or leave out the units "
+    "that entered before it.",
+    "conflicting_units": "Check the assignment log.",
+    "no_events": "Check the id column, the filter and the dates of the events table.",
+    "events_end_early": "Load the missing days, or give observed_through= the last full one.",
+    "events_in_future": "Check the clock of whatever wrote them.",
+    "exposure_day_whole": "With times on both tables, only what follows the exposure counts.",
+    "exposed_before_start": "Give start= the first day of the experiment, if they belong to it.",
+    "events_skipped": "A unit keeps what its other events say, so its value may be too low.",
+    "late_needs_exclusion": "Add exclusion='<why it works only through uptake>' to the design.",
+    "unbalanced": "Adjust for more covariates, or compare units that are alike.",
+    "unplanned_segments": "Name every segment in the plan before the first look.",
+    # Findings and decisions
+    "higher": _DIRECTION,
+    "lower": _DIRECTION,
+    "inconclusive": "Read the interval: every effect inside it still fits the data.",
+    "unavailable": "The reason beside it says why.",
+    "consistent": "The test assumes each unit was drawn on its own, at shares that did not change.",
+    "mismatch": "Find out why before you read a result: assignment, logging or the plan is wrong.",
+    "incomplete_scope": "Make the same call without by= and trend=.",
+    "primary_unavailable": "Give a metric role='primary', or see the reason on its row.",
+    "primary_inconclusive": "Read its interval: every effect inside it still fits the data.",
+    "direction_unspecified": _DIRECTION,
+    "guardrail_unavailable": "See the reason on its row.",
+    "guardrail_inconclusive": "Read its interval against the margin: this alone is no proof of harm.",
+    "guardrail_worse": "Do not launch, unless you accept the loss that its interval shows.",
+    "allocation_mismatch": "Find out why before you read a result: assignment, logging or the plan "
+    "is wrong.",
+    "allocation_not_declared": _RANDOMIZED,
+    # Refusals, whose own route says more
+    "changed_look": "Continue from an earlier look, if one was saved before the change. If there is "
+    "none and the change has nothing to do with the results and follows one rule in both arms, call "
+    "again with the same plan, the corrected table and no previous=: every look reads the whole "
+    "table, so this is the interval you would have had with the right values from the start, at the "
+    "same alpha. Only the check that nothing else changed is lost, and what was frozen, so write "
+    "down what changed and why. Otherwise keep the values as they were read until the end. "
+    "Starting again because of what a look showed voids alpha; and if you would also have acted on "
+    "the looks before the correction, the two can raise a false alarm twice as often, up to 0.10 at "
+    "0.05.",
+}
+
+
+def _vocabulary() -> dict[str, str]:
+    """Every code and its sentence. A code of several tables has the first one's here."""
+    refusals = {code: text for code, (_, text) in errors.CODES.items()}
+    results = FINDINGS | ELSEWHERE | VERDICTS | cells.METHODS | cells.NOTES | sample_ratio.REASONS
+    return COLUMNS | refusals | results | cells.DECISION_REASONS | cells.REASONS
+
+
+def explain(code: str) -> str:
+    """What a word means in one sentence, and what to do about it where something can be done.
+
+    It knows the columns of an `analyze` result and the codes in it (reasons, notes, findings,
+    methods, the decision and the arm sizes), those of refusals, and those of the answers of
+    `incr.health`, `incr.overlap` and the like.
+    """
+    known = _vocabulary()
+    if isinstance(code, str) and code not in known:  # only then, as it loads every unit
+        known = _units.vocabularies() | known
+    if not isinstance(code, str) or code not in known:
+        near = tuple(get_close_matches(str(code), known, n=3, cutoff=0.6)) or None
+        route = " or ".join(f"incr.explain({one!r})" for one in near or ("<a word of a result>",))
+        reason = "it is no word of a result; a statistic of your own may give words of its own"
+        refuse("invalid_option", field="code", value=code, allowed=near, route=route, reason=reason)
+    text = known[code]
+    return " ".join(filter(None, [f"{text[0].upper()}{text[1:]}.", ADVICE.get(code)]))

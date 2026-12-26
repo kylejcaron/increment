@@ -1,0 +1,516 @@
+"""Metrics: what to measure on each unit, the columns that hold it and how it is judged."""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, fields, replace
+from inspect import signature
+from typing import Never, NoReturn, Protocol
+
+from incr.errors import (
+    check_choice,
+    check_count,
+    check_fraction,
+    check_number,
+    check_text,
+    refuse,
+)
+
+ROLES = ("primary", "guardrail", "secondary")
+BETTER = ("higher", "lower")
+MISSING = ("refuse", "zero", "skip")
+COVARIATE_MISSING = ("refuse", "zero", "mean", "indicator")
+TAKES = ("arms", "units")  # of a custom statistic: two arms' values, or every unit of all arms
+
+_MARGINS = ("margin_lift", "margin_diff")
+
+
+class Kinded(Protocol):
+    """A design, or a unit's value such as a prior: it says the word it is served by."""
+
+    @property
+    def kind(self) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Metric:
+    """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile` and `custom`
+    make it. An option that does not apply to the kind keeps its default.
+    """
+
+    name: str
+    kind: str  # "mean", "ratio", "conversion" (retention too), "quantile" or "custom"
+    columns: tuple[str, ...]  # the outcome, a ratio's denominator, then the covariates
+    _: KW_ONLY
+    role: str | None = None  # one of ROLES; None: reported, decides nothing
+    better: str | None = None  # one of BETTER; None: undirected
+    # The loss tolerated: a fraction of control's value, or in the metric's units. At most one, and
+    # `better` with it; a guardrail has one. The metric is then tested for being no worse than that.
+    margin_lift: float | None = None
+    margin_diff: float | None = None
+    missing: str = "refuse"  # what a missing outcome means: one of MISSING
+    covariate_missing: str = "refuse"  # what a missing covariate means: one of COVARIATE_MISSING
+    days: int | None = None  # days of outcome counted, the exposure day first; None: all
+    cap: float | None = None  # values above are cut to it, after `missing`; mean only
+    floor: float | None = None  # values below are raised to it; mean only
+    method: str | None = None  # "exact": always the finite-sample test; conversion only
+    prior: Kinded | None = None  # a unit's value with a `kind`, on the scale its `on` names
+    band: tuple[int, int | None] | None = None
+    # retention: first day, and first day after (None: ever)
+    q: float | None = None  # quantile only: which one, strictly between 0 and 1
+    fn: Callable | None = None  # custom only
+    takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
+
+    def __repr__(self) -> str:
+        """The call that makes it."""
+        call = as_call(self)
+        if len(self.covariates) == 1:
+            call["covariate"] = self.covariates[0]
+        if self.band is not None and self.band[1] is None:
+            call["band"] = self.band[0]
+        if self.name == "/".join(self.measured):
+            del call["name"]
+        kind, shown = call.pop("kind"), {"fn": getattr(self.fn, "__name__", self.fn)}
+        said = [repr(column) for column in self.measured]
+        said += [
+            f"{name}={shown[name] if name in shown else repr(value)}"
+            for name, value in call.items()
+            if name not in ("column", "numerator", "denominator")
+        ]
+        return f"incr.{kind}({', '.join(said)})"
+
+    @property
+    def outcome(self) -> str:
+        """The outcome column."""
+        return self.columns[0]
+
+    @property
+    def denominator(self) -> str | None:
+        """A ratio's denominator column, else None."""
+        return self.columns[1] if self.kind == "ratio" else None
+
+    @property
+    def measured(self) -> tuple[str, ...]:
+        """The outcome, and a ratio's denominator: the columns that are no covariate."""
+        return self.columns[: 2 if self.kind == "ratio" else 1]
+
+    @property
+    def covariates(self) -> tuple[str, ...]:
+        """The covariate columns, in the order declared."""
+        return self.columns[len(self.measured) :]
+
+    @property
+    def adjusted(self) -> bool:
+        """Whether it has a covariate."""
+        return bool(self.covariates)
+
+
+def mean(  # noqa: PLR0913
+    column: str,
+    *,
+    covariate: str | Sequence[str] | None = None,
+    name: str | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    cap: float | None = None,
+    floor: float | None = None,
+    prior: Kinded | None = None,
+    days: int | None = None,
+    **others: Never,
+) -> Metric:
+    """The mean of a column per unit."""
+    return _metric(
+        "mean",
+        (column,),
+        others,
+        covariate=covariate,
+        name=name,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        missing=missing,
+        covariate_missing=covariate_missing,
+        cap=cap,
+        floor=floor,
+        prior=prior,
+        days=days,
+    )
+
+
+def ratio(
+    numerator: str,
+    denominator: str,
+    *,
+    covariate: str | Sequence[str] | None = None,
+    name: str | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    prior: Kinded | None = None,
+    days: int | None = None,
+    **others: Never,
+) -> Metric:
+    """The mean of the numerator over the mean of the denominator."""
+    return _metric(
+        "ratio",
+        (numerator, denominator),
+        others,
+        covariate=covariate,
+        name=name,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        missing=missing,
+        covariate_missing=covariate_missing,
+        prior=prior,
+        days=days,
+    )
+
+
+def conversion(
+    column: str,
+    *,
+    covariate: str | Sequence[str] | None = None,
+    name: str | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    method: str | None = None,
+    prior: Kinded | None = None,
+    days: int | None = None,
+    **others: Never,
+) -> Metric:
+    """The share of units for which a boolean or 0/1 column is true."""
+    return _metric(
+        "conversion",
+        (column,),
+        others,
+        covariate=covariate,
+        name=name,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        missing=missing,
+        covariate_missing=covariate_missing,
+        method=method,
+        prior=prior,
+        days=days,
+    )
+
+
+def retention(
+    column: str,
+    band: int | tuple[int, int],
+    *,
+    covariate: str | Sequence[str] | None = None,
+    name: str | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    margin_lift: float | None = None,
+    margin_diff: float | None = None,
+    missing: str = "refuse",
+    covariate_missing: str = "refuse",
+    method: str | None = None,
+    prior: Kinded | None = None,
+    **others: Never,
+) -> Metric:
+    """The share of units active in a band of days after exposure, the exposure day being 0.
+
+    `band=(7, 14)` is days 7 to 13; `band=7` is day 7 or any later one.
+    """
+    return _metric(
+        "retention",
+        (column,),
+        others,
+        band=band,
+        covariate=covariate,
+        name=name,
+        role=role,
+        better=better,
+        margin_lift=margin_lift,
+        margin_diff=margin_diff,
+        missing=missing,
+        covariate_missing=covariate_missing,
+        method=method,
+        prior=prior,
+    )
+
+
+def quantile(
+    column: str,
+    q: float,
+    *,
+    name: str | None = None,
+    role: str | None = None,
+    better: str | None = None,
+    missing: str = "refuse",
+    prior: Kinded | None = None,
+    **others: Never,
+) -> Metric:
+    """A quantile of a column over units, such as the 0.9 quantile of latency."""
+    return _metric(
+        "quantile",
+        (column,),
+        others,
+        q=q,
+        name=name,
+        role=role,
+        better=better,
+        missing=missing,
+        prior=prior,
+    )
+
+
+def custom(
+    column: str,
+    fn: Callable,
+    *,
+    name: str | None = None,
+    takes: str = "arms",
+    missing: str = "refuse",
+    days: int | None = None,
+    **others: Never,
+) -> Metric:
+    """A statistic of your own, shown as it is given.
+
+    `fn(treatment, control)` gets two arms' values as arrays and returns a mapping of any of
+    `estimate`, `p_value`, `lower` and `upper` with `confidence`, `control` and `treatment` (what
+    it is in each arm), and `reason`. With `takes="units"`, `fn(units, control)` gets the arrays
+    "unit", "arm" and "value" of all arms, and returns such a mapping for each treatment arm.
+    """
+    return _metric(
+        "custom",
+        (column,),
+        others,
+        fn=fn,
+        takes=takes,
+        name=name,
+        missing=missing,
+        days=days,
+    )
+
+
+def _metric(
+    made_by: str,
+    columns: tuple[str, ...],
+    others: dict[str, object],
+    *,
+    name: str | None,
+    covariate: object = None,
+    **options: object,
+) -> Metric:
+    """The checked metric of one of the functions above; `others` are options it does not take."""
+    own = ("numerator", "denominator") if made_by == "ratio" else ("column",)
+    for field, column in zip(own, columns, strict=True):
+        check_text(field, column)
+    for option, value in others.items():
+        _refuse_option(made_by, columns[0], option, value)
+    if covariate is None or isinstance(covariate, str):
+        covariate = () if covariate is None else (covariate,)
+    elif isinstance(covariate, list | tuple) and covariate:
+        covariate = tuple(covariate)
+    else:
+        route = "covariate='<column>' or covariate=['<column>'] or without covariate="
+        refuse("invalid_option", field="covariate", value=covariate, route=route)
+    if name is None:
+        name = "/".join(columns)
+    if made_by == "retention" and not isinstance(options["band"], list | tuple):
+        options["band"] = (options["band"], None)
+    kind = "conversion" if made_by == "retention" else made_by
+    metric = Metric(name, kind, (*columns, *covariate), **options)
+    _check_words(metric)
+    numbers = _check_limits(metric) | _check_kind(metric) | _check_role(metric)
+    return replace(metric, **numbers)
+
+
+# The function behind each kind; retention is a conversion with a band.
+KINDS = {one.__name__: one for one in (mean, ratio, conversion, retention, quantile, custom)}
+
+
+def as_call(metric: Metric) -> dict[str, object]:
+    """The metric as the function that makes it, under `kind`, and the keywords to give it."""
+    own = ("numerator", "denominator") if metric.kind == "ratio" else ("column",)
+    found = {"kind": metric.kind if metric.band is None else "retention"}
+    found |= dict(zip(own, metric.columns, strict=False)) | {"name": metric.name}
+    if metric.adjusted:
+        found["covariate"] = list(metric.covariates)
+    options = [one for one in fields(metric) if one.kw_only]
+    held = {one.name: getattr(metric, one.name) for one in options}
+    return found | {one.name: held[one.name] for one in options if held[one.name] != one.default}
+
+
+def from_call(call: Mapping[str, object]) -> Metric:
+    """The metric `as_call` described, made and checked by the same function."""
+    given = dict(call)
+    kind = given.pop("kind")
+    check_choice("kind", kind, tuple(KINDS))
+    return KINDS[kind](**given)
+
+
+def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:
+    """The metric's call for a route, with a change to it and a column to replace by another."""
+    kind = metric.kind if metric.band is None else "retention"
+    columns = metric.measured
+    own = ["'<another column>'" if column == other else repr(column) for column in columns]
+    return f"incr.{kind}({', '.join([*own, '...', *filter(None, [change])])})"
+
+
+def _check_words(metric: Metric) -> None:
+    """The names and words of a metric, each by itself."""
+    for column in metric.covariates:
+        check_text("covariate", column)
+    for at, column in enumerate(metric.covariates):
+        if column in metric.covariates[:at]:
+            route = f"covariate={list(dict.fromkeys(metric.covariates))}"
+            reason = "it is named twice"
+            refuse("invalid_option", field="covariate", value=column, route=route, reason=reason)
+    check_text("name", metric.name, "the metric's name")
+    check_choice("missing", metric.missing, MISSING)
+    check_choice("covariate_missing", metric.covariate_missing, COVARIATE_MISSING)
+    if metric.covariate_missing != "refuse" and not metric.adjusted:
+        route = "covariate='<column>' or without covariate_missing="
+        conflict("covariate_missing", metric.covariate_missing, route)
+    measured = [column for column in metric.covariates if column in metric.measured]
+    if measured:
+        others = [column for column in metric.covariates if column not in metric.measured]
+        route = "covariate='<a column from before the experiment>' or without covariate="
+        if others:
+            route = f"covariate={others!r}"
+        conflict("covariate", measured[0], route, "it is what the metric measures")
+
+
+def _check_limits(metric: Metric) -> dict[str, object]:
+    """The limits and the window as plain numbers, refused unless in order and in whole days."""
+    found: dict[str, object] = {}
+    for field in ("cap", "floor"):
+        if getattr(metric, field) is not None:
+            found[field] = check_number(field, getattr(metric, field))
+    if len(found) == 2 and metric.floor >= metric.cap:
+        route = f"floor=<a number below {metric.cap}> or without floor="
+        refuse(
+            "conflicting_option",
+            field="floor",
+            value=metric.floor,
+            route=route,
+            reason="the floor must lie below the cap",
+            details={"cap": metric.cap},
+        )
+    if metric.days is not None:
+        found["days"] = check_count("days", metric.days)
+    if metric.band is not None:
+        first, after = metric.band if len(metric.band) == 2 else (None, None)
+        first = check_count("band", first, least=0)
+        after = None if after is None else check_count("band", after, least=0)
+        if after is not None and after <= first:
+            route, reason = f"band=({first}, {first + 1})", "the second day is the first left out"
+            refuse("invalid_option", field="band", value=after, route=route, reason=reason)
+        found["band"] = (first, after)
+    return found
+
+
+def _check_kind(metric: Metric) -> dict[str, object]:
+    """A kind's own option, refused when missing, unusable or at odds with a covariate."""
+    if metric.prior is not None and not has_kind(metric.prior):
+        route = "prior=<a prior of incr.bayes> or without prior="
+        refuse("invalid_option", field="prior", value=metric.prior, route=route)
+    if metric.kind == "quantile":
+        if metric.role == "guardrail":
+            _refuse_option("quantile", metric.outcome, "role", metric.role)
+        return {"q": check_fraction("q", metric.q, 0.9)}
+    if metric.kind == "custom" and not callable(metric.fn):
+        route = "fn=<a function of your own>"
+        refuse("invalid_option", field="fn", value=metric.fn, route=route)
+    check_choice("takes", metric.takes, TAKES)
+    if metric.method is not None:
+        check_choice("method", metric.method, ("exact",))
+        if metric.adjusted:
+            route, reason = "without covariate= or without method=", "the exact test takes none"
+            value = ", ".join(metric.covariates)
+            refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    return {}
+
+
+def _check_role(metric: Metric) -> dict[str, object]:
+    """The margin as a number; a guardrail without one, or a margin without a side, is refused."""
+    if metric.role is not None:
+        check_choice("role", metric.role, ROLES)
+    if metric.better is not None:
+        check_choice("better", metric.better, BETTER)
+    margins = {
+        name: check_number(name, getattr(metric, name), above=0.0)
+        for name in _MARGINS
+        if getattr(metric, name) is not None
+    }
+    guards = metric.role == "guardrail"
+    if metric.better is None and (guards or margins):
+        route, reason = "better='higher' or better='lower'", "a margin needs its good side"
+        if not guards:
+            route += "".join(f" or without {name}=" for name in margins)
+        refuse("missing_option", field="better", value=None, route=route, reason=reason)
+    if guards and not margins:
+        route = "margin_lift=<a fraction of control's value> or margin_diff=<a loss in its units>"
+        refuse("missing_option", field="margin_lift", value=None, route=route)
+    if len(margins) == 2:
+        conflict("margin_lift", metric.margin_lift, "without margin_lift= or without margin_diff=")
+    if metric.better == "higher" and (metric.margin_lift or 0.0) >= 1.0:
+        route = "margin_lift=<a number below 1>"
+        route += " or margin_diff=<a loss in its units> without margin_lift="
+        reason = "a loss of all of control's value or more cannot be tested as a lift"
+        value = metric.margin_lift
+        refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
+    return margins
+
+
+def has_kind(value: object) -> bool:
+    """Whether this is a unit's value or a design: it says its kind, and is no class by mistake."""
+    return isinstance(getattr(value, "kind", None), str) and not isinstance(value, type)
+
+
+def conflict(field: str, value: object, route: str, reason: str | None = None) -> NoReturn:
+    """Refuse an option that repeats or contradicts another one."""
+    refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
+
+
+def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
+    """Refuse an option its function does not take: one of another kind, or no option at all."""
+    allowed = tuple(signature(KINDS[made_by]).parameters)[:-1]
+    if option not in {one.name for one in fields(Metric)} | {"covariate"}:
+        reason = f"incr.{made_by} has no such option"
+        route = f"without {option}="
+        limit = {"upper_percentile": "cap", "lower_percentile": "floor"}.get(option)
+        if limit in allowed:
+            reason = "a limit is a fixed value, not taken from the outcomes it limits"
+            route = f"{limit}=<that percentile of the column before the experiment> {route}"
+        refuse(
+            "invalid_option", field=option, value=value, allowed=allowed, route=route, reason=reason
+        )
+    route, reason = f"without {option}=", f"incr.{made_by} does not take it"
+    if made_by == "quantile" and option in ("role", *_MARGINS):
+        reason = "a quantile has no test against a margin; count the units over a limit instead"
+        limit = f"<a 0/1 column: {column} over your limit>"
+        route = (
+            f"incr.conversion('{limit}', role='guardrail', better='lower', margin_diff=<a loss>)"
+        )
+        route += " or without role=" + ("" if option == "role" else f" and {option}=")
+    elif made_by == "quantile" and option == "days":
+        reason = (
+            "a percentile over a window of days is not built yet; instead, give data= the rows of "
+            "those days alone, for the units that have had them all"
+        )
+    elif made_by == "ratio" and option in ("cap", "floor"):
+        reason = "limit the numerator column before the call"
+    elif made_by == "custom":
+        judged = option in ("role", "better", *_MARGINS)
+        reason = "it is reported and never decides" if judged else "do the same inside fn"
+    refuse("unsupported", field=option, value=value, allowed=allowed, route=route, reason=reason)
