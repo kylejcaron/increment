@@ -15,8 +15,8 @@ from typing import NoReturn
 
 from incr.cells import NOTES, Arms, Day, Note, Slice, Trigger
 from incr.columns import RESERVED, as_values, open_table
-from incr.design import label
-from incr.errors import refuse
+from incr.design import in_order, label
+from incr.errors import SHOWN, refuse
 from incr.metrics import Metric, as_call, written
 from incr.moments import Moments, bernoulli
 from incr.result import as_plain, from_plain, unreadable
@@ -32,7 +32,7 @@ PER_UNIT = {
 }
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
 class Summary:
     """The sums an analysis needs, by metric and arm, without the rows they came from.
 
@@ -143,6 +143,22 @@ class Summary:
     def save(self, path: str | PathLike) -> None:
         """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id."""
         write_file(path, "summary", _nulled(as_plain(self)))
+
+    def __repr__(self) -> str:
+        """What it holds, in a line: its metrics, the size of each arm and how it is split."""
+        clusters, sizes = self.arms.clusters or {}, []
+        word = "units with a value" if self.arms.unchecked == "not_counted" else "units"
+        for arm in in_order(self.arms.units):  # a warehouse gives them in any order
+            sizes.append(f"{arm} {self.arms.units[arm]} {word}")
+            sizes[-1] += f" in {clusters[arm]} clusters" if arm in clusters else ""
+        parts = [_listed([metric.name for metric in self.metrics], "metrics")]
+        parts += [_listed(sizes, "arms"), *(f"also by {by}" for by in self.splits)]
+        parts += [f"also {trend} by day" for trend in dict.fromkeys(one for one, _ in self.trends)]
+        return f"Summary({'; '.join(parts)})"
+
+
+def _listed(names: list[str], what: str) -> str:
+    return ", ".join(names) if len(names) <= SHOWN else f"{len(names)} {what}"
 
 
 def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dict[Slice, Moments]:

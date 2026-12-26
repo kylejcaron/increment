@@ -6,7 +6,7 @@ Section numbers are those of pilot/features/bayes/method.md.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import KW_ONLY, asdict, dataclass
 from typing import ClassVar, NamedTuple
 
@@ -14,7 +14,7 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
-from incr.cells import Row, Test
+from incr.cells import Note, Row, Test
 from incr.compare import UNRELIABLE, log_ratio, mean_of
 from incr.errors import check_choice, check_fraction, check_number, refuse
 from incr.metrics import Metric, written
@@ -27,6 +27,7 @@ SCALES = ("lift", "log_ratio", "diff")
 STEP = 1.0 / 16.0  # between the Normals a Student-t is summed over: enough for every digit (§14)
 DROP = 100.0  # how far the logarithm of a weight may lie below the largest
 FLAT = 1e-6  # density at a quantile, for its tail and the width, below which it is no one's (§14)
+FEW = 30  # units in an arm below which the error is too rough to be taken as known
 
 # Words of `posterior_reason` that name the way out -> that way. Any other is a word of `Row.reason`.
 WAYS = {
@@ -198,11 +199,11 @@ class Posterior:
     """What is believed of one row's effect: the prior, updated by the row's estimate.
 
     It answers on `scale`: "lift", or "diff" in the metric's units. `better` is the metric's good
-    side, "higher" when it declares none.
+    side, None when it declares none.
     """
 
     scale: str
-    better: str
+    better: str | None
     logs: bool  # whether the parts are of the logarithm of the ratio
     parts: Parts
 
@@ -228,6 +229,12 @@ class Posterior:
 
     def loss(self) -> float:
         """The loss to expect from shipping: the effect where it is on the bad side, else 0."""
+        if self.better is None:
+            route, reason = (
+                "better='higher' or better='lower'",
+                "a loss needs the metric's good side",
+            )
+            refuse("missing_option", field="better", value=None, route=route, reason=reason)
         side = 1.0 if self.better == "higher" else -1.0
         weights, means, sds = self.parts
         z = side * means / sds  # how far each centre is on the good side
@@ -242,7 +249,9 @@ class Posterior:
     def __repr__(self) -> str:
         ends = map(self.quantile, (0.5, 0.025, 0.975))
         middle, low, high = ("none" if one is None else f"{one:.4g}" for one in ends)
-        return f"Posterior({self.scale}: median {middle}, 95% between {low} and {high})"
+        chance = self.below(0.0) if self.better == "lower" else self.above(0.0)
+        said = f"chance {'higher' if self.better is None else 'better'} {chance:.3f}"
+        return f"Posterior({self.scale}: median {middle}, 95% between {low} and {high}, {said})"
 
     def _at(self, value: float) -> float:
         """A value on the scale of the parts; no lift is below -1."""
@@ -287,10 +296,11 @@ def add(row: Row, metric: Metric, test: Test) -> dict[str, object]:
     """The columns of full detail that a prior adds to a row, on the scale `posterior_scale` names.
 
     The interval leaves out as much as the row's own does; its ends are both given, also where a
-    selected one-sided row opens one. Without `better=` the better side is the higher one.
+    selected one-sided row opens one. Without `better=` nothing says what is better, or a loss.
     """
-    names = "posterior", "posterior_lower", "posterior_upper", "chance_better", "expected_loss"
-    shown = dict.fromkeys(names) | {"posterior_scale": _shown_on(metric.prior)}
+    names = "posterior", "posterior_lower", "posterior_upper", "chance_higher"
+    shown = dict.fromkeys((*names, "chance_better", "expected_loss"))
+    shown["posterior_scale"] = _shown_on(metric.prior)
     if test.null:
         shown["chance_no_worse"] = None
     with np.errstate(all="ignore"):  # what no float holds is a reason below
@@ -300,7 +310,9 @@ def add(row: Row, metric: Metric, test: Test) -> dict[str, object]:
         tail, reason = test.spent() / 2.0, None
         good = found.above if found.better == "higher" else found.below
         ends = found._end(0.5), found._end(tail), found._end(tail, above=True)
-        numbers = dict(zip(names, (*ends, good(0.0), found.loss()), strict=True))
+        numbers = dict(zip(names, (*ends, found.above(0.0)), strict=True))
+        if found.better is not None:
+            numbers |= {"chance_better": good(0.0), "expected_loss": found.loss()}
         if None in ends:
             reason = "two_humps"
         if test.null and test.scale == found.scale:
@@ -311,6 +323,29 @@ def add(row: Row, metric: Metric, test: Test) -> dict[str, object]:
         if value is not None and not math.isfinite(value):
             numbers[name], reason = None, "not_representable"
     return shown | numbers | ({"posterior_reason": reason} if reason else {})
+
+
+def remarks(rows: Iterable[Row]) -> list[Note]:
+    """A note per metric whose posterior rests on fewer than FEW units in an arm.
+
+    None for a quantile, whose error comes from an interval that allows for how few they are.
+    """
+    least: dict[str, int] = {}
+    for row in rows:
+        counts = row.n_control, row.n_treatment
+        found = row.extra.get("posterior_lower") is not None and row.method != "order_statistic"
+        if found and None not in counts:
+            least[row.key.metric] = min(*counts, least.get(row.key.metric, FEW))
+    return [
+        Note(
+            "few_units_posterior",
+            f"with {n} units in an arm its posterior can be too sure: it takes the error as known",
+            metric,
+            details={"units": n},
+        )
+        for metric, n in least.items()
+        if n < FEW
+    ]
 
 
 def posterior(
@@ -349,8 +384,8 @@ def _posterior(row: ResultRow, metric: Metric) -> Posterior | str:
             if _estimate(row, other):
                 return f"needs_on_{other}"
         return "zero_variance" if row.diff is not None else row.reason
-    better = metric.better or "higher"
-    return Posterior(_shown_on(prior), better, prior.on == "log_ratio", prior.updated(*estimate))
+    logs, parts = prior.on == "log_ratio", prior.updated(*estimate)
+    return Posterior(_shown_on(prior), metric.better, logs, parts)
 
 
 def _shown_on(prior: Prior) -> str:
@@ -364,8 +399,8 @@ def _estimate(row: ResultRow, on: str) -> tuple[float, float] | None:
     elif "_lift_delta_se" in row.extra:  # its interval is a set, and the error stands beside it
         found = (row.lift, row.extra["_lift_delta_se"]) if on == "lift" else (None, None)
     else:
-        by_counts = row.method in EXACT and row.lift_se is None
-        ratio, se = _of_counts(row) if by_counts else (row.lift, row.lift_se)
+        by_counts = row.method in EXACT and row.log_lift_se is None
+        ratio, se = _of_counts(row) if by_counts else (row.lift, row.log_lift_se)
         if None in (ratio, se):
             return None
         found = (math.log1p(ratio), se) if on == "log_ratio" else (ratio, (1.0 + ratio) * se)

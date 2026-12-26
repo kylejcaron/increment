@@ -19,13 +19,16 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
+from incr.reading import triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import check_table, connection, name_of, union
 from incr.summary import PER_UNIT, Summary, refuse_summed, uptake_of
+from incr.table_checks import check_uptake_days, gap_routes, refuse_uptake
 from incr.warehouse.exposures import DAY, LATEST, Exposures
+from incr.warehouse.measure import UNDEFINED
 from incr.warehouse.statement import Statement, check_column, word
-from incr.warehouse.sums import Sums, account, requests
+from incr.warehouse.sums import Sums, account, number, requests
 from incr.warehouse.units import Units, is_outcome, refuse_conflicting, refuse_gaps
 
 
@@ -58,7 +61,17 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
             if needs.get(metric.name, Needs()).values:
                 refuse_summed(metric)
         refuse("unsupported", field="sequential", value=spec.sequential, **PER_UNIT)
+    source.kept = True
     return source.summary()
+
+
+def units(data: object, spec: Spec) -> tuple[pa.Table, Spec]:
+    """A row per unit in memory with the columns a spec names, checked as an analysis checks them,
+    and the spec that reads those rows as one of a dataframe.
+    """
+    source = _source(data, spec, {}, split_by(None, spec), ())
+    source.fetched = True
+    return source.rows()
 
 
 def _source(
@@ -75,6 +88,7 @@ class _Source:
     units: object  # the step with a row per unit, its columns those of `Units.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
+    kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
 
     def __init__(
         self,
@@ -90,7 +104,7 @@ class _Source:
         self.uptake = getattr(spec.design, "uptake", None)
         self.cluster = getattr(spec.design, "cluster", None)
         self.fetched = spec.sequential is not None or any(one.values for one in needs.values())
-        self.asked = requests(self.metrics, needs, self.uptake)
+        self.asked = requests(self.metrics, needs, self.uptake, clustered=self.cluster is not None)
 
     def named(self) -> tuple[str, ...]:
         """Every column that the analysis names beside unit, arm, cluster and exposure."""
@@ -102,7 +116,8 @@ class _Source:
     def ask(self) -> None:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
-        arms = units.group_by("arm").aggregate(**account(units, self.asked, clustered=clustered))
+        found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        arms = units.group_by("arm").aggregate(**found)
         step = self.query.step
         parts = [
             step("facts", self.facts.mutate(part=ibis.literal("facts"))),
@@ -131,6 +146,10 @@ class _Source:
     def by_day(self, trend: str) -> object:
         raise NotImplementedError
 
+    def rows(self) -> tuple[pa.Table, Spec]:
+        """What `units` gives."""
+        raise NotImplementedError
+
     def answer(self) -> dict[str, pa.Table]:
         """The answer by part, checked."""
         found = self.query.run()
@@ -140,6 +159,7 @@ class _Source:
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
         self.check()
+        self.check_gaps()
         return parts
 
     def check(self) -> None:
@@ -220,6 +240,28 @@ class _Source:
                 "split_cluster", field="cluster", value=self.cluster, route=route, details=details
             )
 
+    def check_gaps(self) -> None:
+        """Refuse a covariate without a value or a rule for it, for a unit that a metric counts."""
+        for m, one in enumerate(self.asked):
+            for name in one.metric.covariates if one.metric and not self.fetched else ():
+                if rows := self.total(f"without{m}_{name}"):
+                    category = self.units[f"value_{name}"].type().is_string()
+                    route = gap_routes(one.metric, self.spec, category=category, summed=self.kept)
+                    made = getattr(self.data, "measures", {}).get(name)
+                    if (
+                        made is not None
+                        and made.no_rows == "missing"
+                        and made.kind not in UNDEFINED
+                    ):
+                        route += f" or no_rows='zero' on the measure {name!r}"
+                    refuse(
+                        "missing_values",
+                        field="covariate",
+                        value=name,
+                        route=route,
+                        details={"rows": rows},
+                    )
+
     def summary(self) -> Summary:
         """The sums of the statement, as the core keeps them."""
         self.ask()
@@ -240,6 +282,7 @@ class _Source:
                 (metric.name, name, arm): units
                 for metric in self.metrics
                 if metric.covariate_missing != "refuse"
+                if self.needs.get(metric.name, Needs()).moments
                 for name in metric.covariates
                 for arm, units in self.by_arm(f"none_{name}").items()
                 if units
@@ -298,6 +341,10 @@ class _Table(_Source):
         self.fetched = self.fetched or spec.date is not None
         if self.fetched:
             return
+        if self.uptake is not None:
+            check_uptake_days(spec)
+            if not data[self.uptake].type().is_boolean():
+                check_column("uptake", self.uptake, data, "number")
         held = {name: data[name] for name in self.named()}
         for name in self._summed_names():
             if not (held[name].type().is_numeric() or held[name].type().is_boolean()):
@@ -320,21 +367,29 @@ class _Table(_Source):
         found = {"rows": units.count(), "no_arm": units.arm.isnull().sum()}
         if self.spec.unit is not None:
             found |= {"units": units.unit.nunique(), "no_unit": units.unit.isnull().sum()}
+        if self.uptake is not None:
+            took = number(units, self.uptake)
+            found["odd_uptake"] = units.count(where=~took.isin([0.0, 1.0]).coalesce(False))
         facts = units.aggregate(**found)
         return facts if self.cluster is None else facts.cross_join(_split(units))
 
-    def reading(self) -> Reading:
-        """The analysis of the columns it needs, fetched."""
+    def rows(self) -> tuple[pa.Table, Spec]:
         self.query = Statement(connection([self.data]))
         wanted = dict.fromkeys([*self.columns.values(), *self.named()])
         self.query.step("rows", self.data.select(*wanted))
-        found = read_table(self.query.run(), self.spec, self.needs)
+        return self.query.run(), self.spec
+
+    def reading(self) -> Reading:
+        """The analysis of the columns it needs, fetched."""
+        found = read_table(*self.rows(), self.needs)
         return replace(found, backend=None, source=self.source())
 
     def check(self) -> None:
         fact, spec, column = self.fact, self.spec, self.columns
         if fact.get("no_unit"):
             self._lacking("unit", fact["no_unit"], "a unit in every row")
+        if self.uptake is not None:
+            refuse_uptake(self.uptake, fact["odd_uptake"])
         self.check_infinite("a number or a null for each infinite {!r}")
         if fact["no_arm"]:
             self._lacking("arm", fact["no_arm"], "the table without the rows whose arm is null")
@@ -365,13 +420,15 @@ class _Table(_Source):
 class _Exposed(_Source):
     """An `Exposures`: the units it enrols, each with its measures."""
 
+    reader = Units  # what makes a row per unit; incr/warehouse/site.py has one of its own
+
     def __init__(self, *given: object) -> None:
         super().__init__(*given)
         said, spec = self.data, self.spec
         spec.names(said.declares)
         for metric in self.metrics:
             self._check_metric(metric)
-        self.found = Units(
+        self.found = self.reader(
             said,
             self.named(),
             cluster=self.cluster,
@@ -537,8 +594,7 @@ class _Exposed(_Source):
                 found.append(Note("no_events", message, details={"measure": name}))
         return tuple(found)
 
-    def reading(self) -> Reading:
-        """The analysis of a row per unit, fetched."""
+    def rows(self) -> tuple[pa.Table, Spec]:
         if self.spec.trend is not None:
             route = "without trend="
             reason = "a value of every unit is read once, not for every day"
@@ -567,7 +623,11 @@ class _Exposed(_Source):
             spec = spec.replace(metrics=[replace(one, missing="skip") for one in self.metrics])
         if self.uptake is not None:
             spec = spec.replace(design=replace(spec.design, uptake_days=None))
-        found = read_table(frame, spec, self.needs)
+        return frame, spec
+
+    def reading(self) -> Reading:
+        """The analysis of a row per unit, fetched."""
+        found = read_table(*self.rows(), self.needs)
         planned = found.arms
         arms = replace(self.arms(), shares=planned.shares, scheme=planned.scheme)
         units = {arm: arms.units.get(arm, 0) for arm in planned.units}
@@ -578,7 +638,7 @@ class _Exposed(_Source):
             notes=(*self.notes(), *found.notes),
             backend=None,
             source=self.source(),
-            trigger=self.trigger(),
+            trigger=triggered(self.trigger(), arms),
         )
 
 
@@ -606,3 +666,10 @@ def statement(data: object, spec: Spec, needs: Mapping[str, Needs]) -> str:
         return source.query.sql()
     source.ask()
     return source.query.sql()
+
+
+def site(data: Exposures, spec: Spec) -> tuple[Reading, dict[str, float], tuple[date, date | None]]:
+    """The sums per arm and the totals of the whole site, for `incr.sitewide`."""
+    from incr.warehouse.site import read_site  # it reads this file
+
+    return read_site(data, spec)

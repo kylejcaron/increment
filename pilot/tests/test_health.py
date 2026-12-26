@@ -4,6 +4,7 @@ import datetime as dt
 import math
 from fractions import Fraction
 
+import ibis
 import incr
 import narwhals as nw
 import numpy as np
@@ -106,6 +107,42 @@ def test_a_summary_answers_as_its_table_does():
     assert found.rows == health.check(TABLE, SPEC).rows
 
 
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_the_question_needs_no_metric(library):
+    data, spec = LIBRARIES[library](TABLE), SPEC.replace(metrics=None)
+    for given in ({}, {"by": "segment"}):
+        assert health.check(data, spec, **given).rows == health.check(data, SPEC, **given).rows
+    with pytest.raises(incr.InvalidArgument) as caught:
+        incr.analyze(data, spec)
+    assert (caught.value.code, caught.value.field) == ("missing_option", "metrics")
+
+
+def test_a_schedule_needs_no_metric_either():
+    rows = [
+        (shop, week, day, "ab"[(shop + day) % 2], 0)
+        for shop in range(8)
+        for week in (0, 1)
+        for day in (0, 1)
+    ]
+    names = ["unit", "cycle", "period", "arm", "step"]
+    law = incr.switchback.Paired(shared=False, washout=0, observe=1)
+    schedule = incr.switchback.Schedule(law, control="a")
+    first = health.check(pl.DataFrame(rows, schema=names, orient="row"), design=schedule).rows[0]
+    assert (first.finding, first.reason) == ("not_asked", "fixed_by_design")
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_warehouse_needs_no_metric_either():
+    con = ibis.duckdb.connect()
+    con.create_table("units", TABLE.to_arrow())
+    table, found = con.table("units"), health.check(TABLE, SPEC).rows
+    assert health.check(table, SPEC.replace(metrics=None)).rows[0] == found[0]
+    days = {"start": DAY, "end": DAY + dt.timedelta(days=5)}
+    days |= {"observed_through": DAY + dt.timedelta(days=6)}
+    log = incr.Exposures(table, unit="unit", arm="arm", exposed="day", measures={}, **days)
+    assert health.check(log, control="control", design=SOUND).rows[0] == found[0]
+
+
 def test_a_segments_level_is_its_part_of_a_thousandth():
     sizes = {("x", DAY, "control"): 247, ("x", DAY, "treatment"): 157}
     p = health.arm_sizes({"control": 247, "treatment": 157}, HALF).p_value
@@ -143,9 +180,9 @@ def test_a_question_nobody_raised_is_not_one_without_an_answer():
 @pytest.mark.parametrize("library", LIBRARIES)
 def test_the_arms_by_day_from_units_and_from_counts(library):
     make = LIBRARIES[library]
-    found = health.by_day(make(TABLE), SPEC, confidence=0.9)
+    found = health.by_day(make(TABLE), SPEC, alpha=0.1)
     counts = TABLE.group_by("day", "arm").len("new").sort("new")
-    given = {"arm": "arm", "exposed": "day", "design": SOUND, "confidence": 0.9}
+    given = {"arm": "arm", "exposed": "day", "design": SOUND, "alpha": 0.1}
     assert health.by_day(make(counts), count="new", **given).rows == found.rows
     assert [(row.date, row.arm, row.units, row.units_so_far) for row in found.rows] == [
         (DAY, "control", 410, 410),
@@ -157,11 +194,12 @@ def test_the_arms_by_day_from_units_and_from_counts(library):
     beta = stats.beta(1 + 445, 1 + 560)
     ends = (last.share_lower, last.share_upper)
     assert ends == pytest.approx((beta.ppf(0.05), beta.isf(0.05)), rel=1e-9)
-    assert (last.share, last.planned) == (445 / 1005, 0.5)
+    assert (last.share, last.planned, last.confidence) == (445 / 1005, 0.5, 0.9)
+    assert health.by_day(make(TABLE), SPEC).rows[0].confidence == 0.95
     tested = health.arm_sizes({"control": 560, "treatment": 445}, HALF)
     assert (last.p_value, last.finding) == (tested.p_value, tested.finding)
     assert found.rows[0].p_value == 1.0
-    assert len(found.to_frame().columns) == 11
+    assert len(found.to_frame().columns) == 12
 
 
 def test_a_day_with_nobody_in_an_arm_and_a_plan_nobody_declared():
@@ -244,7 +282,7 @@ REFUSED = [
     (lambda: health.arm_sizes({}, HALF, once="yes"), "invalid_option", "once"),
     (lambda: by_day(exposed=None), "missing_option", "exposed"),
     (lambda: by_day(arm="variant"), "unknown_column", "arm"),
-    (lambda: by_day(confidence=1), "out_of_range", "confidence"),
+    (lambda: by_day(alpha=1), "out_of_range", "alpha"),
     (lambda: by_day(design=incr.Randomized(cluster="unit")), "unsupported", "cluster"),
     (
         lambda: by_day(design=incr.Randomized(allocation={"control": 1, "b": 1})),

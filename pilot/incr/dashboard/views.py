@@ -1,5 +1,6 @@
 """What the page shows, asked of the package as any user would, and what it could not get."""
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, NoReturn
@@ -74,23 +75,27 @@ class Views:
         self.splits.append(Split(result, self.ask(view, lambda: incr.heterogeneity.test(result))))
 
 
-def of_data(data: object, spec: incr.Spec | None, by: Sequence[str]) -> Views:
+def of_data(data: object, spec: incr.Spec | None, by: Sequence[str], trend: Sequence[str]) -> Views:
     """Every reading the data allows. The one without segments and days must succeed."""
     spec = spec or incr.Spec()
     columns = dict.fromkeys([*filter(None, [spec.by]), *by])
     plan = spec.replace(by=None, trend=None)
-    trends = [spec.trend] if spec.trend else ["cumulative", "daily"]
-    source = _read_once(data, plan, list(columns), trends[0])
+    # How segments are corrected says nothing of rows for all units, where it can be refused.
+    by_day = plan.replace(segment_correction=None, segment_fdr=None)
+    trends = [spec.trend] if spec.trend else [incr.Spec(trend=one).trend for one in trend]
+    source = _read_once(data, by_day, list(columns), trends)
     views = Views(whole=incr.analyze(source, plan))
     for column in columns:
         found = _most(views, f"{SEGMENTS} of {column}", source, plan, by=column)
         if found is not None:
             views.split(found)
-    for trend, held in zip(trends, (source, data), strict=False):
-        found = _most(views, f"{DAYS}, {trend}", held, plan, trend=trend)
-        if found is None:
-            break  # the next would be refused for the same reason
-        views.days.append(found)
+    for at, one in enumerate(trends):
+        held = data if at else source  # one query sums the days of one trend
+        found = _most(views, f"{DAYS}, {one}", held, by_day, trend=one)
+        if found is not None:
+            views.days.append(found)
+        elif len(views.missing) > 1 and views.missing[-1][1:] == views.missing[-2][1:]:
+            views.missing.pop()  # refused as the trend before it, such as for want of a date
     views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
     views.shares = views.ask(SHARES, lambda: _by_day(data, plan))
     if not columns:
@@ -130,13 +135,13 @@ def of_results(results: Sequence[incr.Result]) -> Views:
     return views
 
 
-def _read_once(data: object, plan: incr.Spec, by: list[str], trend: str) -> object:
+def _read_once(data: object, plan: incr.Spec, by: list[str], trends: list[str]) -> object:
     """What a warehouse holds, summed in one query so that every view is of one moment.
 
     What cannot be summed, such as a quantile, is read again for each view.
     """
     kept = _logged(data) or type(data).__module__.partition(".")[0] == "ibis"
-    for days in ({"trend": trend}, {}) if kept else ():
+    for days in ({"trend": trends[0]} if trends else {}, {}) if kept else ():
         try:
             return incr.summarize(data, plan, by=by or None, **days)
         except incr.IncrError:
@@ -162,8 +167,10 @@ def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str
             kept.append(metric)
         except incr.IncrError as refused:
             lost.append((metric, refused))
-    if not kept:
-        views.lack(view, first)
+    if not kept:  # for a reason most of them share, such as a table without days
+        codes = Counter(refused.code for _, refused in lost)
+        most = [refused for _, refused in lost if codes[refused.code] == max(codes.values())]
+        views.lack(view, most[0] if most else first)
         return None
     for metric, refused in lost:
         views.lack(f"{view}: {metric.name}", refused)
@@ -182,7 +189,7 @@ def _by_day(data: object, plan: incr.Spec) -> object:
     units = data.units()
     counts = units.group_by([data.arm, "exposed_day"]).agg(**{DAY_COUNT: units.count()})
     named = {"arm": data.arm, "exposed": "exposed_day", "count": DAY_COUNT}
-    return incr.health.by_day(counts.to_pyarrow(), design=plan.design, **named)
+    return incr.health.by_day(counts.to_pyarrow(), design=plan.design, alpha=plan.alpha, **named)
 
 
 def check_symbols(symbols: Mapping[str, str] | None, views: Views) -> dict[str, str]:

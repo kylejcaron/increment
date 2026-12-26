@@ -1,4 +1,4 @@
-"""Sizing a switchback by formula, and the chance that a schedule cannot be analysed."""
+"""Sizing a switchback, and the chance that a schedule cannot be analysed."""
 
 import itertools
 import math
@@ -7,7 +7,7 @@ import incr
 import numpy as np
 import polars as pl
 import pytest
-from incr.switchback import Baseline, Coin, FixedCount, Paired, Simulation, draw, unusable_chance
+from incr.switchback import Baseline, Coin, FixedCount, Paired, draw, unusable_chance
 from scipy import stats
 
 ONE = {"washout": 0, "observe": 1}
@@ -18,13 +18,8 @@ TWO = Baseline.windows(Coin(probability={"a": 0.3, "b": 0.2}, **OWN), {"a": 2.0,
 UNITS = Baseline.orders(Paired(probability=0.5, **OWN), 4.0, cycles=6)
 BLOCKS = Baseline.orders(Paired(probability=0.8, **SHARED), 4.0)
 BLOCK_LAW = Paired(probability=0.5, **SHARED)
-SKEW = Baseline.orders(
-    Paired(probability=0.3, **OWN), 4.0, cycles=6, at=1.0, sd_weight=0.6, correlation=-0.7
-)
-STEEP = Baseline.orders(
-    Paired(probability=0.3, **OWN), 4.0, cycles=6, at=1.0, sd_weight=1.4, correlation=-0.3
-)
-RATE = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **OWN), 0.2, units=20, cycles=5)
+SKEW = Baseline.orders(Paired(probability=0.3, **OWN), 4.0, cycles=6)
+RATE = Baseline.conversion(FixedCount(periods=4, treated={"t": 2}, **OWN), 0.2)
 
 
 # Power, by hand
@@ -49,11 +44,55 @@ def test_an_uneven_law_adds_the_spread_of_its_weights(law, cycles):
     assert incr.power(base, diff=3.0, **size).se == pytest.approx(math.sqrt(variance / 50))
 
 
-def test_the_spread_moves_with_the_effect():
-    by = 0.6 * (3.0 - 1.0)  # from the effect the spread was measured at
-    variance = 4.0**2 + 2 * -0.7 * 4.0 * by + by**2
-    plan = incr.power(SKEW, diff=3.0, units=9, cycles=6)
-    assert plan.se == pytest.approx(math.sqrt(variance / 9), rel=1e-12)
+def _contrast(law, order, arm, values):
+    """One cycle's treated less control, weighted by the inverse chance of its order."""
+    treated, control = (
+        [value for code, value in zip(order, values, strict=True) if code == one]
+        for one in (arm, 0)
+    )
+    found = sum(treated) / len(treated) - sum(control) / len(control)
+    if isinstance(law, Paired):
+        found /= 2 * (law.probability if order[0] == 0 else 1 - law.probability)
+    return found
+
+
+@pytest.mark.parametrize(
+    "law",
+    [
+        Paired(probability=0.7, **OWN),
+        FixedCount(periods=3, treated={"t": 1}, **OWN),
+        FixedCount(periods=4, treated={"a": 1, "b": 2}, **OWN),
+    ],
+)
+def test_the_noise_of_a_conversion_is_that_of_every_outcome(law):
+    rate, effect = 0.2, {1: 0.1, 2: 0.3}
+    plan = incr.power(
+        Baseline.conversion(law, rate),
+        diff={"a": 0.1, "b": 0.3} if "b" in getattr(law, "treated", {}) else 0.1,
+        units=9,
+        cycles=5,
+    )
+    for code, one in enumerate(plan.arms.values() or [plan], 1):
+        moments = [0.0, 0.0]
+        for order, chance in _orders(law).items():
+            rates = [rate + effect.get(arm, 0.0) for arm in order]
+            for values in itertools.product((0, 1), repeat=len(order)):
+                of = [q if value else 1 - q for q, value in zip(rates, values, strict=True)]
+                found = _contrast(law, order, code, values)
+                for power in (1, 2):
+                    moments[power - 1] += chance * math.prod(of) * found**power
+        assert moments[0] == pytest.approx(effect[code])
+        variance = moments[1] - moments[0] ** 2
+        assert one.se == pytest.approx(math.sqrt(variance / 5 / 9), rel=1e-12)
+
+
+def test_units_on_one_schedule_average_their_conversions():
+    law = FixedCount(periods=4, treated={"t": 2}, **SHARED)
+    one, ten = (
+        incr.power(Baseline.conversion(law, 0.2, units=units), diff=0.1, cycles=40).se
+        for units in (1, 10)
+    )
+    assert ten == pytest.approx(one / math.sqrt(10), rel=1e-12)
 
 
 def test_power_of_a_coin_uses_the_expected_windows():
@@ -76,7 +115,7 @@ def test_power_includes_that_a_shared_schedule_is_usable():
     assert (plan.unusable, plan.power) == (0.5, pytest.approx(0.5))
     assert incr.power(ROSTER, diff=1e6, cycles=4).power == pytest.approx(6 / 16)
     # Units with schedules of their own have the chance beside a power that leaves it out.
-    apart = incr.power(SKEW, diff=1.0, units=500, cycles=6)
+    apart = incr.power(UNITS, diff=1.0, units=500, cycles=6)
     known = stats.nct.sf(stats.t.isf(0.025, 499), 499, 1.0 / (4.0 / math.sqrt(500)))
     assert apart.unusable > 1e-7
     assert apart.power == pytest.approx(known, rel=1e-9)
@@ -86,31 +125,34 @@ def test_power_includes_that_a_shared_schedule_is_usable():
 
 SEARCHES = [(COIN, {"cycles": 24}), (COIN, {"units": 9}), (ROSTER, {}), (UNITS, {"cycles": 6})]
 SEARCHES += [(BLOCKS, {}), (TWO, {"cycles": 30}), (SKEW, {"cycles": 6})]
+SEARCHES += [(RATE, {"cycles": 5}), (RATE, {"units": 9})]
 
 
 @pytest.mark.parametrize(("base", "given"), SEARCHES)
 @pytest.mark.parametrize("alternative", ["two-sided", "greater"])
 def test_a_size_is_the_smallest_with_the_power(base, given, alternative):
-    plan = incr.sample_size(base, diff=0.9, alternative=alternative, **given)
+    diff = 0.1 if base is RATE else 0.9
+    plan = incr.sample_size(base, diff=diff, alternative=alternative, **given)
     sought = "units" if "cycles" in given else "cycles"
     size = {"cycles": plan.cycles} | ({} if base.law.shared else {"units": plan.units})
-    asked = {"diff": 0.9, "alternative": alternative}
+    asked = {"diff": diff, "alternative": alternative}
     assert incr.power(base, **asked, **size).power == plan.power >= 0.8
     assert incr.power(base, **asked, **size | {sought: size[sought] - 1}).power < 0.8
 
 
 @pytest.mark.parametrize(("base", "given"), SEARCHES)
 def test_a_size_and_an_effect_answer_each_other(base, given):
-    plan = incr.sample_size(base, diff=0.9, **given)
+    diff = 0.1 if base is RATE else 0.9
+    plan = incr.sample_size(base, diff=diff, **given)
     size = {"cycles": plan.cycles} | ({} if base.law.shared else {"units": plan.units})
     effect = incr.mde(base, power=0.8, **size)
     assert effect.power == pytest.approx(0.8, rel=1e-12)
-    assert 0.0 < effect.diff <= 0.9
+    assert 0.0 < effect.diff <= diff
     again = incr.sample_size(base, diff=effect.diff, **given)
     assert (again.units, again.cycles) == (plan.units, plan.cycles)
 
 
-@pytest.mark.parametrize("base", [COIN, UNITS, SKEW])
+@pytest.mark.parametrize("base", [COIN, UNITS, SKEW, RATE])
 @pytest.mark.parametrize(("better", "way"), [("higher", 1.0), ("lower", -1.0)])
 def test_the_smallest_effect_is_on_the_good_side(base, better, way):
     spec = incr.Spec(metrics=[incr.mean("y", better=better)])
@@ -119,6 +161,35 @@ def test_the_smallest_effect_is_on_the_good_side(base, better, way):
     assert effect * way > 0.0
     assert incr.power(base, diff=effect, **size).power == pytest.approx(0.8, rel=1e-12)
     assert incr.power(base, diff=effect * 0.99, **size).power < 0.8
+
+
+def test_one_more_cycle_can_lose_the_power():
+    # At 39 cycles both orders occur often enough, but a split too odd to pass takes the rest.
+    base = Baseline.orders(Paired(probability=0.3, **SHARED), 4.0)
+    asked = 1.0 - 1e-6
+    assert incr.sample_size(base, diff=1e6, power=asked).cycles == 40
+    assert incr.power(base, diff=1e6, cycles=39).power < asked
+    assert incr.power(base, diff=1e6, cycles=41).power < incr.power(base, diff=1e6, cycles=40).power
+
+
+def test_an_effect_is_found_though_a_larger_one_has_less_power():
+    # The later period is 3 higher, which an uneven law turns into noise that moves with the effect.
+    law = Paired(probability=0.3, **SHARED)
+    schedule = draw(law, units=["a"], cycles=40, seed=3, control="control")
+    noise = np.random.default_rng(1).integers(-4, 5, 80) / 4
+    frame = schedule.to_frame("polars").with_columns(step=0, y=3.0 * pl.col("period") + noise)
+    base = incr.Baseline.from_data(frame.drop("arm"), incr.mean("y"), design=schedule)
+    spec = incr.Spec(metrics=[incr.mean("y", better="lower")])
+    found = incr.mde(base, spec, cycles=5, power=0.825)
+    assert found.power == pytest.approx(0.825)
+    assert incr.power(base, diff=1000 * found.diff, cycles=5).power < 0.825
+
+
+def test_a_shared_fixed_count_runs_long_enough_to_be_usable():
+    base = Baseline.conversion(FixedCount(periods=5, treated={"t": 4}, **SHARED), 0.5, units=200)
+    plan = incr.sample_size(base, diff=0.4)
+    assert plan.power >= 0.8
+    assert incr.power(base, diff=0.4, cycles=plan.cycles - 1).power < 0.8
 
 
 def test_a_size_can_be_large():
@@ -155,6 +226,20 @@ def test_a_plan_with_few_windows_says_its_power_can_be_overstated(cycles, codes)
     assert all(code in repr(plan) for code in codes)
 
 
+@pytest.mark.parametrize(
+    ("base", "numbers"),
+    [
+        (UNITS, ["4 (sd) between units of 6 cycles"]),
+        (BLOCKS, ["4 (sd) between cycles", "one schedule"]),
+        (COIN, ["control averages 20", "2 in control"]),
+        (TWO, ["'a'", "2 in control", "'b'", "3 in control"]),
+        (RATE, ["control averages 0.2", "0.4 (sd) between units of 1 cycle"]),
+    ],
+)
+def test_a_baseline_prints_the_numbers_a_planner_knows(base, numbers):
+    assert all(number in repr(base) for number in numbers)
+
+
 def test_a_plan_prints_the_units_it_assumed():
     schedule, frame = _pilot(Paired(probability=0.5, **SHARED), 3, 12)
     base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
@@ -166,7 +251,7 @@ def test_a_plan_prints_the_units_it_assumed():
     ("ask", "reason"),
     [
         (lambda: incr.mde(ROSTER, cycles=4), "not_reached"),  # usable 6 times in 16
-        (lambda: incr.mde(STEEP, units=8, cycles=6), "not_reached"),  # noise outgrows the effect
+        (lambda: incr.mde(SKEW, units=2, cycles=6), "not_reached"),  # noise grows with the effect
         (lambda: incr.sample_size(UNITS, diff=0.0, cycles=6), "unfavourable_effect"),
         (
             lambda: incr.sample_size(COIN, diff=-1.0, alternative="greater", cycles=9),
@@ -177,15 +262,10 @@ def test_a_plan_prints_the_units_it_assumed():
             lambda: incr.sample_size(
                 Baseline.windows(Coin(probability=0.1, **OWN), 1.0), diff=1.0, cycles=9
             ),
-            "too_few_windows",
+            "too_few_windows_expected",
         ),
-        (lambda: incr.power(Baseline.orders(BLOCK_LAW, 0.0), diff=1.0, cycles=9), "zero_variance"),
-        (
-            lambda: incr.power(
-                Baseline.orders(BLOCK_LAW, 1.0, effects=(-1.0, 1.0)), diff=2.0, cycles=9
-            ),
-            "no_effect_in_range",
-        ),
+        (lambda: incr.power(Baseline.orders(BLOCK_LAW, 0.0), diff=1.0, cycles=9), "flat_baseline"),
+        (lambda: incr.power(RATE, diff=0.9, units=9, cycles=9), "no_effect_in_range"),
     ],
 )
 def test_a_missing_number_has_its_reason(ask, reason):
@@ -249,7 +329,8 @@ def test_the_unusable_chance_counts_every_schedule(law, units, cycles, arm):
         series = [drawn[i * cycles : (i + 1) * cycles] for i in range(units)]
         total += _lost(law, series, list(arms)) * math.prod(orders[one] for one in drawn)
     found = unusable_chance(law, units=units, cycles=cycles, arm=arm)
-    assert found == pytest.approx(total, rel=1e-10)
+    counted = isinstance(law, FixedCount) and total >= 0.01
+    assert found == pytest.approx(total, abs=0.006 if counted else 1e-10 * total)
 
 
 def test_an_implausible_split_is_unusable():
@@ -258,13 +339,12 @@ def test_an_implausible_split_is_unusable():
     assert unusable_chance(Paired(**OWN), units=20, cycles=1) == 0.0
 
 
-def test_a_design_with_too_many_terms_is_bounded():
-    law = FixedCount(periods=12, treated={"a": 3, "b": 3, "c": 3}, **SHARED)
-    with pytest.raises(incr.OutOfRange) as refused:
-        unusable_chance(law, cycles=20)
-    bounds = refused.value.details
-    pair = unusable_chance(law, cycles=20, arm="a")
-    assert 0.0 < pair <= bounds["at_least"] <= bounds["at_most"] <= 1.0
+def test_a_rare_unusable_schedule_has_a_chance_all_the_same():
+    # One of five positions is never control in 48 cycles; two at once hardly happen.
+    law = FixedCount(periods=5, treated={"t": 4}, **SHARED)
+    assert unusable_chance(law, cycles=48) == pytest.approx(5 * 0.8**48, rel=1e-3)
+    plan = incr.power(Baseline.conversion(law, 0.5, units=200), diff=0.4, cycles=12)
+    assert plan.power == pytest.approx(1.0 - unusable_chance(law, cycles=12))
 
 
 # Baselines from a pilot and from history
@@ -279,13 +359,66 @@ def _pilot(law, units, cycles, seed=3, offset=50.0):
     return schedule, frame.drop("arm").with_columns(y=y, seen=y - offset > 0)
 
 
-def test_a_pilot_of_paired_orders_gives_its_own_spread():
-    schedule, frame = _pilot(Paired(probability=0.5, **OWN), 12, 6)
+LAWS = [Paired(probability=0.7, **OWN), Paired(probability=0.3, **SHARED)]
+LAWS += [FixedCount(periods=4, treated={"a": 1, "b": 2}, **law) for law in (OWN, SHARED)]
+
+
+@pytest.mark.parametrize("law", LAWS)
+@pytest.mark.parametrize("further", [0.0, 2.0])
+def test_a_pilot_gives_the_error_it_would_have_at_any_effect(law, further):
+    schedule, frame = _pilot(law, 12, 14)
     base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
-    row = incr.analyze(frame, design=schedule, metrics=[incr.mean("y")]).rows[0]
-    plan = incr.power(base, diff=row.diff, units=12, cycles=6)
-    assert plan.se == pytest.approx(row.se, rel=1e-12)
-    assert plan.lift == pytest.approx(row.lift, rel=1e-12)
+    treated = (schedule.to_frame("polars")["arm"] != "control").to_numpy()
+    moved = frame.with_columns(y=pl.col("y") + further * treated)
+    pilot, later = (
+        incr.analyze(data, design=schedule, metrics=[incr.mean("y")]).rows
+        for data in (frame, moved)
+    )
+    for row, expected in zip(pilot, later, strict=True):
+        plan = incr.power(base, diff=row.diff + further, units=12, cycles=14)
+        plan = plan.arms.get(row.arm, plan)
+        assert plan.se == pytest.approx(expected.se, rel=1e-9)
+        assert plan.lift == pytest.approx(row.lift * (row.diff + further) / row.diff, rel=1e-9)
+
+
+@pytest.mark.parametrize("law", LAWS)
+def test_a_pilots_conversions_get_the_noise_of_the_rate_an_effect_leads_to(law):
+    schedule, frame = _pilot(law, 40, 40)
+    seen = np.random.default_rng(5).random(len(frame)) < 0.05
+    base = incr.Baseline.from_data(
+        frame.with_columns(seen=seen), incr.conversion("seen"), design=schedule
+    )
+    known = Baseline.conversion(law, 0.05, **({"units": 40} if law.shared else {}))
+    plan, expected = (incr.power(one, diff=0.2, units=40, cycles=40) for one in (base, known))
+    assert plan.se == pytest.approx(expected.se, rel=0.06)
+
+
+def test_more_cycles_narrow_a_units_own_noise_and_not_how_units_differ():
+    # Every unit's cycles differ from its mean by 1 either way, and the units' effects by 2.
+    law = FixedCount(periods=3, treated={"t": 1}, **OWN)
+    schedule = draw(law, units=[f"u{i}" for i in range(12)], cycles=4, seed=1, control="control")
+    treated = pl.col("arm") == "t"
+    unit = pl.col("unit").str.slice(1).cast(pl.Int64)
+    effect = 5.0 + 2.0 * (unit % 2 * 2 - 1) + (pl.col("cycle") % 2 * 2 - 1)
+    frame = schedule.to_frame("polars").with_columns(step=0, y=treated * effect).drop("arm")
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    between, within = 4.0 * 12 / 11, 1.0 * 4 / 3
+    for cycles in (1, 4, 100):
+        plan = incr.power(base, diff=5.0, units=9, cycles=cycles)
+        expected = between - within / 4 + within / cycles
+        assert plan.se == pytest.approx(math.sqrt(expected / 9), rel=1e-12)
+    # The units' own part keeps so few from ever finding a small effect.
+    assert incr.sample_size(base, diff=1.0, units=9).reason == "search_limit"
+
+
+@pytest.mark.parametrize(("units", "codes"), [(5, ["small_pilot"]), (10, [])])
+def test_a_plan_from_a_small_pilot_says_how_far_off_it_can_be(units, codes):
+    schedule, frame = _pilot(Paired(**OWN), units, 6)
+    base = incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
+    plan = incr.sample_size(base, diff=1.0, cycles=6)
+    assert [note.code for note in plan.notes] == codes
+    if codes:  # one pilot in five measures a variance below this share of the true one
+        assert plan.notes[0].details["factor"] == pytest.approx(4 / stats.chi2.ppf(0.2, 4))
 
 
 def test_a_pilot_of_a_coin_raises_the_spread_within_units():
@@ -320,6 +453,9 @@ def test_history_is_cut_into_stretches_as_long_as_the_plan():
     base = Baseline.from_history(Coin(probability=0.5, **OWN), rows, cycles=6)
     raised = math.sqrt(3.5 * 20 / stats.chi2.ppf(0.2, 20))
     assert base.spreads["treatment"].sd == pytest.approx(raised, rel=1e-12)
+    # Units that share a schedule count by their mean, and these two cancel but for the level.
+    shared = Baseline.from_history(Coin(probability=0.5, **SHARED), rows, cycles=6)
+    assert shared.spreads["treatment"].sd == pytest.approx(0.0, abs=1e-12)
     # A ratio that is the same in every window has no spread, whatever its parts do.
     below = [np.arange(1.0, 13.0), np.arange(2.0, 14.0)]
     ratio = Baseline.from_history(
@@ -331,8 +467,12 @@ def test_history_is_cut_into_stretches_as_long_as_the_plan():
 # Refusals
 
 
-def _fixed_pilot():
-    schedule, frame = _pilot(FixedCount(periods=4, treated={"t": 2}, **OWN), 6, 8)
+COIN_LAW = Coin(probability=0.5, **OWN)
+RATE_LAW = FixedCount(periods=4, treated={"t": 2}, **OWN)
+
+
+def _pilot_of_one_cycle():
+    schedule, frame = _pilot(RATE_LAW, 12, 1)
     return incr.Baseline.from_data(frame, incr.mean("y"), design=schedule)
 
 
@@ -356,21 +496,23 @@ LIFT = incr.Spec(metrics=[incr.mean("y", role="guardrail", better="higher", marg
         (lambda: incr.power(COIN, diff=1.0, cycles=24), "missing_option", "units"),
         (lambda: incr.power(COIN, diff=1.0, units=50, cycles=3), "out_of_range", "cycles"),
         (lambda: incr.power(TWO, diff={"a": 1.0}, units=9, cycles=9), "invalid_option", "diff"),
-        (lambda: incr.mde(RATE, units=20, cycles=5), "missing_option", "simulate"),
-        (
-            lambda: incr.sample_size(_fixed_pilot(), diff=1.0, cycles=8),
-            "missing_option",
-            "simulate",
-        ),
-        (
-            lambda: incr.mde(COIN, units=9, cycles=9, simulate=Simulation()),
-            "unsupported",
-            "simulate",
-        ),
         (lambda: incr.mde(COIN, SPEC, units=9, cycles=9), "unsupported", "role"),
         (lambda: incr.mde(COIN, LIFT, units=9, cycles=9), "unsupported", "margin_lift"),
         (lambda: Baseline.orders(Coin(probability=0.5, **OWN), 1.0), "unsupported", "law"),
         (lambda: Baseline.orders(Paired(**OWN), 1.0), "missing_option", "cycles"),
+        (lambda: Baseline.conversion(RATE_LAW, 0.2, units=9), "conflicting_option", "units"),
+        (
+            lambda: Baseline.conversion(FixedCount(periods=3, treated={"t": 1}, **SHARED), 0.2),
+            "missing_option",
+            "units",
+        ),
+        (lambda: Baseline.conversion(COIN_LAW, 0.2), "unsupported", "law"),
+        (lambda: unusable_chance(RATE_LAW, units=2**40, cycles=2**40), "out_of_range", "units"),
+        (
+            lambda: incr.power(_pilot_of_one_cycle(), diff=1.0, units=9, cycles=2),
+            "unsupported",
+            "cycles",
+        ),
         (
             lambda: Baseline.from_history(Coin(probability=0.5, **OWN), [[1.0] * 9], cycles=10),
             "out_of_range",

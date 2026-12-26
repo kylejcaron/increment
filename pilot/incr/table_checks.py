@@ -93,7 +93,10 @@ def check_table(
     splits = {name: split(frame[name], absent(frame[name])) for name in by}
     given = (frame, metrics, names, numbers, tuple(labels), arm, cluster, splits)
     table = Table(*given, uptake=uptake, asked=_asked(frame, needs))
-    return table if spec.date is None else _one_per_unit(table, spec)
+    table = table if spec.date is None else _one_per_unit(table, spec)
+    for metric in metrics:
+        _check_gaps(table, metric, spec, summed=control is None)
+    return table
 
 
 def _asked(frame: nw.DataFrame, needs: Mapping[str, Needs]) -> dict[str, np.ndarray]:
@@ -221,12 +224,38 @@ def as_spelled(name: str, arms: Iterable[str]) -> str:
 
 
 def _check_missing(metric: Metric, numbers: Mapping[str, np.ndarray]) -> None:
-    """Refuse a missing outcome that the metric has no rule for; a covariate's costs one row."""
+    """Refuse a missing outcome that the metric has no rule for."""
     for name in metric.measured if metric.missing == "refuse" else ():
         gone = np.isnan(numbers[name])
         if gone.any():
             ways = [written(metric, f"missing={word!r}") for word in ("zero", "skip")]
             _refuse_missing("metrics", name, gone, " or ".join(ways))
+
+
+def _check_gaps(table: Table, metric: Metric, spec: Spec, *, summed: bool) -> None:
+    """Refuse a covariate without a value or a rule for it, for a unit that the metric counts."""
+    for name in metric.covariates if metric.covariate_missing == "refuse" else ():
+        number = name in table.numbers
+        gone = np.isnan(table.numbers[name]) if number else missing(table.frame[name])
+        if gone.any():
+            gone &= ~np.isnan(table.columns(metric)[metric.outcome])
+        if gone.any():
+            route = gap_routes(metric, spec, category=not number, summed=summed)
+            _refuse_missing("covariate", name, gone, route)
+
+
+def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = False) -> str:
+    """The ways to say what a covariate's gap means that work beside the rest of a call; `summed`
+    if only sums per arm are kept.
+    """
+    words = (
+        ("mean", "zero") if summed or spec.design.kind != "randomized" else ("mean", "indicator")
+    )
+    if spec.sequential is not None:
+        words = ("zero",)
+    elif category:
+        words = ("indicator",)
+    return " or ".join(written(metric, f"covariate_missing={word!r}") for word in words)
 
 
 def _check_binary(metric: Metric, column: np.ndarray) -> None:
@@ -239,19 +268,28 @@ def _check_binary(metric: Metric, column: np.ndarray) -> None:
         refuse("not_binary", field="metrics", value=value, route=route, details=details)
 
 
-def _taken_up(column: nw.Series, spec: Spec) -> np.ndarray:
-    """The column of who took up an encouragement, refused unless 0 or 1 in every row."""
+def check_uptake_days(spec: Spec) -> None:
+    """Refuse `uptake_days` for a table that does not say on which day a unit took up."""
     for role in ("date", "exposed") if spec.design.uptake_days is not None else ():
         if getattr(spec, role) is None:
             route = f"{role}='<column>' or design=incr.Encouragement(...) without uptake_days="
             reason = "uptake_days= counts days from exposure, in a table by unit and day"
             refuse("missing_option", field=role, value=None, route=route, reason=reason)
-    found = read_numbers(column, "uptake")
-    wrong = int(np.count_nonzero((found != 0.0) & (found != 1.0)))
+
+
+def refuse_uptake(name: str, wrong: int) -> None:
+    """Refuse a column of who took up with `wrong` rows that hold neither 0 nor 1."""
     if wrong:
-        route = f"data=<the table with 0 or 1 in every row of {column.name!r}>"
+        route = f"data=<the table with 0 or 1 in every row of {name!r}>"
         details = {"rows": wrong}
-        refuse("not_binary", field="uptake", value=column.name, route=route, details=details)
+        refuse("not_binary", field="uptake", value=name, route=route, details=details)
+
+
+def _taken_up(column: nw.Series, spec: Spec) -> np.ndarray:
+    """The column of who took up an encouragement, refused unless 0 or 1 in every row."""
+    check_uptake_days(spec)
+    found = read_numbers(column, "uptake")
+    refuse_uptake(column.name, int(np.count_nonzero((found != 0.0) & (found != 1.0))))
     return found
 
 

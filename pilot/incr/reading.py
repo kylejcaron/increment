@@ -15,7 +15,7 @@ from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units
-from incr.cells import Arms, Needs, Note, Reading, Slice
+from incr.cells import Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import holds, open_table
 from incr.design import in_order
 from incr.errors import refuse
@@ -87,7 +87,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         units=units,
         values=values,
         notes=(
-            *_notes(table.metrics, arms, left, table.fills(), sums),
+            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
             *(() if spec.trend else table.not_over()),
         ),
         backend=str(table.frame.implementation),
@@ -138,8 +138,15 @@ def _summed(table: Table, needs: Mapping[str, Needs]) -> list[Metric]:
 def _check_summed(metrics: Iterable[Metric], spec: Spec, needs: Mapping[str, Needs]) -> None:
     """Refuse what no sums per arm can answer."""
     for metric in metrics:
-        by_unit = metric.kind in ("quantile", "custom") or needs.get(metric.name, Needs()).values
-        if by_unit or len(metric.covariates) > 1 or metric.covariate_missing == "indicator":
+        need = needs.get(metric.name, Needs())
+        if not (need.moments or need.values):
+            continue  # it is named, and nothing of it is asked
+        if (
+            need.values
+            or metric.kind in ("quantile", "custom")
+            or len(metric.covariates) > 1
+            or metric.covariate_missing == "indicator"
+        ):
             refuse_summed(metric)
     if spec.sequential is not None:
         refuse("unsupported", field="sequential", value=spec.sequential.method, **PER_UNIT)
@@ -183,14 +190,17 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         segments = tuple(in_order({key.segment for key in held}))
     if spec.trend is not None:
         held = _by_day(summary, spec.trend, spec.by)
+    told = (summary.trigger or summary).arms
     left = {
         metric.name: {
-            arm: units - summary.moments[Slice(metric.name, arm)].n
-            for arm, units in (summary.trigger or summary).arms.units.items()
+            arm: units - _units_of(summary.moments[Slice(metric.name, arm)])
+            for arm, units in told.units.items()
         }
         for metric in metrics
-        # A warehouse leaves units out without `missing=`: those whose window is not over.
-        if (metric.missing == "skip" or summary.source) and arms.clusters is None
+        # A warehouse leaves units out without `missing=`: those whose window is not over. By day
+        # they count on the days they have.
+        if (metric.missing == "skip" or (summary.source and spec.trend is None))
+        and told.unchecked != "not_counted"
     }
     return Reading(
         metrics,
@@ -199,11 +209,22 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         held,
         segments=segments,
         dates=() if spec.trend is None else summary.days,
-        notes=(*summary.notes, *_notes(metrics, arms, left, summary.fills, held)),
+        notes=(*summary.notes, *_notes(metrics, arms, left, summary.fills, held, told.units)),
         backend=summary.backend,
         source=summary.source,
-        trigger=summary.trigger,
+        trigger=triggered(summary.trigger, arms),
     )
+
+
+def _units_of(sums: Moments) -> int:
+    return sums.n if sums.units is None else sums.units
+
+
+def triggered(trigger: Trigger | None, planned: Arms) -> Trigger | None:
+    """What a source knows of its trigger, with the shares the design plans for all units."""
+    if trigger is None:
+        return None
+    return replace(trigger, arms=replace(trigger.arms, shares=planned.shares))
 
 
 def _held(summary: Summary, metric: Metric) -> Metric:
@@ -286,21 +307,17 @@ def _notes(
     left: Mapping[str, Mapping[str, int]],
     fills: Mapping[tuple[str, str, str], int],
     sums: Mapping[Slice, Moments],
+    whole: Mapping[str, int],
 ) -> tuple[Note, ...]:
     """What the reader should know of missing and limited values; `left` has the units a metric
-    leaves out.
+    leaves out, of the `whole` number it could have counted.
     """
     notes = []
     for metric in metrics:
         notes += _moved(metric, sums, clustered=arms.clusters is not None)
-        gone = {arm: n for arm, n in left.get(metric.name, {}).items() if arms.units[arm]}
-        # Units of one cluster go missing together, which this test does not allow for.
-        p = _differing(gone, arms.units) if gone and arms.clusters is None else None
-        if p is not None and p < DIFFERS:
-            message = "values are missing more often in one arm than another: the units left "
-            message += "may no longer compare"
-            details = {"missing": gone, "units": dict(arms.units), "p_value": p}
-            notes.append(Note("missing_differs_by_arm", message, metric.name, details=details))
+        gone = {arm: n for arm, n in left.get(metric.name, {}).items() if whole[arm]}
+        if any(gone.values()):
+            notes.append(_skipped(metric, gone, whole, clustered=arms.clusters is not None))
         for name in metric.covariates:
             filled = {arm: fills.get((metric.name, name, arm), 0) for arm in arms.units}
             if any(filled.values()) and filled != arms.units:  # without any value there is no row
@@ -308,6 +325,22 @@ def _notes(
                 details = {"covariate": name, "filled": filled, "units": dict(arms.units)}
                 notes.append(Note("covariate_filled", message, metric.name, details=details))
     return tuple(notes)
+
+
+def _skipped(
+    metric: Metric, gone: Mapping[str, int], whole: Mapping[str, int], *, clustered: bool
+) -> Note:
+    """How many units of each arm a metric leaves out, and whether the arms differ in it."""
+    counts = ", ".join(f"{gone[arm]:,} of {whole[arm]:,} in {arm!r}" for arm in gone)
+    code, message = "values_skipped", f"units without a value are left out: {counts}"
+    # Units of one cluster go missing together, which this test does not allow for.
+    p = None if clustered else _differing(gone, whole)
+    if p is not None and p < DIFFERS:
+        code = "missing_differs_by_arm"
+        message = f"values are missing more often in one arm than another ({counts}): the units "
+        message += "left may no longer compare"
+    details = {"missing": dict(gone), "units": {arm: whole[arm] for arm in gone}, "p_value": p}
+    return Note(code, message, metric.name, details=details)
 
 
 def _moved(metric: Metric, sums: Mapping[Slice, Moments], *, clustered: bool) -> list[Note]:

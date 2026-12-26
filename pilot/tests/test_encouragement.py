@@ -120,6 +120,22 @@ def test_the_effect_on_takers_is_the_effect_of_assignment_over_that_on_uptake(me
     assert (late.lift, late.lift_lower, late.lift_upper) == close((top / base - 1, *ends))
 
 
+def test_one_segment_past_the_floats_costs_only_its_own_rows():
+    here = pl.col("country") == "eu"
+    far = TABLE.with_columns(
+        spend=pl.when(here).then(pl.col("spend") * 1e152).otherwise("spend"),
+        before=pl.when(here).then(pl.col("before") * 1e-160).otherwise("before"),
+    )
+    metric = incr.mean("spend", covariate="before")
+    one, other = (analyze(data, metric, by="country") for data in (far, TABLE))
+    for estimand in ("itt", "late"):
+        assert (
+            one.row(metric="spend", segment="eu", estimand=estimand).reason == "not_representable"
+        )
+        keys = {"metric": "spend", "segment": "us", "estimand": estimand}
+        assert one.row(**keys) == other.row(**keys)
+
+
 @pytest.mark.parametrize("cluster", [None, "shop"])
 def test_the_effect_of_assignment_is_the_plain_comparison(cluster):
     metrics = [SPEND, incr.ratio("spend", "items", name="price"), incr.conversion("bought")]
@@ -146,6 +162,10 @@ def test_a_covariate_adjusts_the_outcome_and_not_uptake():
     assert (late.lift, late.control, late.reason) == (None, None, "unsupported_construction")
     assert "covariate_widens" not in codes(result)
     assert "covariate_widens" in codes(analyze(metric=incr.mean("spend", covariate="eager")))
+    barely = incr.Encouragement(
+        uptake="clicked", exclusion=WHY, min_first_stage_z=late.first_stage_z - 1.0
+    )
+    assert "near_weak_first_stage" in codes(analyze(metric=metric, design=barely))
     for change, reason in ((None, "missing_covariate"), (4.1, "constant_covariate")):
         lacking = TABLE.with_columns(before=pl.lit(change, dtype=pl.Float64))
         assert analyze(lacking, metric).row(estimand="late").reason == reason
@@ -158,6 +178,7 @@ def test_the_effect_on_takers_is_tested_as_that_of_assignment_but_against_no_eff
     itt, late = (result.row(metric="spend", estimand=word) for word in ("itt", "late"))
     assert (itt.selected, itt.family_size, late.selected) == (True, 1, None)
     assert late.diff_upper is None and late.reason == "one_sided"
+    assert late.confidence == close(itt.confidence) == close(0.95)
     assert late.diff_lower == close(late.diff - stats.norm.isf(0.05) * late.diff_se)
     itt, late = (result.row(metric="g", estimand=word) for word in ("itt", "late"))
     assert (itt.finding, late.finding) == ("no_worse", "better")
@@ -205,7 +226,19 @@ def test_uptake_is_a_difference_of_rates_and_a_lift_where_control_took_up():
     d, row = split("clicked", nobody), result.row(estimand="uptake")
     normal(Shown(row, "diff"), d[1].mean(), error(*d))
     assert (row.control, row.lift, row.reason) == (0.0, None, "nonpositive_mean")
-    assert "no_uptake_in_control" in codes(result)
+    assert [n.arm for n in result.notes if n.code == "no_uptake_in_control"] == ["t"]
+
+
+def test_clusters_without_uptake_in_control_leave_the_error_to_the_other_arm():
+    few = drawn(n=240, always=0.0).with_columns(pl.col("clicked") & (pl.col("user") % 7 > 1))
+    rows = analyze(few, design=incr.Encouragement(uptake="clicked", exclusion=WHY, cluster="shop"))
+    uptake, late = (rows.row(estimand=word) for word in ("uptake", "late"))
+    shares = few.filter(variant="t").group_by("shop").agg(pl.col("clicked").mean())["clicked"]
+    se = shares.std() / len(shares) ** 0.5
+    assert (uptake.diff, uptake.se, uptake.df) == close((shares.mean(), se, len(shares) - 1))
+    ends = stats.t.interval(0.95, len(shares) - 1, shares.mean(), se)
+    assert (uptake.diff_lower, uptake.diff_upper) == close(ends)
+    assert late.df is not None
 
 
 # When the effect on takers may be shown
@@ -222,7 +255,8 @@ def with_uptake(control, treatment, n=1000):
 def test_the_effect_on_takers_needs_uptake_to_have_moved():
     z = analyze(with_uptake(300, 390)).row(estimand="late").first_stage_z
     for least, reason, noted in (
-        (z - 1.1, None, False),
+        (z - 2.1, None, False),
+        (z - 1.9, None, True),
         (z, None, True),
         (np.nextafter(z, 9), "weak_first_stage", False),
     ):
@@ -232,6 +266,8 @@ def test_the_effect_on_takers_needs_uptake_to_have_moved():
         assert (row.effect is None) == (reason is not None) and (not reason or row.reason == reason)
         assert ("near_weak_first_stage" in codes(result)) == noted
         assert (row.first_stage, row.n_control) == (close(0.09), 1000)
+        for note in result.notes:
+            assert note.code != "near_weak_first_stage" or "'itt'" in note.message
     for control, reason in ((310, "weak_first_stage"), (500, "negative_first_stage")):
         row = analyze(with_uptake(control, 300)).row(estimand="late")
         assert (row.reason, row.finding) == (reason, "unavailable")
@@ -375,7 +411,9 @@ DAYS = {"date": "day", "exposed": "exposed"}
 def test_a_row_per_day_adds_up_to_a_row_per_unit(uptake_days):
     design = incr.Encouragement(uptake="clicked", exclusion=WHY, uptake_days=uptake_days)
     units = per_unit(PANEL, uptake_days)
-    same(analyze(dated(PANEL), design=design, **DAYS), analyze(units))
+    whole = analyze(dated(PANEL), design=design, **DAYS)
+    same(whole, analyze(units))
+    assert "uptake_unwindowed" not in codes(whole)
     # An outcome with days of its own leaves out who has not had them all, and uptake keeps them.
     result = analyze(dated(PANEL), incr.mean("spend", days=5), design, **DAYS)
     over = per_unit(PANEL, uptake_days, spend_days=5).filter(pl.col("enters") <= 3)

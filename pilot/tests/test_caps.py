@@ -54,7 +54,7 @@ COMBINED = {  # options of the metric, then of the call
         {
             "design": HALVES,
             "exposed": "day",
-            "sequential": incr.Sequential(method="asymptotic"),
+            "sequential": incr.Sequential(method="asymptotic", expected_units=600),
         },
     ),
 }

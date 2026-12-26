@@ -102,10 +102,10 @@ def test_the_estimate_and_its_error_by_hand():
 def test_the_finding_says_which_policy_earns_more():
     always = {name: Table(name, "1", default={name: 1.0}) for name in "AB"}
     found = answer(logged(200, 1), target=always["B"], reference=always["A"])
-    assert (found.finding, found.reason) == ("higher", None)
+    assert (found.finding, found.reason) == ("better", None)
     assert found.diff_lower < 2.0 < found.diff_upper
     turned = answer(logged(200, 1), target=always["A"], reference=always["B"])
-    assert (turned.finding, turned.diff) == ("lower", -found.diff)
+    assert (turned.finding, turned.diff) == ("worse", -found.diff)
     same = answer(target=OLD, reference=OLD)
     assert (same.finding, same.diff, same.se, same.p_value) == ("inconclusive", 0.0, 0.0, 1.0)
     none = answer(logged(200, 1, reward=lambda x, taken: 0.0))
@@ -167,7 +167,7 @@ def test_thin_data_gives_a_reason_and_what_the_weights_leave():
     few = answer(logged(19))
     assert (few.finding, few.reason, few.diff, few.target) == (
         "unavailable",
-        "too_few_units",
+        "few_units",
         None,
         None,
     )
@@ -241,23 +241,19 @@ LOW = Table("logger", "v1", default={"A": 0.04, "B": 0.96})
 HALVES = {"A": 0.5, "B": 0.5}
 BAD_LOGS = [
     (without("reward"), {}, "unknown_column", "reward"),
-    (without("x"), {}, "unknown_column", "x"),
-    ([], {}, "inconsistent_log", "no decisions"),
+    (without("x"), {}, "unknown_column", "context"),
+    (ROWS, {"unit": "user"}, "unknown_column", "unit"),
+    (ROWS, {"batch": "wave"}, "unknown_column", "batch"),  # named, so it must be there
+    ([], {}, "inconsistent_log", "log"),
     (changed(reward=None), {}, "missing_values", "reward"),
     (changed(reward=math.nan), {}, "missing_values", "reward"),
     (changed(reward=math.inf), {}, "out_of_range", "reward"),
     (changed(reward="1"), {}, "not_numeric", "reward"),
-    (changed(unit_id=""), {}, "invalid_option", "unit_id"),
-    (changed(0, unit_id="1"), {}, "ambiguous_labels", "unit_id"),
-    (changed(chosen_action="C"), {}, "inconsistent_log", "chosen_action"),
-    (changed(candidate_actions=["B", "A"]), {}, "inconsistent_log", "candidate_actions"),
-    (changed(propensity=1.0), {}, "inconsistent_log", "propensity"),
-    (
-        changed(1, propensity=ROWS[1]["propensity"] * (1 + 1e-7)),
-        {},
-        "inconsistent_log",
-        "propensity",
-    ),
+    (changed(unit_id=""), {}, "invalid_option", "unit"),
+    (changed(0, unit_id="1"), {}, "ambiguous_labels", "unit"),
+    (changed(chosen_action="C"), {}, "inconsistent_log", "action"),
+    (changed(candidate_actions=["B", "A"]), {}, "inconsistent_log", "candidates"),
+    (changed(propensity=ROWS[1]["propensity"] * (1 + 1e-7)), {}, "inconsistent_log", "propensity"),
     (
         [
             row | {"chosen_action": "A", "propensity": 1.0, "law": {"A": 1.0, "B": 0.0}}
@@ -267,39 +263,91 @@ BAD_LOGS = [
         "inconsistent_log",
         "propensity",
     ),
-    (changed(decision_index=1.5), {}, "inconsistent_log", "decision_index"),
-    (changed(decision_index=1), {}, "inconsistent_log", "decision_index"),
-    (ROWS[1:], {}, "inconsistent_log", "decision_index"),
-    (ROWS, {"horizon": 2}, "inconsistent_log", "decision_index"),
-    (changed(decision_time=START), {}, "inconsistent_log", "decision_time"),
-    (changed(decision_time=ROWS[0]["decision_time"]), {}, "inconsistent_log", "decision_time"),
-    (changed(decision_index=math.inf), {}, "inconsistent_log", "decision_index"),
-    (changed(decision_index=-1), {}, "inconsistent_log", "decision_index"),
-    (changed(decision_time="soon"), {}, "invalid_option", "decision_time"),
-    (changed(decision_time=dt.datetime(2026, 1, 1)), {}, "inconsistent_log", "decision_time"),
-    (
-        changed(reward_observation_boundary=START),
-        {},
-        "inconsistent_log",
-        "reward_observation_boundary",
-    ),
-    (changed(logging_policy_version="v2"), {}, "unsupported", "logging_policy_version"),
-    (ROWS, {"logging": OLD}, "inconsistent_log", "old/v1"),
+    (changed(decision_index=1.5), {}, "inconsistent_log", "decision"),
+    (changed(decision_index=1), {}, "inconsistent_log", "decision"),
+    (changed(decision_index=math.inf), {}, "inconsistent_log", "decision"),
+    (changed(decision_index=-1), {}, "inconsistent_log", "decision"),
+    (ROWS[1:], {}, "inconsistent_log", "decision"),
+    (ROWS, {"horizon": 2}, "inconsistent_log", "decision"),
+    (changed(decision_time=START), {}, "inconsistent_log", "time"),
+    (changed(decision_time=ROWS[0]["decision_time"]), {}, "inconsistent_log", "time"),
+    (changed(decision_time="soon"), {}, "invalid_option", "time"),
+    (changed(decision_time=dt.datetime(2026, 1, 1)), {}, "inconsistent_log", "time"),
+    (changed(reward_observation_boundary=START), {}, "inconsistent_log", "closed"),
+    (changed(logging_policy_version="v2"), {}, "unsupported", "version"),
+    (changed(logging_policy_id="other"), {}, "unsupported", "logger"),
+    (ROWS, {"logging": OLD}, "inconsistent_log", "logging"),
+    (ROWS, {"logging": Table("logger", "v2", default=HALVES)}, "inconsistent_log", "logging"),
     (ROWS, {"logging": LOW}, "out_of_range", "propensity"),
-    (changed(law={"A": 0.4}), {"logging": "law"}, "inconsistent_log", "law"),
-    (changed(law={"A": 0.4, "B": 0.6, "C": 0.0}), {"logging": "law"}, "inconsistent_log", "law"),
-    (changed(law={"A": 0.4, "B": 0.61}), {"logging": "law"}, "inconsistent_log", "law"),
-    (ROWS, {"logging": 7}, "invalid_option", 7),
-    (ROWS, {"context": None}, "invalid_option", None),
+    (changed(law={"A": 0.4}), {"logging": "law"}, "inconsistent_log", "logging"),
+    (
+        changed(law={"A": 0.4, "B": 0.6, "C": 0.0}),
+        {"logging": "law"},
+        "inconsistent_log",
+        "logging",
+    ),
+    (changed(law={"A": 0.4, "B": 0.61}), {"logging": "law"}, "inconsistent_log", "logging"),
+    (ROWS, {"logging": 7}, "invalid_option", "logging"),
+    (ROWS, {"context": None}, "invalid_option", "context"),
 ]
 
 
-@pytest.mark.parametrize(("rows", "given", "code", "value"), BAD_LOGS)
-def test_a_log_that_cannot_be_weighted_is_refused(rows, given, code, value):
+@pytest.mark.parametrize(("rows", "given", "code", "field"), BAD_LOGS)
+def test_a_log_that_cannot_be_weighted_is_refused(rows, given, code, field):
     with pytest.raises(incr.IncrError) as caught:
         read(rows, **({"logging": LOGGER, "context": "x"} | given))
-    assert (caught.value.code, caught.value.value) == (code, value)
+    assert (caught.value.code, caught.value.field) == (code, field)
     assert caught.value.route
+
+
+NOTED = {
+    "time": "decision_time",
+    "closed": "reward_observation_boundary",
+    "logger": "logging_policy_id",
+    "version": "logging_policy_version",
+    "batch": "update_batch",
+}
+
+
+def numbers(found):
+    return found.diff, found.se, found.p_value, found.steps
+
+
+def test_a_keyword_names_each_column():
+    names = {name: name for name in ("reward", "propensity")} | NOTED
+    names |= {"unit": "unit_id", "decision": "decision_index"}
+    names |= {"candidates": "candidate_actions", "action": "chosen_action"}
+    own = {column: f"my {column}" for column in names.values()}
+    rows = [{own.get(name, name): value for name, value in row.items()} for row in ROWS]
+    found = answer(rows, **{role: own[column] for role, column in names.items()})
+    assert found == answer()
+    with pytest.raises(incr.InvalidData) as caught:
+        bad = [rows[0] | {own["reward"]: None}, *rows[1:]]
+        answer(bad, **{role: own[column] for role, column in names.items()})
+    assert (caught.value.field, caught.value.value) == ("reward", "my reward")
+
+
+def test_the_bookkeeping_may_be_absent_and_costs_only_its_checks():
+    bare = [{k: v for k, v in row.items() if k not in NOTED.values()} for row in ROWS]
+    found = answer(bare)
+    assert numbers(found) == numbers(answer())
+    assert (found.logging_policy, found.update_batches) == ("logger/v1", ())
+    assert answer(bare, logging="law").logging_policy is None
+    unversioned = without("logging_policy_version")
+    assert answer(unversioned, logging="law").logging_policy == "logger"
+    wrong = {
+        "time": changed(decision_time=START),
+        "closed": changed(reward_observation_boundary=START),
+        "logger": changed(logging_policy_id="other"),
+        "version": changed(logging_policy_version="v2"),
+        "batch": changed(update_batch=None),
+    }
+    for role, rows in wrong.items():
+        with pytest.raises(incr.IncrError) as caught:
+            answer(rows)
+        assert caught.value.field == role
+        assert numbers(answer(rows, **{role: None})) == numbers(answer())
+        assert numbers(answer([{k: v for k, v in row.items() if k != NOTED[role]} for row in rows]))
 
 
 BAD_POLICIES = [

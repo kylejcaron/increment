@@ -1,4 +1,4 @@
-"""Power by formula: what one unit, block or window adds to an effect, and the searches from it.
+"""Power by formula: what one unit, cycle or window adds to an effect, and the searches from it.
 
 Section numbers in this folder's formulas are those of pilot/features/sbplan/method.md.
 """
@@ -15,10 +15,11 @@ from scipy.optimize import brentq
 from incr.cells import Test
 from incr.closed_form import chance, first_whole
 from incr.numerics import critical, scaled_root
-from incr.switchback.planning.unusable import split_chances, support
+from incr.switchback.planning.unusable import positions_lost, split_chances, support
 
 ROUNDING = 1e-12  # of the chance to miss an effect that a size may miss it by more
 WALK = 256  # sizes tried in turn on a shared schedule, whose power can fall as it grows
+STEP = 1.25  # between the effects tried one after the other
 
 
 class Design(NamedTuple):
@@ -35,7 +36,6 @@ class Point(NamedTuple):
     unusable: float | None = None  # the chance that the schedule could not be analysed
     se: float | None = None
     df: float | None = None
-    lift_bounded: float | None = None  # the chance that the lift has two ends
     windows: float | None = None  # of a coin: expected in a series, of its rarer arm
     reason: str | None = None
 
@@ -51,41 +51,61 @@ class Sizes(NamedTuple):
 Answer = tuple[float | None, str | None]  # what a search found, or why there is nothing
 
 
+class Noise(NamedTuple):
+    """The variance of treated less control, a parabola in the effect.
+
+    A cycle is weighted by the inverse chance of its order, and an effect is weighted along.
+    """
+
+    still: Fraction  # at the effect it was measured at
+    slope: Fraction = Fraction(0)
+    curve: Fraction = Fraction(0)
+
+    def at(self, by: Fraction) -> Fraction:
+        """The variance `by` further on."""
+        return self.still + by * (self.slope + by * self.curve)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Orders:
-    """Paired orders: how the contrast of one unit, or one block of a shared schedule, varies.
+    """Paired orders or a fixed count: how treated less control varies between repeats.
 
-    A replicate's contrast is a + (effect - at) g: `a` is what it measured when the effect was `at`,
-    and `g` the mean inverse-probability weight of its orders.
+    A repeat is what draws its own order: a unit, or a cycle of a schedule that units share.
     """
 
     shared: bool
-    chance: float  # that a cycle runs control first
-    sd: float  # of a
-    sd_weight: float  # of g
-    correlation: float = 0.0  # of a and g
-    at: float = 0.0
+    noise: Noise  # between repeats
+    chance: float | None = None  # that a cycle runs control first; None: a fixed count
+    periods: tuple[int, int, int] | None = None  # its periods of control, the arm and the others
+    at: float = 0.0  # the effect when the noise was measured
+    cycles: int | None = None  # of each unit then; None: a shared schedule
+    by_cycle: Noise | None = None  # of one cycle about its unit's mean; None: it is not known
     level: float | None = None  # control's average, above 0; None: no lift is planned
-    sd_level: float = 0.0  # of a replicate's control level
-    effects: tuple[float, float] | None = None  # the range of effects this holds for; None: every
+    effects: tuple[float, float] = (-math.inf, math.inf)  # that keep a rate between 0 and 1
+    repeats: int | None = None  # in the pilot; None: typed
 
     def at_design(self, design: Design, diff: float, test: Test) -> Point:
         """The power against an effect, which includes that a shared schedule is usable (§2.1.1)."""
         usable, unusable = self._usable(design)
-        n, bounded = self._replicates(design), None
-        if self.level is not None:
-            bounded = usable * _beyond(self.level, self.sd_level, n, test, n - 1)
-        if self.effects is not None and not self.effects[0] <= diff <= self.effects[1]:
-            return Point(None, unusable, lift_bounded=bounded, reason="no_effect_in_range")
-        variance = self._variance(diff)
-        if not variance:
-            return Point(None, unusable, reason="zero_variance")
-        sd = scaled_root(variance)
-        found = chance((diff - test.null) / sd * math.sqrt(n), test, n - 1)
-        return Point(found * usable, unusable, sd / math.sqrt(n), n - 1, bounded)
+        if not self.effects[0] <= diff <= self.effects[1]:
+            return Point(None, unusable, reason="no_effect_in_range")
+        se = self._se(design, diff)
+        if not se:
+            return Point(None, unusable, reason="flat_baseline")
+        df = self._repeats(design) - 1
+        return Point(usable * chance((diff - test.null) / se, test, df), unusable, se, df)
 
-    def _replicates(self, design: Design) -> int:
+    def _repeats(self, design: Design) -> int:
         return design.cycles if self.shared else design.units
+
+    def _se(self, design: Design, diff: float) -> float:
+        """The standard error of an effect: other cycles than the pilot's change a unit's part."""
+        by = Fraction(diff) - Fraction(self.at)
+        variance = self.noise.at(by)
+        if self.by_cycle is not None and design.cycles != self.cycles:
+            one = self.by_cycle.at(by)
+            variance = max(variance - one / self.cycles, Fraction(0)) + one / design.cycles
+        return scaled_root(variance / self._repeats(design)) if variance > 0 else 0.0
 
     def _usable(self, design: Design) -> tuple[float, float]:
         """The factor on the power, and the chance of a schedule that cannot be analysed.
@@ -93,93 +113,69 @@ class Orders:
         Independent units have the second beside a power that leaves it out.
         """
         draws = design.cycles * (1 if self.shared else design.units)
-        usable, unusable = split_chances(draws, self.chance, shared=self.shared)
+        if self.periods is not None:
+            control, arm, others = self.periods
+            unusable = positions_lost(control, (arm,), others, draws)
+            usable = 1.0 - unusable
+        else:
+            usable, unusable = split_chances(draws, self.chance, shared=self.shared)
         return (usable if self.shared else 1.0), unusable
 
-    def _variance(self, diff: float) -> Fraction:
-        """The variance of a replicate's contrast at an effect, exactly."""
-        sd, by = Fraction(self.sd), Fraction(self.sd_weight) * (Fraction(diff) - Fraction(self.at))
-        shared = Fraction(self.correlation)
-        return (sd + shared * by) ** 2 + by**2 * (1 - shared**2)
-
     def smallest_effect(self, design: Design, test: Test, power: float, *, down: bool) -> Answer:
-        """The effect nearest the null, on the favourable side, with the power (§2.1.3).
-
-        At a distance x from the null the variance is a x² + 2 b x + c, so the noncentrality
-        x √(n / variance) has a ceiling, and at a value below it x solves a quadratic.
-        """
-        usable, _ = self._usable(design)
-        if usable <= power:
+        """The effect nearest the null, on the favourable side, with the power (§2.1.3)."""
+        if self._usable(design)[0] <= power:
             return None, "not_reached"
-        n, sign = self._replicates(design), -1 if down else 1
-        first, last = self._range(test.null, sign)
-        if sign * (last - first) < 0.0:
+        low, high = self.effects
+        start, sign = min(max(test.null, low), high), -1 if down else 1
+        room = start - low if down else high - start
+        if room <= 0.0:
             return None, "no_effect_in_range"
-        nearest = self.at_design(design, first, test)
-        if nearest.reason is not None:  # without noise there, whatever lies beside it is found
-            return None, nearest.reason
-        if _reaches(nearest.power, power):
-            return first, None
-        weight, null = Fraction(self.sd_weight), Fraction(test.null)
-        a, c = weight**2, self._variance(test.null)
-        shared = Fraction(self.sd) * weight * Fraction(self.correlation)
-        b = sign * (shared + (null - Fraction(self.at)) * a)
-        if not c:  # without noise at the null every distance is found equally often
-            return None, "not_reached"
-        ceiling = math.inf
-        if b < 0 and a * c > b * b:
-            ceiling = float(scaled_root(n * c / (a * c - b * b)))
-        elif b >= 0 and a:
-            ceiling = float(scaled_root(n / a))
 
-        def short(away: float) -> float:
-            return chance(sign * away, test, n - 1) - power / usable
+        def at(away: float) -> Point:
+            return self.at_design(design, start + sign * away, test)
 
-        if short(ceiling) <= 0.0:
-            return None, "not_reached"
-        high = 1.0
-        while high < ceiling and short(high) < 0.0:
-            high *= 2.0
-        found = brentq(short, 0.0, min(high, ceiling), xtol=1e-300, rtol=1e-15)
-        square = Fraction(found) ** 2
-        lead, half, rest = n - square * a, square * b, square * c
-        if half >= 0 and lead <= 0:  # the ceiling itself, to rounding
-            return None, "not_reached"
-        turn = Fraction(scaled_root(max(half**2 + lead * rest, Fraction(0))))
-        far = float((half + turn) / lead if half > 0 else rest / (turn - half))
-        found = test.null + sign * far
-        # It lies before `first` only where the power falls from there on.
-        within = sign * first <= sign * found <= sign * last
-        return (found, None) if within else (None, "not_reached")
-
-    def _range(self, null: float, sign: int) -> tuple[float, float]:
-        """The nearest and the farthest effect from the null that `effects` allows on a side."""
-        low, high = self.effects or (-math.inf, math.inf)
-        return (max(null, low), high) if sign > 0 else (min(null, high), low)
+        first = at(0.0)
+        if first.reason is not None:
+            return None, first.reason
+        if _reaches(first.power, power):
+            return start, None
+        # Small steps, because the noise can grow with the effect and the power fall again.
+        short, away = 0.0, min(first.se / 16.0, room)
+        while at(away).power < power:
+            if away >= min(room, 1e6 * first.se):
+                return None, "not_reached"
+            short, away = away, min(STEP * away, room)
+        away = brentq(lambda x: at(x).power - power, short, away, xtol=5e-324, rtol=1e-15)
+        return start + sign * away, None
 
     def smallest_size(self, sizes: Sizes, diff: float, test: Test, power: float) -> Answer:
-        """The fewest units, or the fewest blocks of a shared schedule (§2.1.4)."""
+        """The fewest units, or the fewest cycles (§2.1.4)."""
         sized, least, most = sizes
         found = self.at_design(sized(least), diff, test)
         if found.reason is not None:
             return None, found.reason
         if not _favourable(diff, test):
             return None, "unfavourable_effect"
-        away = (diff - test.null) / scaled_root(self._variance(diff))
 
-        def bound(n: int) -> float:
-            """At least the power: it takes every split of the orders for plausible."""
-            both = 1.0 - self.chance**n - (1.0 - self.chance) ** n if self.shared else 1.0
-            return both * chance(away * math.sqrt(n), test, n - 1)
+        def promised(n: int) -> bool:
+            """Whether it has the power when every schedule is usable, or all but the simplest."""
+            design = sized(n)
+            both = 1.0
+            if self.shared and self.chance is not None:
+                both -= self.chance**n + (1.0 - self.chance) ** n
+            away = (diff - test.null) / self._se(design, diff)
+            return _reaches(both * chance(away, test, self._repeats(design) - 1), power)
 
-        n = first_whole(lambda n: _reaches(bound(n), power), least, least, most)
-        if n is None or not self.shared:
-            return n, "search_limit" if n is None else None
-        # Which splits are plausible changes in steps, so one more block can lower the power.
-        for blocks in range(n, min(most, n + WALK) + 1):
-            if _reaches(self.at_design(sized(blocks), diff, test).power, power):
-                return blocks, None
-        return None, "search_limit"
+        def enough(n: int) -> bool:
+            return _reaches(self.at_design(sized(n), diff, test).power, power)
+
+        n = first_whole(promised, least, least, most)
+        if n is not None and self.shared and self.chance is None:
+            n = first_whole(enough, n, n, most)
+        elif n is not None and self.shared:
+            # Which splits are plausible changes in steps, so one more cycle can lower the power.
+            n = next(filter(enough, range(n, min(most, n + WALK) + 1)), None)
+        return n, "search_limit" if n is None else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -199,11 +195,11 @@ class Windows:
         usable, unusable, kept = support(series, windows, self.control, self.chance)
         treated, control = self.chance * windows, self.control * windows
         if min(treated, control) < 2.0:
-            return Point(unusable=unusable, reason="too_few_windows")
+            return Point(unusable=unusable, reason="too_few_windows_expected")
         series *= kept / usable  # how many support the arm, when any does
         largest = max(self.sd, self.sd_treated)
         if not largest:
-            return Point(unusable=unusable, reason="zero_variance")
+            return Point(unusable=unusable, reason="flat_baseline")
         one, other = (self.sd_treated / largest) ** 2 / treated, (self.sd / largest) ** 2 / control
         se = largest * math.sqrt((one + other) / series)
         df = series * (one + other) ** 2 / (one**2 / (treated - 1) + other**2 / (control - 1))
@@ -211,10 +207,7 @@ class Windows:
         # As today, a two-sided test counts the tail on the effect's own side alone.
         gap = abs(gap) if test.side == "two-sided" else -gap if test.side == "less" else gap
         power = usable * float(special.ndtr(gap / se - critical(test.tail, df)))
-        bounded = None
-        if self.level is not None:
-            bounded = usable * _beyond(self.level, self.sd, series * control, test, df)
-        return Point(power, unusable, se, df, bounded, min(treated, control))
+        return Point(power, unusable, se, df, min(treated, control))
 
     def smallest_effect(self, design: Design, test: Test, power: float, *, down: bool) -> Answer:
         """The effect nearest the null, on the favourable side, with the power."""
@@ -245,13 +238,6 @@ class Windows:
 
         n = first_whole(enough, least, least, most)
         return n, "search_limit" if n is None else None
-
-
-def _beyond(level: float, sd: float, n: float, test: Test, df: float) -> float:
-    """The chance that control's average clears zero, without which a lift has no two ends (§2.3)."""
-    if not sd:
-        return 0.0
-    return chance(level / sd * math.sqrt(n), Test(test.tail, "greater"), df)
 
 
 def _reaches(found: float, power: float) -> bool:

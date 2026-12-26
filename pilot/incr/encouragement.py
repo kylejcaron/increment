@@ -38,7 +38,9 @@ from incr.moments import Moments, exact_mean, mean
 from incr.numerics import UNIT, welch_df
 from incr.spec import Spec
 
-NEAR = 1.0  # above the least z of uptake by less than this, an effect on takers is noted (§2.1)
+NEAR = 2.0
+# An effect on takers is noted when the z of uptake passes the least one by less than this: 98 in 100
+# experiments whose true z is no more than the least are then noted. Today it is 1 (§2.1).
 RESOLVED = 3.0  # errors from zero at which a mean of takers has a usable logarithm (§2.3)
 
 
@@ -112,7 +114,7 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
         found.append(compare.compare(key, metric.kind, *pair, **given))
         if design.exclusion is not None and metric.kind != "ratio":
             late = key._replace(estimand="late")
-            cell = compare.apart(late, partial(_late, late, *pair, design, covariate))
+            cell = _late(late, *pair, design, covariate)
             found.append(replace(cell, family="follows", leader="itt"))
     if metric is None:
         found[0] = replace(found[0], notes=(*_about_uptake(spec), *found[0].notes))
@@ -217,6 +219,8 @@ def _late(
         slope = compare.slope(pair, x)
         if slope is None:
             return compare.unavailable(key, "constant_covariate")
+        if not math.isfinite(slope):
+            return compare.unavailable(key, "not_representable")
         theta = Fraction(slope)
     stage, least = _stage(*pair), design.min_first_stage_z
     first = {"first_stage": stage.estimate.point, "first_stage_se": stage.estimate.se}
@@ -302,8 +306,14 @@ def _late_notes(
     """What makes an effect on takers doubtful; `plain` is the one without the covariate."""
     notes, least = (), design.min_first_stage_z
     if stage.z < least + NEAR:
-        message = "uptake passed min_first_stage_z only narrowly: such effects lean toward the "
-        message += "plain difference between takers and others, so read the interval, not the point"
+        message = (
+            "uptake passed min_first_stage_z only narrowly. If it truly moves this little, the "
+        )
+        message += (
+            "effect on takers and its interval lean toward the plain difference between takers "
+        )
+        message += "and others, and a 95% interval can hold the truth in fewer than 80 of 100 "
+        message += "experiments: decide on the effect of assignment, 'itt'"
         details = {"first_stage_z": stage.z, "min_first_stage_z": least}
         notes += (_note(key, "near_weak_first_stage", message, **details),)
     if plain and diff.se > plain.se:

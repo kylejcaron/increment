@@ -93,6 +93,16 @@ class Reader(HTMLParser):
             held = f"{self.said.get(self.section, '')} {data}"
             self.said[self.section] = re.sub(r"\s+", " ", held)
 
+    def dots(self) -> list[dict[str, list[str]]]:
+        """The heights of the dots of each drawing over days, by the class of their line."""
+        found = []
+        for tag, given in self.tags:
+            if tag == "svg":
+                found.append({} if given["class"] == "days" else None)
+            elif tag == "circle" and found[-1] is not None:
+                found[-1].setdefault(given["class"], []).append(given["cy"])
+        return [one for one in found if one is not None]
+
     def table(self, name: str) -> list[dict]:
         """The rows of a table the page offers to save."""
         link = next(link for link in self.links if link.get("download") == f"{name}.csv")
@@ -187,6 +197,7 @@ def test_several_columns_are_split_each_by_itself_and_a_metric_without_segments_
     assert "By half" in page.said["segments"]
     assert "median" not in page.said["segments"]
     assert "Effects by segment of half: median" in page.said["about"]
+    assert "Effects by day, cumulative: no date= was given" in page.said["about"]
 
 
 def test_days_are_drawn_with_a_gap_for_a_day_without_an_effect():
@@ -198,9 +209,22 @@ def test_days_are_drawn_with_a_gap_for_a_day_without_an_effect():
     assert "2025-03-02 20 – – –" in said
     rows = page.table("by day, daily")
     assert [row["effect"] == "" for row in rows] == [True, True, False, False, False]
-    later = read(panel()[0], panel()[1].replace(trend="completed"))
-    assert "units whose window is over" in later.said["days"]
-    assert "Each day by itself" not in later.said["days"]
+    drawn = page.dots()
+    assert len(drawn[0]["arm1"]) == 3  # the effect, on the days that have one
+    assert len(drawn[1]["control"]) == 5  # each arm's value
+    assert not set(drawn[1]["control"]) & set(drawn[1]["arm1"])
+    corrected = panel()[1].replace(segment_correction="fdr")
+    assert read(panel()[0], corrected, by="country").said["days"] == said
+    for later in (
+        read(panel()[0], panel()[1].replace(trend="completed")),
+        read(*panel(), trend="completed"),
+    ):
+        assert "units whose window is over" in later.said["days"]
+        assert "Each day by itself" not in later.said["days"]
+    back = incr.retention("spend", (1, 3), role="primary", better="higher")  # not of one day
+    left = read(panel()[0], panel()[1].replace(metrics=[back]), trend=("daily", "cumulative"))
+    assert "Everything up to each day" in left.said["days"]
+    assert "Effects by day, daily: " in left.said["about"]
 
 
 def test_the_checks_say_whether_the_data_is_in_order():
@@ -246,10 +270,10 @@ def test_results_alone_are_drawn_and_the_page_says_what_it_lacks():
     assert "This page has no overall result" in read(split).said["answer"]
 
 
-@pytest.fixture
-def exposures():
+def logged(users: pl.DataFrame, **given: object) -> incr.Exposures:
+    """The units of a table as an exposure log, their spend as events an hour later."""
     con = ibis.duckdb.connect()
-    users = table().with_columns(at=pl.col("at").cast(pl.Datetime))
+    users = users.with_columns(at=pl.col("at").cast(pl.Datetime))
     con.create_table("users", users.to_arrow())
     orders = users.select("id", pl.col("at") + timedelta(hours=1), amount="spend")
     con.create_table("orders", orders.to_arrow())
@@ -263,17 +287,24 @@ def exposures():
         end=START + timedelta(days=3),
         observed_through=START + timedelta(days=5),
         measures={"spend": incr.measure.total(events, "amount", days=2)},
+        **given,
     )
 
 
 @pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
-def test_a_warehouse_gives_the_page_its_table_would(exposures):
+def test_a_warehouse_gives_the_page_its_table_would():
     metrics = [incr.mean("spend", role="primary", better="higher")]
-    page = read(exposures, incr.Spec(control="old", design=HALVES, metrics=metrics), by="country")
-    alone = read(table(), spec(metrics=metrics), by="country")
+    plan = incr.Spec(control="old", design=HALVES, metrics=metrics, alpha=0.1)
+    page = read(logged(table()), plan, by="country")
+    alone = read(table(), spec(metrics=metrics, alpha=0.1), by="country")
+    assert "its 90% band" in page.said["checks"]
     for part in ("answer", "segments", "checks"):
         assert page.said[part] == alone.said[part]
     assert "Each day by itself" in page.said["days"]
+    unnamed = table().with_columns(arm=pl.when(pl.col("id") > 2).then("arm"))
+    warned = read(logged(unnamed, conflicting="skip"), plan)
+    assert "found something to look into: Units without an arm" in warned.said["answer"]
+    assert "Units without an arm Look into it. 3 units" in warned.said["checks"]
 
 
 # What it holds
@@ -283,11 +314,11 @@ HOSTILE = '"><script>alert(1)</script><img src=x onerror=alert(1)>'
 
 def test_a_label_can_put_nothing_into_the_page():
     data = table().with_columns(
-        arm=pl.col("arm").replace({"new": HOSTILE}), country=pl.col("country") + HOSTILE
+        pl.col("arm").replace({"new": HOSTILE}), (pl.col("country") + HOSTILE).alias(HOSTILE)
     )
     metric = incr.mean("spend", name=f"=spend{HOSTILE}", role="primary", better="higher")
     given = {"title": HOSTILE, "about": {HOSTILE: HOSTILE}, "symbols": {metric.name: HOSTILE}}
-    made = incr.dashboard.html(data, spec(metrics=[metric], design=None), by="country", **given)
+    made = incr.dashboard.html(data, spec(metrics=[metric], design=None), by=HOSTILE, **given)
     tags = Reader(made).tags
     assert [tag for tag, _ in tags].count("script") == 1
     assert not [
@@ -295,7 +326,10 @@ def test_a_label_can_put_nothing_into_the_page():
     ]
     assert Reader(made).table("results")[0]["metric"] == f"'=spend{HOSTILE}"
     framed = incr.dashboard.show(data, spec(metrics=[metric], design=None), **given)._repr_html_()
-    assert [tag for tag, _ in Reader(framed).tags] == ["iframe"]
+    ((tag, held),) = Reader(framed).tags
+    assert tag == "iframe"
+    assert held["srcdoc"].startswith("<!doctype html>")
+    assert held["srcdoc"].endswith("</html>\n")
 
 
 def test_the_page_fetches_nothing(tmp_path):
@@ -320,8 +354,10 @@ def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
     [
         ({"symbols": {"sales": "$"}}, "invalid_option", "symbols"),
         ({"symbols": {"spend": " "}}, "invalid_option", "symbols"),
+        ({"data": table(), "spec": spec(), "trend": "weekly"}, "invalid_option", "trend"),
         ({"data": "result", "spec": spec()}, "conflicting_option", "spec"),
         ({"data": "result", "by": "country"}, "conflicting_option", "by"),
+        ({"data": "result", "trend": "completed"}, "conflicting_option", "trend"),
         ({"data": "twice"}, "invalid_option", "data"),
         ({"data": "others"}, "invalid_option", "data"),
         ({"data": table().drop("spend"), "spec": spec()}, "unknown_column", "metrics"),
@@ -329,7 +365,7 @@ def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
 )
 def test_a_call_that_cannot_be_honoured_says_the_way_on(given, code, field):
     result = incr.analyze(table(), spec())
-    other = incr.analyze(table(), spec(metrics=[incr.mean("spend", cap=10.0)]))
+    other = incr.analyze(table(), spec(metrics=[incr.mean("spend", cap=10.0)], by="country"))
     named = {"result": result, "twice": [result, result], "others": [result, other]}
     data = given.pop("data", result)
     with pytest.raises(incr.IncrError) as refused:
@@ -379,12 +415,13 @@ def test_an_open_end_is_said_and_no_number_stands_for_it():
 def test_one_wild_day_does_not_flatten_the_others():
     calm = [(0.1, 0.0, 0.2)] * 8
     frame = charts.around([one for point in calm for one in point], 100.0, keep=[0.0])
-    lines = [charts.Line("new", "arm1", [(0.1, 0.0, 40.0), *calm])]
+    lines = [charts.Line("new", "arm1", [(0.1, 0.0, 4.0), *calm])]
     drawing, cut = charts.over_days(range(9), lines, text.PERCENT.tick)
     assert cut == 1
     assert "20%" in drawing.replace(".0", "")
     assert frame.at(0.0) < frame.at(0.1) < frame.at(0.2)
     assert (frame.at(-9.0), frame.at(9.0)) == (0.0, 100.0)
+    assert not charts.around([5.0, 6.0], 100.0, keep=[0.0, -1.0]).cuts(-1.0)
 
 
 @pytest.mark.parametrize(

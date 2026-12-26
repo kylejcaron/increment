@@ -9,7 +9,7 @@ name in the events table as in the exposures.
 from dataclasses import KW_ONLY, dataclass
 
 from incr.errors import check_choice, check_count, refuse
-from incr.stored import check_table
+from incr.stored import check_table, name_of
 from incr.warehouse.statement import check_column
 
 MISSING = ("refuse", "zero", "skip")
@@ -28,6 +28,9 @@ class Events:
     def __post_init__(self) -> None:
         check_table("table", self.table)
         check_column("time", self.time, self.table, "time")
+
+    def __repr__(self) -> str:
+        return f"Events({name_of(self.table)}, time={self.time!r})"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -48,6 +51,24 @@ class Measure:
     def last(self) -> int:
         """The last day after exposure that the value depends on."""
         return self.first if self.after is None else self.after - 1
+
+    def __repr__(self) -> str:
+        """The call that makes it, with the table's name in place of its columns."""
+        table, given = name_of(self.events.table), {}
+        if self.kind == "latest":
+            given["ever"] = True if self.pre_days is None else None
+        elif self.first:
+            given["band"] = self.first if self.after is None else (self.first, self.after)
+        else:
+            given |= {"days": self.after, "pre_days": self.pre_days}
+        given["missing"] = None if self.missing == "refuse" else self.missing
+        given["no_rows"] = "missing" if self.no_rows != "zero" else None
+        if self.kind in UNDEFINED:
+            del given["no_rows"]
+        said = [f"{name}={value!r}" for name, value in given.items() if value is not None]
+        said += [] if self.where is None else ["where=..."]
+        what = table if self.column is None else f"{table}.{self.column}"
+        return f"{self.kind}({', '.join([what, *said])})"
 
 
 def total(

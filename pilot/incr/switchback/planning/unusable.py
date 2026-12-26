@@ -1,16 +1,16 @@
 """The chance that a schedule, once drawn, could not be analysed.
 
-Only the design enters, never an outcome. Every sum here is over outcomes that cancel, so it is taken
-in whole numbers and decimals. Section numbers are those of pilot/features/sbplan/method.md.
+Only the design enters, never an outcome. Section numbers are those of pilot/features/sbplan/method.md.
 """
 
 import math
-from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from decimal import Context, Decimal, localcontext
 from functools import lru_cache
 from itertools import combinations
+
+import numpy as np
 
 from incr.errors import check_count
 from incr.switchback.declare import LAWS, Declared, named
@@ -19,8 +19,9 @@ from incr.switchback.types import Law, refuse
 
 MOST = 2**53  # units, cycles and draws: whole numbers that a float still counts
 CONTROL = "(control)"  # no law a user writes has a treatment of this name
-MOST_ARMS = 10  # of a coin whose whole design is asked about: every set of them is a term
-MOST_WORK = 50_000_000  # steps of a sum over the orders of a cycle, about ten seconds
+SCHEDULES = 100_000  # drawn to count those that cannot be analysed: fewer when a schedule is long
+DRAWN = 30_000_000  # periods of all of them together
+BATCH = 2_000_000  # periods drawn at a time
 
 
 def unusable_chance(
@@ -48,7 +49,9 @@ def unusable_chance(
     draws = cycles if law.shared else units * cycles
     if law.paired:
         return split_chances(draws, law.probability_ct, shared=law.shared)[1]
-    return _fixed_count(law, draws, arm)
+    treated = law.treated_periods
+    arms = (treated[arm],) if arm else tuple(treated.values())
+    return positions_lost(law.controls, arms, law.periods - law.controls - sum(arms), draws)
 
 
 def check_design(law: Law, units: object, cycles: object) -> tuple[int | None, int]:
@@ -146,10 +149,6 @@ def _coin(law: Law, series: int, windows: int, arm: str | None) -> float:
     shares = law.probability_treated
     arms, control = [shares[arm]] if arm else list(shares.values()), law.control_chance
     with _digits(control, *arms):
-        if len(arms) > MOST_ARMS:
-            each = [float(_lost(windows, control, [one]) ** series) for one in arms]
-            details = {"at_least": max(each), "at_most": min(1.0, math.fsum(each))}
-            _too_many_terms("arm", len(arms), details)
         total = sum(
             (-1) ** (size + 1) * _lost(windows, control, some) ** series
             for size in range(1, len(arms) + 1)
@@ -158,116 +157,28 @@ def _coin(law: Law, series: int, windows: int, arm: str | None) -> float:
         return min(1.0, max(0.0, float(total)))
 
 
-# A fixed count (§2.5)
-
-Pattern = tuple[tuple[int, ...], int]  # the arms a position may hold, and the pattern's weight
+# A fixed count
 
 
-def _fixed_count(law: Law, draws: int, arm: str | None) -> float:
-    """The chance that some position of the cycle never holds an arm it is needed for."""
-    treated = law.treated_periods
-    if arm is None or len(treated) == 1:
-        sizes = (law.controls, *treated.values())
-        patterns = _any_missing(len(sizes))
-        if _work(sizes, patterns) > MOST_WORK:
-            details = _bounds(law, draws, sizes)
-            _too_many_terms("periods", law.periods, details)
-        return _missing(sizes, patterns, draws)
-    sizes = _pair(law, arm)
-    if _work(sizes, ONE_OF_PAIR) > MOST_WORK:
-        _too_many_terms("periods", law.periods, None)
-    return _missing(sizes, ONE_OF_PAIR, draws)
+@lru_cache(maxsize=1024)
+def positions_lost(control: int, arms: tuple[int, ...], others: int, draws: int) -> float:
+    """The chance that a position of the cycle never holds control, or never one of these arms.
 
-
-# One arm against control among others: a position that never held either is no part of the
-# comparison, so only one of the two missing spoils it. Arms: control, the treatment, all others.
-ONE_OF_PAIR: list[Pattern] = [((2,), 2), ((0, 2), -1), ((1, 2), -1), ((0, 1, 2), 1)]
-
-
-def _pair(law: Law, arm: str) -> tuple[int, int, int]:
-    count = law.treated_periods[arm]
-    return law.controls, count, law.periods - law.controls - count
-
-
-def _any_missing(arms: int) -> list[Pattern]:
-    """The patterns for "no position lacks any arm": every set of arms a position may still hold."""
-    return [
-        (some, (-1) ** (arms - size))
-        for size in range(1, arms + 1)
-        for some in combinations(range(arms), size)
-    ]
-
-
-def _missing(sizes: tuple[int, ...], patterns: Sequence[Pattern], draws: int) -> float:
-    """The chance of a missing arm, by inclusion and exclusion over a pattern for every position.
-
-    `sizes` holds the periods of each arm in a cycle, and the last pattern allows every arm. A
-    pattern given to every position leaves some orders of a cycle, which all draws must have.
+    Each is given by its periods in a cycle. A position that never held any of them, because
+    `others` filled it, is no part of the comparison. A chance of 0.01 or more is counted in drawn
+    schedules, to about 0.002 when they are short; below it two such positions at once hardly happen.
     """
-    periods, terms = sum(sizes), Counter()  # orders left -> the summed weights of what leaves them
-
-    def place(at: int, left: int, orders: Mapping[tuple[int, ...], int], weight: int) -> None:
-        """Give pattern `at` and those after it to `left` positions.
-
-        `orders` counts the ways the others were filled, by the periods each arm has left.
-        """
-        allowed, sign = patterns[at]
-        if at == len(patterns) - 1:
-            terms[sum(ways * _orders(rest) for rest, ways in orders.items())] += weight
-            return
-        for taken in range(left + 1):
-            place(at + 1, left - taken, orders, weight * math.comb(left, taken) * sign**taken)
-            orders = _one_more(orders, allowed)
-            if not orders:
-                return
-
-    place(0, periods, {sizes: 1}, 1)
-    every = _orders(sizes)
-    del terms[every]  # the pattern without a restriction, whose term is 1
-    digits = math.ceil(periods * math.log10(sum(abs(sign) for _, sign in patterns))) + 30
-    with localcontext(Context(prec=digits)):
-        chances = (weight * (Decimal(ways) / every) ** draws for ways, weight in terms.items())
-        return min(1.0, max(0.0, float(-sum(chances))))
-
-
-def _one_more(
-    orders: Mapping[tuple[int, ...], int], allowed: Sequence[int]
-) -> dict[tuple[int, ...], int]:
-    """The ways after one more position is filled with one of the arms allowed there."""
-    found = Counter()
-    for rest, ways in orders.items():
-        for arm in allowed:
-            if rest[arm]:
-                found[(*rest[:arm], rest[arm] - 1, *rest[arm + 1 :])] += ways
-    return found
-
-
-def _orders(sizes: Sequence[int]) -> int:
-    """The orders of a cycle with these periods per arm."""
-    return math.factorial(sum(sizes)) // math.prod(map(math.factorial, sizes))
-
-
-def _work(sizes: Sequence[int], patterns: Sequence[Pattern]) -> int:
-    """About how many steps `_missing` takes: patterns over positions, times ways to fill them."""
-    placed = len(patterns) - 1
-    return math.comb(sum(sizes) + placed, placed) * math.prod(
-        size + 1 for size in sorted(sizes)[:-1]
-    )
-
-
-def _bounds(law: Law, draws: int, sizes: Sequence[int]) -> dict[str, float]:
-    """Between what the chance lies when the sum over the whole design is too long."""
-    pairs = [_pair(law, arm) for arm in law.treatments]
-    known = [
-        _missing(pair, ONE_OF_PAIR, draws)
-        for pair in pairs
-        if _work(pair, ONE_OF_PAIR) <= MOST_WORK
-    ]
-    most = law.periods * sum((1.0 - size / law.periods) ** draws for size in sizes)
-    return {"at_least": max(known, default=0.0), "at_most": min(1.0, most)}
-
-
-def _too_many_terms(field: str, value: object, details: Mapping[str, float] | None) -> None:
-    route = "arm=<one treatment arm>, or fewer periods or arms"
-    reason = "the exact sum over this design has too many terms"
-    refuse("out_of_range", field=field, value=value, route=route, reason=reason, details=details)
+    needed, periods = (control, *arms), control + sum(arms) + others
+    likely = periods * math.fsum((1.0 - one / periods) ** draws for one in needed)
+    if likely < 0.01:
+        return likely
+    codes = np.repeat(np.arange(len(needed) + 1), (*needed, others)).astype(np.int8)
+    schedules = min(SCHEDULES, max(200, DRAWN // (draws * periods)))
+    together = max(1, BATCH // (draws * periods))
+    rng, lost = np.random.default_rng(0), 0
+    for start in range(0, schedules, together):
+        shape = min(together, schedules - start), draws, periods
+        drawn = rng.permuted(np.broadcast_to(codes, shape), axis=-1)
+        held = np.stack([(drawn == code).any(axis=1) for code in range(len(needed))])
+        lost += int((held.any(axis=0) & ~held.all(axis=0)).any(axis=1).sum())
+    return lost / schedules

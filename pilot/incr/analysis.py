@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
-from incr import _units, compare
+from incr import __version__, _units, compare
 from incr.cells import Cell, Needs, Note, Reading, Row
 from incr.days import small_days, with_arms
 from incr.design import Randomized, Sequential
@@ -14,7 +14,7 @@ from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
 from incr.segments import small_segments
-from incr.spec import RELEASE, Spec
+from incr.spec import Spec
 from incr.summary import Summary
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
@@ -91,7 +91,7 @@ def analyze(  # noqa: PLR0913
         decision=decide(spec, rows, sizes),
         sample_ratio=sizes,
         notes=(*reading.notes, *notes, *small_segments(rows), *small_days(rows)),
-        provenance={"release": RELEASE, "created": now, "source": reading.source},
+        provenance={"release": __version__, "created": now, "source": reading.source},
         backend=reading.backend,
         unfilled=_units.find(_lead(spec), "unfilled") or (),
         look=state,
@@ -113,6 +113,10 @@ def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
         # One about the whole result, such as who is compared, comes from each metric alike.
         if note.metric is not None or note not in notes:
             notes.append(note)
+    for kind in {metric.prior.kind: None for metric in spec.metrics if metric.prior is not None}:
+        remarks = _units.find(kind, "remarks")
+        notes += remarks(rows) if remarks else []
+    notes += compare.adjusted_notes(reading, rows)
     return rows, notes
 
 

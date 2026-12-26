@@ -232,10 +232,11 @@ def test_power(
     """The chance that `test` finds a difference between segments.
 
     `errors` are the standard errors the segments' effects would have: a result by segment of an
-    earlier experiment has them as `lift_se` and `diff_se`. Say what is true of the segments in one
-    of three ways: their `lifts`; their `diffs`; or the `spread` of their effects, a standard
-    deviation on the scale of the errors, that of a lift being of its logarithm. With a `spread` and
-    unequal errors the chance is approximate, and too high where the spread exceeds the errors.
+    earlier experiment has them as `log_lift_se`, of log(1 + lift), and `diff_se`. Say what is true of
+    the segments in one of three ways: their `lifts`; their `diffs`; or the `spread` of their
+    effects, a standard deviation on the scale of the errors, that of a lift being of its logarithm.
+    With a `spread` and unequal errors the chance is approximate, and too high where the spread
+    exceeds the errors.
     """
     alpha = check_alpha(alpha)
     given = {"lifts": lifts, "diffs": diffs, "spread": spread}
@@ -244,7 +245,7 @@ def test_power(
         code = "conflicting_option" if named else "missing_option"
         route = "lifts=[...] or diffs=[...] or spread=<a number>, one of them"
         refuse(code, field="lifts", value=lifts, route=route)
-    se = np.array([check_number("errors", one, above=0.0) for one in errors])
+    se = np.array(_numbers("errors", errors, above=0.0))
     df = len(se) - 1
     if df < 1:
         refuse("out_of_range", field="errors", value=len(se), route="errors=<two or more>")
@@ -259,9 +260,9 @@ def test_power(
         w = 1.0 / variance
         return _beyond(beyond, df, float(spread * spread * (w.sum() - (w * w).sum() / w.sum())))
     if lifts is not None:
-        effects = [math.log1p(check_number("lifts", one, above=-1.0)) for one in lifts]
+        effects = [math.log1p(one) for one in _numbers("lifts", lifts, above=-1.0)]
     else:
-        effects = [check_number("diffs", one) for one in diffs]
+        effects = _numbers("diffs", diffs)
     if len(effects) != len(se):
         route = f"{named[0]}=<one for each of errors=>"
         refuse("conflicting_option", field=named[0], value=len(effects), route=route)
@@ -270,6 +271,16 @@ def test_power(
         centre = float((weights * effects).sum() / weights.sum())
         distance = math.hypot(*((np.array(effects) - centre) / se))
     return _beyond(beyond, df, distance * distance)
+
+
+def _numbers(field: str, given: object, above: float = -math.inf) -> list[float]:
+    """One number for each segment."""
+    try:
+        listed = list(given)
+    except TypeError:
+        route = f"{field}=[<a number for each segment>, ...]"
+        refuse("invalid_option", field=field, value=given, route=route)
+    return [check_number(field, one, above=above) for one in listed]
 
 
 def _beyond(value: float, df: int, centre: float) -> float:

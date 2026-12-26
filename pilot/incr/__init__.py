@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 from incr import _units
 
+__version__ = "0.1.dev0"  # also what a saved file says wrote it
+
 if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and editors
     from incr.analysis import analyze as analyze
     from incr.analysis import summarize as summarize
@@ -90,4 +92,4 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    return sorted([*_HOMES, *_units.NAMESPACES])
+    return sorted([*_HOMES, *_units.NAMESPACES, "__version__"])

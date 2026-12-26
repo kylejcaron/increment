@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
-from incr.numerics import critical, interval
+from incr.numerics import critical
 
 ENOUGH = 5  # segments below which the point of I2 is mostly noise (§2)
 ALIKE = 1e-8  # share of the plain variance below which the segments are equal to rounding (§3)
@@ -35,7 +35,10 @@ def spread_of(y: np.ndarray, v: np.ndarray, alpha: float) -> Spread:
     w, df = 1.0 / v, len(y) - 1
     total = w.sum()
     q = float((w * (y - (w * y).sum() / total) ** 2).sum())
-    tau2 = max(0.0, float((q - df) / (total - (w * w).sum() / total)))
+    # 1 less the sum of squared shares, by products of pairs: no overflow and no cancellation.
+    shares = np.sort(w) / total
+    spare = 2.0 * float(shares[1:] @ np.cumsum(shares)[:-1])
+    tau2 = max(0.0, float((q - df) / total / spare))
     i2 = max(0.0, (q - df) / q) if q else 0.0
     ends = _i2_ends(q, len(y), critical(alpha / 2.0, None))
     return Spread(q, float(special.chdtrc(df, q)), tau2, i2 if len(y) >= ENOUGH else None, *ends)
@@ -66,7 +69,8 @@ def pooled_mean(
     variance = float((w * (y - mean) ** 2).sum() / (df * total))
     varies = variance >= ALIKE / total
     se = math.sqrt(variance if varies else 1.0 / total)
-    return mean, *interval(mean, se, df if varies else None, alpha / 2.0), varies
+    half = critical(alpha / 2.0, df if varies else None) * se
+    return mean, mean - half, mean + half, varies
 
 
 class Shrunk(NamedTuple):
@@ -77,6 +81,7 @@ class Shrunk(NamedTuple):
     weights: np.ndarray  # how much of its own estimate each segment keeps
     centre: float  # the mean of the effects
     density: np.ndarray  # of another estimate of each segment, at `at`
+    chance: np.ndarray  # that the segment's effect lies above `at`
 
 
 def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrunk | None:
@@ -120,11 +125,19 @@ def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrun
         variances += np.exp(2.0 * (log_v - log_total) + least) / sums
         apart = np.exp(log_v) + variances
         density = np.exp(-0.5 * (at - means) ** 2 / apart) / np.sqrt(2.0 * math.pi * apart)
-        return log_density, [means, variances, weights, centre, density]
+        chance = special.ndtr((means - at) / np.sqrt(variances))
+        return log_density, [means, variances, weights, centre, density, chance]
 
     top = np.logaddexp(log_prior, math.log(span)) if span else log_prior
     low, high = _where_it_is(given, math.log(80.0) + float(top) - log_scale)
-    floors = [1e-9 + 1e-13 * np.abs(y).max(), 0.0, 1e-15, 1e-9 + 1e-13 * np.abs(y).max(), 1e-15]
+    floors = [
+        1e-9 + 1e-13 * np.abs(y).max(),
+        0.0,
+        1e-15,
+        1e-9 + 1e-13 * np.abs(y).max(),
+        1e-15,
+        1e-9,
+    ]
     steps, last = 64, None
     while steps <= MOST_STEPS:
         log_density, parts = given(np.linspace(low, high, steps + 1))
@@ -137,11 +150,10 @@ def shrink(y: np.ndarray, v: np.ndarray, prior: float, at: float = 0.0) -> Shrun
             np.all(np.abs(new - old) <= 1e-9 * np.abs(new) + floor)
             for new, old, floor in zip(found, last, floors, strict=True)
         ):
-            means, variances, weights, centre, density = found
+            means, variances, weights, centre, density, chance = found
             centre = origin + unit * float(centre[0])
-            return Shrunk(
-                origin + unit * means, unit * unit * variances, weights, centre, density / unit
-            )
+            means, variances = origin + unit * means, unit * unit * variances
+            return Shrunk(means, variances, weights, centre, density / unit, chance)
         steps, last = 2 * steps, found
     return None
 

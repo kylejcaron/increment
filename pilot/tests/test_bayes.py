@@ -69,8 +69,8 @@ def test_a_posterior_is_the_prior_times_the_likelihood(shape, on, better):
     result = analyze(incr.mean("spend", prior=prior, better=better))
     row, found = result.rows[0], bayes.posterior(result)
     point, se = {
-        "lift": (row.lift, (1.0 + row.lift) * row.lift_se),
-        "log_ratio": (math.log1p(row.lift), row.lift_se),
+        "lift": (row.lift, (1.0 + row.lift) * row.log_lift_se),
+        "log_ratio": (math.log1p(row.lift), row.log_lift_se),
         "diff": (row.diff, row.diff_se),
     }[on]
     at, mass = on_grid(prior, point, se)
@@ -83,6 +83,7 @@ def test_a_posterior_is_the_prior_times_the_likelihood(shape, on, better):
     good = shown > 0.0 if better == "higher" else shown < 0.0
     assert row.chance_better == pytest.approx(mass[good].sum(), rel=1e-3)
     assert row.expected_loss == pytest.approx((mass * np.abs(shown))[~good].sum(), rel=1e-3)
+    assert row.chance_higher == pytest.approx(mass[shown > 0.0].sum(), rel=1e-3)
     assert row.posterior_scale == found.scale == ("diff" if on == "diff" else "lift")
     low, high = ends[1], ends[0]
     inside = mass[(shown > low) & (shown < high)].sum()
@@ -127,6 +128,19 @@ def test_small_chances_and_losses_keep_their_digits():
     assert [bayes.Posterior("lift", "higher", on_log, sure).loss() for on_log in (0, 1)] == [0, 0]
 
 
+def test_without_a_good_side_nothing_says_better_or_loss():
+    """A higher latency would read as a sure win."""
+    result = analyze(incr.mean("spend", prior=Normal(0.0, 0.1)))
+    row, found = result.rows[0], bayes.posterior(result)
+    assert (row.chance_better, row.expected_loss) == (None, None)
+    assert row.chance_higher == found.above(0.0) > 0.9 and "chance higher" in repr(found)
+    with pytest.raises(incr.InvalidArgument) as raised:
+        found.loss()
+    assert (raised.value.code, raised.value.field) == ("missing_option", "better")
+    lower = bayes.posterior(analyze(incr.mean("spend", prior=Normal(0.0, 0.1), better="lower")))
+    assert f"chance better {lower.below(0.0):.3f}" in repr(lower)
+
+
 def test_no_lift_is_below_minus_one():
     found = bayes.posterior(analyze(incr.mean("spend", prior=Normal(0.0, 0.1, on="log_ratio"))))
     assert (found.above(-1.0), found.below(-2.0)) == (1.0, 0.0)
@@ -141,7 +155,7 @@ def test_two_humps_apart_have_ends_and_a_chance_and_no_median():
     assert (row.posterior, row.posterior_reason) == (None, "two_humps")
     ends = row.posterior_lower, row.posterior_upper
     assert ends == pytest.approx((middle - 0.1, middle + 0.1), abs=1e-3)
-    assert row.chance_better == pytest.approx(0.5)
+    assert row.chance_higher == pytest.approx(0.5)
     assert "none" in repr(bayes.posterior(result))
     near = bayes.Parts(np.array([0.5, 0.5]), np.array([0.0, 8.0]), np.ones(2))
     assert bayes.Posterior("diff", "higher", False, near).quantile(0.5) == pytest.approx(4.0)
@@ -186,7 +200,7 @@ def test_a_prior_moves_no_other_column():
 def test_a_conversion_tested_exactly_is_updated_from_its_counts():
     prior = Normal(0.0, 0.1, on="log_ratio")
     row = analyze(incr.conversion("bought", prior=prior)).rows[0]
-    assert (row.method, row.lift_se) == ("exact", None)
+    assert (row.method, row.log_lift_se) == ("exact", None)
     log = math.log(45 / 30)
     variance = sum((1.0 - x / N) / (x / N) / (N - 1) for x in (30, 45))
     centre = log * 0.01 / (0.01 + variance)
@@ -275,7 +289,7 @@ def test_a_row_without_the_priors_scale_says_what_to_do(metric, reason):
     """It has its own numbers all the same, and so have the other metrics."""
     result = analyze(metric, incr.mean("again", prior=Normal(0, 1)))
     row, other = result.rows
-    assert (row.posterior, row.chance_better, row.posterior_reason) == (None, None, reason)
+    assert (row.posterior, row.chance_higher, row.posterior_reason) == (None, None, reason)
     assert other.posterior is not None and "posterior_reason" not in other.extra
     with pytest.raises(incr.Unsupported) as raised:
         bayes.posterior(result, metric=row.metric)
@@ -292,6 +306,31 @@ def test_a_lift_that_no_float_holds_is_the_rows_reason():
     row, other = analyze(wild, incr.mean("again", prior=Normal(0, 1))).rows
     assert (row.posterior, row.posterior_reason) == (None, "not_representable")
     assert row.effect == other.effect and other.posterior is not None
+
+
+def test_a_conversion_of_one_unit_has_no_posterior():
+    table = pl.DataFrame({"arm": ["a", *["b"] * 9], "bought": [1, 1, 1, 0, 1, 1, 1, 1, 1, 0]})
+    metrics = [incr.conversion("bought", prior=Normal(0.0, 1.0))]
+    row = incr.analyze(table, arm="arm", control="a", metrics=metrics).rows[0]
+    assert row.effect is not None
+    assert (row.posterior, row.posterior_reason) == (None, "zero_variance")
+
+
+@pytest.mark.parametrize(("fewest", "noted"), [(bayes.FEW - 1, True), (bayes.FEW, False)])
+def test_a_posterior_from_few_units_is_noted_once_per_metric(fewest, noted, tmp_path):
+    small = pl.concat(
+        [TABLE.filter(pl.col("arm") == "a"), TABLE.filter(pl.col("arm") == "b")[:fewest]]
+    )
+    median = incr.quantile("spend", 0.5, name="median", prior=Normal(0.0, 0.1))
+    metrics = [incr.mean("spend", prior=Normal(0.0, 0.1)), incr.mean("again"), median]
+    result = incr.analyze(small, arm="arm", control="a", metrics=metrics)
+    found = [
+        (n.metric, n.details["units"]) for n in result.notes if n.code == "few_units_posterior"
+    ]
+    assert result.row(metric="median").posterior is not None
+    assert found == ([("spend", fewest)] if noted else [])
+    result.save(tmp_path / "result")
+    assert incr.load(tmp_path / "result").notes == result.notes
 
 
 # By segment, saved, refused

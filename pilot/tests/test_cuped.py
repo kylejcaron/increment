@@ -124,6 +124,14 @@ def test_one_number_is_adjusted_for_as_the_delta_method_says(metric, columns, sc
             assert [row.treatment, row.control] == close(held)
 
 
+def test_a_covariate_that_varies_in_one_arm_only_still_adjusts():
+    columns = [Y, np.where(ARM == "c", 10.0, X)]
+    row = analyze(incr.mean("y", covariate="x"), data=TABLE.with_columns(x=columns[1])).rows[0]
+    point, se, df = by_derivatives(CONTRASTS["diff"], columns, "a")
+    half = stats.t.isf(0.025, df) * se
+    assert [row.diff, row.diff_lower] == close([point, point - half])
+
+
 # Several numbers, and categories
 
 
@@ -152,7 +160,8 @@ def by_matrices(jacobian, outcomes, columns):
         parts += weight.sum() / N * (within @ one[3:])
         spread = influence[:, None] * (rest @ rest.T) * influence
         traces, squares = traces + np.trace(spread), squares + (spread * spread).sum()
-    return point, math.sqrt(parts @ parts), traces**2 / squares
+    leverage = 1.0 - np.diag(rest).min()  # the most a unit weighs in its own fitted value
+    return point, math.sqrt(parts @ parts), traces**2 / squares, leverage
 
 
 def derivative(scale, at):
@@ -202,6 +211,8 @@ def test_several_are_one_regression_of_all_arms(covariate, rule, columns, outcom
         ends = np.expm1(ends) if scale == "lift" else ends
         assert [getattr(rows[arm], scale + end) for end in ("", "_lower", "_upper")] == close(ends)
         assert (rows[arm].n_control, rows[arm].n_treatment) == (100, (ARM == arm).sum())
+        width = np.column_stack(columns).shape[1]
+        assert (rows[arm].covariate_columns, rows[arm].max_leverage) == (width, close(found[3]))
         shown = [value([one[ARM == own].mean() for one in outcomes]) for own in ("c", arm)]
         assert [rows[arm].control, rows[arm].treatment] == close(shown)
 
@@ -239,7 +250,7 @@ def test_a_segment_is_adjusted_on_its_own_units():
 # Gaps
 
 
-def test_a_gap_is_filled_as_the_rule_says_or_costs_the_row():
+def test_a_gap_is_filled_as_the_rule_says():
     gap = np.where(Z > 1.2, np.nan, X)
     by_hand = {"zero": np.nan_to_num(gap), "mean": np.where(Z > 1.2, np.nanmean(gap), gap)}
     for rule, column in by_hand.items():
@@ -250,9 +261,61 @@ def test_a_gap_is_filled_as_the_rule_says_or_costs_the_row():
             found = analyze(metric)
             same(found, filled)
             assert [note.code for note in found.notes] == ["covariate_filled"]
-    for covariate in ("gap", ["gap", "z"], "hole"):
-        result = analyze(incr.mean("y", covariate=covariate, name="lost"), incr.mean("y"))
+    # A category has no mean, and a column without a value none either: that metric has no row.
+    empty = TABLE.with_columns(gap=pl.lit(None, dtype=pl.Float64))
+    for covariate, data in (("hole", TABLE), (["x", "hole"], TABLE), ("gap", empty)):
+        lost = incr.mean("y", covariate=covariate, covariate_missing="mean", name="lost")
+        result = analyze(lost, incr.mean("y"), data=data)
         assert [row.reason for row in result.rows] == ["missing_covariate"] * 2 + [None] * 2
+
+
+LOOKS = {
+    "design": incr.Randomized(allocation={"c": 2, "a": 1, "b": 1}, scheme="independent"),
+    "sequential": incr.Sequential(method="asymptotic", expected_units=400),
+    "unit": "id",
+    "exposed": "enter",
+}
+REMINDED = {"design": incr.Encouragement(uptake="won")}
+
+
+@pytest.mark.parametrize(
+    ("covariate", "given", "ways"),
+    [
+        ("gap", {}, ("mean", "indicator")),
+        (["z", "gap"], {}, ("mean", "indicator")),
+        ("hole", {}, ("indicator",)),
+        ("gap", LOOKS, ("zero",)),
+        ("gap", REMINDED, ("mean", "zero")),
+    ],
+    ids=["one", "several", "a category", "looks", "an encouragement"],
+)
+def test_a_gap_without_a_rule_refuses_the_call_and_each_way_out_works(covariate, given, ways):
+    data = TABLE.with_columns(enter=pl.int_range(pl.len()) % 7)
+    with pytest.raises(incr.InvalidData) as raised:
+        analyze(incr.mean("y", covariate=covariate), incr.mean("y", name="b"), data=data, **given)
+    column = "hole" if covariate == "hole" else "gap"
+    error = raised.value
+    assert (error.code, error.field, error.value) == ("missing_values", "covariate", column)
+    assert error.details == {"rows": int((Z > 1.2).sum())}
+    assert [word for word in ("mean", "zero", "indicator") if repr(word) in error.route] == sorted(
+        ways, key=("mean", "zero", "indicator").index
+    )
+    for way in ways:
+        metric = incr.mean("y", covariate=covariate, covariate_missing=way)
+        assert any(row.effect is not None for row in analyze(metric, data=data, **given).rows)
+
+
+def test_a_summary_names_the_ways_that_it_can_hold():
+    with pytest.raises(incr.InvalidData) as raised:
+        incr.summarize(TABLE, metrics=[incr.mean("y", covariate="gap")], arm="arm")
+    assert "'mean'" in raised.value.route and "'indicator'" not in raised.value.route
+
+
+def test_a_gap_of_a_unit_that_is_left_out_is_no_gap():
+    lost = TABLE.with_columns(y=pl.when(pl.col("z") <= 1.2).then("y"))
+    for covariate in ("gap", ["z", "gap"], "hole"):
+        found = analyze(incr.mean("y", covariate=covariate, missing="skip"), data=lost)
+        same(found, analyze(incr.mean("y", covariate=covariate), data=lost.drop_nulls("y")))
 
 
 def test_a_unit_without_an_outcome_is_left_out_with_its_covariates():
@@ -300,6 +363,8 @@ NEAR = TABLE.with_columns(w=pl.col("z") + 0.3 * pl.col("x") - 2.5)
 SPLIT = TABLE.with_columns(site=pl.col("arm").replace_strict({"c": 1.0, "a": 2.0, "b": 2.0}))
 FEWER = pl.int_range(pl.len()).is_in([0, 1, 2, 100, 101, 170])  # two or more, but one unit in "b"
 RARE = TABLE.with_columns(plan=pl.when(FEWER).then(pl.lit("few")).otherwise("plan"))
+FEWEST = pl.int_range(pl.len()).is_in([0, 100, 101, 160, 161])  # one unit in control
+NOWHERE = TABLE.with_columns(plan=pl.when(FEWEST).then(pl.lit("few")).otherwise("plan"))
 MINUS = TABLE.with_columns(down=-pl.col("y"))
 LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w"))
 
@@ -317,7 +382,8 @@ LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w
         (incr.ratio("y", "w", covariate=["x", "z"]), LOW, [None, "nonpositive_denominator"]),
         (incr.ratio("y", "w", covariate=["x", "plan"]), NEAR, ["unreliable_lift"] * 2),
         (incr.mean("y", covariate=["x", "site"]), SPLIT, ["redundant_covariates"] * 2),
-        (incr.mean("y", covariate="plan"), RARE, ["rare_category"] * 2),
+        (incr.mean("y", covariate="plan"), RARE, [None, "rare_category"]),
+        (incr.mean("y", covariate="plan"), NOWHERE, ["rare_category"] * 2),
     ],
 )
 def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, data, reasons):
@@ -326,6 +392,57 @@ def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, dat
     lost = [row for row in result.rows if row.metric == metric.name and row.reason]
     assert {row.diff for row in lost} == {None} and {row.finding for row in lost} == {"unavailable"}
     assert "u7" not in repr(result)  # nor does a note print what a column holds
+
+
+THIN = TABLE.filter((pl.col("arm") != "b") | (pl.int_range(pl.len()) >= N - 8))
+HALF = TABLE.with_columns(half=pl.when((pl.col("arm") != "b") | (pl.col("z") < 1)).then("plan"))
+VAGUE = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(pl.col("z") + 0.5).otherwise("w"))
+
+
+@pytest.mark.parametrize(
+    ("metric", "data", "reason"),
+    [
+        (incr.mean("y", covariate=["x", "z"]), THIN, "too_many_covariates"),
+        (incr.mean("y", covariate="plan"), RARE, "rare_category"),
+        (incr.ratio("y", "w", covariate=["x", "z"]), VAGUE, "unreliable_lift"),
+        (
+            incr.mean("y", covariate=["x", "half"], covariate_missing="mean"),
+            HALF,
+            "missing_covariate",
+        ),
+    ],
+    ids=["few units", "a rare level", "a vague denominator", "a gap"],
+)
+def test_an_arm_that_cannot_be_adjusted_leaves_the_others_as_without_it(metric, data, reason):
+    result = analyze(metric, data=data)
+    assert [row.reason for row in result.rows] == [None, reason]
+    alone = analyze(metric, data=data.filter(pl.col("arm") != "b")).rows[0]
+    assert (result.rows[0].diff, result.rows[0].p_value) == (alone.diff, alone.p_value)
+    assert [(note.code, note.arm) for note in result.notes] == [(reason, "b")]
+
+
+def test_the_regression_answers_only_where_its_coverage_was_simulated():
+    """At the limits of `regression.py` and `columns.py`: one step further there is no row."""
+
+    def reason(arm, **columns):
+        data = pl.DataFrame({"arm": arm, "y": RNG.normal(5.0, 1.0, len(arm)), **columns})
+        return analyze(incr.mean("y", covariate=[*columns]), data=data).rows[0].reason
+
+    lost = "too_many_covariates"
+    for few, want in ((10, None), (9, lost)):  # two columns for the units of the smaller arm
+        p, q = np.arange(100 + few) % 2, np.arange(100 + few) // 2 % 2
+        assert reason(["c"] * 100 + ["a"] * few, p=p, q=q) == want
+    for far, want in ((3.0, None), (12.0, lost)):  # one unit weighs less than 0.45, or 0.6
+        p = np.array([-1.0, 1.0] * 50 + [far])
+        assert reason(["c", "c", "a", "a"] * 25 + ["c"], p=p, q=RNG.normal(size=101)) == want
+    arm = ["c"] * 1200 + ["a"] * 1200
+    for levels, want in ((200, None), (201, lost)):
+        assert reason(arm, p=[f"l{i % levels}" for i in range(2400)]) == want
+    for levels, want in ((55, None), (56, lost)):  # 149 columns, and 54 or 55 beside them
+        p, q = (
+            [f"l{i // step % most}" for i in range(2400)] for step, most in ((1, 150), (7, levels))
+        )
+        assert reason(arm, p=p, q=q) == want
 
 
 @pytest.mark.parametrize("half", [32, 64])
@@ -337,11 +454,12 @@ def test_a_denominator_that_adjusting_takes_to_nothing_is_zero(half):
     x = np.concatenate([np.tile([-1.0, 1.0], half), np.tile([3.0, 5.0], half)])
     treated = np.repeat([False, True], 2 * half)
     data = pl.DataFrame({"arm": np.where(treated, "a", "c"), "x": x, "y": 20.0 + x + x % 3})
-    data = data.with_columns(w=np.where(treated, x - 2.0, x + 16.0))
-    for rule in ("refuse", "indicator"):  # one number, and the regression
-        metric = incr.ratio("y", "w", covariate="x", covariate_missing=rule)
-        (row,) = analyze(metric, data=data).rows
-        assert (row.reason, row.diff) == ("zero_denominator", None)
+    for below, reason in ((2.0, "zero_denominator"), (3.0, "nonpositive_denominator")):
+        data = data.with_columns(w=np.where(treated, x - below, x + 16.0))
+        for rule in ("refuse", "indicator"):  # one number, and the regression
+            metric = incr.ratio("y", "w", covariate="x", covariate_missing=rule)
+            (row,) = analyze(metric, data=data).rows
+            assert (row.reason, row.diff) == (reason, None)
 
 
 def test_a_secondary_that_cannot_be_adjusted_stays_in_its_family():
@@ -376,6 +494,33 @@ def test_so_it_does_by_segment(covariate):
     assert [row.p_value for row in rows] == close([row.p_value for row in alone.rows], 1e-9)
 
 
+@pytest.mark.parametrize("covariate", ["x", ["x", "z"]], ids=["one", "several"])
+def test_a_lift_over_a_mean_near_zero_is_withheld(covariate):
+    near = TABLE.with_columns(y=0.2 * pl.col("y") - 2.6)
+    for row in analyze(incr.mean("y", covariate=covariate), data=near).rows:
+        assert min(row.control, row.treatment) > 0
+        assert (row.lift, row.reason, row.scale) == (None, "unreliable_lift", "diff")
+        assert row.diff_lower < row.diff < row.diff_upper and row.p_value is not None
+
+
+def test_a_number_past_the_floats_costs_one_segment_and_not_the_call():
+    metric = incr.ratio("y", "w", covariate=["x", "z"])
+    huge = pl.when(pl.col("where") == "us")
+    past = TABLE.with_columns(
+        y=huge.then(pl.col("y") * 1e150).otherwise("y"), w=huge.then(1e-159).otherwise("w")
+    )
+    rows = analyze(metric, data=past, by="where").rows
+    assert [row.reason for row in rows] == [None, None, *["not_representable"] * 2]
+    with pytest.raises(incr.OutOfRange):
+        analyze(metric, data=past.filter(pl.col("where") == "us"))
+    # So strict a level has no end for the lift; the difference still has its own.
+    few = TABLE.group_by("arm", maintain_order=True).head(12)
+    for row in analyze(
+        incr.mean("y", covariate=["x"], covariate_missing="indicator"), data=few, alpha=1e-300
+    ).rows:
+        assert (row.lift, row.reason) == (None, "not_representable") and row.diff_upper > row.diff
+
+
 # Notes and refusals
 
 
@@ -386,7 +531,101 @@ def test_what_a_reader_should_know_is_noted():
         assert (note.code, note.arm) == ("covariate_imbalance", "a")
     (note,) = analyze(incr.mean("y", covariate=["x", "flat"])).notes
     assert (note.code, note.details["covariates"]) == ("constant_covariate", ["flat"])
-    same(analyze(incr.mean("y", covariate=["x", "z", "flat"])), analyze(METRICS_XZ))
+    same(analyze(incr.mean("y", covariate=["x", "z", "flat"])), analyze(SEVERAL))
+
+
+def of_two_arms(columns, arm):
+    """Hotelling's test that two arms have the same means, from the textbook."""
+    held = [np.column_stack(columns)[ARM == one] for one in ("c", arm)]
+    (n, p), m = held[0].shape, len(held[1])
+    pooled = ((n - 1) * np.cov(held[0].T) + (m - 1) * np.cov(held[1].T)) / (n + m - 2)
+    gap = held[1].mean(axis=0) - held[0].mean(axis=0)
+    size = n * m / (n + m) * gap @ np.linalg.solve(pooled, gap)
+    return stats.f.sf(size * (n + m - p - 1) / (p * (n + m - 2)), p, n + m - p - 1)
+
+
+def test_an_imbalance_is_noted_from_one_in_a_thousand():
+    seen = set()
+    for shift in np.linspace(-1.5, 1.5, 25):
+        x = X + shift * (ARM == "a")
+        data = TABLE.with_columns(x=x)
+        single = stats.ttest_ind(x[ARM == "a"], x[ARM == "c"], equal_var=False).pvalue
+        for covariate, p in (("x", single), (["x", "z"], of_two_arms([x, Z], "a"))):
+            result = analyze(incr.mean("y", covariate=covariate), data=data)
+            found = [note.details["p_value"] for note in result.notes if note.arm == "a"]
+            assert found == ([close(p)] if p < 0.001 else [])
+            seen.add("below" if p < 0.001 else "just above" if p < 0.05 else "above")
+    assert seen == {"below", "just above", "above"}
+
+
+def test_a_result_with_notes_reads_back_as_it_was(tmp_path):
+    moved = TABLE.with_columns(x=pl.col("x") + 1.5 * (pl.col("arm") == "a"))
+    result = analyze(SEVERAL, data=moved)
+    result.save(tmp_path / "result.json")
+    assert result.notes and incr.load(tmp_path / "result.json") == result
+
+
+def small(result, code):
+    return [note for note in result.notes if note.code == code]
+
+
+def test_one_covariate_beside_a_small_arm_is_noted():
+    """Its error takes the slope as known, which the regression of several does not."""
+    for units, noted in ((30, []), (29, ["a"])):
+        data = TABLE.filter(
+            (pl.col("arm") == "c") | (pl.int_range(pl.len()).is_between(100, 99 + units))
+        )
+        for metric in (incr.mean("y", covariate="x"), incr.ratio("y", "w", covariate="x")):
+            found = small(analyze(metric, data=data), "adjusted_small_arm")
+            assert [note.arm for note in found] == noted
+        assert not small(
+            analyze(SEVERAL, incr.mean("y", name="plain"), data=data), "adjusted_small_arm"
+        )
+    split = analyze(incr.mean("y", covariate="x"), data=data, by="where")
+    (note,) = small(split, "adjusted_small_arm")  # one for all segments
+    assert note.details == {"rows": 2, "units": 14, "segments": ["eu", "us"]}
+    design = incr.Encouragement(uptake="went", exclusion="it only reminds")
+    data = data.with_columns(went=(pl.col("arm") == "a") & (pl.col("z") > -0.5))
+    (note,) = small(
+        analyze(incr.mean("y", covariate="x"), data=data, design=design), "adjusted_small_arm"
+    )
+    assert note.details["rows"] == 2  # of assignment, and on takers
+
+
+def converted(control, treatment, units):
+    """Two arms of conversions, and a covariate that says nothing of them."""
+    index = np.arange(units)
+    arms = {"arm": np.repeat(["c", "a"], units), "x": np.tile(index % 2, 2)}
+    return pl.DataFrame(arms | {"won": np.concatenate([index < control, index < treatment])})
+
+
+@pytest.mark.parametrize(
+    ("counts", "given", "role"),
+    [
+        ((10, 22, 1000), {}, None),
+        ((2500, 2600, 9000), {}, None),
+        ((2500, 2600, 9000), {"alpha": 0.01}, None),
+        ((1500, 1586, 10000), {"alternative": "greater"}, None),
+        ((1500, 1586, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
+        ((1500, 1700, 10000), {"alternative": "greater", "fdr": 0.05}, "secondary"),
+        ((2500, 2600, 9000), {}, "secondary"),
+        ((2500, 2629, 9000), {}, "secondary"),
+        ((2500, 2800, 9000), {}, "secondary"),
+        ((2500, 2800, 9000), {}, None),
+    ],
+)
+def test_a_conversion_whose_exact_test_the_covariate_takes_away_is_noted(counts, given, role):
+    """It is noted just where the same call without the covariate is tested exactly."""
+    data = converted(*counts)
+    (plain,) = analyze(incr.conversion("won", role=role), data=data, **given).rows
+    for covariate, rule in (("x", "refuse"), ("x", "indicator")):
+        metric = incr.conversion("won", covariate=covariate, covariate_missing=rule, role=role)
+        result = analyze(metric, data=data, **given)
+        found = small(result, "adjusted_small_counts")
+        assert len(found) == (plain.method == "exact")
+        assert result.rows[0].successes_control == counts[0]
+        for note in found:
+            assert "incr.conversion('won')" in note.message and "method='exact'" in note.message
 
 
 def test_a_ratio_is_doubted_for_its_adjusted_denominator():
@@ -399,18 +638,18 @@ def test_a_ratio_is_doubted_for_its_adjusted_denominator():
     assert {one.arm for one in result.notes if one.code == "imprecise_denominator"} == {"a", "b"}
 
 
-METRICS_XZ = incr.mean("y", covariate=["x", "z"])
+SEVERAL = incr.mean("y", covariate=["x", "z"])
 MARKED = incr.mean("y", covariate="gap", covariate_missing="indicator")
 HALVES = incr.Randomized(allocation={"c": 1, "a": 1}, scheme="independent")
 LOOKS = {"sequential": incr.Sequential(method="asymptotic"), "design": HALVES}
 
 
-@pytest.mark.parametrize("metric", [METRICS_XZ, MARKED], ids=["several", "marked"])
+@pytest.mark.parametrize("metric", [SEVERAL, MARKED], ids=["several", "marked"])
 @pytest.mark.parametrize(
     "given",
     [
         LOOKS,
-        {"design": incr.Encouragement(uptake="z")},
+        {"design": incr.Encouragement(uptake="clicked")},
         {"design": incr.Randomized(cluster="where")},
     ],
     ids=["looks", "encouragement", "clusters"],
@@ -428,7 +667,7 @@ def test_a_summary_serves_one_number_and_nothing_else():
         ),
         analyze(METRICS["ratio"]),
     )
-    for metric in (METRICS_XZ, MARKED, incr.mean("y", covariate="plan")):
+    for metric in (SEVERAL, MARKED, incr.mean("y", covariate="plan")):
         with pytest.raises(incr.Unsupported) as raised:
             incr.summarize(TABLE, metrics=[metric], arm="arm", control="c")
         assert raised.value.route

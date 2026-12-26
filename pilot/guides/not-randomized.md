@@ -1,0 +1,60 @@
+# Not randomized: people chose for themselves
+
+Then a difference may be the treatment, or the kind of people who choose it. `incr` can take out the differences you name. It cannot know of the others.
+
+<details>
+<summary>The example: <code>members</code>. Long-standing users opt in more often, and spend more anyway; opting in adds 5%</summary>
+
+```python
+rng = np.random.default_rng(7)
+tenure_days = rng.gamma(4, 90, 4000)
+plan = rng.integers(0, 3, 4000)
+opted_in = rng.random(4000) < 1 / (1 + np.exp(1.2 - 0.004 * (tenure_days - 360) - 0.5 * (plan - 1)))
+members = pl.DataFrame({
+    "user_id": np.arange(4000), "variant": np.where(opted_in, "opted_in", "control"),
+    "tenure_days": tenure_days, "plan": np.array(["free", "pro", "team"])[plan],
+    "revenue": (20 + 0.02 * tenure_days + 4 * plan) * np.where(opted_in, 1.05, 1) + rng.normal(0, 4, 4000),
+    "renewed": rng.random(4000) < 0.2 + 0.1 * opted_in + 0.05 * plan,
+})
+```
+
+</details>
+
+```python
+result = incr.analyze(
+    members, arm="variant", control="control", unit="user_id",
+    metrics=[incr.mean("revenue"), incr.conversion("renewed")],
+    design=incr.Observational(adjust=["tenure_days", "plan"]),
+)
+result
+```
+```text
+metric   arm       control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
+revenue  opted_in  30.1646  35.9134    0.0571  0.0453        0.0689        lift   0.95        1.32e-21  higher   null
+renewed  opted_in  0.2345   0.3646     0.4465  0.2771        0.6287        lift   0.95        5.43e-08  higher   null
+note: this is not an experiment: units chose their arm, and a difference is the arm's effect only if 'tenure_days', 'plan' explain every reason for the choice that also moves the outcome
+```
+
+The plain averages lie 19% apart; what is left after the adjustment is close to the true 5%. Name every column that explains both the choice and the outcome, all known before the choice. No such result ever reads `pass`.
+
+**What if there is a cause nobody measured?**
+
+```python
+found = incr.observational.sensitivity(result)[0]
+print(f"{found.metric}: {found.strength:.2f}, and {found.strength_nearest:.2f} for the near end of the interval")
+```
+```text
+renewed: 1.70, and 1.51 for the near end of the interval
+```
+
+A hidden cause that makes both opting in and renewing 1.7 times as likely could explain the whole lift; a weaker one could not. This says how strong it would have to be, not whether it exists. It is given for conversions.
+
+| Option | Values | Default |
+|---|---|---|
+| `adjust` | the columns; text is a category | required |
+| `method` | `"iptw"` weights people by how likely their choice was; `"aipw"` also models the outcome, and is right if either model is; `"dml"` answers mostly for the undecided; `"unadjusted"` shows the raw difference | `"iptw"` |
+| `min_overlap`, `trim` | the smallest chance of either choice; below it the call is refused, or with `trim=True` those people are left out and the answer is about the rest | `0.01`, `False` |
+| `max_imbalance` | refuse if a column still differs by more, in standard deviations | noted above 0.1 |
+| `missing` | an empty column: `"refuse"`, `"indicator"`, `"pattern"`, `"skip"`, `"model"` | `"refuse"` |
+| `propensity`, `outcome`, `folds` | your own models, with `fit` and `predict`; the parts used to keep them honest | logistic, linear, 5 |
+| `cluster` | the column of people who are not independent | |

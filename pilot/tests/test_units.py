@@ -102,7 +102,7 @@ EXAMPLES = {
     },
     "covariate": {
         "one number": Example(incr.mean("y", covariate="before")),
-        "one number, a ratio": Example(incr.ratio("y", "w", covariate="w", name="r")),
+        "one number, a ratio": Example(incr.ratio("y", "w", covariate="before", name="r")),
         "several": Example(incr.mean("y", covariate=["before", "plan"])),
         "a category, a ratio": Example(incr.ratio("y", "w", covariate="plan", name="r")),
     },
@@ -236,7 +236,7 @@ def test_a_selected_row_opens_the_end_it_was_not_tested_at(cell, made_of, ends):
 
 
 def test_an_effect_has_its_standard_error_or_a_stated_reason(cell, made_of):
-    """What `lift_se` and `diff_se` of a result are filled from."""
+    """What `log_lift_se` and `diff_se` of a result are filled from."""
     row = cell.cut(Test(0.05))
     lacks = {name for name in ("lift", "diff") if not getattr(getattr(row, name), "se", None)}
     assert lacks == made_of.no_error.keys()
@@ -246,7 +246,7 @@ def test_a_look_has_no_standard_error():
     """Its ends come from a boundary that holds at every look, for the lift alone."""
     halves = incr.Randomized(allocation={"a": 0.5, "b": 0.5}, scheme="independent")
     given = {"arm": "arm", "control": "a", "unit": "id", "exposed": "id", "design": halves}
-    plan = incr.Sequential(method="asymptotic")
+    plan = incr.Sequential(method="asymptotic", expected_units=600)
     row = incr.analyze(TABLE, metrics=[incr.mean("y")], sequential=plan, **given).rows[0]
     assert row.lift_lower < row.lift < row.lift_upper
-    assert (row.lift_se, row.diff, row.diff_se, row.se) == (None,) * 4
+    assert (row.log_lift_se, row.diff, row.diff_se, row.se) == (None,) * 4

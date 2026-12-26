@@ -7,7 +7,7 @@ from incr.dashboard.charts import Line, over_days
 from incr.dashboard.effects import definition
 from incr.dashboard.layout import Page, Section, csv_link, legend
 from incr.dashboard.markup import Html, facts, folded, h, joined, listed, table
-from incr.dashboard.text import PERCENT, PLAIN, Format, between, count, listing, p_text
+from incr.dashboard.text import PERCENT, PLAIN, Format, between, confidence, count, listing, p_text
 from incr.dashboard.views import SHARES
 
 CHECKS = {
@@ -71,7 +71,8 @@ def _share_drawing(page: Page, rows: Sequence) -> Html:
     drawing, _ = over_days(
         dates, lines, PERCENT.tick, across=[(share, "margin") for share in planned]
     )
-    text = "Each arm's share of all units up to a day, with a 95% band for that day alone. "
+    level = confidence(rows[0].confidence)
+    text = f"Each arm's share of all units up to a day, with its {level} band for that day alone. "
     text += "Dashed: the planned shares. " if planned else ""
     text += "The bands test nothing."
     head = ["Day", "Arm", "New units", "Units so far", "Share", "Band"]
@@ -90,10 +91,14 @@ def _share_drawing(page: Page, rows: Sequence) -> Html:
     return h("figure", h("figcaption", text), legend(lines), drawing, table_of)
 
 
+def check_name(one: object) -> str:
+    """What was asked, and of which metric or source."""
+    about = one.metric or one.feed
+    return CHECKS.get(one.check, one.check) + (f": {about}" if about else "")
+
+
 def _checked(one: object) -> list[object]:
     """A check and what it found, in words."""
-    about = one.metric or one.feed
-    name = CHECKS.get(one.check, one.check) + (f": {about}" if about else "")
     said = {
         "consistent": "In order.",
         "mismatch": "Out of order.",
@@ -108,7 +113,7 @@ def _checked(one: object) -> list[object]:
         for key, value in one.details.items()
     ]
     parts = [said, why and f"{why[0].upper()}{why[1:]}.", "; ".join(held) or None]
-    return [name, " ".join(filter(None, parts))]
+    return [check_name(one), " ".join(filter(None, parts))]
 
 
 def _detail(value: object, form: Format) -> str:

@@ -21,7 +21,15 @@ from incr.compare import UNRELIABLE
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.numerics import critical, lift_interval
-from incr.planning import Plan, Request, arm_sizes, pilot_table, plan_for, refuse_effect
+from incr.planning import (
+    Plan,
+    Request,
+    arm_sizes,
+    pilot_table,
+    plan_for,
+    refuse_effect,
+    taking_part,
+)
 from incr.spec import Spec
 from incr.summary import Summary
 
@@ -35,13 +43,17 @@ def check(spec: Spec) -> None:
     """Refuse what no quantile's row can be given for (§7)."""
     metric = next(metric for metric in spec.metrics if metric.kind == "quantile")
     left_out = f"without {written(metric)}"
+    by_segment = "without by=, in one call per segment: data=<its rows>"
+    by_day = "without trend=, in one call per day: data=<the rows up to it>"
     faults = [
-        (name, getattr(spec, name), f"without {name}=", reason)
-        for name, reason in (
-            ("by", "a quantile has no rows by segment"),
-            ("trend", "a quantile has no rows by day"),
-            ("sequential", "a quantile is read once, at the end"),
-        )
+        ("by", spec.by, by_segment, "a percentile by segment is not built yet"),
+        ("trend", spec.trend, by_day, "a percentile by day is not built yet"),
+        (
+            "sequential",
+            spec.sequential,
+            "without sequential=",
+            "a quantile is read once, at the end",
+        ),
     ]
     if spec.alternative != "two-sided":
         reason = "a quantile's interval is two-sided"
@@ -310,7 +322,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
         _refuse_pilot(metric.name, "control needs two or more units with a value")
     if reason := Sample(values, metric.q).width(0.05).reason:
         _refuse_pilot(metric.name, REASONS[reason])
-    return QuantileBaseline(metric.q, values)
+    return QuantileBaseline(metric.q, values, **taking_part(data, spec, control))
 
 
 def solve(request: Request) -> Plan:

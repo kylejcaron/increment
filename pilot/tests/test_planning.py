@@ -4,8 +4,10 @@ import math
 import pickle
 import sys
 from dataclasses import replace
+from datetime import datetime
 from types import ModuleType, SimpleNamespace
 
+import ibis
 import incr
 import numpy as np
 import polars as pl
@@ -328,6 +330,78 @@ def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
         assert Baseline.from_data(data, metric, **arms) == found
 
 
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+@pytest.mark.parametrize(
+    ("metric", "options"),
+    [
+        (incr.mean("y"), {}),
+        (incr.mean("y", covariate="x"), {"arm": "arm", "control": "control"}),
+        (incr.ratio("y", "w"), {"arm": "arm", "control": "a"}),
+        (incr.conversion("won"), {}),
+        (incr.quantile("y", 0.5), {"arm": "arm", "control": "b"}),
+        (incr.quantile("y", 0.5), {}),
+        (incr.mean("y"), {"design": incr.Randomized(cluster="store")}),
+        (
+            incr.mean("y"),
+            {"arm": "two", "control": "no", "design": incr.Encouragement(uptake="took")},
+        ),
+    ],
+)
+def test_a_table_in_a_warehouse_gives_the_baseline_of_its_rows(metric, options, pilot):
+    row = pl.int_range(pl.len())
+    pilot = pilot.with_columns(
+        two=pl.when(row % 2 == 0).then(pl.lit("yes")).otherwise(pl.lit("no")), took=row % 4 != 1
+    )
+    stored = ibis.duckdb.connect().create_table("pilot", pilot.to_arrow())
+    found = Baseline.from_data(stored, metric, **options)
+    expected = Baseline.from_data(pilot, metric, **options)
+    lift = {"n_control": 5000}
+    assert incr.mde(found, **lift).lift == pytest.approx(incr.mde(expected, **lift).lift, rel=1e-9)
+    assert found.eligible == expected.eligible == 1.0
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_log_with_a_trigger_gives_the_baseline_of_the_units_it_picks(pilot):
+    """Sizes count assigned units; what is measured is those whose trigger fired."""
+    units = pilot.with_columns(
+        id=pl.int_range(pl.len()),
+        shop=pl.format("{}{}", "arm", "store"),
+        seen=pl.int_range(pl.len()) % 5 < 2,
+        at=datetime(2025, 3, 1),
+    )
+    some = units.filter("seen")
+    con = ibis.duckdb.connect()
+    log = con.create_table("log", units.select("id", "arm", "shop", "at").to_arrow())
+    shown = con.create_table("shown", some.select("id", ts=datetime(2025, 3, 2)).to_arrow())
+    paid = con.create_table("paid", some.select("id", "y", ts=datetime(2025, 3, 3)).to_arrow())
+    data = incr.Exposures(
+        log,
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-09",
+        measures={"y": incr.measure.total(incr.measure.Events(paid, time="ts"), "y")},
+        trigger=incr.measure.occurred(incr.measure.Events(shown, time="ts")),
+    )
+    mean, median, by_shop = incr.mean("y"), incr.quantile("y", 0.5), incr.Randomized(cluster="shop")
+    control, picked = (one.filter(arm="control") for one in (units, some))
+    share = len(picked) / len(control)
+    for metric, design in ((mean, None), (median, None), (mean, by_shop)):
+        found = Baseline.from_data(data, metric, control="control", design=design)
+        alone = Baseline.from_data(some, metric, arm="arm", control="control", design=design)
+        assert found.eligible == pytest.approx(share)
+        assigned, analysed = (incr.sample_size(one, lift=0.5).n_control for one in (found, alone))
+        assert assigned * share == pytest.approx(analysed, abs=2)
+    shops, picked_in = control["shop"].n_unique(), picked["shop"].n_unique()
+    assert (found.cluster_size, found.clusters_eligible) == pytest.approx(
+        (len(control) / shops, picked_in / shops)
+    )
+    given = {"control": "control"}
+    summary = incr.summarize(data, metrics=[mean], **given)
+    assert Baseline.from_data(summary, mean, **given) == Baseline.from_data(data, mean, **given)
+
+
 def test_a_baseline_from_clusters(pilot):
     design = incr.Randomized(cluster="store")
     found = Baseline.from_data(pilot, incr.mean("y"), design=design)
@@ -390,7 +464,8 @@ def size(baseline=SPEND, *spec, lift=0.05, **options):
         (lambda: size(alternative="less"), InvalidArgument, "lift", "below 0"),
         (lambda: size(RATE, lift=0.2500001), OutOfRange, "lift", "at most 0.25"),
         (lambda: size(lift=None), InvalidArgument, "lift", "lift="),
-        (lambda: size(lift=None, diff=2.0), Unsupported, "diff", "lift=0.1"),
+        (lambda: size(diff=2.0), InvalidArgument, "lift", "without diff="),
+        (lambda: size(lift=None, diff=-20.0), OutOfRange, "diff", "above -20"),
         (lambda: size(allocation={"a": 1, "b": 1}), InvalidArgument, "allocation", "'control'"),
         (lambda: size(SPEND, SPEC), InvalidArgument, "metric", "'y'"),
         (lambda: size(SPEND, SPEC, metric="q"), InvalidArgument, "metric", "'y'"),
@@ -441,3 +516,21 @@ def test_a_rate_may_reach_one_and_a_plan_prints_as_one_line():
         "alpha=0.05, alternative='two-sided')"
     )
     assert isinstance(size(), Plan)
+
+
+def test_an_effect_can_be_given_in_the_metrics_units():
+    assert incr.sample_size(SPEND, diff=-1.0) == incr.sample_size(SPEND, lift=-0.05)
+    assert incr.power(SPEND, diff=0.5, n_control=900) == incr.power(
+        SPEND, lift=0.025, n_control=900
+    )
+    for percent in range(1, 100):  # up to a rate of 1 exactly, however the quotient rounds
+        rate = Baseline.conversion(percent / 100)
+        assert incr.power(rate, diff=(100 - percent) / 100, n_control=30).power <= 1.0
+
+
+def test_a_baseline_prints_what_a_user_would_type():
+    assert repr(Baseline.mean(16.692, 16.97, rho=0.5)) == "Baseline(mean=16.692, sd=16.97, rho=0.5)"
+    assert repr(Baseline.conversion(0.0012)) == "Baseline(rate=0.0012)"
+    assert "icc=0.1, cluster_size_cv=0.5" in repr(CLUSTERS)
+    raised_rate = Baseline.from_data(pl.DataFrame({"won": [0, 1, 0, 0]}), incr.conversion("won"))
+    assert repr(raised_rate).startswith("Baseline(rate=0.25, sd=")

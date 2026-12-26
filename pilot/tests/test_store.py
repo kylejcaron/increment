@@ -91,7 +91,7 @@ def test_history_is_one_row_of_every_run_that_has_it(store):
     assert seen["saved"].is_sorted() and seen["saved"].dtype == pl.Datetime("us", "UTC")
     full = store.history("checkout", metric="y", arm="b", detail="full")
     assert full["treatment"].to_list() == pytest.approx([12.0, 13.0, 14.0])
-    assert {"lift_se", "df", "p_value"} <= set(full.columns)
+    assert {"log_lift_se", "df", "p_value"} <= set(full.columns)
     assert len(store.history("checkout")) == 7
 
 

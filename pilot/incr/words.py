@@ -2,7 +2,7 @@
 
 from difflib import get_close_matches
 
-from incr import cells, errors, sample_ratio
+from incr import _units, cells, errors, sample_ratio
 from incr.errors import refuse
 
 FINDINGS = {
@@ -17,6 +17,21 @@ FINDINGS = {
     "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
     "consistent": "the arm sizes fit the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares",
+}
+# What the answers of other calls conclude: `incr.health`, `.heterogeneity`, `.targeting`.
+ELSEWHERE = {
+    "described": "nothing was tested: this is what was seen",
+    "warning": "something is there that should not be",
+    "not_asked": "nothing you declared raises the question",
+    "differs": "the effect is not the same in all segments, by more than chance explains",
+    "gains": "a rollout to the chosen segments is worth more than it costs, and at least one of them "
+    "very likely gains",
+    "expected_gain": "a rollout is worth more than it costs on average, but no segment is shown to "
+    "gain, and without any effect this comes up about half of the time",
+    "no_gain": "no gain over the cost is expected, once the luck of choosing is taken out",
+    "confirmed": "units ranked higher do gain more",
+    "target": "treat the units ranked highest: the ranking is confirmed",
+    "treat_alike": "the ranking is not confirmed, so treat all units the same",
 }
 VERDICTS = {
     "pass": "every primary metric and guardrail is shown to be as declared, and the arm sizes fit",
@@ -70,7 +85,10 @@ ADVICE = {
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,
     "covariate_imbalance": "Check the assignment, and that the covariate was measured before it.",
+    "near_weak_first_stage": "Decide on the effect of the encouragement itself, the row 'itt'.",
     "covariate_widens": "Leave the covariate out next time, not after seeing this result.",
+    "adjusted_small_arm": "Read a result near the edge as inconclusive.",
+    "adjusted_small_counts": "Compare without covariate=: such counts are then tested exactly.",
     "missing_differs_by_arm": "Find out why: the treatment may decide who is measured.",
     "small_segments": "Read these segments as rough.",
     "small_days": "Read these days as rough.",
@@ -104,7 +122,7 @@ ADVICE = {
 def _vocabulary() -> dict[str, str]:
     """Every code and its sentence. A code of several tables has the first one's here."""
     refusals = {code: text for code, (_, text) in errors.CODES.items()}
-    results = FINDINGS | VERDICTS | cells.METHODS | cells.NOTES | sample_ratio.REASONS
+    results = FINDINGS | ELSEWHERE | VERDICTS | cells.METHODS | cells.NOTES | sample_ratio.REASONS
     return refusals | results | cells.DECISION_REASONS | cells.REASONS
 
 
@@ -112,9 +130,11 @@ def explain(code: str) -> str:
     """What a code means in one sentence, and what to do about it where something can be done.
 
     It knows the codes of an `analyze` result (reasons, notes, findings, methods, the decision and
-    the arm sizes) and of refusals. Other answers, such as `incr.overlap`'s, print their own.
+    the arm sizes), of refusals, and of the answers of `incr.health`, `incr.overlap` and the like.
     """
     known = _vocabulary()
+    if isinstance(code, str) and code not in known:  # only then, as it loads every unit
+        known = _units.vocabularies() | known
     if not isinstance(code, str) or code not in known:
         near = tuple(get_close_matches(str(code), known, n=3, cutoff=0.6)) or None
         route = " or ".join(f"incr.explain({one!r})" for one in near or ("<a code of a result>",))

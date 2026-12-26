@@ -475,7 +475,7 @@ def refuse_conflicting(said: Exposures, fact: Mapping[str, object]) -> None:
     if said.conflicting == "refuse" and (fact["mixed"] or fact["unassigned"]):
         details = {name: int(fact[name] or 0) for name in ("mixed", "unassigned")}
         code = "varying_unit" if fact["mixed"] else "missing_values"
-        route = "conflicting='leave_out' or exposures with one arm for every unit"
+        route = "conflicting='skip' or exposures with one arm for every unit"
         reason = "units have rows of two arms" if fact["mixed"] else "units have no arm"
         refuse(code, field="arm", value=said.arm, route=route, reason=reason, details=details)
 
@@ -488,9 +488,19 @@ def refuse_gaps(measure: Measure, name: str, rows: int) -> None:
         refuse("missing_values", field="measures", value=name, route=route, details=details)
 
 
-def unit_table(said: Exposures, keep: Iterable[str]) -> object:
+def unit_table(said: Exposures, keep: Iterable[str], design: object) -> object:
     """The table behind `Exposures.units`, its columns under the user's names."""
-    found = Units(said, (*said.measures, *keep))
+    named = (getattr(design, "cluster", None), *(getattr(design, "adjust", None) or ()))
+    keep = [*keep, *(name for name in named if name and name != DAY)]
+    uptake = getattr(design, "uptake", None)
+    if uptake is not None and uptake not in said.measures:
+        keep.append(uptake)
+        uptake = None
+    found = Units(
+        said,
+        (*said.measures, *keep),
+        uptake=uptake and (uptake, getattr(design, "uptake_days", None)),
+    )
     units = found.table.filter(found.table.counted)
     gaps = [name for name in said.measures if f"gaps_{name}" in units.columns]
     if gaps or said.conflicting == "refuse":

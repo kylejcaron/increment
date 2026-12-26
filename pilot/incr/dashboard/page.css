@@ -28,7 +28,7 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 header, main { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem; }
 header > p { margin: 0 0 .75rem; color: var(--quiet); }
@@ -67,11 +67,12 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--rule); text-align: left;
   vertical-align: top; }
 thead th { color: var(--quiet); font-size: .85rem; font-weight: 500; white-space: nowrap; }
-tbody th { font-weight: 600; overflow-wrap: anywhere; }
+tbody th { font-weight: 600; white-space: nowrap; }
 tbody th small { font-weight: 400; }
 .group th { padding-top: 1.5rem; color: var(--quiet); font-size: .9rem; }
-.effects tbody th { min-width: 9rem; }
+.effects tbody th { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
 .effects td:last-child { min-width: 11rem; }
+@media screen and (min-width: 60rem) { .effects td:nth-last-child(2) { white-space: nowrap; } }
 
 svg { display: block; }
 .forest { width: 200px; height: 24px; }
@@ -122,7 +123,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 }
 @media print {
   :root { color-scheme: light; }
-  body { font-size: 10pt; }
+  :root { font-size: 12px; }
+  .scroll { overflow: visible; }
+  .forest { width: 110px; height: auto; }
+  .effects td:last-child { min-width: 0; }
   nav, a[download] { display: none; }
   tr, figure, .headline { break-inside: avoid; }
   h2, h3, h4 { break-after: avoid; }

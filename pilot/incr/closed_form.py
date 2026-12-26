@@ -68,9 +68,12 @@ class Model:
     target: float = 0.8  # the power asked for
     share: float = 0.5  # treatment's, of the two arms
     fewest: int = 2  # analysed units an arm needs
-    chance: Callable[["Arms", float], float] | None = None
-    # The chance to reject at any of a plan's looks, from the arms and `Arms.away`; None: one test at
-    # the end. The searches need it to rise as the effect moves away from the null
+    chance: Callable[["Arms", Shift], float] | None = None
+    # The chance to reject at any of a plan's looks; None: one test at the end. The searches need it
+    # to rise with the arms, and as the shift moves away from the null
+    rising: bool = False
+    # Whether a larger decrease is always easier to find. By the log ratio it is not: past
+    # `Effects.peak` its own error grows faster than the effect
 
     @property
     def least(self) -> int:
@@ -114,6 +117,13 @@ class Model:
 def _written(value: float) -> Fraction:
     """A float's shortest decimal as an exact number: 0.1 is 1/10."""
     return Fraction(repr(float(value)))
+
+
+def lift_of(diff: float, average: float) -> float:
+    """A difference from the average as a lift, never above it: +0.4 on a rate of 0.6 is still 1."""
+    exact = _written(diff) / _written(average)
+    lift = float(exact)
+    return lift if _written(lift) <= exact else math.nextafter(lift, -math.inf)
 
 
 def _log_complement(log_share: float) -> float:
@@ -166,9 +176,9 @@ class Arms:
 
     def power(self, shift: Shift) -> float:
         """The chance that the test rejects."""
-        away = self.away(shift)
         if self.model.chance is not None:
-            return self.model.chance(self, away)
+            return self.model.chance(self, shift)
+        away = self.away(shift)
         return chance(away, self.model.test, self.df) if away else self.model.test.level
 
     def log_variance(self, log_ratio: float) -> float:
@@ -442,6 +452,8 @@ class Effects:
         Along a distance d the variance is A e^(rd) + B, and the peak d solves
         e^(rd) (rd - 2) = 2 B / A (§2.3.1), by Lambert's W.
         """
+        if self.model.rising:
+            return math.inf
         control, treatment = map(math.log, self.arms.analysed)
         if not self.model.rate:
             log_ratio = treatment - control + 2.0 * self.log_null

@@ -1,6 +1,7 @@
 """What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 
 from narwhals.dependencies import is_ibis_table
@@ -98,32 +99,31 @@ def _check_missing(metric: Metric, design: Schedule) -> None:
         refuse(code, field="missing", value="zero", route=call, reason=reason)
 
 
-def panel_of(data: object, design: Schedule, metrics: Iterable[Metric]) -> Panel:
-    """The data as a Panel, without forecasts, from memory or from a warehouse."""
-    if design.remote or is_ibis_table(data):
-        from incr.switchback.warehouse import query_panel  # Ibis takes most of a second to load
+def panel_of(data: object, design: Schedule, metrics: Sequence[Metric]) -> Panel:
+    """The data as a Panel, forecasts included, after every refusal of its schedule."""
+    source = outside = None
+    if is_ibis_table(data):
+        from incr.switchback.warehouse import gathered  # Ibis takes most of a second to load
 
-        return query_panel(data, design, metrics)
-    return read_panel(data, design, metrics)
+        data, metrics, source, outside = gathered(data, design, metrics)
+    panel = read_panel(data, design, metrics)
+    admit(panel)
+    panel = replace(panel, source=source, outside=outside or panel.outside)
+    return with_forecasts(panel, data, design)
 
 
 def reduced(data: object, metric: Metric, spec: Spec) -> Panel:
     """A pilot reduced to one metric's exact period values, after every refusal of its data."""
-    return _admitted(data, spec, (metric,))
-
-
-def _admitted(data: object, spec: Spec, metrics: tuple[Metric, ...]) -> Panel:
     spec.names()  # refuses a column declared twice, or a call without a metric
-    panel = panel_of(data, spec.design, metrics)
-    admit(panel)
-    return panel if is_ibis_table(data) else with_forecasts(panel, data, spec.design)
+    return panel_of(data, spec.design, (metric,))
 
 
 def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     """The table on its schedule, with every estimate made: a number no float holds is refused
     here, before any test.
     """
-    panel = _admitted(data, spec, spec.metrics)
+    spec.names()  # refuses a column declared twice, or a call without a metric
+    panel = panel_of(data, spec.design, spec.metrics)
     law = panel.law
     found = {
         (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
@@ -172,9 +172,12 @@ def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
     for arm in panel.law.treatments:
         one = estimates[metric.name, arm]
         lacks = [name for name in (panel.law.control, arm) if name in measure.unobserved]
-        notes = tuple(row.gap_note(metric.name, name, measure.unobserved[name]) for name in lacks)
+        units = len(panel.units)
+        notes = [row.gap_note(metric, name, measure.unobserved[name], units) for name in lacks]
+        if one.reason is None:
+            notes += row.few_events(panel, measure, arm)
         cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
-        found.append(Cell(Key(metric.name, arm), cut, notes=notes))
+        found.append(Cell(Key(metric.name, arm), cut, notes=tuple(notes)))
     return found
 
 

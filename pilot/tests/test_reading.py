@@ -1,10 +1,12 @@
 """What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
 
 import json
+from dataclasses import replace
 from datetime import date
 from functools import reduce
 from operator import add
 
+import ibis
 import incr
 import numpy as np
 import polars as pl
@@ -261,18 +263,34 @@ def test_values_missing_more_in_one_arm_are_noted():
     table = big().with_columns(pl.col("w").cast(float))
     lost = {"arm": pl.col("arm") == "t", "both": pl.lit(value=True)}
     tenth = pl.col("user") % 10 == 0
-    for where, codes in (("arm", ["missing_differs_by_arm"]), ("both", [])):
+    for where, code in (("arm", "missing_differs_by_arm"), ("both", "values_skipped")):
         gap = table.with_columns(y=pl.when(~(tenth & lost[where])).then("y"))
         for data in (gap, summary_of(gap, spec(mean("y", missing="skip")))):
             found = read(data, spec(mean("y", missing="skip")))
-            assert [note.code for note in found.notes] == codes
-            for note in found.notes:
-                gone, units = note.details["missing"], note.details["units"]
-                split = [[gone[arm], units[arm] - gone[arm]] for arm in units]
-                chance = stats.chi2_contingency(split, correction=False).pvalue
-                assert note.details["p_value"] == pytest.approx(chance, rel=1e-9, abs=0.0)
+            (note,) = found.notes
+            assert note.code == code
+            gone, units = note.details["missing"], note.details["units"]
+            assert all(
+                f"{gone[arm]:,} of {units[arm]:,} in {arm!r}" in note.message for arm in units
+            )
+            split = [[gone[arm], units[arm] - gone[arm]] for arm in units]
+            chance = stats.chi2_contingency(split, correction=False).pvalue
+            assert note.details["p_value"] == pytest.approx(chance, rel=1e-9, abs=0.0)
     few = table.with_columns(y=pl.when(arm="c").then("y"))
-    assert not read(few.head(12), spec(mean("y", missing="skip"))).notes  # too few to tell
+    (note,) = read(few.head(12), spec(mean("y", missing="skip"))).notes
+    assert note.code == "values_skipped"  # too few to tell whether the arms differ
+    assert not read(table, spec(mean("y", missing="skip"))).notes  # nobody is left out
+    zero = spec(mean("y", missing="zero"))
+    assert not read(few, zero).notes and not read(summary_of(few, zero), zero).notes
+    # In clusters the units are counted, and not the clusters.
+    store = pl.format("{}{}", "arm", pl.col("user") // 5)
+    stores = table.with_columns(user=store, y=pl.when(pl.col("user") % 7 != 0).then("y"))
+    chosen = spec(mean("y", missing="skip"), design=Randomized(cluster="user"))
+    lone = stores.filter(pl.col("y").is_null()).group_by("arm").len().rows()
+    for data in (stores, summary_of(stores, chosen)):
+        (note,) = read(data, chosen).notes
+        assert (note.code, note.details["missing"]) == ("values_skipped", dict(lone))
+        assert note.details["units"] == dict(stores.group_by("arm").len().rows())
     filled = mean("spend", missing="zero", covariate="past", covariate_missing="zero")
     (note,) = read(USERS, spec(filled)).notes
     assert (note.code, note.details["filled"]) == ("covariate_filled", {"c": 0, "t": 1})
@@ -304,7 +322,7 @@ LOOK = spec(
     unit="user",
     exposed="day",
     design=SCHEDULED,
-    sequential=Sequential(method="asymptotic"),
+    sequential=Sequential(method="asymptotic", expected_units=600),
 )
 MANY = pl.concat([USERS.with_columns(user=pl.col("user") + f"@{n}") for n in range(4)])
 # Each fault: the data and the spec, the code and field of its refusal, and the route followed.
@@ -385,17 +403,23 @@ FAULTS = {
         "metrics",
         (USERS, spec(mean("spend", missing="skip"))),
     ),
+    "a gap in a covariate": (
+        (USERS, spec(mean("store", covariate="past"))),
+        "missing_values",
+        "covariate",
+        (USERS, spec(mean("store", covariate="past", covariate_missing="mean"))),
+    ),
     "a date for a covariate": (
         (USERS, spec(mean("store", covariate="day"))),
         "not_numeric",
         "metrics",
-        (USERS, spec(mean("store", covariate="store"))),
+        (USERS, spec(mean("store", covariate="past", covariate_missing="mean"))),
     ),
     "a category without its units": (
         (USERS, spec(mean("store", covariate="plan"))),
         "unsupported",
         "metrics",
-        (USERS, spec(mean("store", covariate="store"))),
+        (USERS, spec(mean("store", covariate="past", covariate_missing="mean"))),
     ),
     "not binary": (
         (USERS, spec(conversion("store"))),
@@ -442,14 +466,12 @@ def test_a_fault_is_refused_and_its_route_works(fault):
     assert read(*followed).moments
 
 
-def test_a_gap_in_a_covariate_costs_the_sums_of_its_metric_alone():
-    gapped = mean("store", covariate="past", name="gapped")
-    held = read(USERS, spec(gapped, mean("store"))).moments
-    assert np.isnan(held[Slice("gapped", "t")].ref[1])
-    assert held[Slice("store", "t")].ref == held[Slice("gapped", "t")].ref[:1]
-    nothing = mean("store", covariate="past", covariate_missing="mean")
-    found = read(changed(past=[None] * 6), spec(nothing))
-    assert np.isnan(found.moments[Slice("store", "t")].ref[1]) and not found.notes
+def test_a_covariate_without_a_value_costs_the_sums_of_its_metric_alone():
+    empty = mean("store", covariate="past", covariate_missing="mean", name="empty")
+    found = read(changed(past=[None] * 6), spec(empty, mean("store")))
+    held = found.moments
+    assert np.isnan(held[Slice("empty", "t")].ref[1]) and not found.notes
+    assert held[Slice("store", "t")].ref == held[Slice("empty", "t")].ref[:1]
 
 
 @pytest.mark.parametrize("control", ["c", 73])
@@ -627,7 +649,6 @@ BOUGHT = USERS.with_columns(k=pl.col("bought").fill_null(value=False))
 
 def warehouse():
     """Exposures and events in a warehouse, whose summary holds days."""
-    ibis = pytest.importorskip("ibis")
     con, on = ibis.duckdb.connect(), pl.date(2025, 1, 1) + pl.duration(days=pl.col("n") % 3)
     users = pl.DataFrame({"n": range(200)}).with_columns(user=pl.format("person-{}", "n"), at=on)
     users = users.with_columns(arm=pl.col("n") % 2, plan=pl.format("p{}", pl.col("n") % 5 % 2))
@@ -659,8 +680,13 @@ SUMMARIES = {
     "clusters": (lambda: summary_of(BOUGHT, spec(Y, design=STORES)), {"design": STORES}),
     "limits": (lambda: summary_of(BOUGHT, spec(mean("store", cap=3, floor=2))), {}),
     "uptake": (lambda: summary_of(BOUGHT, spec(Y, design=ENCOURAGED)), {"design": ENCOURAGED}),
-    "a gap in a covariate": (
-        lambda: summary_of(BOUGHT, spec(mean("store", covariate="past"), Y)),
+    "a covariate without a value": (
+        lambda: summary_of(
+            BOUGHT.with_columns(past=pl.lit(None, dtype=pl.Float64)),
+            spec(
+                mean("store", covariate="past", covariate_missing="mean"), mean("store", name="n")
+            ),
+        ),
         {},
     ),
     "your own": (
@@ -677,6 +703,7 @@ SUMMARIES = {
 }
 
 
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 @pytest.mark.parametrize("kind", SUMMARIES)
 def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
     make, given = SUMMARIES[kind]
@@ -688,6 +715,40 @@ def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
     assert [note.code for note in found.notes] == [note.code for note in wanted.notes]
     written = (tmp_path / "saved").read_text()
     assert "person-" not in written and not any(f'"{unit}"' in written for unit in USERS["user"])
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_units_left_out_are_counted_among_the_triggered_ones():
+    data = warehouse()
+    events = data.measures["spent"].events
+    late = incr.measure.total(events, "amount", days=6, missing="zero")
+    many = incr.measure.occurred(events, where=ibis._.amount > 6.0)
+    data = replace(data, measures={"late": late}, trigger=many)
+    found = incr.analyze(data, metrics=[mean("late")], control=0)
+    (note,) = (note for note in found.notes if note.code == "values_skipped")
+    fired = [n for n in range(200) if n * 7 % 11 + 1 > 6]
+    # Exposed on 3 January or later, six days are not over by the 8th.
+    gone = [n for n in fired if n % 3 == 2]
+    for name, held in (("units", fired), ("missing", gone)):
+        assert note.details[name] == {str(arm): sum(n % 2 == arm for n in held) for arm in (0, 1)}
+    daily = incr.analyze(data, metrics=[mean("late")], control=0, trend="daily")
+    assert "values_skipped" not in {note.code for note in daily.notes}  # they count on their days
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_summary_prints_what_it_holds_and_no_sums():
+    split = SUMMARIES["by segment"][0]()
+    assert (
+        repr(split)
+        == "Summary(past, spend/visits, k; c 3 units, t 3 units; also by plan; also by store)"
+    )
+    stores = SUMMARIES["clusters"][0]()
+    assert repr(stores) == "Summary(past; c 3 units in 2 clusters, t 3 units in 2 clusters)"
+    own = Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD])
+    assert repr(own) == "Summary(y; c 500 units with a value, t 520 units with a value)"
+    assert repr(of_days()) == "Summary(spent; 0 100 units, 1 100 units; also cumulative by day)"
+    many = summary_of(MANY, spec(*(mean("store", name=f"m{at}") for at in range(21)), arm="user"))
+    assert repr(many) == "Summary(21 metrics; 24 arms)"
 
 
 def test_saved_parts_add_up(tmp_path):

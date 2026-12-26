@@ -1,0 +1,40 @@
+# Summaries: when you have totals, not users
+
+If someone else computed the averages, pass them. A mean needs `n`, `mean` and `sd` (of the users, not of the average); a conversion needs `n` and `successes`.
+
+```python
+stats = pl.DataFrame({
+    "metric": ["revenue", "revenue", "purchased", "purchased"],
+    "arm": ["control", "treatment"] * 2,
+    "n": [10_084, 9_916] * 2,
+    "mean": [16.24, 17.15, None, None], "sd": [16.8, 17.1, None, None],
+    "successes": [None, None, 7051, 7082],
+})
+summary = incr.Summary.from_stats(stats, metrics=[incr.mean("revenue"), incr.conversion("purchased")],
+                                  enrolled={"control": 10_084, "treatment": 9_916})
+incr.analyze(summary, control="control")
+```
+```text
+metric     arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
+revenue    treatment  16.2400  17.1500    0.0560  0.0267        0.0862        lift   0.95        0.000148  higher   null
+purchased  treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher   null
+```
+
+`enrolled` is how many users each arm was given, also those without a value: without it the arm sizes cannot be checked, and nothing can `pass`.
+
+**Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. It serves the overall reading and each split you name:
+
+```python
+spec = incr.Spec(arm="variant", control="control", metrics=[incr.mean("revenue")])
+summary = incr.summarize(df, spec, by=["country"])
+summary.save("checkout.summary")                                    # no user's id is in it
+incr.analyze(incr.load("checkout.summary"), spec.replace(by="country"))
+```
+```text
+metric   segment  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
+revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        lift   0.95        0.03     higher   null
+revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        lift   0.95        0.0464   higher   null
+revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift   0.95        0.0132   higher   null
+```
+
+Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own, several covariates and looks need every user, and a summary refuses them.

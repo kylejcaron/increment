@@ -2,42 +2,44 @@
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import ClassVar
 
 import numpy as np
 
-from incr.errors import check_number
+from incr.errors import check_fraction, check_number
 from incr.metrics import Metric
 from incr.numerics import scaled_root
 from incr.planning import raised
 from incr.spec import Spec
 from incr.switchback.declare import LAWS, Declared, named
 from incr.switchback.estimate import estimate, replicates, window_spreads
-from incr.switchback.planning import pilot
-from incr.switchback.planning.closed import Orders, Windows
+from incr.switchback.numeric import Exact
+from incr.switchback.planning.closed import Noise, Orders, Windows
 from incr.switchback.planning.unusable import CONTROL, check_size
+from incr.switchback.schedule import unsupported_positions
 from incr.switchback.types import Law, Measure, Panel, refuse
 
+LAW_WORDS = {"bernoulli_window": "coin per window", "fixed_count": "fixed count"}
 ByArm = float | Mapping[str, float]  # one number for every treatment arm, or arm -> number
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class Baseline:
     """How a metric varies over a switchback under one law, before the experiment.
 
     `incr.Baseline.from_data(pilot, metric, design=schedule)` reads one from a pilot, and
-    `windows`, `orders`, `conversion` and `from_history` make one without.
+    `windows`, `orders`, `conversion` and `from_history` make one without. The variance of a coin's
+    windows is raised a little, for the number it comes from; that of paired orders and of a fixed
+    count is taken as measured, and a plan from a small pilot says how far off that can be.
     """
 
     law: Law
-    spreads: Mapping[str, Orders | Windows] = field(default_factory=dict)
-    # treatment arm -> what the formula needs; empty: there is none, and studies are simulated
-    simulated: pilot.Pilot | None = field(default=None, repr=False)  # what those are drawn from
+    spreads: Mapping[str, Orders | Windows]  # treatment arm -> what the formula needs
     units: int | None = None  # that share the schedule; None: each draws its own, or not known
-    cycles: int | None = None  # that each unit ran, where its noise is known for so many only
-    metric: Metric | None = field(default=None, repr=False)  # the pilot's; None: typed
+    cycles: int | None = None  # that each unit ran, where the noise is known for so many only
+    metric: Metric | None = None  # the pilot's; None: typed
 
     kind: ClassVar[str] = "switchback"
 
@@ -45,6 +47,16 @@ class Baseline:
     def treatments(self) -> tuple[str, ...]:
         """The treatment arms, which share the level of a primary metric."""
         return self.law.treatments
+
+    def __repr__(self) -> str:
+        """The numbers a planner knows the metric by; the rest are fields."""
+        what = LAW_WORDS.get(self.law.scheme, "paired orders")
+        what += f" of {self.metric.name!r}" if self.metric is not None else ""
+        arms = {arm: _described(spread) for arm, spread in self.spreads.items()}
+        texts = [f"{arm!r} {text}" if len(arms) > 1 else text for arm, text in arms.items()]
+        if self.law.shared:
+            texts.append(f"{self.units or 'all'} units on one schedule")
+        return f"Baseline({what}: {', '.join(texts)})"
 
     @classmethod
     def windows(
@@ -90,67 +102,68 @@ class Baseline:
         sd: float,
         *,
         cycles: int | None = None,
-        at: float = 0.0,
-        sd_weight: float | None = None,
-        correlation: float = 0.0,
         mean_control: float | None = None,
-        sd_control: float = 0.0,
-        effects: tuple[float, float] | None = None,
     ) -> "Baseline":
-        """Paired orders, from the standard deviation of the effect over units, each on its own.
+        """Paired orders, from how much treated less control differs when nothing is done.
 
-        For a shared schedule it is over cycles, each the effect over all units; otherwise `cycles`
-        says how many each unit ran. The rest matters when control does not run first half the time:
-        `at` is the effect when `sd` was measured, `sd_weight` the standard deviation of the units'
-        mean inverse-probability weights, which otherwise follows from the law, and `correlation`
-        that of the two. `mean_control` and `sd_control` are of the units' control averages, for
-        the lift, and `effects` is the range of effects this holds for.
+        `sd` is its standard deviation between units that each ran `cycles` cycles or, on a schedule
+        they share, between cycles, each averaged over the units. It is noise, not how much the
+        effect differs. With a control average the plan also gives the lift.
         """
         named_law = _law(law, "paired", "paired orders")
         if law.shared and cycles is not None:
-            reason = "each cycle of a shared schedule is one draw, and `sd` is over cycles"
-            refuse(
-                "conflicting_option",
-                field="cycles",
-                value=cycles,
-                route="without cycles=",
-                reason=reason,
-            )
+            route, reason = "without cycles=", "on a shared schedule `sd` is between cycles"
+            refuse("conflicting_option", field="cycles", value=cycles, route=route, reason=reason)
         if not law.shared:
             cycles = check_size(named_law, "cycles", cycles)
-        chance = law.probability
-        if sd_weight is None:
-            apart = abs(0.5 / chance - 0.5 / (1.0 - chance))
-            sd_weight = apart * math.sqrt(chance * (1.0 - chance) / (cycles or 1))
+        still = Fraction(_at_least("sd", sd, 0.0)) ** 2
+        if mean_control is not None:
+            mean_control = check_number("mean_control", mean_control, above=0.0)
         spread = Orders(
             shared=law.shared,
-            chance=chance,
-            sd=_at_least("sd", sd, 0.0),
-            sd_weight=_at_least("sd_weight", sd_weight, 0.0),
-            correlation=_at_least("correlation", correlation, -1.0, most=1.0),
-            at=check_number("at", at),
-            level=None
-            if mean_control is None
-            else check_number("mean_control", mean_control, above=0.0),
-            sd_level=_at_least("sd_control", sd_control, 0.0),
-            effects=None if effects is None else _range(effects, at),
+            noise=Noise(still, curve=(_order_weight(named_law) - 1) / (cycles or 1)),
+            chance=law.probability,
+            cycles=cycles,
+            level=mean_control,
         )
-        return cls(
-            law=named_law, spreads=dict.fromkeys(named_law.treatments, spread), cycles=cycles
-        )
+        spreads = dict.fromkeys(named_law.treatments, spread)
+        return cls(law=named_law, spreads=spreads, cycles=cycles)
 
     @classmethod
-    def conversion(cls, law: Declared, rate: float, *, units: int, cycles: int) -> "Baseline":
-        """The share of periods with a conversion, over as many units and cycles as you may run.
+    def conversion(cls, law: Declared, rate: float, *, units: int | None = None) -> "Baseline":
+        """The share of periods with a conversion, under paired orders or a fixed count.
 
-        Paired orders or a fixed count: these are sized by simulation.
+        Its noise follows from the rate, if periods convert independently of each other. Units that
+        share a schedule are averaged, so it takes how many they are.
         """
         named_law = _law(law, None, "")
-        units, cycles = (
-            check_size(named_law, *one) for one in (("units", units), ("cycles", cycles))
-        )
-        found = pilot.rate(named_law, units, cycles, rate)
-        return cls(law=named_law, simulated=found, units=units if law.shared else None)
+        rate = check_fraction("rate", rate, 0.1)
+        if law.shared:
+            units = check_size(named_law, "units", units)
+        elif units is not None:
+            route, reason = "without units=", "every unit draws its own schedule"
+            refuse("conflicting_option", field="units", value=units, route=route, reason=reason)
+        still = Fraction(rate) * (1 - Fraction(rate)) / (units or 1)
+        if named_law.coin:
+            route = f"incr.switchback.Baseline.windows(law, {math.sqrt(still):.4g})"
+            reason = "a coin is sized from the standard deviation of a window, which is this one"
+            refuse("unsupported", field="law", value=law.name, route=route, reason=reason)
+        spreads = {}
+        for arm in named_law.treatments:
+            control, treated, curve = _rate_parts(named_law, arm)
+            # Treated periods vary as (rate + effect) (1 - rate - effect).
+            tilt = treated * (1 - 2 * Fraction(rate)) / (units or 1)
+            noise = Noise((control + treated) * still, tilt, curve - treated / (units or 1))
+            spreads[arm] = Orders(
+                shared=law.shared,
+                noise=noise,
+                cycles=None if law.shared else 1,
+                by_cycle=None if law.shared else noise,
+                level=rate,
+                effects=(-rate, 1.0 - rate),
+                **_schedule(named_law, arm),
+            )
+        return cls(law=named_law, spreads=spreads, units=units)
 
     @classmethod
     def from_history(
@@ -182,6 +195,41 @@ class Baseline:
         return cls.windows(law, _past_sd(tops, bottoms, length, shared=law.shared))
 
 
+def _described(spread: Orders | Windows) -> str:
+    """Control's average, where it is known, and the noise of what is independent."""
+    level = "" if spread.level is None else f"control averages {spread.level:.4g}, "
+    if isinstance(spread, Orders):
+        repeat = "cycles"
+        if not spread.shared:
+            repeat = f"units of {spread.cycles} cycle{'s' * (spread.cycles != 1)}"
+        sd = scaled_root(spread.noise.still) if spread.noise.still else 0.0
+        return f"{level}treated less control varies by {sd:.4g} (sd) between {repeat}"
+    window = "window's mean" if spread.shared else "window"
+    return f"{level}sd of a {window} {spread.sd:.4g} in control and {spread.sd_treated:.4g} treated"
+
+
+def _order_weight(law: Law) -> Fraction:
+    """The mean square of a paired cycle's weight, one over twice the chance of its order."""
+    chance = Fraction(law.probability_ct)
+    return (1 / chance + 1 / (1 - chance)) / 4
+
+
+def _rate_parts(law: Law, arm: str) -> tuple[Fraction, Fraction, Fraction]:
+    """What a control and a treated period's variance count for in a cycle, and an effect's square."""
+    if law.paired:
+        weight = _order_weight(law)
+        return weight, weight, weight - 1
+    return Fraction(1, law.controls), Fraction(1, law.treated_periods[arm]), Fraction(0)
+
+
+def _schedule(law: Law, arm: str) -> dict[str, object]:
+    """What decides whether a schedule of paired orders or of a fixed count can be analysed."""
+    if law.paired:
+        return {"chance": law.probability_ct}
+    count = law.treated_periods[arm]
+    return {"periods": (law.controls, count, law.periods - law.controls - count)}
+
+
 # From a pilot (§1.3, §1.4)
 
 
@@ -191,64 +239,96 @@ def baseline(data: object, metric: Metric, spec: Spec) -> Baseline:
 
     panel = reduced(data, metric, spec)
     law, measure = panel.law, panel.measures[0]
-    known = {"law": law, "metric": metric, "units": len(panel.units) if law.shared else None}
-    by_formula = law.paired and measure.kind == "mean" and measure.covariate is None
-    if not (law.coin or by_formula):
-        return Baseline(simulated=pilot.untreated(panel), **known)
     if measure.covariate is not None:
         route = f"metric=incr.mean({metric.outcome!r}), whose size is enough for the adjusted one"
-        reason = "a forecast's gain is not known before the experiment"
-        refuse(
-            "unsupported", field="covariate", value=measure.covariate, route=route, reason=reason
-        )
+        reason, value = "a forecast's gain is not known before the experiment", measure.covariate
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    if measure.kind == "ratio" and not law.coin:
+        route = f"metric=incr.mean({metric.outcome!r})"
+        reason = "a ratio is sized under a coin per window only"
+        refuse("unsupported", field="metric", value=measure.name, route=route, reason=reason)
     if measure.unobserved:
         reason = "a step that counts was not measured"
         route = "data with every step that counts, or missing='zero' where no row means zero"
         refuse("missing_values", field="metric", value=measure.name, route=route, reason=reason)
-    if law.coin:
-        spreads = {arm: _windows(panel, measure, arm) for arm in law.treatments}
-        return Baseline(spreads=spreads, **known)
-    (arm,) = law.treatments
-    cycles = None if law.shared else panel.cycles
-    return Baseline(spreads={arm: _orders(panel, measure, arm)}, cycles=cycles, **known)
+    read = _windows if law.coin else _orders
+    return Baseline(
+        law=law,
+        spreads={arm: read(panel, measure, arm) for arm in law.treatments},
+        units=len(panel.units) if law.shared else None,
+        cycles=1 if panel.cycles == 1 and not law.shared else None,
+        metric=metric,
+    )
 
 
 def _orders(panel: Panel, measure: Measure, arm: str) -> Orders:
-    """The spread of the pilot's own contrasts, exactly (§1.3)."""
-    found = replicates(panel, measure, arm)
-    at, contrasts = _centred(found.contrasts)
-    _, weights = _centred(list(map(Fraction, found.weights)))
-    level, controls = _centred(found.controls)
+    """The spread of the pilot's own contrasts, exactly and as it was measured (§1.3)."""
+    law = panel.law
+    if len(law.treatments) > 1 and (positions := unsupported_positions(panel, arm)):
+        reason = f"at positions {positions} of the cycle this arm or control never ran"
+        route = "a pilot with every arm at every position"
+        refuse("unsupported_schedule", field="data", value=arm, route=route, reason=reason)
+    contrasts, weights, controls = replicates(panel, measure, arm)
+    repeats, by_cycle = len(contrasts), None
     try:
-        sd, sd_weight, sd_level = map(_sd, (contrasts, weights, controls))
-        at, level = float(at), float(level)
+        noise = _noise(contrasts, weights)
+        if not law.shared and panel.cycles > 1:
+            by_cycle = _noise(*_cycles_apart(panel, measure, arm), groups=repeats)
+        at, level = float(sum(contrasts) / repeats), float(sum(controls) / repeats)
+        scaled_root(noise.still or Fraction(1))
     except OverflowError:
         name, route = measure.name, f"data with {measure.name!r} divided by a power of ten"
         reason = "its effect or spread is past what a floating-point number can hold"
         refuse("not_representable", field="metric", value=name, route=route, reason=reason)
-    correlation = 0.0
-    if sd and sd_weight:
-        across = sum(map(Fraction.__mul__, contrasts, weights)) / (len(contrasts) - 1)
-        correlation = float(across / (Fraction(sd) * Fraction(sd_weight)))
+    limits = {}
+    if measure.kind == "conversion":
+        limits = {"effects": (-level, 1.0 - level)}
+        rate = (sum(contrasts) + sum(controls)) / repeats
+        noise = _with_rate(noise, law, arm, rate, len(panel.units) if law.shared else panel.cycles)
+        by_cycle = by_cycle and _with_rate(by_cycle, law, arm, rate, 1)
     return Orders(
-        shared=panel.law.shared,
-        chance=panel.law.probability_ct,
-        sd=sd,
-        sd_weight=sd_weight,
-        correlation=max(-1.0, min(1.0, correlation)),
+        shared=law.shared,
+        noise=noise,
         at=at,
+        cycles=None if law.shared else panel.cycles,
+        by_cycle=by_cycle,
         level=level if level > 0.0 else None,
-        sd_level=sd_level,
+        repeats=repeats,
+        **limits,
+        **_schedule(law, arm),
     )
 
 
-def _centred(values: Sequence[Fraction]) -> tuple[Fraction, list[Fraction]]:
-    mean = sum(values) / len(values)
-    return mean, [value - mean for value in values]
+def _with_rate(noise: Noise, law: Law, arm: str, rate: Fraction, averaged: int) -> Noise:
+    """The noise of a conversion, which also moves as the treated `rate` does with the effect.
+
+    A period varies as rate (1 - rate), and a repeat averages this many cycles or units.
+    """
+    treated = _rate_parts(law, arm)[1] / averaged
+    return Noise(noise.still, noise.slope + treated * (1 - 2 * rate), noise.curve - treated)
 
 
-def _sd(offsets: Sequence[Fraction]) -> float:
-    return scaled_root(sum(one * one for one in offsets) / (len(offsets) - 1))
+def _cycles_apart(panel: Panel, measure: Measure, arm: str) -> tuple[list[Fraction], list[float]]:
+    """The contrast and the weight of every cycle, unit after unit."""
+    units, cycles, periods = panel.arms.shape
+    shape = units * cycles, 1, periods
+    apart = replace(panel, units=panel.units * cycles, cycles=1, arms=panel.arms.reshape(shape))
+    outcome = Exact(measure.outcome.values.reshape(shape), measure.outcome.unit)
+    return replicates(apart, replace(measure, outcome=outcome), arm)[:2]
+
+
+def _noise(contrasts: Sequence[Fraction], weights: Sequence[float], groups: int = 1) -> Noise:
+    """The pooled variance of contrasts about their group's mean, as the effect moves them."""
+    # The first is taken off exactly, so that a large offset costs no digits.
+    x = np.array([float(one - contrasts[0]) for one in contrasts]).reshape(groups, -1)
+    scale, df = float(abs(x).max()) or 1.0, x.size - groups
+    x, g = (
+        one - one.mean(axis=1, keepdims=True) for one in (x / scale, np.reshape(weights, x.shape))
+    )
+    square, across, weight = (
+        Fraction(float((a * b).sum())) / df for a, b in ((x, x), (x, g), (g, g))
+    )
+    return Noise(square * Fraction(scale) ** 2, 2 * across * Fraction(scale), weight)
 
 
 def _windows(panel: Panel, measure: Measure, arm: str) -> Windows:
@@ -342,25 +422,12 @@ def _by_arm(
     }
 
 
-def _at_least(name: str, value: object, least: float, *, most: float = math.inf) -> float:
-    """The value as a float, refused outside a range whose ends are allowed."""
+def _at_least(name: str, value: object, least: float) -> float:
+    """The value as a float, refused below the least that is allowed."""
     found = check_number(name, value)
-    if not least <= found <= most:
-        ends = f"at least {least:g}" + (f" and at most {most:g}" if most < math.inf else "")
-        refuse("out_of_range", field=name, value=found, route=f"{name}=<a number {ends}>")
+    if found < least:
+        refuse("out_of_range", field=name, value=found, route=f"{name}=<at least {least:g}>")
     return found
-
-
-def _range(effects: object, at: float) -> tuple[float, float]:
-    """The range of effects a baseline holds for, which has the one it was measured at."""
-    if not isinstance(effects, tuple | list) or len(effects) != 2:
-        refuse("invalid_option", field="effects", value=effects, route="effects=(<least>, <most>)")
-    low, high = (check_number("effects", end) for end in effects)
-    if not low <= at <= high:
-        reason = f"`sd` was measured at an effect of {at:g}, which must lie in the range"
-        route = f"effects=(<at most {at:g}>, <at least {at:g}>)"
-        refuse("conflicting_option", field="effects", value=low, route=route, reason=reason)
-    return low, high
 
 
 def _matrix(name: str, given: object) -> np.ndarray:

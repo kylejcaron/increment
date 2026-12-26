@@ -7,13 +7,13 @@ from numbers import Real
 from typing import ClassVar
 
 from incr.errors import check_choice, refuse
-from incr.stored import check_table
+from incr.stored import check_table, name_of
 from incr.warehouse.measure import Measure
 from incr.warehouse.statement import check_column
 
 LATEST = "latest_event"
 DAY = "exposed_day"  # a unit's day of exposure, a column that `by=` may name
-CONFLICTING = ("refuse", "leave_out")
+CONFLICTING = ("refuse", "skip")
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -61,6 +61,16 @@ class Exposures:
             code = "out_of_range" if number and not -14 <= offset <= 14 else "invalid_option"
             refuse(code, field="utc_offset", value=offset, allowed=allowed, route=route)
 
+    def __repr__(self) -> str:
+        days = f"{self.start} to {self.end}" if self.end else f"from {self.start}"
+        parts = [
+            f"{name_of(self.table)}: {self.unit}, {self.arm}, {self.exposed}",
+            f"{days}, observed through {self.observed_through}",
+        ]
+        parts += [f"measures: {', '.join(self.measures)}"] if self.measures else []
+        parts += [] if self.trigger is None else [f"trigger: {self.trigger!r}"]
+        return f"Exposures({'; '.join(parts)})"
+
     @property
     def declares(self) -> dict[str, str]:
         """The names this data gives, by the words of `Spec`."""
@@ -70,17 +80,25 @@ class Exposures:
     def offset(self) -> timedelta:
         return timedelta(minutes=round(self.utc_offset * 60))
 
-    def units(self, *, keep: str | Sequence[str] = ()) -> object:
+    def units(self, *, keep: str | Sequence[str] = (), design: object = None) -> object:
         """An Ibis table with a row per enrolled unit and a column per measure, to read or to save.
 
         `keep` names columns of the log that a later `by=`, `cluster=` or `covariate=` needs: a unit
         has the value of its first row. A measure is null for a unit whose window is not over, or
         whose value is undefined, so an analysis of these rows needs `missing="skip"`. A short query
         first checks for units and events that `incr.analyze` would refuse.
+
+        Give the `design` of an encouragement: uptake counts from the instant of exposure and within
+        `uptake_days=`, as no other measure does. The columns of the log that a design names, such
+        as its cluster, are kept too. The rows then say who took up in time, and the design that
+        reads them goes without `uptake_days=`.
         """
         from incr.warehouse.units import unit_table  # it reads this file
 
-        return unit_table(self, self._kept(keep))
+        if design is not None and not isinstance(getattr(design, "kind", None), str):
+            route = "design=<the design of the analysis, such as spec.design>"
+            refuse("invalid_option", field="design", value=design, route=route)
+        return unit_table(self, self._kept(keep), design)
 
     def _kept(self, keep: object) -> tuple[str, ...]:
         """The names given in `keep`, each once."""

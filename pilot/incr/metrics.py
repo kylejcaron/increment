@@ -53,6 +53,24 @@ class Metric:
     fn: Callable | None = None  # custom only
     takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
 
+    def __repr__(self) -> str:
+        """The call that makes it."""
+        call = as_call(self)
+        if len(self.covariates) == 1:
+            call["covariate"] = self.covariates[0]
+        if self.band is not None and self.band[1] is None:
+            call["band"] = self.band[0]
+        if self.name == "/".join(self.measured):
+            del call["name"]
+        kind, shown = call.pop("kind"), {"fn": getattr(self.fn, "__name__", self.fn)}
+        said = [repr(column) for column in self.measured]
+        said += [
+            f"{name}={shown[name] if name in shown else repr(value)}"
+            for name, value in call.items()
+            if name not in ("column", "numerator", "denominator")
+        ]
+        return f"incr.{kind}({', '.join(said)})"
+
     @property
     def outcome(self) -> str:
         """The outcome column."""
@@ -357,6 +375,13 @@ def _check_words(metric: Metric) -> None:
     if metric.covariate_missing != "refuse" and not metric.adjusted:
         route = "covariate='<column>' or without covariate_missing="
         _conflict("covariate_missing", metric.covariate_missing, route)
+    measured = [column for column in metric.covariates if column in metric.measured]
+    if measured:
+        others = [column for column in metric.covariates if column not in metric.measured]
+        route = "covariate='<a column from before the experiment>' or without covariate="
+        if others:
+            route = f"covariate={others!r}"
+        _conflict("covariate", measured[0], route, "it is what the metric measures")
 
 
 def _check_limits(metric: Metric) -> dict[str, object]:
@@ -446,8 +471,8 @@ def has_kind(value: object) -> bool:
     return isinstance(getattr(value, "kind", None), str) and not isinstance(value, type)
 
 
-def _conflict(field: str, value: object, route: str) -> NoReturn:
-    refuse("conflicting_option", field=field, value=value, route=route)
+def _conflict(field: str, value: object, route: str, reason: str | None = None) -> NoReturn:
+    refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
 
 def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
@@ -471,6 +496,11 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
             f"incr.conversion('{limit}', role='guardrail', better='lower', margin_diff=<a loss>)"
         )
         route += " or without role=" + ("" if option == "role" else f" and {option}=")
+    elif made_by == "quantile" and option == "days":
+        reason = (
+            "a percentile over a window of days is not built yet; instead, give data= the rows "
+        )
+        reason += "of those days alone, for the units that have had them all"
     elif made_by == "ratio" and option in ("cap", "floor"):
         reason = "limit the numerator column before the call"
     elif made_by == "custom":

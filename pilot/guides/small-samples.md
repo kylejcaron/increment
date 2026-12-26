@@ -1,0 +1,30 @@
+# Small samples: how far to trust the numbers
+
+The intervals rest on averages being close to normal. That is safe with thousands of users. These are the places where it was measured to be less so; coverage is the share of 95% intervals that hold the truth.
+
+| Case | Measured | Do |
+|---|---|---|
+| A skewed mean, 300 users against 60 | coverage 92% | equal arms; a [cap](caps.md); more users |
+| A ratio whose denominator is zero for 30% of users, 400 per arm | 93 to 94% | read an interval that barely clears zero as inconclusive |
+| The same with half zeros, 60 per arm | 76% | compare the numerator with `incr.mean` instead |
+| A switchback in four stores | 87% | more stores, or [a coin per window](switchbacks.md) |
+| A guardrail with `margin_diff` on few conversions | lets a bad change pass 5.4 to 5.8% of the time instead of 5% | a wider safety margin, or more users |
+| Few conversions otherwise | at least 95% | nothing: small counts are tested exactly |
+
+A note under the result names the ratio's and the clusters' cases when they occur.
+
+**The exact test is careful, and that costs power.** With few conversions it finds a rise from 10% to 14% in 69% of experiments of 1,000 per arm; common tests find it in 76 to 78%. [Sizing](planning.md) takes this into account.
+
+**Clusters.** When whole stores or teams were assigned, the store is what is independent, not its customers:
+
+```python
+shops = df.with_columns(shop=pl.col("user_id") % 30, variant=pl.when(pl.col("user_id") % 30 < 15).then(pl.lit("control")).otherwise(pl.lit("treatment")))
+incr.analyze(shops, arm="variant", control="control", metrics=[incr.mean("revenue")], design=incr.Randomized(cluster="shop"))
+```
+```text
+metric   arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value  finding       reason
+revenue  treatment  16.8324  16.5517    -0.0167  -0.0508       0.0180        lift   0.95        0.318    inconclusive  null
+note: revenue treatment: with 30 clusters in both arms, intervals can be too narrow
+```
+
+With fewer than 40 clusters a note says that intervals can be too narrow. Without `cluster=`, a thousand customers of ten stores count as a thousand answers, and chance differences between stores look like effects.

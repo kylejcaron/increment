@@ -47,7 +47,7 @@ REASONS = {
     "not_tested": "it is not in compare=, so it has no interval and nothing is concluded",
     "not_representable": "it is too large a number to hold",
     "small_group": f"a group has fewer than {FEW} units: read the interval as rough",
-    "few_events": f"a group has fewer than {SPARSE} conversions or misses: read the interval as rough",
+    "few_conversions": f"a group has fewer than {SPARSE} conversions or misses: read the interval as rough",
     # Of a lift alone.
     "nonpositive_mean": "the average it is relative to is zero or below",
     "unreliable_lift": "the average it is relative to is too close to zero for its noise",
@@ -366,7 +366,7 @@ class Chance:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Power:
+class Simulation:
     """What to expect of a run of this size, if the outcomes are as imagined."""
 
     rows: tuple[Chance, ...]
@@ -390,7 +390,7 @@ class Power:
         return "\n".join(lines)
 
 
-def power(
+def simulate(
     data: object,
     *,
     units: int,
@@ -402,7 +402,7 @@ def power(
     compare: Collection[str] | Mapping[str, Collection[str]] | None = None,
     alpha: float = 0.05,
     runs: int = 2000,
-) -> Power:
+) -> Simulation:
     """How often an experiment with this many units in all experiments would find each comparison.
 
     `data` is a table as `analyze` takes it, of imagined units: every combination of arms has rows,
@@ -445,7 +445,7 @@ def power(
         launched += _decision(spec, rows, SampleRatio({}, None, "consistent")).verdict == "pass"
     whole = [one.held(one.rows) for one in imagined]
     decides = any(BOTH in tested[one.name] for one in spec.metrics if one.role == "primary")
-    return Power(
+    return Simulation(
         rows=tuple(
             _chance_row(metric, contrast, [one[at] for one in whole], hits, enough / runs, runs)
             for (at, metric, contrast), hits, enough in zip(asked, found, ready, strict=True)
@@ -808,7 +808,7 @@ def _row(
     df = 1.0 / math.fsum((part / total) ** 2 / free for part, free in parts)
     row = replace(row, se=se, df=df)
     if test is None:
-        return replace(row, finding="reported")
+        return replace(row, finding="not_tested")
     half = _critical(test, df) * se
     lower, upper = effect - half, effect + half
     if not (math.isfinite(lower) and math.isfinite(upper)):
@@ -849,7 +849,7 @@ def _shortfall(groups: Sequence[Group], *, tested: bool) -> str | None:
         ("not_tested", not tested),
         ("small_group", any(one.n < FEW for one in groups)),
         (
-            "few_events",
+            "few_conversions",
             any(
                 one.successes is not None and min(one.successes, one.n - one.successes) < SPARSE
                 for one in groups

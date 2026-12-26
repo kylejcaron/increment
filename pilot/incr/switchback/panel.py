@@ -17,6 +17,7 @@ import narwhals as nw
 import numpy as np
 
 from incr.columns import missing, open_table
+from incr.design import label
 from incr.errors import hidden
 from incr.metrics import Metric
 from incr.numerics import exact
@@ -30,27 +31,28 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 TICK = timedelta(microseconds=1)
 NANOSECONDS = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}  # in one tick of a time column
 CLOCKS = ("forecast_at", "assigned_at")
-TEXT = (nw.String, nw.Categorical, nw.Enum)
 
 
 # Columns
 
 
 def labels(column: nw.Series, role: str) -> tuple[list[str], np.ndarray]:
-    """The distinct texts of a column in order, and the place among them of each row."""
-    kind, gone = column.dtype, missing(column)
-    found = [] if gone.all() else column.filter(~column.is_null()).unique().to_list()
+    """The distinct labels of a column as text, in order, and the place among them of each row."""
     if not len(column):
         return [], np.empty(0, np.int64)
-    if gone.any() or not all(isinstance(text, str) and text for text in found):
-        value = None if gone.any() else hidden(next(t for t in found if not t or type(t) != str))  # noqa: E721
-        route = f"data with a text label in every row of {column.name!r}"
-        reason = f"every {role} needs a label that is text and not empty"
+    gone = missing(column)
+    column = column.cast(nw.String) if column.dtype in (nw.Categorical, nw.Enum) else column
+    values = [] if gone.any() else column.unique().to_list()
+    texts = [label(value) for value in values]
+    if gone.any() or not all(texts) or len(set(texts)) < len(texts):
+        value = next((hidden(v) for v, text in zip(values, texts, strict=True) if not text), None)
+        route = f"data with a label in every row of {column.name!r}"
+        reason = f"every {role} needs a label of its own: a text or a whole number"
         refuse("invalid_labels", field=role, value=value, route=route, reason=reason)
-    found = sorted(map(str, found))
-    column = column.cast(nw.String) if kind in TEXT[1:] else column
-    places = column.replace_strict(found, range(len(found)), return_dtype=nw.Int64)
-    return found, places.to_numpy()
+    found = sorted(texts)
+    codes = {text: code for code, text in enumerate(found)}
+    places = [codes[text] for text in texts]
+    return found, column.replace_strict(values, places, return_dtype=nw.Int64).to_numpy()
 
 
 def numbered(column: nw.Series, role: str) -> np.ndarray:
@@ -62,13 +64,11 @@ def numbered(column: nw.Series, role: str) -> np.ndarray:
         route = f"data with a whole number in every row of {column.name!r}"
         reason = f"a {role} is a whole number, counted from 0"
         refuse("invalid_steps", field=role, value=str(kind), route=route, reason=reason)
-    # A number no schedule reaches stays one when it does not fit 64 bits.
-    wide = kind == nw.UInt64 or held
-    return (
-        np.array([min(v, 2**62) for v in held or column.to_list()])
-        if wide
-        else column.to_numpy().astype(np.int64)
-    )
+    if (
+        kind == nw.UInt64 or held
+    ):  # as Python's own, so that one past 64 bits is refused, not turned
+        return np.array(held or column.to_list())
+    return column.to_numpy().astype(np.int64)
 
 
 def _counts(value: object) -> bool:
@@ -131,15 +131,20 @@ def _placed(times: nw.Series, schedule: "Schedule") -> tuple[np.ndarray, np.ndar
     rows = np.flatnonzero(~(early | late))
     outside = int(early.sum()), int(late.sum())
     if len(at) and not len(rows):
-        reason = "no event falls inside the schedule"
-        route = "first_step=, step_length= and cycles= that cover the events"
-        details = {"before": outside[0], "after": outside[1]}
-        refuse("invalid_times", field="time", value=0, route=route, reason=reason, details=details)
+        none_inside(outside)
     if tick > 1 and not (length % tick or start % tick):
         index = (at[rows] - start // tick) // (length // tick)
     else:
         index = np.array([(t * tick - start) // length for t in at[rows].tolist()], np.int64)
     return rows, index, outside
+
+
+def none_inside(outside: tuple[int, int]) -> None:
+    """Refuse events that all lie before the first step or after the last."""
+    reason = "no event falls inside the schedule"
+    route = "first_step=, step_length= and cycles= that cover the events"
+    details = {"before": outside[0], "after": outside[1]}
+    refuse("invalid_times", field="time", value=0, route=route, reason=reason, details=details)
 
 
 def _rows(data: nw.DataFrame, schedule: "Schedule") -> Rows:
@@ -213,7 +218,7 @@ def _logged(
     """With a log: rows may be absent, and each must fit the period it names (§1.4 rules 2, 3)."""
     law, units, cycles = schedule.law, schedule.units, schedule.cycles
     names, unit = labels(data[schedule.unit], "unit")
-    roster = {name: place for place, name in enumerate(units)}
+    roster = {label(name): place for place, name in enumerate(units)}
     unit = np.array([roster.get(name, -1) for name in names], np.int64)[unit] if names else unit
     sizes = ((unit, len(units)), (cycle, cycles), (period, law.periods), (step, law.steps))
     off = np.logical_or.reduce([(column < 0) | (column >= size) for column, size in sizes])
@@ -299,6 +304,8 @@ def _judged(column: nw.Series, gone: np.ndarray, use: str) -> None:
         fits, code = bool(np.isfinite(values[~gone]).all()), "missing_values"
     elif kind.is_integer() or flags or gone.all():
         fits, code = use != "joint" or not flags or bool(gone.all()), "not_numeric"
+    elif kind == nw.Decimal:
+        fits, code = use != "conversion", "not_numeric"
     else:
         cells = [cell for cell, absent in zip(column.to_list(), gone, strict=True) if not absent]
         fits, code = all(_fits(cell, use) for cell in cells), "not_numeric"

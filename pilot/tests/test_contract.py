@@ -112,6 +112,11 @@ REFUSALS = [
     ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": ["x", "x", [1]]}),
+    ("conflicting_option", "covariate", "y", mean, {"column": "y", "covariate": "y"}),
+    (
+        *("conflicting_option", "covariate", "w"),
+        *(ratio, {"numerator": "y", "denominator": "w", "covariate": ["x", "w"]}),
+    ),
     ("invalid_option", "missing", "drop", mean, {"column": "y", "missing": "drop"}),
     (
         *("conflicting_option", "covariate_missing", "zero"),
@@ -147,6 +152,7 @@ REFUSALS = [
     ),
     ("unsupported", "covariate", "x", quantile, {"column": "y", "q": 0.9, "covariate": "x"}),
     ("unsupported", "margin_diff", 0.01, quantile, {"column": "y", "q": 0.9, **GUARD}),
+    ("unsupported", "days", 7, quantile, {"column": "y", "q": 0.9, "days": 7}),
     ("unsupported", "role", "guardrail", quantile, {"column": "y", "q": 0.9, "role": "guardrail"}),
     ("unsupported", "cap", 5, ratio, {"numerator": "y", "denominator": "w", "cap": 5}),
     ("unsupported", "role", "primary", custom, {"column": "y", "fn": max, "role": "primary"}),
@@ -197,7 +203,10 @@ REFUSALS = [
     ("invalid_option", "design", "<type>", Spec, {"design": Randomized, "control": "c"}),
     ("conflicting_option", "unit", "id", Spec, {"design": Toy(), "unit": "id"}),
     ("unknown_control", "control", "ctrl", Spec, {"design": DRAWN, "control": "ctrl"}),
-    ("invalid_option", "metrics", "<str>", Spec, {"metrics": ["y"]}),
+    ("invalid_option", "metrics", "spend", Spec, {"metrics": ["spend"]}),
+    ("invalid_option", "metrics", "spend", Spec, {"metrics": "spend"}),
+    ("invalid_option", "metrics", "<list>", Spec, {"metrics": []}),
+    ("invalid_option", "by", "<list>", Spec, {"by": ["country", "plan"]}),
     ("duplicate_metric_name", "metrics", "y", Spec, {"metrics": [Y, Y]}),
     ("conflicting_option", "alternative", "less", Spec, {"metrics": [UP], "alternative": "less"}),
     (
@@ -250,6 +259,10 @@ REFUSALS = [
         {"design": CLUSTERS, "metrics": [mean("store")]},
     ),
     ("conflicting_option", "covariate", "x", Spec, {"arm": "x", "metrics": [X]}),
+    (
+        *("conflicting_option", "covariate", "x"),
+        *(Spec, {"design": Encouragement(uptake="x"), "metrics": [X]}),
+    ),
     ("conflicting_option", "metrics", "at", from_data, {"control": "c", "metrics": [mean("at")]}),
     (
         "conflicting_option",
@@ -381,6 +394,7 @@ def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():
         lambda: Spec(control=data),
         lambda: Spec(alpha=data),
         lambda: Spec(metrics=data),
+        lambda: Spec(by=data),
         lambda: Spec(unit="u").adding(unit=data),
         lambda: mean(data),
         lambda: mean("y", role=data),
@@ -401,6 +415,21 @@ def test_any_metric_with_a_good_side_takes_a_margin(role):
 @pytest.mark.parametrize("alpha", [5e-324, 1e-12, 0.05, 0.999999, np.float64(0.1)])
 def test_every_level_between_zero_and_one_is_accepted(alpha):
     assert check_alpha(alpha) == alpha
+
+
+def test_one_metric_needs_no_list():
+    assert Spec(metrics=Y) == Spec(metrics=[Y])
+
+
+def test_a_declaration_prints_as_the_call_that_makes_it():
+    looks = Sequential(method="asymptotic", expected_units=63452)
+    said = "incr.Sequential(method='asymptotic', expected_units=63452, looks=14)"
+    assert repr(looks) == said and repr(Spec()) == "incr.Spec()"
+    metric = mean("spend", covariate="before", role="primary", better="higher")
+    said = "incr.mean('spend', covariate='before', role='primary', better='higher')"
+    assert repr(metric) == said and repr(custom("y", max)) == "incr.custom('y', fn=max)"
+    for one in (looks, *(declared for declared in SPECS if "Toy" not in repr(declared))):
+        assert eval(repr(one)) == one
 
 
 def test_a_design_can_be_set_beside_its_unadjusted_comparison():

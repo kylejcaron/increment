@@ -8,17 +8,27 @@ Section numbers are those of pilot/features/planning/method.md.
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 from typing import NoReturn, TypedDict, Unpack
 
 import narwhals as nw
 import numpy as np
+from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units, exact_power
-from incr.cells import Test
-from incr.closed_form import NO_EFFECT, Arms, Effects, Model, NoEffect, Shift, smallest_size
+from incr.cells import Slice, Test
+from incr.closed_form import (
+    NO_EFFECT,
+    Arms,
+    Effects,
+    Model,
+    NoEffect,
+    Shift,
+    lift_of,
+    smallest_size,
+)
 from incr.columns import open_table
 from incr.compare import slope
 from incr.design import Randomized
@@ -27,10 +37,10 @@ from incr.metrics import Metric, conversion, has_kind, written
 from incr.moments import Moments, covariance, mean
 from incr.numerics import UNIT
 from incr.plan import planned_test
-from incr.reading import read
+from incr.reading import read, source_of, summary_of
 from incr.spec import Spec
 from incr.summary import Summary
-from incr.table_checks import check_table
+from incr.table_checks import check_table, known_control
 from incr.unit_table import Table
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
@@ -54,7 +64,7 @@ class Others(TypedDict, total=False):
     cluster_size_cv: float  # the standard deviation of the cluster sizes over their mean
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class Baseline:
     """A metric before the experiment, in control: its average and how much its units differ.
 
@@ -151,6 +161,18 @@ class Baseline:
                 "out_of_range", field="clusters_eligible", value=value, route=route, reason=reason
             )
 
+    def __repr__(self) -> str:
+        """What describes the metric, in the words it can be typed with, and what else applies."""
+        word = {"conversion": "rate"}.get(self.kind, self.kind)
+        texts = [f"{word}={self.average:.6g}"]
+        # A rate's own spread goes without saying; one read from data is raised above it.
+        if self.kind != "conversion" or self.variance != self.average * (1.0 - self.average):
+            texts.append(f"sd={math.sqrt(self.variance):.6g}")
+        for one in fields(self)[3:]:
+            if (value := getattr(self, one.name)) != one.default:
+                texts.append(f"{one.name}={value:.6g}")
+        return f"Baseline({', '.join(texts)})"
+
     @property
     def analysed_size(self) -> float:
         """The mean number of analysed units in a cluster that has any; 1 without clusters."""
@@ -225,8 +247,11 @@ class Baseline:
     ) -> "Baseline":
         """The baseline of past units, or of the control arm of an earlier experiment.
 
-        `data` is a table with one row per unit, or a `Summary`; without `arm` every unit counts.
-        The measured variance is raised a little, to allow for the number of units it comes from.
+        `data` is a table with one row per unit, in memory or in a warehouse, a `Summary`, or an
+        `Exposures` with `control`; without `arm` every unit of a table counts. With a trigger,
+        sizes count the assigned units and `eligible` is the share of them that it picks.
+        The measured variance is raised a little, to allow for the number of units it comes from,
+        but for a switchback with paired orders or a fixed count: that is taken as measured.
         A design with a `cluster` or an `uptake` column gives the clusters or the uptake too.
         """
         if not isinstance(metric, Metric):
@@ -297,10 +322,15 @@ class Plan:
         names += ["alternative", "other_arms", "clusters_control", "clusters_treatment"]
         names += ["eligible_control", "eligible_treatment", "sequential", "set_by"]
         held = {name: getattr(self, name) for name in names}
-        texts = [
-            f"{name}={_text(value)}" for name, value in held.items() if value not in (None, ())
-        ]
-        return f"Plan({', '.join(texts)})"
+        texts = {
+            name: f"{name}={_text(value)}"
+            for name, value in held.items()
+            if value not in (None, ())
+        }
+        if self.n_expected is not None:  # an experiment with looks can stop before its last unit
+            texts["n_total"] += " at most"
+            texts["n_expected"] += " on average"
+        return f"Plan({', '.join(texts.values())})"
 
 
 def _text(value: object) -> str:
@@ -321,9 +351,8 @@ class Request:
     others: tuple[float, ...] = ()  # the other treatment arms' shares, over this one's
     n_control: int | None = None  # one or both for "power" and "effect", None for "size"
     n_treatment: int | None = None
-    units: object = None  # for a switchback, as given: its unit checks these three
+    units: object = None  # for a switchback, as given: its unit checks both
     cycles: object = None
-    simulate: object = None
     lift: float | None = None  # at most one of the two, and none for "effect"
     diff: float | Mapping[str, float] | None = None  # by treatment arm for a switchback only
     power: float | None = None  # the power asked for; None for "power"
@@ -347,22 +376,22 @@ def sample_size(
     allocation: Mapping[str, float] | None = None,
     units: object = None,
     cycles: object = None,
-    simulate: object = None,
 ) -> Plan:
     """The units needed to find a lift with the power asked for.
 
     With a `spec`, the metric is sized for its role there: its share of `alpha`, its side and margin.
-    `allocation` is {"control": 0.3, "treatment": 0.7}; equal shares when left out.
-    `units`, `cycles`, `simulate` and a `diff` by treatment arm are for a switchback.
+    `allocation` is {"control": 0.3, "treatment": 0.7}; equal shares when left out. In place of
+    `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
+    `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
-    sizes = _periods(baseline, allocation, units=units, cycles=cycles, simulate=simulate)
+    sizes = _periods(baseline, allocation, units=units, cycles=cycles)
     effect = _effect(baseline, lift, diff)
     return _answer(Request(question="size", power=power, **asked, **sizes, **effect))
 
 
-def power(  # noqa: PLR0913
+def power(
     baseline: Baseline,
     spec: Spec | None = None,
     *,
@@ -376,15 +405,15 @@ def power(  # noqa: PLR0913
     allocation: Mapping[str, float] | None = None,
     units: object = None,
     cycles: object = None,
-    simulate: object = None,
 ) -> Plan:
     """The chance that arms of these sizes find a lift; the arm not given follows `allocation`.
 
-    `units`, `cycles`, `simulate` and a `diff` by treatment arm are for a switchback.
+    In place of `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
+    `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     arms = {"n_control": n_control, "n_treatment": n_treatment}
-    sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles, simulate=simulate)
+    sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(n_control, n_treatment, allocation)
     return _answer(Request(question="power", **asked, **sizes, **_effect(baseline, lift, diff)))
 
@@ -402,17 +431,16 @@ def mde(
     allocation: Mapping[str, float] | None = None,
     units: object = None,
     cycles: object = None,
-    simulate: object = None,
 ) -> Plan:
     """The smallest lift that arms of these sizes find with the power asked for.
 
-    It is an increase, unless the test looks for a decrease. `units`, `cycles` and `simulate` are
-    for a switchback.
+    It is an increase, unless the test looks for a decrease. `units` and `cycles` are for a
+    switchback.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
     arms = {"n_control": n_control, "n_treatment": n_treatment}
-    sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles, simulate=simulate)
+    sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(n_control, n_treatment, allocation)
     return _answer(Request(question="effect", power=power, **asked, **sizes))
 
@@ -437,6 +465,8 @@ def _asked(
     for option in ("by", "trend"):
         if getattr(spec, option) is not None:
             route, reason = f"spec.replace({option}=None)", "sizes are planned for the whole arms"
+            if option == "by" and spec.sequential is not None:  # its segments go with `by`
+                route = "spec.replace(by=None, sequential=<the same without segments=>)"
             value = getattr(spec, option)
             refuse("unsupported", field=option, value=value, route=route, reason=reason)
     treatments, others = _treatments(baseline), ()
@@ -512,7 +542,7 @@ def _treatments(baseline: object) -> tuple[str, ...]:
 
 def _periods(baseline: object, allocation: object, **given: object) -> dict[str, object]:
     """A switchback's sizes, as given; none for arms of units, and neither kind takes the other's."""
-    layout = {name: given.pop(name) for name in ("units", "cycles", "simulate")}
+    layout = {name: given.pop(name) for name in ("units", "cycles")}
     given["allocation"] = allocation
     scheduled = bool(_treatments(baseline))
     route, reason = "units=<a number>, cycles=<a number>", "a switchback is sized by its schedule"
@@ -536,8 +566,16 @@ def _effect(
         route = "lift=<a fraction of control's average>"
         refuse(code, field="lift", value=lift, route=route + (" without diff=" if given else ""))
     if diff is not None:
-        by_arm = bool(_treatments(baseline)) and isinstance(diff, Mapping)
-        return {"diff": diff if by_arm else check_number("diff", diff)}
+        if _treatments(baseline) and isinstance(diff, Mapping):
+            return {"diff": diff}
+        diff = check_number("diff", diff)
+        if not isinstance(baseline, Baseline):
+            return {"diff": diff}
+        if not -1.0 < diff / baseline.average < math.inf:
+            route = f"diff=<a number above {-baseline.average:g}>"
+            reason = "it is added to control's average, which has to stay above 0"
+            refuse("out_of_range", field="diff", value=diff, route=route, reason=reason)
+        return {"lift": lift_of(diff, baseline.average)}
     return {"lift": check_number("lift", lift, above=-1.0)}
 
 
@@ -617,14 +655,16 @@ def model_for(request: Request) -> Model:
     if metric is not None:
         baseline = replace(baseline, kind=metric.kind)
         _check_fit(baseline, metric, spec)
-    if request.diff is not None:
-        route = f"lift={request.diff / baseline.average:.6g}"
-        reason = "a mean, a ratio or a conversion is sized by its lift"
-        refuse("unsupported", field="diff", value=request.diff, route=route, reason=reason)
     if test.scale == "diff":
         margin = metric.margin_diff
         route = written(metric, f"margin_lift={margin / baseline.average:.6g}")
-        reason = "a margin is sized as a share of control's average"
+        reason = (
+            "the analysis tests this margin whatever the size, but it cannot be sized yet; as a "
+        )
+        reason += (
+            "share of control's average it can, which is another test: it may need half or twice "
+        )
+        reason += "the units"
         refuse("unsupported", field="margin_diff", value=margin, route=route, reason=reason)
     rate, adjusted = baseline.kind == "conversion", bool(baseline.rho)
     prior = method = None
@@ -790,33 +830,78 @@ def _from_units(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     """The fields of a baseline read from the control arm."""
     clustered = getattr(spec.design, "cluster", None) is not None
     uptake = getattr(spec.design, "uptake", None)
+    by_unit = clustered or uptake is not None
     if isinstance(data, Summary):
-        if clustered or uptake is not None:
+        if by_unit:
             route = "data=<the table with one row per unit>"
             reason = "a summary does not hold how units differ within clusters, nor who took up"
             refuse("unsupported", field="data", value=data, route=route, reason=reason)
         reading = read(data, spec)
-        control, moments = reading.control, reading.moments
-        return _unclustered(metric, control, {key.arm: held for key, held in moments.items()})
+        found = _of_sums(metric, reading.control, reading.moments)
+        return found | taking_part(data, spec, reading.control)
+    if source_of(data) and not by_unit:
+        summary, control = _pilot_sums(data, spec)
+        found = _of_sums(metric, control, summary.moments)
+        return found | taking_part(summary, spec, control)
     table, control = pilot_table(data, spec)
+    metric = table.metrics[0]  # a warehouse has its own rule for a unit without a value
     if clustered:
         found = _clustered(metric, table, control)
     else:
-        found = table.moments([metric], None)
-        found = _unclustered(metric, control, {key.arm: held for key, held in found.items()})
+        found = _of_sums(metric, control, table.moments([metric], None))
+    found |= taking_part(data, spec, control)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
+
+
+def _of_sums(metric: Metric, control: str, sums: Mapping[Slice, Moments]) -> dict[str, object]:
+    return _unclustered(metric, control, {key.arm: held for key, held in sums.items()})
+
+
+def _pilot_sums(data: object, spec: Spec) -> tuple[Summary, str]:
+    """The sums of a table or log in a warehouse, taken there, and its control arm."""
+    data, spec = _with_arm(data, spec)
+    names = spec.names(data.declares if _is_log(data) else None)
+    summary = summary_of(data, spec)
+    return summary, known_control(names["control"], summary.arms.units, names["arm"])
+
+
+def _is_log(data: object) -> bool:
+    """Whether the data is a log in a warehouse, which names its own columns and its trigger."""
+    return source_of(data) is not None and not is_ibis_table(data)
+
+
+def _with_arm(data: object, spec: Spec) -> tuple[object, Spec]:
+    """A table without arms as one arm, which is its own control."""
+    uptake = getattr(spec.design, "uptake", None)
+    if any(one is not None for one in (spec.arm, spec.control, uptake)) or _is_log(data):
+        return data, spec
+    frame = nw.from_native(data) if is_ibis_table(data) else open_table(data)
+    column = "(arm)"
+    data = frame.with_columns(nw.lit(ALONE).alias(column)).to_native()
+    return data, spec.replace(arm=column, control=ALONE)
+
+
+def taking_part(data: object, spec: Spec, control: str) -> dict[str, float]:
+    """The share of control's units, and of its clusters, that the trigger of a source picked."""
+    if not (isinstance(data, Summary) or _is_log(data)) or data.trigger is None:
+        return {}
+    summary = data if isinstance(data, Summary) else summary_of(data, spec)
+    every, picked = summary.arms, summary.trigger.arms
+    found = {"eligible": picked.units[control] / every.units[control]}
+    if every.clusters is not None:
+        found["cluster_size"] = every.units[control] / every.clusters[control]
+        found["clusters_eligible"] = picked.clusters[control] / every.clusters[control]
+    return found
 
 
 def pilot_table(data: object, spec: Spec) -> tuple[Table, str]:
     """The checked table, with an uptake column as one more metric, and its control arm."""
+    data, spec = _with_arm(data, spec)
+    if word := source_of(data):
+        data, spec = _units.require(word, "units")(data, spec)
     uptake = getattr(spec.design, "uptake", None)
     if uptake is not None:
         spec = spec.replace(metrics=(*spec.metrics, conversion(uptake, name="(uptake)")))
-    if spec.arm is None and spec.control is None and uptake is None:
-        frame = open_table(data)
-        column = "(arm)"
-        data = frame.with_columns(nw.lit(ALONE).alias(column))
-        spec = spec.replace(arm=column, control=ALONE)
     control = spec.names()["control"]
     table = check_table(data, spec, {}, (), control=control)
     # A boolean column spells its labels in lower case, whatever Python writes.

@@ -78,7 +78,7 @@ def _figure(page: Page, result: incr.Result, key: tuple, rows: Sequence["ResultR
         legend(lines) if len(lines) > 1 else None,
         drawing,
         *remarks,
-        _arm_values(page, dates, rows, is_open=result.spec.trend == "daily"),
+        _arm_values(page, result.spec, dates, rows),
         folded("The numbers", _day_table(page, rows)),
     )
 
@@ -91,7 +91,7 @@ def _gaps(rows: Sequence["ResultRow"]) -> str | None:
 
 
 def _arm_values(
-    page: Page, dates: list, rows: Sequence["ResultRow"], *, is_open: bool
+    page: Page, spec: incr.Spec, dates: list, rows: Sequence["ResultRow"]
 ) -> Html | None:
     """Each arm's own value over days."""
     held: dict[str, dict] = {}
@@ -109,7 +109,9 @@ def _arm_values(
     form = page.words.value_format(rows[0].metric)
     drawing, _ = over_days(dates, lines, form.tick)
     title = h("summary", "Each arm's value")
-    return h("details", title, legend(lines), drawing, open=is_open)
+    level = confidence(1.0 - spec.alpha)
+    text = h("small", f"The bands are {level} intervals of each arm alone, not of the effect.")
+    return h("details", title, legend(lines), drawing, text, open=spec.trend == "daily")
 
 
 def _day_table(page: Page, rows: Sequence["ResultRow"]) -> Html:

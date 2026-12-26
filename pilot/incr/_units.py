@@ -25,6 +25,7 @@ UNITS = {
     "segment_pair": "incr.heterogeneity.sizing",
     "sequential": "incr.sequential",
     "switchback": "incr.switchback.api",
+    "targeting_rule": "incr.observational.targeting.rule",  # in a saved file alone
 }
 
 # The names reached as `incr.<name>` -> their module, loaded at first use.
@@ -35,14 +36,27 @@ NAMESPACES = {
     "health": "incr.health",
     "logged_policy": "incr.logged_policy",
     "overlap": "incr.overlap",
+    "sitewide": "incr.sitewide",
     "observational": "incr.observational",
     "heterogeneity": "incr.heterogeneity",
     "measure": "incr.warehouse.measure",
     "switchback": "incr.switchback",
+    "targeting": "incr.observational.targeting",
     "warehouse": "incr.warehouse",
 }
 
 # Names at the top level of `incr` that a unit defines -> their module, loaded at first use.
+# The modules with a table REASONS of codes that no `analyze` result has.
+VOCABULARIES = (
+    "incr.health",
+    "incr.heterogeneity.answers",
+    "incr.logged_policy",
+    "incr.observational.targeting.validate",
+    "incr.overlap",
+    "incr.sitewide",
+    "incr.switchback.planning.plan",
+)
+
 NAMES = {"Exposures": "incr.warehouse.exposures", "Store": "incr.store"}
 
 # What such a module may define, with the parameters it is called with. Each returns what CORE.md
@@ -58,7 +72,12 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "schema": ("data",),  # of a data source -> cells.Schema, what each name of it holds
     # -> reading.Summary, split by each column of `by` and, as the spec says, by day
     "summary": ("data", "spec", "by", "needs"),
+    # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
+    "units": ("data", "spec"),
+    # of a source with events -> (Reading, {column: the whole site's total}, (first day, last day))
+    "site": ("data", "spec"),
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
+    "remarks": ("rows",),  # of a unit with `add` -> notes on the rows it added to
     # -> (list[Row], notes, state): the state is plain data, kept on `Result.look`. `freeze` names
     # the metrics read from now on, only on the units that `previous` held.
     "look": ("reading", "spec", "previous", "freeze"),
@@ -94,6 +113,14 @@ def require(word: str, function: str) -> Callable:
     if found is None:
         reason = "this release does not do this yet"
         refuse("unsupported", field="feature", value=word, route=f"without {word}", reason=reason)
+    return found
+
+
+def vocabularies() -> dict[str, str]:
+    """The reasons of the units a user calls directly, each with its sentence."""
+    found: dict[str, str] = {}
+    for module in VOCABULARIES:
+        found |= import_module(module).REASONS
     return found
 
 

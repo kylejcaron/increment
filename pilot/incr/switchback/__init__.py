@@ -16,10 +16,9 @@ from incr.switchback.schedule import Realized, Schedule, check, draw
 if TYPE_CHECKING:  # the names of `_PLANNING` once more, for type checkers and editors
     from incr.switchback.planning import Baseline as Baseline
     from incr.switchback.planning import Plan as Plan
-    from incr.switchback.planning import Simulation as Simulation
     from incr.switchback.planning import unusable_chance as unusable_chance
 
-_PLANNING = ("Baseline", "Plan", "Simulation", "unusable_chance")  # loaded at first use
+_PLANNING = ("Baseline", "Plan", "unusable_chance")  # loaded at first use
 
 __all__ = ["Coin", "FixedCount", "Paired", "Realized", "Schedule", "check", "draw", *_PLANNING]
 

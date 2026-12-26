@@ -83,13 +83,17 @@ def label(page: Page, row: "ResultRow") -> Html:
 
 def _concluded(page: Page, row: "ResultRow") -> Html:
     words = page.words
-    better = row.extra.get("chance_better")
-    said = [
-        words.meaning(row),
-        words.reason(row),
-        None if better is None else f"{PERCENT.text(better)} chance that it is better.",
-    ]
+    said = [words.meaning(row), words.reason(row), _chance(row)]
     return joined([label(page, row), *(h("small", one) for one in said if one)])
+
+
+def _chance(row: "ResultRow") -> str | None:
+    """What a prior makes of the effect: a chance, which no test gives."""
+    for name in ("better", "higher"):
+        chance = row.extra.get(f"chance_{name}")
+        if chance is not None:
+            return f"{PERCENT.text(chance)} chance that it is {name}."
+    return None
 
 
 def exact(page: Page, row: "ResultRow") -> Html:

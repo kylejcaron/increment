@@ -56,12 +56,16 @@ def aligned(cells: Sequence[Sequence[str]]) -> list[str]:
 
 
 def _text(name: str, value: object) -> str:
-    """A cell for people: four decimals, or three digits where those would hide the value."""
+    """A cell for people: four decimals, fewer for a large number, or three digits where decimals
+    would hide a small one or a huge one would fill the line.
+    """
     if value is None:
         return "null"
     if not isinstance(value, float):
         return str(value)
     if name == "confidence":
         return f"{value:.4g}"
-    small = name == "p_value" or 0 < abs(value) < 0.0005 or abs(value) >= 1e9
-    return f"{value:.3g}" if small else f"{value:.4f}"
+    size = abs(value)
+    if name == "p_value" or 0 < size < 0.0005 or size >= 1e15:
+        return f"{value:.3g}"
+    return f"{value:.{4 if size < 1e4 else 1 if size < 1e6 else 0}f}"

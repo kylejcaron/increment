@@ -9,7 +9,8 @@ where the arms' values share an error, `joint_row`.
 """
 
 import math
-from collections.abc import Callable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
@@ -43,6 +44,12 @@ IMPRECISE = 0.15  # relative standard error of a mean denominator worth a note (
 SKEWED = 0.30  # skewness of a mean denominator worth a note (§12.6)
 FEW_CLUSTERS = 40  # both arms together
 UNBALANCED = 0.001  # p-value of a covariate's difference below which it is noted
+SMALL_ARM = 30  # units from which one covariate no longer narrows an interval too much
+DIFFERS = (
+    "differs between the arms by more than chance explains: if assignment could change it, the "
+    "adjusted effect is wrong"
+)
+KEYS = ("arm", "segment", "date")
 
 
 class ArmValue(NamedTuple):
@@ -464,16 +471,21 @@ def _conversion_row(
     large: Callable[[Test], Row],
 ) -> Row:
     """The large-count row where the counts allow it at this level, else the exact test's."""
-    x_c, n_c, x_t, n_t = counts
-    least = min(x_c, n_c - x_c, x_t, n_t - x_t)
-    tail = float(special.ndtr(-((least / DENSE[1]) ** 0.25)))  # the least that finds them large
-    if exact or least < DENSE[0] or test.tail < tail:
+    tail = large_from(counts)
+    if exact or test.tail < tail:
         return small(test)
     row, limit = large(test), 2.0 * tail if test.side == "two-sided" else tail
     # A family compares p-values with far stricter levels, at which the same counts are small.
     if test.use == "member" and test.scale == "lift" and row.p_value < limit:
         return small(test, large=row, limit=limit)
     return row
+
+
+def large_from(counts: Counts) -> float:
+    """The least chance beyond an end at which counts are tested as large; infinite if at none."""
+    x_c, n_c, x_t, n_t = counts
+    least = min(x_c, n_c - x_c, x_t, n_t - x_t)
+    return math.inf if least < DENSE[0] else float(special.ndtr(-((least / DENSE[1]) ** 0.25)))
 
 
 def _exact_row(
@@ -670,6 +682,65 @@ def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note
     if p >= UNBALANCED:
         return None
     name = control.names[x]
-    message = f"{name!r} differs between the arms by more than chance explains"
     details = {"covariate": name, "difference": gap, "se": found.se, "p_value": p}
-    return _note(key, "covariate_imbalance", message, **details)
+    return _note(key, "covariate_imbalance", f"{name!r} {DIFFERS}", **details)
+
+
+def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
+    """Where finished rows that a covariate adjusts are less sure than they look: one note for each
+    metric with a small arm, and one for each whose counts would be tested exactly without it.
+    """
+    metrics = {metric.name: metric for metric in reading.metrics if metric.adjusted}
+    thin, inexact = defaultdict(dict), defaultdict(dict)  # by metric's name, then row's key
+    for row in rows:
+        key, metric = row.key, metrics.get(row.key.metric)
+        # A switchback has no moments of units, and notes of its own.
+        if metric is None or not (reading.moments and (row.lift or row.diff)):
+            continue
+        arms = [
+            reading.moments[Slice(key.metric, arm, key.segment, key.date)]
+            for arm in (reading.control, key.arm)
+        ]
+        fewest = min(arm.n for arm in arms)
+        # The regression counts that its slopes are fitted, and so holds with few units (cuped §3.5).
+        if row.method != "regression" and fewest < SMALL_ARM:
+            thin[metric.name][key] = fewest
+        if metric.kind == "conversion" and key.estimand in (None, "itt"):
+            counts = Counts(arms[0].successes, arms[0].n, arms[1].successes, arms[1].n)
+            if _tested_exactly(row, counts):
+                inexact[metric.name][key] = min(counts.x_c, counts.x_t)
+    notes = []
+    for name, found in thin.items():
+        message = f"an arm has fewer than {SMALL_ARM} units: adjusting for "
+        message += f"{metrics[name].covariates[0]!r} then makes intervals too narrow"
+        notes.append(_over_keys("adjusted_small_arm", message, found, "units"))
+    for name, found in inexact.items():
+        plain = f"incr.conversion({metrics[name].outcome!r}"
+        message = (
+            "counts this small are tested exactly only without a covariate, and here as large "
+        )
+        message += f"ones: use {plain}), or {plain}, method='exact') whatever the counts"
+        notes.append(_over_keys("adjusted_small_counts", message, found, "successes"))
+    return notes
+
+
+def _tested_exactly(row: Row, counts: Counts) -> bool:
+    """Whether a finished row's test would be the exact one if it had no covariate."""
+    least = large_from(counts)
+    if math.isinf(least):
+        return True
+    two_sided, spent = row.alternative == "two-sided", 1.0 - row.diff.confidence
+    # A selected one-sided row spends its whole level at one end, and shows the difference with two.
+    tail = spent if row.selected and not two_sided else spent / 2.0
+    in_family = row.selected is not None and row.scale == "lift"
+    return tail < least or (in_family and row.p_value < (2.0 if two_sided else 1.0) * least)
+
+
+def _over_keys(code: str, message: str, found: Mapping[Key, int], counted: str) -> Note:
+    """One note on several rows of a metric, with the keys that all of them share."""
+    arms, segments, dates = ({getattr(key, name) for key in found} for name in KEYS)
+    shared = [next(iter(one)) if len(one) == 1 else None for one in (arms, segments, dates)]
+    details = {"rows": len(found), counted: min(found.values())}
+    if len(segments) > 1:
+        details["segments"] = sorted(segments)
+    return Note(code, message, next(iter(found)).metric, *shared, details)

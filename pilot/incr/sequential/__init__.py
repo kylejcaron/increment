@@ -22,9 +22,14 @@ from incr.plan import finished, first_test, select
 from incr.sequential.boundary import Answer, Boundary, Contrast, contrast
 from incr.sequential.counts import Counts
 from incr.sequential.seen import Seen
+from incr.sequential.sizing import solve as solve
 from incr.spec import Spec
 from incr.unit_table import group_moments, group_rows
 
+PRICE = (  # sized for 14 looks
+    "which to find +10% on a 10% rate needs 4.6 times the users of one test at the end, or 3.8 times"
+    " with baseline_rate="
+)
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
 SKEWED = 0.1  # skewness that unequal arms leave in the gap, from which false alarms are noted
 unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
@@ -86,7 +91,8 @@ def _check_design(spec: Spec, *, exact: bool) -> None:
         _refuse("cluster", design.cluster, "without cluster=", "looks need units drawn one by one")
     arms = len(design.allocation)
     if not exact and arms != 2:
-        reason = "the asymptotic method compares one treatment arm with control"
+        reason = "the asymptotic method compares one treatment arm with control; the exact one"
+        reason += f" compares several, {PRICE}"
         route = "sequential=incr.Sequential(method='exact') or allocation=<control and one arm>"
         _refuse("allocation", arms, route, reason)
     if design.kind != "encouragement":
@@ -436,7 +442,7 @@ def _skewed(cells: Sequence[_Cell], columns: Mapping[str, Mapping[str, np.ndarra
         message += " units): false alarms can exceed alpha until there are many more units. Equal"
         message += " shares avoid it"
         if metrics[name].kind == "conversion":
-            message += ", and so does sequential=incr.Sequential(method='exact')"
+            message += f", and so does sequential=incr.Sequential(method='exact'), {PRICE}"
         details = {"skewness": skewness, "n_control": one, "n_treatment": other}
         notes.append(Note("skewed_for_looks", message, name, details=details))
     return notes

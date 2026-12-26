@@ -19,6 +19,7 @@ from ibis import _
 from incr import measure
 from incr.errors import IncrError
 from incr.result import ResultRow
+from incr.warehouse.api import units as fetch_units
 
 pytestmark = pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
 RNG = np.random.default_rng(5)
@@ -174,6 +175,10 @@ SHARED = {
         "metrics": [MEAN, incr.conversion("often")],
         "design": incr.Encouragement(uptake="took", exclusion="it does nothing else"),
     },
+    "encouraged by cluster": {
+        "metrics": [MEAN, incr.conversion("often")],
+        "design": incr.Encouragement(uptake="took", exclusion="none", cluster="shop"),
+    },
     "chosen": {
         "metrics": [MEAN],
         "design": incr.Observational(adjust=["before", "plan_known"]),
@@ -186,6 +191,31 @@ SHARED = {
 def test_a_table_gives_what_the_same_dataframe_gives(given, con):
     given = {"arm": "arm", "control": "a"} | given
     assert_same(incr.analyze(con.table("users"), **given), incr.analyze(USERS, **given))
+
+
+ENCOURAGED = incr.Encouragement(uptake="took", exclusion="it does nothing else")
+
+
+@pytest.mark.parametrize(
+    ("took", "design"),
+    [
+        (pl.col("took").cast(pl.Int64) * 2, ENCOURAGED),
+        (pl.when(pl.col("y") > 5.0).then("took"), ENCOURAGED),
+        (pl.lit("yes"), ENCOURAGED),
+        (pl.col("took"), replace(ENCOURAGED, uptake_days=2)),
+    ],
+    ids=["not binary", "gaps", "text", "days without a day"],
+)
+def test_uptake_that_a_dataframe_refuses_a_table_refuses_too(took, design, con):
+    users = USERS.with_columns(took=took)
+    table = con.create_table("odd_uptake", users.to_arrow(), overwrite=True)
+    given = {"arm": "arm", "control": "a", "metrics": [MEAN], "design": design}
+    refused = []
+    for data in (users, table):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(data, **given)
+        refused.append((caught.value.code, caught.value.field))
+    assert refused[0] == refused[1]
 
 
 @pytest.mark.parametrize("trend", ["daily", "cumulative", "completed"])
@@ -203,6 +233,38 @@ def test_a_summary_made_in_the_warehouse_serves_every_split(con):
     for by in (None, "plan_known", "shop"):
         expected = incr.analyze(USERS, arm="arm", by=by, **given)
         assert_same(incr.analyze(summary, by=by, **given), expected)
+
+
+@pytest.mark.parametrize("call", [incr.analyze, incr.summarize])
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("y", covariate="gappy"),
+        incr.mean("gappy", covariate="empty", missing="skip"),
+        incr.mean("gappy", covariate="empty", missing="zero"),
+    ],
+    ids=["a gap", "gaps in both", "gaps in both, one counted as zero"],
+)
+def test_a_gap_in_a_covariate_is_refused_as_for_a_dataframe(metric, call, con):
+    """Only units that the metric counts need a covariate."""
+    empty = pl.when(pl.col("y") > 5.0).then("before")
+    users = USERS.with_columns(empty=empty)
+    table = con.create_table("gaps", users.to_arrow(), overwrite=True)
+    refused = []
+    for data in (users, table):
+        with pytest.raises(IncrError) as caught:
+            call(data, arm="arm", control="a", metrics=[metric])
+        refused.append(caught.value)
+    assert str(refused[0]) == str(refused[1])
+    assert refused[0].field == "covariate" and refused[0].details["rows"] > 0
+
+
+def test_a_gap_that_no_counted_unit_has_is_no_gap(con):
+    users = USERS.with_columns(gappy_too=pl.when(pl.col("gappy").is_not_null()).then("before"))
+    table = con.create_table("no_gaps", users.to_arrow(), overwrite=True)
+    metric = incr.mean("gappy", covariate="gappy_too", missing="skip")
+    given = {"arm": "arm", "control": "a", "metrics": [metric]}
+    assert_same(incr.analyze(table, **given), incr.analyze(users, **given))
 
 
 # An exposure log and tables of events
@@ -456,6 +518,23 @@ def test_days_since_exposure_are_those_of_a_panel(trend, logs):
     assert_same(found, expected, but=("window_not_over",))
 
 
+def test_a_unit_without_rows_before_exposure_has_what_its_measure_says(logs):
+    events = logs[1]
+    given = {"control": "a", "metrics": [incr.mean("spend", covariate="before")]}
+    spend = measure.total(events, days=4, **AMOUNT)
+    narrow = {"pre_days": 1, **AMOUNT}
+    zero = exposures(logs, {"spend": spend, "before": measure.total(events, **narrow)})
+    assert incr.analyze(zero, **given).rows[0].lift is not None
+    no_rows, units = measure.total(events, no_rows="missing", **narrow), []
+    for made, trend in ((no_rows, None), (measure.average(events, **narrow), "cumulative")):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(exposures(logs, {"spend": spend, "before": made}), trend=trend, **given)
+        assert (caught.value.code, caught.value.field) == ("missing_values", "covariate")
+        assert ("no_rows='zero'" in caught.value.route) == (made is no_rows)
+        units.append(caught.value.details["rows"])
+    assert units[0] < units[1]  # by day a unit counts before its window is over
+
+
 def test_a_series_ends_at_the_whole_analysis(logs):
     """Without a window, all days so far on the last day are all days."""
     kinds = ("total", "count", "distinct", "average", "daily_average", "min", "max")
@@ -488,6 +567,25 @@ def test_only_units_whose_trigger_fired_count_from_then_on(logs):
         assert near(getattr(found.rows[0], name), getattr(expected.rows[0], name)), name
     assert 0 < len(values) < len(enrolled())
     assert sum(found.sample_ratio.counts.values()) == len(enrolled())
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("n"),
+        incr.quantile("n", 0.5),
+        incr.mean("n", covariate=["shop", "before"], covariate_missing="indicator"),
+    ],
+    ids=["mean", "quantile", "covariates"],
+)
+def test_triggered_units_are_held_to_the_planned_shares(metric, logs):
+    fired = measure.occurred(logs[1], where=_.amount > 9.0)
+    before = measure.count(logs[1], pre_days=7)
+    data = exposures(logs, {"n": measure.count(logs[1]), "before": before}, trigger=fired)
+    design = incr.Randomized(allocation={"a": 0.9, "b": 0.1}, scheme="independent")
+    checks = incr.health.check(data, control="a", metrics=[metric], design=design)
+    (sizes,) = (row for row in checks.rows if row.check == "triggered_arm_sizes")
+    assert sizes.finding == "mismatch"
 
 
 def test_how_far_tables_are_loaded_can_be_read_from_them(logs):
@@ -607,12 +705,27 @@ def test_a_unit_logged_in_two_arms_is_refused_or_left_out_and_counted(con, logs)
     with pytest.raises(IncrError, match="mixed") as caught:
         incr.analyze(exposures((log, logs[1]), measures), **given)
     assert not any(user in str(caught.value) for user in ("u1", "u2", "u3"))
-    found = incr.analyze(exposures((log, logs[1]), measures, conflicting="leave_out"), **given)
+    found = incr.analyze(exposures((log, logs[1]), measures, conflicting="skip"), **given)
     plain = incr.analyze(exposures(logs, measures), **given)
     assert found.sample_ratio.mixed > 0
     assert "conflicting_units" in {note.code for note in found.notes}
     kept = sum(found.sample_ratio.counts.values())
     assert kept + found.sample_ratio.mixed >= sum(plain.sample_ratio.counts.values())
+
+
+def test_what_is_declared_prints_in_a_line(logs):
+    """Names only: an Ibis table prints its whole schema."""
+    events = logs[1]
+    seen = measure.occurred(events, band=(7, 14), where=_.kind == "seen")
+    data = exposures(logs, {"spend": measure.total(events, days=4, **AMOUNT), "again": seen})
+    for one, words in (
+        (data, ["log", "user", "arm", str(START), str(END), str(SEEN), "spend", "again"]),
+        (events, ["events", "ts"]),
+        (data.measures["spend"], ["total", "events.amount", "days=4", "missing='skip'"]),
+        (seen, ["occurred", "band=(7, 14)"]),
+    ):
+        text = repr(one)
+        assert all(word in text for word in words) and "\n" not in text
 
 
 def test_a_log_alone_gives_the_units_and_their_arms(logs):
@@ -665,6 +778,58 @@ def test_a_saved_table_of_units_gives_what_the_events_give(asked, stored, tmp_pa
         incr.analyze(copy, spec, arm="arm")
 
 
+@pytest.mark.parametrize("trigger", [None, measure.occurred], ids=["all", "triggered"])
+@pytest.mark.parametrize("days", [None, 2])
+def test_a_copy_made_for_an_encouragement_has_its_uptake(days, trigger, logs):
+    """Some take up at the very instant of exposure, which no other measure counts."""
+    events = logs[1]
+    took = measure.occurred(events, where=_.amount > 9.0)
+    data = exposures(
+        logs,
+        {"orders": measure.count(events, days=4), "took": took},
+        trigger=trigger and trigger(events, where=_.kind == "seen"),
+    )
+    design = incr.Encouragement(uptake="took", exclusion="none", cluster="shop", uptake_days=days)
+    metric = incr.mean("orders")
+    found = incr.analyze(data, control="a", metrics=[metric], design=design)
+    skipping, design = replace(metric, missing="skip"), replace(design, uptake_days=None)
+    copy = data.units(design=replace(design, uptake_days=days)).to_polars()
+    copied = incr.analyze(copy, arm="arm", control="a", metrics=[skipping], design=design)
+    assert near(copied.rows, found.rows)
+    plain = data.units().to_polars()
+    assert plain["took"].to_list() != copy["took"].to_list()
+
+
+def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
+    """Windows not over are null and uptake is counted in time, as the spec that comes back says."""
+    events = logs[1]
+    measures = {
+        "spend": measure.total(events, days=4, **AMOUNT),
+        "took": measure.occurred(events, where=_.amount > 9.0),
+    }
+    design = incr.Encouragement(uptake="took", exclusion="none", cluster="shop", uptake_days=2)
+    spec = incr.Spec(control="a", metrics=[incr.mean("spend")], design=design)
+    data = exposures(logs, measures)
+    rows, reads = fetch_units(data, spec)
+    assert near(incr.analyze(rows, reads).rows, incr.analyze(data, spec).rows)
+    assert set(rows.column_names) == {"user", "arm", "at", "shop", "spend", "took"}
+    given = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y", covariate="before")])
+    rows, reads = fetch_units(con.table("users"), given)
+    assert set(rows.column_names) == {"arm", "y", "before"}
+    assert near(incr.analyze(rows, reads).rows, incr.analyze(USERS, given).rows)
+
+
+def test_a_copy_of_triggered_units_holds_no_others(logs):
+    fired = measure.occurred(logs[1], where=_.amount > 9.0)
+    data = exposures(logs, {"spend": measure.total(logs[1], days=4, **AMOUNT)}, trigger=fired)
+    metric = incr.mean("spend")
+    found = incr.analyze(data, control="a", metrics=[metric])
+    copy, skipping = data.units().to_polars(), replace(metric, missing="skip")
+    copied = incr.analyze(copy, arm="arm", control="a", metrics=[skipping])
+    assert near(copied.rows, found.rows)
+    assert len(copy) < sum(found.sample_ratio.counts.values())
+
+
 @pytest.mark.parametrize(
     ("code", "keep"),
     [
@@ -694,7 +859,7 @@ def test_units_that_an_analysis_would_refuse_are_not_copied(con, logs):
         with pytest.raises(IncrError) as reading:
             incr.analyze(data, control="a", metrics=[incr.mean(metric)])
         assert str(copying.value) == str(reading.value)
-    assert replace(two_arms, conflicting="leave_out").units().count().execute() > 100
+    assert replace(two_arms, conflicting="skip").units().count().execute() > 100
 
 
 def test_one_statement_is_sent_and_nothing_is_created(con, logs, monkeypatch):
@@ -735,10 +900,12 @@ def test_an_impossible_log_is_refused(code, change, logs):
 
 
 def test_a_missing_amount_is_refused_by_default_and_counted(logs):
-    data = exposures(logs, {"x": measure.total(logs[1], "amount", days=4)})
+    data = exposures(logs, {"x": measure.total(logs[1], "amount")})
     with pytest.raises(IncrError) as caught:
         incr.analyze(data, control="a", metrics=[incr.mean("x")])
-    assert caught.value.code == "missing_values" and "rows=" in str(caught.value)
+    gone = worked_out(lambda r, _days: sum(one[1] is None for one in r), 0, None)
+    assert caught.value.code == "missing_values"
+    assert caught.value.details["rows"] == sum(gone.values()) > 0
 
 
 def test_a_query_over_a_dataframe_is_refused():

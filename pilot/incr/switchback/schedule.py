@@ -4,7 +4,7 @@ import hashlib
 import itertools
 import math
 import struct
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from fractions import Fraction
 from importlib.util import find_spec
@@ -15,10 +15,10 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 
 from incr.columns import open_table
+from incr.design import label
 from incr.errors import check_choice, check_count, check_text
-from incr.stored import name_of
 from incr.switchback import declare
-from incr.switchback.declare import LAWS, Declared, keep, named
+from incr.switchback.declare import LAWS, Declared, arm_label, chosen, keep, named
 from incr.switchback.numeric import SPLIT_FLOOR, split_p
 from incr.switchback.panel import check_quotas, coded, labels, need, numbered
 from incr.switchback.types import Law, Panel, refuse
@@ -36,14 +36,14 @@ SEVERAL_ARMS_WINDOW = "increment.switchback.multi_arm_window.v1"
 # The declaration
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
 class Schedule:
     """Which arm every unit had in every cycle and period: the `design=` of a switchback.
 
     `draw` makes one. For a schedule you did not draw, `log` has a row with the arm of every unit,
-    cycle and period, and `units` and `cycles` say what it should hold; both may be tables of a
-    warehouse. Without a log the analysed table itself carries the arm, and must then have a row
-    for every step.
+    cycle and period, and `units` and `cycles` say what it should hold. The log and the units may be
+    tables of a warehouse; they are read here, once. Without a log the analysed table itself carries
+    the arm, and must then have a row for every step.
     """
 
     law: Declared
@@ -69,11 +69,12 @@ class Schedule:
         if type(self.law) not in LAWS.values():
             route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
             refuse("invalid_option", field="law", value=self.law, route=route)
-        check_text("control", self.control, "the control arm")
+        keep(self, control=arm_label("control", self.control))
         self._check_columns()
         named(self.law, self.control)
-        if isinstance(self.units, list | tuple):
-            keep(self, units=roster(self.units))
+        for name in ("log", "units"):
+            if is_ibis_table(getattr(self, name)):
+                keep(self, **{name: getattr(self, name).to_pyarrow()})
         given = {"units": self.units, "cycles": self.cycles}
         if self.log is None:
             for name, value in given.items():
@@ -96,8 +97,7 @@ class Schedule:
         keep(self, cycles=check_count("cycles", self.cycles))
         if self.law.first_step is not None:
             self.law.ends(self.cycles)
-        if not self.remote:
-            self._read_log()
+        self._read_log()
 
     def _check_columns(self) -> None:
         """Every column named by text and once, and a time column exactly under a calendar."""
@@ -121,10 +121,12 @@ class Schedule:
 
     def _read_log(self) -> None:
         """Keep the roster, the arms and the law with its arms named (§1.4 rule 1)."""
-        if not isinstance(self.units, tuple):
-            table = open_table(self.units, "units")
+        units = self.units
+        if hasattr(units, "columns"):
+            table = open_table(units, "units")
             need(table, [self.unit], "units")
-            keep(self, units=roster(table[self.unit].to_list()))
+            units = table[self.unit].to_list()
+        keep(self, units=roster(units))
         shape = len(self.units), self.cycles, self.law.periods
         if isinstance(self.log, np.ndarray):  # drawn, or saved: a log of our own making
             keep(self, arms=self.log.reshape(shape), named=named(self.law, self.control), log=None)
@@ -148,7 +150,7 @@ class Schedule:
     def log_places(self, log: nw.DataFrame) -> np.ndarray:
         """The place of each row of the log among all periods; each at most once."""
         found, unit = labels(log[self.unit], "unit")
-        known = {name: place for place, name in enumerate(self.units)}
+        known = {label(name): place for place, name in enumerate(self.units)}
         unit = np.array([known.get(name, -1) for name in found], np.int64)[unit] if found else unit
         cycle = numbered(log[self.cycle], "cycle")
         period = np.zeros_like(cycle)
@@ -171,11 +173,6 @@ class Schedule:
             value = len(others)
             refuse("invalid_schedule", field="arm", value=value, route=route, reason=reason)
         return named(self.law, self.control, others[0])
-
-    @property
-    def remote(self) -> bool:
-        """Whether the log or the units lie in a warehouse, to be read with the data."""
-        return any(is_ibis_table(one) or isinstance(one, str) for one in (self.log, self.units))
 
     @property
     def declares(self) -> dict[str, str]:
@@ -212,7 +209,8 @@ class Schedule:
             self.period: period,
             self.arm: arms[self.arms.ravel()].tolist(),
         }
-        kinds = [nw.String, nw.Int64, nw.Int64, nw.String]
+        numbers = isinstance(self.units[0], int)
+        kinds = [nw.Int64 if numbers else nw.String, nw.Int64, nw.Int64, nw.String]
         if self.law.first_step is not None:
             span = self.law.step_length * self.law.steps
             edges = [self.law.first_step + span * i for i in range(math.prod(shape[1:]) + 1)]
@@ -223,6 +221,19 @@ class Schedule:
         schema = dict(zip(columns, kinds, strict=True))
         return nw.from_dict(columns, schema=schema, backend=backend).to_native()
 
+    def __repr__(self) -> str:
+        """The law, how much it covers and what was chosen: the arms are in `to_frame()`."""
+        said = [repr(self.law)]
+        if isinstance(self.units, tuple):
+            said.append(f"{len(self.units):,} unit{'s' * (len(self.units) != 1)}")
+        if self.cycles is not None:
+            said.append(f"{self.cycles:,} cycle{'s' * (self.cycles != 1)}")
+        if self.arms is not None and self.law.name == "coin":
+            panel = Panel(self.named, self.units, self.cycles, self.arms)
+            left = max(int((~kept(panel, arm)).sum()) for arm in self.named.treatments)
+            said += [f"{left:,} unit{'s' * (left != 1)} with too few windows"] * (left > 0)
+        return f"Schedule({', '.join([*said, *chosen(self, 'law', 'cycles', 'attempts')])})"
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Schedule):
             return NotImplemented
@@ -231,16 +242,10 @@ class Schedule:
     __hash__ = None
 
     def to_dict(self) -> dict[str, object]:
-        """The schedule as plain data. Of a warehouse it holds the tables' names, and of a log
-        in memory the arms, not its other columns.
-        """
+        """The schedule as plain data: of its log the arms, not the other columns."""
         found = {name: getattr(self, name) for name in ("control", "cycles", "seed", "attempts")}
         found |= {role: getattr(self, role) for role in COLUMNS}
-        found |= {"units": self.units, "log": self.log}
-        if self.remote:
-            for name in ("units", "log"):
-                found[name] = name_of(found[name]) if is_ibis_table(found[name]) else found[name]
-        elif self.arms is not None:
+        if self.arms is not None:
             treatments = list(self.named.treatments)
             found |= {"units": list(self.units), "log": self.arms.tolist(), "arms": treatments}
         found = {name: value for name, value in found.items() if value is not None}
@@ -259,15 +264,18 @@ def from_dict(saved: Mapping[str, object]) -> Schedule:
     return found
 
 
-def roster(units: object) -> tuple[str, ...]:
-    """The unit labels in text order."""
-    texts = isinstance(units, list | tuple) and all(isinstance(u, str) and u for u in units)
-    if not texts or not units or len(set(units)) < len(units):
-        route = "units=['<unit>', '<another unit>']"
-        value = None if units is None else len(units) if isinstance(units, list | tuple) else units
-        reason = "units are texts, none empty and each once"
+def roster(units: object) -> tuple[str, ...] | tuple[int, ...]:
+    """The units in the order of their labels as text; whole numbers stay numbers."""
+    given = [] if isinstance(units, str) or hasattr(units, "columns") else units
+    texts = [label(unit) for unit in given] if isinstance(given, Iterable) else []
+    if not texts or not all(texts) or len(set(texts)) < len(texts):
+        route = "units=['<unit>', '<another unit>'], or their whole numbers"
+        reason = "each unit has a label of its own, and none is empty"
+        value = len(texts) or units
         refuse("invalid_option", field="units", value=value, route=route, reason=reason)
-    return tuple(sorted(units))
+    texts = sorted(texts)
+    numbers = all(text.isdecimal() for text in texts) and not any(isinstance(u, str) for u in given)
+    return tuple(map(int, texts)) if numbers else tuple(texts)
 
 
 def check_log(off: int, repeated: int) -> None:
@@ -360,16 +368,7 @@ def counts(panel: Panel, arm: str) -> dict[str, int]:
 def admit(panel: Panel) -> None:
     """Refuse a panel whose units or realised schedule cannot carry the analysis (§2.2, §6)."""
     law = panel.law
-    # A metric that lacks a measurement gets no estimate, so it asks for no second unit.
-    plain = any(
-        m.kind != "ratio" and not m.covariate and m.reads(arm, law.control)
-        for m in panel.measures
-        for arm in law.treatments
-    )
-    if plain and len(panel.units) < 2 and not law.shared and not law.coin:
-        reason = "each unit draws its own schedule, so units are what is independent"
-        route = "data with two or more units, or a schedule they share"
-        refuse("too_few_units", field="unit", value=len(panel.units), route=route, reason=reason)
+    check_units(law, len(panel.units))
     fault = _fault(panel)
     if fault is not None:
         code, value, reason, route = fault
@@ -379,6 +378,14 @@ def admit(panel: Panel) -> None:
             if not (panel.holds(arm) | panel.holds(law.control)).any():
                 reason, route = "no window has this arm or control", "a law without this arm"
                 refuse("unsupported_schedule", field="arm", value=arm, route=route, reason=reason)
+
+
+def check_units(law: Law, units: int) -> None:
+    """Refuse a single unit where units are what is independent: it can never be analysed."""
+    if units < 2 and not law.shared and not law.coin:
+        reason = "each unit draws its own schedule, so units are what is independent"
+        route = "two or more units, a law with shared=True, or a Coin"
+        refuse("too_few_units", field="units", value=units, route=route, reason=reason)
 
 
 def _fault(panel: Panel) -> tuple[str, object, str, str] | None:
@@ -429,7 +436,6 @@ def check(data: object, *, design: Schedule) -> Realized:
     from incr.switchback.api import panel_of
 
     panel = panel_of(data, design, ())
-    admit(panel)
     before, after = panel.outside or (None, None)
     arms = {arm: counts(panel, arm) for arm in panel.law.treatments}
     return Realized(len(panel.units), panel.cycles, arms, before, after)
@@ -441,7 +447,7 @@ def check(data: object, *, design: Schedule) -> Realized:
 def draw(
     law: Declared,
     *,
-    units: Sequence[str],
+    units: Iterable[str | int],
     cycles: int,
     seed: int,
     control: str,
@@ -454,7 +460,8 @@ def draw(
 ) -> Schedule:
     """Draw the arm of every unit, cycle and period: the same seed gives the same schedule.
 
-    A schedule that could not be analysed is drawn again. The column names are those of the
+    A schedule that could not be analysed is drawn again, and a design whose every schedule is one
+    is refused. The column names are those of the
     schedule's table and, but for `arm`, of the table to be analysed.
     """
     if type(law) not in LAWS.values():
@@ -464,7 +471,9 @@ def draw(
     if check_count("seed", seed, least=0) >= 2**63:
         route = "seed=<a whole number below 2**63>"
         refuse("out_of_range", field="seed", value=seed, route=route)
-    arms, attempts = _drawn(named(law, control), names, cycles, int(seed))
+    law_named = named(law, arm_label("control", control))
+    check_units(law_named, len(names))
+    arms, attempts = _drawn(law_named, tuple(map(label, names)), cycles, int(seed))
     return Schedule(
         law,
         arms,

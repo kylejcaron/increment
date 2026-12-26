@@ -173,6 +173,8 @@ class Words:
             if row.selected is False and _leaves_out(row, 0.0):
                 size = row.extra.get("family_size", "several")
                 return f"A difference on its own, but not among the {size} results judged together."
+            if row.selected and not _leaves_out(row, 0.0):
+                return "Selected among the results judged together, but it could be no change."
             return "Could be no change, or anything in the interval."
         if row.finding == "reported":
             return incr.explain("reported")

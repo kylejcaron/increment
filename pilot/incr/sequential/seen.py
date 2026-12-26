@@ -21,11 +21,10 @@ ODD = np.uint64(0x9E3779B97F4A7C15)  # mixes the bits of the values together
 MARK = 3  # numbers of 32 bits kept of each unit: its id, where it belongs, its values
 KEPT = ("units", "digest", "marks", "frozen")  # `frozen`: metric -> the units it keeps to
 CHANGED = {
-    "order": "another unit stands in its place, and it comes later",
-    "missing": "it is no longer in the data",
-    "arm": "its arm or segment is another",
-    "values": "a value of a metric or covariate is another",
-    "spec": "the plan in the saved look is not the one it was made with",
+    "order": "a unit of the look before now comes later, after one that is new or has moved",
+    "missing": "a unit of the look before is no longer in the data",
+    "arm": "a unit of the look before now has another arm or segment",
+    "values": "a unit of the look before now has another value of a metric or covariate",
 }
 
 
@@ -69,26 +68,29 @@ class Seen(NamedTuple):
         except (KeyError, TypeError, ValueError):  # a wrong length of the text is one too
             route = "previous=<a look as incr saved it>"
             reason = "what it keeps of the units it read is damaged"
-            refuse("unreadable", field="previous", value="look", route=route, reason=reason)
+            refuse(
+                "unreadable", field="previous", value="a damaged look", route=route, reason=reason
+            )
         if units <= len(self.ids) and self._digest(units, frozen) == digest:
             return
         new = self._marks()
         same = min(units, len(new))
         differs = np.flatnonzero((old[:same] != new[:same]).any(axis=1))
         if not len(differs) and same == units:
-            _refuse("spec", None)
+            route = "previous=<the look as incr saved it>"
+            reason = "the plan in it, or what it keeps frozen, is not what it was made with"
+            value = "an edited look"
+            refuse("changed_look", field="previous", value=value, route=route, reason=reason)
         at = int(differs[0]) if len(differs) else same
         if at < len(new) and old[at, 0] == new[at, 0]:
             _refuse("arm" if old[at, 1] != new[at, 1] else "values", at)
         _refuse("order" if old[at, 0] in new[:, 0] else "missing", at)
 
 
-def _refuse(changed: str, at: int | None) -> NoReturn:
+def _refuse(changed: str, at: int) -> NoReturn:
     """Refuse by the unit's place in the order of arrival; its id stays unsaid."""
-    route = "data=<the table as the earlier look read it, with the new units after>"
+    route = "data=<the table as the look before read it, with the new units after>"
     route += " or a new sequence of looks, without previous="
-    details = None if at is None else {"unit_number": at + 1}
-    reason = CHANGED[changed]
-    refuse(
-        "changed_look", field="previous", value=changed, route=route, reason=reason, details=details
-    )
+    details = {"changed": changed, "unit_number": at + 1}
+    value, reason = "a changed table", CHANGED[changed]
+    refuse("changed_look", field="data", value=value, route=route, reason=reason, details=details)

@@ -8,7 +8,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, NoReturn
 
-from incr import _units
+from incr import __version__, _units
 from incr.design import Encouragement, Observational, Randomized, Sequential, label
 from incr.errors import (
     check_alpha,
@@ -28,7 +28,6 @@ CORRECTIONS = ("fdr", "bonferroni", "none")
 GOOD = {"greater": "higher", "less": "lower"}  # the good side a one-sided `alternative` points to
 COLUMNS = ("arm", "unit", "by", "exposed", "date")
 FORMAT = 1  # of saved files; a file with another number is refused
-RELEASE = "0.1.dev0"  # what a saved file says wrote it
 VALUES = {value.kind: value for value in (Randomized, Encouragement, Observational, Sequential)}
 _UNSET: Any = None
 
@@ -73,6 +72,13 @@ class Spec:
             check = _units.find(word, "check")
             if check is not None:
                 check(self)
+
+    def __repr__(self) -> str:
+        """The call that makes it, with the keywords that were given."""
+        held = {name: getattr(self, name) for name in self.declared}
+        if self.metrics is not None:
+            held["metrics"] = list(self.metrics)
+        return f"incr.Spec({', '.join(f'{name}={value!r}' for name, value in held.items())})"
 
     @property
     def segment_rule(self) -> tuple[str, float]:
@@ -121,6 +127,8 @@ class Spec:
             if (self.metrics if name == "metrics" else found[name]) is None:
                 route = f"{name}={routes.get(name, "'<column>'")}"
                 refuse("missing_option", field=name, value=None, route=route, reason=why)
+        if self.sequential is not None:
+            _check_expected(self.sequential)
         return found
 
     def to_dict(self) -> dict[str, object]:
@@ -162,6 +170,16 @@ KEYWORDS = tuple(one.name for one in fields(Spec) if one.init)
 DEFAULTS = {"design": Randomized(), "alpha": 0.05, "alternative": "two-sided", "fdr": 0.10}
 
 
+def unmeasured(spec: Spec) -> Spec:
+    """The spec for a reader asked about the units alone, with no metric and not lacking one.
+
+    It is for reading only: a file could not hold it.
+    """
+    found = spec.replace(metrics=None)
+    object.__setattr__(found, "metrics", ())
+    return found
+
+
 def write_file(path: str | PathLike, holds: str, body: Mapping[str, object]) -> None:
     """Write plain data to a file that `incr.load` reads."""
     Path(path).write_text(file_text(holds, body), encoding="utf-8")
@@ -172,7 +190,7 @@ def file_text(holds: str, body: Mapping[str, object], **beside: object) -> str:
 
     `beside` are further keys for whoever keeps the file; `incr.load` passes over them.
     """
-    stamped = beside | {"format": FORMAT, "release": RELEASE, "holds": holds, "body": body}
+    stamped = beside | {"format": FORMAT, "release": __version__, "holds": holds, "body": body}
     return json.dumps(stamped, allow_nan=False, indent=1) + "\n"
 
 
@@ -246,6 +264,10 @@ def _check_words(spec: Spec) -> None:
     if spec.segment_fdr is not None:
         rate = check_fraction("segment_fdr", spec.segment_fdr, 0.1)
         object.__setattr__(spec, "segment_fdr", rate)
+    if isinstance(spec.by, list | tuple):
+        route = "by='<one column>' or by='<a column that joins them>'"
+        reason = "a call splits by one column"
+        refuse("invalid_option", field="by", value=spec.by, route=route, reason=reason)
     for name in COLUMNS:
         if getattr(spec, name) is not None:
             check_text(name, getattr(spec, name))
@@ -286,15 +308,20 @@ def _check_design(spec: Spec) -> None:
 
 
 def _check_metrics(spec: Spec) -> None:
-    """A list of metrics with names of their own."""
+    """One metric or several, with names of their own."""
     if spec.metrics is None:
         return
     given = spec.metrics
-    metrics = tuple(given) if isinstance(given, Iterable) and not isinstance(given, str) else ()
+    several = isinstance(given, Iterable) and not isinstance(given, str)
+    metrics = tuple(given) if several else (given,)
     wrong = [metric for metric in metrics if not isinstance(metric, Metric)]
     if wrong or not metrics:
         value = hidden(wrong[0]) if wrong else given
-        route, reason = "metrics=[incr.mean('<column>')]", "it is a list of metrics"
+        column = "<column>"
+        if len(metrics) == 1 and isinstance(wrong[0], str):  # several may be a column of the data
+            value = column = wrong[0]
+        route = f"metrics=[incr.mean({column!r})]"
+        reason = "a metric is a call that says its kind"
         refuse("invalid_option", field="metrics", value=value, route=route, reason=reason)
     object.__setattr__(spec, "metrics", metrics)
     seen = set()
@@ -375,6 +402,7 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
     `names` says which columns are which: the spec's own, or in `Spec.names` those of all sources.
     """
     metrics, by = spec.metrics or (), names["by"]
+    uptake = getattr(spec.design, "uptake", None)
     roles = {name: names[name] for name in ("arm", "unit", "date", "exposed")}
     roles["cluster"] = getattr(spec.design, "cluster", None)
     taken = {column: role for role, column in roles.items() if column}
@@ -383,11 +411,14 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
             if column in taken:
                 route = written(metric, other=column)
                 _conflict("metrics", column, route, f"it is the {taken[column]} column")
-        if names["arm"] in metric.covariates:
-            route = f"{written(metric)} without covariate="
-            _conflict("covariate", names["arm"], route, "it is the arm column")
+        reasons = {names["arm"]: "it is the arm column"}
+        reasons |= {uptake: "it is the uptake column, which is known only after assignment"}
+        for column in metric.covariates:
+            if column in reasons:
+                route = f"{written(metric)} without covariate="
+                _conflict("covariate", column, route, reasons[column])
     taken |= {column: "metric" for metric in metrics for column in metric.columns}
-    taken |= {getattr(spec.design, "uptake", None): "uptake"}
+    taken |= {uptake: "uptake"}
     if by is not None and by in taken:
         route = "by='<another column>' or without by="
         _conflict("by", by, route, f"it is the {taken[by]} column")
@@ -452,6 +483,18 @@ def _needed(spec: Spec) -> list[tuple[str, str]]:
     if spec.date is not None:
         needed += [("unit", "rows are per unit and day")]
     return needed
+
+
+def _check_expected(looks: Sequential) -> None:
+    """A plan of asymptotic looks says how many units it expects, unless it is only being sized."""
+    if looks.method == "asymptotic" and looks.expected_units is None:
+        route = "sequential=incr.Sequential(..., expected_units=<about how many users you expect"
+        route += (
+            " in all>) or sequential=incr.sample_size(<a baseline>, <this spec>, lift=<the lift"
+        )
+        route += " to find>).sequential"
+        reason = "the interval is narrowest at that number of users, all arms together"
+        refuse("missing_option", field="expected_units", value=None, route=route, reason=reason)
 
 
 def _declares(design: object) -> Mapping[str, str]:

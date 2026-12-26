@@ -12,7 +12,7 @@ from pathlib import Path
 from types import UnionType
 from typing import TYPE_CHECKING, NoReturn, get_args, get_origin
 
-from incr import cells, sample_ratio
+from incr import _units, cells, sample_ratio
 from incr.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from incr.design import label
 from incr.errors import ALTERNATIVES, SHOWN, check_choice, refuse
@@ -52,7 +52,7 @@ class ResultRow:
     lift: float | None = None
     lift_lower: float | None = None
     lift_upper: float | None = None
-    lift_se: float | None = None  # of the logarithm of the ratio; None: its test has no error
+    log_lift_se: float | None = None  # of log(1 + lift); None: its test has no error
     diff: float | None = None
     diff_lower: float | None = None
     diff_upper: float | None = None
@@ -116,7 +116,7 @@ def result_row(row: Row, control: str) -> ResultRow:
         lift=lift.point,
         lift_lower=lift.lower,
         lift_upper=lift.upper,
-        lift_se=lift.se,
+        log_lift_se=lift.se,
         diff=diff.point,
         diff_lower=diff.lower,
         diff_upper=diff.upper,
@@ -197,12 +197,15 @@ class Result:
 
     def _remarks(self) -> list[str]:
         """What a reader of the table must know beside it."""
-        found = []
+        found, said = [], [row.reason for row in self.rows]
         if any(row.role for row in self.rows):
+            said = [*self.decision.reasons, *said]
             reasons = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
             found.append(f"decision: {self.decision.verdict}{reasons}")
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.finding}")
+        means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
+        found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
         for note in self.notes:
             day = None if note.date is None else label(note.date)
             about = " ".join(filter(None, (note.metric, note.segment, day, note.arm)))
@@ -210,15 +213,17 @@ class Result:
         return found
 
     def __repr__(self) -> str:
-        """The default frame as a table, then the decision, the arm sizes and the notes."""
+        """The default frame as a table, then the decision, the arm sizes, what each reason means and
+        the notes.
+        """
         return "\n".join([*aligned(as_text(self.rows, self.columns())), *self._remarks()])
 
     def _repr_html_(self) -> str:
         """The same for a notebook."""
-        cells = as_text(self.rows, self.columns())
+        lines = as_text(self.rows, self.columns())
         head, *body = (
             "".join(f"<{tag}>{escape(cell)}</{tag}>" for cell in line)
-            for tag, line in zip(["th"] + ["td"] * len(self.rows), cells, strict=True)
+            for tag, line in zip(["th"] + ["td"] * len(self.rows), lines, strict=True)
         )
         rows = "".join(f"<tr>{line}</tr>" for line in body)
         remarks = "".join(f"<p>{escape(line)}</p>" for line in self._remarks())
@@ -254,21 +259,27 @@ def _one_of(call: str, name: str, values: Sequence[str | None]) -> str:
 
 
 def load(path: str | PathLike) -> "Spec | Result | Summary":
-    """The spec, the result or the summary saved at a path."""
+    """The spec, the result, the summary or the targeting rule saved at a path."""
     saved = parse_file(Path(path).read_bytes(), str(path))
     if saved["holds"] == "summary":
         from incr.summary import summary_in  # here, so that a result opens without NumPy
 
         return summary_in(saved["body"], str(path))
+    if own := _units.find(saved["holds"], "load"):
+        try:
+            return own(saved["body"])
+        except ValueError as broken:
+            unreadable(str(path), str(broken))
+        except (TypeError, KeyError, AttributeError):  # a value of a spec, which is no file
+            unreadable(str(path), f"it holds a {saved['holds']}, and no such file is saved")
     return Spec.from_dict(saved["body"]) if saved["holds"] == "spec" else made_of(saved, str(path))
 
 
 def made_of(saved: Mapping[str, object], source: str) -> Result:
     """The result in the keys of a saved file, checked; `source` is where the file was."""
     if saved["holds"] != "result":
-        reason = (
-            f"it holds a {saved['holds']}, and only a spec, a result or a summary can be loaded"
-        )
+        known = "a spec, a result, a summary or a targeting rule"
+        reason = f"it holds a {saved['holds']}, and only {known} can be loaded"
         unreadable(source, reason)
     try:
         result = from_plain(saved["body"], Result, "the result")

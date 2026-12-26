@@ -7,11 +7,12 @@ logging policy did. Section numbers are those of pilot/features/logged_policy/me
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
+from datetime import time as Time
 from decimal import Decimal
 from numbers import Real
 from types import MappingProxyType
-from typing import Protocol
+from typing import NamedTuple, NoReturn, Protocol
 
 import numpy as np
 
@@ -23,21 +24,16 @@ from incr.tables import aligned, as_frame, as_text
 FLOOR = 0.05  # the least chance the logging policy may give an action it ever takes
 LEAST = 20  # units, and effective units at every decision, below which intervals miss too often
 CLOSE = 1e-9  # how far a recorded probability may be from the policy's, relative to it
-COLUMNS = (
-    "unit_id",
-    "decision_index",  # 1, 2, ... within the unit
-    "decision_time",
-    "candidate_actions",  # a list, or text with commas; the same in every row
-    "chosen_action",
-    "propensity",  # the probability the action was taken with
-    "reward",
-    "reward_observation_boundary",  # when the reward was closed
-    "logging_policy_id",
-    "logging_policy_version",
-    "update_batch",
-)
+# The bookkeeping of a log: roles of `read` whose column may be absent under its usual name.
+BOOKKEEPING = {
+    "time": "decision_time",
+    "closed": "reward_observation_boundary",
+    "logger": "logging_policy_id",
+    "version": "logging_policy_version",
+    "batch": "update_batch",
+}
 REASONS = {
-    "too_few_units": f"there are fewer than {LEAST} units",
+    "few_units": f"there are fewer than {LEAST} units",
     "too_uneven_weights": f"at some decision the weights leave fewer than {LEAST} effective units",
 }
 
@@ -116,7 +112,7 @@ class Trace:
     law: np.ndarray  # and, along a third axis, the logging policy's probability of each action
     contexts: tuple[Mapping[str, object], ...]
     context: np.ndarray  # the place in `contexts`
-    logging_policy: str  # its id and version
+    logging_policy: str | None  # its id and version, as far as the log or you said them
     update_batches: tuple[str, ...]  # in order of time
 
 
@@ -144,7 +140,7 @@ class Comparison:
     diff_upper: float | None = None
     confidence: float
     p_value: float | None = None
-    finding: str  # "higher", "lower", "inconclusive"; "unavailable" with a reason
+    finding: str  # "better", "worse", "inconclusive"; "unavailable" with a reason
     reason: str | None = None  # a word of REASONS
     target: float | None = None  # each policy's own mean reward per decision
     reference: float | None = None
@@ -155,7 +151,7 @@ class Comparison:
     steps: tuple[Step, ...]
     target_policy: str
     reference_policy: str
-    logging_policy: str
+    logging_policy: str | None
     update_batches: tuple[str, ...]
 
     def to_frame(self, backend: str | None = None) -> object:
@@ -171,79 +167,101 @@ class Comparison:
         return "\n".join(lines)
 
 
-def read(
+def read(  # noqa: PLR0913
     log: object,
     *,
     logging: Policy | str,
     context: str | Sequence[str] = (),
     horizon: int | None = None,
+    unit: str = "unit_id",
+    decision: str = "decision_index",
+    candidates: str = "candidate_actions",
+    action: str = "chosen_action",
+    propensity: str = "propensity",
+    reward: str = "reward",
+    time: str | None = BOOKKEEPING["time"],
+    closed: str | None = BOOKKEEPING["closed"],
+    logger: str | None = BOOKKEEPING["logger"],
+    version: str | None = BOOKKEEPING["version"],
+    batch: str | None = BOOKKEEPING["batch"],
 ) -> Trace:
     """Check a log and arrange it by unit and decision.
 
-    `log` is a dataframe, or a list of mappings, with a row per decision and the columns COLUMNS.
-    `logging` is the fixed policy the decisions were made by, or the column that holds, row by row,
-    the probability it gave every candidate. `context` names the columns a policy may look at.
-    `horizon` is the number of decisions of every unit; None takes the most any has.
+    `log` is a dataframe, or a list of mappings, with a row per decision. `logging` is the fixed
+    policy the decisions were made by, or the column that holds, row by row, the probability it gave
+    every candidate. `context` names the columns a policy may look at. `horizon` is the number of
+    decisions of every unit; None takes the most any has. The rest name columns.
+
+    unit : who decided or was decided for
+    decision : 1, 2, ... within the unit
+    candidates : the actions there were, a list or text with commas; the same in every row
+    action : the one taken
+    propensity : the probability it was taken with
+    reward : what it earned, a number
+
+    A log may lack the others, or None leaves one out. What is lost without
+    time : the check that a unit's decisions follow each other, and `closed`
+    closed : the check that no reward was closed before its decision
+    logger : the check that one policy wrote the log, and that it is the one in `logging`
+    version : the check that this policy was never updated
+    batch : the names of the batches, which are only shown
     """
     if not isinstance(logging, str):
         _check_policy("logging", logging)
     names = (context,) if isinstance(context, str) else context
     if not isinstance(names, list | tuple) or not all(isinstance(name, str) for name in names):
         refuse("invalid_option", field="context", value=context, route="context=['<column>']")
-    held = _columns(log, (*COLUMNS, *([logging] if isinstance(logging, str) else ())), names)
-    unit, index = _numbered(held["unit_id"]), _numbers(held, "decision_index")
-    actions, action = _actions(held)
-    propensity, reward = _numbers(held, "propensity"), _numbers(held, "reward")
-    _refuse_rows("out_of_range", "reward", ~np.isfinite(reward), "finite rewards")
-    outside = ~((propensity > 0.0) & (propensity < 1.0))
-    _refuse_rows("inconsistent_log", "propensity", outside, "probabilities between 0 and 1")
-    decided, closed = _times(held["decision_time"], held["reward_observation_boundary"])
-    early = closed < decided
-    _refuse_rows(
-        "inconsistent_log", "reward_observation_boundary", early, "no time before the decision's"
-    )
-    contexts, place = _contexts(held, names)
-    logger = _logger(held, logging)
+    roles = {"unit": unit, "decision": decision, "candidates": candidates, "action": action}
+    roles |= {"propensity": propensity, "reward": reward}
+    roles |= {"logging": logging} if isinstance(logging, str) else {}
+    noted = {"time": time, "closed": closed, "logger": logger, "version": version, "batch": batch}
+    held, contexts, place = _opened(log, roles, noted, names)
+    units, index = _numbered(held), held.numbers("decision")
+    actions, taken = _actions(held)
+    chance, earned = held.numbers("propensity"), held.numbers("reward")
+    held.refuse_rows("out_of_range", "reward", ~np.isfinite(earned), "finite rewards")
+    outside = ~((chance > 0.0) & (chance < 1.0))
+    held.refuse_rows("inconsistent_log", "propensity", outside, "probabilities between 0 and 1")
+    decided = _decided(held)
+    label = _logger(held, logging)
     if isinstance(logging, str):
-        law = _recorded(held[logging], actions, logging)
+        law = _recorded(held, actions)
     else:
         law = _asked(logging, contexts, actions, "logging")[place]
-    _refuse_rows(
+    held.refuse_rows(
         "out_of_range",
-        "propensity" if not isinstance(logging, str) else logging,
+        "logging" if isinstance(logging, str) else "propensity",
         ((law > 0.0) & (law < FLOOR)).any(axis=1),
         f"a logging policy that gives an action 0 or at least {FLOOR}",
     )
-    taken = law[np.arange(len(law)), action]
-    off = np.abs(taken - propensity) > CLOSE * np.maximum(taken, propensity)
-    _refuse_rows("inconsistent_log", "propensity", off, "the probability the logging policy gave")
+    said = law[np.arange(len(law)), taken]
+    off = np.abs(said - chance) > CLOSE * np.maximum(said, chance)
+    held.refuse_rows("inconsistent_log", "propensity", off, "the probability the policy gave")
 
-    order = np.lexsort((index, unit))
-    units = int(unit.max()) + 1
-    horizon = (
-        int(np.clip(index.max(), 1, len(index)))
-        if horizon is None
-        else check_count("horizon", horizon)
-    )
-    shape = units, horizon
-    whole = len(unit) == units * horizon
+    order = np.lexsort((index, units))
+    many = int(units.max()) + 1
+    if horizon is None:
+        horizon = int(np.clip(index.max(), 1, len(index)))
+    shape = many, check_count("horizon", horizon)
+    whole = len(units) == many * horizon
     if not whole or (index[order].reshape(shape) != np.arange(1, horizon + 1)).any():
-        route = f"log=<the table with decisions 1 to {horizon} of every unit, each once>"
-        details = {"units": units, "rows": len(unit), "horizon": horizon}
-        value = "decision_index"
-        refuse("inconsistent_log", field="log", value=value, route=route, details=details)
-    back = np.diff(decided[order].reshape(shape), axis=1) <= 0
-    _refuse_rows("inconsistent_log", "decision_time", back, "times that go up with decision_index")
-    batches = [str(held["update_batch"][row]) for row in np.lexsort((index, unit, decided))]
+        details = {"units": many, "rows": len(units), "horizon": horizon}
+        needs = f"decisions 1 to {horizon} of every unit, each once,"
+        held.refuse("inconsistent_log", "decision", needs, details=details)
+    if decided is not None:
+        back = np.diff(decided[order].reshape(shape), axis=1) <= 0
+        held.refuse_rows("inconsistent_log", "time", back, f"times that go up with {decision!r}")
+    in_time = np.lexsort((index, units) if decided is None else (index, units, decided))
+    batches = [str(held.cells["batch"][row]) for row in in_time] if "batch" in held.cells else ()
     return Trace(
         actions=actions,
-        reward=reward[order].reshape(shape),
-        propensity=propensity[order].reshape(shape),
-        action=action[order].reshape(shape),
+        reward=earned[order].reshape(shape),
+        propensity=chance[order].reshape(shape),
+        action=taken[order].reshape(shape),
         law=law[order].reshape(*shape, len(actions)),
         contexts=contexts,
         context=place[order].reshape(shape),
-        logging_policy=logger,
+        logging_policy=label,
         update_batches=tuple(dict.fromkeys(batches)),
     )
 
@@ -273,7 +291,7 @@ def compare(trace: Trace, target: Policy, reference: Policy, *, alpha: float = 0
     one, other = (_weighted(trace, chance, spread / size) for chance in chances)
     reason = None
     if units < LEAST:
-        reason = "too_few_units"
+        reason = "few_units"
     elif min(one.units.min(), other.units.min()) < LEAST:
         reason = "too_uneven_weights"
     values = [centre + size * found.mean for found in (one, other)]
@@ -301,7 +319,7 @@ def compare(trace: Trace, target: Policy, reference: Policy, *, alpha: float = 0
     se = size * math.sqrt(units / (units - 1) * float((moved * moved).sum()))
     lower, upper = interval(diff, se, units - 1, alpha / 2.0)
     p = p_value(diff / se, units - 1, "two-sided") if se else float(diff == 0.0)
-    side = "higher" if diff > 0 else "lower"
+    side = "better" if diff > 0 else "worse"  # a reward is good by its name
     return Comparison(
         diff=diff,
         diff_lower=lower,
@@ -398,28 +416,69 @@ def _adds_up(row: Iterable[object]) -> bool:
 # The log
 
 
-def _columns(log: object, needed: Sequence[str], free: Sequence[str]) -> dict[str, list]:
-    """Columns as Python values, None where missing, which only those of the context may be."""
-    wanted = tuple(dict.fromkeys((*needed, *free)))
+class _Log(NamedTuple):
+    """The columns of a log by their role in `read`."""
+
+    names: Mapping[str, str]  # role -> column
+    cells: Mapping[str, list]  # role -> Python values, none of them missing
+
+    def refuse(
+        self,
+        code: str,
+        role: str,
+        needs: str,
+        *,
+        reason: str | None = None,
+        details: Mapping[str, object] | None = None,
+    ) -> NoReturn:
+        """Refuse a column: `needs` says what belongs in it."""
+        column = self.names[role]
+        route = f"log=<the table with {needs} in {column!r}>"
+        refuse(code, field=role, value=column, route=route, reason=reason, details=details)
+
+    def refuse_rows(self, code: str, role: str, wrong: np.ndarray, needs: str) -> None:
+        """Refuse a column with rows that are wrong, if any is."""
+        if rows := int(np.count_nonzero(wrong)):
+            self.refuse(code, role, needs, details={"rows": rows})
+
+    def numbers(self, role: str) -> np.ndarray:
+        """A column of numbers as floats."""
+        cells = self.cells[role]
+        if not all(issubclass(kind, Real | Decimal) for kind in {type(cell) for cell in cells}):
+            self.refuse("not_numeric", role, "numbers")
+        return np.array(cells, dtype=float)
+
+
+def _opened(
+    log: object, roles: Mapping[str, str], noted: Mapping[str, str | None], context: Sequence[str]
+) -> tuple[_Log, tuple[Mapping[str, object], ...], np.ndarray]:
+    """The log's columns, and its contexts, whose values alone may be missing."""
     if isinstance(log, list | tuple) and all(isinstance(row, Mapping) for row in log):
-        present = set.intersection(*map(set, log)) if log else set(wanted)
+        present = tuple(name for name in log[0] if all(name in row for row in log)) if log else ()
         rows, take = len(log), lambda name: [_present(row[name]) for row in log]
     else:
         frame = open_table(log, "log")
-        present, rows = set(frame.columns), len(frame)
+        present, rows = tuple(frame.columns), len(frame)
         take = lambda name: _cells(frame[name])  # noqa: E731
-    for name in wanted:
-        if name not in present:
-            route = f"log=<the table with a column {name!r}>"
-            refuse("unknown_column", field="log", value=name, route=route)
     if not rows:
         route = "log=<a table with a row per decision>"
         refuse("inconsistent_log", field="log", value="no decisions", route=route)
-    held = {name: take(name) for name in wanted}
-    for name in needed:
-        gone = np.array([value is None for value in held[name]])
-        _refuse_rows("missing_values", name, gone, "a value in every row; leave out whole units")
-    return held
+    here = {
+        role: name
+        for role, name in noted.items()
+        if name is not None and (name in present or name != BOOKKEEPING[role])
+    }
+    names = {**roles, **here}
+    for role, name in [*names.items(), *(("context", name) for name in context)]:
+        if name not in present:
+            route = f"{role}='<one of the log's columns>'"
+            refuse("unknown_column", field=role, value=name, allowed=present, route=route)
+    held = _Log(names, {role: take(name) for role, name in names.items()})
+    for role, cells in held.cells.items():
+        gone = np.array([cell is None for cell in cells])
+        needs = "a value in every row, whole units left out,"
+        held.refuse_rows("missing_values", role, gone, needs)
+    return held, *_contexts([take(name) for name in context], context, rows)
 
 
 def _cells(column: object) -> list:
@@ -434,39 +493,23 @@ def _present(value: object) -> object:
     return None if isinstance(value, float) and value != value else value
 
 
-def _refuse_rows(code: str, column: str, wrong: np.ndarray, needs: str) -> None:
-    if rows := int(np.count_nonzero(wrong)):
-        route = f"log=<the table with {needs} in {column!r}>"
-        refuse(code, field="log", value=column, route=route, details={"rows": rows})
-
-
-def _numbered(cells: Sequence[object]) -> np.ndarray:
+def _numbered(held: _Log) -> np.ndarray:
     """A number from 0 for each unit."""
-    known = {}
+    known, cells = {}, held.cells["unit"]
     for cell in cells:
         if not _hashable(cell) or cell in ("", math.inf, -math.inf):
-            route = "log=<the table with 'unit_id' as text that is not empty, or whole numbers>"
-            refuse("invalid_option", field="log", value="unit_id", route=route)
+            held.refuse("invalid_option", "unit", "text that is not empty, or whole numbers,")
         known.setdefault(cell, len(known))
     if len({str(cell) for cell in known}) < len(known):
         reason = "two ids read the same as text"
-        route = "log=<the table with 'unit_id' as text>"
-        refuse("ambiguous_labels", field="log", value="unit_id", route=route, reason=reason)
+        held.refuse("ambiguous_labels", "unit", "text", reason=reason)
     return np.array([known[cell] for cell in cells])
 
 
-def _numbers(held: Mapping[str, list], name: str) -> np.ndarray:
-    cells = held[name]
-    if not all(issubclass(kind, Real | Decimal) for kind in {type(cell) for cell in cells}):
-        route = f"log=<the table with {name!r} as numbers>"
-        refuse("not_numeric", field="log", value=name, route=route)
-    return np.array(cells, dtype=float)
-
-
-def _actions(held: Mapping[str, list]) -> tuple[tuple[str, ...], np.ndarray]:
+def _actions(held: _Log) -> tuple[tuple[str, ...], np.ndarray]:
     """The candidates, one list for the whole log, and which of them was taken in each row."""
-    known, name = {}, "candidate_actions"
-    for cell in held[name]:
+    known = {}
+    for cell in held.cells["candidates"]:
         if not isinstance(cell, str):
             row = tuple(map(str, cell)) if isinstance(cell, Iterable) else ()
             known[row] = row
@@ -475,49 +518,56 @@ def _actions(held: Mapping[str, list]) -> tuple[tuple[str, ...], np.ndarray]:
     listed = set(known.values())
     actions = next(iter(listed))
     if len(listed) > 1 or not actions or len(set(actions)) < len(actions):
-        route = f"log=<the table with one list of different actions in every row of {name!r}>"
-        refuse("inconsistent_log", field="log", value=name, route=route)
+        held.refuse("inconsistent_log", "candidates", "one list of different actions, every row,")
     place = {action: at for at, action in enumerate(actions)}
-    read_as = {cell: place.get(str(cell), -1) for cell in {*held["chosen_action"]}}
-    taken = np.array([read_as[cell] for cell in held["chosen_action"]])
-    _refuse_rows("inconsistent_log", "chosen_action", taken < 0, "one of the candidates")
+    read_as = {cell: place.get(str(cell), -1) for cell in {*held.cells["action"]}}
+    taken = np.array([read_as[cell] for cell in held.cells["action"]])
+    held.refuse_rows("inconsistent_log", "action", taken < 0, "one of the candidates")
     return actions, taken
 
 
-def _times(*columns: Sequence[object]) -> list[np.ndarray]:
-    """Columns of moments as whole microseconds; all with a time zone, or none."""
-    read = [[_moment(cell) for cell in column] for column in columns]
-    zoned = {cell.utcoffset() is not None for column in read for cell in column}
+def _decided(held: _Log) -> np.ndarray | None:
+    """When each decision was made, as whole microseconds, checked against its reward's closing."""
+    if "time" not in held.cells:
+        return None
+    read = {}
+    for role in ("time", "closed"):
+        read |= {role: [_moment(cell, role, held) for cell in held.cells.get(role, ())]}
+    zoned = {cell.utcoffset() is not None for column in read.values() for cell in column}
     if len(zoned) > 1:
-        route = "log=<the table with a time zone on every time, or on none>"
-        refuse("inconsistent_log", field="log", value="decision_time", route=route)
+        held.refuse("inconsistent_log", "time", "a time zone on every time, or on none,")
     if True in zoned:
-        read = [[cell.astimezone(UTC) for cell in column] for column in read]
-    read = [[cell.replace(tzinfo=None) for cell in column] for column in read]
-    return [np.array(column, dtype="datetime64[us]").astype(np.int64) for column in read]
+        read = {role: [cell.astimezone(UTC) for cell in column] for role, column in read.items()}
+    decided, closed = (
+        np.array([cell.replace(tzinfo=None) for cell in column], dtype="datetime64[us]")
+        for column in read.values()
+    )
+    if "closed" in held.cells:
+        early = closed < decided
+        held.refuse_rows("inconsistent_log", "closed", early, "no time before the decision's")
+    return decided.astype(np.int64)
 
 
-def _moment(cell: object) -> datetime:
+def _moment(cell: object, role: str, held: _Log) -> datetime:
     if isinstance(cell, datetime):
         return cell
     if isinstance(cell, date):
-        return datetime.combine(cell, time())
+        return datetime.combine(cell, Time())
     try:
         return datetime.fromisoformat(cell)
     except (TypeError, ValueError):
-        route = "log=<the table with its times as timestamps, dates or ISO text>"
-        refuse("invalid_option", field="log", value="decision_time", route=route)
+        held.refuse("invalid_option", role, "timestamps, dates or ISO text")
 
 
 def _contexts(
-    held: Mapping[str, list], names: Sequence[str]
+    columns: Sequence[list], names: Sequence[str], rows: int
 ) -> tuple[tuple[Mapping[str, object], ...], np.ndarray]:
     """The different contexts, and which of them each row has: a policy is asked once for each."""
     known: dict[object, int] = {}
     found, place = [], []
     if not names:
-        return ({},), np.zeros(len(held["unit_id"]), dtype=np.int64)
-    for row in zip(*(held[name] for name in names), strict=True):
+        return ({},), np.zeros(rows, dtype=np.int64)
+    for row in zip(*columns, strict=True):
         values = tuple(map(_stored, row))
         key = tuple((type(value), value) for value in values)  # 1 and True are not one context
         if not _hashable(key):
@@ -546,31 +596,31 @@ def _hashable(value: object) -> bool:
     return True
 
 
-def _logger(held: Mapping[str, list], logging: Policy | str) -> str:
+def _logger(held: _Log, logging: Policy | str) -> str | None:
     """The one policy the log names, refused when it is not the one given."""
-    pairs = {*zip(held["logging_policy_id"], held["logging_policy_version"], strict=True)}
-    if len(pairs) > 1:
-        reason = "a policy that was updated while it logged is not a fixed one"
-        route = "log=<the units decided under one version of the logging policy>"
-        value = "logging_policy_version"
-        refuse("unsupported", field="log", value=value, route=route, reason=reason)
-    name, version = pairs.pop()
-    if not isinstance(logging, str) and (str(name), str(version)) != (
-        logging.policy_id,
-        logging.version,
-    ):
-        route = f"logging=<the policy {name!r}, version {version!r}, that the log names>"
-        refuse("inconsistent_log", field="logging", value=_named(logging), route=route)
-    return f"{name}/{version}"
+    given = None if isinstance(logging, str) else (str(logging.policy_id), str(logging.version))
+    said = []
+    for at, role in enumerate(("logger", "version")):
+        found = {str(cell) for cell in held.cells.get(role, ())}
+        if len(found) > 1:
+            reason = "a policy that was updated while it logged is not a fixed one"
+            held.refuse(
+                "unsupported", role, "the units of one logging policy, one name", reason=reason
+            )
+        said += found
+        if given and found and found != {given[at]}:
+            route = f"logging=<the policy the log names: {said[-1]!r} in {held.names[role]!r}>"
+            refuse("inconsistent_log", field="logging", value=_named(logging), route=route)
+    return _named(logging) if given else "/".join(said) or None
 
 
-def _recorded(cells: Sequence[object], actions: tuple[str, ...], column: str) -> np.ndarray:
+def _recorded(held: _Log, actions: tuple[str, ...]) -> np.ndarray:
     """The recorded probability of every candidate in every row."""
     rows, wrong = [], []
-    for cell in cells:
+    for cell in held.cells["logging"]:
         fits = isinstance(cell, Mapping) and {*cell} == {*actions} and _adds_up(cell.values())
         wrong.append(not fits)
         rows.append([float(cell[action]) for action in actions] if fits else [0.0] * len(actions))
     needs = f"a mapping of {', '.join(actions)} to probabilities that add up to 1"
-    _refuse_rows("inconsistent_log", column, np.array(wrong), needs)
+    held.refuse_rows("inconsistent_log", "logging", np.array(wrong), needs)
     return np.array(rows)

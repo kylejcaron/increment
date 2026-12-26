@@ -1,0 +1,35 @@
+# Is the data in order?
+
+Run this before you read an outcome, as often as you like. It needs no metric.
+
+```python
+spec = incr.Spec(
+    arm="variant", control="control", unit="user_id", exposed="enrolled_on",
+    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}, scheme="independent"),
+)
+lossy = df.filter((pl.col("variant") == "control") | (pl.col("country") != "us") | (pl.col("user_id") % 8 > 0))
+incr.health.check(lossy, spec, by="country")
+```
+```text
+check              segment  finding     p_value   reason
+arm_sizes          null     mismatch    1.22e-05  null
+arm_sizes          apac     consistent  1         null
+arm_sizes          eu       consistent  1         null
+arm_sizes          us       mismatch    1.09e-12  null
+unassigned_units   null     consistent  null      null
+units_in_two_arms  null     consistent  null      null
+trigger            null     not_asked   null      no_trigger
+no_trigger: no trigger was declared
+```
+
+Here an eighth of the treated US users were never logged. A `mismatch` means that the assignment, the logging or the plan is wrong; it does not say which. Do not read results until you know: users who went missing are rarely ordinary ones.
+
+The arms are tested for every segment together, at one false alarm in 1,000 experiments however often you look.
+
+| Question | Call |
+|---|---|
+| Since when? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share |
+| I only have counts | `incr.health.arm_sizes({"control": 5120, "treatment": 4880}, {"control": 0.5, "treatment": 0.5})` |
+| I look exactly once, at a time fixed beforehand | the same with `once=True`: a test that finds smaller mismatches |
+
+Under a trigger (only users who reached the page count) its arms are checked as well. That they balance does not prove that the treatment left the trigger alone.

@@ -1,0 +1,296 @@
+"""Sizing an experiment that is looked at: the chance to stop against outside truths, the search,
+what is declared from a plan, and the refusals.
+"""
+
+import math
+
+import incr
+import numpy as np
+import pytest
+from incr.sequential.boundary import Boundary
+from scipy import integrate, special, stats
+
+HALVES = {"allocation": {"control": 0.5, "treatment": 0.5}, "scheme": "independent"}
+MEAN = incr.Baseline.mean(10.0, 5.0)
+RATE = incr.Baseline.conversion(0.1)
+
+
+def spec(metric=None, method="asymptotic", looks=14, others=(), design=None, **given):
+    named = {"arm": "arm", "control": "control", "unit": "id", "exposed": "day"}
+    own = {name: given.pop(name) for name in ("baseline_rate", "segments") if name in given}
+    metrics = [metric or (incr.conversion if method == "exact" else incr.mean)("y"), *others]
+    plan = incr.Sequential(method=method, looks=looks, **own)
+    design = design or incr.Randomized(**HALVES)
+    return incr.Spec(metrics=metrics, sequential=plan, design=design, **named | given)
+
+
+def away(lift, n, sd=0.5):
+    """Standard errors of the gap between the arms, for a mean with this sd over its average."""
+    return lift / (sd * math.sqrt(2 / n))
+
+
+def ends(level, looks, tuned=0.05):
+    """The boundary on the standardized estimate at each of equally spaced looks."""
+    squares = (Boundary.tuned(tuned, looks, k).square(level) for k in range(1, looks + 1))
+    return [math.sqrt(float(square)) for square in squares]
+
+
+# The chance to stop
+
+
+@pytest.mark.parametrize(
+    ("role", "side", "level"),
+    [
+        (None, "two-sided", 0.05),
+        (None, "greater", 0.10),  # one tail of a boundary with two
+        ("secondary", "greater", 0.05),  # in a family the evidence it is selected by has both
+    ],
+)
+def test_one_look_is_a_normal_tail_beyond_the_boundary(role, side, level):
+    plan = spec(incr.mean("y", role=role), looks=1, alternative=side, fdr=0.05)
+    found = incr.power(MEAN, plan, lift=0.1, n_control=600)
+    [end] = ends(level, 1)
+    expected = special.ndtr(away(0.1, 600) - end)
+    if side == "two-sided":
+        expected += special.ndtr(-away(0.1, 600) - end)
+    assert found.power == pytest.approx(expected, rel=1e-9)
+    assert (found.n_expected, found.n_total) == (1200, 1200)
+
+
+def test_the_gap_that_is_planned_is_the_one_a_look_tests():
+    """Treatment less (1 + null) times control, each arm with the variance of its own rate."""
+    uneven = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
+    metric = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.1)
+    plan = spec(metric, looks=1, design=incr.Randomized(**uneven))
+    found = incr.power(incr.Baseline.conversion(0.2), plan, lift=0.5, n_control=2700)
+    error = math.sqrt(0.3 * 0.7 / 300 + 0.9**2 * 0.2 * 0.8 / 2700)
+    [end] = ends(0.10, 1)
+    assert (found.n_treatment, found.n_total) == (300, 3000)
+    assert found.power == pytest.approx(special.ndtr((0.3 - 0.9 * 0.2) / error - end), rel=1e-9)
+
+
+@pytest.mark.parametrize("side", ["two-sided", "greater", "less"])
+def test_two_looks_are_an_integral_over_the_first(side):
+    lift, n = 0.1, 500
+    first, last = ends(0.05 if side == "two-sided" else 0.10, 2)
+    drift, half = away(lift, n), math.sqrt(0.5)
+    z = stats.norm(drift * half, 1.0)
+
+    def then(beyond):
+        def at(one):
+            rest = stats.norm(one * half + drift * 0.5, half)
+            return z.pdf(one) * (rest.sf(last) if beyond else rest.cdf(-last))
+
+        return integrate.quad(at, -first, first, epsabs=1e-13)[0]
+
+    above, below = z.sf(first) + then(True), z.cdf(-first) + then(False)
+    found = incr.power(MEAN, spec(looks=2, alternative=side), lift=lift, n_control=n)
+    chance = {"two-sided": above + below, "greater": above, "less": below}[side]
+    assert found.power == pytest.approx(chance, rel=1e-9)
+    # A crossing on either side stops the experiment, also one that the test does not look for.
+    stopped = z.sf(first) + z.cdf(-first)
+    assert found.n_expected == round(n * stopped + 2 * n * (1 - stopped))
+
+
+def test_many_looks_are_what_simulated_experiments_do():
+    plan = incr.sample_size(MEAN, spec(looks=20), lift=0.1)
+    rng, paths = np.random.default_rng(4), 20_000
+    n = plan.n_control * np.arange(1, 21) / 20
+    steps = rng.normal(0.0, 1.0, (paths, 20)) / math.sqrt(20) + away(0.1, plan.n_control) / 20
+    z = np.abs(steps.cumsum(axis=1)) / np.sqrt(np.arange(1, 21) / 20)
+    hit = z > ends(0.05, 20)
+    at = np.where(hit.any(axis=1), hit.argmax(axis=1), 19)
+    assert hit.any(axis=1).mean() == pytest.approx(plan.power, abs=0.012)
+    assert 2 * n[at].mean() == pytest.approx(plan.n_expected, rel=0.012)
+
+
+@pytest.mark.parametrize("expected", [None, 0.2])
+@pytest.mark.parametrize(("side", "lift"), [("two-sided", 0.4), ("less", -0.5)])
+def test_the_exact_method_does_what_its_evidence_does_in_simulated_counts(expected, side, lift):
+    """The evidence written out: a Beta prior on each rate over the best single rate."""
+    own = {} if expected is None else {"baseline_rate": expected}
+    plan = incr.sample_size(
+        incr.Baseline.conversion(0.2),
+        spec(method="exact", looks=10, alternative=side, **own),
+        lift=lift,
+    )
+    a, b = (1.0, 1.0) if expected is None else (2.0, 8.0)
+    n = np.ceil(plan.n_control * np.arange(1, 11) / 10).astype(int)
+    rng, evidence, arms = np.random.default_rng(6), 0.0, []
+    for rate in (0.2, 0.2 * (1 + lift)):
+        x = rng.binomial(np.diff(n, prepend=0), rate, (20_000, 10)).cumsum(axis=1)
+        evidence = evidence + special.betaln(a + x, b + n - x) - special.betaln(a, b)
+        arms.append(x)
+    both = sum(arms)
+    evidence -= special.xlogy(both, both / (2 * n)) + special.xlog1py(2 * n - both, -both / (2 * n))
+    hit = evidence >= -math.log(0.05)
+    at = np.where(hit.any(axis=1), hit.argmax(axis=1), 9)
+    assert hit.any(axis=1).mean() == pytest.approx(plan.power, abs=0.015)
+    assert 2 * n[at].mean() == pytest.approx(plan.n_expected, rel=0.015)
+
+
+@pytest.mark.parametrize("method", ["exact", "asymptotic"])
+def test_nothing_to_find_is_found_less_often_than_the_level(method):
+    base = RATE if method == "exact" else MEAN
+    for looks in (1, 14, 100):
+        found = incr.power(base, spec(method=method, looks=looks), lift=0.0, n_control=5000)
+        assert 0.0 < found.power < 0.05
+
+
+@pytest.mark.parametrize("method", ["exact", "asymptotic"])
+def test_a_lift_on_the_other_side_is_found_less_often_than_none(method):
+    """It still stops the experiment: that side of the boundary is there too."""
+    base = RATE if method == "exact" else MEAN
+    plan = spec(method=method, alternative="greater")
+    none, wrong = (incr.power(base, plan, lift=lift, n_control=20_000) for lift in (0.0, -0.2))
+    assert wrong.power < none.power / 100
+    assert wrong.n_expected < none.n_expected
+
+
+def test_a_huge_effect_stops_at_the_first_look_that_can_give_a_verdict():
+    found = incr.power(MEAN, spec(looks=10), lift=1e12, n_control=1000)
+    assert (found.power, found.n_expected) == (1.0, 200)
+
+
+def test_numbers_near_the_largest_float_are_still_planned():
+    guard = spec(incr.mean("y", role="guardrail", better="higher", margin_lift=0.5))
+    assert incr.power(MEAN, guard, lift=1.7e308, n_control=100).power == 1.0
+    assert incr.sample_size(incr.Baseline.mean(1e300, 1e-150), spec(), lift=0.1).n_control == 20
+
+
+# Fewer than 20 units an arm
+
+
+def test_a_look_with_fewer_than_twenty_units_an_arm_gives_no_verdict():
+    few = incr.power(MEAN, spec(looks=4), lift=0.5, n_control=26)  # only the last has 20
+    assert few.power == pytest.approx(special.ndtr(away(0.5, 26) - ends(0.05, 4)[-1]), abs=1e-6)
+    assert few.n_expected == 52
+    larger = incr.power(MEAN, spec(looks=4), lift=0.5, n_control=260, n_treatment=26)
+    assert larger.n_expected == 286  # the smaller arm decides
+    size = incr.sample_size(MEAN, spec(), lift=5.0)
+    assert (size.n_control, size.n_treatment) == (20, 20)
+    with pytest.raises(incr.OutOfRange) as caught:
+        incr.power(MEAN, spec(), lift=0.5, n_control=19)
+    assert caught.value.field == "n_control"
+    counted = incr.power(RATE, spec(method="exact"), lift=8.0, n_control=19)
+    assert counted.power > 0.5
+
+
+# The search, and what a plan declares
+
+CASES = {
+    "mean": (MEAN, {}, 0.1),
+    "a decrease": (MEAN, {"alternative": "less"}, -0.1),
+    "guardrail": (
+        MEAN,
+        {"metric": incr.mean("y", role="guardrail", better="higher", margin_lift=0.05)},
+        0.01,
+    ),
+    "conversion": (RATE, {"metric": incr.conversion("y")}, 0.2),
+    "exact": (RATE, {"method": "exact"}, 0.2),
+    "exact, one side": (RATE, {"method": "exact", "alternative": "less"}, -0.3),
+    "exact, a margin": (
+        incr.Baseline.conversion(0.6),
+        {
+            "method": "exact",
+            "metric": incr.conversion("y", role="guardrail", better="higher", margin_lift=0.1),
+        },
+        0.0,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CASES.values(), ids=CASES)
+def test_a_size_is_the_first_with_the_power_and_finds_its_lift(case):
+    base, given, lift = case
+    plan = spec(**given)
+    size = incr.sample_size(base, plan, lift=lift)
+    fewer = incr.power(base, plan, lift=lift, n_treatment=size.n_treatment - 1)
+    assert fewer.power < 0.8 <= size.power
+    found = incr.mde(base, plan, n_control=size.n_control, n_treatment=size.n_treatment)
+    assert found.lift == pytest.approx(lift, abs=2e-3)
+    assert found.power == pytest.approx(0.8, abs=1e-9)
+    assert size.n_expected < size.n_total
+
+
+def test_a_plan_says_what_to_declare():
+    planned = spec(looks=7)
+    size = incr.sample_size(MEAN, planned, lift=0.1)
+    assert size.sequential == incr.Sequential(
+        method="asymptotic", expected_units=size.n_total, looks=7
+    )
+    assert planned.replace(sequential=size.sequential).sequential == size.sequential
+    assert "at most" in repr(size) and "on average" in repr(size)
+    exact = spec(method="exact", baseline_rate=0.1)
+    assert incr.sample_size(RATE, exact, lift=0.2).sequential == exact.sequential
+
+
+def test_only_the_units_analysed_count_for_the_looks():
+    whole = incr.sample_size(MEAN, spec(), lift=0.1)
+    half = incr.sample_size(incr.Baseline.mean(10.0, 5.0, eligible=0.5), spec(), lift=0.1)
+    assert half.n_control == pytest.approx(2 * whole.n_control, abs=1)
+    assert half.sequential.expected_units == pytest.approx(whole.n_total, abs=1)
+
+
+@pytest.mark.parametrize("method", ["exact", "asymptotic"])
+def test_shares_and_the_scale_of_the_metric(method):
+    base = RATE if method == "exact" else MEAN
+    uneven = {"allocation": {"control": 0.8, "treatment": 0.2}, "scheme": "independent"}
+    even = incr.sample_size(base, spec(method=method), lift=0.05)
+    far = incr.sample_size(base, spec(method=method, design=incr.Randomized(**uneven)), lift=0.05)
+    # The error of a difference grows as 1 / (share * (1 - share)).
+    assert far.n_total / even.n_total == pytest.approx(0.25 / 0.16, rel=0.03)
+    small = incr.sample_size(incr.Baseline.mean(1e-7, 5e-8), spec(), lift=0.05)
+    assert small.n_total == incr.sample_size(MEAN, spec(), lift=0.05).n_total
+
+
+def test_more_looks_need_more_units_at_most_never_on_average():
+    """Against one test at the end, which is asked for by leaving `sequential=` out."""
+    one = incr.sample_size(MEAN, lift=0.1).n_total
+    plans = [incr.sample_size(MEAN, spec(looks=looks), lift=0.1) for looks in (1, 4, 14, 100)]
+    assert all(plan.n_total > 1.5 * one for plan in plans)
+    average = [plan.n_expected for plan in plans]
+    assert average == sorted(average, reverse=True)
+
+
+# Refusals
+
+
+def test_the_smallest_decrease_is_found_up_to_a_full_loss():
+    plan = spec(method="exact", alternative="less")
+    found = incr.mde(RATE, plan, n_control=324)
+    assert found.lift == pytest.approx(-0.89, abs=0.01)
+    with pytest.raises(incr.OutOfRange) as caught:
+        incr.mde(RATE, plan, n_control=150)
+    assert caught.value.field == "power"
+
+
+def test_more_looks_than_change_the_size_are_refused_with_a_number_that_works():
+    with pytest.raises(incr.OutOfRange) as caught:
+        incr.sample_size(MEAN, spec(looks=257), lift=0.1)
+    assert caught.value.field == "looks" and "looks=256" in caught.value.route
+    assert incr.sample_size(MEAN, spec(looks=256), lift=0.1).power >= 0.8
+
+
+def test_the_exact_method_is_not_planned_where_its_evidence_has_no_digits():
+    exact = spec(method="exact")
+    near = incr.sample_size(RATE, exact, lift=1e-4)
+    # The size grows as one over the squared lift, and a little by its logarithm.
+    assert 1.0 < near.n_total * 1e-2 / incr.sample_size(RATE, exact, lift=1e-3).n_total < 1.3
+    for ask in (
+        lambda plan: incr.sample_size(RATE, plan, lift=1e-6),
+        lambda plan: incr.power(RATE, plan, lift=1e-6, n_control=10**13),
+    ):
+        with pytest.raises(incr.OutOfRange) as caught:
+            ask(exact)
+        assert caught.value.field == "sequential" and "'asymptotic'" in caught.value.route
+        assert ask(spec(incr.conversion("y"))).n_total > 10**12
+
+
+def test_segments_are_left_out_together_with_their_column():
+    declared = spec(by="land", segments={"land": ["us", "eu"]})
+    with pytest.raises(incr.Unsupported) as caught:
+        incr.sample_size(MEAN, declared, lift=0.1)
+    assert "sequential=" in caught.value.route
+    plain = incr.Sequential(method="asymptotic")
+    assert incr.sample_size(MEAN, declared.replace(by=None, sequential=plain), lift=0.1).n_total

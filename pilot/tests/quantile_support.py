@@ -58,7 +58,11 @@ WHY = {  # today's code behind a refused arm -> the reason on its row
     "estimation.tails.unresolvable": "not_representable",
 }
 _BILLIONS = "past 1e9 units, outside the engineering standard's range: off by 5 in 2e11"
-ALLOWED = {"power.required.lift": {r"^result\.1e-05_billions_of_units\.value\.n_": _BILLIONS}}
+_FIRST = "two faults, and the other is told first: the mean `pre` is adjusted for itself"
+ALLOWED = {
+    "power.required.lift": {r"^result\.1e-05_billions_of_units\.value\.n_": _BILLIONS},
+    "refuse.cuped": {r"^result\.beside_a_mean\.run\..* -> InvalidArgument$": _FIRST},
+}
 BY_ERROR = "power.quantile_size_at_delta_method_limit"
 GONE = "gone: the smallest effect beside a size or a power"
 

@@ -1,8 +1,8 @@
 """One experiment on one page: the answer first, then what it rests on.
 
-`show` puts it in a notebook and `html` into one file that opens anywhere: nothing is fetched and
-nothing runs, so it can be mailed. It computes nothing: every number is one that `incr.analyze`,
-`incr.health` or `incr.heterogeneity` gives.
+`show` puts it in a notebook and `html` into one file that opens anywhere and fetches nothing. It
+computes nothing either: every number is one that `incr.analyze`, `incr.health` or
+`incr.heterogeneity` gives.
 """
 
 from collections.abc import Mapping, Sequence
@@ -26,6 +26,7 @@ PRINTED = (
     "addEventListener('beforeprint',()=>document.querySelectorAll('details')"
     ".forEach(one=>one.open=true))"
 )
+TREND = ("cumulative", "daily")
 FRAME = "allow-downloads allow-modals allow-scripts"  # what the page may do in a notebook
 
 
@@ -51,6 +52,7 @@ def show(
     spec: incr.Spec | None = None,
     *,
     by: str | Sequence[str] = (),
+    trend: str | Sequence[str] = TREND,
     title: str = "Experiment",
     symbols: Mapping[str, str] | None = None,
     about: Mapping[str, str] | None = None,
@@ -59,9 +61,11 @@ def show(
     """The page of one experiment, for a notebook.
 
     `data` and `spec` are those of `incr.analyze`; the page then also has the effects by each column
-    in `by`, the effects by day when the data has days, and the checks of the data. In place of data
-    it takes a result or a list of them, such as a look or one loaded from a file, and shows what
-    they hold.
+    in `by`, those by day for each `trend` when the data has days ("completed" counts a unit once its
+    metric's window is over), and the checks of the data. A `by` in the spec is shown too; a `trend`
+    in it is the only one shown.
+    In place of data it takes a result or a list of them, such as a look or one loaded from a file,
+    and shows what they hold.
 
     `symbols` says what a metric's numbers are in: `{"revenue": "$", "latency": "ms", "share": "%"}`.
     `about` is what a reader should know of the experiment, by name. `css` is added after the page's
@@ -69,14 +73,16 @@ def show(
     """
     given = [data] if isinstance(data, incr.Result) else data
     if isinstance(given, list | tuple) and given and all(isinstance(r, incr.Result) for r in given):
-        if spec is not None or by:
-            route, reason = "without spec= and by=", "a result carries its own spec"
-            code, value = "conflicting_option", "<Spec>" if spec is not None else str(by)
-            name = "spec" if spec is not None else "by"
-            raise incr.InvalidArgument(code, field=name, value=value, route=route, reason=reason)
+        asked = {"spec": spec and "<Spec>", "by": by, "trend": None if trend == TREND else trend}
+        for name, value in asked.items():
+            if value:
+                route, reason = f"without {name}=", "a result carries its own spec"
+                about = {"value": str(value), "route": route, "reason": reason}
+                raise incr.InvalidArgument("conflicting_option", field=name, **about)
         found = views.of_results(given)
     else:
-        found = views.of_data(data, spec, (by,) if isinstance(by, str) else by)
+        listed = ((one,) if isinstance(one, str) else one for one in (by, trend))
+        found = views.of_data(data, spec, *listed)
     symbols = views.check_symbols(symbols, found)
     page = Page(found, Words(found.metrics, symbols), dict(about or {}))
     return Shown(_document(title, page, css))

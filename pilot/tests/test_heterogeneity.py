@@ -21,11 +21,21 @@ HET = incr.heterogeneity
 SAME = pytest.approx
 
 
-def by_segment(diffs=None, errors=None, *, lifts=None, better=None, **spec):
-    """A result with one row for each segment "a", "b", ...: lifts or diffs, and their errors."""
+def by_segment(diffs=None, errors=None, *, lifts=None, better="higher", row=None, **spec):
+    """A result with one row for each segment "a", "b", ...: lifts or diffs, and their errors.
+
+    `row` holds further columns by name, a value for each segment.
+    """
     scale, points = ("diff", diffs) if lifts is None else ("lift", lifts)
+    error_of = "diff_se" if lifts is None else "log_lift_se"
     rows = [
-        ResultRow(metric="y", segment=chr(97 + i), arm="t", **{scale: point, f"{scale}_se": error})
+        ResultRow(
+            metric="y",
+            segment=chr(97 + i),
+            arm="t",
+            **{scale: point, error_of: error},
+            **{name: held[i] for name, held in (row or {}).items()},
+        )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))
     ]
     spec = incr.Spec(metrics=[incr.mean("y", better=better)], by="s", **spec)
@@ -51,7 +61,7 @@ USERS = pl.DataFrame(
         "bought": RNG.random(N) < 0.3,
     }
 ).with_columns(bought=pl.col("bought") & ~((pl.col("place") == "z") & (pl.col("arm") == "t")))
-METRICS = [incr.mean("spend"), incr.conversion("bought")]
+METRICS = [incr.mean("spend", better="higher"), incr.conversion("bought", better="higher")]
 
 
 def analyzed(data=USERS, **options):
@@ -83,7 +93,7 @@ def test_i2_has_the_ends_that_higgins_and_thompson_print(q, k, lower, upper):
     assert row.q == SAME(q)
     assert (round(row.i2_lower, 2), round(row.i2_upper, 2)) == (lower, upper)
     assert row.i2 == (None if k < 5 else SAME(max(0.0, 1.0 - (k - 1) / q)))
-    assert row.reason == ("i2_needs_five_segments" if k < 5 else None)
+    assert row.reason is None
 
 
 def test_the_numbers_of_two_unlike_segments_by_hand():
@@ -102,7 +112,7 @@ def test_i2_of_few_segments_and_of_little_difference():
 
 
 def test_equal_segments_have_a_plain_interval_and_a_note():
-    found = HET.test(by_segment([2.0, 2.0, 2.0], [0.5, 0.5, 0.5]))
+    found = HET.test(by_segment([2.0] * 3, [0.5] * 3, row={"control": [9.0] * 3}))
     row = found.rows[1]
     half = stats.norm.isf(0.025) * 0.5 / math.sqrt(3.0)
     assert (row.q, row.spread, row.finding) == (0.0, 0.0, "inconclusive")
@@ -160,7 +170,7 @@ SETS = [
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_shrunk_effects_are_averages_over_the_spread(y, errors, prior):
     v = [one**2 for one in errors]
-    _, segments = asked(by_segment(y, errors), prior_spread=prior)
+    _, segments = asked(by_segment(y, errors), prior_spread={"diff": prior})
     for k, one in enumerate(segments):
         mean = averaged(y, v, prior, lambda s, k=k: given_spread(y, v, k, s)[0])
         square = averaged(
@@ -174,17 +184,17 @@ def test_shrunk_effects_are_averages_over_the_spread(y, errors, prior):
 
 @pytest.mark.parametrize(("y", "errors", "prior"), SETS)
 def test_neither_order_nor_unit_nor_offset_matters(y, errors, prior):
-    row, segments = asked(by_segment(y, errors), prior_spread=prior)
-    back, reversed_ = asked(by_segment(y[::-1], errors[::-1]), prior_spread=prior)
-    assert (back.q, back.pooled_lower) == SAME((row.q, row.pooled_lower), abs=1e-12)
+    row, segments = asked(by_segment(y, errors), prior_spread={"diff": prior})
+    back, reversed_ = asked(by_segment(y[::-1], errors[::-1]), prior_spread={"diff": prior})
+    assert (back.q, back.pooled) == SAME((row.q, row.pooled), abs=1e-12)
     assert [one.shrunk for one in reversed_[::-1]] == SAME([one.shrunk for one in segments])
     unit = 1e6
     row_, scaled = asked(
         by_segment([unit * (one + 1e3) for one in y], [unit * one for one in errors]),
-        prior_spread=unit * prior,
+        prior_spread={"diff": unit * prior},
     )
     assert row_.q == SAME(row.q, rel=1e-8, abs=1e-8)
-    assert row_.pooled_upper == SAME(unit * (row.pooled_upper + 1e3))
+    assert row_.pooled == SAME(unit * (row.pooled + 1e3))
     assert [one.weight for one in scaled] == SAME([one.weight for one in segments])
     assert [one.shrunk / unit - 1e3 for one in scaled] == SAME(
         [one.shrunk for one in segments], abs=1e-7
@@ -192,22 +202,182 @@ def test_neither_order_nor_unit_nor_offset_matters(y, errors, prior):
 
 
 def test_effects_are_taken_to_vary_by_0_3_unless_told():
-    result = by_segment(*SETS[0][:2])
-    assert HET.test(result) == HET.test(result, prior_spread=0.3)
+    result = by_segment(lifts=SETS[0][0], errors=SETS[0][1])
+    own = HET.test(result, prior_spread={"lift": 0.3})
+    assert HET.test(result) == HET.test(result, prior_spread=0.3) == own
     assert HET.rollout(result) == HET.rollout(result, prior_spread=0.3)
 
 
 def test_segments_far_beyond_the_prior_keep_their_own_estimates():
     """A narrow spike far out in the prior's tail: the spread must be found there."""
-    _, segments = asked(by_segment([5e5, -4e5, -2e5], [0.01, 7.0, 0.03]))
+    _, segments = asked(
+        by_segment([5e5, -4e5, -2e5], [0.01, 7.0, 0.03]), prior_spread={"diff": 0.3}
+    )
     assert [one.weight for one in segments] == SAME([1.0] * 3, abs=1e-3)
     assert segments[0].shrunk == SAME(5e5)
 
 
+def test_a_spread_that_takes_many_steps_to_average_is_averaged():
+    result = by_segment([4.068, -3.68], [0.0085, 0.4462])
+    _, segments = asked(result, prior_spread={"diff": 0.0234})
+    assert [one.reason for one in segments] == [None, None]
+    assert segments[0].shrunk == SAME(4.068, abs=0.01)
+    assert -3.68 < segments[1].shrunk < 4.068
+
+
 def test_what_cannot_be_averaged_leaves_the_test_standing():
-    row, segments = asked(by_segment([1e152, -1e152, 0.0], [1.0] * 3))
+    row, segments = asked(by_segment([1e152, -1e152, 0.0], [1.0] * 3), prior_spread={"diff": 1.0})
     assert {one.reason for one in segments} == {"not_integrated"}
     assert row.pooled == SAME(0.0, abs=1e140)
+
+
+def shown(one):
+    return one.shrunk, one.shrunk_lower, one.shrunk_upper
+
+
+def test_a_difference_is_shrunk_by_a_share_of_controls_mean():
+    """So it does not depend on the unit, and segments that clearly differ stay apart."""
+    dollars = {"control": [150.0, 250.0], "n_control": [300, 100]}  # a mean of 175
+    result = by_segment([20.0, 0.0], [2.0, 2.0], row=dollars)
+    _, (found, _) = asked(result)
+    _, (told, _) = asked(result, prior_spread={"diff": 0.3 * 175.0})
+    assert shown(found) == SAME(shown(told)) and found.shrunk > 19.0
+    hundreds = {"control": [-1.5, -2.5], "n_control": [300, 100]}  # below zero is as good a scale
+    _, (scaled, _) = asked(by_segment([0.2, 0.0], [0.02, 0.02], row=hundreds))
+    assert [100.0 * one for one in shown(scaled)] == SAME(shown(found))
+    _, (narrow, _) = asked(result, prior_spread=0.01)
+    _, (told, _) = asked(result, prior_spread={"diff": 1.75})
+    assert shown(narrow) == SAME(shown(told))
+
+
+@pytest.mark.parametrize(
+    "control", [None, [0.0, 0.0], [2.0, 2.0], [100.0, -60.0], [100.0, None]], ids=str
+)
+def test_a_mean_at_or_near_zero_is_no_scale(control):
+    """Near: within two errors, or by segments above and below zero that cancel."""
+    result = by_segment([20.0, 0.0], [2.0, 2.0], row={"control": control} if control else None)
+    found = HET.test(result)
+    diffs = [one for one in found.segments if one.scale == "diff"]
+    assert {(one.shrunk, one.reason) for one in diffs} == {(None, "no_scale")}
+    (note,) = (note for note in found.notes if note.code == "no_scale")
+    assert "prior_spread={'diff': " in note.message
+    assert found.rows[1].finding == "differs"
+    own = HET.test(result, prior_spread={"diff": 60.0})
+    assert own.segments[2].shrunk is not None and not own.notes
+
+
+def test_two_segments_pool_to_a_point_without_an_interval():
+    two, _ = asked(by_segment([1.0, 2.0], [1.0, 1.0]))
+    assert (two.pooled, two.pooled_lower, two.pooled_upper) == (1.5, None, None)
+    assert two.reason == "interval_needs_three_segments"
+    three, _ = asked(by_segment([1.0, 2.0, 3.0], [1.0] * 3))
+    assert three.reason is None and three.pooled_lower is not None
+
+
+@pytest.mark.parametrize("apart", [0.1, 0.001])
+def test_a_pooled_interval_may_be_narrower_than_known_errors_give(apart):
+    """Q = 0.02 on 2 degrees of freedom: Hartung and Knapp's variance is 0.01 / 3, with no floor."""
+    row, _ = asked(by_segment([1.0 - apart, 1.0, 1.0 + apart], [1.0] * 3))
+    half = stats.t.isf(0.025, 2) * apart / math.sqrt(3.0)
+    assert row.q == SAME(2.0 * apart**2)
+    assert (row.pooled_lower, row.pooled_upper) == SAME((1.0 - half, 1.0 + half))
+
+
+def test_the_level_is_the_results_own_unless_given():
+    """Q = 2.0 has p = 0.157."""
+    result = by_segment(lifts=np.expm1([0.0, 0.2]).tolist(), errors=[0.1, 0.1], alpha=0.2)
+    row, segments = asked(result, "lift")
+    assert (row.finding, row.confidence) == ("differs", 0.8)
+    assert asked(result, "lift", alpha=0.05)[0].finding == "inconclusive"
+    # The ends of an interval lie z standard deviations from the middle, on the log scale.
+    wide = asked(result, "lift", alpha=0.05)[1][0]
+    halves = [math.log1p(one.shrunk_upper) - math.log1p(one.shrunk) for one in (segments[0], wide)]
+    z = stats.norm.isf([0.1, 0.025])
+    assert halves[0] / halves[1] == SAME(z[0] / z[1])
+    assert HET.contrast(result, "a", "b") == HET.contrast(result, "a", "b", alpha=0.2)
+    assert HET.contrast(result, "a", "b").confidence == 0.8
+
+
+def test_two_levels_side_by_side_are_labelled():
+    for own, codes in ((0.9, ["two_levels"]), (0.95, [])):
+        levels = {"confidence": [own] * 2}
+        found = HET.test(by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1], row=levels))
+        assert {one.confidence for one in found.segments} == {own}
+        assert [note.code for note in found.notes] == codes
+        assert "confidence" in found.to_frame("segments", backend="polars").columns
+
+
+def test_small_segments_are_cautioned_about_wherever_they_are_used():
+    few = USERS.filter((pl.col("place") != "y") | (pl.int_range(pl.len()).over("place") < 90))
+    result = analyzed(few, metrics=METRICS[:1])
+    (theirs,) = (note for note in result.notes if note.code == "small_segments")
+    for found in (HET.test(result), HET.rollout(result)):
+        (note,) = (note for note in found.notes if note.code == "small_segments")
+        assert (note.metric, note.details) == ("spend", theirs.details)
+        assert note.message in str(found)
+    assert [*HET.contrast(result, "x", "y").notes[0].details["units"]] == ["y"]
+    assert HET.contrast(result, "x", "z").notes == ()
+
+
+def test_an_end_that_no_number_holds_costs_only_its_own_row():
+    """At this level t on 2 degrees of freedom puts the pooled lift's upper end past the floats."""
+    y, z = [0.0, 0.2, 0.9], {"metric": "z"}
+    fine = by_segment(lifts=[0.10, 0.11, 0.12], errors=[1e-4] * 3, alpha=1e-9)
+    wide = [replace(row, **z) for row in by_segment(lifts=y, errors=[0.1] * 3).rows]
+    both = replace(fine, rows=(*fine.rows, *wide))
+    rows = {row.metric: row for row in HET.test(both).rows if row.scale == "lift"}
+    assert rows["z"].reason == "not_representable"
+    assert (rows["z"].pooled_lower, rows["z"].pooled_upper) == (None, None)
+    assert rows["z"].p_value is not None and rows["z"].pooled is not None
+    assert rows["y"] == HET.test(fine).rows[0] and rows["y"].reason is None
+
+
+@pytest.mark.parametrize("size", [1e-300, 1e-160, 1e160, 1e300])
+def test_estimates_whose_squares_no_number_holds_are_given_no_test(size):
+    row, segments = asked(by_segment([size, 2.0 * size], [0.1 * size] * 2))
+    assert (row.finding, row.segments, row.p_value) == ("unavailable", 0, None)
+    assert {one.reason for one in segments} == {"not_representable"}
+
+
+def test_one_segment_with_nearly_all_the_weight_leaves_the_spread_right():
+    """With two segments spread^2 is (y1 - y2)^2 / 2 less the mean of their variances."""
+    for error in (1e-3, 1e-9, 1e-12):
+        row, _ = asked(by_segment([5.0, 1.0], [error, 1.0]))
+        assert row.spread == SAME(math.sqrt(8.0 - (1.0 + error**2) / 2.0), rel=1e-9)
+
+
+@pytest.mark.parametrize("size", [1e-150, 1e150])
+def test_estimates_whose_squares_are_numbers_are_tested_as_any_other(size):
+    """Q = 42, and spread^2 = (42 - 2) / (27 - 9) in this unit."""
+    y = [size, 2.0 * size, 4.0 * size]
+    row, segments = asked(by_segment(y, [size / 3.0] * 3), prior_spread={"diff": size})
+    assert (row.q, row.spread / size) == SAME((42.0, math.sqrt(20.0) / 3.0))
+    _, plain = asked(by_segment([1.0, 2.0, 4.0], [1.0 / 3.0] * 3), prior_spread={"diff": 1.0})
+    assert [one.shrunk / size for one in segments] == SAME([one.shrunk for one in plain])
+
+
+def test_estimates_too_far_apart_for_a_number_are_given_no_test():
+    for size, error in ((1e140, 1e-100), (1e100, 1e-60)):  # the mean has none; only Q has none
+        result = by_segment([size, -size, 0.0], [error] * 3)
+        row, _ = asked(result, prior_spread={"diff": 1.0})
+        assert (row.finding, row.reason) == ("unavailable", "not_representable")
+
+
+def test_a_label_does_not_break_a_line_or_vanish():
+    result = by_segment(lifts=[0.1, 0.3, 0.2], errors=[0.01] * 3)
+    odd = ["new\nline", "", "plain"]
+    result = replace(
+        result,
+        rows=tuple(
+            replace(row, arm="", segment=s) for row, s in zip(result.rows, odd, strict=True)
+        ),
+    )
+    text = str(HET.rollout(result))
+    assert text.startswith("y, '': ")
+    assert "'new\\nline' (chance 99%), '' (chance 99%), plain (chance 99%)" in text
+    assert len(text.splitlines()) == 9  # words, one row and three segments, with their headings
+    assert "\n" not in str(HET.contrast(result, "new\nline", ""))
+    assert [one.segment for one in HET.rollout(result).segments] == odd
 
 
 # Which segments take part
@@ -221,13 +391,20 @@ def test_lost_segments_are_counted_by_what_lost_them():
         (row.segments, row.lost_to_counts, row.lost_to_outcomes, row.reason)
         for row in map(rows.get, [("spend", "lift"), ("bought", "lift"), ("bought", "diff")])
     ] == [
-        (3, 1, 0, "i2_needs_five_segments"),
+        (3, 1, 0, None),
         (2, 0, 2, "lost_to_outcomes"),
         (3, 0, 1, "lost_to_outcomes"),
     ]
     assert rows["bought", "lift"].spread is None and rows["bought", "lift"].q is not None
     reasons = {one.segment: one.reason for one in found.segments if one.metric == "spend"}
     assert reasons == {"lone": "too_few_units", "x": None, "y": None, "z": None}
+
+
+def test_a_segment_without_one_of_the_arms_is_lost_to_counts():
+    lone = USERS.filter(~((pl.col("place") == "lone") & (pl.col("arm") == "t")))
+    row = HET.test(analyzed(lone, metrics=METRICS[:1])).rows[0]
+    assert (row.segments, row.lost_to_counts, row.lost_to_outcomes) == (3, 1, 0)
+    assert row.spread is not None
 
 
 def test_a_segments_own_effect_is_the_results():
@@ -288,10 +465,10 @@ def test_a_saved_result_gives_the_same_answers(tmp_path):
 def test_a_table_of_estimates_is_answered_as_the_result_it_came_from(library):
     result = analyzed()
     full = result.to_frame(detail="full")
-    table = library({name: full[name].to_list() for name in full.columns})
+    better = {"better": ["higher"] * len(full)}
+    table = library({name: full[name].to_list() for name in full.columns} | better)
     for answer in (HET.test, HET.rollout):
-        assert answer(table).rows == answer(result).rows
-        assert answer(table).segments == answer(result).segments
+        assert answer(table) == replace(answer(result), backend=answer(table).backend)
     pair = {"metric": "spend", "scale": "diff"}
     assert HET.contrast(table, "x", "y", **pair) == HET.contrast(result, "x", "y", **pair)
 
@@ -306,7 +483,7 @@ def test_a_table_needs_no_more_than_segments_estimates_and_errors():
         None,
     )
     assert HET.contrast(table, "b", "a", scale="diff").effect == 3.0
-    rates = pl.DataFrame({"segment": ["a", "b"], "lift": [0.5, 0.4], "lift_se": [0.1, None]})
+    rates = pl.DataFrame({"segment": ["a", "b"], "lift": [0.5, 0.4], "log_lift_se": [0.1, None]})
     assert [one.reason for one in HET.test(rates).segments[:2]] == ["too_few_segments", "no_error"]
 
 
@@ -323,6 +500,17 @@ def test_a_contrast_is_the_ratio_of_the_two_changes():
     found = HET.contrast(by_segment([3.0, 1.0], [0.3, 0.4]), "a", "b", scale="diff", alpha=0.1)
     half = stats.norm.isf(0.05) * 0.5
     assert (found.effect, found.effect_lower) == SAME((2.0, 2.0 - half))
+
+
+def test_a_contrast_says_whether_the_segments_differ():
+    result = by_segment([3.0, 1.0, 1.1], [0.3, 0.3, 0.3])
+    said = {
+        ("a", "b"): "higher in a than in b",
+        ("b", "a"): "lower in b than in a",
+        ("b", "c"): "not shown to differ",
+    }
+    for (one, other), words in said.items():
+        assert words in str(HET.contrast(result, one, other, scale="diff"))
 
 
 def test_a_contrast_is_of_the_arm_asked_for():
@@ -375,7 +563,7 @@ def test_the_value_has_the_luck_of_choosing_taken_out(y, errors, prior):
     assert found.chosen == sum(one > least for one in y)
     assert (found.selection_bias, found.value_uncorrected) == SAME((bias, plain), rel=1e-6)
     assert found.value == SAME(plain - bias, rel=1e-6)
-    assert found.verdict == ("rollout" if plain > bias else "no_net_benefit")
+    assert (found.verdict == "no_gain") == (plain <= bias)
 
 
 def test_a_cost_two_errors_above_the_segments_is_not_priced():
@@ -383,8 +571,73 @@ def test_a_cost_two_errors_above_the_segments_is_not_priced():
     below, at = (
         HET.rollout(result, cost=math.expm1(0.2 * by)).rows[0] for by in (1 - 1e-9, 1 + 1e-9)
     )
-    assert (below.verdict, below.value_uncorrected, below.bias_share) == ("no_net_benefit", 0, None)
+    assert (below.verdict, below.value_uncorrected, below.bias_share) == ("no_gain", 0, None)
     assert (at.verdict, at.reason, at.value) == ("not_evaluated", "noise_dominated", None)
+
+
+def test_the_chance_of_a_gain_by_segment():
+    y, errors = [0.10, 0.02, -0.05], [0.03, 0.04, 0.05]
+    v, least = [one**2 for one in errors], math.log1p(0.01)
+    found = HET.rollout(by_segment(lifts=np.expm1(y).tolist(), errors=errors), cost=0.01)
+
+    def gains(spread, k):
+        mean, var, _ = given_spread(y, v, k, spread)
+        return stats.norm.sf(least, mean, math.sqrt(var))
+
+    chances = [averaged(y, v, 0.3, lambda s, k=k: gains(s, k)) for k in range(3)]
+    assert [one.chance for one in found.segments] == SAME(chances, rel=1e-6)
+
+
+def test_a_rollout_claims_a_gain_only_where_it_is_all_but_certain():
+    """By hand: segments this far apart are each judged by their own estimate alone."""
+    z = stats.norm.isf(0.05)
+    errors_above = [700.0, z + 0.02, z - 0.02, 1.0, -700.0]
+    lifts = np.expm1(1e-3 * np.array(errors_above)).tolist()
+    found = HET.rollout(by_segment(lifts=lifts, errors=[1e-3] * 5))
+    (said,) = found.summary
+    assert found.rows[0].verdict == "gains"
+    assert "gains in a (chance 99%), b (chance 95%); expected to gain in c (chance 94%)" in said
+    assert "d (chance 84%), not certain enough to act on" in said
+    assert " e " not in said  # it is not chosen
+    found = HET.rollout(by_segment(lifts=[0.02, -0.01], errors=[0.02, 0.02]))
+    assert found.rows[0].verdict == "expected_gain" and found.segments[0].chance < 0.9
+    assert "expected to gain in a (chance " in found.summary[0]
+    assert found.summary[0].endswith("nothing here is certain enough to act on")
+
+
+def test_a_segment_not_chosen_is_not_named_whatever_its_chance():
+    """The others say that it gains, its own estimate does not."""
+    result = by_segment(lifts=[-0.01, 0.2, 0.2, 0.2], errors=[0.5, 0.01, 0.01, 0.01])
+    found = HET.rollout(result)
+    assert (found.segments[0].chosen, found.segments[0].chance > 0.5) == (False, True)
+    assert " a " not in found.summary[0] and " b " in found.summary[0]
+
+
+def test_a_segment_not_chosen_has_no_reason_and_a_tie_with_the_cost_is_not_chosen():
+    result = by_segment(lifts=[0.25, 0.5, 0.0], errors=[0.1] * 3)
+    found = HET.rollout(result, cost=0.25)
+    assert [one.chosen for one in found.segments] == [False, True, False]
+    assert {one.reason for one in found.segments} == {None}
+
+
+def test_the_offset_is_from_the_centre_of_the_posterior():
+    y, errors = [0.0, 0.1, 0.3], [0.02, 0.1, 0.1]
+    v = [one**2 for one in errors]
+
+    def centre(spread):
+        w = 1.0 / (np.array(v) + spread**2)
+        return (w * y).sum() / w.sum()
+
+    found = HET.rollout(by_segment(lifts=np.expm1(y).tolist(), errors=errors)).rows[0]
+    assert found.offset == SAME(-averaged(y, v, 0.3, centre) / math.sqrt(np.mean(v)), rel=1e-6)
+
+
+def test_uptake_is_left_out_of_a_rollout():
+    result = by_segment(lifts=[0.1, 0.2], errors=[0.1, 0.1])
+    itt = [replace(row, estimand="itt") for row in result.rows]
+    uptake = [replace(row, metric=None, estimand="uptake") for row in result.rows]
+    found = HET.rollout(replace(result, rows=(*uptake, *itt)))
+    assert [row.estimand for row in found.rows] == ["itt"]
 
 
 def test_a_cost_goes_to_its_metric_and_a_lost_segment_is_not_chosen():
@@ -421,6 +674,8 @@ def test_a_pair_of_segments_is_sized_on_whole_cells():
     plan = incr.power(pair, lift=0.10, n_control=300, n_treatment=100)
     variance = (0.25 + 1.0) * (1 / 50 + 1 / 150)
     assert plan.power == SAME(normal_power(0.10, variance))
+    either = incr.mde(pair, n_control=500)
+    assert either.lift > 0.0 and either.power == SAME(0.8)
     found = incr.mde(pair, n_control=500, alternative="less")
     assert found.lift < 0.0 and found.power == SAME(0.8)
     assert (
@@ -479,7 +734,9 @@ SEQUENTIAL = {
     "unit": "u",
     "exposed": "e",
     "design": incr.Randomized(**LOOKS),
-    "sequential": incr.Sequential(method="asymptotic", segments={"s": ["a", "b"]}),
+    "sequential": incr.Sequential(
+        method="asymptotic", expected_units=600, segments={"s": ["a", "b"]}
+    ),
 }
 REFUSED = {
     "no result": (lambda: HET.test(None), "invalid_option", "result"),
@@ -499,6 +756,11 @@ REFUSED = {
         "out_of_range",
         "diff_se",
     ),
+    "the error of the lift itself": (
+        lambda: HET.test(pl.DataFrame({"segment": ["a", "b"], "lift": 0.5, "lift_se": 0.1})),
+        "unknown_column",
+        "result",
+    ),
     "no segments": (lambda: HET.test(analyzed(by=None)), "missing_option", "by"),
     "days": (
         lambda: HET.rollout(
@@ -515,10 +777,15 @@ REFUSED = {
     "metric": (lambda: HET.test(RESULT, "z"), "unknown_metric", "metric"),
     "alpha": (lambda: HET.test(RESULT, alpha=1.0), "out_of_range", "alpha"),
     "prior": (lambda: HET.test(RESULT, prior_spread=0.0), "out_of_range", "prior_spread"),
-    "a pooled end past the floats": (
-        lambda: HET.test(RESULT, alpha=1e-6),
+    "a contrast past the floats": (
+        lambda: HET.contrast(by_segment(lifts=[0.1, 0.2], errors=[300.0] * 2), "a", "b"),
         "not_representable",
         "alpha",
+    ),
+    "a segment and itself": (
+        lambda: HET.contrast(RESULT, "a", "a"),
+        "conflicting_option",
+        "against",
     ),
     "segment": (lambda: HET.contrast(RESULT, "a", "z"), "invalid_option", "against"),
     "which metric": (lambda: HET.contrast(analyzed(), "x", "y"), "missing_option", "metric"),
@@ -532,6 +799,30 @@ REFUSED = {
     ),
     "a cost of everything": (lambda: HET.rollout(RESULT, cost=-1.0), "out_of_range", "cost"),
     "a cost of no metric": (lambda: HET.rollout(RESULT, cost={"z": 0.1}), "unknown_metric", "cost"),
+    "no better": (
+        lambda: HET.rollout(by_segment(lifts=[0.2, 0.3], errors=[0.1, 0.1], better=None)),
+        "missing_option",
+        "better",
+    ),
+    "no better in a table": (
+        lambda: HET.rollout(RESULT.to_frame(detail="full", backend="polars")),
+        "missing_option",
+        "better",
+    ),
+    "better both ways": (
+        lambda: HET.rollout(
+            RESULT.to_frame(detail="full", backend="polars").with_columns(
+                better=pl.Series(["higher", "lower"])
+            )
+        ),
+        "conflicting_option",
+        "better",
+    ),
+    "a prior on no scale": (
+        lambda: HET.test(RESULT, prior_spread={"y": 1.0}),
+        "invalid_option",
+        "prior_spread",
+    ),
     "a metric to lower": (
         lambda: HET.rollout(by_segment([1.0], [1.0], better="lower")),
         "unsupported",
@@ -584,6 +875,21 @@ REFUSED = {
         lambda: HET.test_power([0.1, 0.1], lifts=[0.0, 0.1], spread=0.1),
         "conflicting_option",
         "lifts",
+    ),
+    "one number for errors": (
+        lambda: HET.test_power(0.1, spread=0.1),
+        "invalid_option",
+        "errors",
+    ),
+    "one number for lifts": (
+        lambda: HET.test_power([0.1, 0.1], lifts=0.1),
+        "invalid_option",
+        "lifts",
+    ),
+    "one number for diffs": (
+        lambda: HET.test_power([0.1, 0.1], diffs=0.1),
+        "invalid_option",
+        "diffs",
     ),
     "one error": (lambda: HET.test_power([0.1], spread=0.1), "out_of_range", "errors"),
     "no error": (lambda: HET.test_power([0.1, 0.0], spread=0.1), "out_of_range", "errors"),

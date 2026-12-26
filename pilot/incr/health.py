@@ -17,12 +17,12 @@ from incr.cells import Arms, Day, Needs, Trigger
 from incr.columns import missing, open_table
 from incr.days import day_labels, read_line
 from incr.design import Randomized, in_order, label
-from incr.errors import check_alpha, check_fraction, refuse
+from incr.errors import check_alpha, refuse
 from incr.reading import read
 from incr.sample_ratio import ALPHA, check_arms
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
-from incr.spec import Spec
+from incr.spec import Spec, unmeasured
 from incr.tables import aligned, as_frame, as_text
 
 MOST = 2**53  # units a count may hold: beyond it a float skips whole numbers
@@ -65,6 +65,7 @@ class DayRow:
     share: float | None  # of the units so far; None while there are none
     share_lower: float | None
     share_upper: float | None
+    confidence: float  # of the interval of the share
     planned: float | None  # the arm's planned share; None: not declared
     p_value: float | None
     finding: str
@@ -98,10 +99,12 @@ class Health:
 def check(data: object, spec: Spec | None = None, **given: object) -> Health:
     """Whether the data behind an analysis is in order, before its outcomes are read.
 
-    It takes what `incr.analyze` takes. With `by=` every segment's arms are tested too, together at
+    It takes what `incr.analyze` takes, and needs no metric; the columns of those it is given are
+    checked as `analyze` would. With `by=` every segment's arms are tested too, together at
     the same chance of a false alarm as one test.
     """
     spec = (spec or Spec()).adding(**given)
+    spec = unmeasured(spec) if spec.metrics is None else spec
     own_read = _units.find(spec.design.kind, "read")
     needs = {metric.name: Needs(moments=False) for metric in spec.metrics or ()}
     reading = (own_read or read)(data, spec, {} if own_read else needs)
@@ -144,17 +147,17 @@ def by_day(
     spec: Spec | None = None,
     *,
     count: str | None = None,
-    confidence: float = 0.95,
     **given: object,
 ) -> Health:
     """Each arm's units and share by day of enrollment, and the test of the arm sizes up to it.
 
     `data` has a row per unit, or per unit and day with `unit=`, and `exposed` names the column of
     when a unit entered. A table of counts has a row per day and arm, and `count` names the
-    column of that day's new units. The interval of a share describes one day and tests nothing.
+    column of that day's new units. The interval of a share describes one day and tests nothing;
+    it misses the share at a rate of `alpha`, 0.05 unless you say another.
     """
-    tail = (1.0 - check_fraction("confidence", confidence, 0.95)) / 2.0
     spec = (spec or Spec()).adding(**given)
+    tail = spec.alpha / 2.0
     frame = _enrolled(data, spec, count)
     line = read_line(frame[spec.exposed], "exposed")
     days, day = np.unique(line.number, return_inverse=True)
@@ -187,6 +190,7 @@ def by_day(
                     held[name] / int(total[at, 0]) if some else None,
                     float(lower[at, arm]) if some else None,
                     float(upper[at, arm]) if some else None,
+                    1.0 - spec.alpha,
                     tested.expected[name] if tested.expected else None,
                     tested.p_value,
                     tested.finding,

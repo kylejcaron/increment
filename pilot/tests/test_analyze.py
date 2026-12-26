@@ -20,12 +20,13 @@ import pyarrow as pa
 import pytest
 from incr.cells import METHODS, NOTES, REASONS, Effect, Key, Row
 from incr.result import result_row
+from incr.tables import as_text
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 DEFAULT = ["metric", "arm", "control", "treatment", "effect", "effect_lower", "effect_upper"]
 DEFAULT += ["scale", "confidence", "p_value", "finding", "reason"]
 FURTHER = ["control_arm", "n_control", "n_treatment"]
-FURTHER += ["lift", "lift_lower", "lift_upper", "lift_se", "diff", "diff_lower", "diff_upper"]
+FURTHER += ["lift", "lift_lower", "lift_upper", "log_lift_se", "diff", "diff_lower", "diff_upper"]
 FURTHER += ["diff_se", "se", "df", "role", "alternative", "method", "selected"]
 FURTHER += ["clusters_control", "clusters_treatment", "successes_control", "successes_treatment"]
 
@@ -127,7 +128,7 @@ def test_the_effect_is_the_trio_its_scale_names():
     assert spend.diff == pytest.approx(spend.treatment - spend.control)
     assert spend.lift == pytest.approx(spend.treatment / spend.control - 1)
     assert result.row(metric="refund").confidence == pytest.approx(0.90)
-    assert (spend.se, result.row(metric="refund").se) == (spend.lift_se, result.rows[1].diff_se)
+    assert (spend.se, result.row(metric="refund").se) == (spend.log_lift_se, result.rows[1].diff_se)
 
 
 def keyed(**keys):
@@ -197,6 +198,47 @@ def test_roles_decide_and_the_table_says_so():
     assert "decision" not in repr(analyze())
 
 
+def test_the_table_says_once_what_each_reason_means():
+    """Those of the rows, and those of the decision where a role asks for one."""
+    lone = f"too_few_units: {REASONS['too_few_units']}"
+    plain = analyze()  # c holds one user, in every metric
+    for shown in (repr(plain).splitlines(), plain._repr_html_().split("<p>")):
+        assert sum(line.startswith(lone) for line in shown) == 1
+    assert "incomplete_scope" not in repr(plain) and "primary_unavailable" not in repr(plain)
+    judged = analyze(metrics=ROLES[:1])
+    lines = repr(judged).splitlines()
+    assert "decision: not_evaluated (allocation_not_declared, primary_unavailable)" in lines
+    for code in (*judged.decision.reasons, "too_few_units"):
+        assert sum(line.startswith(f"{code}: ") for line in lines) == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (0.05608, "0.0561"),
+        (-0.00012345, "-0.000123"),
+        (9999.1234, "9999.1234"),
+        (-12345.678, "-12345.7"),
+        (4999434.3651, "4999434"),
+        (5123456789.0, "5123456789"),
+        (2.5e17, "2.5e+17"),
+        (0.0, "0.0000"),
+        (None, "null"),
+    ],
+)
+def test_a_number_is_printed_with_the_digits_a_reader_can_use(value, shown):
+    row = replace(analyze().rows[0], effect=value)
+    assert as_text([row], ["effect"]) == [["effect"], [shown]]
+
+
+def test_a_reason_of_your_own_statistic_is_left_to_your_own_words():
+    def median(treatment, control):
+        return {"reason": "ask Ann"}
+
+    result = analyze(metrics=[incr.custom("spend", median)])
+    assert {row.reason for row in result.rows} == {"ask Ann"} and "ask Ann: " not in repr(result)
+
+
 def test_notes_of_the_data_and_of_a_pair_of_arms_come_with_the_result():
     skewed = {**USERS, "orders": [1000 if i % 1000 < 2 else 1 for i in USERS["user"]]}
     skewed["bought"] = [None if i % 2 and i % 3 else x for i, x in enumerate(USERS["bought"])]
@@ -223,6 +265,8 @@ def test_a_saved_result_is_the_same_result(library, tmp_path):
     result.save(tmp_path / "saved")
     again = incr.load(tmp_path / "saved")
     assert again == result and again.provenance == result.provenance
+    said = json.loads((tmp_path / "saved").read_text())["release"]
+    assert said == result.provenance["release"] == incr.__version__
     assert (again.spec, again.decision) == (result.spec, result.decision)
     assert repr(again) == repr(result) and type(again.to_frame()) is type(result.to_frame())
     assert columns(again.to_frame("full")) == columns(result.to_frame("full"))

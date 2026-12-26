@@ -37,11 +37,21 @@ class IncrError(Exception):
         self.allowed, self.route, self.reason = allowed, route, reason
         if details:
             self.details = dict(details)
-        notes = [f"{name}={item!r}" for name, item in self.details.items()]
-        notes += [f"allowed: {allowed}"] if allowed is not None else []
-        super().__init__(
-            "; ".join([f"{code}: {field}={value!r}", *notes, *filter(None, (reason, route))])
-        )
+        super().__init__(self._message())
+
+    def _message(self) -> str:
+        """The fault in the first line; then what is allowed, what to try and the code."""
+        absent = self.code == "missing_option" and self.value is None
+        given = f"{self.field}= is missing" if absent else f"{self.field}={self.value!r}"
+        allowed = self.allowed
+        if isinstance(allowed, tuple):
+            allowed = ", ".join(map(repr, allowed))
+        lines = {**self.details, "allowed": allowed, "try": self.route, "code": self.code}
+        lines = {name: text for name, text in lines.items() if text is not None}
+        width = max(map(len, lines)) + 1
+        why = self.reason or CODES.get(self.code, (None, "it is refused"))[1]
+        told = [f"  {name + ':':{width}} {text}" for name, text in lines.items()]
+        return "\n".join([f"{given}: {why}", *told])
 
     def __reduce__(self) -> tuple:
         """Rebuild from the fields, so the keyword-only ones survive pickle and deepcopy."""
@@ -111,7 +121,7 @@ CODES: dict[str, tuple[type[IncrError], str]] = {
     "inconsistent_log": (InvalidData, "a log of decisions contradicts itself or its own policy"),
     "too_few_units": (
         InvalidData,
-        "an arm, or a part of it, has too few units or clusters with a value",
+        "an arm has too few units or clusters with a value, or a part of it has",
     ),
     "unusable_model": (InvalidData, "the data cannot support the model asked for"),
     "impossible_moments": (InvalidData, "sums or counts contradict each other"),

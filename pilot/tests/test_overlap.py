@@ -168,7 +168,7 @@ def test_three_experiments_ask_about_the_first():
 
 def test_only_what_is_compared_shares_the_level():
     rows = analyze().rows
-    assert [row.finding for row in rows[:-1]] == ["reported"] * 5
+    assert [row.finding for row in rows[:-1]] == ["not_tested"] * 5
     assert all(
         row.reason == "not_tested" and row.effect_lower is None and row.se for row in rows[:-1]
     )
@@ -226,9 +226,9 @@ def test_findings(shift, option, finding):
         ([math.nan] * 3, "mean", "no_values", "nothing"),
         ([], "mean", "no_units", "nothing"),
         (ones(60, 10), "conversion", None, "interval"),
-        (ones(60, 9), "conversion", "few_events", "interval"),
+        (ones(60, 9), "conversion", "few_conversions", "interval"),
         (ones(60, 50), "conversion", None, "interval"),
-        (ones(60, 51), "conversion", "few_events", "interval"),
+        (ones(60, 51), "conversion", "few_conversions", "interval"),
     ],
 )
 def test_a_thin_group_costs_only_the_comparisons_that_need_it(last, kind, reason, shows):
@@ -328,8 +328,8 @@ def test_limited_values_are_those_limited_by_hand():
     assert found.rows == analyze(by_hand).rows
     assert [note.code for note in found.notes] == ["values_limited"] and "cut" in repr(found)
     given = ARMS | {"units": 300, "seed": 2, "runs": 50, "allocations": SHARES}
-    planned = overlap.power(TABLE, metrics=limited, **given)
-    assert planned.rows == overlap.power(by_hand, metrics=[ORDERS], **given).rows
+    planned = overlap.simulate(TABLE, metrics=limited, **given)
+    assert planned.rows == overlap.simulate(by_hand, metrics=[ORDERS], **given).rows
 
 
 CONFIG = {
@@ -472,7 +472,7 @@ PLANNED = {
 
 
 def test_planning_repeats_the_published_example():
-    found = overlap.power(IMAGINED, units=1200, seed=321, **PLANNED)
+    found = overlap.simulate(IMAGINED, units=1200, seed=321, **PLANNED)
     (row,) = found.rows
     assert (row.true_effect, row.chance, row.ready, row.chance_of) == (-2.0, 0.068, 0.132, "power")
     ends = stats.binomtest(136, 2000).proportion_ci(method="exact")
@@ -489,7 +489,7 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
         "compare": ["both", "checkout with banner on"],
         "allocations": shares,
     }
-    found = overlap.power(IMAGINED, units=240, seed=4, runs=1500, **(PLANNED | given))
+    found = overlap.simulate(IMAGINED, units=240, seed=4, runs=1500, **(PLANNED | given))
     both, other = (next(r for r in found.rows if r.comparison == name) for name in given["compare"])
     assert found.launches == both.chance and both.chance_of == "power"
     assert (other.chance_of, other.true_effect) == ("false_alarm", -1.0) and other.chance < 0.02
@@ -513,7 +513,7 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
 def test_planning_with_no_effect_counts_false_alarms():
     # The groups' averages differ in their last digit.
     same = units({g: [0.1, 0.2, 0.7] * many for many, g in enumerate(GROUPS, 1)})
-    (row,) = overlap.power(same, units=2000, seed=1, **PLANNED).rows
+    (row,) = overlap.simulate(same, units=2000, seed=1, **PLANNED).rows
     assert row.chance_of == "false_alarm" and row.true_effect == 0.0
     assert row.chance_lower < 0.05 < row.chance_upper + 0.01
 
@@ -600,7 +600,7 @@ def test_refusals_of_a_scan(given, code, field):
 )
 def test_refusals_of_planning(given, code, field):
     with pytest.raises(incr.IncrError) as caught:
-        overlap.power(**({"data": IMAGINED, "units": 100, "seed": 1} | PLANNED | given))
+        overlap.simulate(**({"data": IMAGINED, "units": 100, "seed": 1} | PLANNED | given))
     assert (caught.value.code, caught.value.field) == (code, field) and caught.value.route
 
 

@@ -1,11 +1,16 @@
 """What `incr.explain` says of a code: a sentence for every one that a result or a refusal holds."""
 
+import subprocess
+import sys
+from importlib import import_module
 from itertools import combinations
+from pathlib import Path
 
 import incr
 import pytest
-from incr import cells, errors, sample_ratio, words
+from incr import _units, cells, errors, sample_ratio, words
 
+PILOT = Path(__file__).parents[1]
 TABLES = {
     "reasons": cells.REASONS,
     "notes": cells.NOTES,
@@ -13,6 +18,7 @@ TABLES = {
     "decisions": cells.DECISION_REASONS,
     "arm sizes": sample_ratio.REASONS,
     "findings": words.FINDINGS,
+    "other findings": words.ELSEWHERE,
     "verdicts": words.VERDICTS,
     "refusals": errors.CODES,
 }
@@ -47,3 +53,54 @@ def test_an_unknown_code_is_refused_with_the_near_ones(code):
     if code == "nonpositive_means":
         assert refused.value.allowed[0] == "nonpositive_mean"
         assert "incr.explain('nonpositive_mean')" in refused.value.route
+
+
+# Codes of a unit that the core has too, and whose core sentence, which is the one given, was
+# checked by eye to be true of the unit's answer. One that is not gets a name of its own.
+SAME = {
+    "incr.heterogeneity.answers": {"no_scale"},
+    "incr.observational.targeting.validate": {
+        "too_few_units",
+        "too_few_clusters",
+        "not_representable",
+    },
+    "incr.overlap": {
+        "no_units",
+        "no_values",
+        "too_few_units",
+        "zero_variance",
+        "not_representable",
+        "nonpositive_mean",
+        "unreliable_lift",
+    },
+    "incr.sitewide": {"no_values", "too_few_units", "zero_variance"},
+}
+
+
+@pytest.mark.parametrize("module", _units.VOCABULARIES)
+def test_the_reasons_of_a_unit_are_known(module):
+    reasons, core = import_module(module).REASONS, words._vocabulary()
+    assert reasons
+    for code, text in reasons.items():
+        assert incr.explain(code)[1:].startswith((core.get(code) or text)[1:])
+    if module == "incr.health":  # it repeats those of the arm sizes, in their words
+        core = core | sample_ratio.REASONS
+    assert {code for code in reasons.keys() & core.keys() if reasons[code] != core[code]} == (
+        SAME.get(module, set())
+    )
+
+
+def test_a_code_of_two_units_means_one_thing():
+    found = {}
+    for module in _units.VOCABULARIES:
+        for code, text in import_module(module).REASONS.items():
+            if code not in words._vocabulary():
+                assert found.setdefault(code, text) == text
+
+
+def test_only_a_code_the_core_does_not_have_loads_a_unit():
+    code = "import sys, incr; incr.explain('few_clusters'); print(*sys.modules)"
+    ran = subprocess.run(
+        [sys.executable, "-c", code], cwd=PILOT, capture_output=True, text=True, check=True
+    )
+    assert not {*_units.VOCABULARIES} & {*ran.stdout.split()}

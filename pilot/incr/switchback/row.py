@@ -5,11 +5,14 @@ from collections.abc import Iterable, Mapping
 from fractions import Fraction
 
 from incr.cells import Effect, Key, Note, Row, Test
+from incr.metrics import Metric
 from incr.numerics import fieller_set, interval, p_value, t_quantile
-from incr.switchback.schedule import counts
-from incr.switchback.types import Control, Estimate, Gap, Panel
+from incr.switchback.schedule import counts, kept
+from incr.switchback.types import Control, Estimate, Gap, Measure, Panel
 
 FEW_WINDOWS = 40  # an arm with fewer windows than this is warned about
+FEW_REPEATS = 20  # and so is a test on fewer units or blocks
+FEW_EVENTS = 10  # and so is a conversion, where one arm has under two thirds of the other's windows
 WITHOUT_POINT = "unsupported_construction"
 
 
@@ -23,8 +26,13 @@ def cut(
     reason = untested(found, test)
     lift, unlifted = _lift(found, test, tested=reason is None)
     known = {"key": key, "method": found.method, "scale": "diff", "control": level, "lift": lift}
-    known |= {"reason": reason or unlifted, "extra": extra}
-    if found.point is None or reason is not None:
+    if reason is None and found.adjusts:
+        reason, unlifted = WITHOUT_POINT, None  # it explains control's average too, which is shown
+    elif reason is not None:
+        unlifted = None
+    # Why a sound row's lift lacks a number stands beside the lift, in full detail only.
+    known |= {"reason": reason, "extra": {**extra, "lift_reason": unlifted}}
+    if found.point is None or reason not in (None, WITHOUT_POINT):
         return Row(diff=None if found.point is None else Effect(found.point), **known)
     lower, upper = interval(found.point, found.se, found.df, test.spent() / 2.0)
     diff = Effect(found.point, found.se, found.df, lower, upper, 1.0 - test.spent())
@@ -73,9 +81,8 @@ def _lift(found: Estimate, test: Test, *, tested: bool) -> tuple[Effect | None, 
         return Effect(point), "not_representable"
     if len(pieces) != 1 or None in pieces[0]:
         return Effect(point), "disconnected_interval"
-    return Effect(point, None, df, *test.shown(*pieces[0]), 1.0 - test.spent()), (
-        "one_sided" if test.opens else None
-    )
+    lift = Effect(point, None, df, *test.shown(*pieces[0]), 1.0 - test.spent())
+    return lift, "one_sided" if test.opens else None
 
 
 def _singular(point: Fraction, control: Control) -> str | None:
@@ -111,10 +118,9 @@ def _approximate(
     what = "windows" if law.coin else "blocks" if law.shared else "units"
     if tested:
         repeats = min(_repeats(rests[arm], what) for arm in tested)
-        message = (
-            f"tests are t approximations on {repeats} independent {what}: with few, intervals are "
-            "too narrow and false alarms more frequent than the level says"
-        )
+        message = f"tests are t approximations on {repeats} independent {what}"
+        if repeats < FEW_REPEATS and not law.coin:
+            message += ": so few that intervals can be too narrow and false alarms too frequent"
         methods = ", ".join(sorted(set().union(*tested.values())))
         yield Note("approximate_t", message, details={"methods": methods, what: repeats})
 
@@ -143,12 +149,38 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
         yield Note("few_windows", message, arm=arm, details={"arm": name, "windows": least[arm]})
     arm = max(held, key=lambda one: held[one]["units_left_out"])
     if left := held[arm]["units_left_out"]:
-        message = f"{left} of {len(panel.units)} units have fewer than two windows of an arm and are left out"
+        message = (
+            f"{left} of {len(panel.units)} units have fewer than two windows of an arm: left out"
+        )
         yield Note("units_left_out", message, arm=arm, details={"units": left})
 
 
-def gap_note(metric: str, arm: str, gap: Gap) -> Note:
-    """Where a metric lacks a measurement; the unit goes by its place in the roster."""
-    where = f"the first in cycle {gap.cycle}, period {gap.period}, step {gap.step}"
-    message = f"{gap.steps} steps of {arm!r} that count have no value, {where}"
-    return Note("unobserved_response", message, metric, details={"arm": arm, **gap._asdict()})
+def few_events(panel: Panel, measure: Measure, arm: str) -> Iterable[Note]:
+    """Of a conversion under an uneven coin: the rarer arm has few windows with an event, or few
+    without one, and then the interval misses on one side."""
+    if measure.kind != "conversion" or not panel.law.coin:
+        return
+    rows = kept(panel, arm)
+    sizes = {one: int(panel.holds(one)[rows].sum()) for one in (panel.law.control, arm)}
+    fewer, more = sorted(sizes, key=sizes.get)
+    events = int(measure.outcome.values[rows][panel.holds(fewer)[rows]].sum())
+    least, what = min((events, "an event"), (sizes[fewer] - events, "no event"))
+    if least < FEW_EVENTS and 3 * sizes[fewer] < 2 * sizes[more]:
+        message = (
+            f"only {least} of the {sizes[fewer]} windows of {fewer!r} have {what}: the interval can "
+            "miss more often than it says, and mostly on one side"
+        )
+        details = {"arm": fewer, "windows": least}
+        yield Note("few_events", message, measure.name, arm, details=details)
+
+
+def gap_note(metric: Metric, arm: str, gap: Gap, units: int) -> Note:
+    """Where a metric lacks a measurement; the unit goes by its place among the labels."""
+    count = "1 step that counts has" if gap.steps == 1 else f"{gap.steps} steps that count have"
+    message = (
+        f"{count} no value under {arm!r}, the first of unit {gap.unit + 1} of {units} in label "
+        f"order, cycle {gap.cycle}, period {gap.period}, step {gap.step}"
+    )
+    if metric.kind != "ratio" and metric.missing != "zero":
+        message += "; if the data has a row only where something happened, missing='zero' says so"
+    return Note("unobserved_response", message, metric.name, details={"arm": arm, **gap._asdict()})

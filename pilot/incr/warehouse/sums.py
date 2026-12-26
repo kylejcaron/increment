@@ -36,12 +36,23 @@ class Request:
         return self.metric.measured if self.metric else ()
 
 
-def requests(metrics: Iterable[Metric], needs: Mapping[str, Needs], uptake: str | None) -> list:
-    """What to sum for the metrics, and for the uptake of all units."""
-    found = [Request(None, (UPTAKE,))] if uptake else []
+def requests(
+    metrics: Iterable[Metric],
+    needs: Mapping[str, Needs],
+    uptake: str | None,
+    *,
+    clustered: bool,
+) -> list[Request]:
+    """What to sum for the metrics, and for the uptake of all units. Of clusters, each total is
+    divided by their size, which stands second as any denominator does.
+    """
+    size = (SIZE,) if clustered else ()
+    found = [Request(None, (UPTAKE, *size))] if uptake else []
     for metric in metrics:
-        asked = needs[metric.name].columns if metric.name in needs else ()
-        found.append(Request(metric, (*dict.fromkeys(metric.columns), *asked)))
+        need = needs.get(metric.name, Needs())
+        first, *others = dict.fromkeys(metric.columns if need.moments else metric.measured)
+        own = (first, *(() if metric.kind == "ratio" else size), *others)
+        found.append(Request(metric, (*own, *need.columns)))
     return found
 
 
@@ -131,6 +142,8 @@ class Sums:
     def _column(self, one: Request, name: str, units: object) -> object:
         """A column of a request with the metric's limits and its rule for covariates applied."""
         metric = one.metric
+        if name == SIZE:
+            return ibis.literal(1.0)
         if name == UPTAKE:
             return number(units, self.uptake)
         if name == TAKEN:
@@ -149,13 +162,10 @@ class Sums:
         """The same by whole cluster: a cluster's value is its units' sum (§3.4)."""
         columns = {}
         for m, one in enumerate(self.asked):
-            has, sized = used[f"has{m}"], f"x{m}_{len(one.names)}"
+            has = used[f"has{m}"]
             columns |= {f"on{m}": used[f"on{m}"].any(), f"has{m}": has.any()}
             for j in range(len(one.names)):
                 columns[f"x{m}_{j}"] = self.query.total(used[f"x{m}_{j}"], has)
-            if one.metric is None or one.metric.kind != "ratio":
-                size = used.count(where=has).nullif(0).cast("float64")
-                columns[sized] = size
             columns[f"units{m}"] = used.count(where=has)
             columns |= {
                 f"{word}{m}": used.count(where=used[f"{word}{m}"])
@@ -164,20 +174,13 @@ class Sums:
             }
         return used.group_by(*keys, "cluster").aggregate(**columns)
 
-    def _names(self, one: Request) -> tuple[str, ...]:
-        """The columns of a request's moments, with the size of a cluster where it is the second."""
-        if not self.clustered or (one.metric is not None and one.metric.kind == "ratio"):
-            return one.names
-        return (*one.names, SIZE)
-
     def _sums(self, table: object) -> dict[str, object]:
         """Counts, and the sums of residuals and of their products (§3.1)."""
         found = {}
         for m, one in enumerate(self.asked):
             has = table[f"has{m}"]
             found |= {f"on{m}": table[f"on{m}"].any(), f"n{m}": table.count(where=has)}
-            names = self._names(one)
-            left = [table[f"x{m}_{j}"] - table[f"px{m}_{j}"] for j in range(len(names))]
+            left = [table[f"x{m}_{j}"] - table[f"px{m}_{j}"] for j in range(len(one.names))]
             for j, residual in enumerate(left):
                 found[f"p{m}_{j}"] = table[f"px{m}_{j}"].max()
                 found[f"a{m}_{j}"] = self.query.total(residual, has)
@@ -225,7 +228,7 @@ class Sums:
 
     def _made(self, one: Request, m: int, row: Mapping) -> Moments:
         """The moments of one request in one group."""
-        names, n = self._names(one), row[f"n{m}"]
+        names, n = one.names, row[f"n{m}"]
         ones = None if self.clustered or not self._counted(one) else row[f"ones{m}"]
         if ones is not None and len(names) == 1 and n:
             return bernoulli(names[0], n, ones)
@@ -273,7 +276,9 @@ def number(units: object, name: str) -> object:
     return value.cast("float64")
 
 
-def account(units: object, asked: Sequence[Request], *, clustered: bool) -> dict[str, object]:
+def account(
+    units: object, asked: Sequence[Request], *, clustered: bool, by_day: bool
+) -> dict[str, object]:
     """Of a group of units: how many were assigned and count, how many values of each column cannot
     be used, and how many units each request leaves out because their window is not over (§4).
     """
@@ -298,4 +303,14 @@ def account(units: object, asked: Sequence[Request], *, clustered: bool) -> dict
     for m, one in enumerate(asked):
         on = reduce(and_, [units[f"in_{name}"] for name in one.own], counted)
         found[f"open{m}"] = units.count(where=counted & ~on)
+        if one.metric is None or one.metric.covariate_missing != "refuse":
+            continue
+        # A unit the metric leaves out needs no covariate; by day it counts before its window is over.
+        used = counted if by_day else on
+        if one.metric.missing != "zero" and not by_day:
+            used = reduce(and_, [units[f"value_{name}"].notnull() for name in one.own], used)
+        for name in one.metric.covariates:
+            if name in one.names:
+                gone = units.count(where=used & units[f"value_{name}"].isnull())
+                found[f"without{m}_{name}"] = gone
     return found

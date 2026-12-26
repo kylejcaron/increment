@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
+from incr.design import label
 from incr.errors import check_count, check_fraction, check_text
 from incr.switchback.types import Law, refuse
 
@@ -15,6 +16,16 @@ def keep(declaration: object, **values: object) -> None:
     """Store checked values on a frozen declaration."""
     for name, value in values.items():
         object.__setattr__(declaration, name, value)
+
+
+def chosen(declaration: object, *besides: str) -> list[str]:
+    """The options that are not at their default, as they are written, without those `besides`."""
+    given = ((one, getattr(declaration, one.name)) for one in fields(declaration) if one.repr)
+    return [
+        f"{one.name}={value!r}"
+        for one, value in given
+        if value != one.default and one.name not in besides
+    ]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -28,6 +39,10 @@ class _Periods:
     burnout: int = 0  # steps at the end of a period, logged and never counted
     first_step: datetime | None = None  # when the first step begins; None: steps are numbered
     step_length: timedelta | None = None
+
+    def __repr__(self) -> str:
+        """The law as one writes it."""
+        return f"{type(self).__name__}({', '.join(chosen(self))})"
 
     @property
     def steps(self) -> int:
@@ -98,12 +113,18 @@ def _shares(name: str, given: Mapping, check: Callable[[str, object], float]) ->
     """The checked share of each treatment arm, in name order."""
     if not given:
         refuse("invalid_option", field=name, value=given, route=f"{name}={{'treatment': <share>}}")
-    for arm in given:
-        check_text(name, arm, "an arm's label")
-    return {arm: check(name, given[arm]) for arm in sorted(given)}
+    named_arms = {arm_label(name, arm): share for arm, share in given.items()}
+    return {arm: check(name, named_arms[arm]) for arm in sorted(named_arms)}
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+def arm_label(field: str, arm: object) -> str:
+    """An arm as the text a column of arms reads as: a whole number is one too."""
+    text = label(arm)
+    check_text(field, arm if text is None else text, "an arm's label")
+    return text
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class FixedCount(_Periods):
     """Every cycle has the same number of treated periods; which ones they are is drawn."""
 
@@ -126,7 +147,7 @@ class FixedCount(_Periods):
             refuse("out_of_range", field="treated", value=total, route=route, reason=reason)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class Paired(_Periods):
     """Every cycle has two periods, control then treatment or the reverse."""
 
@@ -141,10 +162,10 @@ class Paired(_Periods):
         self._check_periods()
         keep(self, probability=check_fraction("probability", self.probability, 0.5))
         if self.treatment is not None:
-            check_text("treatment", self.treatment, "an arm's label")
+            keep(self, treatment=arm_label("treatment", self.treatment))
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, repr=False)
 class Coin(_Periods):
     """Every window draws its own arm; there are no cycles, so a window's number is its cycle."""
 

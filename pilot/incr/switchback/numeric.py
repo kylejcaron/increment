@@ -4,6 +4,7 @@ import math
 from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import MAX_PREC, Context, Decimal, localcontext
 from fractions import Fraction
 
 import narwhals as nw
@@ -37,23 +38,29 @@ class Exact:
 def whole(column: nw.Series, missing: np.ndarray, read: Callable = exact) -> Exact:
     """A column of finite numbers held exactly, 0 where `missing`.
 
-    `read` gives the Fraction of a cell for a column no array holds exactly: decimals and objects.
+    `read` gives the Fraction of a cell for a column no array holds exactly: an object.
     """
     kind = column.dtype
     if kind.is_float():
         values = column.cast(nw.Float64).to_numpy()
-        return binary(np.where(missing, 0.0, values) if missing.any() else values)
+        return _binary(np.where(missing, 0.0, values) if missing.any() else values)
     if kind.is_integer() or kind == nw.Boolean:
         filled = column.fill_null(0 if kind.is_integer() else False) if missing.any() else column
         values = filled.to_numpy()
         return Exact((values if kind.is_integer() else values.astype(np.int8)).astype(object))
+    if kind == nw.Decimal:
+        held = [cell or Decimal(0) for cell in column.to_list()]
+        places = -min((cell.as_tuple().exponent for cell in held), default=0)
+        with localcontext(Context(prec=MAX_PREC)):
+            digits = [int(cell.scaleb(places)) for cell in held]
+        return Exact(np.array(digits, object), Fraction(10) ** -places)
     cells = zip(column.to_list(), missing, strict=True)
     found = [Fraction(0) if gone else read(cell) for cell, gone in cells]
     scale = math.lcm(*{value.denominator for value in found})
     return Exact(np.array([int(value * scale) for value in found], object), Fraction(1, scale))
 
 
-def binary(values: np.ndarray) -> Exact:
+def _binary(values: np.ndarray) -> Exact:
     """Floats as odd integers shifted to one common power of two."""
     fraction, exponent = np.frexp(values)
     digits = (fraction * 2.0**53).astype(np.int64)

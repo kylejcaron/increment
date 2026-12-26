@@ -1,0 +1,66 @@
+# Switchbacks: stores that take turns
+
+Use one when users of the same place affect each other. A window is one period of one store; the effect is the average window's total under treatment less that under control.
+
+| Law | Each store runs | When |
+|---|---|---|
+| `incr.switchback.Paired(shared=False, washout=1, observe=3)` | pairs of periods, one of each arm, in random order | the usual choice with several stores |
+| `incr.switchback.FixedCount(periods=5, treated={"treatment": 2}, shared=False, washout=1, observe=3)` | cycles of five periods, two treated | more arms, or unequal shares |
+| `incr.switchback.Coin(probability=0.5, shared=False, washout=1, observe=3)` | a coin per window | one or few stores and many windows |
+
+`shared=True` gives every store the same schedule: when stores affect each other, too. `washout` steps after a switch are thrown away: make them at least as long as the last arm can still act. **That is an assumption, and nothing in the result can check it.**
+
+Three more options of every law: `carryover=` drops further steps of the kept ones, `burnout=` the last steps of a period, and `Paired(treatment="new")` names its treatment arm, as the keys of `treated=` do.
+
+**From timestamps.** Give the law a calendar, and pass the events:
+
+```python
+from datetime import UTC, datetime
+
+law = incr.switchback.Paired(shared=False, washout=1, observe=3, first_step=datetime(2025, 3, 1, tzinfo=UTC), step_length=timedelta(hours=1))
+schedule = incr.switchback.draw(law, units=[f"store-{k}" for k in range(1, 13)], cycles=20, seed=7, control="control", unit="store", time="at")
+events = pl.DataFrame({
+    "store": rng.choice([f"store-{k}" for k in range(1, 13)], 60_000),
+    "at": pl.Series(datetime(2025, 3, 1) + timedelta(hours=1) * h for h in rng.random(60_000) * 160).dt.replace_time_zone("UTC"),
+    "orders": 1,
+})
+incr.analyze(events, design=schedule, metrics=[incr.mean("orders", missing="zero")])
+```
+```text
+metric  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding       reason
+orders  treatment  93.3792  0.7250  -0.9808       2.4308        diff   0.95        0.37     inconclusive  null
+note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
+```
+
+`missing="zero"` says that an hour without events had none. A schedule you did not draw here: `incr.switchback.Schedule(law, log, control="control", units=stores, cycles=20)`, where `log` has a row with the arm of each store, cycle and period; the log and the stores may be tables of a warehouse, and stores may go by whole numbers. `incr.switchback.check(events, design=schedule)` shows what the schedule realised before you read an outcome.
+
+**How many stores?**
+
+```python
+pilot = incr.Baseline.from_data(events, incr.mean("orders", missing="zero"), design=schedule)
+incr.sample_size(pilot, diff=2.0, cycles=20)
+```
+```text
+Plan(units=17, cycles=20, diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142)
+```
+
+`unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:
+
+| Law | Baseline | From |
+|---|---|---|
+| pairs | `incr.switchback.Baseline.orders(law, 4.0, cycles=20)` | how much treated less control varies between stores when nothing is done |
+| a coin | `incr.switchback.Baseline.windows(law, 2.0)` | the standard deviation of a store's windows |
+| a coin | `incr.switchback.Baseline.from_history(law, rows, cycles=24)` | past windows without treatment, a list per store |
+| pairs or a fixed count, for a conversion | `incr.switchback.Baseline.conversion(law, 0.1)` | the share of periods with one |
+
+**Few stores.** The test rests on the number of independent stores (or shared cycles, or windows of a coin). With four stores 87% of the 95% intervals hold the truth, and 59% when the order is drawn at 0.8 instead of 0.5.
+
+**Rare events under an uneven coin.** With a coin at 0.2 and an event in 1 of 20 windows (20 stores, 20 windows each), 92% of the 95% intervals held the truth, and the misses were nearly all on one side: 7.9% said "lower" and 0.4% "higher", where 2.5% each was promised. The result then carries the note `few_events`, when fewer than 10 windows of the rarer arm have an event, or fewer than 10 have none. Values that are mostly zero (92%) or strongly skewed (94%) miss the same way, and no note says so. A coin at 0.5 has no such problem.
+
+**A plan promises too much**
+
+- from a small pilot of pairs: with 4 stores and 6 cycles it said 0.82 and the true power was 0.67 on average; with 12 stores 0.75, with 20 stores 0.79. Below 10 stores the plan carries the note `small_pilot`, which says how far off the size can be;
+- for a coin when a store has few windows: with 20 windows, 30% treated, 0.815 was claimed and 0.754 found; the plan then carries the note `few_windows`;
+- for values that are mostly zero under uneven shares: with 90% zeros and 4 of 5 periods treated it claimed 0.86 to 0.89 and had 0.80. No note says so.
+
+A forecast made before the first assignment can be a covariate of a mean; its table needs the columns `forecast_at` and `assigned_at`, which are checked. There is no `by=`, no looks, no secondary, and no margin as a lift. Only a coin's arm sizes can be checked, so with the other laws no decision reads `pass`.

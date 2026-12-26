@@ -361,7 +361,9 @@ EITHER = {
             [SPEND],
             {
                 "by": "land",
-                "sequential": incr.Sequential(method="asymptotic", segments={"land": ["us", "eu"]}),
+                "sequential": incr.Sequential(
+                    method="asymptotic", expected_units=600, segments={"land": ["us", "eu"]}
+                ),
             }
             | {"fdr": 0.03},
             [0.015, 0.015],
@@ -468,24 +470,26 @@ def test_what_a_look_has_read_may_not_change(change):
     with pytest.raises(incr.InvalidData) as refused:
         incr.analyze(CHANGES[change], previous=look(until(9)))
     said = "missing" if change == "renamed" else change
-    assert (refused.value.code, refused.value.value) == ("changed_look", said)
-    assert refused.value.details == {"unit_number": 1} and str(FIRST) not in str(refused.value)
+    assert (refused.value.code, refused.value.field) == ("changed_look", "data")
+    assert refused.value.details == {"changed": said, "unit_number": 1} and str(FIRST) not in str(
+        refused.value
+    )
 
 
 def test_an_edited_file_is_noticed(tmp_path):
     path, first = tmp_path / "look", look(until(9), alpha=0.05)
     frozen = incr.analyze(until(9), previous=first, freeze="bought")
     kept = first.look["marks"]
-    for saved, old, new, value in (
-        (first, '"alpha": 0.05', '"alpha": 0.2', "spec"),
-        (frozen, '"bought": ' + str(first.look["units"]), '"bought": 9', "spec"),
-        (first, kept, kept[:-8], "look"),
+    for saved, old, new, code in (
+        (first, '"alpha": 0.05', '"alpha": 0.2', "changed_look"),
+        (frozen, '"bought": ' + str(first.look["units"]), '"bought": 9', "changed_look"),
+        (first, kept, kept[:-8], "unreadable"),
     ):
         saved.save(path)
         path.write_text(path.read_text().replace(old, new))
         with pytest.raises(incr.InvalidData) as refused:
             incr.analyze(TABLE, previous=incr.load(path))
-        assert refused.value.value == value
+        assert (refused.value.code, refused.value.field) == (code, "previous")
 
 
 def test_a_frozen_metric_keeps_its_evidence_while_the_others_go_on():
@@ -647,7 +651,7 @@ REFUSED = {
         {"sequential": incr.Sequential(method="exact", segments={"land": ["us"]})}, "segments", {"by": "land"}
     ),
     "rough segments selected together": (
-        PLAN | {"by": "land", "sequential": incr.Sequential(method="asymptotic", segments={"land": ["us"]})}
+        PLAN | {"by": "land", "sequential": incr.Sequential(method="asymptotic", expected_units=600, segments={"land": ["us"]})}
         | {"segment_correction": "fdr"}, "segment_correction", {"segment_correction": "bonferroni"}
     ),
     "an encouragement's segments selected together": (
@@ -680,6 +684,17 @@ def test_a_rate_too_small_to_divide_is_refused():
     with pytest.raises(incr.OutOfRange) as refused:
         look(metrics=metrics, fdr=5e-324)
     assert refused.value.field == "fdr"
+
+
+def test_rough_looks_need_the_users_expected_which_sizing_finds():
+    plan = incr.Sequential(method="asymptotic")
+    with pytest.raises(incr.InvalidArgument) as refused:
+        look(metrics=[SPEND], sequential=plan)
+    assert (refused.value.code, refused.value.field) == ("missing_option", "expected_units")
+    assert "incr.sample_size(" in refused.value.route
+    spec = incr.Spec(metrics=[SPEND], sequential=plan, **BASE)
+    sized = incr.sample_size(incr.Baseline.mean(10.0, 2.0), spec, lift=0.1)
+    assert look(metrics=[SPEND], sequential=sized.sequential).rows
 
 
 def test_the_look_before_carries_the_plan():

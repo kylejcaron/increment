@@ -365,6 +365,9 @@ def law_of(design: object, arm: str | None = None) -> dict:
 def with_declaration(result: object, backend: str | None) -> object:
     """The full table with what the spec inside the result declares of each row."""
     frame = result.to_frame(detail="full", backend="polars")
+    # Today's one reason column says why a sound row has no lift, too.
+    reason = pl.coalesce("reason", pl.col("lift_reason").cast(pl.String))
+    frame = frame.with_columns(reason=reason)
     metrics = {metric.name: metric for metric in result.spec.metrics}
     said = []
     for row, counts in zip(result.rows, frame.to_dicts(), strict=True):

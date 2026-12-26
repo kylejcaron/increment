@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import incr
-from incr.dashboard.checks import about, checks
+from incr.dashboard.checks import about, check_name, checks
 from incr.dashboard.days import days
 from incr.dashboard.effects import by_metric, by_segment, effects, exact, label
 from incr.dashboard.layout import Page, Section, download, note
@@ -90,6 +90,11 @@ def _alarms(page: Page, result: incr.Result) -> list[Html]:
     if bad:
         text = f"Harm: the whole interval of {listing(bad)} lies on the bad side."
         found.append(h("p", text, class_="alarm"))
+    asked = page.views.checks
+    odd = [one for one in asked.rows if one.finding in ("mismatch", "warning")] if asked else []
+    if named := [check_name(one) for one in odd if one.check != "arm_sizes"]:
+        text = f" found something to look into: {listing(named)}."
+        found.append(h("p", h("a", "The data checks", href="#checks"), text, class_="alarm"))
     if result.notes:
         some = "1 caution" if len(result.notes) == 1 else f"{len(result.notes)} cautions"
         found.append(h("p", h("a", some, href="#cautions"), " below the results."))
@@ -128,10 +133,12 @@ def _how_to_read(result: incr.Result) -> Html:
         said.append("A lift is relative to control: +5% means 5% more than control's value.")
     if any(row.role == "guardrail" for row in rows):
         text = "A guardrail is tested on one side, for staying within its margin, the dashed line. "
-        said.append(text + "It can pass while the metric falls a little.")
+        said.append(text + "It can pass while the metric gets a little worse.")
     if any(row.alternative in ("greater", "less") for row in rows):
-        text = "Where a test looks at one side only, the end of the interval on that side is "
-        said.append(text + "what it rests on.")
+        text = (
+            "A test for one side rests on one end of its interval: the lower if it asks for more "
+        )
+        said.append(text + "than a value, the upper if it asks for less.")
     if any(row.selected is not None for row in rows) and spec.by is None:
         text = f"Secondary metrics were selected together, so that at most {confidence(spec.fdr)} "
         text += "of those called different are expected to be false; this assumes that they are "

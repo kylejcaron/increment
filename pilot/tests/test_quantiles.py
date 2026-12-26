@@ -1,6 +1,7 @@
 """What a user notices of `incr.quantile`: its interval, its p-value, thin or tied data, its sizing."""
 
 import math
+from datetime import date
 
 import incr
 import numpy as np
@@ -209,6 +210,22 @@ def test_what_no_quantile_can_be_read_with_is_refused_when_declared(field, given
     assert f"{field}=" in first and "without incr.quantile" in second
     incr.Spec(metrics=[SPEND, MEDIAN], **given | instead)
     incr.Spec(metrics=[SPEND], **given)
+
+
+def test_what_is_not_built_yet_says_so_and_its_way_round_works():
+    """One call per segment, or per day on the rows up to it, reads those units alone."""
+    a, b = waits(80), waits(80, 2)
+    days = table(a, b).with_row_index("user").with_columns(first=pl.lit(1))
+    days = pl.concat([days.with_columns(day=pl.lit(date(2025, 1, d))) for d in (1, 2)])
+    days = days.with_columns(since=pl.lit(date(2025, 1, 1)))
+    columns = {"unit": "user", "date": "day", "exposed": "since"}
+    for option, given in (("by", {"by": "first"}), ("trend", {"trend": "daily", **columns})):
+        with pytest.raises(incr.Unsupported) as raised:
+            analyze(days, **given)
+        assert "not built yet" in raised.value.reason
+        assert f"without {option}=, in one call per" in raised.value.route
+    first = analyze(days.filter(pl.col("day") == date(2025, 1, 1)), **columns).rows[0]
+    assert first == analyze(table(a, b)).rows[0]
 
 
 def test_sums_hold_no_quantile():

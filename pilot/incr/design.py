@@ -1,7 +1,7 @@
 """How units got their arms, and how often results are looked at: plain values, checked at once."""
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from numbers import Number
@@ -57,6 +57,13 @@ def _set(design: object, **values: object) -> None:
         object.__setattr__(design, name, value)
 
 
+def _as_given(design: object) -> str:
+    """The call that makes it, without the options that are not set."""
+    held = ((one.name, getattr(design, one.name)) for one in fields(design))
+    given = ", ".join(f"{name}={value!r}" for name, value in held if value is not None)
+    return f"incr.{type(design).__name__}({given})"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Randomized:
     """Units, or whole clusters, were assigned to arms at random."""
@@ -67,6 +74,7 @@ class Randomized:
     cluster: str | None = None  # the column of the clusters that were assigned; None: units were
 
     kind: ClassVar[str] = "randomized"
+    __repr__ = _as_given
 
     def __post_init__(self) -> None:
         _check_assignment(self)
@@ -86,6 +94,7 @@ class Encouragement:
     cluster: str | None = None
 
     kind: ClassVar[str] = "encouragement"
+    __repr__ = _as_given
 
     def __post_init__(self) -> None:
         check_text("uptake", self.uptake)
@@ -117,6 +126,7 @@ class Observational:
     cluster: str | None = None  # the column of groups whose units are not independent
 
     kind: ClassVar[str] = "observational"
+    __repr__ = _as_given
 
     def __post_init__(self) -> None:
         columns = self.adjust
@@ -175,16 +185,25 @@ def _check_models(design: Observational) -> None:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Sequential:
-    """A plan to look at results more than once and still stop at any look."""
+    """A plan to look at results more than once and still stop at any look.
+
+    `method="exact"` holds at every look, however few the users, and serves conversions only. It
+    costs users: to find +10% on a 10% rate, 4.6 times as many at most as one test at the end, or 3.8
+    times with `baseline_rate=`; more for a rarer conversion or a smaller lift. `"asymptotic"` needs
+    1.7 times as many there, and 20 users in each arm before it says anything.
+    """
 
     method: str  # "exact" or "asymptotic"
-    expected_units: int | None = None  # asymptotic only, where None becomes 5000: all arms together
+    expected_units: int | None = None
+    # asymptotic only: about how many units you expect in all, where the interval is narrowest.
+    # An analysis needs it; sizing finds it
     baseline_rate: float | None = None  # exact only: control's rate you expect; it moves power only
     segments: Mapping[str, tuple[str, ...]] | None = field(default=None, hash=False)
     # segment column -> its values, fixed before any outcome is read
     looks: int = 14  # looks planned; read only when sizing
 
     kind: ClassVar[str] = "sequential"
+    __repr__ = _as_given
 
     def __post_init__(self) -> None:
         check_choice("method", self.method, ("exact", "asymptotic"))
@@ -194,8 +213,6 @@ class Sequential:
                 refuse("conflicting_option", field=name, value=value, route=route)
         if self.expected_units is not None:
             _set(self, expected_units=check_count("expected_units", self.expected_units, 2))
-        elif self.method == "asymptotic":
-            _set(self, expected_units=5000)
         if self.baseline_rate is not None:
             _set(self, baseline_rate=check_fraction("baseline_rate", self.baseline_rate, 0.1))
         _set(self, looks=check_count("looks", self.looks))

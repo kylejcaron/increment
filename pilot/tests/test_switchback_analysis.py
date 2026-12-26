@@ -2,6 +2,7 @@
 matter: the order of the rows, the library or the warehouse they come from, a common offset."""
 
 import copy
+import datetime as datetime_module
 import pickle
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 import ibis
 import incr
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
 from incr.switchback import Coin, FixedCount, Paired, Schedule, check, draw
@@ -139,12 +141,13 @@ def test_windows_are_compared_within_each_unit_by_welch():
     schedule = scheduled(LAWS["coin"])
     table = panel(schedule)
     windows = by_period(table, schedule.law, ["y"])
-    parts, spent, total = [], 0.0, len(windows)
+    parts, spent, level_variance, total = [], 0.0, 0.0, len(windows)
     for _, one in windows.group_by("unit", maintain_order=True):
         treated, control = (one.filter(arm=arm)["y"].to_numpy() for arm in "ba")
         errors = [
             (len(one) / total) ** 2 * arm.var(ddof=1) / len(arm) for arm in (treated, control)
         ]
+        level_variance += errors[1]
         spent += sum(e**2 / (len(a) - 1) for e, a in zip(errors, (treated, control), strict=True))
         parts.append((len(one) / total * (treated.mean() - control.mean()), sum(errors)))
     diff, variance = np.sum(parts, axis=0)
@@ -152,6 +155,10 @@ def test_windows_are_compared_within_each_unit_by_welch():
     (row,) = result.rows
     assert (row.diff, row.se) == pytest.approx((diff, np.sqrt(variance)), rel=1e-9)
     assert row.df == pytest.approx(variance**2 / spent, rel=1e-9)
+    for lift in (row.lift_lower, row.lift_upper):  # a t test of a - (1 + lift) b just rejects it
+        gap = row.diff - lift * row.control
+        spread = variance + (lift**2 + 2 * lift) * level_variance
+        assert abs(gap) / np.sqrt(spread) == pytest.approx(stats.t.isf(0.025, row.df), rel=1e-6)
     assert result.sample_ratio.finding == "consistent"
     assert sum(result.sample_ratio.counts.values()) == total
 
@@ -172,9 +179,37 @@ def test_a_forecast_adjusts_windows_by_a_slope_for_each_arm():
         leverage = np.einsum("ij,jk,ik->i", x, inverse, x)
         meat = (x.T * (residual**2 / (1 - leverage))) @ x
         found[arm] = fit[0], (inverse @ meat @ inverse)[0, 0]
-    row = incr.analyze(table, design=schedule, metrics=METRICS[3:]).rows[0]
+    result = incr.analyze(table, design=schedule, metrics=METRICS[3:])
+    row, sizes = result.rows[0], result.sample_ratio.counts
+    variances = {arm: found[arm][1] for arm in "ab"}
+    spent = sum(variances[arm] ** 2 / (sizes[arm] - 2) for arm in "ab")
     assert row.diff == pytest.approx(found["b"][0] - found["a"][0], rel=1e-8)
-    assert row.se == pytest.approx(np.sqrt(found["a"][1] + found["b"][1]), rel=1e-7)
+    assert row.se == pytest.approx(np.sqrt(sum(variances.values())), rel=1e-7)
+    assert row.df == pytest.approx(sum(variances.values()) ** 2 / spent, rel=1e-7)
+    assert sum(sizes.values()) == 40  # one draw a window, however many units share it
+
+
+def test_a_ratio_of_windows_is_weighted_as_the_units_are():
+    """Denominators so uneven that one unit alone could not bear them, and all together can."""
+    schedule = scheduled(LAWS["coin"], cycles=40)
+    table = panel(schedule)
+    bursts = 1 + 60 * pl.Series(np.random.default_rng(2).random(len(table)) < 0.2).cast(int)
+    windows = by_period(table.with_columns(w=bursts), schedule.law, ["y", "w"])
+    weight, levels = {}, {}
+    for (unit, arm), one in windows.group_by("unit", "arm"):
+        weight[unit] = weight.get(unit, 0) + len(one) / len(windows)
+        levels[unit, arm] = one["y"].mean(), one["w"].mean()
+    tops, below = (
+        {arm: sum(weight[u] * levels[u, arm][i] for u in weight) for arm in "ab"} for i in (0, 1)
+    )
+    variance = 0.0
+    for (unit, arm), one in windows.group_by("unit", "arm"):
+        left = (one["y"] - tops[arm] / below[arm] * one["w"]) / below[arm]
+        variance += weight[unit] ** 2 * left.var() / len(one)
+    table = table.with_columns(w=bursts)
+    row = incr.analyze(table, design=schedule, metrics=METRICS[2:3]).rows[0]
+    assert row.diff == pytest.approx(tops["b"] / below["b"] - tops["a"] / below["a"], rel=1e-9)
+    assert row.se == pytest.approx(np.sqrt(variance), rel=1e-9) and row.p_value is not None
 
 
 def test_a_one_sided_test_and_a_margin():
@@ -186,6 +221,7 @@ def test_a_one_sided_test_and_a_margin():
     ).rows[0]
     assert one.p_value == pytest.approx(two.p_value / 2, rel=1e-9)
     assert (one.diff_lower, one.confidence) == (two.diff_lower, 0.9)
+    assert (one.lift_lower, one.lift_upper) == (two.lift_lower, two.lift_upper)
     guard = incr.mean("y", role="guardrail", better="higher", margin_diff=0.5)
     row = incr.analyze(table, design=schedule, metrics=[guard]).rows[0]
     want = stats.t.sf((two.diff + 0.5) / two.se, two.df)
@@ -245,10 +281,9 @@ def test_neither_order_nor_library_nor_warehouse_matters(name, con):
         same(found, want)
         assert found.sample_ratio == want.sample_ratio and found.notes == want.notes
     assert check(stored, design=remote) == check(table, design=schedule)
-    assert found.provenance["source"].split(", ")[1:] == [
-        f"memory.main.log ({len(log)} rows)",
-        "memory.main.units (4 rows)",
-    ]
+    assert found.provenance["source"] == f"memory.main.steps ({len(table)} rows)"
+    floating = con.create_table("floating", rows, overwrite=True)  # a sum of one row is that row
+    assert numbers(incr.analyze(floating, design=remote, metrics=METRICS)) == numbers(want)
 
 
 def test_whole_numbers_past_the_floats_are_exact():
@@ -259,6 +294,11 @@ def test_whole_numbers_past_the_floats_are_exact():
         table, design=schedule, metrics=[incr.mean("y"), incr.mean("far")]
     ).rows
     assert (far.diff, far.se, far.p_value) == (near.diff, near.se, near.p_value)
+    moved = table.with_columns(far=pl.col("w") - 2**60 * pl.col("arm").ne("a").cast(pl.Int64))
+    guard = incr.mean("far", role="guardrail", better="higher", margin_diff=2.0**60)
+    held = incr.analyze(moved, design=schedule, metrics=[guard]).rows[0]
+    one = incr.analyze(table, design=schedule, metrics=[incr.mean("y")], alternative="greater")
+    assert held.p_value == one.rows[0].p_value  # the margin leaves before anything is rounded
 
 
 # Timed events, and what is not there
@@ -284,7 +324,7 @@ def events(schedule):
                     value = 1.5 + (row["arm"] != "a") + row["cycle"] % 3
                     rows.append((row["unit"], at, value if step else 1e6))
     end = START + timedelta(hours=2 * 3 * 2 * 6)
-    rows += [("n", START - timedelta(microseconds=1), 1e9), ("s", end, 1e9)]
+    rows += [("n", START - timedelta(microseconds=1), 1e9)] * 2 + [("s", end, 1e9)]
     return pl.DataFrame(rows, schema=["unit", "at", "y"], orient="row")
 
 
@@ -292,14 +332,31 @@ def events(schedule):
 def test_events_fall_in_the_step_they_happen_in(zone, con):
     schedule = timed()
     table = events(schedule)
+    log = schedule.to_frame("polars")
+    forecast = pl.Series(np.random.default_rng(3).normal(size=len(log)))
+    log = log.with_columns(forecast=forecast, **{name: pl.lit(day) for name, day in CLOCKS.items()})
+    about = {"units": schedule.units, "cycles": 6, "control": "a", "time": "at"}
+    schedule = Schedule(schedule.law, log, **about)  # a forecast is known without an event
     at = pl.col("at").dt.convert_time_zone(zone or "UTC")
-    table = table.with_columns(at=at if zone else at.dt.replace_time_zone(None))
+    part = pl.int_range(pl.len())
+    table = table.with_columns(
+        at=at if zone else at.dt.replace_time_zone(None),
+        sold=pl.Series(np.random.default_rng(4).choice([3, -3, 0, 0], len(table))),
+        w=pl.when(part != 9).then(part),
+    )
     stored = con.create_table(
         "events", table.with_columns(pl.col("y").cast(pl.Decimal(12, 1))), overwrite=True
     )
-    metrics = [incr.mean("y", missing="zero"), incr.mean("y", name="strict")]
+    metrics = [
+        incr.mean("y", missing="zero"),
+        incr.mean("y", name="strict"),
+        incr.conversion("sold", missing="zero"),
+        incr.ratio("y", "w"),
+        incr.mean("y", missing="zero", covariate="forecast", name="adjusted"),
+    ]
     result = incr.analyze(table, design=schedule, metrics=metrics)
-    filled, strict = result.rows
+    filled, strict, sold, ratio, adjusted = result.rows
+    assert ratio.reason == "unobserved_response" and None not in (sold.p_value, adjusted.p_value)
     empty = sum(
         row["arm"] != "a"
         for row in schedule.to_frame("polars").rows(named=True)
@@ -308,18 +365,17 @@ def test_events_fall_in_the_step_they_happen_in(zone, con):
     assert empty == 1 and filled.diff == pytest.approx(4.0 * 17 / 18)  # four events, one cycle bare
     assert (strict.diff, strict.reason) == (None, "unobserved_response")
     (gap,) = (
-        note
-        for note in result.notes
-        if note.code == "unobserved_response" and note.details["arm"] == "a"
+        note for note in result.notes if (note.metric, note.details.get("arm")) == ("strict", "a")
     )
     assert (gap.details["steps"], gap.details["cycle"], gap.details["step"]) == (2, 2, 1)
-    assert "'n'" not in gap.message  # a note never names a unit
+    assert "'n'" not in gap.message and "unit 2 of 3" in gap.message  # never by its name
+    assert "missing='zero'" in gap.message
     found = incr.analyze(stored, design=schedule, metrics=metrics)
     same(found, result)
     assert found.notes == result.notes
     seen = check(stored, design=schedule)
     assert seen == check(table, design=schedule) and (seen.events_before, seen.events_after) == (
-        1,
+        2,
         1,
     )
 
@@ -347,17 +403,31 @@ def test_missing_data_leaves_the_other_metrics_and_arms_standing():
     [
         ({"y": pl.lit(3.0)}, METRICS[0], "zero_variance"),
         ({"w": pl.lit(0)}, METRICS[2], "zero_denominator"),
-        ({"w": pl.col("cycle") % 2 * 20 - 9}, METRICS[2], "weak_denominator"),
+        ({"w": pl.col("cycle") % 2 * 20 - 6.4}, METRICS[2], "weak_denominator"),
         ({"forecast": pl.lit(1.0)}, METRICS[3], "constant_covariate"),
-        ({"y": -pl.col("y")}, METRICS[0], "nonpositive_mean"),
     ],
 )
 def test_a_row_says_why_a_number_is_missing(change, metric, reason):
     schedule = scheduled(LAWS["fixed shared"])
     table = panel(schedule).with_columns(**change)
     row = incr.analyze(table, design=schedule, metrics=[metric]).rows[0]
-    assert row.reason == reason and row.lift is None or reason == "zero_variance"
-    assert (row.finding == "unavailable") == (reason != "nonpositive_mean")
+    assert (row.reason, row.finding, row.p_value) == (reason, "unavailable", None)
+    if reason == "weak_denominator":  # at this level; a laxer one bears it
+        row = incr.analyze(table, design=schedule, metrics=[metric], alpha=0.1).rows[0]
+        assert row.p_value is not None
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [(-pl.col("y"), "nonpositive_mean"), (pl.col("y") - 9.8, "disconnected_interval")],
+)
+def test_a_sound_row_says_in_full_detail_only_why_its_lift_lacks_a_number(change, reason):
+    schedule = scheduled(LAWS["fixed shared"])
+    table = panel(schedule).with_columns(y=change)
+    result = incr.analyze(table, design=schedule, metrics=METRICS[:1])
+    (row,) = result.rows
+    assert (row.reason, row.lift_reason) == (None, reason) and row.p_value is not None
+    assert reason not in repr(result) and reason in result.to_frame(detail="full")["lift_reason"]
 
 
 def test_cautions_come_with_the_result():
@@ -366,12 +436,65 @@ def test_cautions_come_with_the_result():
     result = incr.analyze(panel(schedule), design=schedule, metrics=METRICS[:1])
     codes = [note.code for note in result.notes]
     assert codes == ["approximate_t", "few_windows", "units_left_out"]
-    assert "few" in repr(result) and result.rows[0].units + result.rows[0].units_left_out == 4
+    left = result.rows[0].units_left_out
+    assert result.rows[0].units + left == 4 and f"{left} unit" in repr(schedule)
     rests = check(panel(schedule), design=schedule).arms["treatment"]
     assert rests["units"] == result.rows[0].units
     few = scheduled(Paired(shared=False, **ONE))
     result = incr.analyze(panel(few), design=few, metrics=METRICS[:1])
     assert result.notes[0].details["units"] == 4 and "4 independent units" in repr(result)
+    assert "too narrow" in repr(result)
+    many = scheduled(Paired(shared=True, **ONE), cycles=30)
+    assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[:1]))
+
+
+@pytest.mark.parametrize("cycles", [18, 24])
+def test_few_windows_are_fewer_than_forty(cycles):
+    schedule = scheduled(Coin(probability=0.5, shared=False, **ONE), cycles=cycles)
+    result = incr.analyze(panel(schedule), design=schedule, metrics=METRICS[:1])
+    least = min(result.sample_ratio.counts.values())
+    assert 30 <= least < 50 and any(n.code == "few_windows" for n in result.notes) == (least < 40)
+
+
+@pytest.mark.parametrize(
+    ("chance", "rate", "few"), [(0.2, 0.05, 1), (0.2, 0.95, 1), (0.2, 0.4, 0), (0.5, 0.05, 0)]
+)
+def test_few_events_in_the_rarer_arm_of_a_coin_are_a_caution(chance, rate, few):
+    units = [f"u{i:02d}" for i in range(20)]
+    law = Coin(probability=chance, shared=False, **ONE)
+    schedule = scheduled(law, cycles=20, units=units)
+    table = panel(schedule)
+    draws = np.random.default_rng(8).random(len(table))
+    table = table.with_columns(event=pl.Series(draws < rate))
+    result = incr.analyze(table, design=schedule, metrics=[incr.conversion("event")])
+    cautions = [note for note in result.notes if note.code == "few_events"]
+    assert len(cautions) == few
+    if few:
+        events = table.filter(arm="treatment")["event"].sum()
+        wanted = min(events, len(table.filter(arm="treatment")) - events)
+        assert cautions[0].details == {"arm": "treatment", "windows": wanted}
+
+
+@pytest.mark.parametrize("name", ["coin", "coin shared", "coin, two arms"])
+def test_a_schedule_is_counted_as_its_table_is(name):
+    schedule = scheduled(LAWS[name], cycles=5 if name == "coin" else 7)
+    if name == "coin, two arms":  # the same for one draw that every unit shares
+        shared = Coin(probability=schedule.law.probability, shared=True, **WIDE)
+        schedule = scheduled(shared, cycles=24)
+    assert name != "coin" or "too few windows" in repr(schedule)
+    held = schedule.to_frame("polars").group_by("unit").agg(pl.col("arm"))["arm"].to_list()
+    series = held[:1] if schedule.law.shared else held
+    for arm, found in check(panel(schedule), design=schedule).arms.items():
+        kept = [one for one in series if min(list(one).count(a) for a in (arm, "a")) >= 2]
+        each = {"treatment": arm, "control": "a"}.items()
+        for side, label in each:
+            assert found[f"windows_{side}"] == sum(list(one).count(label) for one in kept)
+            assert found[f"assigned_{side}"] == sum(list(one).count(label) for one in series)
+        if schedule.law.shared:
+            pair = found["windows_treatment"] + found["windows_control"]
+            assert found["blocks"] == pair and (found["units"], found["units_left_out"]) == (4, 0)
+        else:
+            assert found["units_left_out"] == 4 - len(kept) and found["units"] == len(kept)
 
 
 # Schedules
@@ -409,6 +532,18 @@ def test_a_schedule_is_a_table_in_every_library():
     )
 
 
+def test_a_law_and_a_schedule_print_what_was_chosen():
+    for law in (*LAWS.values(), timed().law):
+        text = repr(law)
+        assert eval(text, {**vars(incr.switchback), "datetime": datetime_module}) == law
+        assert "None" not in text
+    text = repr(scheduled(LAWS["paired"]))
+    assert text.startswith(f"Schedule({LAWS['paired']!r}, ")
+    assert all(one in text for one in ("4 units", "30 cycles", "control='a'", "seed=3"))
+    assert not any(one in text for one in ("None", "unit=", "attempts"))
+    assert "unit='store'" in repr(Schedule(LAW, control="a", unit="store"))
+
+
 def test_a_schedule_and_a_result_are_read_in_a_new_process(tmp_path, con):
     for name, schedule in {"timed": timed(), "arms": scheduled(LAWS["fixed, two arms"])}.items():
         spec = incr.Spec(design=schedule, metrics=METRICS[:2])
@@ -435,14 +570,55 @@ def test_a_schedule_and_a_result_are_read_in_a_new_process(tmp_path, con):
         check=False,
     )
     assert ran.stdout.strip() == repr(result), ran.stderr
-    log = con.create_table("saved_log", schedule.to_frame(), overwrite=True)
-    remote = Schedule(schedule.law, log, units=["n", "s", "e", "w"], cycles=30, control="a")
+    # A law that leaves its arm unnamed takes the name from the log, here a warehouse's.
+    log = scheduled(LAWS["paired"]).to_frame()
+    law = Paired(probability=0.6, shared=False, **WIDE)
+    stored = con.create_table("saved_log", log, overwrite=True)
+    remote = Schedule(law, stored, units=["n", "s", "e", "w"], cycles=30, control="a")
     incr.Spec(design=remote, metrics=METRICS[:1]).save(tmp_path / "remote.spec")
-    loaded = incr.load(tmp_path / "remote.spec")
-    stored = con.create_table("saved_steps", table.drop("y", "forecast"), overwrite=True)
-    with pytest.raises(incr.InvalidArgument) as raised:
-        incr.analyze(stored, loaded.replace(metrics=[incr.mean("w")]))
-    assert "con.table('memory.main.saved_log')" in raised.value.route
+    loaded = incr.load(tmp_path / "remote.spec").design
+    assert loaded == remote and pl.DataFrame(loaded.to_frame()).equals(log)
+
+
+def test_labels_may_be_whole_numbers(con):
+    """Stores 1 to 12, whose order as text is another one, in whatever holds them."""
+    ids = list(range(1, 13))
+    law = FixedCount(periods=3, treated={1: 1}, shared=False, washout=0, observe=1)
+    schedule = draw(law, units=ids, cycles=8, seed=3, control=0)
+    for given in (np.array(ids), pl.Series(ids), pd.Series(ids), [str(one) for one in ids]):
+        again = draw(law, units=given, cycles=8, seed=3, control="0")
+        assert (again.arms == schedule.arms).all()
+    log = schedule.to_frame("polars")
+    assert schedule.units[:4] == (1, 10, 11, 12)  # the order that notes count units in
+    assert log.schema["unit"] == pl.Int64 and sorted(log["unit"].unique()) == ids
+    log = log.with_columns(pl.col("arm").cast(int))
+    supplied = Schedule(law, log, units=log.select("unit").unique(), cycles=8, control=0)
+    table = log.with_columns(step=0, y=pl.Series(np.random.default_rng(1).normal(size=len(log))))
+    want = incr.analyze(table, design=schedule, metrics=METRICS[:1])
+    stored = con.create_table("numbered", table, overwrite=True)
+    for data, design in ((table, supplied), (table, Schedule(law, control=0)), (stored, schedule)):
+        assert numbers(incr.analyze(data, design=design, metrics=METRICS[:1])) == numbers(want)
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_an_event_before_a_first_step_between_two_ticks_is_outside(unit):
+    start = START + timedelta(microseconds=500)
+    law = Paired(shared=False, first_step=start, step_length=timedelta(hours=1), **ONE)
+    schedule = draw(law, units=["n", "s"], cycles=4, seed=1, control="a", time="at")
+    at = [START, START + timedelta(milliseconds=1), START + timedelta(hours=8)]
+    at += [START + timedelta(hours=8, milliseconds=1)]
+    table = pl.DataFrame({"unit": ["n"] * 4, "at": pl.Series(at).dt.cast_time_unit(unit)})
+    seen = check(table, design=schedule)
+    assert (seen.events_before, seen.events_after) == (1, 1)
+
+
+def test_a_forecast_needs_three_windows_of_each_arm_in_a_lone_series():
+    log = pl.DataFrame({"unit": "n", "cycle": range(8), "period": 0, "arm": list("bbaaaaaa")})
+    law = Coin(probability={"b": 0.3}, shared=True, **ONE)
+    design = Schedule(law, log, units=["n"], cycles=8, control="a")
+    table = panel(design)
+    row = incr.analyze(table, design=design, metrics=METRICS[3:]).rows[0]
+    assert (row.reason, row.p_value) == ("too_few_repeats", None)
 
 
 # Refusals
@@ -536,6 +712,8 @@ REFUSED = [
     ("invalid_schedule", "arm", lambda: supplied(put(arm=pl.lit("treatment")))),
     ("unknown_column", "log", lambda: supplied(lambda log: log.drop("cycle"))),
     ("out_of_range", "seed", lambda: draw(LAW, units=["n"], cycles=1, seed=-1, control="a")),
+    ("too_few_units", "units", lambda: draw(LAW, units=["n"], cycles=20, seed=1, control="a")),
+    ("invalid_option", "units", lambda: draw(LAW, units="north", cycles=2, seed=1, control="a")),
     (
         "too_many_orders",
         "periods",
@@ -571,7 +749,10 @@ REFUSED = [
     ("invalid_steps", "step", lambda: analyzed(put(step=pl.lit(0.5)))),
     ("invalid_schedule", "data", lambda: analyzed(lambda table: table[1:])),
     ("invalid_labels", "unit", lambda: analyzed(put(unit=pl.when(~FIRST).then("unit")))),
+    ("invalid_labels", "unit", lambda: analyzed(put(unit=pl.lit("")))),
     ("unmatched_rows", "data", lambda: analyzed(put(cycle=pl.col("cycle") + 9), log=True)),
+    ("unmatched_rows", "data", lambda: analyzed(put(cycle=pl.lit(2**64 - 1)), log=True)),
+    ("unmatched_rows", "data", lambda: analyzed(put(step=pl.col("step") - 1), log=True)),
     (
         "unmatched_rows",
         "data",
@@ -601,11 +782,33 @@ REFUSED = [
         ),
     ),
     (
-        "implausible_split",
-        "design",
-        lambda: _split(),
+        "invalid_forecast",  # none on one row of its period
+        "covariate",
+        lambda: analyzed(
+            put(forecast=pl.when(~FIRST).then(0.0)),
+            METRICS[3],
+            law=Paired(shared=False, washout=0, observe=2),
+        ),
     ),
-    ("too_few_units", "unit", lambda: analyzed(lambda table: table.filter(unit="n"))),
+    (
+        "invalid_forecast",  # a day late, in clocks that count in milliseconds and microseconds
+        "covariate",
+        lambda: analyzed(
+            put(
+                forecast_at=pl.lit(datetime(2025, 1, 3)).dt.cast_time_unit("ms"),
+                assigned_at=pl.lit(datetime(2025, 1, 2)),
+            ),
+            METRICS[3],
+        ),
+    ),
+    ("implausible_split", "design", lambda: _split()),
+    ("invalid_schedule", "design", lambda: _unshared()),
+    ("too_few_units", "units", lambda: analyzed(lambda table: table.filter(unit="n"))),
+    (
+        "too_few_units",
+        "units",
+        lambda: check(panel(scheduled(LAW)).filter(unit="n"), design=Schedule(LAW, control="a")),
+    ),
     (
         "not_representable",
         "metrics",
@@ -619,6 +822,13 @@ def _split():
     log = scheduled(LAW, cycles=30).to_frame("polars")
     law = Paired(probability=0.999, shared=False, **ONE)
     design = Schedule(law, log, units=["n", "s", "e", "w"], cycles=30, control="a")
+    return incr.analyze(log.with_columns(step=0, y=1), design=design, metrics=[incr.mean("y")])
+
+
+def _unshared():
+    """Orders of units each on their own, under a law that says they share one."""
+    log = scheduled(LAW, cycles=30).to_frame("polars")
+    design = Schedule(Paired(shared=True, **ONE), log, units=list("nsew"), cycles=30, control="a")
     return incr.analyze(log.with_columns(step=0, y=1), design=design, metrics=[incr.mean("y")])
 
 
@@ -636,7 +846,9 @@ def test_a_refusal_names_the_fault_and_the_way_on(code, field, call):
 @pytest.mark.parametrize(
     ("change", "code"),
     [
-        (put(y=pl.col("y").cast(pl.Float64)), "not_numeric"),
+        (put(y=pl.lit("high")), "not_numeric"),
+        (put(arm=pl.when(~FIRST).then("arm")), "invalid_labels"),
+        (put(forecast=pl.lit(float("inf"))), "missing_values"),
         (put(unit=pl.lit("nowhere")), "unmatched_rows"),
         (put(step=pl.col("step") + 9), "unmatched_rows"),
         (put(cycle=pl.when(~FIRST).then("cycle")), "invalid_steps"),
@@ -654,18 +866,42 @@ def test_a_warehouse_table_is_checked_like_any_other(change, code, con):
     assert raised.value.code == code and "nowhere" not in str(raised.value)
 
 
-def test_tables_that_one_statement_cannot_read_are_refused(con):
+ODD = pl.int_range(pl.len()) % 2 == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"forecast": ODD.cast(pl.Int64)},
+        {"forecast_at": pl.when(ODD).then(date(2025, 1, 3)).otherwise("forecast_at")},
+        {"forecast_at": pl.when(~ODD).then("forecast_at")},
+        {"assigned_at": pl.when(ODD).then(date(2024, 1, 1)).otherwise("assigned_at")},
+    ],
+)
+def test_a_fault_of_one_event_is_found_where_a_warehouse_sums_its_step(change, con):
+    schedule = timed()
+    clocks = {name: pl.lit(day) for name, day in CLOCKS.items()}
+    table = events(schedule).with_columns(forecast=1.0, **clocks).with_columns(**change)
+    metric = incr.mean("y", missing="zero", covariate="forecast")
+    for data in (table, con.create_table("forecast_twice", table, overwrite=True)):
+        with pytest.raises(incr.InvalidData) as raised:
+            incr.analyze(data, design=schedule, metrics=[metric])
+        assert raised.value.code == "invalid_forecast"
+
+
+def test_a_log_of_another_warehouse_is_read_and_a_table_in_memory_is_not_one(con):
     schedule = scheduled(LAW, cycles=4)
     table = panel(schedule).with_columns(y=pl.col("y").cast(pl.Decimal(12, 3)))
     stored = con.create_table("apart", table, overwrite=True)
     elsewhere = ibis.duckdb.connect().create_table("log", schedule.to_frame())
     about = {"units": schedule.units, "cycles": 4, "control": "a"}
     apart = Schedule(schedule.law, elsewhere, **about)
-    for data, design in ((stored, apart), (ibis.memtable(table), schedule)):
-        with pytest.raises(incr.Unsupported) as raised:
-            incr.analyze(data, design=design, metrics=[METRICS[0]])
-        assert (raised.value.code, raised.value.field) == ("unsupported", "data")
-        assert raised.value.route
+    found = [incr.analyze(stored, design=d, metrics=METRICS[:1]) for d in (apart, schedule)]
+    assert numbers(found[0]) == numbers(found[1])
+    with pytest.raises(incr.Unsupported) as raised:
+        incr.analyze(ibis.memtable(table), design=schedule, metrics=METRICS[:1])
+    assert (raised.value.code, raised.value.field) == ("unsupported", "data")
+    assert raised.value.route
 
 
 def test_a_column_of_the_user_is_never_replaced(con):
