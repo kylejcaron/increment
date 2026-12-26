@@ -15,7 +15,7 @@ import pyarrow as pa
 
 from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import RESERVED
-from incr.days import ONE_IN
+from incr.days import MOST_DAYS, ONE_IN
 from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
@@ -224,6 +224,9 @@ class _UnitStatement:
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
+        if not clustered and (day := self.entry_day()) is not None:
+            days = units.group_by("arm", entered=day).aggregate(assigned=units.count())
+            parts.append(step("entered", days.mutate(part=ibis.literal("entered"))))
         for at, name in enumerate(self.by):
             split = units.mutate(segment=without_nan(units[f"value_{name}"]))
             size = split.count() if self.cluster is None else split["cluster"].nunique()
@@ -235,6 +238,10 @@ class _UnitStatement:
     def by_day(self, trend: str) -> object:
         raise NotImplementedError
 
+    def entry_day(self) -> object | None:
+        """The day each unit entered as a number, for counting the arms by day; None: not known."""
+        raise NotImplementedError
+
     def rows(self) -> tuple[pa.Table, Spec]:
         """What `units` gives."""
         raise NotImplementedError
@@ -244,10 +251,14 @@ class _UnitStatement:
         found = self.query.run()
         part = found["part"]
         splits = [f"split_{at}" for at in range(len(self.by))]
-        names = ("facts", "arms", "units", "whole", *splits, *self.trends)
+        names = ("facts", "arms", "entered", "units", "whole", *splits, *self.trends)
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
+        self.entered = {
+            (row["entered"], label(row["arm"])): row["assigned"]
+            for row in parts["entered"].to_pylist()
+        }
         self.segment_arms = {
             (name, segment_of(row[f"value_{name}"]), label(row["arm"])): row["assigned"]
             for at, name in enumerate(self.by)
@@ -401,7 +412,11 @@ class _UnitStatement:
 
     def arms(self, word: str = "assigned") -> Arms:
         clusters = "clusters" if word == "assigned" else "clusters_used"
-        return Arms(self.by_arm(word), self.by_arm(clusters) if self.cluster else None)
+        entered = self.entered
+        if not entered or any(day is None for day, _ in entered):
+            entered = None
+        clusters = self.by_arm(clusters) if self.cluster else None
+        return Arms(self.by_arm(word), clusters, entered=entered)
 
     def shown(self, day: date) -> bool:
         return True
@@ -456,6 +471,7 @@ class _LazyTable(_UnitStatement):
         self.query = Statement(connection([data]))
         columns = {"arm": data[spec.arm], "counted": ibis.literal(True)}
         columns |= {} if self.cluster is None else {"cluster": data[self.cluster]}
+        columns |= {} if spec.exposed is None else {"exposed": data[spec.exposed]}
         columns |= {} if spec.unit is None else {"unit": data[spec.unit]}
         if "taken_day" in self.columns:
             columns["taken_day"] = data[TAKEN_DAY]
@@ -463,6 +479,19 @@ class _LazyTable(_UnitStatement):
             columns |= {f"value_{name}": without_nan(value), f"in_{name}": ibis.literal(True)}
         self.units = self.query.step("units", data.select(**columns))
         self.facts = self._facts()
+
+    def entry_day(self) -> object | None:
+        """As in `days.entry_days`, but text, which few tables here hold, gives none."""
+        if self.spec.exposed is None:
+            return None
+        found = self.units.exposed
+        if found.type().is_timestamp() or found.type().is_date():
+            # In UTC: a session has a clock of its own, on which a cast would take the day.
+            return _day_number(local_day(self.query.instant(found), timedelta(0)))
+        if not found.type().is_numeric():
+            return None
+        fits = found.between(-MOST_DAYS, MOST_DAYS)
+        return ibis.ifelse(fits, found, ibis.null(found.type())).floor().cast("int64")
 
     def _facts(self) -> object:
         units = self.units
@@ -555,6 +584,10 @@ class _Exposed(_UnitStatement):
         self.told = self.uptake in own  # by a column of the log, at exposure
         self.query, self.units = self.found.query, self.found.table
         self.columns = dict(said.declares) | ({"cluster": self.cluster} if self.cluster else {})
+        if self.fetched and spec.trend is not None:
+            route = "without trend="
+            reason = "a value of every unit is read once, not for every day"
+            refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
         self.facts = self._facts()
 
     def _check_metric(self, metric: Metric) -> None:
@@ -632,6 +665,9 @@ class _Exposed(_UnitStatement):
 
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
+
+    def entry_day(self) -> object:
+        return _day_number(self.units.exposed_day)
 
     def check(self) -> None:
         said, fact = self.data, self.fact
@@ -804,10 +840,6 @@ class _Exposed(_UnitStatement):
         return found
 
     def rows(self) -> tuple[pa.Table, Spec]:
-        if self.spec.trend is not None:
-            route = "without trend="
-            reason = "a value of every unit is read once, not for every day"
-            refuse("unsupported", field="trend", value=self.spec.trend, route=route, reason=reason)
         self.ask()
         rows = self.answer()["units"]
         said = self.data
@@ -887,3 +919,8 @@ def site(data: Exposures, spec: Spec) -> tuple[Reading, dict[str, float], tuple[
     from incr.warehouse.site import read_site  # it reads this file
 
     return read_site(data, spec)
+
+
+def _day_number(day: object) -> object:
+    """A date as the days since 1970, as `days.read_line` has it."""
+    return day.delta(ibis.literal(date(1970, 1, 1)), unit="day").cast("int64")

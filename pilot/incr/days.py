@@ -19,8 +19,9 @@ import narwhals as nw
 import numpy as np
 
 from incr.cells import NUMBERED, Day, Note, Reading, Row, Slice
+from incr.columns import missing
 from incr.compare import mean_of, ratio_of
-from incr.errors import OutOfRange, refuse
+from incr.errors import IncrError, OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, exact_sum, mean
 from incr.numerics import LOG_LARGEST, critical
@@ -77,6 +78,26 @@ def read_line(column: nw.Series, role: str) -> DayLine:
     text = {} if name == "dates" else dict(zip(places, values, strict=True))
     number = column.replace_strict(values, places, return_dtype=nw.Int64) if values else column
     return DayLine(name, number.to_numpy().astype(np.int64), text)
+
+
+def entry_days(column: nw.Series) -> np.ndarray | None:
+    """The day each unit entered as a number, a time of day dropped, for counting arms by day.
+
+    None where the column does not tell a day of every unit: the arm sizes are then checked in all.
+    """
+    if missing(column).any():
+        return None
+    if getattr(column.dtype, "time_zone", None):
+        column = column.dt.replace_time_zone(None)  # a day begins where the clock was
+    elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
+        column = column.str.slice(0, 10)
+    try:
+        line = read_line(column, "exposed")
+    except IncrError:
+        return None
+    if line.kind == "numbers" and len(line.number) and np.abs(line.number).max() > MOST_DAYS:
+        return None  # a time in seconds, say, within whose days an arm may be written at once
+    return np.floor(line.number)
 
 
 def _read_text(values: list[str], role: str, column: nw.Series) -> tuple[str, list[int]]:

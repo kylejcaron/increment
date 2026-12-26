@@ -9,7 +9,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from incr.cells import Arms, Units
+from incr.cells import Arms, Note
 from incr.errors import refuse
 
 ALPHA = 0.001
@@ -39,7 +39,7 @@ class SampleRatio:
     unassigned: int | None = None  # units without an arm, left out; None: the source cannot say
     mixed: int | None = None  # units seen in more than one arm; None: the source cannot say
     then: Mapping[str, int] | None = None
-    # of a mismatch in looks, the units each arm had when it was plainest; None: it is so now
+    # of a mismatch, the units each arm had on the day it was plainest; None: these are `counts`
 
     @property
     def said(self) -> str:
@@ -65,16 +65,16 @@ class SampleRatio:
         return None if self.log_e_value is None else math.exp(min(0.0, -self.log_e_value))
 
 
-def check_arms(arms: Arms, arrivals: Units | None = None) -> SampleRatio:
+def check_arms(arms: Arms) -> SampleRatio:
     """The check on the arms of a reading, or the first reason it cannot be made (§2.1, §2.8).
 
     Planned shares are taken to mean that each unit was drawn on its own, at shares that did not
     change, unless the design names another scheme. Most others hold the counts nearer to the plan,
     where the test keeps still; quotas and changing shares move them off it, where it alarms.
 
-    With `arrivals`, the same units in their order, the evidence is the most there ever was. A share
-    that rose from 2% to 18% is 10% in all, and was not when the first had come. The chance that
-    sound arms ever fail is the same, as the test holds at every number of units (§12.1).
+    Where the arms know the day each unit entered, the evidence is the most there was when any day
+    ended. A share that rose from 2% to 18% is 10% in all, and was not in the first days. The chance
+    that sound arms ever fail is the same, as the test holds at every number of units (§12.1).
     """
     clustered = arms.clusters is not None
     counts = {} if arms.unchecked == "not_counted" else dict(arms.clusters or arms.units)
@@ -85,9 +85,8 @@ def check_arms(arms: Arms, arrivals: Units | None = None) -> SampleRatio:
     evidence, finding, then = None, "unavailable", None
     if reason is None:
         evidence = _log_e_value(counts, expected)
-        # Units of which some were left out would come in other shares than all.
-        if arrivals is not None and not clustered and len(arrivals.arm) == sum(counts.values()):
-            once = _plainest(arrivals, expected)
+        if arms.entered:
+            once = _plainest(arms.entered, expected)
             if (most := _log_e_value(once, expected)) > evidence:
                 evidence, then = most, once
         finding = "mismatch" if evidence >= -math.log(ALPHA) else "consistent"
@@ -98,23 +97,33 @@ def check_arms(arms: Arms, arrivals: Units | None = None) -> SampleRatio:
     )
 
 
-def _plainest(arrivals: Units, shares: Mapping[str, float]) -> dict[str, int]:
-    """The units each arm had when the evidence was greatest. It is taken only where all units of one
-    moment have come: within one they are in the order of their ids, which may go by arm.
+def off_plan(sizes: SampleRatio) -> Note:
+    """What a mismatch means for the rows, and the ordinary way out of a rollout in steps."""
+    message = (
+        "no row can be trusted, whatever its interval says, as the arms do not have the planned "
+        f"shares: {sizes.plainest}. If the share was raised on the way, leave out the users who "
+        "came before it reached the planned one (start= of an Exposures, or a filter on the "
+        "table), or give each share a plan of its own"
+    )
+    return Note("arms_off_plan", message, details={"units": dict(sizes.then or sizes.counts)})
+
+
+def _plainest(
+    entered: Mapping[tuple[float, str], int], shares: Mapping[str, float]
+) -> dict[str, int]:
+    """The units each arm had at the end of the day when the evidence was greatest. Within a day
+    one arm may be written before the other.
     """
     import numpy as np  # a saved result opens without them
     from scipy import special
 
-    exposed, n = arrivals.exposed, np.arange(1.0, len(arrivals.arm) + 1.0)
-    last = np.ones(len(n), dtype=bool)
-    if exposed is not None:
-        last[:-1] = exposed[1:] != exposed[:-1]
-    held = {arm: np.cumsum(arrivals.arm == arm)[last] for arm in shares}
-    evidence = -special.gammaln(len(shares) + n[last])
-    for arm, units in held.items():
-        evidence += special.gammaln(units + 1.0) - units * math.log(shares[arm])
-    at = int(np.argmax(evidence))
-    return {arm: int(units[at]) for arm, units in held.items()}
+    days = sorted({day for day, _ in entered})
+    new = [[entered.get((day, arm), 0) for day in days] for arm in shares]
+    held = np.cumsum(np.array(new, dtype=np.int64), axis=1)
+    log_shares = np.log([*shares.values()])[:, None]
+    evidence = (special.gammaln(held + 1.0) - held * log_shares).sum(axis=0)
+    evidence -= special.gammaln(len(shares) + held.sum(axis=0))
+    return dict(zip(shares, held[:, np.argmax(evidence)].tolist(), strict=True))
 
 
 def _unchecked(arms: Arms, counts: Mapping[str, int]) -> str | None:

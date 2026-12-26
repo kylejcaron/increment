@@ -141,6 +141,9 @@ class Summary:
             None if self.arms.unassigned is None else self.arms.unassigned + other.arms.unassigned,
             mixed=None,  # a unit may be in both, under two arms, and no sum shows it
             unchecked=self.arms.unchecked,
+            entered=None
+            if None in (self.arms.entered, other.arms.entered)
+            else _added(self.arms.entered, other.arms.entered),
         )
         fills = _added(self.fills, other.fills)
         control = self.control if self.control == other.control else None

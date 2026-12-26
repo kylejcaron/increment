@@ -18,6 +18,7 @@ import pyarrow.compute as pc
 from incr.columns import open_table
 from incr.errors import refuse
 from incr.metrics import Metric
+from incr.spec import Spec
 from incr.stored import as_utc, check_table, like, name_of
 from incr.switchback.panel import CLOCKS, need, none_inside
 from incr.switchback.schedule import Schedule
@@ -37,6 +38,35 @@ class Gathered(NamedTuple):
 
 def gathered(data: object, schedule: Schedule, metrics: Sequence[Metric]) -> Gathered:
     """Sum a warehouse's table to steps with one statement, whole numbers and decimals exactly."""
+    asked = metrics
+    table, names, metrics = _by_step(data, schedule, metrics)
+    table = table.to_pyarrow().rename_columns(names)
+    sizes, outside = table["(rows)"].to_numpy(), None
+    if schedule.time is not None:
+        place = table["(place)"].fill_null(0).to_numpy()
+        outside = int(sizes[place < 0].sum()), int(sizes[place >= _steps(schedule)].sum())
+        if sum(outside) == sizes.sum() > 0:
+            none_inside(outside)
+        inside = table.filter(pa.array((place >= 0) & (place < _steps(schedule))))
+        for metric, summed in zip(asked, metrics, strict=True):
+            for name, column in zip(metric.measured, summed.measured, strict=True):
+                _finite(inside[column], name)
+    for name in {name for metric in metrics for name in metric.measured}:
+        if pa.types.is_string(table[name].type):
+            table = table.set_column(names.index(name), name, _number(table[name]))
+    return Gathered(table, metrics, f"{name_of(data)} ({sizes.sum()} rows)", outside, sizes)
+
+
+def statement(data: object, spec: Spec) -> str:
+    """The SQL that `gathered` sends."""
+    spec.names()
+    return str(ibis.to_sql(_by_step(data, spec.design, spec.metrics)[0]))
+
+
+def _by_step(
+    data: object, schedule: Schedule, metrics: Sequence[Metric]
+) -> tuple[object, list[str], tuple[Metric, ...]]:
+    """A row per unit and step, not read yet, what its columns are, and the metrics on those."""
     check_table("data", data)
     if schedule.arms is None:
         reason = "rows summed in a warehouse do not say which periods were run"
@@ -50,32 +80,19 @@ def gathered(data: object, schedule: Schedule, metrics: Sequence[Metric]) -> Gat
     need(data, [*schedule.required(), *measured, *forecasts, *clocks], "data")
     keys, found = _keys(data, schedule, forecasts), {"(rows)": data.count()}
     take = _held if schedule.time is None else _summed
-    asked, metrics = metrics, tuple(take(metric, data, found, forecasts) for metric in metrics)
+    metrics = tuple(take(metric, data, found, forecasts) for metric in metrics)
     if clocks:
         made, assigned = (data[name] for name in CLOCKS)
         found |= {CLOCKS[0]: _whole(made, made.max()), CLOCKS[1]: _whole(assigned, assigned.min())}
-    at = None if schedule.time is None else data[schedule.time]
-    if at is not None:
-        found[schedule.time] = at.min()  # one of the step's own events, so it lies in that step
+    if schedule.time is not None:
+        found[schedule.time] = data[
+            schedule.time
+        ].min()  # one of the step's own events, so it lies in that step
     names = [*keys, *found]
     # Under names of our own: some warehouses do not tell "Sales" from "sales".
     grouped = data.group_by(**{f"k{i}": key for i, key in enumerate(keys.values())})
     table = grouped.aggregate(**{f"a{i}": value for i, value in enumerate(found.values())})
-    table = table.to_pyarrow().rename_columns(names)
-    sizes, outside = table["(rows)"].to_numpy(), None
-    if at is not None:
-        place = table["(place)"].fill_null(0).to_numpy()
-        outside = int(sizes[place < 0].sum()), int(sizes[place >= _steps(schedule)].sum())
-        if sum(outside) == sizes.sum() > 0:
-            none_inside(outside)
-        inside = table.filter(pa.array((place >= 0) & (place < _steps(schedule))))
-        for metric, summed in zip(asked, metrics, strict=True):
-            for name, column in zip(metric.measured, summed.measured, strict=True):
-                _finite(inside[column], name)
-    for name in {name for metric in metrics for name in metric.measured}:
-        if pa.types.is_string(table[name].type):
-            table = table.set_column(names.index(name), name, _number(table[name]))
-    return Gathered(table, metrics, f"{name_of(data)} ({sizes.sum()} rows)", outside, sizes)
+    return table, names, metrics
 
 
 def _steps(schedule: Schedule) -> int:

@@ -83,7 +83,7 @@ There a look compares all of the smaller arm with a part of the larger one, sinc
 
 A plan at unequal shares for a mean or a ratio whose baseline has no skewness (typed without it, or from a `Summary`) takes the values to be symmetric, and says so with the note `skewness_unknown`.
 
-Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; and an arm with one value takes the other's spread. §7 has what they amount to.
+Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; the part follows from the arms as they came, which lie near the plan; and an arm with one value takes the other's spread. §7 has what they amount to.
 
 ## 3. The exact method: new
 

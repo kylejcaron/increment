@@ -77,7 +77,7 @@ class Check:
 
 @dataclass(frozen=True, slots=True)
 class DayRow:
-    """One arm on one day of enrollment; a day's test is on every unit up to it."""
+    """One arm on one day of enrollment, with the test of the arm sizes on this day or before."""
 
     date: Day
     arm: str
@@ -141,7 +141,8 @@ def _numbers(row: Check) -> str | None:
         grain = "clusters" if "clusters" in held else "units"
         counts = ", ".join(f"{arm} {held[grain].get(arm, 0):,}" for arm in held["planned"])
         planned = ", ".join(f"{100.0 * share:.4g}%" for share in held["planned"].values())
-        return f"{counts} {grain}; planned {planned}"
+        first = f"; {held['plainest']}" if "plainest" in held else ""
+        return f"{counts} {grain}; planned {planned}{first}"
     units = held.get("units")
     return f"{units:,} units" if isinstance(units, int) else None
 
@@ -236,7 +237,7 @@ def by_day(
 
     `data` has a row per unit, or per unit and day with `unit=`, and `exposed` names the column of
     when a unit entered. A table of counts has a row per day and arm, and `count` names the
-    column of that day's new units. The interval of a share describes one day and tests nothing;
+    column of that day's new units. Once a day fails, so do those after it. The interval of a share describes one day and tests nothing;
     it misses the share at a rate of `alpha`, 0.05 unless you say another.
     """
     spec = (spec or Spec()).adding(**given)
@@ -258,10 +259,13 @@ def by_day(
     beta = 1.0 + so_far, 1.0 + total - so_far
     lower, upper = special.betaincinv(*beta, tail), special.betainccinv(*beta, tail)
     drawn = Arms({}, shares=planned, scheme=getattr(spec.design, "scheme", None))
-    rows = []
+    rows, tested = [], None
     for at, date in enumerate(day_labels(line, days)):
         held = dict(zip(labels, so_far[at].tolist(), strict=True))
-        tested = check_arms(replace(drawn, units=held))
+        now = check_arms(replace(drawn, units=held))
+        # The most evidence so far, as `incr.analyze` has it: a day that failed is not taken back.
+        if None in (tested and tested.p_value, now.p_value) or now.p_value < tested.p_value:
+            tested = now
         for arm, name in enumerate(labels):
             some = bool(total[at, 0])
             rows.append(
@@ -294,6 +298,8 @@ def _tested(
         finding = "not_asked" if found.reason in NOTHING_PLANNED else "unavailable"
         return Check(name, finding, None, found.reason, segment, details=details)
     details["log_e_value"] = found.log_e_value
+    if found.then:
+        details["plainest"] = found.plainest
     p, reason, failed = found.p_value, None, found.log_e_value >= -math.log(alpha)
     if once:
         total = sum(found.counts.values())
@@ -325,7 +331,7 @@ def _by_segment(data: object, spec: Spec, reading: Reading, assigned: Arms) -> l
     for segment, held in segments.items():
         counts = dict.fromkeys(assigned.units, 0) | held
         clusters = None if assigned.clusters is None else counts
-        arms = replace(assigned, units=counts, clusters=clusters)
+        arms = replace(assigned, units=counts, clusters=clusters, entered=None)
         rows.append(_tested("arm_sizes", arms, alpha=level, segment=segment))
     return rows
 

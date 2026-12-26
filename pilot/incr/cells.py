@@ -243,6 +243,9 @@ class Arms:
     # why the arm sizes cannot be tested, whatever was planned: "triggered" (a trigger comes after
     # assignment), "observational" (nothing was assigned), "fixed_by_design" (a schedule fixes them)
     # or "not_counted" (`units` is the largest n of any metric, not an enrolment count); None: they can
+    entered: Mapping[tuple[float, str], int] | None = None
+    # (day as a number, arm) -> how many of `units` entered on it; None: no day is known of each,
+    # or clusters were assigned
 
 
 @dataclass(frozen=True, slots=True)

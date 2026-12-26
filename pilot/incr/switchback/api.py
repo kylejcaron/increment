@@ -149,6 +149,13 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
     )
 
 
+def sql(data: object, spec: Spec) -> str:
+    """The statement that `read` sends for a table in a warehouse."""
+    from incr.switchback.warehouse import statement  # as in `panel_of`
+
+    return statement(data, spec)
+
+
 def _arms(panel: Panel) -> Arms:
     """What the arm-size check reads: only a coin leaves the number of windows to chance."""
     law = panel.law

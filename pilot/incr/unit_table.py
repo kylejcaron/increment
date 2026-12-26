@@ -14,7 +14,7 @@ import numpy as np
 
 from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from incr.columns import as_labels, missing
-from incr.days import DayPanel, cut_off, not_over, read_line
+from incr.days import DayPanel, cut_off, entry_days, not_over, read_line
 from incr.errors import InternalError, refuse
 from incr.metrics import Metric
 from incr.moments import Moments, bernoulli, centred, exact_sum
@@ -276,7 +276,18 @@ class UnitTable:
             _, first = np.unique(self.cluster * len(self.arms) + self.arm, return_index=True)
             clusters = self.count(first)
         mixed = None if self.names["unit"] is None else 0
-        return Arms(self.count(), clusters, unassigned=0, mixed=mixed)
+        entered = None if clusters else self._entered()
+        return Arms(self.count(), clusters, unassigned=0, mixed=mixed, entered=entered)
+
+    def _entered(self) -> dict[tuple[float, str], int] | None:
+        """`Arms.entered`, where the table has the column of when a unit entered."""
+        if self.names["exposed"] is None:
+            return None
+        if (number := entry_days(self.frame[self.names["exposed"]])) is None:
+            return None
+        days, day = np.unique(number, return_inverse=True)
+        counts = np.bincount(day * len(self.arms) + self.arm, minlength=len(days) * len(self.arms))
+        return dict(zip(product(days.tolist(), self.arms), counts.tolist(), strict=True))
 
     def count(self, rows: np.ndarray | None = None) -> dict[str, int]:
         """Units per arm, of all rows or of those picked."""

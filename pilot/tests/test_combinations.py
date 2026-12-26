@@ -372,6 +372,11 @@ def warehouse():
         measures=measures,
     )
 
+    def written_out(source: str, shape: str, call: dict) -> pl.DataFrame:
+        """What the statement of `incr.warehouse.sql` gives."""
+        data = con.table(shape) if source == "stored" else log
+        return con.sql(incr.warehouse.sql(data, incr.Spec(**call))).to_polars()
+
     def stored(shape: str, call: dict) -> incr.Result:
         return incr.analyze(con.table(shape), **call)
 
@@ -379,7 +384,7 @@ def warehouse():
         """The log names these columns itself; a spec that names them too serves both."""
         return incr.analyze(log, **call)
 
-    yield {"stored": stored, "logged": logged}
+    yield {"stored": stored, "logged": logged, "written out": written_out}
     con.disconnect()
 
 
@@ -527,3 +532,21 @@ def test_three_options_are_answered_or_refused():
 @pytest.mark.parametrize(("place", "beside"), [("stored", of_table), ("logged", of_days)])
 def test_three_options_in_a_warehouse_are_answered_or_refused(place, beside, warehouse):
     assert not faults(warehouse[place], TRIPLES[:300], beside)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source", ["stored", "logged"])
+def test_every_analysis_of_a_warehouse_shows_its_statement(source, warehouse):
+    """Whatever the design and the metric: where there is an answer there is SQL, and it runs."""
+    written_out, seen = warehouse["written out"], set()
+    for name in OPTIONS:
+        joined = together(*filter(None, [KIND.get(name), name]))
+        shape, call = written(joined)
+        if source == "logged" and shape != "units":
+            continue
+        result, _ = answer(partial(warehouse[source], shape), call)
+        if result is not None:
+            assert len(written_out(source, shape, call)) > 0, name
+            seen.add(call["design"].kind)
+    kinds = {"randomized", "encouragement", "observational"}
+    assert seen == kinds | ({"switchback"} if source == "stored" else set())

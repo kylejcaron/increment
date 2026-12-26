@@ -39,7 +39,7 @@ _TABLE = {
     (
         "arm sizes",
     ): "whether the arms have the shares planned: consistent, mismatch or unavailable. "
-    "The check may be repeated daily and raises a false alarm once in 1,000 experiments",
+    "With exposed= it is made at the end of every day, so a share that was raised on the way is a mismatch too. The check may be repeated daily and raises a false alarm once in 1,000 experiments",
     (
         "estimand",
     ): "whose effect, under an encouragement: itt of being encouraged, late of taking it "
@@ -233,8 +233,8 @@ ADVICE = {
     "skewed_for_looks": "Nothing to do: in simulations such verdicts kept to alpha. For an earlier one, plan equal arms, or add "
     "incr.conversion(..., method='exact') before the first look.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
-    "arms_off_plan": "Find out why. If the share was changed on the way, give each share a plan of its "
-    "own, of the users who came under it.",
+    "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
+    "was reached, or give each share a plan of its own.",
     # Findings and decisions
     "higher": _DIRECTION,
     "lower": _DIRECTION,

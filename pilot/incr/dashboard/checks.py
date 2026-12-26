@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 import incr
 from incr.dashboard.charts import Line, over_days
 from incr.dashboard.effects import definition
-from incr.dashboard.layout import Page, Section, csv_link, legend, straddled
+from incr.dashboard.layout import Page, Section, csv_link, legend, misfit, straddled
 from incr.dashboard.markup import Html, facts, folded, h, joined, listed, table
 from incr.dashboard.text import PERCENT, PLAIN, Format, between, confidence, count, listing, p_text
 from incr.dashboard.views import SHARES
@@ -29,7 +29,7 @@ def checks(page: Page) -> Section:
     if sizes.finding == "unavailable":
         text, why = "The arm sizes were not checked.", incr.explain(sizes.reason)
     else:
-        text = incr.explain(sizes.finding)
+        text = misfit(sizes) if sizes.finding == "mismatch" else incr.explain(sizes.finding)
         why = (
             "This check may be repeated every day: a sound experiment fails it once in a thousand "
             f"(p = {p_text(sizes.p_value)})."
@@ -49,15 +49,20 @@ def _sizes(sizes: object) -> Html | None:
     if not sizes.counts:
         return None
     total = 0 if straddled(sizes) else sum(sizes.counts.values())
-    shares = sizes.expected or {}
+    shares, then = sizes.expected or {}, sizes.then or {}
+    first = sum(then.values())
     return table(
-        ["Arm", "Clusters" if sizes.clusters else "Units", "Share", "Planned"],
+        [
+            *("Arm", "Clusters" if sizes.clusters else "Units", "Share", "Planned"),
+            *([f"Of the first {first:,}"] if then else []),
+        ],
         [
             [
                 arm,
                 count(n),
                 PERCENT.text(n / total if total else None),
                 PERCENT.text(shares.get(arm)),
+                *([f"{count(then[arm])} ({PERCENT.text(then[arm] / first)})"] if then else []),
             ]
             for arm, n in sizes.counts.items()
         ],

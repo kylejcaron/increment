@@ -251,6 +251,95 @@ def test_the_arms_by_day_from_units_and_from_counts(library):
     assert len(found.to_frame().columns) == 12
 
 
+# 2% treated for five days, then 18%: a tenth in all, as was planned.
+RAMP = units(
+    {
+        ("eu", DAY + dt.timedelta(days=day), arm): size
+        for day in range(10)
+        for arm, size in (("treatment", 8 if day < 5 else 72), ("control", 392 if day < 5 else 328))
+    }
+).with_columns(y=pl.col("unit") % 7 + pl.col("day").dt.day())  # and what is measured grows
+TENTH = incr.Randomized(allocation={"control": 0.9, "treatment": 0.1}, scheme="independent")
+STAGED = SPEC.replace(design=TENTH, metrics=[incr.mean("y", role="primary", better="higher")])
+
+
+def note_codes(result):
+    return [note.code for note in result.notes]
+
+
+def test_a_finished_rollout_whose_share_moved_blocks_though_its_total_fits(library):
+    found = incr.analyze(library(RAMP), STAGED)
+    sizes = found.sample_ratio
+    assert sizes.counts == {"control": 3600, "treatment": 400}
+    assert (sizes.finding, sizes.then) == ("mismatch", {"control": 1960, "treatment": 40})
+    assert (found.decision.verdict, found.decision.reasons) == ("block", ("allocation_mismatch",))
+    assert found.row().finding == "better"  # the row stays, and is wrong: no arm did anything
+    assert "of the first 2,000 2%" in repr(found) and note_codes(found) == ["arms_off_plan"]
+    # The two ways out: without the days of the ramp, or a plan for each share.
+    after = RAMP.filter(pl.col("day") >= DAY + dt.timedelta(days=5))
+    late = incr.Randomized(allocation={"control": 0.82, "treatment": 0.18}, scheme="independent")
+    alone = incr.analyze(after, STAGED.replace(design=late))
+    assert alone.sample_ratio.finding == "consistent" and not alone.notes
+
+
+def test_every_view_of_one_rollout_says_the_same():
+    whole = incr.analyze(RAMP, STAGED).sample_ratio
+    last = health.by_day(RAMP, STAGED).rows[-1]
+    assert (last.finding, last.p_value) == (whole.finding, whole.p_value)
+    checked = health.check(RAMP, STAGED.replace(by="segment")).rows
+    assert (checked[0].finding, checked[0].p_value) == (whole.finding, whole.p_value)
+    assert "of the first 2,000" in repr(checked[0])
+    assert checked[1].finding == "consistent"  # a segment is counted in all, and has no days
+    parts = [RAMP.filter(pl.col("unit") % 3 == 0), RAMP.filter(pl.col("unit") % 3 > 0)]
+    sums = [incr.summarize(part, STAGED) for part in (RAMP, *parts)]
+    for one in (sums[0], sums[1] + sums[2]):
+        # Of two tables nobody knows whether a unit is in both.
+        found = dataclasses.replace(incr.analyze(one, STAGED).sample_ratio, mixed=0)
+        assert found == whole
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        pytest.param(None, id="no-exposed"),
+        pytest.param(pl.when(pl.col("unit") > 2).then("day"), id="some-empty"),
+        pytest.param(pl.lit("soon"), id="words"),
+        pytest.param(pl.col("day").cast(pl.Datetime).dt.epoch("s"), id="seconds-since-1970"),
+    ],
+)
+def test_without_days_to_go_by_the_total_is_checked_as_before(days):
+    data = RAMP if days is None else RAMP.with_columns(day=days)
+    found = incr.analyze(data, STAGED.replace(exposed=None if days is None else "day"))
+    assert found.sample_ratio.finding == "consistent" and not found.notes
+    halves = STAGED.replace(exposed=None if days is None else "day", design=SOUND)
+    off = incr.analyze(data, halves)
+    assert off.sample_ratio.finding == "mismatch" and not off.notes
+
+
+@pytest.mark.parametrize("zone", [None, "Asia/Tokyo"])
+@pytest.mark.parametrize("text", [False, True])
+def test_only_whole_days_count(zone, text):
+    """A job that writes one arm in the morning and the other at noon has drawn them evenly."""
+    hours = pl.when(pl.col("arm") == "control").then(1).otherwise(12)
+    stamp = pl.col("day").cast(pl.Datetime).dt.replace_time_zone(zone) + pl.duration(hours=hours)
+    batches = TABLE.filter(pl.col("segment") == "eu").with_columns(day=stamp)
+    ramp = RAMP.with_columns(day=stamp)
+    if text:
+        batches, ramp = (
+            one.with_columns(day=pl.col("day").dt.to_string("iso")) for one in (batches, ramp)
+        )
+    assert incr.analyze(batches, SPEC).sample_ratio.finding == "consistent"
+    assert incr.analyze(ramp, STAGED).sample_ratio.then == {"control": 1960, "treatment": 40}
+
+
+def test_the_days_of_clusters_are_not_checked():
+    shops = STAGED.replace(
+        design=incr.Randomized(cluster="shop", allocation=TENTH.allocation, scheme="independent")
+    )
+    data = RAMP.with_columns(shop=pl.col("arm") + (pl.col("unit") % 90).cast(pl.String))
+    assert incr.analyze(data, shops).sample_ratio.then is None
+
+
 def test_a_day_with_nobody_in_an_arm_and_a_plan_nobody_declared():
     counts = pl.DataFrame({"d": ["d2", "d10", "d2"], "arm": ["a", "b", "a"], "n": [3, 4, 0]})
     rows = health.by_day(counts, arm="arm", exposed="d", count="n").rows

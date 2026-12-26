@@ -14,7 +14,7 @@ import pytest
 from incr.cells import Test
 from incr.moments import centred
 from incr.numerics import gap_skewness
-from incr.sequential.boundary import LEAST, Boundary, contrast, least
+from incr.sequential.boundary import LEAST, Boundary, contrast, least, lone_skewness
 from incr.sequential.counts import SeenCounts
 
 RNG = np.random.default_rng(5)
@@ -763,20 +763,21 @@ def test_skewed_values_in_unequal_arms_are_compared_on_part_of_the_larger(metric
     assert even.row().n_control + even.row().n_treatment == N and not even.notes
 
 
-def test_the_shares_that_were_planned_decide_what_part_is_compared():
-    """Not those of the units that came, which move with every look, while the two fit."""
-    near = pl.concat(
-        [UNEVEN.filter(pl.col("arm") == "a").head(140), UNEVEN.filter(pl.col("arm") == "b")]
-    )
-    halves = look(near, [incr.mean("noise")], ROUGH)
-    assert halves.row().n_control == 140 and not halves.notes
-    off = look(UNEVEN, [incr.mean("noise")], ROUGH)  # 480 and 120 where halves were planned
-    assert off.row().n_control == look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH).row().n_control
-    assert [note.code for note in off.notes] == ["skewed_for_looks", "arms_off_plan"]
-    data = UNEVEN.sort("arm", descending=True).slice(98, 270)  # 22 treated, more than planned
-    design = incr.Randomized(allocation={"a": 0.95, "b": 0.05}, scheme="independent")
-    few = look(data, [incr.mean("noise")], ROUGH, design=design).row()
-    assert (few.n_control, few.n_treatment) == (20, 22) and few.finding == "inconclusive"
+@pytest.mark.parametrize("planned", [0.5, 0.4, 0.1, 0.9])
+@pytest.mark.parametrize("came", [(60, 60), (62, 58), (58, 62), (100, 25), (25, 100)])
+def test_what_is_compared_follows_from_the_units_that_came(planned, came):
+    """In a segment, or by chance, they need not lie as planned; the larger arm alone is cut, and
+    never below the other.
+    """
+    data = pl.concat([UNEVEN.head(came[0]), UNEVEN.slice(200, came[1])])
+    data = data.with_columns(arm=pl.Series(["a"] * came[0] + ["b"] * came[1]))
+    design = incr.Randomized(allocation={"a": 1 - planned, "b": planned}, scheme="independent")
+    found = look(data, [incr.mean("noise")], ROUGH, design=design)
+    kept = found.row().n_control, found.row().n_treatment
+    assert min(kept) == min(came) and kept.index(min(kept)) == came.index(min(came))
+    said = [note for note in found.notes if note.code == "skewed_for_looks"]
+    assert bool(said) == (kept != came) == (max(came) == 100)
+    assert all(note.details["units_compared"] == max(kept) for note in said)
 
 
 def test_arms_named_true_and_false_are_compared_alike():
@@ -875,6 +876,16 @@ def test_each_segment_and_each_frozen_metric_is_held_by_its_own_values():
     assert then.row(metric="y").n_control == first.row(metric="y").n_control
 
 
+def test_a_frozen_metric_stays_as_it_was_when_the_split_goes_off_later():
+    data = UNEVEN.with_columns(arm=pl.when(pl.col("day") > 9).then(pl.lit("b")).otherwise("arm"))
+    first = look(until(9, data), [incr.mean("noise")], ROUGH, **FIFTH)
+    assert first.sample_ratio.finding == "consistent"
+    assert "skewed_for_looks" in [note.code for note in first.notes]
+    off = incr.analyze(data, previous=first, freeze="noise")
+    assert off.sample_ratio.finding == "mismatch"
+    assert off.row() == first.row()
+
+
 # A share that changes on the way
 
 
@@ -970,6 +981,77 @@ def test_a_metric_that_died_in_one_arm_is_worse_and_blocks(metric):
     assert found.decision.verdict == "block"
     (note,) = [note for note in found.notes if note.code == "no_spread"]
     assert note.arm == "b" and f"{row.n_treatment} units of 'b'" in note.message
+
+
+def test_a_ratio_whose_top_died_takes_the_spread_of_the_other_arms_ratio():
+    """Not that of its top alone, over a bottom of another size."""
+    rng, n = np.random.default_rng(4), 100
+    bottom, treated = rng.uniform(2.0, 6.0, n), np.arange(n) % 2 == 1
+    top = np.where(treated, 0.0, 10.0 * bottom + rng.normal(0.0, 0.2, n))
+    data = {"id": range(n), "day": [0] * n, "arm": np.where(treated, "b", "a"), "top": top}
+    ends = []
+    for fewer in (1.0, 0.1):
+        table = pl.DataFrame(data | {"bottom": bottom * np.where(treated, fewer, 1.0)})
+        row = look(table, [incr.ratio("top", "bottom")], ROUGH).row()
+        ends.append((row.lift_lower, row.lift_upper))
+    assert ends[0] == pytest.approx((-1.0, -1.0), abs=0.01)
+    assert ends[1] == pytest.approx(ends[0], rel=1e-9)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_an_arm_with_one_value_that_is_not_0_waits_until_the_other_is_symmetric(sign):
+    """Its average may be the same: of values mostly 0 the few that matter have not come yet."""
+    rng = np.random.default_rng(6)
+    mostly = (rng.random(N) < 0.1) * rng.exponential(100.0, N)
+    treated = pl.col("arm") == "b"
+
+    def found(values, constant):
+        data = TABLE.with_columns(y=sign * pl.Series(values))
+        data = data.with_columns(y=pl.when(treated).then(sign * constant).otherwise("y"))
+        return look(data, [incr.mean("y")], ROUGH)
+
+    waits = found(mostly, 10.0)
+    assert (waits.row().finding, waits.row().reason) == ("unavailable", "zero_variance")
+    assert "no_spread" not in [note.code for note in waits.notes]
+    level = found(rng.normal(50.0, 5.0, N), 60.0)
+    assert (level.row().finding != "unavailable") and level.notes[-1].code == "no_spread"
+    died = found(mostly, 0.0)
+    assert (died.row().finding != "unavailable") and died.notes[-1].code == "no_spread"
+    # A column of gains and losses is 0 on average without having died.
+    around = found(mostly - 10.0, 0.0)
+    assert around.row().reason == "zero_variance"
+
+
+def test_a_conversion_that_everybody_does_is_told_at_once():
+    """It cannot have the average of an arm where some do not."""
+    treated = pl.col("arm") == "b"
+    data = TABLE.with_columns(bought=treated | (pl.col("id") % 10 > 0))
+    found = look(data, [incr.conversion("bought")], ROUGH)
+    assert found.row().finding == "higher" and found.notes[-1].code == "no_spread"
+
+
+def test_the_skewness_of_a_gap_that_one_arm_alone_brings_in():
+    """The third moment of a mean of 50, over the spread of both means."""
+    third, square = 2.0 / 50**2, 1 / 50 + 1 / 10
+    assert lone_skewness(2.0, 50, 10) == pytest.approx(third / square**1.5)
+    assert lone_skewness(-2.0, 50, 10) == lone_skewness(2.0, 50, 10)
+
+
+def test_the_note_on_a_missing_spread_says_when_a_covariate_explains_it():
+    x = np.random.default_rng(8).normal(0.0, 1.0, N)
+    treated = (TABLE["arm"] == "b").to_numpy()
+    wave = np.empty(N)  # what is left in treatment, and has no slope on x
+    wave[~treated], own = 0.0, x[treated] - x[treated].mean()
+    extra = np.random.default_rng(3).normal(0.0, 1.0, treated.sum())
+    extra -= extra.mean()
+    wave[treated] = extra - own * (extra @ own) / (own @ own)
+    data = TABLE.with_columns(y=2 * x + 10 + 2 * treated + wave, x=x)
+    (note,) = look(data, [incr.mean("y", covariate="x")], ROUGH).notes
+    assert (note.code, "same value" in note.message, "'x'" in note.message) == (
+        "no_spread",
+        False,
+        True,
+    )
 
 
 # A margin in the metric's units

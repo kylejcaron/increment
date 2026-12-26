@@ -422,6 +422,29 @@ def test_the_checks_say_whether_the_data_is_in_order():
     assert "Arm sizes by day: no exposed= was given" in unplanned.said["about"]
 
 
+def test_arms_that_fit_in_all_and_did_not_at_first_say_when():
+    first = [["new", "new", "new", "old"][n % 4] for n in range(200)]
+    then = [["old", "old", "old", "new"][n % 4] for n in range(200)]
+    units = (
+        table()
+        .sort("id")
+        .with_columns(
+            arm=pl.Series(first + then), at=pl.lit(START) + pl.duration(days=pl.col("id") // 50)
+        )
+    )
+    metric = incr.conversion("refunded", role="primary", better="lower")
+    page = read(units, spec(metrics=[metric], sequential=incr.Sequential(method="exact")))
+    plain = "of the first 200 25% were 'old', planned 50%"
+    assert plain in page.said["answer"]
+    assert plain in page.said["checks"]
+    assert (
+        "Of the first 200 old 200 50.0% 50.0% 50 (25.0%) new 200 50.0% 50.0% 150 (75.0%)"
+        in (page.said["checks"])
+    )
+    even = read(table().filter(pl.col("arm").eq("old") | (pl.col("id") % 4 == 2)), spec())
+    assert "Of the first" not in even.said["checks"]  # it does not fit now, as the totals show
+
+
 def test_a_look_an_encouragement_and_a_statistic_of_your_own_have_their_words():
     plan = incr.Sequential(method="exact")
     metric = incr.conversion("refunded", role="primary", better="lower")

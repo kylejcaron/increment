@@ -47,6 +47,13 @@ def comparable(skewness: float, small: float) -> float:
     return small * (2.0 + share + math.sqrt(share * (share + 8.0))) / (2.0 * (1.0 - share))
 
 
+def lone_skewness(skewness: float, units: int, other: int) -> float:
+    """The `gap_skewness` where only the arm with `units` has such values, and the `other` units have
+    their spread alone: nothing there cancels it.
+    """
+    return abs(skewness) / math.sqrt(units) / (1.0 + units / other) ** 1.5
+
+
 class LiftBounds(NamedTuple):
     """What a test at one level says of the lift."""
 
@@ -243,10 +250,6 @@ def contrast(
     leads = [
         [1 / bottom, -value / bottom][:own] for value, bottom in zip(values, bottoms, strict=True)
     ]
-    control, treatment = (weights(arm, lead) for arm, lead in enumerate(leads))
-    gap = tuple(
-        [a - b for a, b in zip(*pair, strict=True)] for pair in zip(treatment, control, strict=True)
-    )
     steady = None
     if own == 2:
         errors = [_joint(arms, one, one, n=n) for one in (weights(arm, [0, 1]) for arm in (0, 1))]
@@ -260,9 +263,15 @@ def contrast(
     if not any(varying):
         return JointArms(*values, boundary, alpha, steady=steady)
     # Units that are all alike do not show how such units differ. If treatment did nothing they
-    # differ as the other arm's do, so that arm's spread stands in, over their own number.
-    flat = None if all(varying) else varying.index(False)
-    spreads = arms if flat is None else (arms[1 - flat],) * 2
+    # differ as the other arm's do, so that arm's spread stands in, over their own number: of its
+    # values as they are, a ratio's over its own denominator.
+    flat, spreads = None if all(varying) else varying.index(False), arms
+    if flat is not None:
+        spreads, leads = (arms[1 - flat],) * 2, (leads[1 - flat],) * 2
+    control, treatment = (weights(arm, lead) for arm, lead in enumerate(leads))
+    gap = tuple(
+        [a - b for a, b in zip(*pair, strict=True)] for pair in zip(treatment, control, strict=True)
+    )
     joint = partial(_joint, spreads, n=n)
     variance = joint(gap, gap), -joint(gap, control), joint(control, control)
     return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes), flat)
