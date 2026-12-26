@@ -277,7 +277,7 @@ def critical(tail: float, df: float | None) -> float:
     except ArithmeticError:
         found = math.nan
     if not 0.0 < found < math.inf:
-        _beyond("tail", tail, "alpha=<a larger level>")
+        _beyond("tail", tail, "a larger alpha=, or fewer metrics and arms sharing it")
     return found
 
 

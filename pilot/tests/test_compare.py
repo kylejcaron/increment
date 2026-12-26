@@ -1,0 +1,461 @@
+"""What a user notices of the plain comparison: its numbers, verdicts, withheld rows and refusals."""
+
+import copy
+import math
+import pickle
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from incr import mean as mean_metric
+from incr.cells import SIZE, Arms, Key, Moments, Reading, Slice, Test
+from incr.compare import adjusted_difference, balance_note, cells, compare, slope
+from incr.errors import IncrError
+from incr.numerics import bernoulli, centred
+from scipy import stats
+
+KEY = Key("m", "t")
+Test.__test__ = False  # not one of pytest's
+
+RNG = np.random.default_rng(3)
+Y = [RNG.normal(at, 2.0, n) for at, n in ((5.0, 40), (6.0, 55))]
+W = [RNG.uniform(1.0, 3.0, len(y)) for y in Y]
+
+
+def close(value):
+    return pytest.approx(value, rel=1e-9, abs=1e-12)
+
+
+def arm(y, w=None, **given):
+    return centred({"y": y} if w is None else {"y": y, "w": w}, third=w is not None, **given)
+
+
+def pair(kind="mean", ys=Y, ws=W):
+    """The cell of two arms of units, control first."""
+    arms = [arm(y, w if kind == "ratio" else None) for y, w in zip(ys, ws, strict=True)]
+    return compare(KEY, kind, *arms)
+
+
+def grouped(*arms, kind="mean"):
+    """The cell of two arms of clusters, each given as its totals and its sizes."""
+    second = "w" if kind == "ratio" else SIZE
+    held = [centred({"y": y, second: w}, third=True, units=int(sum(w))) for y, w in arms]
+    return compare(KEY, kind, *held)
+
+
+def by_hand(kind):
+    """Each arm's value, standard error and size, from textbook formulas."""
+    if kind == "mean":
+        return [(y.mean(), y.std(ddof=1) / math.sqrt(len(y)), len(y)) for y in Y]
+    found = []
+    for y, w in zip(Y, W, strict=True):
+        ratio = y.mean() / w.mean()
+        found.append((ratio, (y - ratio * w).std(ddof=1) / math.sqrt(len(y)) / w.mean(), len(y)))
+    return found
+
+
+def welch(se_c, n_c, se_t, n_t):
+    df = (se_c**2 + se_t**2) ** 2 / (se_c**4 / (n_c - 1) + se_t**4 / (n_t - 1))
+    return math.hypot(se_c, se_t), df
+
+
+@pytest.mark.parametrize("kind", ["mean", "ratio"])
+@pytest.mark.parametrize(
+    ("test", "tail"),
+    [
+        (Test(0.05), 0.025),
+        (Test(0.05, "greater"), 0.05),
+        (Test(0.05, "less", 0.1), 0.05),
+        (Test(0.05, "greater", -0.2, "diff"), 0.05),
+        (Test(0.05, use="selected"), 0.025),
+    ],
+)
+def test_a_row_is_the_textbook_welch_interval_on_both_scales(kind, test, tail):
+    (c, se_c, n_c), (t, se_t, n_t) = by_hand(kind)
+    row = pair(kind).cut(test)
+    log_se, log_df = welch(se_c / c, n_c, se_t / t, n_t)
+    se, df = welch(se_c, n_c, se_t, n_t)
+    half, log_half = stats.t.isf(tail, df) * se, stats.t.isf(tail, log_df) * log_se
+    log = math.log(t / c)
+    assert (row.control, row.treatment) == close((c, t))
+    assert (row.n_control, row.n_treatment) == (n_c, n_t)
+    assert [row.lift.point, row.lift.lower, row.lift.upper] == close(
+        [math.expm1(x) for x in (log, log - log_half, log + log_half)]
+    )
+    assert [row.diff.point, row.diff.lower, row.diff.upper] == close(
+        [t - c, t - c - half, t - c + half]
+    )
+    assert row.lift.confidence == row.diff.confidence == close(1 - 2 * tail)
+    on_diff = test.scale == "diff"
+    z, law = (
+        ((t - c - test.null) / se, stats.t(df))
+        if on_diff
+        else ((log - math.log1p(test.null)) / log_se, stats.t(log_df))
+    )
+    p = {"greater": law.sf(z), "less": law.cdf(z), "two-sided": 2 * law.sf(abs(z))}[test.side]
+    assert (row.p_value, row.scale) == (close(p), test.scale)
+    assert row.rejected is bool(p < test.level)
+
+
+@pytest.mark.parametrize(
+    ("side", "open_end", "end"), [("greater", "upper", "lower"), ("less", "lower", "upper")]
+)
+def test_a_selected_one_sided_row_shows_the_end_it_tests_at_the_whole_level(side, open_end, end):
+    row, plainly = pair().cut(Test(0.03, side, use="selected")), pair().cut(Test(0.03, side))
+    assert getattr(row.lift, open_end) is None
+    assert row.reason == "one_sided"
+    assert getattr(row.lift, end) == close(getattr(plainly.lift, end))
+    assert row.lift.confidence == close(0.97)
+    assert row.diff == pair().cut(Test(0.03)).diff
+    assert row.p_value == plainly.p_value
+
+
+def test_a_verdict_names_the_side_of_the_null():
+    low, high = Y[0], Y[0] + 3.0
+    assert pair(ys=(low, high)).cut(Test(0.05)).direction == "higher"
+    assert pair(ys=(high, low)).cut(Test(0.05)).direction == "lower"
+    assert pair(ys=(high, low)).cut(Test(0.05, "greater")).rejected is False
+    # Three more is a gain, but not one of five.
+    assert pair(ys=(low, high)).cut(Test(0.05, null=5.0, scale="diff")).direction == "lower"
+
+
+FLAT, SPREAD = np.full(30, 2.0), np.linspace(1.0, 3.0, 30)
+
+
+@pytest.mark.parametrize(
+    ("control", "treatment", "reason", "arms_shown"),
+    [
+        (SPREAD - 2.5, SPREAD, "nonpositive_mean", False),
+        (FLAT, SPREAD, "zero_variance", True),
+        (SPREAD - 1.9, SPREAD, "unreliable_lift", True),
+    ],
+)
+def test_a_withheld_lift_leaves_the_difference_and_its_test(control, treatment, reason, arms_shown):
+    cell = pair(ys=(control, treatment))
+    row = cell.cut(Test(0.05))
+    size = len(control)
+    se, df = welch(control.std(ddof=1) / size**0.5, size, treatment.std(ddof=1) / size**0.5, size)
+    p = 2 * stats.t.sf(abs(treatment.mean() - control.mean()) / se, df)
+    assert (row.lift, row.reason, row.scale) == (None, reason, "diff")
+    assert (row.p_value, row.diff.df) == close((p, df))
+    assert row.rejected is bool(p < 0.05)
+    assert (row.control is not None) is arms_shown
+    guard = cell.cut(Test(0.05, "greater", -0.1))
+    assert (guard.p_value, guard.rejected) == (1.0, None)  # no lift to hold a margin against
+    assert cell.cut(Test(0.05, "greater", -5.0, "diff")).rejected is True
+
+
+ONE = arm([1.0])
+WHOLE = arm(SPREAD)
+NONE = arm([])
+
+
+@pytest.mark.parametrize(
+    ("kind", "control", "treatment", "reason"),
+    [
+        ("mean", WHOLE, None, "no_units"),
+        ("mean", NONE, WHOLE, "no_values"),
+        ("mean", WHOLE, ONE, "too_few_units"),
+        ("mean", arm(FLAT), arm(FLAT), "zero_variance"),
+        ("ratio", arm(SPREAD, FLAT), arm(SPREAD, 0 * FLAT), "zero_denominator"),
+        ("ratio", arm(SPREAD, FLAT), arm(SPREAD, -FLAT), "nonpositive_denominator"),
+        (
+            "ratio",  # a denominator too imprecise for the difference to stand in for the lift
+            arm(-SPREAD[:5], [0.1, 0.1, 9.0, 0.1, 0.1]),
+            arm(SPREAD, SPREAD),
+            "nonpositive_mean",
+        ),
+        (
+            "conversion",
+            replace(bernoulli("y", 50, 20), successes=21),
+            bernoulli("y", 50, 20),
+            "inconsistent_counts",
+        ),
+    ],
+)
+def test_a_pair_without_an_estimate_gives_an_empty_row_with_its_reason(
+    kind, control, treatment, reason
+):
+    cell = compare(KEY, kind, control, treatment)
+    row = cell.cut(Test(0.05))
+    assert (row.reason, row.lift, row.diff, row.p_value, row.rejected) == (reason, *[None] * 4)
+    counted = reason in ("no_units", "no_values", "too_few_units")
+    assert cell.reason == (reason if counted else None)
+
+
+# Clusters
+
+
+SIZES = [RNG.integers(5, 15, k).astype(float) for k in (12, 9)]
+TOTALS = [size * RNG.normal(at, 0.6, len(size)) for size, at in zip(SIZES, (4.0, 5.0), strict=True)]
+
+
+def cluster_arms(shift=0.0):
+    return [(y + shift * w, w) for y, w in zip(TOTALS, SIZES, strict=True)]
+
+
+def ratio_by_hand(y, w):
+    value = y.sum() / w.sum()
+    return value, (y - value * w).std(ddof=1) / math.sqrt(len(y)) / w.mean()
+
+
+@pytest.mark.parametrize("side", ["two-sided", "greater"])
+def test_clusters_give_the_lifts_their_joint_error_does_not_reject(side):
+    (c, se_c), (t, se_t) = (ratio_by_hand(*one) for one in cluster_arms())
+    row = grouped(*cluster_arms()).cut(Test(0.05, side))
+    df, tail = 8, 0.025 if side == "two-sided" else 0.05
+    assert row.lift.point == close(t / c - 1)
+    for end in (row.lift.lower, row.lift.upper):  # treatment - (1 + end) control is just rejected
+        z = (t - (1 + end) * c) / math.hypot(se_t, (1 + end) * se_c)
+        assert abs(z) == close(stats.t.isf(tail, df))
+    p = stats.t.sf(abs(t - c) / math.hypot(se_t, se_c), df)
+    assert row.p_value == close(p * (2 if side == "two-sided" else 1))
+    assert (row.clusters, row.n_control, row.control) == ((12, 9), SIZES[0].sum(), close(c))
+    se, welch_df = welch(se_c, 12, se_t, 9)
+    assert row.diff.upper == close(t - c + stats.t.isf(tail, welch_df) * se)
+
+
+def test_a_selected_one_sided_row_of_clusters_keeps_the_end_it_tests():
+    cell = grouped(*cluster_arms())
+    row, plainly = cell.cut(Test(0.05, "less", use="selected")), cell.cut(Test(0.05, "less"))
+    assert (row.lift.lower, row.lift.upper, row.reason) == (None, plainly.lift.upper, "one_sided")
+    assert row.lift.confidence == close(0.90)
+
+
+def test_a_margin_in_the_metrics_units_over_clusters_has_a_verdict_and_no_p_value():
+    row = grouped(*cluster_arms()).cut(Test(0.05, "greater", -1.0, "diff"))
+    assert (row.rejected, row.direction, row.p_value, row.reason) == (
+        True,
+        "higher",
+        None,
+        "interval_only",
+    )
+
+
+SAME = np.full(8, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("shift", "reason", "direction"),
+    [
+        (-9.0, None, "higher"),  # control -5, treatment -4: a lift below zero, a value above
+        (-ratio_by_hand(TOTALS[0], SIZES[0])[0] + 0.01, "disconnected_interval", None),
+    ],
+)
+def test_clusters_with_a_control_near_or_below_zero(shift, reason, direction):
+    cell = grouped(*cluster_arms(shift))
+    row = cell.cut(Test(0.05))
+    assert (row.reason, row.rejected, row.direction) == (reason, True, direction)
+    assert (row.lift.point is None, row.p_value is None) == (False, False)
+    assert (row.lift.lower is None) is (reason is not None)
+    # "greater" asks about the lift: below zero in the first case, on both sides in the second.
+    assert cell.cut(Test(0.05, "greater")).rejected is False
+
+
+def test_clusters_that_are_all_alike_show_a_lift_without_error():
+    row = grouped((2.0 * SAME, SAME), (2.2 * SAME, SAME)).cut(Test(0.05))
+    assert (row.lift.point, row.lift.lower, row.reason) == (
+        close(0.1),
+        None,
+        "zero_relative_variance",
+    )
+    assert (row.p_value, row.rejected) == (None, None)
+
+
+def test_clusters_with_a_control_of_zero_show_the_difference():
+    row = grouped((0.0 * SAME, SAME), cluster_arms()[1]).cut(Test(0.05))
+    assert (row.lift, row.scale, row.reason, row.rejected) == (
+        None,
+        "diff",
+        "nonpositive_mean",
+        True,
+    )
+
+
+# Conversions
+
+
+def rate(successes, n=6000):
+    return bernoulli("y", n, successes)
+
+
+@pytest.mark.parametrize(
+    ("least", "test", "method"),
+    [
+        (2140, Test(0.05), "welch"),
+        (2139, Test(0.05), "exact"),
+        (1062, Test(0.05, "greater"), "welch"),
+        (1061, Test(0.05, "greater"), "exact"),
+        (1062, Test(0.05, "greater", use="selected"), "welch"),  # the level of the end it shows
+        (412, Test(0.4), "welch"),
+        (411, Test(0.4), "exact"),
+    ],
+)
+def test_the_counts_and_the_level_choose_a_conversions_test(least, test, method):
+    assert compare(KEY, "conversion", rate(least), rate(3000)).cut(test).method == method
+
+
+def test_a_family_reads_the_exact_p_value_where_its_levels_make_the_counts_small():
+    cell = compare(KEY, "conversion", rate(2200), rate(2400))
+    alone, member = cell.cut(Test(0.05)), cell.cut(Test(0.05, use="member"))
+    assert (alone.method, member.method, member.lift) == ("welch", "exact", alone.lift)
+    exact = compare(KEY, "conversion", rate(2200), rate(2400), exact=True).cut(Test(0.05))
+    assert member.p_value == exact.p_value
+    faint = compare(KEY, "conversion", rate(2200), rate(2210))
+    assert faint.cut(Test(0.05, use="member")) == faint.cut(Test(0.05))
+
+
+def test_a_conversion_of_one_unit_still_has_a_test():
+    cell = compare(KEY, "conversion", rate(20, 200), rate(1, 1))
+    assert (cell.reason, cell.cut(Test(0.05)).p_value is None) == (None, False)
+
+
+def test_a_conversion_with_small_counts_shows_both_scales():
+    cell = compare(KEY, "conversion", rate(20, 200), rate(38, 200))
+    row = cell.cut(Test(0.05))
+    assert (row.control, row.treatment, row.successes) == (close(0.1), close(0.19), (20, 38))
+    assert (row.lift.point, row.diff.point) == close((0.9, 0.09))
+    assert (row.rejected, row.direction) == (row.p_value < 0.05, "higher")
+    bound = cell.cut(Test(0.05, "greater"))
+    assert (bound.lift.upper, bound.reason, bound.lift.confidence) == (
+        None,
+        "one_sided",
+        close(0.9),
+    )
+    margin = cell.cut(Test(0.05, "less", 0.2, "diff"))
+    assert (margin.scale, margin.rejected, margin.direction) == ("diff", True, "lower")
+    assert margin.p_value < 0.05
+
+
+@pytest.mark.parametrize(
+    ("control", "level", "reason"),
+    [(rate(0, 200), 0.05, "nonpositive_mean"), (rate(20, 200), 1e-9, "beyond_exact_test")],
+)
+def test_a_conversion_the_exact_test_cannot_place_says_why(control, level, reason):
+    row = compare(KEY, "conversion", control, rate(38, 200)).cut(Test(level))
+    assert (row.reason, row.scale) == (reason, "diff")
+    assert (row.p_value is None) is (reason == "beyond_exact_test")
+
+
+def test_a_conversion_with_large_counts_compares_the_logs_of_its_rates():
+    row = compare(KEY, "conversion", rate(3000, 100_000), rate(3300, 100_000)).cut(Test(0.05))
+    z = math.log(1.1) / math.sqrt(0.97 / 3000 + 0.967 / 3300)
+    assert row.p_value == pytest.approx(2 * stats.norm.sf(z), rel=1e-3)
+    assert (row.successes, row.control) == ((3000, 3300), close(0.03))
+
+
+# Invariance
+
+
+def test_neither_the_order_nor_the_split_of_the_rows_changes_a_row():
+    whole = [arm(y, w) for y, w in zip(Y, W, strict=True)]
+    shuffled = [arm(y[::-1], w[::-1]) for y, w in zip(Y, W, strict=True)]
+    merged = [arm(y[:7], w[:7]) + arm(y[7:], w[7:]) for y, w in zip(Y, W, strict=True)]
+    row = compare(KEY, "ratio", *whole).cut(Test(0.05))
+    assert compare(KEY, "ratio", *shuffled).cut(Test(0.05)) == row
+    again = compare(KEY, "ratio", *merged).cut(Test(0.05))
+    assert (again.p_value, again.lift.upper) == close((row.p_value, row.lift.upper))
+
+
+def test_a_large_offset_leaves_the_difference():
+    near, far = pair().cut(Test(0.05)), pair(ys=[y + 2.0**30 for y in Y]).cut(Test(0.05))
+    held = [far.diff.point, far.diff.upper]
+    assert held == pytest.approx([near.diff.point, near.diff.upper], rel=1e-6)
+
+
+# Notes
+
+
+def codes(cell):
+    return {note.code for note in cell.notes}
+
+
+def test_few_clusters_are_noted():
+    of = lambda k: (np.arange(k, dtype=float) + 20.0, np.full(k, 10.0))  # noqa: E731
+    assert codes(grouped(of(20), of(19))) == {"few_clusters"}
+    assert codes(grouped(of(20), of(20))) == set()
+
+
+def test_a_ratio_notes_a_doubtful_denominator():
+    heavy = np.array([1.0] * 40 + [60.0])
+    even = np.full(41, 2.0) + np.linspace(-1, 1, 41)
+    fine, bad = arm(even, even[::-1]), arm(even, heavy)
+    assert codes(compare(KEY, "ratio", fine, fine)) == set()
+    assert codes(compare(KEY, "ratio", fine, bad)) == {
+        "imprecise_denominator",
+        "skewed_denominator",
+    }
+    assert codes(compare(KEY, "ratio", fine, replace(fine, c3=None))) == {"unchecked_denominator"}
+
+
+# One covariate
+
+
+def test_a_covariate_takes_out_what_it_explains():
+    x = [RNG.normal(0.0, 1.0, len(y)) for y in Y]
+    arms = [centred({"y": y + 2.0 * a, "x": a}) for y, a in zip(Y, x, strict=True)]
+    cov = [np.cov(y + 2.0 * a, a) / len(y) for y, a in zip(Y, x, strict=True)]
+    theta = sum(c[0, 1] for c in cov) / sum(c[1, 1] for c in cov)
+    assert slope(arms, x=1) == close(theta)
+    found = adjusted_difference(*arms, theta, x=1)
+    left = [y + (2.0 - theta) * a for y, a in zip(Y, x, strict=True)]
+    test = stats.ttest_ind(left[1], left[0], equal_var=False)
+    assert found.point == close(left[1].mean() - left[0].mean())
+    assert (found.point / found.se, found.df) == close((test.statistic, test.df))
+    flat = [centred({"y": y, "x": np.ones(len(y))}) for y in Y]
+    assert slope(flat, x=1) is None
+
+
+def test_a_covariate_that_differs_between_the_arms_is_noted():
+    x = RNG.normal(0.0, 1.0, 50)
+    even, moved = centred({"y": x, "x": x}), centred({"y": x, "x": x + 2.0})
+    assert balance_note(KEY, even, even, x=1) is None
+    assert balance_note(KEY, even, moved, x=1).code == "covariate_imbalance"
+
+
+# A whole reading
+
+
+def test_a_reading_gives_a_cell_per_segment_and_arm():
+    held = {
+        Slice("y", "a", "eu"): WHOLE,
+        Slice("y", "b", "eu"): WHOLE,
+        Slice("y", "a", "us"): NONE,
+        Slice("y", "b", "us"): WHOLE,
+    }
+    arms = Arms({"b": 60, "c": 0, "a": 30})
+    reading = Reading((), control="b", arms=arms, moments=held, segments=("eu", "us"))
+    rows = [cell.cut(Test(0.05)) for cell in cells(reading, mean_metric("y"))]
+    found = [(row.key.segment, row.key.arm, row.reason) for row in rows]
+    assert found == [
+        ("eu", "a", None),
+        ("eu", "c", "no_units"),
+        ("us", "a", "no_values"),
+        ("us", "c", "no_units"),
+    ]
+
+
+# Refusals
+
+IMPOSSIBLE = Moments(("y", "w"), 20, (5.0, 2.0), (0.0, 0.0), ((9.0, 99.0), (99.0, 9.0)))
+READING = Reading((), control="c", arms=Arms({"c": 2, "t": 2}), moments={})
+
+
+@pytest.mark.parametrize(
+    ("code", "call"),
+    [
+        ("too_few_clusters", lambda: grouped((SAME[:1], SAME[:1]), (SAME, SAME))),
+        ("impossible_moments", lambda: compare(KEY, "ratio", IMPOSSIBLE, IMPOSSIBLE)),
+        ("not_representable", lambda: pair().cut(Test(5e-324))),
+        ("unsupported", lambda: cells(READING, mean_metric("y", covariate="x"))),
+        ("unsupported", lambda: compare(KEY, "conversion", WHOLE, WHOLE)),
+    ],
+)
+def test_a_refusal_names_its_route_and_survives_copies(code, call):
+    with pytest.raises(IncrError) as caught:
+        call()
+    error = caught.value
+    assert error.code == code
+    assert error.route
+    for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+        assert (type(again), str(again)) == (type(error), str(error))

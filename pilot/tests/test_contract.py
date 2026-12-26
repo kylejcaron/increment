@@ -31,7 +31,7 @@ from incr import (
     ratio,
     retention,
 )
-from incr.cells import Moments
+from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Moments
 from incr.errors import CODES, check_alpha, hidden, refuse
 from incr.metrics import as_call
 from scipy import special, stats
@@ -71,6 +71,11 @@ def names(**given):
     return Spec(**given).names()
 
 
+def from_data(**given):
+    """The same, for data that names its own columns."""
+    return Spec(**given).names({"arm": "variant", "unit": "user", "exposed": "at", "date": "day"})
+
+
 def to_dict(**given):
     return Spec(**given).to_dict()
 
@@ -84,6 +89,7 @@ CLUSTERS = Randomized(cluster="store")
 WHERE = {"metrics": [mean("y", days=7)], "arm": "a", "control": "c", "date": "d", "unit": "u"}
 LOOKS = {"metrics": [Y], "arm": "a", "control": "control", "sequential": EXACT, "design": DRAWN}
 UP = mean("y", role="primary", better="higher")
+DOWN = mean("w", role="primary", better="lower")
 
 # What is refused: code, field, value, the function and its keywords; then what to write for a
 # `<...>` of the route, where 0.5 will not do.
@@ -91,6 +97,7 @@ REFUSALS = [
     ("invalid_option", "column", "<int>", mean, {"column": 5}),
     ("invalid_option", "covariate", "x", mean, {"column": "y", "covariate": ["x", "x"]}),
     ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": []}),
+    ("invalid_option", "covariate", "<list>", mean, {"column": "y", "covariate": ["x", "x", [1]]}),
     ("invalid_option", "missing", "drop", mean, {"column": "y", "missing": "drop"}),
     (
         *("conflicting_option", "covariate_missing", "zero"),
@@ -154,20 +161,70 @@ REFUSALS = [
     ("invalid_option", "metrics", "<str>", Spec, {"metrics": ["y"]}),
     ("duplicate_metric_name", "metrics", "y", Spec, {"metrics": [Y, Y]}),
     ("conflicting_option", "alternative", "less", Spec, {"metrics": [UP], "alternative": "less"}),
+    (
+        "conflicting_option",
+        "alternative",
+        "less",
+        Spec,
+        {"metrics": [UP, DOWN], "alternative": "less"},
+    ),
     ("out_of_range", "alpha", 0.5, Spec, {"metrics": [mean("y", **GUARD)], "alpha": 0.5}),
     ("unsupported", "by", "c", Spec, {"design": CLUSTERS, "by": "c"}),
     ("unsupported", "date", "d", Spec, {"design": CLUSTERS, "date": "d"}),
+    ("unsupported", "trend", "daily", Spec, {"design": CLUSTERS, "trend": "daily"}),
+    ("unsupported", "days", 7, Spec, {"design": CLUSTERS, "metrics": [mean("y", days=7)]}),
+    (
+        "unsupported",
+        "method",
+        "exact",
+        Spec,
+        {"design": CLUSTERS, "metrics": [conversion("y", method="exact")]},
+    ),
+    (
+        "unsupported",
+        "metrics",
+        "r",
+        names,
+        {"arm": "a", "control": "c", "design": CLUSTERS, "metrics": [Y, retention("r", 7)]},
+    ),
     ("unsupported", "covariate", "x", Spec, {"design": CLUSTERS, "metrics": [X]}),
     ("unsupported", "metrics", "p", Spec, {"design": CLUSTERS, "metrics": [Y, quantile("p", 0.5)]}),
     ("unsupported", "missing", "skip", Spec, {"date": "d", "metrics": [mean("y", missing="skip")]}),
     ("conflicting_option", "metrics", "a", Spec, {"arm": "a", "metrics": [mean("a")]}),
     ("conflicting_option", "metrics", "d", Spec, {"date": "d", "metrics": [ratio("y", "d")]}),
+    ("conflicting_option", "metrics", "e", Spec, {"exposed": "e", "metrics": [mean("e")]}),
+    (
+        "conflicting_option",
+        "metrics",
+        "store",
+        Spec,
+        {"design": CLUSTERS, "metrics": [mean("store")]},
+    ),
+    ("conflicting_option", "covariate", "x", Spec, {"arm": "x", "metrics": [X]}),
+    ("conflicting_option", "metrics", "at", from_data, {"control": "c", "metrics": [mean("at")]}),
+    (
+        "conflicting_option",
+        "by",
+        "variant",
+        from_data,
+        {"control": "c", "metrics": [Y], "by": "variant"},
+    ),
+    ("conflicting_option", "by", "arm", names, {"design": Toy(), "metrics": [Y], "by": "arm"}),
+    ("conflicting_option", "by", "d", Spec, {"design": Encouragement(uptake="d"), "by": "d"}),
     ("conflicting_option", "by", "a", Spec, {"arm": "a", "by": "a"}),
     ("conflicting_option", "by", "u", Spec, {"unit": "u", "by": "u"}),
     ("conflicting_option", "by", "x", Spec, {"metrics": [X], "by": "x"}),
     (
         *("conflicting_option", "segment_fdr", 0.2),
         *(Spec, {"segment_fdr": 0.2, "segment_correction": "none"}),
+    ),
+    ("conflicting_option", "segment_fdr", 0.2, Spec, {"segment_fdr": 0.2, "trend": "cumulative"}),
+    (
+        *("unsupported", "segment_correction", "fdr"),
+        *(
+            Spec,
+            {"by": "c", "trend": "cumulative", "segment_correction": "fdr", "segment_fdr": 0.2},
+        ),
     ),
     ("missing_option", "allocation", None, Spec, {"sequential": EXACT}),
     (
@@ -279,6 +336,7 @@ def test_a_refusal_carries_several_values_and_never_a_units_id_or_data():
         lambda: mean(data),
         lambda: mean("y", role=data),
         lambda: mean("y", covariate=[data]),
+        lambda: quantile(data, 0.9, margin_diff=1),
     ):
         with pytest.raises(incr.InvalidArgument) as raised:
             call()
@@ -381,6 +439,12 @@ def test_a_file_that_is_not_a_spec_of_this_release_is_refused(change, error, tmp
     assert raised.value.route
 
 
+def test_an_unknown_keyword_in_a_saved_spec_is_named():
+    with pytest.raises(incr.InvalidData) as raised:
+        Spec.from_dict({"alpha": 0.1, "colour": 1})
+    assert raised.value.value == "colour"
+
+
 def test_a_name_is_taken_from_wherever_it_is_declared_once():
     exposures = {"arm": "variant", "unit": "user", "exposed": "at", "date": "day"}
     found = spec(mean("y", days=7), control="c").names(exposures)
@@ -403,6 +467,10 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
         ({"design": Encouragement(uptake="d")}, ("none", 0.10)),
         ({"design": DRAWN, "sequential": Sequential(method="asymptotic")}, ("bonferroni", 0.10)),
         ({"design": DRAWN, "sequential": EXACT}, ("fdr", 0.10)),
+        ({"trend": "cumulative"}, ("none", 0.10)),
+        ({"trend": "cumulative", "segment_correction": "bonferroni"}, ("bonferroni", 0.10)),
+        ({"trend": "daily", "segment_correction": "bonferroni"}, ("none", 0.10)),
+        ({"trend": "daily", "segment_correction": "fdr", "segment_fdr": 0.2}, ("none", 0.2)),
     ],
 )
 def test_segments_are_selected_as_the_design_calls_for(given, rule):
@@ -414,6 +482,15 @@ def test_a_metric_knows_its_columns_and_its_days():
     assert (metric.outcome, metric.denominator, metric.covariates) == ("y", "w", ("x", "plan"))
     assert (Y.denominator, Y.covariates, X.covariates) == (None, (), ("x",))
     assert (retention("y", 7).band, retention("y", (7, 14)).band) == ((7, None), (7, 14))
+
+
+@pytest.mark.parametrize(
+    ("reason", "member"),
+    [("no_units", False), ("too_few_units", False), ("no_values", True), ("zero_variance", True)],
+)
+def test_only_an_arm_short_of_units_leaves_the_family(reason, member):
+    assert (reason in NEVER_SELECTED, reason in NEVER_MEMBER) == (member, not member)
+    assert NEVER_SELECTED | NEVER_MEMBER <= REASONS.keys()
 
 
 # Moments
@@ -554,6 +631,13 @@ def test_t_quantile_with_two_degrees_of_freedom_has_a_closed_form(tail):
 )
 def test_t_quantile_at_its_edges(tail, df, want):
     assert numerics.t_quantile(tail, df) == pytest.approx(want, rel=1e-14, nan_ok=True)
+
+
+def test_a_tail_without_a_critical_value_is_refused():
+    with pytest.raises(incr.OutOfRange) as raised:
+        numerics.critical(1e-320, 1.0)
+    assert (raised.value.code, raised.value.field) == ("not_representable", "tail")
+    assert raised.value.route
 
 
 @pytest.mark.parametrize(

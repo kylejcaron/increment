@@ -264,6 +264,9 @@ def _metric(
     **options: object,
 ) -> Metric:
     """The checked metric of one of the functions above; `others` are options it does not take."""
+    own = ("numerator", "denominator") if made_by == "ratio" else ("column",)
+    for field, column in zip(own, columns, strict=True):
+        check_text(field, column)
     for option, value in others.items():
         _refuse_option(made_by, columns[0], option, value)
     if covariate is None or isinstance(covariate, str):
@@ -274,7 +277,7 @@ def _metric(
         route = "covariate='<column>' or covariate=['<column>'] or without covariate="
         refuse("invalid_option", field="covariate", value=covariate, route=route)
     if name is None:
-        name = "/".join(map(str, columns))
+        name = "/".join(columns)
     if made_by == "retention" and not isinstance(options["band"], list | tuple):
         options["band"] = (options["band"], None)
     kind = "conversion" if made_by == "retention" else made_by
@@ -318,11 +321,9 @@ def written(metric: Metric, change: str = "", *, other: str | None = None) -> st
 
 def _check_words(metric: Metric) -> None:
     """The names and words of a metric, each by itself."""
-    own = ("numerator", "denominator") if metric.kind == "ratio" else ("column",)
-    for field, column in zip(own, metric.columns, strict=False):
-        check_text(field, column)
-    for at, column in enumerate(metric.covariates):
+    for column in metric.covariates:
         check_text("covariate", column)
+    for at, column in enumerate(metric.covariates):
         if column in metric.covariates[:at]:
             route = f"covariate={list(dict.fromkeys(metric.covariates))}"
             reason = "it is named twice"

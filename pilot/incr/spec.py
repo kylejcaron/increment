@@ -72,10 +72,13 @@ class Spec:
     @property
     def segment_rule(self) -> tuple[str, float]:
         """How segments are selected together: the correction, and the rate "fdr" is held at."""
+        rate = 0.10 if self.segment_fdr is None else self.segment_fdr
+        if self.trend is not None:  # rows of days are for watching: none is selected
+            cumulative = self.trend == "cumulative" and self.segment_correction == "bonferroni"
+            return "bonferroni" if cumulative else "none", rate
         by_design = "none" if self.design.kind == "encouragement" else "fdr"
         if self.sequential is not None and self.sequential.method == "asymptotic":
             by_design = "bonferroni"
-        rate = 0.10 if self.segment_fdr is None else self.segment_fdr
         return self.segment_correction or by_design, rate
 
     def replace(self, **changes: object) -> "Spec":
@@ -107,6 +110,8 @@ class Spec:
                 if found.get(name) is not None:
                     _conflict(name, found[name], f"without {name}=", f"{source} says it")
                 found[name] = value
+        _check_columns(self, found)
+        _check_clusters(self, found)
         routes = {"metrics": "[incr.mean('<column>')]", "control": "'<the control arm>'"}
         for name, why in _needed(self):
             if (self.metrics if name == "metrics" else found[name]) is None:
@@ -128,8 +133,11 @@ class Spec:
     @classmethod
     def from_dict(cls, saved: Mapping[str, object]) -> "Spec":
         """The spec `to_dict` described, checked again."""
-        if not isinstance(saved, Mapping) or not {*saved} <= {*KEYWORDS}:
+        if not isinstance(saved, Mapping):
             _unreadable("saved", saved, "it does not hold the keywords of a spec")
+        for name in saved:
+            if name not in KEYWORDS:
+                _unreadable("saved", name, "a spec has no such keyword")
         given = dict(saved)
         try:
             if "metrics" in given:
@@ -293,8 +301,10 @@ def _check_plan(spec: Spec) -> None:
     good = {"greater": "higher", "less": "lower"}.get(spec.alternative)
     for metric in metrics:
         if good and metric.role == "primary" and metric.better not in (None, good):
-            other = "less" if good == "higher" else "greater"
-            route = f"alternative={other!r} or alternative='two-sided'"
+            route = "alternative='two-sided'"
+            if not any(one.role == "primary" and one.better == good for one in metrics):
+                other = "less" if good == "higher" else "greater"
+                route = f"alternative={other!r} or {route}"
             reason = f"{metric.name!r} is better when {metric.better}"
             _conflict("alternative", spec.alternative, route, reason)
     guarded = any(metric.role == "guardrail" for metric in metrics)
@@ -306,57 +316,76 @@ def _check_plan(spec: Spec) -> None:
 
 def _check_combinations(spec: Spec) -> None:
     """Options that cannot hold together, for reasons that belong to no unit."""
-    metrics, cluster = spec.metrics or (), getattr(spec.design, "cluster", None)
-    if cluster is not None:
-        _check_clusters(spec, metrics)
-    _check_columns(spec, metrics, cluster)
-    for metric in metrics:
+    _check_clusters(spec)
+    _check_columns(spec, {name: getattr(spec, name) for name in COLUMNS})
+    for metric in spec.metrics or ():
         if metric.missing == "skip" and spec.date is not None:
             route = " or ".join(written(metric, f"missing={word!r}") for word in ("refuse", "zero"))
             reason = "rows are per unit and day, and a unit is left out as a whole"
             refuse("unsupported", field="missing", value="skip", route=route, reason=reason)
-    correction, _ = spec.segment_rule
+    if spec.by and spec.trend == "cumulative" and spec.segment_correction == "fdr":
+        route = "segment_correction='bonferroni' or without segment_correction="
+        if spec.segment_fdr is not None:
+            route = route.replace(" or", " without segment_fdr= or") + " and segment_fdr="
+        reason = "rows of days are for watching, and none is selected"
+        value = spec.segment_correction
+        refuse("unsupported", field="segment_correction", value=value, route=route, reason=reason)
+    correction = spec.segment_correction or spec.segment_rule[0]
     pooled = correction == "fdr" or (correction == "bonferroni" and spec.sequential is not None)
     if spec.segment_fdr is not None and not pooled:
         route, reason = "without segment_fdr=", f"the correction is {correction!r}"
-        if spec.design.kind != "encouragement":
+        if spec.design.kind != "encouragement" and spec.trend is None:
             route = f"segment_correction='fdr' or {route}"
         _conflict("segment_fdr", spec.segment_fdr, route, reason)
     if spec.sequential is not None:
         _check_sequential(spec)
 
 
-def _check_columns(spec: Spec, metrics: tuple[Metric, ...], cluster: str | None) -> None:
-    """One column in two roles: an outcome or the segment that is also something else."""
-    roles = {name: getattr(spec, name) for name in ("arm", "unit", "date", "exposed")}
-    taken = {column: role for role, column in (roles | {"cluster": cluster}).items() if column}
+def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
+    """One column in two roles: an outcome, a covariate or the segment that is also something else.
+
+    `names` says which columns are which: the spec's own, or in `Spec.names` those of all sources.
+    """
+    metrics, by = spec.metrics or (), names["by"]
+    roles = {name: names[name] for name in ("arm", "unit", "date", "exposed")}
+    roles["cluster"] = getattr(spec.design, "cluster", None)
+    taken = {column: role for role, column in roles.items() if column}
     for metric in metrics:
         for column in metric.columns[: 2 if metric.kind == "ratio" else 1]:
             if column in taken:
                 route = written(metric, other=column)
                 _conflict("metrics", column, route, f"it is the {taken[column]} column")
+        if names["arm"] in metric.covariates:
+            route = f"{written(metric)} without covariate="
+            _conflict("covariate", names["arm"], route, "it is the arm column")
     taken |= {column: "metric" for metric in metrics for column in metric.columns}
     taken |= {getattr(spec.design, "uptake", None): "uptake"}
-    if spec.by is not None and spec.by in taken:
+    if by is not None and by in taken:
         route = "by='<another column>' or without by="
-        _conflict("by", spec.by, route, f"it is the {taken[spec.by]} column")
+        _conflict("by", by, route, f"it is the {taken[by]} column")
 
 
-def _check_clusters(spec: Spec, metrics: tuple[Metric, ...]) -> None:
-    """Whole clusters were assigned: what no estimate over clusters exists for."""
-    faults = [
-        (name, getattr(spec, name), f"without {name}=")
-        for name in ("by", "date")
-        if getattr(spec, name) is not None
-    ]
-    for metric in metrics:
+def _check_clusters(spec: Spec, names: Mapping[str, str | None] | None = None) -> None:
+    """Whole clusters were assigned: what no estimate over clusters exists for.
+
+    With the `names` of all sources, retention is refused too where no source has its own days:
+    it would need `date=`, which is refused here.
+    """
+    if getattr(spec.design, "cluster", None) is None:
+        return
+    given = {name: getattr(spec, name) for name in ("by", "date", "trend")}
+    given["by"] = names["by"] if names else spec.by
+    faults = [(name, value, f"without {name}=") for name, value in given.items() if value]
+    for metric in spec.metrics or ():
         if metric.adjusted:
             columns = ", ".join(metric.covariates)
             faults.append(("covariate", columns, f"{written(metric)} without covariate="))
-        if metric.kind == "quantile":
+        if metric.kind == "quantile" or (metric.band and names and names["date"] is None):
             faults.append(("metrics", metric.name, f"without {written(metric)}"))
         if metric.method == "exact":
             faults.append(("method", metric.method, f"{written(metric)} without method="))
+        if metric.days is not None:
+            faults.append(("days", metric.days, f"{written(metric)} without days="))
     if faults:
         name, value, route = faults[0]
         reason = "it has no estimate when whole clusters were assigned"

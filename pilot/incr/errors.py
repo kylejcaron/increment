@@ -139,9 +139,10 @@ def refuse(
 ) -> NoReturn:
     """Raise the class of a code of `CODES`, with `route`, the way that works.
 
-    A route reads as the change to make: keywords for the same call, or `without <name>=`.
-    Alternatives are joined by " or "; `<...>` is for the user to fill in, and `...` inside a
-    call is what it already held. Why goes into `reason`. A refused id is passed as `hidden`.
+    For what a user declares (a spec, a metric, a design) a route reads as the change to make:
+    keywords for the same call, or `without <name>=`. Alternatives are joined by " or "; `<...>`
+    is for the user to fill in, and `...` inside a call is what it already held. Elsewhere it says
+    in the user's words what to change. Why goes into `reason`. A refused id is passed as `hidden`.
     """
     named = None if details is None else {name: plain(item) for name, item in details.items()}
     raise CODES[code][0](

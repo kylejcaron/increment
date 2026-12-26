@@ -39,6 +39,10 @@ REASONS = {
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift or arm value for this metric",
 }
+# A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
+# no family and is not counted when a level is split. "too_few_units" is so only by segment; in rows
+# that are not split, a selection with such a member is refused as `incomplete_family`.
+NEVER_MEMBER = frozenset({"no_units", "too_few_units"})
 # A row without a p-value for one of these stays among the metrics selected together, as one that
 # is surely not selected; for any other reason the selection itself is refused.
 NEVER_SELECTED = frozenset(
@@ -303,3 +307,7 @@ class Cell:
     # a null of 0; "apart": the whole level, two-sided, a null of 0, and it decides nothing
     leader: str | None = None  # the estimand followed, same key otherwise; None unless "follows"
     notes: tuple[Note, ...] = ()  # about this pair of arms; a second cut adds none
+    reason: str | None = None
+    # the reason every cut's row will have, when counts alone already say there is no estimate:
+    # "no_units", "no_values" or "too_few_units"; None: a test must be cut to know. Whether the cell
+    # still counts in its family is for NEVER_MEMBER to say: one with "no_values" does
