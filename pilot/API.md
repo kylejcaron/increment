@@ -269,7 +269,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `date`, `trend` | a column of dates; `"daily"` or `"cumulative"` | `None`: one row for the whole table | `date` when rows are per unit and day. `trend` needs `date` on a dataframe; an `Exposures`, or a `Summary` taken from one, supplies the day axis, and `date` is not passed |
 | `design` | `incr.Randomized(...)`, a switchback schedule, `incr.Encouragement(...)`, `incr.Observational(...)` | `incr.Randomized()` | `Randomized(allocation=..., scheme="independent")` with `sequential=`, and for a decision to `pass` |
 | `alpha` | 1e-6 to 0.5 | `0.05` | never |
-| `alternative` | `"two-sided"`, `"greater"`, `"less"`: treatment against control, for every metric but guardrails. In the solvers it is the side of the one test being sized | `"two-sided"` | never. It has no per-metric form |
+| `alternative` | `"two-sided"`, `"greater"`, `"less"`: treatment against control, for every metric without a margin. In the solvers it is the side of the one test being sized | `"two-sided"` | never. It has no per-metric form |
 | `fdr` | a fraction: the false discovery rate secondaries are selected at | `0.10` | never |
 | `segment_correction`, `segment_fdr` | `"fdr"`, `"bonferroni"`, `"none"`; a fraction | by design: `"fdr"` at `0.10` for a randomized design, `"none"` for an encouragement, `"bonferroni"` under an asymptotic sequential plan | never |
 | `sequential` | `incr.Sequential(...)` | `None` | never |
@@ -281,7 +281,7 @@ One table per call. "none" under Default means the keyword is required whenever 
 | `covariate` | a pre-experiment column, numeric or categorical, or a list of them | `None` | never |
 | `role` | `"primary"`, `"guardrail"`, `"secondary"` | `None`: reported, decides nothing | never |
 | `better` | `"higher"`, `"lower"` | `None`: findings read `higher` or `lower` | for a guardrail; and a two-sided primary without it cannot pass |
-| `margin_lift`, `margin_diff` | a fraction of the control arm's value, tested on `lift`; the metric's own units, tested on `diff`. Positive | `None` | exactly one of them for a guardrail. On any other metric with `better`, one may be given: the metric is then tested one-sided for not being worse than the margin, whatever `alternative` says |
+| `margin_lift`, `margin_diff` | a fraction of the control arm's value, tested on `lift`; the metric's own units, tested on `diff`. Positive | `None` | exactly one of them for a guardrail. On any other metric with `better`, one may be given: the metric is then tested one-sided, for not being worse than the margin |
 | `missing` | `"refuse"`, `"zero"`, `"skip"` (leave the unit out of this metric) | `"refuse"` | never |
 | `covariate_missing` | `"refuse"`, `"zero"`, `"mean"` | `"refuse"` | never |
 | `cap`, `floor` | fixed upper and lower values, applied after `missing` | `None` | never. `mean` only |
