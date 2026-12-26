@@ -75,7 +75,9 @@ FAR = datetime(9999, 12, 31, tzinfo=UTC)
 def load(path: str | PathLike, con: object = None) -> "Definitions":
     """The definitions in a YAML file or in every one of a directory, checked as a whole.
 
-    Without `con`, a connection of Ibis, they give a `Spec` but no `Exposures`.
+    Without `con`, a connection of Ibis, they give a `Spec` but no `Exposures`. The SQL in a file
+    changes nothing, and can read whatever `con` may read: a file from someone you do not trust
+    needs a connection that may read little.
     """
     if con is not None and not isinstance(con, ibis.backends.BaseBackend):
         route = "con=<a connection of Ibis, such as ibis.duckdb.connect('<file>')>"

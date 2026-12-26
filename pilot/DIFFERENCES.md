@@ -366,7 +366,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | fill a gap in a covariate under a trigger | with the average of all triggered units | of the units analyzed | as a dataframe does |
 | have dates without a time in the events or the exposures | refused | compared by day, with the note `exposure_day_whole` | many tables hold dates only |
 | count the different words of a column (`count_distinct`) | fails, as it adds them up | counted | |
-| read a file as text, or the warehouse's secrets, in the SQL of a definitions file (`read_text`, `duckdb_secrets`) | allowed | refused; `read_parquet`, `read_csv` and `read_json` are tables, and stay | |
+| name an obvious way to secrets, settings or raw files in the SQL of a definitions file (`duckdb_secrets`, `read_text`) | allowed | refused; the SQL can still read whatever its connection may read, so a file from someone you do not trust needs a connection that may read little | |
 | have names that differ in capitals only | both are kept | refused | some warehouses take them for one |
 | have rows without a user in a table of properties | refused | they match nobody and are left out | |
 | cut the data off in the middle of a day, or have a trigger at that very instant | the part of the day counts, and the trigger | whole days count | |

@@ -316,8 +316,8 @@ def test_a_row_without_the_priors_scale_says_what_to_do(metric, reason):
     assert other.posterior is not None and "posterior_reason" not in other.extra
     with pytest.raises(incr.Unsupported) as raised:
         bayes.posterior(result, metric=row.metric)
-    assert raised.value.route and raised.value.reason != reason
-    assert incr.explain(reason)[1:].startswith(raised.value.reason[1:])
+    assert raised.value.route and raised.value.details["posterior_reason"] == reason
+    assert incr.explain(reason)
 
 
 def test_a_lift_that_no_float_holds_is_the_rows_reason():

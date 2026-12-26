@@ -390,8 +390,11 @@ def posterior(
     found = _posterior(row, declared)
     if isinstance(found, str):
         route = WAYS.get(found, "a row that has an effect")
-        reason = (OF_ROWS | REASONS).get(found, found)
-        refuse("unsupported", field="metric", value=row.metric, route=route, reason=reason)
+        why = {
+            "reason": (OF_ROWS | REASONS).get(found, found),
+            "details": {"posterior_reason": found},
+        }
+        refuse("unsupported", field="metric", value=row.metric, route=route, **why)
     return found
 
 

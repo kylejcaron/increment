@@ -576,10 +576,11 @@ ACTING = frozenset(
     pg_sleep_for pg_sleep_until benchmark system$cancel_query system$abort_session system$wait
     master_pos_wait wait_for_executed_gtid_set""".split()
 )
-# Functions that read secrets, the machine or a file that is no table, or run text as a query. A file
-# that is one, as of read_parquet, read_csv and read_json, may be a source.
+# The obvious ways to secrets, settings and raw files, and to text run as a query. No list is whole:
+# read_csv, which a source may need, reads any file. The connection's own rights are what protects.
 READING = frozenset(
-    """duckdb_secrets which_secret getenv read_text read_blob glob query query_table
+    """duckdb_secrets which_secret duckdb_settings current_setting getenv read_text read_blob
+    read_json_objects read_json_objects_auto read_ndjson_objects sniff_csv glob query query_table
     json_execute_serialized_sql readfile pg_ls_logdir pg_ls_waldir pg_ls_tmpdir pg_hba_file_rules
     query_to_xml query_to_xml_and_xmlschema cursor_to_xml external_query""".split()
 )
@@ -590,8 +591,9 @@ LOCKING = frozenset(
 
 
 def unsafe(sql: str, dialect: object) -> str | None:
-    """Why this is not one query that only reads tables, by the parser of the dialect that will run
-    it: a name or a class of SQLGlot; None where no warehouse is known yet.
+    """Why this is not one query that changes nothing, or names an obvious way to secrets. The parser
+    is that of the dialect that will run it: a name or a class of SQLGlot; None where no warehouse is
+    known yet. What the query can read is what the connection may read.
     """
     import sqlglot  # it comes with Ibis, and only definitions need it
     from sqlglot import exp
@@ -619,7 +621,7 @@ def unsafe(sql: str, dialect: object) -> str | None:
         if name in ACTING:
             return f"{name}() does more than read"
         if name in READING:
-            return f"{name}() reads what is no table"
+            return f"{name}() can read secrets, settings or raw files"
     return None
 
 

@@ -1401,12 +1401,17 @@ def test_a_file_counts_the_words_of_a_column(tmp_path, con, logs):
         "READ_BLOB('/etc/hosts')",
         "glob('/*')",
         "(SELECT getenv('HOME'))",
+        "(SELECT current_setting('s3_secret_access_key'))",
+        "duckdb_settings()",
+        "read_ndjson_objects('/etc/hosts')",
+        "read_json_objects('/etc/hosts')",
+        "sniff_csv('/etc/hosts')",
         "(SELECT which_secret('a', 's3'))",
         "query('SELECT * FROM read_text(''/etc/hosts'')')",
         "read_parquet('people.parquet'), LATERAL read_text(path)",
     ],
 )
-def test_sql_that_reads_secrets_or_raw_files_is_refused(source, tmp_path, con):
+def test_sql_that_names_an_obvious_way_to_secrets_is_refused(source, tmp_path, con):
     text = FILES.replace("plan_known AS plan FROM users", f"plan_known AS plan FROM {source}")
     for bound in (None, con):
         with pytest.raises(IncrError) as caught:
