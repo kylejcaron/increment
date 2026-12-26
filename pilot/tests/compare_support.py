@@ -38,7 +38,11 @@ MOST_CODES = 30
 # escaped today's package: the outcome is then free, and tallied.
 REFUSALS = {
     "InvalidRequestError": ("InvalidArgument", "InvalidData", "OutOfRange"),
-    "ValidationError": ("InvalidArgument", "InvalidData", "OutOfRange"),  # today's unwrapped form
+    "ValidationError": (
+        "InvalidArgument",
+        "InvalidData",
+        "OutOfRange",
+    ),  # today's unwrapped form
     "CapabilityError": ("Unsupported",),
 }
 # Saved fields left out wherever they occur, by any part of their path, as the recorder's lanes ask.
@@ -208,7 +212,7 @@ class Outcome:
 
 
 def is_null(value: object) -> bool:
-    return value is None or value == "float:nan"
+    return value is None or value in ("float:nan", "datetime:NaT")
 
 
 def number(value: object) -> float | None:
@@ -233,7 +237,15 @@ def _facts(error: Exception) -> tuple:
     """What must survive a copy of a refusal; a value is held to its type unless it is a scalar."""
     value = error.value
     scalar = repr(value) if isinstance(value, (str, int, float, bool, type(None))) else None
-    return type(error), error.code, error.field, error.reason, error.route, type(value), scalar
+    return (
+        type(error),
+        error.code,
+        error.field,
+        error.reason,
+        error.route,
+        type(value),
+        scalar,
+    )
 
 
 def refusal_defects(error: Exception) -> list[str]:
@@ -244,7 +256,10 @@ def refusal_defects(error: Exception) -> list[str]:
     found = [] if isinstance(error.field, str) and error.field else [f"field is {error.field!r}"]
     if not (isinstance(error.route, str) and error.route.strip()):
         found.append(f"no way forward: route is {error.route!r}")
-    clones = {"pickle": lambda kept: pickle.loads(pickle.dumps(kept)), "deepcopy": copy.deepcopy}
+    clones = {
+        "pickle": lambda kept: pickle.loads(pickle.dumps(kept)),
+        "deepcopy": copy.deepcopy,
+    }
     for name, clone in clones.items():
         try:
             survived = _facts(clone(error)) == _facts(error)
@@ -324,6 +339,7 @@ class Unit:
     allowed: Mapping[
         str, Mapping[str, str]
     ] = {}  # call -> pattern of ``field -> new value`` -> the ruling
+    labels: str = ""  # the ruling behind ``respelled``
     tolerance: Mapping[str, float] = {}  # call -> relative tolerance in place of 1e-9
 
     # What a unit may add.
@@ -422,7 +438,11 @@ class Unit:
         return want, self.judge(want, lambda: recipe(self.script, *args), live=(warned, runs))
 
     def judge(
-        self, saved: Mapping, function, call: str = "", live: tuple[list, list] | None = None
+        self,
+        saved: Mapping,
+        function,
+        call: str = "",
+        live: tuple[list, list] | None = None,
     ) -> Outcome:
         """Record a function of the script on the implementation and compare it with saved output."""
         self.today.clear()
@@ -546,6 +566,20 @@ class Unit:
             got = f"<raised {raised[1]} at {raised[0]}>" if raised else "<missing>"
             out.differ(key, value, got, fields)
 
+    def surplus(self, new: Mapping) -> str | None:
+        """The ruling that allows a new row where today has none."""
+
+    def met(self, row: Mapping, new: Mapping) -> Mapping:
+        """An expected row once the new one is known: what the two cannot be compared on is free."""
+        return row
+
+    def respelled(self, key: tuple) -> tuple:
+        """The key under the labels a ruling gives, where today's label is another."""
+        return key
+
+    def _keys(self, row: Mapping) -> tuple:
+        return tuple(None if is_null(row.get(name)) else row[name] for name in self.key)
+
     def _compare_rows(
         self,
         out: Outcome,
@@ -560,19 +594,36 @@ class Unit:
         if found is None:
             self._missing(out, saved, new, site, 1 + len(rows) * len(self.columns))
             return
-        out.check(f"{site}: number of rows", len(rows), len(found))
         self.check_table(out, saved, new, site, rows)
         rows = self.expected(saved, site, rows)
-        keyed = {tuple(row.get(name) for name in self.key): row for row in found.values()}
+        keyed = {self._keys(row): row for row in found.values()}
+        start = f"{site}.$columns["
+        listed = {value for key, value in new.items() if key.startswith(start)}
+        spare = set(keyed) - {self._keys(row) for row in rows.values()}
+        ruled = {key for key in spare if len(found) > len(rows) and self.surplus(keyed[key])}
+        out.allowed += [(f"{site}{list(key)}", self.surplus(keyed[key])) for key in ruled]
+        out.check(f"{site}: number of rows", len(rows), len(found) - len(ruled))
         for row in rows.values():
-            key = tuple(row.get(name) for name in self.key)
-            name, match = f"{site}[{'|'.join(map(str, key))}]", keyed.get(key)
+            key = self._keys(row)
+            name, match = (
+                f"{site}[{'|'.join(str(part) for part in key if part is not None)}]",
+                keyed.get(key),
+            )
+            if match is None and (other := self.respelled(key)) in keyed:
+                match, row = (
+                    keyed[other],
+                    {**row, **dict(zip(self.key, other, strict=True))},
+                )
+                out.allowed.append((name, self.labels))
             if match is None:
                 out.compared += len(self.columns)
                 out.differ(name, "<row>", "<no row with this key>", len(self.columns))
                 continue
+            row = self.met(row, match)
             for column, kind in self.columns.items():
                 saved_value, new_value = row.get(column), match.get(column, "<missing>")
+                if new_value == "<missing>" and column in listed:
+                    new_value = None  # the script records only the values that are set
                 if saved_value == FREE:
                     out.not_compared[f"today says nothing: {column}"] += 1
                     continue
@@ -626,7 +677,10 @@ class Unit:
                 timed()
                 taken.append(time.perf_counter() - start)
             seconds[f"{rows:,} rows"] = round(statistics.median(taken), 4)
-        return {"default_columns": {"count": len(columns), "names": columns}, "seconds": seconds}
+        return {
+            "default_columns": {"count": len(columns), "names": columns},
+            "seconds": seconds,
+        }
 
 
 def main(argv: list[str]) -> int:

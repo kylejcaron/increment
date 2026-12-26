@@ -16,5 +16,6 @@ The rebuild gives today's numbers first. These changes alter a number, an interv
 | 10 | Days: list every calendar day; count a completed window from its last day; one rule for the arms in a primary's level | Each differs between paths or from the guide today | `days.py` |
 | 11 | Switchback planning: the coin's second tail; a search that says no when the answer is yes; unusable schedules counted as misses though the schedule tool redraws them | Plans come out too large, or are refused | switchback unit |
 | 12 | Sizes of conversions tested exactly | A planned size depends on where the search starts (223 per arm, although 218 and 221 also reach the target); at levels the exact test refuses, the size jumps to 688,692 with no warning | `exact_power.py` |
+| 13 | Trimmed weights: the error counts that the chances were fitted | Leave out one unit and the error takes the chances as known: intervals of `method="iptw"` cover 99.3% instead of 95%, with an error 1.4 times the spread of the estimates (1,000 units, 2,000 draws). `"aipw"` has no such problem | observational unit |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.

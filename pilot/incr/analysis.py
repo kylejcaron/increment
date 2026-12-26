@@ -2,25 +2,22 @@
 
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
-from typing import NoReturn
-
-from narwhals.dependencies import is_ibis_table
 
 from incr import _units, compare
-from incr.cells import Cell, Needs, Reading
+from incr.cells import Cell, Needs, Note, Reading, Row
 from incr.days import small_days, with_arms
 from incr.design import Randomized, Sequential
 from incr.errors import refuse
-from incr.metrics import Metric, written
+from incr.metrics import Metric
 from incr.plan import decide, settle
-from incr.reading import Summary, open_table, read, schema, summary_of
+from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms
 from incr.segments import small_segments
 from incr.spec import RELEASE, Spec
+from incr.summary import Summary
 
 PLAIN = ("randomized", "mean", "ratio", "conversion")  # the words the core itself serves
-NOT_YET = "this version does not do this yet"
 
 
 def analyze(  # noqa: PLR0913
@@ -43,6 +40,7 @@ def analyze(  # noqa: PLR0913
     segment_fdr: float | None = None,
     sequential: Sequential | None = None,
     previous: Result | None = None,
+    freeze: str | Sequence[str] = (),
 ) -> Result:
     """Compare every arm with control on each metric, and decide if the metrics have roles.
 
@@ -51,49 +49,78 @@ def analyze(  # noqa: PLR0913
     its steps or events, which may lie in a warehouse. The keywords are those of `Spec`, whose
     defaults they take: `arm` is the column of arms and `control` the arm the others are compared
     with. A `spec` holds them as one value; what it leaves out may be given.
+
+    With `sequential` a result is a look, and `previous` is the look before: it carries the plan, so
+    no spec or keyword is given beside it but `freeze`, the metrics that keep to its units.
     """
-    spec = _declared(
-        data,
-        spec,
-        metrics=metrics,
-        arm=arm,
-        control=control,
-        unit=unit,
-        by=by,
-        exposed=exposed,
-        date=date,
-        trend=trend,
-        design=design,
-        alpha=alpha,
-        alternative=alternative,
-        fdr=fdr,
-        segment_correction=segment_correction,
-        segment_fdr=segment_fdr,
-        sequential=sequential,
-    )
-    _check_served(data, spec, previous)
-    own_read = _units.find(spec.design.kind, "read")  # a schedule's table has a shape of its own
-    reading = own_read(data, spec, {}) if own_read else read(data, spec, _needs(data, spec))
-    cells = [cell for metric in reading.metrics for cell in _cells(reading, metric, spec)]
-    rows, sizes = settle(spec, cells), check_arms(reading.arms)
-    if reading.dates:
-        rows = with_arms(rows, reading, spec)
+    given = {
+        "metrics": metrics,
+        "arm": arm,
+        "control": control,
+        "unit": unit,
+        "by": by,
+        "exposed": exposed,
+        "date": date,
+        "trend": trend,
+        "design": design,
+        "alpha": alpha,
+        "alternative": alternative,
+        "fdr": fdr,
+        "segment_correction": segment_correction,
+        "segment_fdr": segment_fdr,
+        "sequential": sequential,
+    }
+    if previous is None and freeze:
+        reason = "it keeps metrics to the units an earlier look has read"
+        route = "previous=<the look before> or without freeze="
+        refuse("missing_option", field="previous", value=None, route=route, reason=reason)
+    spec = _declared(data, spec, **given) if previous is None else _planned(previous, spec, **given)
+    _check_kinds(spec)
+    reading = read(data, spec, needs_of(data, spec))
+    if spec.sequential is None:
+        (rows, notes), state = _rows(reading, spec), None
+    else:
+        before = None if previous is None else previous.look
+        frozen = (freeze,) if isinstance(freeze, str) else tuple(freeze)
+        rows, notes, state = _units.require("sequential", "look")(reading, spec, before, frozen)
+    sizes = check_arms(reading.arms)
     now = datetime.now(UTC).isoformat(timespec="seconds")
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
         spec=spec,
         decision=decide(spec, rows, sizes),
         sample_ratio=sizes,
-        notes=(
-            *reading.notes,
-            *(note for cell in cells for note in cell.notes),
-            *small_segments(rows),
-            *small_days(rows),
-        ),
+        notes=(*reading.notes, *notes, *small_segments(rows), *small_days(rows)),
         provenance={"release": RELEASE, "created": now, "source": reading.source},
         backend=reading.backend,
-        unfilled=_units.find(spec.design.kind, "unfilled") or (),
+        unfilled=_units.find(_lead(spec), "unfilled") or (),
+        look=state,
     )
+
+
+def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
+    """The rows of a table that is read once, and the notes on their estimates."""
+    of_design = _units.find(spec.design.kind, "cells")
+    cells = of_design(reading, None, spec) if of_design else []  # those about no metric
+    cells += [cell for metric in reading.metrics for cell in _cells(reading, metric, spec)]
+    if reading.dates and reading.segments:
+        cells = _by_series(cells, reading)
+    rows = settle(spec, cells)
+    if reading.dates:
+        rows = with_arms(rows, reading, spec)
+    notes: list[Note] = []
+    for note in (note for cell in cells for note in cell.notes):
+        # One about the whole result, such as who is compared, comes from each metric alike.
+        if note.metric is not None or note not in notes:
+            notes.append(note)
+    return rows, notes
+
+
+def _by_series(cells: list[Cell], reading: Reading) -> list[Cell]:
+    """Cells made a day at a time, in the order of a frame's keys: each segment's days together."""
+    metric = {one.name: at for at, one in enumerate(reading.metrics)}
+    segment = {one: at for at, one in enumerate(reading.segments)}
+    return sorted(cells, key=lambda c: (metric.get(c.key.metric, -1), segment[c.key.segment]))
 
 
 def summarize(
@@ -111,10 +138,8 @@ def summarize(
     experiment, even one without its control: summaries of different units add up.
     """
     spec = _declared(data, spec, **given)
-    if _units.find(spec.design.kind, "read"):
-        _not_yet("design", spec.design.kind, "incr.analyze(<the table>, design=<the schedule>)")
-    _check_served(data, spec)
-    return summary_of(data, spec, by)
+    _check_kinds(spec)
+    return summary_of(data, spec, by, needs_of(data, spec))
 
 
 def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
@@ -128,22 +153,40 @@ def _declared(data: object, spec: Spec | None, **given: object) -> Spec:
     return spec
 
 
+def _planned(previous: Result, spec: Spec | None, **given: object) -> Spec:
+    """The plan of the look before, which nothing given beside it may change."""
+    if not isinstance(previous, Result) or previous.look is None:
+        route = "previous=<the result of a call with sequential=, or incr.load(<its file>)>"
+        refuse("invalid_option", field="previous", value=previous, route=route)
+    for name, value in {"spec": spec, **given}.items():
+        if value is not None:
+            route, reason = f"without {name}=", "the look before carries the plan"
+            refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+    return previous.spec
+
+
+def _lead(spec: Spec) -> str:
+    """The word of the unit that leads: looks do, whatever the design."""
+    return spec.design.kind if spec.sequential is None else spec.sequential.kind
+
+
 def _unit(spec: Spec, metric: Metric) -> str | None:
-    """The word of the unit that estimates a metric: its design's, its kind's, then its
+    """The word of the unit that estimates a metric: the leading one's, its kind's, then its
     covariate's; None for the plain comparison.
     """
-    words = [spec.design.kind, metric.kind, *(["covariate"] if metric.adjusted else [])]
+    words = [_lead(spec), metric.kind, *(["covariate"] if metric.adjusted else [])]
     return next((word for word in words if word not in PLAIN), None)
 
 
-def _needs(data: object, spec: Spec) -> dict[str, Needs]:
+def needs_of(data: object, spec: Spec) -> dict[str, Needs]:
     """What the units ask the reader to collect, by metric."""
     served = [(metric, _unit(spec, metric)) for metric in spec.metrics or ()]
     asks = [(metric, _units.find(word, "needs")) for metric, word in served if word]
+    asks = [(metric, ask) for metric, ask in asks if ask]
     if not asks:
         return {}
-    known = {} if isinstance(data, Summary) else schema(open_table(data))
-    return {metric.name: ask(metric, spec, known) for metric, ask in asks if ask}
+    known = {} if isinstance(data, Summary) else schema(data)
+    return {metric.name: ask(metric, spec, known) for metric, ask in asks}
 
 
 def _cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
@@ -154,28 +197,14 @@ def _cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     return _units.require(word, "cells")(reading, metric, spec)
 
 
-def _check_served(data: object, spec: Spec, previous: object = None) -> None:
-    """Refuse, before any data is read, what no part of this version serves: the one place that does."""
-    if previous is not None:
-        _not_yet("previous", "a result", "without previous=")
-    if _units.find(spec.design.kind, "read"):
-        return  # it reads tables of its own, a warehouse's too, and its `check` has judged the rest
-    if is_ibis_table(data):
-        _not_yet("data", "an Ibis table", "data=<the table in memory, such as .to_polars()>")
-    if spec.sequential is not None:
-        _not_yet("sequential", spec.sequential, "without sequential=")
-    if _served_by_none(spec.design.kind):
-        _not_yet("design", spec.design.kind, "design=incr.Randomized(...)")
+def _check_kinds(spec: Spec) -> None:
+    """Refuse, before any data is read, a unit's value given where one of another unit belongs."""
+    kind = spec.design.kind
+    if kind not in PLAIN and _units.find(kind, "cells") is None:
+        route, reason = "design=incr.Randomized(...)", "it is no design"
+        refuse("invalid_option", field="design", value=kind, route=route, reason=reason)
     for metric in spec.metrics or ():
-        if _served_by_none(metric.kind):
-            _not_yet("metrics", metric.name, f"without {written(metric)}")
-        if metric.prior is not None:
-            _not_yet("prior", metric.prior, f"{written(metric)} without prior=")
-
-
-def _served_by_none(word: str) -> bool:
-    return word not in PLAIN and _units.find(word, "cells") is None
-
-
-def _not_yet(field: str, value: object, route: str) -> NoReturn:
-    refuse("unsupported", field=field, value=value, route=route, reason=NOT_YET)
+        if metric.prior is not None and _units.find(metric.prior.kind, "add") is None:
+            route = "prior=<a prior of incr.bayes> or without prior="
+            value, reason = metric.prior.kind, "it is no prior"
+            refuse("invalid_option", field="prior", value=value, route=route, reason=reason)

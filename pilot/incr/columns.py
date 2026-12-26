@@ -1,0 +1,127 @@
+"""One column of a table in memory, whichever library holds it: what it holds and its values.
+
+Section numbers are those of pilot/features/plain/method.md.
+"""
+
+import math
+from collections.abc import Sequence
+from numbers import Number
+
+import narwhals as nw
+import numpy as np
+
+from incr.design import in_order, label
+from incr.errors import SHOWN, hidden, refuse
+from incr.tables import BACKENDS
+
+RESERVED = ("(unassigned)", "(mixed assignment)")  # what counts of units beside the arms go by
+
+
+def open_table(data: object, field: str = "data") -> nw.DataFrame:
+    """The table behind narwhals, refused unless one of BACKENDS with a name for each column."""
+    try:
+        frame = nw.from_native(data, eager_only=True)
+    except nw.exceptions.DuplicateError:
+        route = f"{field}=<the table with a different name for every column>"
+        refuse("invalid_option", field=field, value=data, route=route)
+    except TypeError:
+        frame = None
+    if frame is None or str(frame.implementation) not in BACKENDS:
+        route = f"{field}=<a polars, pandas or pyarrow table in memory; .collect() a lazy one>"
+        refuse("invalid_option", field=field, value=data, allowed=BACKENDS, route=route)
+    return frame
+
+
+def missing(column: nw.Series) -> np.ndarray:
+    """Which cells of a column hold no value: null, or NaN, whichever its library keeps."""
+    return absent(column).to_numpy()
+
+
+def absent(column: nw.Series) -> nw.Series:
+    """The same as a column of its library."""
+    null = column.is_null()
+    return null | column.is_nan() if column.dtype.is_float() else null
+
+
+def holds(column: nw.Series) -> str | None:
+    """What a column holds, as a word of `cells.Schema`; None for lists and the like."""
+    kind = column.dtype
+    if kind.is_numeric() or missing(column).all():
+        return "number"
+    if kind == nw.Boolean:
+        return "boolean"
+    if kind.is_temporal():
+        return "time"
+    if kind == nw.Object:
+        cells = zip(column.to_list(), missing(column), strict=True)
+        values = [value for value, gone in cells if not gone]
+        if all(isinstance(x, Number) and not isinstance(x, bool) for x in values):
+            return "number"
+        return "category" if all(label(x) is not None for x in values) else None
+    return "category" if kind in (nw.String, nw.Categorical, nw.Enum) else None
+
+
+def read_numbers(column: nw.Series, role: str = "metrics") -> np.ndarray:
+    """A metric's column as floats, NaN where missing; text that spells a number is one (§1.3)."""
+    kind, gone = column.dtype, missing(column)
+    if kind.is_integer():  # past 2**53 pyarrow's own cast fails where the others round
+        return column.to_numpy().astype(np.float64)
+    if kind.is_numeric() or kind == nw.Boolean:
+        return column.cast(nw.Float64).to_numpy()
+    values = np.full(len(gone), math.nan)
+    if kind in (nw.String, nw.Object):
+        cells = zip(column.to_list(), gone, strict=True)
+        values = np.array([math.nan if absent else _spelled(cell) for cell, absent in cells])
+    if faults := int((np.isnan(values) & ~gone).sum()):
+        route = f"data=<the table with {column.name!r} cast to numbers>"
+        details = {"type": str(kind), "rows": faults}
+        refuse("not_numeric", field=role, value=column.name, route=route, details=details)
+    return values
+
+
+def _spelled(cell: object) -> float:
+    """The finite number a cell reads as, else NaN."""
+    try:
+        found = float(str(cell).strip())
+    except ValueError:
+        return math.nan
+    return found if math.isfinite(found) else math.nan
+
+
+def read_labels(column: nw.Series) -> dict[str, object]:
+    """Each label of a column of arms, as text and in order -> the value of the column that reads so."""
+    found: dict[str, object] = {}
+    values = column.filter(~absent(column)).unique().to_list()
+    for value in values:
+        text = label(value)
+        if text is None or text in found or text in RESERVED:
+            reason = "it is reserved" if text in RESERVED else "two values of the column read so"
+            route = f"data=<the table with other labels in {column.name!r}>"
+            text = text if len(values) <= SHOWN else hidden(text)
+            refuse("ambiguous_labels", field="arm", value=text, route=route, reason=reason)
+        found[text] = value
+    return {text: found[text] for text in in_order(found)}
+
+
+def places(column: nw.Series, values: Sequence) -> np.ndarray:
+    """Where each cell of a column without nulls stands among its distinct values."""
+    if not len(column):
+        return np.empty(0, dtype=np.int64)
+    return column.replace_strict(values, range(len(values)), return_dtype=nw.Int64).to_numpy()
+
+
+def numbered(column: nw.Series) -> np.ndarray:
+    """A number from 0 for each distinct value of a column without nulls."""
+    return places(column, column.unique().to_list())
+
+
+def as_labels(column: nw.Series) -> np.ndarray:
+    """A category's labels as text, None where missing."""
+    cells = as_values(column)
+    read_as = {value: label(value) for value in set(cells)}  # a label each, not one per unit
+    return np.array([read_as[cell] for cell in cells], dtype=object)
+
+
+def as_values(column: nw.Series) -> list:
+    """A column as Python values, None where missing."""
+    return [None if gone else x for x, gone in zip(column.to_list(), missing(column), strict=True)]

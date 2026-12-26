@@ -263,6 +263,34 @@ def test_a_unit_without_an_outcome_is_left_out_with_its_covariates():
             same(found, analyze(make("y", covariate=covariate), data=lost.drop_nulls("y")))
 
 
+# Days
+
+
+@pytest.mark.parametrize("covariate", ["x", "plan", ["x", "plan"]], ids=["one", "category", "both"])
+def test_a_window_of_days_is_adjusted_as_its_totals_are(covariate):
+    """The same rows as a table of each unit's total, or whether it came back, made by hand."""
+    days = pl.DataFrame({"day": range(4)})
+    table = TABLE.join(days, how="cross").with_columns(
+        enter=0, y=pl.col("y") * (1 + pl.col("day")), back=(pl.col("z") > 0.5 - pl.col("day"))
+    )
+    in_days = {"unit": "id", "date": "day", "exposed": "enter"}
+    whole = TABLE.with_columns(y=pl.col("y") * 3, back=(pl.col("z") > -1.5))
+    makes = (
+        (lambda **own: incr.mean("y", days=2, **own), lambda **own: incr.mean("y", **own)),
+        (
+            lambda **own: incr.retention("back", (1, 3), **own),
+            lambda **own: incr.conversion("back", **own),
+        ),
+    )
+    for window, total in makes:
+        found = analyze(window(covariate=covariate), data=table, **in_days)
+        same(found, analyze(total(covariate=covariate), data=whole))
+    for trend in ("daily", "cumulative"):
+        with pytest.raises(incr.Unsupported) as raised:
+            analyze(incr.mean("y", covariate=covariate), data=table, trend=trend, **in_days)
+        assert raised.value.field == "covariate" and raised.value.route
+
+
 # What costs a row
 
 
@@ -272,7 +300,7 @@ NEAR = TABLE.with_columns(w=pl.col("z") + 0.3 * pl.col("x") - 2.5)
 SPLIT = TABLE.with_columns(site=pl.col("arm").replace_strict({"c": 1.0, "a": 2.0, "b": 2.0}))
 FEWER = pl.int_range(pl.len()).is_in([0, 1, 2, 100, 101, 170])  # two or more, but one unit in "b"
 RARE = TABLE.with_columns(plan=pl.when(FEWER).then(pl.lit("few")).otherwise("plan"))
-MINUS = TABLE.with_columns(y=pl.when(pl.col("arm") == "b").then(-1.0 - pl.col("y")).otherwise("y"))
+MINUS = TABLE.with_columns(down=-pl.col("y"))
 LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w"))
 
 
@@ -290,7 +318,6 @@ LOW = TABLE.with_columns(w=pl.when(pl.col("arm") == "b").then(-1.0).otherwise("w
         (incr.ratio("y", "w", covariate=["x", "plan"]), NEAR, ["unreliable_lift"] * 2),
         (incr.mean("y", covariate=["x", "site"]), SPLIT, ["redundant_covariates"] * 2),
         (incr.mean("y", covariate="plan"), RARE, ["rare_category"] * 2),
-        (incr.ratio("y", "w", covariate=["x", "z"]), MINUS, [None, "nonpositive_mean"]),
     ],
 )
 def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, data, reasons):
@@ -301,19 +328,52 @@ def test_a_row_that_cannot_be_adjusted_says_why_and_the_others_stand(metric, dat
     assert "u7" not in repr(result)  # nor does a note print what a column holds
 
 
+@pytest.mark.parametrize("half", [32, 64])
+def test_a_denominator_that_adjusting_takes_to_nothing_is_zero(half):
+    """Worked by hand: the slope is 1, and the treated denominator is `x` less the common mean, 2.
+
+    What the regression leaves of it is rounding, of one sign with 32 units and the other with 64.
+    """
+    x = np.concatenate([np.tile([-1.0, 1.0], half), np.tile([3.0, 5.0], half)])
+    treated = np.repeat([False, True], 2 * half)
+    data = pl.DataFrame({"arm": np.where(treated, "a", "c"), "x": x, "y": 20.0 + x + x % 3})
+    data = data.with_columns(w=np.where(treated, x - 2.0, x + 16.0))
+    for rule in ("refuse", "indicator"):  # one number, and the regression
+        metric = incr.ratio("y", "w", covariate="x", covariate_missing=rule)
+        (row,) = analyze(metric, data=data).rows
+        assert (row.reason, row.diff) == ("zero_denominator", None)
+
+
 def test_a_secondary_that_cannot_be_adjusted_stays_in_its_family():
     lost = incr.mean("y", covariate="flat", name="lost", role="secondary")
     result = analyze(incr.mean("y", covariate="x", role="secondary"), lost)
     assert [row.selected for row in result.rows] == [True, False, None, None]
 
 
-def test_a_mean_that_adjusting_takes_below_zero_leaves_the_difference():
+@pytest.mark.parametrize("covariate", ["x", ["x", "z"]], ids=["one", "several"])
+def test_a_mean_that_adjusting_takes_below_zero_leaves_the_difference(covariate):
     moved = TABLE.with_columns(y=pl.col("y") - 13.9)
-    for covariate in ("x", ["x", "z"]):
-        row = analyze(incr.mean("y", covariate=covariate), data=moved).rows[1]
-        whole = analyze(incr.mean("y", covariate=covariate)).rows[1]
-        assert (row.lift, row.reason, row.scale) == (None, "nonpositive_mean", "diff")
-        assert row.diff_upper == close(whole.diff_upper, 1e-9)
+    row = analyze(incr.mean("y", covariate=covariate), data=moved).rows[1]
+    whole = analyze(incr.mean("y", covariate=covariate)).rows[1]
+    assert (row.lift, row.reason, row.scale) == (None, "nonpositive_mean", "diff")
+    assert row.diff_upper == close(whole.diff_upper, 1e-9)
+    # Turned round, a ratio's difference is the same with the other sign, and so is its test.
+    row = analyze(incr.ratio("down", "w", covariate=covariate), data=MINUS).rows[1]
+    whole = analyze(incr.ratio("y", "w", covariate=covariate)).rows[1]
+    assert (row.lift, row.reason, row.scale) == (None, "nonpositive_mean", "diff")
+    assert [row.diff, row.diff_lower] == close([-whole.diff, -whole.diff_upper], 1e-9)
+    assert row.p_value is not None and row.finding != "unavailable"
+
+
+@pytest.mark.parametrize("covariate", ["x", ["x", "z"]], ids=["one", "several"])
+def test_so_it_does_by_segment(covariate):
+    metric = incr.ratio("down", "w", covariate=covariate)
+    split = analyze(metric, data=MINUS, by="where", segment_correction="none")
+    alone = analyze(metric, data=MINUS.filter(pl.col("where") == "eu"))
+    rows = [row for row in split.rows if row.segment == "eu"]
+    assert [row.reason for row in rows] == ["nonpositive_mean"] * 2
+    assert [row.diff_lower for row in rows] == close([row.diff_lower for row in alone.rows], 1e-9)
+    assert [row.p_value for row in rows] == close([row.p_value for row in alone.rows], 1e-9)
 
 
 # Notes and refusals

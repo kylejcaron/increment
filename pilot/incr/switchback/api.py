@@ -1,238 +1,202 @@
-"""The public calls of switchback analysis: analyze, diagnose, draw_schedule, and the Result."""
+"""What the core calls of a switchback: its rules on a spec, reader, cells, sizing and loader."""
 
-import warnings
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field, fields
-from importlib.util import find_spec
-from typing import get_args
+from collections.abc import Iterable, Mapping
+from functools import partial
 
-import narwhals as nw
+from narwhals.dependencies import is_ibis_table
 
-from incr.errors import check_choice
-from incr.reading import BACKENDS
-from incr.switchback import declare, row
-from incr.switchback.declare import SwitchbackObservationSchedule, no
-from incr.switchback.panel import declared, eager, forecasts, panel
-from incr.switchback.schedule import Diagnostic, admit, check_cycles, diagnostic, draw
-from incr.switchback.types import DEFAULT, FULL, Panel, Procedure, Row
+from incr.cells import Arms, Cell, Key, Needs, Reading
+from incr.columns import open_table
+from incr.metrics import Metric, written
+from incr.numerics import nearest
+from incr.plan import first_test
+from incr.spec import Spec
+from incr.switchback import row, schedule
+from incr.switchback.estimate import estimate
+from incr.switchback.panel import read_panel, with_forecasts
+from incr.switchback.schedule import Schedule, admit, counts, windows
+from incr.switchback.types import Estimate, Panel, refuse
 
-COLUMNS = {"default": DEFAULT, "full": FULL}
-KINDS = {float: nw.Float64, int: nw.Int64, str: nw.String, bool: nw.Boolean}
-# The type of each column: the one type its Row field holds besides None.
-TYPES = {column.name: KINDS[(get_args(column.type) or [column.type])[0]] for column in fields(Row)}
-ROLES = ("unit", "cycle", "period", "group")
-PLAN = ("alpha", "alternative", "primary", "secondaries", "guardrails")
+# Columns of a default frame that no switchback ever fills (API.md journey 6).
+unfilled = ("treatment",)
+
+# Keywords of `analyze` that ask for an analysis no switchback has.
+UNUSED = ("by", "exposed", "date", "trend", "sequential", "segment_correction", "segment_fdr")
+OPTIONS = {"covariate_missing": "refuse", "prior": None, "days": None, "cap": None, "floor": None}
+OPTIONS |= {"method": None, "margin_lift": None}
 
 
-@dataclass(frozen=True, slots=True)
-class Result:
-    """The rows of a switchback analysis: one per metric and treatment arm.
+def check(spec: Spec) -> None:
+    """Refuse what a switchback does not combine with, before any data is read (§6)."""
+    for name in UNUSED:
+        value = getattr(spec, name)
+        if value is not None:
+            reason = "a switchback is analysed once, as a whole"
+            shown = value if isinstance(value, str | float) else getattr(value, "kind", None)
+            refuse("unsupported", field=name, value=shown, route=f"without {name}=", reason=reason)
+    for metric in spec.metrics or ():
+        _check_metric(metric, spec.design)
 
-    `advisories` says which references the tests rest on that are approximations: a tuple of
-    mappings with "code", "reference" and "message".
+
+def _check_metric(metric: Metric, design: Schedule) -> None:
+    call = written(metric)
+    if metric.kind not in ("mean", "conversion", "ratio") or metric.band is not None:
+        reason = "a switchback compares means, conversions and ratios"
+        refuse(
+            "unsupported",
+            field="metrics",
+            value=metric.name,
+            route=f"without {call}",
+            reason=reason,
+        )
+    for name, unset in OPTIONS.items():
+        if (value := getattr(metric, name)) != unset:
+            reason = "a switchback has no estimate with it"
+            route = f"{call} without {name}="
+            if name == "margin_lift":
+                route = (
+                    written(metric, "margin_diff=<a loss in its units>") + " without margin_lift="
+                )
+                reason = "a switchback is tested on the difference"
+            shown = getattr(value, "kind", value)
+            refuse("unsupported", field=name, value=shown, route=route, reason=reason)
+    if metric.role == "secondary":
+        reason = "a switchback selects no metrics together"
+        route = f"{call} without role=, or as a primary"
+        refuse("unsupported", field="role", value=metric.role, route=route, reason=reason)
+    if metric.adjusted and (metric.kind != "mean" or len(metric.covariates) > 1):
+        reason = "a forecast adjusts a mean, one forecast each"
+        value, route = ", ".join(metric.covariates), f"{call} without covariate="
+        refuse("unsupported", field="covariate", value=value, route=route, reason=reason)
+    if metric.kind == "ratio" and metric.outcome == metric.denominator:
+        reason, route = (
+            "a column over itself is always 1",
+            written(metric, other=metric.denominator),
+        )
+        refuse(
+            "conflicting_option", field="metrics", value=metric.outcome, route=route, reason=reason
+        )
+    _check_missing(metric, design)
+    used = {design.unit: "unit", design.arm: "arm"}
+    used |= {design.time: "time"} if design.time else {v: k for k, v in design.places().items()}
+    for column in metric.columns:
+        if column in used:
+            reason, route = f"it is the {used[column]} column", written(metric, other=column)
+            refuse("conflicting_option", field="metrics", value=column, route=route, reason=reason)
+
+
+def _check_missing(metric: Metric, design: Schedule) -> None:
+    """An absent row can mean zero only where a log says that its period was run (§7)."""
+    call, code = f"{written(metric)} without missing=", "unsupported"
+    if metric.missing == "skip":
+        reason = "a period cannot be left out of a schedule"
+        refuse(code, field="missing", value="skip", route=call, reason=reason)
+    if metric.missing == "zero" and (metric.kind == "ratio" or design.log is design.arms is None):
+        reason = "without a log an absent row may be a period that was not run"
+        if metric.kind == "ratio":
+            reason = "a denominator is never taken to be zero"
+        refuse(code, field="missing", value="zero", route=call, reason=reason)
+
+
+def panel_of(data: object, design: Schedule, metrics: Iterable[Metric]) -> Panel:
+    """The data as a Panel, without forecasts, from memory or from a warehouse."""
+    if design.remote or is_ibis_table(data):
+        from incr.switchback.warehouse import query_panel  # Ibis takes most of a second to load
+
+        return query_panel(data, design, metrics)
+    return read_panel(data, design, metrics)
+
+
+def reduced(data: object, metric: Metric, spec: Spec) -> Panel:
+    """A pilot reduced to one metric's exact period values, after every refusal of its data."""
+    return _admitted(data, spec, (metric,))
+
+
+def _admitted(data: object, spec: Spec, metrics: tuple[Metric, ...]) -> Panel:
+    spec.names()  # refuses a column declared twice, or a call without a metric
+    panel = panel_of(data, spec.design, metrics)
+    admit(panel)
+    return panel if is_ibis_table(data) else with_forecasts(panel, data, spec.design)
+
+
+def read(data: object, spec: Spec, needs: Mapping[str, Needs]) -> Reading:
+    """The table on its schedule, with every estimate made: a number no float holds is refused
+    here, before any test.
     """
-
-    rows: tuple[Row, ...]
-    backend: str | None = None
-    advisories: tuple[Mapping[str, str], ...] = field(default=(), hash=False)  # mappings: no hash
-
-    def __iter__(self) -> Iterator[Row]:
-        """The rows in order."""
-        return iter(self.rows)
-
-    def __len__(self) -> int:
-        """The number of rows."""
-        return len(self.rows)
-
-    def to_dicts(self, detail: str = "default") -> list[dict]:
-        """One dictionary per row, keyed by column name; detail is "default" or "full"."""
-        check_choice("detail", detail, tuple(COLUMNS))
-        return [{name: getattr(made, name) for name in COLUMNS[detail]} for made in self.rows]
-
-    def to_frame(self, detail: str = "default", backend: str | None = None) -> object:
-        """A dataframe of the rows, in the analyzed data's library unless a backend is named."""
-        rows = self.to_dicts(detail)
-        backend = backend or self.backend or next(filter(find_spec, BACKENDS), None)
-        check_choice("backend", backend, BACKENDS)
-        columns = {name: [made[name] for made in rows] for name in COLUMNS[detail]}
-        # pandas holds a null in an integer or boolean column only untyped: those stay as built.
-        typed = [
-            nw.col(name).cast(TYPES[name])
-            for name, values in columns.items()
-            if backend != "pandas" or None not in values
-        ]
-        return nw.from_dict(columns, backend=backend).with_columns(typed).to_native()
-
-
-def _analysis(given: Mapping[str, object]) -> tuple[Panel, dict[str, Procedure], dict]:
-    """The admitted panel of a call's keywords, its procedures and its estimates.
-
-    A drawn schedule supplies an omitted assignment, identification or column name; a
-    declaration passed beside it must equal the one it was drawn under. Refusals come in
-    today's order: the declarations, the metrics, the references and the plan before any row is
-    read; then the data, the roster and the realized schedule; the forecast table; and last the
-    estimates, so `diagnose` refuses a number that cannot be held as `analyze` does.
-    """
-    log, given = given["schedule"], dict(given)
-    if log is not None and not isinstance(log, SwitchbackObservationSchedule):
-        route = "pass a SwitchbackObservationSchedule, or the schedule draw_schedule returned"
-        no("observation_schedule", "schedule", log, "the schedule is not a schedule log", route)
-    for name in ("assignment", "identification"):
-        drawn = getattr(log, name, None)
-        if given[name] is None and drawn is None:
-            no(name, name, None, f"the {name} is not declared", "pass it, or a drawn schedule")
-        if drawn is not None and given[name] not in (None, drawn):
-            reason = f"the {name} differs from the one the schedule was drawn under"
-            no("observation_schedule", name, given[name], reason, "omit it, or pass the drawn one")
-        given[name] = given[name] or drawn
-    declare.declared(given["assignment"], given["identification"])
-    drawn = dict(zip(ROLES, getattr(log, "columns", None) or (), strict=False))
-    if given["assignment"].sequence.scheme == "bernoulli_window":
-        drawn.pop("period", None)  # a window is its own period unless a period column is named
-    for name in ROLES:
-        given[name] = given[name] or drawn.get(name)
-        if given[name] is None and name != "period":
-            reason = f"the {name} column is not named"
-            no("columns", name, None, reason, f"pass {name}=<column>, or a drawn schedule")
-    plan = {name: given.pop(name, None) for name in PLAN}
-    plan["alpha"], guards = declare.spelled(plan["alpha"]), plan["guardrails"]
-    if isinstance(guards, list | tuple):  # a margin written as text or a decimal is its number
-        plan["guardrails"] = [
-            {**entry, "margin_abs": declare.spelled(entry["margin_abs"])}
-            if isinstance(entry, Mapping) and "margin_abs" in entry
-            else entry
-            for entry in guards
-        ]
-    frame, table = given.pop("frame"), given.pop("pre_assignment_forecasts")
-    references, metrics = given.pop("contrast_references"), given.pop("metrics")
-    eager(frame, "frame")
-    early, specs = declared(**given, metrics=metrics, forecasts=table is not None)
-    procedures = row.procedures(early, **plan, references=declare.references(references))
-    data = panel(frame, specs, **given, on_cycles=lambda cycles: check_cycles(procedures, cycles))
-    admit(data, procedures)
-    keys = {name: given[name] for name in ("unit", "cycle", "period")}
-    data = forecasts(data, table, **keys)
-    return data, procedures, row.estimates(data, procedures)
-
-
-def analyze(  # noqa: PLR0913
-    frame: object,
-    *,
-    unit: str | None = None,
-    cycle: str | None = None,
-    group: str | None = None,
-    period: str | None = None,
-    step: str | None = None,
-    timestamp: str | None = None,
-    assignment: object = None,
-    identification: object = None,
-    metrics: object,
-    contrast_references: Mapping[str, object] | None = None,
-    schedule: SwitchbackObservationSchedule | None = None,
-    pre_assignment_forecasts: object = None,
-    alpha: float | None = None,
-    alternative: str | None = None,
-    primary: object = None,
-    secondaries: object = None,
-    guardrails: object = None,
-) -> Result:
-    """Analyse a switchback panel: one row per metric and treatment arm.
-
-    `frame` holds one row per unit, cycle, period and step (or timestamped events under a
-    calendar) with the arm and the outcome columns. A schedule from `draw_schedule` supplies
-    the assignment, the identification and the unit, cycle, period and group columns when
-    they are omitted. The last five keywords are the plan; with none of them every metric is
-    tested two-sided at 0.05.
-    """
-    rows = row.rows(*_analysis(locals()))
-    advisories, notes = row.reliability_notes(rows)
-    for note in notes:
-        warnings.warn(note, stacklevel=2)
-    library = eager(frame, "frame").implementation.name.lower()
-    return Result(rows, library if library in BACKENDS else None, advisories)
-
-
-def diagnose(  # noqa: PLR0913
-    frame: object,
-    *,
-    unit: str | None = None,
-    cycle: str | None = None,
-    group: str | None = None,
-    period: str | None = None,
-    step: str | None = None,
-    timestamp: str | None = None,
-    assignment: object = None,
-    identification: object = None,
-    metrics: object,
-    contrast_references: Mapping[str, object] | None = None,
-    schedule: SwitchbackObservationSchedule | None = None,
-    pre_assignment_forecasts: object = None,
-) -> Diagnostic:
-    """The assignment diagnostic of a panel `analyze` would admit: what the schedule realized."""
-    return diagnostic(_analysis(locals())[0])
-
-
-def draw_schedule(
-    assignment: object,
-    identification: object,
-    *,
-    units: object,
-    cycles: int,
-    seed: int,
-    unit: str = "unit",
-    cycle: str = "cycle",
-    period: str = "period",
-    group: str = "group",
-    complete_event_metrics: object = (),
-    backend: str | None = None,
-) -> SwitchbackObservationSchedule:
-    """Draw the arm of every unit, cycle and period from the seed, as a schedule log.
-
-    The draw depends only on the seed, the roster and the declared design. The log has one row
-    per unit, cycle and period under the given column names, then `draw_seed` and
-    `draw_procedure`, and on a calendar `period_start` and `period_end`.
-    """
-    law = declare.law(assignment, identification)
-    names, taken = (unit, cycle, period, group), {"draw_seed", "draw_procedure"}
-    taken |= {"period_start", "period_end"} if assignment.calendar else set()
-    text = all(isinstance(name, str) and name for name in names)
-    if not text or len(set(names)) != 4 or taken & set(names):
-        reason = f"the four column names must be distinct text other than {sorted(taken)}"
-        no("observation_schedule", "columns", names, reason, "rename the columns")
-    complete = declare.names(complete_event_metrics, "complete_event_metrics", required=False)
-    backend = backend or next(filter(find_spec, BACKENDS), None)
-    check_choice("backend", backend, BACKENDS)
-    drawn = draw(law, units, cycles, seed)
-    cells = [
-        (label, c, at, arm)
-        for label, by_cycle in zip(drawn.units, drawn.labels, strict=True)
-        for c, arms in enumerate(by_cycle)
-        for at, arm in enumerate(arms)
-    ]
-    columns = dict(zip(names, map(list, zip(*cells, strict=True)), strict=True))
-    columns |= {
-        "draw_seed": [int(seed)] * len(cells),
-        "draw_procedure": [drawn.procedure] * len(cells),
+    panel = _admitted(data, spec, spec.metrics)
+    law = panel.law
+    found = {
+        (m.name, arm): estimate(panel, m, arm) for m in panel.measures for arm in law.treatments
     }
-    kinds = [nw.String, nw.Int64, nw.Int64, nw.String, nw.Int64, nw.String]
-    if assignment.calendar:
-        declare.horizon(assignment, cycles)
-        span = assignment.calendar.step * assignment.window.steps_per_period
-        starts = [
-            assignment.calendar.start + span * (c * law.periods + at) for _, c, at, _ in cells
-        ]
-        columns |= {"period_start": starts, "period_end": [start + span for start in starts]}
-        kinds += [nw.Datetime("us", "UTC")] * 2
-    log = nw.from_dict(columns, schema=dict(zip(columns, kinds, strict=True)), backend=backend)
-    return SwitchbackObservationSchedule(
-        assignments=log.to_native(),
-        units=drawn.units,
-        cycles=cycles,
-        complete_event_metrics=complete,
-        draw_attempts=drawn.attempts,
-        assignment=assignment,
-        identification=identification,
-        seed=int(seed),
-        procedure=drawn.procedure,
-        columns=names,
+    tested: dict[str, set[str]] = {}
+    for metric in spec.metrics:
+        test = first_test(metric, spec, len(law.treatments))
+        for arm in law.treatments:
+            if row.untested(found[metric.name, arm], test) is None:
+                tested.setdefault(arm, set()).add(found[metric.name, arm].method)
+    remote = is_ibis_table(data)
+    return Reading(
+        metrics=spec.metrics,
+        control=law.control,
+        arms=_arms(panel),
+        moments={},
+        notes=row.notes(panel, tested),
+        backend=None if remote else str(open_table(data).implementation),
+        source=panel.source,
+        payload=(panel, found),
     )
+
+
+def _arms(panel: Panel) -> Arms:
+    """What the arm-size check reads: only a coin leaves the number of windows to chance."""
+    law = panel.law
+    names = (law.control, *law.treatments)
+    sizes = {arm: windows(panel, arm)[: 1 if law.shared else None] for arm in names}
+    held = {arm: int(size.sum()) for arm, size in sizes.items()}
+    if not law.coin:
+        return Arms(held, unchecked="fixed_by_design")
+    return Arms(
+        held,
+        shares={law.control: law.control_chance, **law.probability_treated},
+        scheme="independent",
+    )
+
+
+def cells(reading: Reading, metric: Metric | None, spec: Spec) -> list[Cell]:
+    """A metric's comparison of every treatment arm with control; none belongs to the whole call."""
+    if metric is None:
+        return []
+    panel, estimates = reading.payload
+    (measure,) = (one for one in panel.measures if one.name == metric.name)
+    found = []
+    for arm in panel.law.treatments:
+        one = estimates[metric.name, arm]
+        lacks = [name for name in (panel.law.control, arm) if name in measure.unobserved]
+        notes = tuple(row.gap_note(metric.name, name, measure.unobserved[name]) for name in lacks)
+        cut = partial(row.cut, Key(metric.name, arm), one, _level(one), counts(panel, arm))
+        found.append(Cell(Key(metric.name, arm), cut, notes=notes))
+    return found
+
+
+def _level(found: Estimate) -> float | None:
+    """Control's average, where the estimate comes with one that a float holds."""
+    return None if found.control is None or found.point is None else nearest(found.control.level)
+
+
+def baseline(data: object, metric: Metric, spec: Spec) -> object:
+    """A pilot on a schedule as what sizing plans from."""
+    from incr.switchback import planning  # an analysis does not load the solvers
+
+    return planning.baseline(data, metric, spec)
+
+
+def solve(request: object) -> object:
+    """The size, the power or the smallest effect of a switchback."""
+    from incr.switchback import planning
+
+    return planning.solve(request)
+
+
+def load(saved: Mapping[str, object]) -> Schedule:
+    """A schedule inside a saved spec or result."""
+    return schedule.from_dict(saved)

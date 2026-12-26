@@ -1,31 +1,55 @@
-"""One case per compared call of the saved plain reference, run on the implementation.
+"""One case per compared call of the saved references that are judged by the plain adapter.
 
-The implementation is ``incr``, or the module named by ``INCR_IMPL_plain``; ``plain_support``
-holds the translation and ``compare_support`` the rules.
+The implementation is ``incr``, or the module named by ``INCR_IMPL_<unit>``; ``plain_support``
+holds the translation, each other unit's ``_support`` where its script differs, and
+``compare_support`` the rules.
 """
 
 import pytest
 
 from . import compare_support as shared
-from .plain_support import UNIT
+from . import (
+    conversion_exact_support,
+    decisions_support,
+    plain_support,
+    quantile_support,
+    switchback_support,
+    winsor_support,
+)
+
+UNITS = {
+    module.UNIT.name: module.UNIT
+    for module in (
+        plain_support,
+        decisions_support,
+        winsor_support,
+        conversion_exact_support,
+        quantile_support,
+        switchback_support,
+    )
+}
 
 
-def _reference():
+def _reference(name):
     try:
-        return UNIT.reference()
+        return UNITS[name].reference()
     except RuntimeError as error:
         raise pytest.fail.Exception(str(error), pytrace=False) from None
 
 
-def test_refusals_use_few_codes():
-    reference = _reference()
+@pytest.mark.parametrize("name", UNITS)
+def test_refusals_use_few_codes(name):
+    reference = _reference(name)
     codes = set().union(*(reference.run(call).codes for call in reference.compared_calls()))
     assert len(codes) <= shared.MOST_CODES, sorted(codes)
 
 
-@pytest.mark.parametrize("call", UNIT.compared_calls())
-def test_call_matches_saved_reference(call):
-    outcome = _reference().run(call)
+@pytest.mark.parametrize(
+    ("name", "call"),
+    [(name, call) for name, unit in UNITS.items() for call in unit.compared_calls()],
+)
+def test_call_matches_saved_reference(name, call):
+    outcome = _reference(name).run(call)
     if outcome.mismatches:
-        differ = f"{call}: {outcome.mismatched} of {outcome.compared} compared fields differ"
+        differ = f"{name} {call}: {outcome.mismatched} of {outcome.compared} compared fields differ"
         pytest.fail(f"{differ}\n{outcome.failure()}", pytrace=False)

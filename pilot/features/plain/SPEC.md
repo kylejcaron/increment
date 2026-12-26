@@ -44,7 +44,7 @@ A seeded batch of random inputs runs through both packages by the same rules: ev
 | Part | Files | Waits for |
 |---|---|---|
 | contract | `cells`, `errors`, `metrics`, `design`, `spec`, `numerics`, `_units` | done |
-| reading | `reading.py` | contract |
+| reading | `reading.py`, `unit_table.py`, `table_checks.py`, `columns.py`, `summary.py` | contract |
 | compare | `compare.py` | contract |
 | plan | `plan.py`, `sample_ratio.py` | contract; the `decisions` note |
 | exact | `exact.py` | contract; the `conversion_exact` note |

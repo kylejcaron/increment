@@ -1,15 +1,16 @@
 """The plan: which test each cell gets, what is selected together, and the one decision.
 
-It alone knows about levels, and it never sees data. Section numbers are those of
+It alone sets levels (`cells.Test` says what one means), and it never sees data. Section numbers are those of
 pilot/features/decisions/method.md.
 """
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from fractions import Fraction
 
-from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Cell, Key, Row, Test
+from incr import _units
+from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Cell, Decision, Key, Row, Test
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.numerics import down, p_value
@@ -17,29 +18,6 @@ from incr.sample_ratio import UNDECLARED, SampleRatio
 from incr.spec import GOOD, Spec
 
 EXACT = frozenset({"exact", "score"})  # the methods of a row whose test is the finite-sample one
-
-# The codes behind a verdict: the words of `Decision.reasons`.
-DECISION_REASONS = {
-    "incomplete_scope": "rows by segment or by day are for reading; the call without them decides",
-    "primary_unavailable": "no primary is declared, or a primary's row has no test",
-    "primary_inconclusive": "a primary is not shown to differ, or to stay within its margin",
-    "primary_worse": "a primary moved the wrong way",
-    "direction_not_established": "a primary differs, and which way is not settled",
-    "direction_unspecified": "a two-sided primary differs, and does not say which way is better",
-    "guardrail_unavailable": "a guardrail's row has no test",
-    "guardrail_inconclusive": "a guardrail is not shown to stay within its margin",
-    "allocation_mismatch": "the arm sizes do not fit the planned shares",
-    "allocation_not_declared": "the arm sizes need allocation= and scheme='independent'",
-    "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
-}
-
-
-@dataclass(frozen=True, slots=True)
-class Decision:
-    """The experiment's verdict, and the codes behind it."""
-
-    verdict: str  # "pass", "block" or "not_evaluated"
-    reasons: tuple[str, ...] = ()  # words of DECISION_REASONS, in alphabetical order
 
 
 # Levels and sides (§2.3, §3.1, §3.2)
@@ -51,16 +29,17 @@ def first_test(metric: Metric, spec: Spec, arms: int = 1, cells: int = 1) -> Tes
     Primaries share the level among themselves and over `arms`, the treatment arms with units;
     `cells` is what a Bonferroni correction over segments divides any level by.
     """
-    whole_level = _by_segment(spec)
-    if metric.role == "primary" and not whole_level:
+    # Days and looks by segment keep the roles' own levels.
+    by_segment = spec.by is not None and spec.trend is None and spec.sequential is None
+    if metric.role == "primary" and not by_segment:
         cells *= arms * sum(one.role == "primary" for one in spec.metrics)
     level = _part("alpha", spec.alpha, 1, cells)
-    if whole_level:
+    if by_segment:
         together = spec.segment_rule[0] == "fdr"
     else:
         together = metric.role == "secondary" and spec.trend is None
     use = "member" if together else "alone"
-    if whole_level and spec.design.kind == "encouragement":
+    if by_segment and spec.design.kind == "encouragement":
         return Test(level, use=use)  # today neither sides nor margins there (encouragement §2.5)
     scale = "diff" if metric.margin_lift is None else "lift"
     margin = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
@@ -86,11 +65,6 @@ def planned_test(metric: Metric, spec: Spec, arms: int = 1) -> Test:
     if spec.sequential is not None:
         level = min(level, spec.alpha)
     return replace(test, level=level, use="alone")
-
-
-def _by_segment(spec: Spec) -> bool:
-    """Whether rows are split by segment alone; days and looks keep the roles' own levels."""
-    return spec.by is not None and spec.trend is None and spec.sequential is None
 
 
 def _part(field: str, level: float, times: int, over: int) -> float:
@@ -164,9 +138,9 @@ def _families(
     spec: Spec, metrics: Mapping[str, Metric], cells: Iterable[Cell]
 ) -> list[tuple[list[Cell], float, str]]:
     """The cells selected together, with the rate and the option that set it."""
-    members = [cell for cell in cells if cell.family == "member"]
     if spec.trend is not None:
         return []
+    members = [cell for cell in cells if cell.family == "member"]
     if spec.by is None:
         seconds = [cell for cell in members if metrics[cell.key.metric].role == "secondary"]
         return [([cell for cell in seconds if cell.reason != "no_units"], spec.fdr, "fdr")]
@@ -181,7 +155,7 @@ def _families(
     return [(declared, rate, "segment_fdr"), (others, rate, "segment_fdr")]
 
 
-def _compared(row: Row, metric: Metric, test: Test, *, by_segment: bool) -> float | None:
+def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:
     """The p-value a member is selected by; None when it is surely not selected."""
     if row.p_value is not None:
         return row.p_value
@@ -190,23 +164,12 @@ def _compared(row: Row, metric: Metric, test: Test, *, by_segment: bool) -> floa
     hidden = test.scale == "diff" and row.clusters is not None
     if hidden and row.diff.se:
         return p_value((row.diff.point - test.null) / row.diff.se, row.diff.df, test.side)
-    if not by_segment and (hidden or row.reason not in NEVER_SELECTED):
+    if spec.by is None and (hidden or row.reason not in NEVER_SELECTED):
         reason = f"it is selected with others and has no p-value: {REASONS.get(row.reason)}"
         route = f"{written(metric)} without role= or metrics=<the list without it>"
         value = metric.name
         refuse("incomplete_family", field="metrics", value=value, route=route, reason=reason)
     return None
-
-
-def _first_cut(spec: Spec, cell: Cell, test: Test) -> Row:
-    """The cell's row under its first test."""
-    row = cell.cut(test)
-    # Today a segment where an arm's mean is not positive shows no number, not even the difference,
-    # and is never selected (segments §3.1 and defect 6); an encouragement has no such gate.
-    gated = _by_segment(spec) and spec.design.kind != "encouragement" and test.scale == "lift"
-    if gated and row.reason == "nonpositive_mean" and row.method not in EXACT:
-        return Row(key=row.key, method=row.method, scale=row.scale, reason=row.reason)
-    return row
 
 
 def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
@@ -224,18 +187,15 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
     """Every cell's finished row, in the order given: cut, selected, the selected cut again."""
     metrics = {metric.name: metric for metric in spec.metrics}
     tests = _first_tests(spec, metrics, cells)
-    rows = {cell.key: _first_cut(spec, cell, tests[cell.key]) for cell in cells}
+    rows = {cell.key: cell.cut(tests[cell.key]) for cell in cells}
     followers = defaultdict(list)
     for cell in cells:
         if cell.family == "follows":
             followers[_leader(cell)].append(cell)
     lost = set()  # members, and what follows them, that were not selected
     for family, rate, field in _families(spec, metrics, cells):
-        by_segment = spec.by is not None
         p_values = [
-            _compared(
-                rows[cell.key], metrics[cell.key.metric], tests[cell.key], by_segment=by_segment
-            )
+            _compared(spec, metrics[cell.key.metric], rows[cell.key], tests[cell.key])
             for cell in family
         ]
         chosen, cut = select(p_values, rate, field)
@@ -243,31 +203,39 @@ def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
         for cell, won in zip(family, chosen, strict=True):
             both = [cell, *followers[cell.key]]
             for one in both if won else ():
-                again = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
-                rows[one.key] = _cut_again(one, rows[one.key], again)
+                test = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
+                rows[one.key], tests[one.key] = _cut_again(one, rows[one.key], test), test
             lost.update(one.key for one in both if not won)
             row = rows[cell.key]
             # Today a secondary with no estimate counts, and its row does not say so (defect 5).
-            if by_segment or row.lift or row.diff:
+            if spec.by is not None or row.lift or row.diff:
                 rows[cell.key] = replace(row, selected=won, extra={**row.extra, **numbers})
-    return [
-        _finished(spec, metrics.get(cell.key.metric), cell, rows[cell.key], tests[cell.key], lost)
-        for cell in cells
-    ]
+    done = []
+    for cell in cells:
+        # A cell apart is about the arm, or a statistic of your own: no role, no good side.
+        metric = None if cell.family == "apart" else metrics[cell.key.metric]
+        row, test = rows[cell.key], tests[cell.key]
+        if metric is not None and metric.prior is not None:
+            # Once per row, under the test it is finally shown at.
+            columns = _units.require(metric.prior.kind, "add")(row, metric, test)
+            row = replace(row, extra={**row.extra, **columns})
+        done.append(finished(spec, metric, row, test, lost=cell.key in lost))
+    return done
 
 
-def _finished(
-    spec: Spec, metric: Metric | None, cell: Cell, row: Row, test: Test, lost: set[Key]
-) -> Row:
-    """The row with the plan's own fields."""
-    if cell.family == "apart":
-        metric = None  # it is about the arm, or a statistic of your own: no role, no good side
+def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: bool) -> Row:
+    """The row with the plan's own fields: role, side and finding.
+
+    `metric` is None for a row that is about none; `lost`: it was up for selection and not selected.
+    """
     better = metric and metric.better
     if spec.trend is not None:
         finding = "monitoring"
+    elif row.own:
+        finding = "reported"  # as today, nothing is concluded from it, whatever its p-value
     elif row.rejected is None:
         finding = "unavailable"
-    elif not row.rejected or row.direction is None or cell.key in lost:
+    elif not row.rejected or row.direction is None or lost:
         finding = "inconclusive"
     elif test.null:
         finding = "no_worse" if row.direction == better else "inconclusive"
@@ -275,29 +243,30 @@ def _finished(
         finding = row.direction
     else:
         finding = "better" if row.direction == better else "worse"
-    return replace(row, role=metric and metric.role, alternative=test.side, finding=finding)
+    # A statistic of your own chose its test itself.
+    side = None if row.scale == "own" else test.side
+    return replace(row, role=metric and metric.role, alternative=side, finding=finding)
 
 
 # The decision (§4.3)
 
 
-def decide(spec: Spec, rows: Iterable[Row], sizes: SampleRatio) -> Decision:
+def decide(spec: Spec, rows: Sequence[Row], sizes: SampleRatio) -> Decision:
     """The verdict of finished rows: the first line that holds, in any treatment arm."""
     metrics = {metric.name: metric for metric in spec.metrics}
     arms = _arm_reasons(sizes)
     if spec.by is not None or spec.trend is not None:
         return _decision("not_evaluated", arms | {"incomplete_scope"})
-    rows = list(rows)
-    primaries = {
+    faults = {
         _primary_fault(row, metrics[row.key.metric].better or GOOD.get(spec.alternative))
         for row in rows
         if row.role == "primary"
     }
-    if not primaries or "primary_unavailable" in primaries:
+    if not faults or "primary_unavailable" in faults:
         return _decision("not_evaluated", arms | {"primary_unavailable"})
-    faults = primaries - {None}
-    if faults - {"direction_unspecified"}:
-        return _decision("block", arms | faults - {"direction_unspecified"})
+    faults.discard(None)
+    if blocking := faults - {"direction_unspecified"}:
+        return _decision("block", arms | blocking)
     if faults:
         return _decision("not_evaluated", arms | faults)
     # A guardrail's margin is about the effect of assignment, so one on takers does not count (§4.3).

@@ -8,7 +8,7 @@ import pickle
 import random
 import re
 import sys
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 from types import ModuleType
 from typing import NamedTuple
@@ -35,9 +35,9 @@ from incr import (
     ratio,
     retention,
 )
-from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Moments, Test
+from incr.cells import NEVER_MEMBER, NEVER_SELECTED, REASONS, Test
 from incr.design import in_order, label
-from incr.errors import CODES, check_alpha, hidden, refuse
+from incr.errors import CODES, check_alpha, check_number, hidden, refuse
 from incr.metrics import as_call
 from scipy import special, stats
 
@@ -94,7 +94,13 @@ Y, X = mean("y"), mean("y", covariate="x")
 CLUSTERS = Randomized(cluster="store")
 FDR = {"by": "c", "segment_correction": "fdr"}
 WHERE = {"metrics": [mean("y", days=7)], "arm": "a", "control": "c", "date": "d", "unit": "u"}
-LOOKS = {"metrics": [Y], "arm": "a", "control": "control", "sequential": EXACT, "design": DRAWN}
+LOOKS = {
+    "metrics": [conversion("y")],
+    "arm": "a",
+    "control": "control",
+    "sequential": EXACT,
+    "design": DRAWN,
+}
 UP = mean("y", role="primary", better="higher")
 DOWN = mean("w", role="primary", better="lower")
 NO_WORSE = mean("z", role="primary", better="lower", margin_lift=0.02)
@@ -149,11 +155,31 @@ REFUSALS = [
         *(retention, {"column": "y", "band": 7, "method": "exact", "covariate": "x"}),
     ),
     ("invalid_option", "colour", 1, mean, {"column": "y", "colour": 1}),
+    (
+        *("invalid_option", "upper_percentile", 0.95),
+        *(mean, {"column": "y", "upper_percentile": 0.95}),
+    ),
     ("invalid_option", "allocation", "<dict>", Randomized, {"allocation": {True: 1, "true": 1}}),
     ("out_of_range", "allocation", 0, Randomized, {"allocation": {"a": 0, "b": 1}}),
     ("invalid_option", "uptake", " ", Encouragement, {"uptake": " "}),
     ("invalid_option", "adjust", "age", Observational, {"adjust": "age"}),
     ("invalid_option", "adjust", "<list>", Observational, {"adjust": ["age", 5]}),
+    ("out_of_range", "min_overlap", 0.5, Observational, {"adjust": ["age"], "min_overlap": 0.5}),
+    ("out_of_range", "max_imbalance", -1, Observational, {"adjust": ["age"], "max_imbalance": -1}),
+    ("conflicting_option", "folds", 5, Observational, {"adjust": ["age"], "folds": 5}),
+    (
+        *("conflicting_option", "missing", "pattern"),
+        *(Observational, {"adjust": ["age"], "missing": "pattern", "method": "aipw"}),
+    ),
+    (
+        *("missing_option", "propensity", None),
+        *(Observational, {"adjust": ["age"], "missing": "model", "method": "dml"}, "max"),
+    ),
+    (
+        *("unsupported", "propensity", "<builtin_function_or_method>"),
+        *(to_dict, {"design": Observational(adjust=["age"], propensity=max)}),
+    ),
+    ("invalid_option", "takes", "all", custom, {"column": "y", "fn": max, "takes": "all"}),
     (
         *("invalid_option", "segments", "country"),
         *(Sequential, {"method": "exact", "segments": {"country": "us"}}),
@@ -377,6 +403,22 @@ def test_every_level_between_zero_and_one_is_accepted(alpha):
     assert check_alpha(alpha) == alpha
 
 
+def test_a_design_can_be_set_beside_its_unadjusted_comparison():
+    for given in ({"missing": "pattern"}, {"missing": "model", "propensity": max}):
+        design = Observational(adjust=["age"], **given)
+        assert replace(design, method="unadjusted").missing == design.missing
+
+
+@pytest.mark.parametrize("size", [10**400, -(10**5000), Fraction(10**5000, 3)], ids=type)
+def test_a_number_past_the_floats_is_refused_and_can_be_printed(size):
+    for check in (check_alpha, lambda value: check_number("diff", value, above=0.0)):
+        with pytest.raises(incr.OutOfRange) as raised:
+            check(size)
+        assert raised.value.value == (math.inf if size > 0 else -math.inf)
+        with pytest.raises(incr.OutOfRange):  # above 0, and yet 0 as a float
+            check(Fraction(1, 10**400))
+
+
 SPECS = [
     Spec(),
     spec(
@@ -391,7 +433,7 @@ SPECS = [
     ),
     spec(quantile("ms", 0.9, role="secondary", better="lower")),
     spec(design=Encouragement(uptake="clicked", exclusion="only by the click", scheme="quota")),
-    spec(design=Observational(adjust=["age"], seed=7)),
+    spec(design=Observational(adjust=["age"], method="dml", folds=3, trim=True, max_imbalance=0)),
     spec(mean("y", days=7), trend="completed", by="c", segment_correction="bonferroni"),
     spec(
         design=DRAWN,
@@ -469,6 +511,13 @@ def test_a_file_that_is_not_a_spec_of_this_release_is_refused(change, error, tmp
     assert raised.value.route
 
 
+def test_a_file_that_is_not_text_is_refused(tmp_path):
+    (tmp_path / "plan").write_bytes(b'{"format": 1, "holds": "spec", "body": {"arm": "\xff"}}')
+    with pytest.raises(incr.InvalidData) as raised:
+        incr.load(tmp_path / "plan")
+    assert raised.value.code == "unreadable"
+
+
 def test_an_unknown_keyword_in_a_saved_spec_is_named():
     with pytest.raises(incr.InvalidData) as raised:
         Spec.from_dict({"alpha": 0.1, "colour": 1})
@@ -503,7 +552,7 @@ def test_a_name_is_taken_from_wherever_it_is_declared_once():
     ],
 )
 def test_segments_are_selected_as_the_design_calls_for(given, rule):
-    assert spec(**given).segment_rule == rule
+    assert spec(conversion("y"), **given).segment_rule == rule
 
 
 @pytest.mark.parametrize(
@@ -644,7 +693,7 @@ def test_means_and_covariances_are_those_of_the_rows():
     rows = [[1e6 + 0.1, 3.0], [1e6 + 0.7, 5.0], [1e6 - 0.4, 4.0], [1e6, 1.0]]
     exact = [[Fraction(x) for x in column] for column in zip(*rows, strict=True)]
     about = [[x - at for x in column] for column, at in zip(exact, (10**6, 2), strict=True)]
-    held = Moments(  # centred away from the means, so every sum counts
+    held = moments.Moments(  # centred away from the means, so every sum counts
         ("y", "w"),
         4,
         (1e6, 2.0),
@@ -773,6 +822,27 @@ def test_a_ratio_is_rejected_exactly_when_it_lies_outside_its_set():
             assert p >= max(each) / 2 * (1 - 1e-12)
 
 
+@pytest.mark.parametrize("gap", [0.5, 3.0, 20.0, 35.0])
+def test_a_ratio_with_a_sure_denominator_has_the_normal_p_value(gap):
+    sure = Fraction(gap), Fraction(1), Fraction(1), Fraction(0), Fraction(0)
+    for side in ("two-sided", "greater"):
+        p, exact = (
+            f(*a, side)
+            for f, a in (
+                (numerics.fieller_p_value, (*sure, None, 0.0)),
+                (numerics.p_value, (gap, None)),
+            )
+        )
+        assert p == pytest.approx(exact, rel=1e-11)
+
+
+def test_a_set_of_ratios_with_an_end_past_the_floats_says_so():
+    huge, tiny = Fraction(10) ** 300, Fraction(1, 10**20)
+    for var_c in (Fraction(0), tiny**2 / 100):
+        with pytest.raises(ArithmeticError):
+            numerics.fieller_set(huge, tiny, huge, var_c, Fraction(0), 2.0)
+
+
 def test_a_ratio_far_from_its_null_keeps_a_p_value():
     apart = Fraction(200), Fraction(1), Fraction(1), Fraction(0), Fraction(0)
     p = numerics.fieller_p_value(*apart, 5.0, 0.0, "greater")
@@ -784,8 +854,6 @@ def test_a_lift_and_its_interval():
     assert lift == pytest.approx(0.25, rel=1e-15)
     ends = (1.25 * math.exp(side * 1.959963984540054 * 0.1) - 1 for side in (-1, 1))
     assert (lower, upper) == pytest.approx(tuple(ends), rel=1e-12)
-    for log in (0.5, -0.5):  # half as wide as the near-flat centre, so the update shows
-        assert numerics.near_flat(log, 5e5) == pytest.approx((log / 1.25, 2e5 * 5**0.5), rel=1e-12)
     for log in (800.0, -800.0):
         with pytest.raises(incr.OutOfRange):
             numerics.lift_interval(log, 0.1, None, 0.025)

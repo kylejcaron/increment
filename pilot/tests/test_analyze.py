@@ -1,14 +1,16 @@
 """The one call and what it gives back: rows, frames, the decision, the printed table, the file."""
 
+import ast
 import copy
 import json
+import math
 import pickle
+import subprocess
 import sys
 from dataclasses import replace
 from datetime import date
-from types import ModuleType
+from pathlib import Path
 
-import ibis
 import incr
 import narwhals as nw
 import numpy as np
@@ -16,15 +18,15 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from incr import _units
-from incr.cells import Cell, Effect, Key, Needs, Row
+from incr.cells import METHODS, NOTES, REASONS, Effect, Key, Row
 from incr.result import result_row
 
 LIBRARIES = {"polars": pl.DataFrame, "pandas": pd.DataFrame, "pyarrow": pa.table}
 DEFAULT = ["metric", "arm", "control", "treatment", "effect", "effect_lower", "effect_upper"]
 DEFAULT += ["scale", "confidence", "p_value", "finding", "reason"]
-FURTHER = ["control_arm", "n_control", "n_treatment", "lift", "lift_lower", "lift_upper", "diff"]
-FURTHER += ["diff_lower", "diff_upper", "se", "df", "role", "alternative", "method", "selected"]
+FURTHER = ["control_arm", "n_control", "n_treatment"]
+FURTHER += ["lift", "lift_lower", "lift_upper", "lift_se", "diff", "diff_lower", "diff_upper"]
+FURTHER += ["diff_se", "se", "df", "role", "alternative", "method", "selected"]
 FURTHER += ["clusters_control", "clusters_treatment", "successes_control", "successes_treatment"]
 
 
@@ -125,12 +127,14 @@ def test_the_effect_is_the_trio_its_scale_names():
     assert spend.diff == pytest.approx(spend.treatment - spend.control)
     assert spend.lift == pytest.approx(spend.treatment / spend.control - 1)
     assert result.row(metric="refund").confidence == pytest.approx(0.90)
+    assert (spend.se, result.row(metric="refund").se) == (spend.lift_se, result.rows[1].diff_se)
 
 
 def keyed(**keys):
     """A result with a row of further keys, as segments, days and designs will give."""
     key = Key("spend", "b", **keys)
-    row = Row(key=key, method="welch", lift=Effect(0.1, 0.05, 9.0, 0.0, 0.2, 0.95), p_value=0.04)
+    lift = Effect(0.1, 0.05, 9.0, 0.0, 0.2, 0.95)
+    row = Row(key=key, method="welch", lift=lift, p_value=0.04, finding="higher")
     more = result_row(replace(row, key=key._replace(arm="c"), extra={"posterior": 0.1}), "a")
     return replace(analyze(), rows=(result_row(row, "a"), more))
 
@@ -230,6 +234,17 @@ def row_with(**given):
     return lambda saved: saved["body"]["rows"][0].update(given)
 
 
+def decided_as(**given):
+    return lambda saved: saved["body"]["decision"].update(given)
+
+
+def noted(**given):
+    """A note of a real result with something else in it."""
+    note = {"code": "few_clusters", "message": "", "metric": None, "arm": None, "segment": None}
+    note |= {"date": None, "details": {}} | given
+    return lambda saved: saved["body"]["notes"].append(note)
+
+
 @pytest.mark.parametrize(
     ("change", "says"),
     [
@@ -242,12 +257,32 @@ def row_with(**given):
         (row_with(selected=1), "selected"),
         (row_with(date="soon"), "soon"),
         (lambda saved: saved["body"]["sample_ratio"]["counts"].update(a="many"), "counts"),
+        (lambda saved: saved["body"]["sample_ratio"]["expected"].update(a=None), "expected"),
         (row_with(metric="sales"), "sales"),
         (row_with(arm="z"), "'z'"),
         (row_with(control_arm="z"), "'z'"),
         (row_with(effect_lower=0.9, effect_upper=0.1), "effect"),
         (row_with(diff_lower=9.0), "diff"),
         (lambda saved: saved.update(holds="picture"), "picture"),
+        (row_with(finding="banana"), "banana"),
+        (row_with(finding=None), "finding"),
+        (row_with(scale="percent"), "percent"),
+        (row_with(method="magic"), "magic"),
+        (row_with(reason="bad luck"), "bad luck"),
+        (row_with(role="secondary"), "secondary"),
+        (row_with(alternative="more"), "more"),
+        (row_with(p_value=7.0), "p_value"),
+        (row_with(confidence=2), "confidence"),
+        (row_with(effect=math.nan), "effect"),
+        (row_with(extra={"posterior": math.inf}), "posterior"),
+        (decided_as(verdict="ship it"), "ship it"),
+        (decided_as(reasons=["bad luck"]), "bad luck"),
+        (decided_as(reasons=["primary_inconclusive"]), "pass"),
+        (decided_as(verdict="block"), "block"),
+        (lambda saved: saved["body"]["sample_ratio"].update(finding="fine"), "fine"),
+        (lambda saved: saved["body"]["sample_ratio"].update(reason="shy"), "shy"),
+        (noted(code="hm"), "hm"),
+        (noted(metric="sales"), "sales"),
     ],
 )
 def test_a_file_that_contradicts_itself_is_refused(change, says, tmp_path):
@@ -269,6 +304,34 @@ def test_a_file_of_another_format_names_the_release_to_use(tmp_path):
     with pytest.raises(incr.StaleArtifact) as raised:
         incr.load(path)
     assert "7.0" in raised.value.route
+
+
+def test_a_result_opens_without_the_libraries_that_made_it(tmp_path):
+    decided().save(tmp_path / "saved")
+    code = "import sys, incr; incr.load('saved').row(metric='spend'); print(*sys.modules)"
+    ran = [sys.executable, "-c", code]
+    env = {"PYTHONPATH": str(Path(incr.__file__).parents[1])}
+    loaded = subprocess.run(ran, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    assert not {"numpy", "scipy"} & {name.split(".")[0] for name in loaded.stdout.split()}
+
+
+def test_every_word_a_result_can_hold_is_known_to_the_file():
+    """A new method or note has its line in `cells.py`, or a saved result would not open again."""
+    notes, methods = set(), set()
+    for path in Path(incr.__file__).parent.rglob("*.py"):
+        for call in ast.walk(ast.parse(path.read_text())):
+            if isinstance(call, ast.Call):
+                name = getattr(call.func, "id", getattr(call.func, "attr", None))
+                given = {one.arg: one.value for one in call.keywords}
+                if name in ("Note", "_note", "note"):
+                    said = [one for one in call.args[:2] if isinstance(one, ast.Constant)]
+                    notes.update(one.value for one in said[:1])
+                elif name in ("Row", "replace") and "method" in given:
+                    said = ast.walk(given["method"])
+                    methods.update(one.value for one in said if isinstance(one, ast.Constant))
+    assert {"few_clusters", "small_days"} <= notes and {"welch", "exact"} <= methods
+    assert notes <= NOTES.keys() | REASONS.keys()
+    assert methods - {""} <= METHODS.keys()
 
 
 # What was declared, and where
@@ -307,38 +370,19 @@ def test_statistics_of_your_own_are_analyzed():
     assert result.sample_ratio.reason == "scheme_not_declared"
 
 
-LOOKS = {"sequential": incr.Sequential(method="exact"), "design": HALVES}
-PRIOR = ModuleType("prior")
-PRIOR.kind = "normal"
-SCHEDULE = incr.switchback.SwitchbackObservationSchedule(assignments=None, units=("n",), cycles=2)
-NOT_YET = [
-    ("sequential", LOOKS),
-    ("date", {"date": "day", "unit": "user"}),
-    ("trend", {"trend": "daily"}),
-    ("previous", {"previous": "a result"}),
-    ("design", {"design": incr.Encouragement(uptake="clicked")}),
-    ("design", {"design": incr.Observational(adjust=["age"])}),
-    ("design", {"design": SCHEDULE}),
-    ("metrics", {"metrics": [incr.custom("spend", max)]}),
-    ("metrics", {"metrics": [incr.retention("active", 7)]}),
-    ("days", {"metrics": [incr.mean("spend", days=7)]}),
-    ("prior", {"metrics": [incr.mean("spend", prior=PRIOR)]}),
-]
-
-
-@pytest.mark.parametrize(("field", "given"), NOT_YET, ids=[field for field, _ in NOT_YET])
-def test_what_this_version_does_not_do_is_refused_before_the_data_is_read(field, given):
+@pytest.mark.parametrize(
+    ("field", "given"),
+    [
+        ("design", {"design": incr.bayes.Normal(0.0, 0.1)}),
+        ("prior", {"metrics": [incr.mean("spend", prior=HALVES)]}),
+    ],
+)
+def test_a_value_in_the_wrong_place_is_refused_before_the_data_is_read(field, given):
     given = {"arm": "variant", "control": "a", "metrics": METRICS} | given
-    for call in (incr.analyze, incr.summarize)[: 1 if field == "previous" else 2]:
-        with pytest.raises(incr.Unsupported) as raised:
+    for call in (incr.analyze, incr.summarize):
+        with pytest.raises(incr.InvalidArgument) as raised:
             call(object(), **given)  # which reading would refuse as no table
         assert raised.value.field == field and raised.value.route
-
-
-def test_a_warehouse_table_is_refused():
-    with pytest.raises(incr.Unsupported) as raised:
-        analyze(ibis.memtable(pl.DataFrame(USERS)))
-    assert (raised.value.code, raised.value.field) == ("unsupported", "data")
 
 
 def test_a_one_sided_level_of_a_half_or_more_is_refused():
@@ -356,43 +400,15 @@ def test_a_spec_that_is_none_is_refused():
     assert raised.value.field == "spec"
 
 
-@pytest.mark.parametrize("option", [{"role": "primary"}, {"cap": 5.0}, {"missing": "zero"}])
-def test_a_switchback_ignores_no_option_of_a_metric(option):
-    metric = incr.mean("orders", **option)
-    with pytest.raises(incr.IncrError) as raised:
-        incr.switchback.declare.specs([metric], None, forecasts=False)
-    assert next(iter(option)) in raised.value.field
-
-
-# Units and names
-
-
-def test_a_unit_says_what_it_needs_and_gives_the_cells(monkeypatch):
-    """A median from the units' own values, beside an ordinary metric."""
-    unit = ModuleType("toy_quantile")
-
-    def cells(reading, metric, spec):
-        values, arm = reading.values(metric, None)[metric.outcome], reading.units.arm
-        middle = {label: float(np.quantile(values[arm == label], metric.q)) for label in "ab"}
-        diff = Effect(middle["b"] - middle["a"])
-        key = Key(metric.name, "b")
-        return [Cell(key, lambda _: Row(key=key, method="toy", scale="diff", diff=diff))]
-
-    unit.needs = lambda metric, spec, schema: Needs(moments=False, values=schema["spend"] != "time")
-    unit.cells = cells
-    monkeypatch.setitem(sys.modules, "toy_quantile", unit)
-    monkeypatch.setitem(_units.UNITS, "quantile", "toy_quantile")
-    pair = pl.DataFrame(USERS)[1:]
-    result = analyze(pair, metrics=[incr.quantile("spend", 0.5, name="median"), METRICS[0]])
-    middle = {arm: pair.filter(variant=arm)["spend"].median() for arm in "ab"}
-    assert result.row(metric="median").diff == pytest.approx(middle["b"] - middle["a"])
-    assert result.row(metric="spend") == analyze(pair, metrics=METRICS[:1]).rows[0]
+# Names
 
 
 PROMISED = "analyze sample_size power mde load mean ratio conversion Spec Randomized Baseline "
-PROMISED += "Sequential Metric Result Plan Decision IncrError InvalidArgument InvalidDefinition "
-PROMISED += "InvalidData Unsupported OutOfRange StaleArtifact"
-EXPERIMENTAL = "summarize Summary quantile retention custom Encouragement Observational"
+PROMISED += (
+    "Sequential Exposures Metric Result Plan Decision IncrError InvalidArgument InvalidDefinition "
+)
+PROMISED += "InvalidData Unsupported OutOfRange StaleArtifact Store"
+EXPERIMENTAL = "summarize Summary quantile retention custom Encouragement Observational explain"
 
 
 def test_the_package_has_the_names_of_the_page_and_no_others():

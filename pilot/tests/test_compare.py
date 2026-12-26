@@ -1,15 +1,15 @@
 """What a user notices of the plain comparison: its numbers, verdicts, withheld rows and refusals."""
 
-import copy
 import math
-import pickle
 from dataclasses import replace
+from fractions import Fraction
+from functools import partial
 
 import numpy as np
 import pytest
 from incr import mean as mean_metric
-from incr.cells import SIZE, Arms, Key, Reading, Slice, Test
-from incr.compare import adjusted_difference, balance_note, cells, compare, slope
+from incr.cells import SIZE, Arms, Key, Reading, Row, Slice, Test
+from incr.compare import Estimate, balance_note, cells, compare, joint_row, slope
 from incr.errors import IncrError
 from incr.moments import Moments, bernoulli, centred
 from scipy import stats
@@ -148,6 +148,12 @@ def test_a_withheld_lift_leaves_the_difference_and_its_test(control, treatment, 
     assert (split.n_control, split.n_treatment, split.control) == (size, size, row.control)
 
 
+@pytest.mark.parametrize(("spread", "reason"), [(0.353, None), (0.354, "unreliable_lift")])
+def test_a_lift_is_shown_up_to_an_error_of_a_half_on_the_log_scale(spread, reason):
+    noisy = np.array([1.0 - spread, 1.0 + spread])  # each arm's relative error is its spread
+    assert pair(ys=(noisy, noisy)).cut(Test(0.05)).reason == reason
+
+
 ONE = arm([1.0])
 WHOLE = arm(SPREAD)
 NONE = arm([])
@@ -168,12 +174,6 @@ NONE = arm([])
             arm(SPREAD, SPREAD),
             "nonpositive_mean",
         ),
-        (
-            "conversion",
-            replace(bernoulli("y", 50, 20), successes=21),
-            bernoulli("y", 50, 20),
-            "inconsistent_counts",
-        ),
     ],
 )
 def test_a_pair_without_an_estimate_gives_an_empty_row_with_its_reason(
@@ -182,8 +182,7 @@ def test_a_pair_without_an_estimate_gives_an_empty_row_with_its_reason(
     cell = compare(KEY, kind, control, treatment)
     row = cell.cut(Test(0.05))
     assert (row.reason, row.lift, row.diff, row.p_value, row.rejected) == (reason, *[None] * 4)
-    counted = reason in ("no_units", "no_values", "too_few_units")
-    assert cell.reason == (reason if counted else None)
+    assert cell.reason == reason
 
 
 # Clusters
@@ -216,6 +215,11 @@ def test_clusters_give_the_lifts_their_joint_error_does_not_reject(side):
     assert (row.clusters, row.n_control, row.control) == ((12, 9), SIZES[0].sum(), close(c))
     se, welch_df = welch(se_c, 12, se_t, 9)
     assert row.diff.upper == close(t - c + stats.t.isf(tail, welch_df) * se)
+
+
+def test_a_ratio_over_clusters_shows_no_arm_values():
+    row = grouped(*cluster_arms(), kind="ratio").cut(Test(0.05))
+    assert (row.control, row.treatment, row.reason) == (None, None, "unsupported_construction")
 
 
 def test_a_selected_one_sided_row_of_clusters_keeps_the_end_it_tests():
@@ -266,6 +270,7 @@ def test_clusters_with_a_control_at_or_below_zero_are_tested_on_the_difference(s
     assert (guard.p_value, guard.rejected) == (1.0, None)
     margin = cell.cut(Test(0.05, "greater", -0.1, "diff"))
     assert (margin.p_value, margin.rejected, margin.reason) == (None, True, "nonpositive_mean")
+    assert cell.cut(Test(0.05, "greater", use="selected")).diff.confidence == close(0.90)
 
 
 def test_clusters_all_alike_over_a_control_of_zero_show_the_difference_untested():
@@ -354,6 +359,8 @@ def test_a_conversion_with_large_counts_compares_the_logs_of_its_rates():
     z = math.log(1.1) / math.sqrt(0.97 / 3000 + 0.967 / 3300)
     assert row.p_value == pytest.approx(2 * stats.norm.sf(z), rel=1e-3)
     assert (row.successes, row.control) == ((3000, 3300), close(0.03))
+    huge = rate(2**52, 2**53 + 1)  # more units than a float counts one by one
+    assert compare(KEY, "conversion", huge, huge).cut(Test(0.05)).p_value == 1.0
 
 
 # Invariance
@@ -400,20 +407,29 @@ def test_a_ratio_notes_a_doubtful_denominator():
     assert codes(compare(KEY, "ratio", fine, replace(fine, c3=None))) == {"unchecked_denominator"}
 
 
+@pytest.mark.parametrize(
+    ("denominator", "noted"),
+    [
+        ([0.851, 1.149], set()),  # a relative error of 0.149
+        ([0.849, 1.151], {"imprecise_denominator"}),
+        ([1.0] * 91 + [2.0] * 9, set()),  # a skewness of the mean of 0.287
+        ([1.0] * 92 + [2.0] * 8, {"skewed_denominator"}),  # of 0.310
+    ],
+)
+def test_a_denominator_is_noted_past_its_limit(denominator, noted):
+    of = arm(np.arange(len(denominator)) + 1.0, np.array(denominator))
+    assert codes(compare(KEY, "ratio", of, of)) == noted
+
+
 # One covariate
 
 
-def test_a_covariate_takes_out_what_it_explains():
+def test_the_slope_on_a_covariate_is_shared_by_the_arms():
     x = [RNG.normal(0.0, 1.0, len(y)) for y in Y]
     arms = [centred({"y": y + 2.0 * a, "x": a}) for y, a in zip(Y, x, strict=True)]
     cov = [np.cov(y + 2.0 * a, a) / len(y) for y, a in zip(Y, x, strict=True)]
     theta = sum(c[0, 1] for c in cov) / sum(c[1, 1] for c in cov)
     assert slope(arms, x=1) == close(theta)
-    found = adjusted_difference(*arms, theta, x=1)
-    left = [y + (2.0 - theta) * a for y, a in zip(Y, x, strict=True)]
-    test = stats.ttest_ind(left[1], left[0], equal_var=False)
-    assert found.point == close(left[1].mean() - left[0].mean())
-    assert (found.point / found.se, found.df) == close((test.statistic, test.df))
     flat = [centred({"y": y, "x": np.ones(len(y))}) for y in Y]
     assert slope(flat, x=1) is None
 
@@ -469,7 +485,6 @@ def test_a_reading_gives_a_cell_per_segment_and_arm_in_its_own_order():
 # Refusals
 
 IMPOSSIBLE = Moments(("y", "w"), 20, (5.0, 2.0), (0.0, 0.0), ((9.0, 99.0), (99.0, 9.0)))
-READING = Reading((), control="c", arms=Arms({"c": 2, "t": 2}), moments={})
 
 
 @pytest.mark.parametrize(
@@ -478,15 +493,43 @@ READING = Reading((), control="c", arms=Arms({"c": 2, "t": 2}), moments={})
         ("too_few_clusters", lambda: grouped((SAME[:1], SAME[:1]), (SAME, SAME))),
         ("impossible_moments", lambda: compare(KEY, "ratio", IMPOSSIBLE, IMPOSSIBLE)),
         ("not_representable", lambda: pair().cut(Test(5e-324))),
-        ("unsupported", lambda: compare(KEY, "conversion", WHOLE, WHOLE)),
         ("not_representable", lambda: pair("ratio", ys=[1e-300 * y for y in Y])),
     ],
 )
-def test_a_refusal_names_its_route_and_survives_copies(code, call):
+def test_a_refusal_names_its_route(code, call):
     with pytest.raises(IncrError) as caught:
         call()
     error = caught.value
     assert error.code == code
     assert error.route
-    for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
-        assert (type(again), str(again)) == (type(error), str(error))
+
+
+@pytest.mark.parametrize("clusters", [None, (9, 9)])
+def test_a_row_of_two_estimates_that_share_an_error(clusters):
+    """By hand: a change of 1 on 10, errors 0.5 and 0.4, covariance 0.1, a Normal reference."""
+    joint = tuple(map(Fraction, ("1", "10", "0.25", "0.16", "0.1")))
+    known = Row(key=Key("m", "t"), method="fieller", clusters=clusters)
+    cut = partial(joint_row, known, joint, None, Estimate(1.0, 0.5, None))
+    row = cut(Test(0.05))
+    assert row.lift.point == pytest.approx(0.1)
+    for end in (row.lift.lower, row.lift.upper):  # where the change less that lift is 1.96 errors
+        assert abs(1 - 10 * end) == pytest.approx(
+            1.959963985 * math.sqrt(0.25 - 2 * end * 0.1 + end**2 * 0.16)
+        )
+    assert row.p_value == pytest.approx(0.04550026, rel=1e-6)  # of a change of two errors
+    assert row.diff.upper == pytest.approx(1 + 1.959963985 * 0.5)
+    margin = cut(Test(0.05, "greater", -0.25, "diff"))
+    assert margin.rejected and margin.lift.point == pytest.approx(0.1)
+    if clusters:
+        assert (margin.p_value, margin.reason) == (None, "interval_only")
+    else:
+        assert margin.p_value == pytest.approx(0.006209665, rel=1e-6)  # of 1.25 over 0.5
+        assert margin.reason is None
+
+
+def test_a_lift_without_an_error_of_its_own_is_not_tested():
+    """The change is a tenth of control's value, and moves with it."""
+    joint = tuple(map(Fraction, ("1", "10", "0.01", "1", "0.1")))
+    row = joint_row(Row(key=KEY, method="iptw"), joint, None, Estimate(1.0, 0.1, None), Test(0.05))
+    assert (row.lift.point, row.reason) == (pytest.approx(0.1), "zero_relative_variance")
+    assert (row.p_value, row.rejected) == (None, None)

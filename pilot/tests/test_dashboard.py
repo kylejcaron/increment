@@ -1,0 +1,422 @@
+"""The page of an experiment: what it says and what it holds, not how it is marked up."""
+
+import csv
+import io
+import re
+import shutil
+import subprocess
+from base64 import b64decode
+from datetime import date, timedelta
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote
+
+import ibis
+import incr
+import polars as pl
+import pytest
+from incr.dashboard import charts, text
+
+HALVES = incr.Randomized(allocation={"old": 0.5, "new": 0.5}, scheme="independent")
+START = date(2025, 3, 1)
+N = 400
+
+
+def table(*, new: float = 1.1, refunds: int = 10, lost: str = "") -> pl.DataFrame:
+    """200 units an arm: spend averages 10 under the old way and ten times `new` under the new."""
+    spend = [(9.0, 11.0)[at % 2] * (new if at % 4 > 1 else 1.0) for at in range(N)]
+    frame = pl.DataFrame(
+        {
+            "id": range(N),
+            "arm": ["old", "old", "new", "new"] * (N // 4),
+            "spend": spend,
+            "refunded": [at // 4 < (refunds if at % 4 > 1 else 10) // 2 for at in range(N)],
+            "country": [("us", "eu")[at // 4 % 2] for at in range(N)],
+            "at": [START + timedelta(days=at // 100) for at in range(N)],
+        }
+    )
+    return frame.filter(~((pl.col("country") == lost) & (pl.col("arm") == "new")))
+
+
+def spec(**changes: object) -> incr.Spec:
+    given = {
+        "arm": "arm",
+        "control": "old",
+        "unit": "id",
+        "exposed": "at",
+        "design": HALVES,
+        "metrics": [
+            incr.mean("spend", role="primary", better="higher"),
+            incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.08),
+        ],
+    }
+    return incr.Spec(**given | changes)
+
+
+def panel(days: int = 5) -> tuple[pl.DataFrame, incr.Spec]:
+    """A row per unit and day, spend every day; the new arm enters two days after the old.
+
+    After five days the old arm has spent 50 a unit and the new one 33.
+    """
+    frame = table().with_columns(
+        at=pl.when(pl.col("arm") == "new").then(START + timedelta(days=2)).otherwise(START)
+    )
+    frame = frame.join(
+        pl.DataFrame({"day": [START + timedelta(days=n) for n in range(days)]}), how="cross"
+    )
+    return frame, spec(date="day", metrics=[incr.mean("spend", role="primary", better="higher")])
+
+
+class Reader(HTMLParser):
+    """The text of a page by section, its links, and every tag with its attributes."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.said: dict[str, str] = {}
+        self.links: list[dict] = []
+        self.tags: list[tuple[str, dict]] = []
+        self.section, self.skipped = "header", None
+        self.feed(page)
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        given = dict(attrs)
+        self.tags.append((tag, given))
+        self.section = given["id"] if tag == "section" and "id" in given else self.section
+        self.skipped = tag if tag in ("style", "script") else self.skipped
+        self.links += [given] if tag == "a" else []
+
+    def handle_endtag(self, tag: str) -> None:
+        self.skipped = None if tag == self.skipped else self.skipped
+
+    def handle_data(self, data: str) -> None:
+        if self.skipped is None:
+            held = f"{self.said.get(self.section, '')} {data}"
+            self.said[self.section] = re.sub(r"\s+", " ", held)
+
+    def table(self, name: str) -> list[dict]:
+        """The rows of a table the page offers to save."""
+        link = next(link for link in self.links if link.get("download") == f"{name}.csv")
+        data = b64decode(link["href"].partition("base64,")[2]).decode()
+        return list(csv.DictReader(io.StringIO(data)))
+
+
+def read(data: object, plan: incr.Spec | None = None, **options: object) -> Reader:
+    return Reader(incr.dashboard.html(data, plan, **options))
+
+
+# What it says
+
+
+@pytest.mark.parametrize(
+    ("data", "changes", "said"),
+    [
+        (
+            table(),
+            {},
+            ["passes its plan", "spend +10.0% +7.9% to +12.2% (95% interval) Better"],
+        ),
+        (
+            table(new=1.0),
+            {},
+            ["does not pass its plan", "A primary is not shown to differ", "Inconclusive"],
+        ),
+        (
+            table(refunds=60),
+            {},
+            ["does not pass its plan", "refunded +25.00 pp", "more is lost than the plan allows"],
+        ),
+        (table(new=0.9), {}, ["does not pass its plan", "spend −10.0%", "Worse"]),
+        (
+            table().filter(pl.col("arm").eq("old") | (pl.col("id") % 4 == 2)),
+            {},
+            ["does not pass its plan", "Arm sizes. The arm sizes do not fit the planned shares"],
+        ),
+        (
+            table().with_columns(spend=5.0),
+            {},
+            ["The plan gives no decision", "No estimate", "values are all the same"],
+        ),
+        (table(), {"metrics": [incr.mean("spend")]}, ["No metric is declared primary"]),
+    ],
+)
+def test_the_answer_comes_first_in_plain_words(data, changes, said):
+    page = read(data, spec(**changes))
+    assert next(iter(page.said.items()))[0] == "header"
+    assert list(page.said)[1] == "answer"
+    for one in said:
+        assert one in page.said["answer"], page.said["answer"]
+
+
+def test_the_results_name_the_arms_values_the_margin_and_the_test():
+    page = read(table(), spec(), symbols={"spend": "$"}, title="Checkout", about={"Owner": "Ann"})
+    results = page.said["results"]
+    assert "$10.00 $11.00 +10.0%" in results
+    assert "may rise by at most 8.00 pp" in results
+    assert "Within margin Any loss is within its margin. That is no proof of a gain." in results
+    assert "either side of no change" in results
+    assert "Checkout" in page.said["header"]
+    assert "new against old · 400 units · entered 2025-03-01 to 2025-03-04" in page.said["header"]
+    assert "Owner Ann" in page.said["about"]
+
+
+def test_every_result_can_be_saved_with_every_number_unrounded():
+    result = incr.analyze(table(), spec())
+    saved = read(table(), spec()).table("results")
+    full = result.to_frame(detail="full")
+    assert list(saved[0]) == full.columns
+    for kept, row in zip(saved, full.to_dicts(), strict=True):
+        assert kept == {name: "" if value is None else str(value) for name, value in row.items()}
+
+
+def test_segments_stand_under_all_units_and_one_without_an_arm_is_no_zero():
+    page = read(table(lost="eu"), spec(), by="country")
+    said = page.said["segments"]
+    assert "By country" in said
+    assert "All units $" not in said
+    assert re.search(r"All units 10 11 \+10.0%", said)
+    assert re.search(r"eu – – – – Unavailable No unit of the arm is here", said)
+    assert re.search(r"us 10 11 \+10.0%", said)
+    assert "leads to test, not as findings" in said
+
+
+def test_several_columns_are_split_each_by_itself_and_a_metric_without_segments_is_named():
+    plan = spec(metrics=[*spec().metrics, incr.quantile("spend", 0.5, name="median")])
+    data = table().with_columns(half=pl.col("id") < N // 2)
+    page = read(data, plan, by=["country", "half"])
+    assert "By country" in page.said["segments"]
+    assert "By half" in page.said["segments"]
+    assert "median" not in page.said["segments"]
+    assert "Effects by segment of half: median" in page.said["about"]
+
+
+def test_days_are_drawn_with_a_gap_for_a_day_without_an_effect():
+    page = read(*panel())
+    said = page.said["days"]
+    assert "nothing is concluded from a day" in said
+    assert "Everything up to each day spend 2025-03-05: −34.0%" in said
+    assert "Days without an effect: 2 of 5. No unit of the arm is here" in said
+    assert "2025-03-02 20 – – –" in said
+    rows = page.table("by day, daily")
+    assert [row["effect"] == "" for row in rows] == [True, True, False, False, False]
+    later = read(panel()[0], panel()[1].replace(trend="completed"))
+    assert "units whose window is over" in later.said["days"]
+    assert "Each day by itself" not in later.said["days"]
+
+
+def test_the_checks_say_whether_the_data_is_in_order():
+    page = read(table(), spec())
+    said = page.said["checks"]
+    assert "The arm sizes fit the planned shares." in said
+    assert "new 200 50.0% 50.0%" in said
+    assert "Units without an arm In order. 0 units" in said
+    assert [row["units_so_far"] for row in page.table("Arm sizes by day")][-2:] == ["200", "200"]
+    unplanned = read(table(), spec(design=None, exposed=None))
+    assert "The arm sizes were not checked. The design does not say" in unplanned.said["checks"]
+    assert "Arm sizes by day: no exposed= was given" in unplanned.said["about"]
+
+
+def test_a_look_an_encouragement_and_a_statistic_of_your_own_have_their_words():
+    plan = incr.Sequential(method="exact")
+    metric = incr.conversion("refunded", role="primary", better="lower")
+    look = read(table(), spec(sequential=plan, metrics=[metric]))
+    assert "does not pass its plan yet" in look.said["answer"]
+    assert "hold at every look" in look.said["results"]
+    data = table().with_columns(took=(pl.col("arm") == "new") & (pl.col("id") % 8 < 4))
+    moved = incr.Encouragement(uptake="took", exclusion="it says nothing else")
+    page = read(data, spec(design=moved, metrics=[incr.mean("spend", better="higher")]))
+    assert "effect of the encouragement" in page.said["results"]
+    assert "effect on those it moved" in page.said["results"]
+    assert "Uptake 0.0% 50.0% +50.00 pp" in page.said["results"]
+    own = incr.custom("spend", lambda new, old: {"estimate": 1.0, "reason": "too windy"})
+    page = read(table(), spec(metrics=[own]))
+    assert "Reported" in page.said["results"]
+    assert "too windy" in page.said["results"]
+
+
+# From results, and from a warehouse
+
+
+def test_results_alone_are_drawn_and_the_page_says_what_it_lacks():
+    whole, split = (incr.analyze(table(), spec(by=by)) for by in (None, "country"))
+    page = read([split, whole])
+    alone = read(table(), spec(), by="country")
+    for part in ("answer", "results", "segments"):
+        assert page.said[part] == alone.said[part]
+    assert "Effects by day: only results were given" in page.said["about"]
+    assert "This page has no overall result" in read(split).said["answer"]
+
+
+@pytest.fixture
+def exposures():
+    con = ibis.duckdb.connect()
+    users = table().with_columns(at=pl.col("at").cast(pl.Datetime))
+    con.create_table("users", users.to_arrow())
+    orders = users.select("id", pl.col("at") + timedelta(hours=1), amount="spend")
+    con.create_table("orders", orders.to_arrow())
+    events = incr.measure.Events(con.table("orders"), time="at")
+    return incr.Exposures(
+        con.table("users"),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start=START,
+        end=START + timedelta(days=3),
+        observed_through=START + timedelta(days=5),
+        measures={"spend": incr.measure.total(events, "amount", days=2)},
+    )
+
+
+@pytest.mark.filterwarnings("ignore:fetch_arrow_table:DeprecationWarning")  # from Ibis
+def test_a_warehouse_gives_the_page_its_table_would(exposures):
+    metrics = [incr.mean("spend", role="primary", better="higher")]
+    page = read(exposures, incr.Spec(control="old", design=HALVES, metrics=metrics), by="country")
+    alone = read(table(), spec(metrics=metrics), by="country")
+    for part in ("answer", "segments", "checks"):
+        assert page.said[part] == alone.said[part]
+    assert "Each day by itself" in page.said["days"]
+
+
+# What it holds
+
+HOSTILE = '"><script>alert(1)</script><img src=x onerror=alert(1)>'
+
+
+def test_a_label_can_put_nothing_into_the_page():
+    data = table().with_columns(
+        arm=pl.col("arm").replace({"new": HOSTILE}), country=pl.col("country") + HOSTILE
+    )
+    metric = incr.mean("spend", name=f"=spend{HOSTILE}", role="primary", better="higher")
+    given = {"title": HOSTILE, "about": {HOSTILE: HOSTILE}, "symbols": {metric.name: HOSTILE}}
+    made = incr.dashboard.html(data, spec(metrics=[metric], design=None), by="country", **given)
+    tags = Reader(made).tags
+    assert [tag for tag, _ in tags].count("script") == 1
+    assert not [
+        tag for tag, given in tags if tag == "img" or any(n.startswith("on") for n in given)
+    ]
+    assert Reader(made).table("results")[0]["metric"] == f"'=spend{HOSTILE}"
+    framed = incr.dashboard.show(data, spec(metrics=[metric], design=None), **given)._repr_html_()
+    assert [tag for tag, _ in Reader(framed).tags] == ["iframe"]
+
+
+def test_the_page_fetches_nothing(tmp_path):
+    path = tmp_path / "checkout.html"
+    assert incr.dashboard.html(table(), spec(), path, by="country") is None
+    made = path.read_text(encoding="utf-8")
+    assert not re.search(r"https?:|//[a-z]|url\(|@import", re.sub(r"base64,[^\"]*", "", made))
+    for tag, given in Reader(made).tags:
+        assert tag not in ("link", "img", "iframe", "object")
+        assert "src" not in given
+        assert unquote(given.get("href", "#")).startswith(("#", "data:text/csv"))
+
+
+def test_a_style_of_your_own_comes_last_and_cannot_end_the_style():
+    made = incr.dashboard.html(table(), spec(), css=":root{--ink:#123}</style><b>")
+    assert made.index("--ink:#123") > made.index("--ink: ")
+    assert "b" not in [tag for tag, _ in Reader(made).tags]
+
+
+@pytest.mark.parametrize(
+    ("given", "code", "field"),
+    [
+        ({"symbols": {"sales": "$"}}, "invalid_option", "symbols"),
+        ({"symbols": {"spend": " "}}, "invalid_option", "symbols"),
+        ({"data": "result", "spec": spec()}, "conflicting_option", "spec"),
+        ({"data": "result", "by": "country"}, "conflicting_option", "by"),
+        ({"data": "twice"}, "invalid_option", "data"),
+        ({"data": "others"}, "invalid_option", "data"),
+        ({"data": table().drop("spend"), "spec": spec()}, "unknown_column", "metrics"),
+    ],
+)
+def test_a_call_that_cannot_be_honoured_says_the_way_on(given, code, field):
+    result = incr.analyze(table(), spec())
+    other = incr.analyze(table(), spec(metrics=[incr.mean("spend", cap=10.0)]))
+    named = {"result": result, "twice": [result, result], "others": [result, other]}
+    data = given.pop("data", result)
+    with pytest.raises(incr.IncrError) as refused:
+        incr.dashboard.show(named.get(data, data) if isinstance(data, str) else data, **given)
+    assert refused.value.code == code
+    assert refused.value.route
+
+
+# Numbers and drawings
+
+
+@pytest.mark.parametrize(
+    ("form", "value", "shown"),
+    [
+        (text.PERCENT, 0.0561, "+5.6%"),
+        (text.PERCENT, -0.0004, "−0.04%"),  # rounded it would read as no change
+        (text.PERCENT, 0.0, "0.0%"),
+        (text.PERCENT, 12.5, "+1,250.0%"),
+        (text.POINTS, -0.0009, "−0.09\u00a0pp"),
+        (text.PLAIN, 1234.5678, "+1,235"),
+        (text.PLAIN, 0.000012345, "+1.23e-05"),
+        (text.PLAIN, 1e300, "+1e+300"),
+        (text.of_symbol("€"), 3.456, "+€3.46"),
+        (text.of_symbol("ms"), 543.068, "+543.1\u00a0ms"),
+        (text.of_symbol("%"), 0.5, "+50.0%"),
+        (text.PLAIN, None, "–"),
+    ],
+)
+def test_a_number_is_rounded_but_never_to_nothing(form, value, shown):
+    assert form.text(value, signed=True) == shown
+
+
+@pytest.mark.parametrize(
+    ("level", "shown"),
+    [(0.95, "95%"), (1 - 0.05 / 3, "98.33%"), (0.99999999, "99.999999%"), (1.0, "100%")],
+)
+def test_a_confidence_never_reads_as_certain(level, shown):
+    assert text.confidence(level) == shown
+
+
+def test_an_open_end_is_said_and_no_number_stands_for_it():
+    assert text.between(text.PERCENT, None, 0.05) == "at most 5.0%"
+    assert text.between(text.PERCENT, -0.05, None) == "at least −5.0%"
+    assert text.between(text.PERCENT, None, None) == "–"
+
+
+def test_one_wild_day_does_not_flatten_the_others():
+    calm = [(0.1, 0.0, 0.2)] * 8
+    frame = charts.around([one for point in calm for one in point], 100.0, keep=[0.0])
+    lines = [charts.Line("new", "arm1", [(0.1, 0.0, 40.0), *calm])]
+    drawing, cut = charts.over_days(range(9), lines, text.PERCENT.tick)
+    assert cut == 1
+    assert "20%" in drawing.replace(".0", "")
+    assert frame.at(0.0) < frame.at(0.1) < frame.at(0.2)
+    assert (frame.at(-9.0), frame.at(9.0)) == (0.0, 100.0)
+
+
+@pytest.mark.parametrize(
+    "ends", [(0.0, 0.0), (-3.0, 7.0), (1e-9, 2e-9), (1e9, 1e9 + 1), (-1e30, 1e30)]
+)
+def test_an_axis_has_round_numbers_inside_it(ends):
+    frame = charts.around(ends, 100.0)
+    ticks = charts.ticks(frame)
+    assert 1 <= len(ticks) <= 5
+    assert ticks == sorted(set(ticks))
+    assert all(frame.low <= tick <= frame.high for tick in ticks)
+
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+
+@pytest.mark.integration
+def test_a_phone_shows_the_page_without_scrolling_sideways(tmp_path):
+    names = ("chromium", "google-chrome", "chrome-headless-shell")
+    browser = next(
+        filter(None, map(shutil.which, names)), CHROME if Path(CHROME).exists() else None
+    )
+    if browser is None:
+        pytest.skip("no browser is installed")
+    made = incr.dashboard.html(*panel(), by="country")
+    seen = "<script>document.title=document.documentElement.scrollWidth-innerWidth</script></body>"
+    (tmp_path / "page.html").write_text(made.replace("</body>", seen), encoding="utf-8")
+    ran = subprocess.run(
+        [browser, "--headless", "--window-size=500,900", f"--user-data-dir={tmp_path / 'user'}",
+         "--dump-dom", (tmp_path / "page.html").as_uri()],
+        capture_output=True, text=True, timeout=60, check=True,
+    )  # fmt: skip
+    shown = Reader(ran.stdout)
+    assert "<title>0</title>" in ran.stdout
+    assert "−34.0%" in shown.said["answer"]

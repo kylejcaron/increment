@@ -8,6 +8,7 @@ from incr import _units
 if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and editors
     from incr.analysis import analyze as analyze
     from incr.analysis import summarize as summarize
+    from incr.cells import Decision as Decision
     from incr.design import Encouragement as Encouragement
     from incr.design import Observational as Observational
     from incr.design import Randomized as Randomized
@@ -26,21 +27,23 @@ if TYPE_CHECKING:  # the names of `_HOMES` once more, for type checkers and edit
     from incr.metrics import quantile as quantile
     from incr.metrics import ratio as ratio
     from incr.metrics import retention as retention
-    from incr.plan import Decision as Decision
     from incr.planning import Baseline as Baseline
     from incr.planning import Plan as Plan
     from incr.planning import mde as mde
     from incr.planning import power as power
     from incr.planning import sample_size as sample_size
-    from incr.reading import Summary as Summary
     from incr.result import Result as Result
     from incr.result import load as load
     from incr.spec import Spec as Spec
+    from incr.store import Store as Store
+    from incr.summary import Summary as Summary
+    from incr.warehouse.exposures import Exposures as Exposures
+    from incr.words import explain as explain
 
 # Every public name -> its module, loaded at first use: NumPy and SciPy take most of a second.
 _HOMES = {
     "Baseline": "incr.planning",
-    "Decision": "incr.plan",
+    "Decision": "incr.cells",
     "Encouragement": "incr.design",
     "IncrError": "incr.errors",
     "InvalidArgument": "incr.errors",
@@ -55,11 +58,12 @@ _HOMES = {
     "Sequential": "incr.design",
     "Spec": "incr.spec",
     "StaleArtifact": "incr.errors",
-    "Summary": "incr.reading",
+    "Summary": "incr.summary",
     "Unsupported": "incr.errors",
     "analyze": "incr.analysis",
     "conversion": "incr.metrics",
     "custom": "incr.metrics",
+    "explain": "incr.words",
     "load": "incr.result",
     "mde": "incr.planning",
     "mean": "incr.metrics",
@@ -69,6 +73,7 @@ _HOMES = {
     "retention": "incr.metrics",
     "sample_size": "incr.planning",
     "summarize": "incr.analysis",
+    **_units.NAMES,
 }
 
 __all__ = list(_HOMES)

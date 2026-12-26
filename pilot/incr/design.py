@@ -1,6 +1,6 @@
 """How units got their arms, and how often results are looked at: plain values, checked at once."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -17,6 +17,10 @@ from incr.errors import (
 )
 
 SCHEMES = ("independent", "blocked", "fixed_counts", "quota", "adaptive")
+ADJUSTMENTS = ("iptw", "aipw", "dml", "unadjusted")
+COVARIATES_MISSING = ("refuse", "indicator", "pattern", "skip", "model")
+LEARNED = ("propensity", "outcome")  # what a design may bring its own model of
+LEARNER = "a function without arguments that makes your model, with fit and predict"
 
 
 def label(value: object) -> str | None:
@@ -102,7 +106,15 @@ class Observational:
     """Units chose their arm; the covariates in `adjust` are declared to explain the choice."""
 
     adjust: tuple[str, ...]
-    seed: int | None = None  # of what the estimate draws; the same seed gives the same result
+    method: str = "iptw"  # one of ADJUSTMENTS; the slope of "dml" is not the average effect
+    missing: str = "refuse"  # what a missing covariate means: one of COVARIATES_MISSING
+    min_overlap: float = 0.01  # the smallest chance of an arm that a unit may have
+    trim: bool = False  # True: leave out the units below `min_overlap`, and say who is left
+    max_imbalance: float | None = None  # refused above it; None: only noted
+    folds: int | None = None  # "aipw" and "dml" only, where None is 5
+    propensity: Callable | None = None  # makes your own model of the choice, with fit and predict
+    outcome: Callable | None = None  # the same for the outcome; "aipw" and "dml" only
+    cluster: str | None = None  # the column of groups whose units are not independent
 
     kind: ClassVar[str] = "observational"
 
@@ -114,8 +126,51 @@ class Observational:
             route, reason = "adjust=['<column>']", "it is a list of columns, each once"
             refuse("invalid_option", field="adjust", value=columns, route=route, reason=reason)
         _set(self, adjust=tuple(columns))
-        if self.seed is not None:
-            _set(self, seed=check_count("seed", self.seed, least=0))
+        check_choice("method", self.method, ADJUSTMENTS)
+        check_choice("missing", self.missing, COVARIATES_MISSING)
+        _set(self, min_overlap=check_number("min_overlap", self.min_overlap, above=0.0))
+        if self.min_overlap >= 0.5:
+            value, allowed = self.min_overlap, "a number above 0 and below one half"
+            route = "min_overlap=0.01"
+            refuse("out_of_range", field="min_overlap", value=value, allowed=allowed, route=route)
+        if not isinstance(self.trim, bool):
+            refuse("invalid_option", field="trim", value=self.trim, route="trim=True or trim=False")
+        if self.max_imbalance is not None:
+            _set(self, max_imbalance=_limit("max_imbalance", self.max_imbalance))
+        if self.cluster is not None:
+            check_text("cluster", self.cluster)
+        _check_models(self)
+
+
+def _limit(field: str, value: object) -> float:
+    """A finite number that is zero or more."""
+    return (
+        0.0 if value == 0 and not isinstance(value, bool) else check_number(field, value, above=0)
+    )
+
+
+def _check_models(design: Observational) -> None:
+    """The options of the fitted models against the method that fits them."""
+    crossed = design.method in ("aipw", "dml")
+    for name in ("folds", "outcome"):
+        if getattr(design, name) is not None and not crossed:
+            route, value = f"method='aipw' or without {name}=", getattr(design, name)
+            refuse("conflicting_option", field=name, value=value, route=route)
+    if design.folds is not None:
+        _set(design, folds=check_count("folds", design.folds, least=2))
+    for name in LEARNED:
+        value = getattr(design, name)
+        if value is not None and not callable(value):
+            refuse("invalid_option", field=name, value=value, route=f"{name}=<{LEARNER}>")
+    if design.missing == "pattern" and crossed:
+        route, reason = "method='iptw' or missing='indicator'", "only the weights have patterns"
+        refuse("conflicting_option", field="missing", value="pattern", route=route, reason=reason)
+    models = {"iptw": ("propensity",), "unadjusted": ()}.get(design.method, LEARNED)
+    lacking = [name for name in models if getattr(design, name) is None]
+    if design.missing == "model" and lacking:
+        route = ", ".join(f"{name}=<{LEARNER}>" for name in lacking) + " or missing='indicator'"
+        reason = "only a model of your own can be given missing values"
+        refuse("missing_option", field=lacking[0], value=None, route=route, reason=reason)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

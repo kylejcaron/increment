@@ -20,10 +20,10 @@ from incr.closed_form import Arms, Effects, Model, NoEffect, Shift
 from incr.compare import UNRELIABLE
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
-from incr.numerics import critical, lift_interval, near_flat
+from incr.numerics import critical, lift_interval
 from incr.planning import Plan, Request, arm_sizes, pilot_table, plan_for, refuse_effect
-from incr.reading import Summary
 from incr.spec import Spec
+from incr.summary import Summary
 
 RESOLVED = 12  # repeated values within the ranks from which ties no longer move the quantile (§3.3)
 LEAST_P, MOST_P = 1e-300, math.nextafter(1.0, 0.0)  # where the search for a p-value ends (§4.3)
@@ -94,9 +94,12 @@ def ranks(n: int, q: float, level: float) -> tuple[int, int] | None:
     return (low, high) if low >= 1 and high <= n else None
 
 
-def fewest(q: float, level: float) -> int:
-    """The fewest units that have ranks."""
-    n = max(1, math.floor(math.log(level / 2.0) / math.log1p(-min(q, 1.0 - q))) - 1)
+def fewest(q: float, level: float) -> int | None:
+    """The fewest units that have ranks; None when they are more than any plan counts."""
+    n = math.log(level / 2.0) / math.log1p(-min(q, 1.0 - q))
+    if n > LARGEST:
+        return None
+    n = max(1, math.ceil(n) - 1)
     while ranks(n, q, level) is None:
         n += 1
     return n
@@ -220,13 +223,16 @@ def _row(
     z = critical(test.tail, None)
     one, other = control.width(test.level), treatment.width(test.level)
     if reason := one.reason or other.reason:
-        return replace(known, reason=reason)
+        needed = {}
+        if reason == "too_few_for_quantile":
+            needed = {"least_units": fewest(control.q, test.level)}
+        return replace(known, reason=reason, extra=needed)
     se = math.hypot(other.half / z, one.half / z)
     if se >= UNRELIABLE:
         return replace(known, reason="unreliable_lift")
     log = _log_ratio(control.point, treatment.point)
     try:
-        lift, lower, upper = lift_interval(*near_flat(log, se), None, test.tail)
+        lift, lower, upper = lift_interval(log, se, None, test.tail)
     except OutOfRange:  # one bad arm must not take the other metrics with it
         return replace(known, reason="not_representable")
     direction = "higher" if lower > 0.0 else "lower" if upper < 0.0 else None
@@ -322,8 +328,8 @@ def solve(request: Request) -> Plan:
         share=request.share,
     )
     if request.question == "size":
-        arms, shift = _smallest(model, pilot, request)
-        return plan_for(request, arms, request.lift, arms.power(shift))
+        arms, shift, set_by = _smallest(model, pilot, request)
+        return replace(plan_for(request, arms, request.lift, arms.power(shift)), set_by=set_by)
     arms = QuantileArms(model, *arm_sizes(model, request), pilot)
     _check_sizes(arms)
     if request.question == "power":
@@ -485,8 +491,10 @@ def _check_sizes(arms: QuantileArms) -> None:
         refuse("out_of_range", field="n_control", value=value, route=route, reason=reason)
 
 
-def _smallest(model: Model, pilot: Pilot, request: Request) -> tuple[QuantileArms, Shift]:
-    """Arms with the power asked for and a lift that the analysis reports.
+def _smallest(
+    model: Model, pilot: Pilot, request: Request
+) -> tuple[QuantileArms, Shift, str | None]:
+    """Arms with the power asked for and a lift that the analysis reports; and `Plan.set_by`.
 
     The power of a quantile is not monotone in the size: ranks are whole numbers. So sizes are tried
     on a grid, four to a doubling, and the first that will do is refined. Another grid can give
@@ -503,11 +511,11 @@ def _smallest(model: Model, pilot: Pilot, request: Request) -> tuple[QuantileArm
     def arms(n: int) -> QuantileArms:
         return QuantileArms(model, model.control_beside(n), n, pilot)
 
+    def powerful(n: int) -> bool:
+        return not math.isnan(arms(n).error()) and arms(n).power(shift) >= model.target
+
     def fine(n: int) -> bool:
-        found = arms(n)
-        if math.isnan(found.error()):
-            return False
-        return found.power(shift) >= model.target and found.reported(math.nan)
+        return powerful(n) and arms(n).reported(math.nan)
 
     least = max(FEWEST, fewest(q, pilot.level))
     last = math.ceil(LARGEST / model.eligible)
@@ -526,7 +534,8 @@ def _smallest(model: Model, pilot: Pilot, request: Request) -> tuple[QuantileArm
     for n in grid:
         if fine(n):
             found = _refined(arms, fine, _first(before + 1, n, fine), first, q)
-            return arms(found), shift
+            by_error = found > first and powerful(found - 1)
+            return arms(found), shift, "error" if by_error else None
         before = n
     _refuse_lift(request, pilot, shift, [arms(n) for n in grid if not math.isnan(arms(n).error())])
 

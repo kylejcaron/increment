@@ -1,294 +1,529 @@
-"""Schedule admission, pair support, the assignment diagnostic and the seeded draw (§2.2, §8, §9)."""
+"""The schedule of a switchback: declared from a log, drawn from a seed, and what it realised."""
 
 import hashlib
 import itertools
 import math
 import struct
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from fractions import Fraction
-from numbers import Integral
+from importlib.util import find_spec
+from typing import ClassVar
 
-from incr.switchback.numeric import SPLIT_FLOOR, envelope_level, split_p
-from incr.switchback.types import Law, Panel, Procedure, refuse
+import narwhals as nw
+import numpy as np
+from narwhals.dependencies import is_ibis_table
 
-PAIRED = ("independent_bernoulli_order", "shared_schedule")
+from incr.columns import open_table
+from incr.errors import check_choice, check_count, check_text
+from incr.stored import name_of
+from incr.switchback import declare
+from incr.switchback.declare import LAWS, Declared, keep, named
+from incr.switchback.numeric import SPLIT_FLOOR, split_p
+from incr.switchback.panel import check_quotas, coded, labels, need, numbered
+from incr.switchback.types import Law, Panel, refuse
+from incr.tables import BACKENDS
+
+COLUMNS = ("unit", "cycle", "period", "arm", "step", "time")
 ATTEMPTS = 100
 WORD = 2**64
+# The published procedures a draw follows; their names are part of what is hashed (§8).
 PROCEDURE = "increment.switchback.schedule.v1"
 SEVERAL_ARMS = "increment.switchback.multi_arm_schedule.v1"
 SEVERAL_ARMS_WINDOW = "increment.switchback.multi_arm_window.v1"
 
 
-def draws(panel: Panel) -> list[Sequence[str]]:
-    """The independent draws: one cycle of labels per block when shared, else per unit-cycle."""
-    rows = panel.labels[:1] if panel.law.shared else panel.labels
-    return [cycle for unit in rows for cycle in unit]
+# The declaration
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Schedule:
+    """Which arm every unit had in every cycle and period: the `design=` of a switchback.
+
+    `draw` makes one. For a schedule you did not draw, `log` has a row with the arm of every unit,
+    cycle and period, and `units` and `cycles` say what it should hold; both may be tables of a
+    warehouse. Without a log the analysed table itself carries the arm, and must then have a row
+    for every step.
+    """
+
+    law: Declared
+    log: object = field(default=None, repr=False)  # a table, or codes as in `arms`
+    _: KW_ONLY
+    control: str
+    units: object = field(default=None, repr=False)  # labels, or a table with the unit column
+    cycles: int | None = None  # that each unit runs, numbered from 0
+    unit: str = "unit"  # the columns of the log and, but for `arm`, of the analysed table
+    cycle: str = "cycle"
+    period: str = "period"
+    arm: str = "arm"
+    step: str = "step"  # of the analysed table, numbered from 0 within each period
+    time: str | None = None  # of timed events; it replaces cycle, period and step there
+    seed: int | None = None  # of a drawn schedule
+    attempts: int | None = None  # draws it took to find one that can be analysed
+    named: Law | None = field(default=None, init=False, repr=False)  # None: no log read yet
+    arms: np.ndarray | None = field(default=None, init=False, repr=False)  # as in `Panel.arms`
+
+    kind: ClassVar[str] = "switchback"
+
+    def __post_init__(self) -> None:
+        if type(self.law) not in LAWS.values():
+            route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
+            refuse("invalid_option", field="law", value=self.law, route=route)
+        check_text("control", self.control, "the control arm")
+        self._check_columns()
+        named(self.law, self.control)
+        if isinstance(self.units, list | tuple):
+            keep(self, units=roster(self.units))
+        given = {"units": self.units, "cycles": self.cycles}
+        if self.log is None:
+            for name, value in given.items():
+                if value is not None:
+                    reason = "without a log the analysed table says how many there are"
+                    route = f"log=<the arms by unit, cycle and period> or without {name}="
+                    refuse(
+                        "conflicting_option", field=name, value=value, route=route, reason=reason
+                    )
+            if self.law.first_step is not None:
+                reason = "events alone do not say which arm a period without one had"
+                route = "log=<the arms by unit, cycle and period>"
+                refuse("missing_option", field="log", value=None, route=route, reason=reason)
+            return
+        for name, value in given.items():
+            if value is None:
+                reason = "a log cannot show what it lacks"
+                route = {"units": "units=['<unit>']", "cycles": "cycles=<how many each unit runs>"}
+                refuse("missing_option", field=name, value=None, route=route[name], reason=reason)
+        keep(self, cycles=check_count("cycles", self.cycles))
+        if self.law.first_step is not None:
+            self.law.ends(self.cycles)
+        if not self.remote:
+            self._read_log()
+
+    def _check_columns(self) -> None:
+        """Every column named by text and once, and a time column exactly under a calendar."""
+        names = [getattr(self, role) for role in COLUMNS]
+        dated = self.law.first_step is not None
+        if dated != (self.time is not None):
+            reason = "timed events need a law that says when its first step begins, and the reverse"
+            route = (
+                "time='<the time column>'" if dated else "a law with first_step= or without time="
+            )
+            code = "missing_option" if dated else "conflicting_option"
+            refuse(code, field="time", value=self.time, route=route, reason=reason)
+        used = names[:4] + (names[5:] if dated else names[4:5])
+        for role, name in zip(COLUMNS, names, strict=True):
+            if name in used:
+                check_text(role, name)
+        for role, name in zip(COLUMNS, names, strict=True):
+            if used.count(name) > 1:
+                route, reason = f"{role}='<another column>'", "one column cannot be two of these"
+                refuse("conflicting_option", field=role, value=name, route=route, reason=reason)
+
+    def _read_log(self) -> None:
+        """Keep the roster, the arms and the law with its arms named (§1.4 rule 1)."""
+        if not isinstance(self.units, tuple):
+            table = open_table(self.units, "units")
+            need(table, [self.unit], "units")
+            keep(self, units=roster(table[self.unit].to_list()))
+        shape = len(self.units), self.cycles, self.law.periods
+        if isinstance(self.log, np.ndarray):  # drawn, or saved: a log of our own making
+            keep(self, arms=self.log.reshape(shape), named=named(self.law, self.control), log=None)
+            return
+        log = open_table(self.log, "log")
+        optional = [self.period] if self.law.periods == 1 else []
+        columns = [self.unit, self.cycle, self.period, self.arm]
+        need(log, [name for name in columns if name not in optional], "log")
+        place = self.log_places(log)
+        gone = log[self.arm].is_null().to_numpy()
+        lacking = np.ones(math.prod(shape), bool)
+        lacking[place[~gone]] = False
+        check_whole(lacking.reshape(shape))
+        found, arm = labels(log[self.arm], "arm")
+        law = self.resolved(found)
+        arms = np.empty(math.prod(shape), np.int8)
+        arms[place] = coded(found, law)[arm]
+        check_quotas(law, arms.reshape(shape))
+        keep(self, arms=arms.reshape(shape), named=law)
+
+    def log_places(self, log: nw.DataFrame) -> np.ndarray:
+        """The place of each row of the log among all periods; each at most once."""
+        found, unit = labels(log[self.unit], "unit")
+        known = {name: place for place, name in enumerate(self.units)}
+        unit = np.array([known.get(name, -1) for name in found], np.int64)[unit] if found else unit
+        cycle = numbered(log[self.cycle], "cycle")
+        period = np.zeros_like(cycle)
+        if self.period in log.columns:
+            period = numbered(log[self.period], "period")
+        off = (unit < 0) | (cycle < 0) | (cycle >= self.cycles) | (period < 0)
+        off |= period >= self.law.periods
+        place = (unit * self.cycles + cycle) * self.law.periods + period
+        check_log(int(off.sum()), len(place) - len(np.unique(place)))
+        return place
+
+    def resolved(self, found: Sequence[str]) -> Law:
+        """The law with its arms named, from the labels of a table where it does not say (§1.5)."""
+        if declare.names_its_arms(self.law):
+            return named(self.law, self.control)
+        others = [name for name in found if name != self.control]
+        if len(others) != 1:
+            reason = "the schedule must have exactly one arm beside control under this law"
+            route = "the arm labels corrected, or a law that names its treatment arms"
+            value = len(others)
+            refuse("invalid_schedule", field="arm", value=value, route=route, reason=reason)
+        return named(self.law, self.control, others[0])
+
+    @property
+    def remote(self) -> bool:
+        """Whether the log or the units lie in a warehouse, to be read with the data."""
+        return any(is_ibis_table(one) or isinstance(one, str) for one in (self.log, self.units))
+
+    @property
+    def declares(self) -> dict[str, str]:
+        """The keywords of `analyze` that the schedule already answers."""
+        return {"unit": self.unit, "arm": self.arm, "control": self.control}
+
+    def places(self) -> dict[str, str]:
+        """The columns that place a row of steps on the schedule."""
+        return {"cycle": self.cycle, "period": self.period, "step": self.step}
+
+    def required(self) -> list[str]:
+        """The columns the analysed table must have to be placed on the schedule."""
+        if self.time is not None:
+            return [self.unit, self.time]
+        single = self.law.periods == 1  # one period per window needs no number, one step neither
+        names = [self.unit, self.cycle, *([] if single else [self.period])]
+        return names if single and self.law.steps == 1 else [*names, self.step]
+
+    def to_frame(self, backend: str | None = None) -> object:
+        """The schedule as a table: unit, cycle, period and arm, and on a calendar when each
+        period starts and ends. `backend` is "polars", "pandas" or "pyarrow".
+        """
+        if self.arms is None:
+            route = "a schedule that was drawn, or whose log is a table in memory"
+            refuse("unsupported", field="log", value=None, route=route)
+        backend = backend or next(filter(find_spec, BACKENDS))
+        check_choice("backend", backend, BACKENDS)
+        shape = self.arms.shape
+        unit, cycle, period = (place.ravel() for place in np.indices(shape))
+        arms = np.array([self.named.control, *self.named.treatments], object)
+        columns = {
+            self.unit: np.array(self.units, object)[unit].tolist(),
+            self.cycle: cycle,
+            self.period: period,
+            self.arm: arms[self.arms.ravel()].tolist(),
+        }
+        kinds = [nw.String, nw.Int64, nw.Int64, nw.String]
+        if self.law.first_step is not None:
+            span = self.law.step_length * self.law.steps
+            edges = [self.law.first_step + span * i for i in range(math.prod(shape[1:]) + 1)]
+            at = (cycle * shape[2] + period).tolist()
+            columns["period_start"] = [edges[i] for i in at]
+            columns["period_end"] = [edges[i + 1] for i in at]
+            kinds += [nw.Datetime("us", "UTC")] * 2
+        schema = dict(zip(columns, kinds, strict=True))
+        return nw.from_dict(columns, schema=schema, backend=backend).to_native()
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Schedule):
+            return NotImplemented
+        return self.to_dict() == other.to_dict()
+
+    __hash__ = None
+
+    def to_dict(self) -> dict[str, object]:
+        """The schedule as plain data. Of a warehouse it holds the tables' names, and of a log
+        in memory the arms, not its other columns.
+        """
+        found = {name: getattr(self, name) for name in ("control", "cycles", "seed", "attempts")}
+        found |= {role: getattr(self, role) for role in COLUMNS}
+        found |= {"units": self.units, "log": self.log}
+        if self.remote:
+            for name in ("units", "log"):
+                found[name] = name_of(found[name]) if is_ibis_table(found[name]) else found[name]
+        elif self.arms is not None:
+            treatments = list(self.named.treatments)
+            found |= {"units": list(self.units), "log": self.arms.tolist(), "arms": treatments}
+        found = {name: value for name, value in found.items() if value is not None}
+        return found | {"kind": self.kind, "law": self.law.to_dict()}
+
+
+def from_dict(saved: Mapping[str, object]) -> Schedule:
+    """The schedule `Schedule.to_dict` described."""
+    given = {name: value for name, value in saved.items() if name not in ("kind", "arms")}
+    given["law"] = declare.from_dict(given["law"])
+    if "arms" in saved:
+        given["log"] = np.array(given["log"], np.int8)
+    found = Schedule(**given)
+    if "arms" in saved:
+        keep(found, named=named(found.law, found.control, saved["arms"][0]))
+    return found
+
+
+def roster(units: object) -> tuple[str, ...]:
+    """The unit labels in text order."""
+    texts = isinstance(units, list | tuple) and all(isinstance(u, str) and u for u in units)
+    if not texts or not units or len(set(units)) < len(units):
+        route = "units=['<unit>', '<another unit>']"
+        value = None if units is None else len(units) if isinstance(units, list | tuple) else units
+        reason = "units are texts, none empty and each once"
+        refuse("invalid_option", field="units", value=value, route=route, reason=reason)
+    return tuple(sorted(units))
+
+
+def check_log(off: int, repeated: int) -> None:
+    """Refuse a log with rows off the declared units, cycles and periods, or with repeated ones."""
+    if off or repeated:
+        reason = "the log leaves the declared units, cycles or periods, or repeats one of them"
+        route = "log=<one row per declared unit, cycle and period>"
+        details = {"off_schedule": off, "repeated": repeated}
+        value = off + repeated
+        refuse(
+            "invalid_schedule",
+            field="log",
+            value=value,
+            route=route,
+            reason=reason,
+            details=details,
+        )
+
+
+def check_whole(lacking: np.ndarray) -> None:
+    """Refuse a log that does not say the arm of every period; `lacking` marks the ones it omits."""
+    if lacking.any():
+        unit, cycle, period = map(int, np.argwhere(lacking)[0])
+        reason = "the log has no arm for a declared period: the first is named here"
+        route = "log=<the arm of every unit, cycle and period>"
+        details = {"unit": unit, "cycle": cycle, "period": period}
+        value = int(lacking.sum())
+        refuse(
+            "missing_assignment",
+            field="log",
+            value=value,
+            route=route,
+            reason=reason,
+            details=details,
+        )
+
+
+# What it realised
+
+
+def draws(panel: Panel) -> np.ndarray:
+    """The independent draws, one row of arms each: per cycle when shared, else per unit-cycle."""
+    arms = panel.arms[:1] if panel.law.shared else panel.arms
+    return arms.reshape(-1, panel.law.periods)
 
 
 def unsupported_positions(panel: Panel, arm: str) -> list[int]:
-    """Positions the pair holds in some draw where the arm or the control is always or never."""
-    control = panel.law.control
-    columns = list(zip(*draws(panel), strict=True))
-    return [
-        position
-        for position, column in enumerate(columns)
-        if any(label in (arm, control) for label in column)
-        and any(column.count(label) in (0, len(column)) for label in (arm, control))
-    ]
+    """Positions of the cycle the pair holds in some draw, where one of the two is always or
+    never drawn (§2.2)."""
+    rows, code = draws(panel), panel.law.treatments.index(arm) + 1
+    treated, control = (rows == code).sum(axis=0), (rows == 0).sum(axis=0)
+    single = [(count == 0) | (count == len(rows)) for count in (treated, control)]
+    return np.flatnonzero((treated + control > 0) & (single[0] | single[1])).tolist()
 
 
-def windows(panel: Panel, arm: str) -> tuple[list[int], list[int]]:
-    """Per unit, the number of windows labelled with the arm and with the control."""
-    rows = [[cycle[0] for cycle in unit] for unit in panel.labels]
-    return [row.count(arm) for row in rows], [row.count(panel.law.control) for row in rows]
+def windows(panel: Panel, arm: str) -> np.ndarray:
+    """How many windows of an arm each unit has."""
+    return panel.holds(arm).sum(axis=(1, 2))
 
 
-def kept(panel: Panel, arm: str) -> list[bool]:
-    """Per unit, whether it holds at least two windows of the arm and two of the control."""
-    return [t >= 2 and c >= 2 for t, c in zip(*windows(panel, arm), strict=True)]
+def kept(panel: Panel, arm: str) -> np.ndarray:
+    """Which units have at least two windows of the arm and two of control (§2.5)."""
+    return (windows(panel, arm) >= 2) & (windows(panel, panel.law.control) >= 2)
 
 
-def counts(panel: Panel, arm: str, *, unobserved: bool = False) -> dict[str, object]:
-    """The design counts one comparison's row reports (§11)."""
-    law, units, cycles = panel.law, len(panel.units), panel.cycles
-    out: dict[str, object] = {
-        "n_units": units,
-        "n_cycles": units * cycles,
-        "n_blocks": cycles if law.shared else None,
-    }
-    if law.scheme in PAIRED:
-        ct = sum(cycle[0] == law.control for cycle in draws(panel))
-        out |= {"ct_cycles": ct, "tc_cycles": len(draws(panel)) - ct}
-        out["probability_ct"] = law.probability_ct
-    elif law.scheme == "fixed_count":
-        m = law.treated_periods[arm]
-        k = law.periods - sum(law.treated_periods.values()) + m
-        out |= {"periods_per_cycle": k, "treated_periods": m, "treatment_probability": m / k}
-    else:
-        chance, several = law.probability_treated, len(law.treatments) > 1
-        pair = chance[arm] + (1 - sum(chance.values()))
-        out |= {"periods_per_cycle": 1, "treatment_probability": chance[arm]}
-        if several:
-            out["treatment_probability"] = chance[arm] / pair
-        if not (unobserved and several):
-            out |= _window_counts(panel, arm)
-    return out
-
-
-def _window_counts(panel: Panel, arm: str) -> dict[str, object]:
-    law, units, cycles = panel.law, len(panel.units), panel.cycles
-    treated, control = windows(panel, arm)
-    keeps = kept(panel, arm)
-    rows = range(1) if law.shared else range(units)
-    n_kept = (units if keeps[0] else 0) if law.shared else sum(keeps)
-    out: dict[str, object] = {
-        "assigned_treated_windows": sum(treated[u] for u in rows),
-        "assigned_control_windows": sum(control[u] for u in rows),
-        "excluded_units": units - n_kept,
-        "treated_windows": sum(treated[u] for u in rows if keeps[u]),
-        "control_windows": sum(control[u] for u in rows if keeps[u]),
-    }
-    in_pair = out["treated_windows"] + out["control_windows"]
-    if not n_kept:
-        return out | {"n_units": 0, "n_cycles": 0}
-    if len(law.treatments) > 1:
-        out["n_cycles"] = units * in_pair if law.shared else in_pair
-        out["n_blocks"] = in_pair if law.shared else None
-        return out | {"n_units": n_kept}
-    return out | {"n_units": n_kept, "n_cycles": n_kept * cycles}
-
-
-def _fault(panel: Panel) -> tuple[str, str, object, str, str] | None:
-    """The first admission rule the realized schedule breaks: code, field, value, reason, route."""
-    law, blocks = panel.law, draws(panel)
+def counts(panel: Panel, arm: str) -> dict[str, int]:
+    """What one comparison rests on: the extra columns of its rows, and of `check` (§9, §11)."""
+    law, units = panel.law, len(panel.units)
+    found = {"units": units, "cycles": units * panel.cycles}
+    if law.paired:
+        first = int((draws(panel)[:, 0] == 0).sum())
+        found |= {"control_first": first, "treatment_first": len(draws(panel)) - first}
+    elif law.coin:
+        keeps = kept(panel, arm)
+        pair = {"control": windows(panel, law.control), "treatment": windows(panel, arm)}
+        rows = slice(0, 1) if law.shared else slice(None)
+        found |= {f"windows_{name}": int(n[rows][keeps[rows]].sum()) for name, n in pair.items()}
+        found |= {f"assigned_{name}": int(n[rows].sum()) for name, n in pair.items()}
+        in_pair = found["windows_control"] + found["windows_treatment"]
+        found |= {"units": int(keeps.sum()), "units_left_out": units - int(keeps.sum())}
+        found["cycles"] = in_pair * units if law.shared else in_pair
+        if len(law.treatments) == 1:  # every window is one of the two arms'
+            found["cycles"] = found["units"] * panel.cycles
     if law.shared:
-        for index, unit in enumerate(panel.labels):
-            differs = [c for c in range(panel.cycles) if list(unit[c]) != list(blocks[c])]
-            if differs:
-                reason = "units of a shared schedule follow different orders in one block"
-                route = "give every unit the block's order, or declare a per-unit law"
-                return "schedule", "group", (panel.units[index], differs[0]), reason, route
-    if law.scheme in PAIRED:
-        ct = sum(cycle[0] == law.control for cycle in blocks)
-        split = {"control_first": ct, "treatment_first": len(blocks) - ct}
-        if split_p(ct, len(blocks), law.probability_ct) < SPLIT_FLOOR:
-            reason = f"the realized orders contradict probability_ct={law.probability_ct}"
-            route = "declare the probability the schedule was drawn with"
-            return "implausible_split", "probability_ct", split, reason, route
-        if law.shared and ct in (0, len(blocks)):
-            reason = "every block has the same order, so blocks carry no treatment contrast"
-            return "support", "cycles", split, reason, "use more blocks, or a probability near 0.5"
+        several = law.coin and len(law.treatments) > 1 and found["units"]
+        found["blocks"] = in_pair if several else panel.cycles
+    return found
+
+
+def admit(panel: Panel) -> None:
+    """Refuse a panel whose units or realised schedule cannot carry the analysis (§2.2, §6)."""
+    law = panel.law
+    # A metric that lacks a measurement gets no estimate, so it asks for no second unit.
+    plain = any(
+        m.kind != "ratio" and not m.covariate and m.reads(arm, law.control)
+        for m in panel.measures
+        for arm in law.treatments
+    )
+    if plain and len(panel.units) < 2 and not law.shared and not law.coin:
+        reason = "each unit draws its own schedule, so units are what is independent"
+        route = "data with two or more units, or a schedule they share"
+        refuse("too_few_units", field="unit", value=len(panel.units), route=route, reason=reason)
+    fault = _fault(panel)
+    if fault is not None:
+        code, value, reason, route = fault
+        refuse(code, field="design", value=value, route=route, reason=reason)
+    if law.coin and len(law.treatments) > 1:
+        for arm in law.treatments:
+            if not (panel.holds(arm) | panel.holds(law.control)).any():
+                reason, route = "no window has this arm or control", "a law without this arm"
+                refuse("unsupported_schedule", field="arm", value=arm, route=route, reason=reason)
+
+
+def _fault(panel: Panel) -> tuple[str, object, str, str] | None:
+    """The first rule the realised schedule breaks: code, value, reason, route."""
+    law, rows, n = panel.law, draws(panel), len(draws(panel))
+    if law.shared and (panel.arms != panel.arms[:1]).any():
+        cycle = int(np.argwhere(panel.arms != panel.arms[:1])[0][1])
+        reason = f"the units of a shared schedule differ in cycle {cycle}"
+        return "invalid_schedule", cycle, reason, "a law with shared=False, or the arms corrected"
+    if law.paired:
+        first = int((rows[:, 0] == 0).sum())
+        shown = f"{first} of {n} control first"
+        if split_p(first, n, law.probability_ct) < SPLIT_FLOOR:
+            reason = f"orders drawn with probability={law.probability_ct} do not split like this"
+            return "implausible_split", shown, reason, "the probability the schedule was drawn with"
+        if law.shared and first in (0, n):
+            reason = "every cycle runs the same order, so nothing tells the arms from the periods"
+            route = "more cycles, or a probability nearer 0.5"
+            return "unsupported_schedule", shown, reason, route
     elif len(law.treatments) == 1:
         (arm,) = law.treatments
-        if law.scheme == "fixed_count" and unsupported_positions(panel, arm):
-            reason = "a position is always or never treated across the draws"
-            route = "use a schedule in which both arms occur at every position"
-            return "support", "group", unsupported_positions(panel, arm), reason, route
-        if law.scheme == "bernoulli_window" and not any(kept(panel, arm)):
+        if not law.coin and (positions := unsupported_positions(panel, arm)):
+            reason = f"at positions {positions} of the cycle one arm always or never occurs"
+            route = "a schedule with both arms at every position, such as one from draw"
+            return "unsupported_schedule", str(positions), reason, route
+        if law.coin and not kept(panel, arm).any():
             reason = "no unit has two treated and two control windows"
-            route = "lengthen the experiment or use fewer, longer windows"
-            return "support", "cycles", panel.cycles, reason, route
+            return "unsupported_schedule", panel.cycles, reason, "more windows per unit"
     return None
 
 
-def check_cycles(procedures: Mapping[str, Procedure], cycles: int) -> None:
-    """Refuse an envelope declared for another number of cycles per unit than the data has.
-
-    Needs only the cycle count, so a caller can ask as soon as the keys are read and before any
-    value is judged, which is where today's package reports it (§6).
-    """
-    for name, procedure in procedures.items():
-        if procedure.cycles_per_unit not in (None, cycles):
-            refuse(
-                "reference",
-                field=f"contrast_references[{name!r}]",
-                value=procedure.cycles_per_unit,
-                reason=f"the envelope was declared for another number of cycles than {cycles}",
-                route="declare the envelope with the data's cycles per unit",
-            )
-
-
-def admit(panel: Panel, procedures: Mapping[str, Procedure]) -> None:
-    """Refuse a panel whose roster or realized schedule cannot carry the analysis (§2.2, §6).
-
-    In today's order: an envelope's cycle count, the two-unit rule, the realized schedule, and
-    last an envelope whose level the split rule's refusal bound uses up.
-    """
-    law = panel.law
-    check_cycles(procedures, panel.cycles)
-    # An unobserved metric of a two-arm design gets no estimate, so it asks for no second unit.
-    estimated = [m for m in panel.measures if len(law.treatments) > 1 or not m.unobserved]
-    plain = [m.name for m in estimated if m.kind != "ratio" and m.forecast_column is None]
-    enveloped = all(procedures[name].variance_bound is not None for name in plain)
-    alone = len(panel.units) < 2 and not law.shared and law.scheme != "bernoulli_window"
-    if alone and not enveloped:
-        refuse(
-            "units",
-            field="unit",
-            value=len(panel.units),
-            reason="the interval of a per-unit schedule needs at least two units",
-            route="analyse at least two units, or declare a variance envelope",
-        )
-    fault = _fault(panel)
-    if fault is not None:
-        code, field, value, reason, route = fault
-        refuse(code, field=field, value=value, reason=reason, route=route)
-    draws = len(panel.units) * panel.cycles
-    for name, procedure in procedures.items():
-        enveloped = procedure.variance_bound is not None
-        if enveloped and not envelope_level(procedure.alpha, draws, law.probability_ct)[0]:
-            refuse(
-                "reference",
-                field="alpha",
-                value=procedure.alpha,
-                reason=f"the chance of refusing the realized split uses up the level of {name!r}",
-                route="use more unit-cycles, a larger alpha or the default reference",
-            )
-
-
 @dataclass(frozen=True, slots=True)
-class Diagnostic:
-    """What the admitted schedule realized, under today's field names (§9)."""
+class Realized:
+    """What a schedule realised, read from the data without an outcome (§9)."""
 
-    randomization_law: str
-    independence_grain: str
-    n_units: int
-    n_cycles: int
-    washout_steps: int
-    observation_steps: int
-    burnout_steps: int
-    carryover_order: int
-    retained_steps: int
-    washout_rows: int
-    observation_rows: int
-    burnout_rows: int
-    retained_rows: int
-    n_blocks: int | None = None
-    probability_ct: float | None = None
-    ct_cycles: int | None = None
-    tc_cycles: int | None = None
-    periods_per_cycle: int | None = None
-    treated_periods: int | None = None
-    treatment_probability: float | None = None
-    per_arm_treated_periods: dict[str, int] | None = None
-    per_arm_treatment_probability: dict[str, float] | None = None
-    assigned_treated_windows: int | None = None
-    assigned_control_windows: int | None = None
-    treated_windows: int | None = None
-    control_windows: int | None = None
-    excluded_units: int | None = None
-    events_before_start: int | None = None
-    events_after_end: int | None = None
-    schedule_complete: bool = True
-    identifying_assumption: str = "no_residual_carryover_after_discarded_steps"
-    integrity_failures: tuple[str, ...] = ()
-
-    ct_count = property(lambda self: self.ct_cycles)
-    tc_count = property(lambda self: self.tc_cycles)
-
-    def as_dict(self) -> dict[str, object]:
-        """Every field by name."""
-        return asdict(self)
+    units: int  # in the roster
+    cycles: int  # of each unit
+    arms: Mapping[str, Mapping[str, int]]  # treatment arm -> what its comparison rests on
+    events_before: int | None = None  # events before the first step; None without a time column
+    events_after: int | None = None  # and after the last
 
 
-def diagnostic(panel: Panel) -> Diagnostic:
-    """The diagnostic of an admitted panel; it reads no outcome."""
-    law, units = panel.law, len(panel.units)
-    periods = units * panel.cycles * law.periods
-    retained = panel.observation_steps - panel.carryover_order
-    several = len(law.treatments) > 1
-    one = counts(panel, law.treatments[0])
-    fields = {name: one.get(name) for name in ("probability_ct", "ct_cycles", "tc_cycles")}
-    fields["periods_per_cycle"] = law.periods if law.scheme not in PAIRED else None
-    if law.scheme == "fixed_count" and several:
-        fields["per_arm_treated_periods"] = dict(law.treated_periods)
-    elif law.scheme == "bernoulli_window" and several:
-        fields["per_arm_treatment_probability"] = dict(law.probability_treated)
-    elif law.scheme not in PAIRED:
-        fields |= {k: v for k, v in one.items() if k.endswith(("_windows", "excluded_units"))}
-        fields |= {k: one.get(k) for k in ("treated_periods", "treatment_probability")}
-        units = one["n_units"] if not law.shared else units
-    before, after = panel.events_outside or (None, None)
-    return Diagnostic(
-        randomization_law=law.scheme,
-        independence_grain="shared_block" if law.shared else "unit_cycle",
-        n_units=units,
-        n_cycles=units * panel.cycles,
-        n_blocks=panel.cycles if law.shared else None,
-        washout_steps=panel.washout_steps,
-        observation_steps=panel.observation_steps,
-        burnout_steps=panel.burnout_steps,
-        carryover_order=panel.carryover_order,
-        retained_steps=retained,
-        washout_rows=periods * panel.washout_steps,
-        observation_rows=periods * panel.observation_steps,
-        burnout_rows=periods * panel.burnout_steps,
-        retained_rows=periods * retained,
-        events_before_start=before,
-        events_after_end=after,
-        **fields,
+def check(data: object, *, design: Schedule) -> Realized:
+    """What the schedule realised in the data, before an outcome is read.
+
+    It refuses whatever `incr.analyze` would refuse of the schedule and of where rows lie on it.
+    """
+    from incr.switchback.api import panel_of
+
+    panel = panel_of(data, design, ())
+    admit(panel)
+    before, after = panel.outside or (None, None)
+    arms = {arm: counts(panel, arm) for arm in panel.law.treatments}
+    return Realized(len(panel.units), panel.cycles, arms, before, after)
+
+
+# Drawing (§8)
+
+
+def draw(
+    law: Declared,
+    *,
+    units: Sequence[str],
+    cycles: int,
+    seed: int,
+    control: str,
+    unit: str = "unit",
+    cycle: str = "cycle",
+    period: str = "period",
+    arm: str = "arm",
+    step: str = "step",
+    time: str | None = None,
+) -> Schedule:
+    """Draw the arm of every unit, cycle and period: the same seed gives the same schedule.
+
+    A schedule that could not be analysed is drawn again. The column names are those of the
+    schedule's table and, but for `arm`, of the table to be analysed.
+    """
+    if type(law) not in LAWS.values():
+        route = "law=incr.switchback.FixedCount(...), Paired(...) or Coin(...)"
+        refuse("invalid_option", field="law", value=law, route=route)
+    names, cycles = roster(units), check_count("cycles", cycles)
+    if check_count("seed", seed, least=0) >= 2**63:
+        route = "seed=<a whole number below 2**63>"
+        refuse("out_of_range", field="seed", value=seed, route=route)
+    arms, attempts = _drawn(named(law, control), names, cycles, int(seed))
+    return Schedule(
+        law,
+        arms,
+        control=control,
+        units=names,
+        cycles=cycles,
+        unit=unit,
+        cycle=cycle,
+        period=period,
+        arm=arm,
+        step=step,
+        time=time,
+        seed=int(seed),
+        attempts=attempts,
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Drawn:
-    """A drawn schedule: the arm of every unit (in text order), cycle and period."""
+def _drawn(law: Law, units: tuple[str, ...], cycles: int, seed: int) -> tuple[np.ndarray, int]:
+    """The arms of the first attempt that can be analysed, and which attempt it was."""
+    several = len(law.treatments) > 1
+    if law.treated_periods and arrangements(law) > WORD:
+        reason = "a cycle has more possible orders than one draw can address"
+        route = "fewer periods per cycle, or fewer arms"
+        refuse("too_many_orders", field="periods", value=law.periods, route=route, reason=reason)
+    procedure = SEVERAL_ARMS_WINDOW if law.coin else SEVERAL_ARMS
+    stream = {"procedure": procedure if several else PROCEDURE, "seed": seed, "law": law}
+    for attempt in range(ATTEMPTS):
+        blocks = [
+            [
+                _cycle(law, _words(**stream, label=label, cycle=c, attempt=attempt))
+                for c in range(cycles)
+            ]
+            for label in ([""] if law.shared else units)
+        ]
+        shape = len(units), cycles, law.periods
+        arms = np.broadcast_to(np.array(blocks, np.int8), shape)
+        panel = Panel(law, units, cycles, arms)
+        if _fault(panel) is None and not (several and _pair_unsupported(panel)):
+            return arms, attempt + 1
+    reason = f"none of {ATTEMPTS} schedules drawn gave every arm support against control"
+    route = "more cycles or more units"
+    refuse("unsupported_schedule", field="seed", value=seed, route=route, reason=reason)
 
-    units: tuple[str, ...]
-    labels: tuple[tuple[tuple[str, ...], ...], ...]
-    procedure: str
-    attempts: int
+
+def _pair_unsupported(panel: Panel) -> bool:
+    """Whether some treatment arm of several cannot be compared with control."""
+    if panel.law.coin:
+        return any(not kept(panel, arm).any() for arm in panel.law.treatments)
+    return any(unsupported_positions(panel, arm) for arm in panel.law.treatments)
 
 
 def _words(
     *, procedure: str, seed: int, law: Law, label: str, cycle: int, attempt: int
-) -> Iterator:
-    """The 64-bit words of one cycle's draw, counter 0, 1, 2, ... (§8).
+) -> Iterator[int]:
+    """The 64-bit words of one cycle's draw, counter 0, 1, 2, ...
 
-    A word is the first 8 bytes, big-endian, of SHA-256 over the procedure name, a zero byte, the
-    seed as decimal text, the scheme and the label (each after its 4-byte length), then the
-    cycle (8 bytes), attempt (4) and counter (4).
+    A word is the first 8 bytes, big-endian, of SHA-256 over the procedure's name, a zero byte, the
+    seed as text, the scheme and the label (each after its 4-byte length), then the cycle
+    (8 bytes), the attempt (4) and the counter (4).
     """
     head = procedure.encode() + b"\x00"
     for text in (str(seed), law.scheme, label):
@@ -298,15 +533,50 @@ def _words(
         yield int.from_bytes(digest[:8], "big")
 
 
-def _coin(word: int, chance: float) -> bool:
-    """Whether the word, read as a point of [0, 1), lies below the chance: exact rationals."""
-    return Fraction(word, WORD) < Fraction(chance)
+def _cycle(law: Law, words: Iterator[int]) -> tuple[int, ...]:
+    """One cycle's arms, as codes, from its words."""
+    if law.paired:  # a word is a point of [0, 1), compared exactly
+        first = Fraction(next(words), WORD) < Fraction(law.probability_ct)
+        return (0, 1) if first else (1, 0)
+    if law.coin:
+        word, chances = next(words), list(map(Fraction, law.probability_treated.values()))
+        if len(chances) == 1:
+            return (int(Fraction(word, WORD) < chances[0]),)
+        reached = itertools.accumulate(chances)
+        # Several arms are drawn by whole-number thresholds, in name order; past them is control.
+        return (
+            next((i for i, edge in enumerate(reached, 1) if word < math.floor(edge * WORD)), 0),
+        )
+    options = arrangements(law)
+    usable = WORD - WORD % options  # words past the last whole multiple would favour low ranks
+    return _arranged(law, next(word for word in words if word < usable) % options)
 
 
-def _pick(words: Iterator, options: int) -> int:
-    """A uniform index below `options`: words past the last whole multiple are passed over."""
-    usable = WORD - WORD % options
-    return next(word for word in words if word < usable) % options
+def arrangements(law: Law) -> int:
+    """How many orders a cycle of a fixed count can have."""
+    return _orders([*law.treated_periods.values(), law.controls])
+
+
+def arrangement(law: Law, rank: int) -> tuple[str, ...]:
+    """The order of a cycle at this rank among `arrangements(law)`."""
+    names = (law.control, *law.treatments)
+    return tuple(names[code] for code in _arranged(law, rank))
+
+
+def _orders(sizes: Sequence[int]) -> int:
+    """The number of ways to lay out labels with these counts (a multinomial coefficient)."""
+    return math.prod(math.comb(sum(sizes[: i + 1]), size) for i, size in enumerate(sizes))
+
+
+def _arranged(law: Law, rank: int) -> tuple[int, ...]:
+    """Arms in name order are the digits of the rank, the first the most significant."""
+    sizes = [*law.treated_periods.values(), law.controls]
+    codes, free = [0] * law.periods, list(range(law.periods))
+    for code, size in enumerate(sizes[:-1], 1):
+        digit, rank = divmod(rank, _orders(sizes[code:]))
+        for slot in reversed(_subset(digit, len(free), size)):
+            codes[free.pop(slot)] = code
+    return tuple(codes)
 
 
 def _subset(rank: int, size: int, members: int) -> list[int]:
@@ -315,105 +585,9 @@ def _subset(rank: int, size: int, members: int) -> list[int]:
     for element in range(size):
         if len(chosen) == members:
             break
-        # Subsets that continue with this element: choose the rest from the elements after it.
-        holding = math.comb(size - element - 1, members - len(chosen) - 1)
+        holding = math.comb(size - element - 1, members - len(chosen) - 1)  # subsets that take it
         if rank < holding:
             chosen.append(element)
         else:
             rank -= holding
     return chosen
-
-
-def _arrangements(sizes: Sequence[int]) -> int:
-    """The number of ways to lay out labels with these counts (a multinomial coefficient)."""
-    return math.prod(math.comb(sum(sizes[: i + 1]), size) for i, size in enumerate(sizes))
-
-
-def _cycle(law: Law, words: Iterator) -> tuple[str, ...]:
-    """One cycle's labels from its word stream (§8)."""
-    control, arms = law.control, law.treatments
-    if law.scheme in PAIRED:
-        first = _coin(next(words), law.probability_ct)
-        return (control, arms[0]) if first else (arms[0], control)
-    if law.scheme == "bernoulli_window" and len(arms) == 1:
-        return (arms[0] if _coin(next(words), law.probability_treated[arms[0]]) else control,)
-    if law.scheme == "bernoulli_window":
-        word, reached = next(words), Fraction(0)
-        for arm in arms:  # the first arm whose whole-number threshold the word is below
-            reached += Fraction(law.probability_treated[arm])
-            if word < math.floor(reached * WORD):
-                return (arm,)
-        return (control,)
-    sizes = [law.treated_periods[arm] for arm in arms]
-    sizes.append(law.periods - sum(sizes))
-    rank = _pick(words, _arrangements(sizes))
-    labels, free = [control] * law.periods, list(range(law.periods))
-    for place, arm in enumerate(arms):
-        # Arms in name order are the digits of the rank, the first the most significant.
-        digit, rank = divmod(rank, _arrangements(sizes[place + 1 :]))
-        for slot in reversed(_subset(digit, len(free), sizes[place])):
-            labels[free.pop(slot)] = arm
-    return tuple(labels)
-
-
-def _check_draw(law: Law, units: object, cycles: object, seed: object) -> tuple[str, ...]:
-    text = isinstance(units, Sequence) and not isinstance(units, str | bytes)
-    if not text or not units or any(not isinstance(u, str) or not u for u in units):
-        route = "pass units as distinct non-empty text labels"
-        refuse("observation_schedule", field="units", value=units, reason=route, route=route)
-    if len(set(units)) != len(units):
-        route = "name each unit once"
-        refuse("observation_schedule", field="units", value=units, reason=route, route=route)
-    if isinstance(cycles, bool) or not isinstance(cycles, Integral) or cycles < 1:
-        route = "pass cycles as a positive whole number"
-        refuse("observation_schedule", field="cycles", value=cycles, reason=route, route=route)
-    if isinstance(seed, bool) or not isinstance(seed, Integral) or not 0 <= seed < 2**63:
-        route = "pass seed as a whole number from 0 to 2**63 - 1"
-        refuse("observation_schedule", field="seed", value=seed, reason=route, route=route)
-    if law.scheme == "fixed_count":
-        sizes = [*law.treated_periods.values(), law.periods - sum(law.treated_periods.values())]
-        if _arrangements(sizes) > WORD:
-            refuse(
-                "draw_space",
-                field="periods_per_cycle",
-                value=law.periods,
-                reason="a cycle has more possible orders than one draw can address",
-                route="use fewer periods per cycle or fewer arms",
-            )
-    return tuple(sorted(units))
-
-
-def draw(law: Law, units: Sequence[str], cycles: int, seed: int) -> Drawn:
-    """Draw every unit, cycle and period from the seed, redrawing unsupported schedules (§8)."""
-    roster = _check_draw(law, units, cycles, seed)
-    several = len(law.treatments) > 1
-    procedure = SEVERAL_ARMS_WINDOW if law.scheme == "bernoulli_window" else SEVERAL_ARMS
-    procedure = procedure if several else PROCEDURE
-    stream = {"procedure": procedure, "seed": int(seed), "law": law}
-    for attempt in range(ATTEMPTS):
-        blocks = {
-            (label, cycle): _cycle(law, _words(**stream, label=label, cycle=cycle, attempt=attempt))
-            for label in ([""] if law.shared else roster)
-            for cycle in range(cycles)
-        }
-        labels = tuple(
-            tuple(blocks["" if law.shared else unit, cycle] for cycle in range(cycles))
-            for unit in roster
-        )
-        panel = Panel(law, roster, int(cycles), labels, (), 0, 1, 0, 0)
-        if _fault(panel) is None and not (several and _pair_unsupported(panel)):
-            return Drawn(roster, labels, procedure, attempt + 1)
-    refuse(
-        "support",
-        field="seed",
-        value=seed,
-        reason=f"no schedule in {ATTEMPTS} attempts gave every arm support against control",
-        route="add cycles or units",
-    )
-
-
-def _pair_unsupported(panel: Panel) -> bool:
-    """Whether some control-treatment pair of a several-arm draw lacks support."""
-    if panel.law.scheme == "bernoulli_window":
-        return any(not any(kept(panel, arm)) for arm in panel.law.treatments)
-    return any(unsupported_positions(panel, arm) for arm in panel.law.treatments)

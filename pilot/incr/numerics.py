@@ -18,7 +18,6 @@ from incr.errors import refuse
 DIGITS = 80  # decimal digits of a root before it is rounded to a float
 UNIT = 2.0**-53  # half the spacing of floats at 1
 LOG_LARGEST = math.log(sys.float_info.max)
-FLAT = 1e6  # spread of the near-flat centre at 0 that `near_flat` allows for
 
 
 # Exact values and rounding
@@ -231,14 +230,6 @@ def lift_interval(
     return lift, lower, upper
 
 
-def near_flat(log: float, se: float) -> tuple[float, float]:
-    """A log ratio and its error after a Normal(0, 1e6) update; it moves last digits only (§4.1)."""
-    r = se / FLAT
-    h = 1.0 + r * r
-    centre = log + r * ((r * (0.0 - log)) / h) if log >= 0.0 else log / h
-    return centre, se / math.hypot(1.0, r)
-
-
 def _beyond(field: str, value: float, route: str) -> NoReturn:
     """Refuse a number that no float can hold."""
     reason = "the result is outside what a floating-point number can hold"
@@ -314,11 +305,11 @@ def fieller_p_value(
     var_a: Fraction,
     var_c: Fraction,
     cov: Fraction,
-    df: float,
+    df: float | None,
     null: float,
     side: str,
 ) -> float:
-    """The p-value that matches `fieller_set`, rounded up (§4.2 step 6)."""
+    """The p-value that matches `fieller_set`, rounded up (§4.2 step 6); `df` None is Normal."""
     at = Fraction(null)
 
     def statistic(ratio: Fraction) -> Fraction | None:
@@ -342,14 +333,17 @@ def fieller_p_value(
     square = min((value for value in least if value is not None), default=None)
     if not square:
         return 0.0 if square is None else 1.0
+    near = square < 256 or df is None
     with localcontext(Context(prec=DIGITS)):
-        if square >= 256:
+        if not near:
             log_z = math.nextafter(float(_decimal(square).ln() / 2), -math.inf)
         else:
             z = float(_decimal(square).sqrt())
             z = math.nextafter(z, 0.0) if Fraction(z) ** 2 > square else z
     # NumPy's logarithm, because the C library's can differ from today's in the last digit.
-    near = square < 256
-    log_tail = float(np.log(special.stdtr(df, -z))) if near else _log_t_tail(log_z, df)[1]
+    if df is None:
+        log_tail = float(special.log_ndtr(-z))
+    else:
+        log_tail = float(np.log(special.stdtr(df, -z))) if near else _log_t_tail(log_z, df)[1]
     sides = math.log(2.0) if side == "two-sided" else 0.0
     return min(1.0, math.nextafter(math.exp(min(0.0, sides + log_tail)), math.inf))

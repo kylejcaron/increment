@@ -7,12 +7,13 @@ and the report are ``compare_support``'s, and the implementation is ``incr`` its
 named by ``INCR_IMPL_plain``.
 """
 
+import copy
 import functools
 import math
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from numbers import Integral, Real
 from types import SimpleNamespace
 
@@ -22,7 +23,15 @@ import polars as pl
 from scipy.special import stdtr
 
 from . import compare_support as shared
-from .compare_support import FREE, LeftOut, NotExpressible, Outcome, is_null, leave_out, number
+from .compare_support import (
+    FREE,
+    LeftOut,
+    NotExpressible,
+    Outcome,
+    is_null,
+    leave_out,
+    number,
+)
 
 # Today's words and the new ones; a word not listed is passed on as it is.
 BETTER = {"increase": "higher", "decrease": "lower", "neutral": None}
@@ -32,8 +41,14 @@ LIMITS = {"upper_value": "cap", "lower_value": "floor"}  # winsorization
 SHARES = {"allocation": "allocation", "allocation_scheme": "scheme"}  # Randomized
 PLAN = {"alpha": "alpha", "alternative": "alternative", "q": "fdr"}  # AnalysisPlan
 ROLES = {"primary": "primary", "guardrail": "guardrails", "secondary": "secondaries"}
+GAPS = {"impute": "mean", "impute-indicator": "indicator"}  # CupedCovariate(missing=)
+CATEGORIES = "$categories"  # columns the user casts to text, so that they are read as categories
+BY = " adjusted by "  # joins a metric and the label of a sensitivity method, a metric of its own here
 MARGINS = {"margin": "margin_lift", "margin_abs": "margin_diff"}  # ExperimentMetric
-STATS = {"group_id": "arm", "var": "sd"}  # rows of moments_from_summaries; var by its square root
+STATS = {
+    "group_id": "arm",
+    "var": "sd",
+}  # rows of moments_from_summaries; var by its square root
 
 # Codes behind a verdict. None, or a code of another family: it says why a cell has no number,
 # which is the row's own reason.
@@ -57,6 +72,7 @@ NO_PRIMARY = {"primary_unavailable", "allocation_not_declared", "allocation_mism
 # of the new result on its metric and arm.
 ADVISORIES = {
     ("estimation.engine.small_total_clusters", ""): "few_clusters",
+    ("estimation.cuped.covariate_imbalance", ""): "covariate_imbalance",
     ("estimation.engine.ratio_denominator_precision", ""): "imprecise_denominator",
     ("estimation.engine.ratio_denominator_skew", "context.arms."): "skewed_denominator",
     ("estimation.engine.ratio_denominator_skew", "context.unavailable_arms."): (
@@ -70,16 +86,25 @@ WARNINGS = {
     "estimation.engine.ratio_denominator_skew": "skewed_denominator",
 }
 
+NO_NOTE = {"estimation.cuped_linear.fit"}  # a regression's own numbers, on every row of one
+# New notes that no row or warning a script records stands for; the first is the column ``thin``.
+NEW_NOTES = {
+    "small_days",
+    *(
+        "small_segments",
+        "covariate_filled",
+        "constant_covariate",
+        "redundant_covariates",
+    ),
+    *("rare_category", "too_many_covariates", "missing_covariate"),
+}
+
 # Names and options that belong to a unit of their own.
 UNITS = {
     "InferenceSpec": "unit: sequential",
-    "CupedCovariate": "unit: cuped",
     "Normal": "unit: bayes",
     "prior": "unit: bayes",
     "quantile": "unit: quantile",
-    "retention": "unit: days",
-    "threshold_days": "unit: days",
-    "window_days": "unit: days",
     "inference": "unit: sequential",
     "compliance": "unit: encouragement",
     "from_switchback_frame": "unit: switchback",
@@ -132,7 +157,6 @@ SKIPPED_CALLS = {
         "state.definitions_artifact_moments directed.metrics_left_out_of_the_plan "
         "directed.metrics_added_without_a_role",
     ),
-    **_calls("unit: segments", "combo.segments"),
     **_calls("unit: days", "combo.days"),
     **_calls("unit: planning", "combo.planning_baseline"),
     **_calls("today only: the experiment object", "combo.specification"),
@@ -141,27 +165,36 @@ SKIPPED_CALLS = {
     **_calls("today only: views of a run", "run.views triggered.refused"),
     **_calls("today only: a rendered text", "render.text"),
     **_calls("today only: methods of a row", "render.row_methods"),
-    **_calls("today only: a copied result, which today refuses to read", "state.result_copies"),
+    **_calls(
+        "today only: a copied result, which today refuses to read",
+        "state.result_copies",
+    ),
 }
 
 # The compared columns, in the names of a full-detail row.
 COLUMNS = {
     **dict.fromkeys(
         "effect effect_lower effect_upper lift lift_lower lift_upper diff diff_lower diff_upper "
-        "se df p_value confidence control treatment".split(),
+        "se df p_value confidence control treatment value value_lower value_upper".split(),
         "number",
     ),
     **dict.fromkeys(
-        "n_control n_treatment n_clusters successes_control successes_treatment".split(), "count"
+        "n n_control n_treatment n_clusters successes_control successes_treatment".split(),
+        "count",
     ),
     **dict.fromkeys(
-        "metric arm control_arm role alternative scale selected finding".split(), "label"
+        "metric arm segment dimension sensitivity thin control_arm role alternative scale selected "
+        "finding".split(),
+        "label",
     ),
 }
 # New column -> today's, where the value is the same.
 SAME = {
     "metric": "metric",
     "arm": "group_id",
+    "segment": "dimension_value",
+    "dimension": "dimension",
+    "date": "ds",
     "control_arm": "control_group",
     "alternative": "alternative",
     "selected": "discovery",
@@ -179,25 +212,83 @@ SAME = {
     "n_clusters": "n_clusters",
 }
 TODAY = {today: name for name, today in SAME.items()}
+ROW_METHODS = {
+    *("require_lift", "rejection_side", "metric_rejection_side", "control_sign"),
+    *("decision_available", "construction_cause", "reintervalize", "excludes"),
+}
 SHOWN = ("control", "treatment", "effect", "effect_lower", "effect_upper", "p_value")
 EVERY = (*SHOWN, "lift", "lift_lower", "lift_upper", "diff", "diff_lower", "diff_upper")
+
+BESIDE_THE_LIFT = (
+    *(
+        "effect",
+        "effect_lower",
+        "effect_upper",
+        "diff",
+        "diff_lower",
+        "diff_upper",
+        "se",
+        "df",
+    ),
+    *(
+        "p_value",
+        "control",
+        "treatment",
+        "n_control",
+        "n_treatment",
+        "selected",
+        "finding",
+    ),
+)
 
 # A unit's id as the script and the random batch write it.
 UNIT_ID = re.compile(r"\b(u\d{4,5}|(control|[abc])-\d+)\b")
 # Today's declarations, echoed when a script records one.
 ECHOES = {
-    *("MetricSpec", "AnalysisPlan", "Randomized", "ExperimentMetric", "Method", "MethodSpec"),
+    *(
+        "MetricSpec",
+        "AnalysisPlan",
+        "Randomized",
+        "ExperimentMetric",
+        "Method",
+        "MethodSpec",
+    ),
     *("MultiplicitySpec", "Winsorization"),
 }
 OUTSIDE = shared.outside(
-    (r"^result\.(definitions|artifact|moments_from_definitions)\b", True, "unit: warehouse"),
+    (
+        r"^result\.(definitions|artifact|moments_from_definitions)\b",
+        True,
+        "unit: warehouse",
+    ),
     (r"\.rows\[", True, "the same rows as objects, read for levels and counts"),
-    (r"\.(effects|cells|result_frame|metadata)\b", True, "another view of the same rows"),
+    (
+        r"\.(effects|cells|result_frame|metadata)\b",
+        True,
+        "another view of the same rows",
+    ),
+    (
+        r"\.readout\.(families|collection|partial|populations|text)\b",
+        True,
+        "today only: a family",
+    ),
     (r"\.program\.reason_codes", False, "reason codes, compared as a set"),
-    (r"\.decisions\.(?!program\.status)", True, "verdicts per cell, compared as finding"),
+    (
+        r"\.decisions\.(?!program\.status)",
+        True,
+        "verdicts per cell, compared as finding",
+    ),
     (r"\.then\.\(unassigned\)$", True, "unassigned units, dropped before the call"),
-    (r"\.then\.srm\.(?!observed|is_srm|\$raised\.class)", False, "other numbers of the arm check"),
-    (r"\.then(?!\.(srm\.|control$|treatment$|unit_counts\.))", True, "today only: other readings"),
+    (
+        r"\.then\.srm\.(?!observed|is_srm|\$raised\.class)",
+        False,
+        "other numbers of the arm check",
+    ),
+    (
+        r"\.then(?!\.(srm\.|control$|treatment$|unit_counts\.))",
+        True,
+        "today only: other readings",
+    ),
     (r"\.\$raised\.(code|context)", False, "refusal code and context"),
     (r"\.readout\.\$columns", False, "readout column list"),
     (r"\.readout\.\$rows\[", False, "other readout column"),
@@ -210,7 +301,7 @@ OUTSIDE = shared.outside(
 REFUSALS = {
     code: tuple(classes.split())
     for classes, codes in {
-        "InvalidArgument": "DefinitionError frame.duplicate_metric_name frame.metrics_empty_supply "
+        "InvalidArgument": "frame.asof.day_axis_unorderable source.frame.constructor DefinitionError frame.duplicate_metric_name frame.metrics_empty_supply "
         "frame.metrics_entries_metricspec frame.metric.type_ratio_but frame.metric.missing_impute "
         "frame.metric.missing_drop_renamed frame.validation.metric_overlaps_column "
         "model.field.literal model.field.type plan.guardrail.direction "
@@ -230,17 +321,34 @@ REFUSALS = {
         "source.frame.column_dtype source.frame.conversion_not_binary "
         "source.frame.duplicate_units source.frame.non_finite source.frame.null_identity "
         "source.frame.unassigned",
-        "OutOfRange": "decision.arm_decision.one_sided_alpha "
+        "OutOfRange": "definition.retention.threshold_days_lower_bound_non_negative "
+        "definition.retention.threshold_days_non_negative decision.arm_decision.one_sided_alpha "
         "decision.relative_decision.one_sided_nominal estimation.encouragement.alpha_eff_too "
         "estimation.armstats.arm_stats.group_summary_moment "
         "estimation.engine.ratio.negative_variance estimation.tails.unresolvable",
-        "Unsupported": "conversion_inference.finite_sample.metric_type "
+        "InvalidArgument Unsupported": "evidence.grain_unavailable",
+        "Unsupported": "breakout.retention.completion breakout.retention.unbounded "
+        "definition.retention.metric_window_days estimation.cuped.arm_no_covariate "
+        "conversion_inference.finite_sample.metric_type "
+        "conversion_inference.finite_sample.cuped "
         "estimation.binomial.finite_sample_unavailable frame.metric.winsorization_applies_type",
     }.items()
     for code in codes.split()
 }
 
 NO_BASE = "over clusters, a control mean at or below zero gives no lift, as it does by unit"
+BY_SEGMENT = (
+    "by segment or day, a mean at or below zero shows the difference, as it does without by="
+)
+LABELS = "CORE.md: one rule for labels, in every dataframe library"
+ONE_ROW = "CORE.md: a row without an estimate reads its reason and refuses or hides no other"
+NO_RATIO = ("zero_denominator", "nonpositive_denominator")
+LEVEL = "$level"  # an expected row's confidence, as its own columns give it
+AT_A_LEVEL = (
+    "confidence",
+    "finding",
+    *(f"{of}_{end}" for of in ("effect", "lift", "diff") for end in ("lower", "upper")),
+)
 RULED = "$ruled"  # marks an expected row that a ruling, not today's package, gives
 # Differences a ruling allows: call -> pattern of "field -> new value" -> the ruling.
 ALLOWED = {
@@ -268,6 +376,9 @@ class Declared(Mapping):
         code = getattr(self.refused, "code", None)
         return {"class": type(self.refused).__name__, "code": code}
 
+    def __bool__(self) -> bool:
+        return True
+
     def __len__(self) -> int:
         """The rows of a summary, which one call counts."""
         return len(self.held)
@@ -282,10 +393,12 @@ class Declared(Mapping):
     def name(self) -> object:
         return self.given["name"]
 
-    def model_dump(self, **_: object) -> None:
-        leave_out("today only: a declaration as a dictionary")
+    def model_copy(self, *, update: Mapping) -> "Declared":
+        return type(self)(**{**self.given, **update})
 
-    model_dump_json = model_dump
+    def model_dump(self, **_: object) -> dict:
+        """What a script hands on to a source outside this comparison."""
+        return {}
 
 
 def _numbers(given: Mapping) -> None:
@@ -293,6 +406,18 @@ def _numbers(given: Mapping) -> None:
     for name, value in given.items():
         if isinstance(value, str) and re.fullmatch(r"[\d.]+", value):
             raise NotExpressible(f"{name}=: a number as text")
+
+
+def as_text(frame: object, names: Iterable[str]) -> object:
+    """The frame with these columns cast to text, as the user marks a category."""
+    frame = nw.from_native(frame)
+    kinds = {name: frame.schema[name] for name in names if name in frame.columns}
+    numbers = [name for name, kind in kinds.items() if kind.is_numeric()]
+    return (
+        frame.with_columns(nw.col(*numbers).cast(nw.String)).to_native()
+        if numbers
+        else (frame.to_native())
+    )
 
 
 def _listed(entries: object) -> list:
@@ -307,7 +432,10 @@ def _as_table(rows: list) -> pl.DataFrame:
     for name in dict.fromkeys(name for row in rows for name in row):
         values = [row.get(name) for row in rows]
         kinds = {
-            next((kind for kind in (bool, str, Integral, Real) if isinstance(value, kind)), None)
+            next(
+                (kind for kind in (bool, str, Integral, Real) if isinstance(value, kind)),
+                None,
+            )
             for value in values
             if value is not None
         }
@@ -341,44 +469,223 @@ class Elsewhere(metaclass=Absent):
         return Declared(functools.partial(leave_out, cls.reason))
 
 
-class Method:
-    """``Method(name=)`` and ``Method.unadjusted``: the plain estimator under a label of its own."""
+class CupedCovariate(Declared):
+    """A covariate with its kind and its rule for gaps."""
 
-    def __new__(cls, *, name: str, **given: object) -> Declared:
-        if given.get("variance_reduction") == "cuped":
-            return cls.cuped()
-        if name in ("iptw", "aipw", "dml") or "procedure" in given:
-            return Declared(functools.partial(leave_out, "unit: observational"))
-        return cls.unadjusted(name=name, **given)
+    def __init__(self, *, name=None, kind=None, missing: object = "refuse", **more: object):
+        if any(value is not None for value in more.values()):
+            super().__init__(functools.partial(leave_out, "unit: warehouse"), name=name)
+            return
+        if kind not in ("continuous", "categorical") or not isinstance(name, str) or not name:
+            raise NotExpressible("a covariate without a name or a kind")
+        words = {"name": name, "kind": kind, "missing": missing}
+        super().__init__(lambda: words, **words)
+
+
+class Method(Declared):
+    """An estimator under a label of its own; ``held`` is its words on a metric."""
+
+    portable = False  # ``MethodSpec``, which a plan's entry takes, is
+
+    def __init__(
+        self,
+        *,
+        name: object,
+        conversion_inference: object = "auto",
+        variance_reduction: object = "none",
+        covariates: object = None,
+        **more: object,
+    ) -> None:
+        def build() -> dict:
+            if name in ("iptw", "aipw", "dml") or "procedure" in more:
+                raise LeftOut("unit: observational")
+            if conversion_inference not in ("auto", "finite_sample") or more:
+                raise NotExpressible(f"Method({conversion_inference=}, {sorted(more)})")
+            exact = {"method": "exact"} if conversion_inference == "finite_sample" else {}
+            if variance_reduction == "none":
+                return exact
+            return exact | covariate_words(covariates, regression=variance_reduction != "cuped")
+
+        super().__init__(build, name=name)
 
     @staticmethod
-    def unadjusted(name: str = "", conversion_inference: str = "auto") -> Declared:
-        def build() -> str | None:
-            if conversion_inference not in ("auto", "finite_sample"):
-                raise NotExpressible(f"conversion_inference={conversion_inference!r}")
-            return "exact" if conversion_inference == "finite_sample" else None
-
-        return Declared(build, name=name)
+    def unadjusted(name: str = "naive", conversion_inference: object = "auto") -> "Method":
+        return Method(name=name, conversion_inference=conversion_inference)
 
     @staticmethod
-    def cuped(**given: object) -> Declared:
-        return Declared(functools.partial(leave_out, "unit: cuped"))
+    def cuped(*, covariates: object = None, name: str = "cuped") -> "Method":
+        return Method(name=name, variance_reduction="cuped", covariates=covariates)
 
-    cuped_multicovariate = cuped
+    @staticmethod
+    def cuped_multicovariate(
+        *, covariates: object = None, name: str = "cuped_multicovariate"
+    ) -> "Method":
+        return Method(name=name, variance_reduction="cuped_multicovariate", covariates=covariates)
+
+
+def as_method(given: object) -> object:
+    return Method(**given) if type(given) is dict else given
+
+
+class MethodSpec(Method):
+    portable = True
+
+
+def covariate_words(given: object, *, regression: bool) -> dict:
+    """``covariate=`` and ``covariate_missing=``; the new surface picks the method by what it gets:
+    one number is adjusted for by its slope, anything else by a regression."""
+    entries = [
+        CupedCovariate(name=one, kind="continuous") if isinstance(one, str) else one
+        for one in _listed(given)
+    ]
+    entries = [CupedCovariate(**one) if type(one) is dict else one for one in entries]
+    if not entries or not all(isinstance(one, CupedCovariate) for one in entries):
+        raise NotExpressible("covariates=<no covariate>")
+    held = [one.held for one in entries]
+    rules = {one["missing"] for one in held}
+    if len(rules) > 1:
+        raise NotExpressible("a rule for gaps per covariate")
+    marked = rules == {"impute-indicator"}
+    one_number = len(held) == 1 and held[0]["kind"] == "continuous" and not marked
+    if one_number == regression:
+        raise NotExpressible("one number by regression, or several covariates by one slope")
+    names, rule = [one["name"] for one in held], rules.pop()
+    words = {"covariate": names[0] if len(names) == 1 else names}
+    words["covariate_missing"] = GAPS.get(rule, rule)
+    return words | {CATEGORIES: [one["name"] for one in held if one["kind"] == "categorical"]}
+
+
+@dataclass(frozen=True)
+class BreakoutIdentity:
+    """A column to split by."""
+
+    property: str
+    source: object = None
+
+
+@dataclass(frozen=True)
+class Named:
+    """A metric as a view names it."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class View:
+    """A reading of an experiment, in today's fields: over the whole window, by segment, by day."""
+
+    view: str = "run"
+    segment: tuple[BreakoutIdentity, ...] = ()  # none is all the declared columns
+    metrics: tuple = ()
+    population: str = "assigned"
+    values: object = False
+    time_basis: object = None
+    through_day: object = None
+    day_domain: object = None
+    completion_policy: object = False
+    grain: object = None
+
+    def __post_init__(self) -> None:
+        named = isinstance(self.segment, tuple) and all(
+            isinstance(one, BreakoutIdentity) and one.source is None for one in self.segment
+        )
+        if not named:
+            raise NotExpressible("a segment that is not a column of the table")
+        if self.population not in ("assigned", "triggered"):
+            raise NotExpressible(f"View(population={self.population!r})")
+        if self.view in ("run", "breakout") and self.by_day:
+            raise NotExpressible(f"a day's options on View(view={self.view!r})")
+
+    @property
+    def by_day(self) -> dict:
+        """The options of a reading by day that are not left at their defaults."""
+        names = (
+            "values",
+            "time_basis",
+            "through_day",
+            "day_domain",
+            "completion_policy",
+            "grain",
+        )
+        return {name: getattr(self, name) for name in names if getattr(self, name)}
+
+    def model_copy(self, *, update: Mapping) -> "View":
+        return replace(self, **update)
+
+    @staticmethod
+    def overall(**given: object) -> "View":
+        return View(**given)
+
+    @staticmethod
+    def breakout(segment: tuple = (), **given: object) -> "View":
+        return View("breakout", segment, **given)
+
+    @staticmethod
+    def daily(**given: object) -> "View":
+        return View("daily", **given)
+
+    @staticmethod
+    def asof(**given: object) -> "View":
+        return View("asof", **given)
+
+    @property
+    def trend(self) -> str | None:
+        if self.view == "asof":
+            return "completed" if self.completion_policy else "cumulative"
+        return "daily" if self.view == "daily" else None
+
+    def supported(self) -> None:
+        if self.population == "triggered":
+            raise LeftOut("unit: warehouse")
+        if self.time_basis is not None:
+            raise LeftOut("unit: warehouse")
+        if others := set(self.by_day) - {"values", "completion_policy"}:
+            raise NotExpressible(f"View.{self.view}({min(others)}=)")
+
+
+OVERALL = View()
 
 
 class Bound:
-    """Today's experiment and reader at once: one analysis, run when it is bound."""
-
-    def with_views(self, *views: object) -> None:
-        raise LeftOut("unit: segments or days, through a view")
+    """Today's experiment and reader at once: the analyses it can give, one per segment column."""
 
     def __init__(
-        self, analyze: Callable[..., object], *, planned: bool, clustered: bool, names: list[str]
+        self,
+        analyze: Callable,
+        *,
+        planned: bool,
+        clustered: bool,
+        names,
+        columns=(),
+        eager=True,
     ) -> None:
-        self.analyze, self.names = analyze, names
-        self.planned, self.clustered = planned, clustered
-        self.result = analyze()
+        self.analyze, self.names, self.columns = analyze, names, columns
+        self.planned, self.clustered, self.views = planned, clustered, (OVERALL,)
+        for column in (columns if eager else ()) or (
+            None,
+        ):  # so that a fault is refused where today binds
+            analyze(names, by=column)
+
+    @property
+    def result(self) -> object:
+        return self.analyze(self.names)
+
+    def with_views(self, *views: View) -> "Bound":
+        bound = copy.copy(self)
+        bound.views = (*self.views, *views)
+        for view in views:
+            self.over(view)
+        return bound
+
+    def over(self, view: View) -> Sequence[str | None]:
+        """The columns a view splits by; one call of the new surface splits by one."""
+        view.supported()
+        if view.view != "breakout" and not view.segment:
+            return (None,)
+        chosen = tuple(one.property for one in view.segment) or self.columns
+        if not chosen or not set(chosen) <= set(self.columns) or len(set(chosen)) < len(chosen):
+            raise NotExpressible("a view of a column that the experiment does not declare once")
+        return chosen
 
     def __enter__(self) -> "Bound":
         return self
@@ -386,8 +693,10 @@ class Bound:
     def __exit__(self, *raised: object) -> None:
         """Nothing stays open."""
 
+    close = __exit__
+
     def __getattr__(self, name: str) -> object:
-        raise AttributeError(name) if name.startswith("__") else LeftOut(f"today only: {name}")
+        raise (AttributeError(name) if name.startswith("__") else LeftOut(f"today only: {name}"))
 
 
 @dataclass
@@ -411,6 +720,8 @@ class Row(dict):
     def __getattr__(self, name: str) -> object:
         if name == "lift":
             return SimpleNamespace(value=self[name], lb=self["lift_lower"], ub=self["lift_upper"])
+        if name in ROW_METHODS:
+            return functools.partial(leave_out, "today only: methods of a row")
         if name not in TODAY and name not in self:
             raise AttributeError(name)
         return self[TODAY.get(name, name)]
@@ -418,58 +729,140 @@ class Row(dict):
     def p_value(self) -> float | None:
         return self["p_value"]
 
-    def require_lift(self) -> None:
-        leave_out("today only: methods of a row")
-
     def stat_sig(self) -> None:
-        leave_out("today only: a row's own test, compared as finding")
+        """Compared as the row's finding, so no script's answer to it is."""
+
+
+def by_arm(frame: nw.DataFrame) -> nw.DataFrame:
+    """A row for each arm with its own value and interval, control's from its first comparison."""
+    keys = [nw.col(name) for name in ("metric", "date", "segment", "dimension", "sensitivity")]
+    sides = []
+    for side, arm in (("control", "control_arm"), ("treatment", "arm")):
+        given = {"arm": arm, "value": side, "n": f"n_{side}"}
+        given |= {f"value_{end}": f"{side}_{end}" for end in ("lower", "upper")}
+        sides.append(frame.select(*keys, *(nw.col(one).alias(name) for name, one in given.items())))
+    key = [*("metric", "date", "segment", "dimension", "sensitivity"), "arm"]
+    return nw.concat(sides, how="vertical").unique(subset=key, keep="first", maintain_order=True)
+
+
+def told_apart(frame: nw.DataFrame, result: object) -> nw.DataFrame:
+    """A metric of its own that stands for a method beside, back under its metric's name."""
+    names = {row.metric: row.metric.split(BY) for row in result.rows if row.metric}
+    parts = {"metric": {name: part[0] for name, part in names.items()}}
+    parts["sensitivity"] = {name: part[1] if part[1:] else None for name, part in names.items()}
+    return frame.with_columns(
+        nw.col("metric")
+        .replace_strict(list(words), list(words.values()), return_dtype=nw.String)
+        .alias(name)
+        for name, words in parts.items()
+    )
 
 
 class Ran:
-    """Today's run result over the new one: its rows as a frame, its verdict and its notes."""
+    """Today's run result over the new ones, a list for each view: its rows, verdict and notes."""
 
-    def __init__(self, result: object) -> None:
-        self._result = result
+    def __init__(self, parts: Mapping[View, list[tuple[str | None, object]]]) -> None:
+        self.parts = parts
 
-    def readout(self, view: object = None) -> "Ran":
-        return self
+    def readout(self, view: View = OVERALL) -> "Ran":
+        if view not in self.parts:
+            raise NotExpressible("a readout of a view the run did not make")
+        return type(self)({view: self.parts[view]})
 
     def __iter__(self) -> Iterable:
         return (Row(row) for row in pl.DataFrame(self.to_frame(backend="polars")).to_dicts())
 
+    def __len__(self) -> int:
+        return len(list(iter(self)))
+
     def to_frame(self, *, backend: str | None = None, columns: object = None) -> object:
-        """The full-detail frame, with the clusters of both arms added up as today counts them."""
+        """The full-detail frame, with what today shows of a row beside it; for a view of the arms'
+        own values, a row per arm."""
         if columns is not None:
             raise LeftOut("today only: a choice of columns")
+        frames = [
+            (by_arm if view.values else lambda frame: frame)(self.frame(column, result, backend))
+            for view, listed in self.parts.items()
+            for column, result in listed
+        ]
+        return (nw.concat(frames, how="diagonal") if len(frames) > 1 else frames[0]).to_native()
+
+    @staticmethod
+    def frame(column: str | None, result: object, backend: str | None) -> nw.DataFrame:
+        """One result: the clusters of both arms added up, the split and its small segments."""
+        frame = nw.from_native(result.to_frame(detail="full", backend=backend))
         clusters = nw.col("clusters_control") + nw.col("clusters_treatment")
-        frame = nw.from_native(self._result.to_frame(detail="full", backend=backend))
-        return frame.with_columns(clusters.alias("n_clusters")).to_native()
+        frame = frame.with_columns(clusters.alias("n_clusters"))
+        by_day = "date" in frame.columns
+        none = nw.lit(None, dtype=nw.String)
+        if not by_day:
+            frame = frame.with_columns(none.alias("date"))
+        if column is None:
+            names = ("segment", "dimension") if by_day else ("segment", "dimension", "thin")
+            frame = frame.with_columns(*(none.alias(name) for name in names))
+            if not by_day:
+                return told_apart(frame, result)
+        thin = nw.lit(False)
+        for note in result.notes:
+            if note.code == "small_days":
+                days = nw.col("date").cast(nw.String).is_in(list(note.details["days"]))
+                thin = thin | ((nw.col("metric") == note.metric) & days)
+            if note.code == "small_segments":
+                for segment, arms in note.details["units"].items():
+                    keys = (nw.col("metric") == note.metric) & (nw.col("segment") == segment)
+                    thin = thin | (keys & nw.col("arm").is_in(list(arms)))
+        if column is not None:
+            frame = frame.with_columns(nw.lit(column).alias("dimension"))
+        return told_apart(frame.with_columns(thin.alias("thin")), result)
+
+    @property
+    def first(self) -> object:
+        return next(iter(self.parts.values()))[0][1]
 
     @property
     def decisions(self) -> "Decisions":
-        decision = self._result.decision
+        decision = self.first.decision
         return Decisions(Program(decision.verdict, list(decision.reasons)))
 
     @property
     def metadata(self) -> dict:
-        notes = {" ".join(filter(None, (n.code, n.metric, n.arm))) for n in self._result.notes}
-        return {"notes": sorted(notes)}
+        parts = [part for listed in self.parts.values() for part in listed]
+        notes = {"notes": set(), "segment_notes": set()}
+        for column, result in parts:
+            notes["notes" if column is None else "segment_notes"] |= {
+                " ".join(filter(None, (note.code, (note.metric or "").split(BY)[0], note.arm)))
+                for note in result.notes
+                if note.code not in NEW_NOTES
+            }
+        return {name: sorted(given) for name, given in notes.items()}
 
     def __getattr__(self, name: str) -> object:
-        raise AttributeError(name) if name.startswith("__") else LeftOut(f"today only: {name}")
+        raise (AttributeError(name) if name.startswith("__") else LeftOut(f"today only: {name}"))
 
 
 class Today(shared.Today):
     """What the script imports from today's package, answered by the surface of ``API.md``."""
 
     IncrementWarning = UserWarning
-    Method = Method
-    View = shared.Option("View")  # a view is left out where a call uses one
+    Method, MethodSpec = Method, MethodSpec
+    View = View
+
+    BreakoutIdentity = BreakoutIdentity
+
+    @staticmethod
+    def metrics(experiment: Bound, reader: object) -> list:
+        return [Named(name) for name in experiment.names]
 
     def __getattr__(self, name: str) -> object:
         if name.startswith("__"):
             raise AttributeError(name)
-        if name in ("workflows", "estimators", "tables", "errors", "impute"):  # submodules
+        if name in (
+            "workflows",
+            "estimators",
+            "tables",
+            "errors",
+            "impute",
+        ):  # submodules
             return self
         if name == "CodedError":
             return self.impl.IncrError
@@ -480,6 +873,14 @@ class Today(shared.Today):
 
     # Declarations.
 
+    def CupedCovariate(self, *, missing: object = "refuse", **given: object) -> CupedCovariate:
+        """A covariate, whose rule for gaps is refused as it is written."""
+        words = {"covariate": "other", "covariate_missing": GAPS.get(missing, missing)}
+        self.attempt(self.impl.mean, "value", **words)
+        return CupedCovariate(missing=missing, **given)
+
+    CupedCovariateBinding = CupedCovariate
+
     @functools.cached_property
     def MetricSpec(self) -> type[Declared]:
         """A metric without its role: built once here, so a fault in it is refused as it is written."""
@@ -488,24 +889,36 @@ class Today(shared.Today):
             def __init__(spec, **given: object) -> None:
                 super().__init__(lambda: self.metric(given), **given)
 
-            def model_copy(spec, *, update: Mapping) -> Declared:
-                return MetricSpec(**{**spec.given, **update})
-
         return MetricSpec
 
-    def metric(self, given: Mapping, *, exact: bool = False, **role: object) -> object:
+    def metric(self, given: Mapping, *, method: object = None, **role: object) -> object:
         """``MetricSpec`` as ``incr.mean``, ``incr.ratio`` or ``incr.conversion``."""
         given = dict(given)
+        declared = as_method(given.pop("decision_method", None))
+        method = declared if method is None else method
+        others = given.pop("sensitivity_methods", None) or ()
+        labels = [getattr(one, "name", one) for one in (declared, *others)]
+        if len(set(labels)) < len(labels):
+            raise NotExpressible("two methods of one name on a metric")
+        for other in others:
+            other.held  # noqa: B018 -- a fault in it is refused as the metric is written
         name, kind = given.pop("name"), given.pop("type", "mean")
         for option in (kind, *given):
             if option in UNITS and given.get(option, option) is not None:
                 raise LeftOut(UNITS[option])
-        if kind not in ("mean", "ratio", "conversion"):
+        if kind not in ("mean", "ratio", "conversion", "retention"):
             raise NotExpressible(f"MetricSpec(type={kind!r})")
         if kind == "ratio":
             columns = given.pop("numerator", None), given.pop("denominator", None)
         else:
             columns = (given.pop("value_column", None) or name,)
+        band = given.pop("threshold_days", None)
+        if kind == "retention":
+            columns = (*columns, tuple(band) if isinstance(band, list) else band)
+        elif band is not None:
+            given["threshold_days"] = band
+        if (window := given.pop("window_days", None)) is not None:
+            role["days"] = window
         if "preferred_direction" in given:
             better = given.pop("preferred_direction")
             role["better"] = BETTER.get(better, better)
@@ -522,12 +935,11 @@ class Today(shared.Today):
             if limit not in LIMITS:
                 raise NotExpressible("winsorization at a percentile of this table")
             role[LIMITS[limit]] = value
-        if given.pop("sensitivity_methods", ()):
-            raise NotExpressible("sensitivity_methods=")
-        method = given.pop("decision_method", None)
-        method = "exact" if exact else method.held if isinstance(method, Declared) else method
-        if method is not None:
-            role["method"] = method
+        method = as_method(method)
+        words = (
+            {"method": method} if isinstance(method, str) else dict(method.held if method else {})
+        )
+        role = {name: value for name, value in (words | role).items() if name != CATEGORIES}
         if given:
             raise NotExpressible(f"MetricSpec(type={kind!r}, {min(given)}=)")
         return self.attempt(getattr(self.impl, kind), *columns, name=name, **role)
@@ -539,28 +951,23 @@ class Today(shared.Today):
             for key in given:
                 if key in UNITS:
                     raise LeftOut(UNITS[key])
-            if "metric" not in given or set(given) - {"metric", "decision_method", *MARGINS}:
+            if "metric" not in given or set(given) - {
+                "metric",
+                "decision_method",
+                *MARGINS,
+            }:
                 raise NotExpressible(f"ExperimentMetric({', '.join(sorted(given))})")
-            method = given.get("decision_method", {})
-            if isinstance(method, Declared):
+            method = given.get("decision_method")
+            if method is not None and not getattr(method, "portable", False):
                 raise NotExpressible("ExperimentMetric(decision_method=Method(...))")
             _numbers(given)
             margins = {MARGINS[key]: value for key, value in given.items() if key in MARGINS}
             if margins:  # "lower", under which a margin may be over 1
                 guarded = {"role": "guardrail", "better": "lower", **margins}
                 self.attempt(self.impl.mean, given["metric"], **guarded)
-            return margins | method
+            return margins | ({} if method is None else {"decision": method})
 
         return Declared(build, **{"name": given.get("metric"), **given})
-
-    def MethodSpec(self, *, name: str, **given: object) -> dict:
-        """The method of a plan's entry; the plain estimator has one option."""
-        if given.pop("variance_reduction", None) == "cuped":
-            raise LeftOut("unit: cuped")
-        inference = given.pop("conversion_inference", "auto")
-        if inference not in ("auto", "finite_sample"):
-            raise NotExpressible(f"conversion_inference={inference!r}")
-        return {"method": "exact"} if inference == "finite_sample" else {}
 
     def Winsorization(self, **limits: object) -> Declared:
         """The limits of a metric, refused as they are written."""
@@ -584,8 +991,14 @@ class Today(shared.Today):
         def build() -> dict:
             for key, value in given.items():
                 if key in UNITS:
-                    raise value.refused if isinstance(value, Declared) else LeftOut(UNITS[key])
-                if key not in {*PLAN, "primary", "secondaries", "guardrails", "view_multiplicity"}:
+                    raise (value.refused if isinstance(value, Declared) else LeftOut(UNITS[key]))
+                if key not in {
+                    *PLAN,
+                    "primary",
+                    "secondaries",
+                    "guardrails",
+                    "view_multiplicity",
+                }:
                     raise NotExpressible(f"AnalysisPlan({key}=)")
                 if key in PLAN and value is None:
                     raise NotExpressible(f"AnalysisPlan({key}=None): None is a keyword not given")
@@ -593,7 +1006,10 @@ class Today(shared.Today):
                 self.entries(role, given.get(role, ()))
             _numbers(given)
             words = {PLAN[key]: value for key, value in given.items() if key in PLAN}
-            for key, value in words.items():  # each alone: today's plan does not combine them
+            for (
+                key,
+                value,
+            ) in words.items():  # each alone: today's plan does not combine them
                 self.attempt(self.impl.Spec, **{key: value})
             segments = given.get("view_multiplicity") or {}
             if isinstance(segments, str):
@@ -684,31 +1100,86 @@ class Today(shared.Today):
         plan: Declared | None,
         *,
         clustered: bool = False,
+        columns: Sequence[str] = (),
     ) -> tuple[Bound, Bound]:
         """The analysis: ``source`` turns the metrics into the data and the keywords of its kind."""
         words = plan.held if plan is not None else {}
+        whole = {name: value for name, value in words.items() if not name.startswith("segment_")}
+        split = dict(words)
+        if "fdr" in words and "segment_correction" not in words:
+            split = {"segment_fdr": words["fdr"], **words}  # today one q serves both
         specs = self.specs(metrics, frame)
         listed = isinstance(specs, list)
         names = [spec.name for spec in specs if isinstance(spec, Declared)] if listed else []
         roles = self.roles(plan, names)
 
-        def analyze(only: Iterable[str] = names, *, exact: bool = False) -> object:
-            built = specs
-            if listed:
-                built = [
-                    self.metric(spec.given, exact=exact, **roles.get(spec.name, {}))
-                    if isinstance(spec, Declared)
-                    else spec
-                    for spec in specs
-                    if not isinstance(spec, Declared) or spec.name in only
-                ]
-            data, keywords = source(built)
-            result = self.attempt(self.impl.analyze, data, **keywords, **words)
-            self.analyses.append(result)
-            return result
+        made: dict[tuple, object] = {}
 
-        bound = Bound(analyze, planned=plan is not None, clustered=clustered, names=names)
+        def analyze(
+            only: Iterable[str],
+            *,
+            decision=None,
+            beside: object = None,
+            by=None,
+            trend=None,
+        ) -> object:
+            asked = (tuple(only), id(decision), id(beside), by, trend)
+            if asked in made:
+                return made[asked]
+            built, chosen = specs, []
+            if listed:
+                chosen = [one for one in specs if not isinstance(one, Declared) or one.name in only]
+                given = roles
+                if by is not None and plan is None:  # so that a method beside is no family member
+                    given = dict.fromkeys(names, {"role": "secondary"})
+                built, chosen = self.with_methods(chosen, given, decision, beside)
+            data, keywords = source(built)
+            texts = {name for held in chosen for name in held.get(CATEGORIES, ())}
+            data = as_text(data, texts) if texts else data
+            given = whole if by is None else {**split, "by": by}
+            if trend is not None:
+                given = {**given, "trend": trend}
+            made[asked] = self.attempt(self.impl.analyze, data, **keywords, **given)
+            self.analyses.append(made[asked])
+            return made[asked]
+
+        of = {"planned": plan is not None, "clustered": clustered, "names": names}
+        if any(
+            isinstance(one, Declared) and one.given.get("type") == "quantile"
+            for one in (specs if isinstance(specs, list) else ())
+        ):
+            of["eager"] = False  # it has no rows by segment, which is refused if a view asks
+        bound = Bound(analyze, **of, columns=columns)
         return bound, bound
+
+    def with_methods(
+        self, specs: list, roles: Mapping, decision: object, beside: object
+    ) -> tuple[list, list[Mapping]]:
+        """Each metric with its deciding method, and once more for each method beside it: that is a
+        metric without a role, under the same margin. Then what each method holds."""
+        built, held = [], []
+        for spec in specs:
+            if not isinstance(spec, Declared):
+                built.append(spec)
+                continue
+            role = dict(roles.get(spec.name, {}))
+            entry = role.pop("decision", None) or spec.given.get("decision_method")
+            deciding = as_method(entry if decision is None else decision)
+            built.append(self.metric(spec.given, method=deciding, **role))
+            held.append(getattr(deciding, "held", None) or {})
+            others = spec.given.get("sensitivity_methods") if beside is None else beside
+            labels = [getattr(one, "name", one) for one in (deciding, *(others or ()))]
+            if len(set(labels)) < len(labels):
+                raise NotExpressible("two methods of one name on a metric")
+            for method in others or ():
+                given = {"name": spec.name, "value_column": spec.name, **spec.given}
+                if given.get("type") == "ratio":
+                    del given["value_column"]
+                given["name"] = f"{spec.name}{BY}{method.name}"
+                margin = {name: value for name, value in role.items() if name != "role"}
+                built.append(self.metric(given, method=method, **margin))
+                held.append(method.held)
+        return built, held
 
     def design(self, control: object, design: object, cluster: object = None) -> dict:
         """``control=`` or ``design=``, and ``cluster=``, as the keywords control and design."""
@@ -752,13 +1223,13 @@ class Today(shared.Today):
         observation_end: object = None,
     ) -> tuple[Bound, Bound]:
         """``from_frame(shape="summary")`` as the data and keywords of ``incr.analyze``."""
-        if shape == "panel" or date is not None or observation_end is not None:
-            raise LeftOut("unit: days")
-        if breakouts is not None:
-            raise LeftOut("unit: segments")
+        if observation_end is not None:
+            raise NotExpressible("observation_end=: drop the later rows")
+        if breakouts is not None and len(set(breakouts)) < len(breakouts):
+            raise NotExpressible("breakouts= that name one column twice")
         if uptake is not None:
             raise LeftOut("unit: encouragement")
-        if shape != "summary":
+        if shape not in ("summary", "panel") or (shape == "panel") != (date is not None):
             raise NotExpressible(f"shape={shape!r}")
         if intervention_grain is not None and cluster is None:
             raise NotExpressible("intervention_grain= without a cluster")
@@ -766,8 +1237,11 @@ class Today(shared.Today):
         keywords = {"arm": group, "unit": unit, **self.design(control, design, cluster)}
         if exposure_date is not None:
             keywords["exposed"] = exposure_date
+        if date is not None:
+            keywords["date"] = date
         if on_unassigned == "exclude":  # the user drops these rows, as the new refusal tells
-            assigned = nw.from_native(frame).filter(~nw.col(group).is_null())
+            placed = [name for name in (group, exposure_date) if name is not None]
+            assigned = nw.from_native(frame).drop_nulls(placed)
             frame = assigned.to_native()
         elif on_unassigned != "error":
             raise NotExpressible(f"on_unassigned={on_unassigned!r}")
@@ -775,7 +1249,8 @@ class Today(shared.Today):
         def source(built: object) -> tuple[object, dict]:
             return frame, {**keywords, "metrics": built}
 
-        return self.bound(source, metrics, frame, plan, clustered=cluster is not None)
+        of = {"clustered": cluster is not None, "columns": tuple(breakouts or ())}
+        return self.bound(source, metrics, frame, plan, **of)
 
     def moments_from_summaries(
         self,
@@ -813,14 +1288,22 @@ class Today(shared.Today):
     def from_stats(self, stats: pl.DataFrame, *, metrics: object, plan=None, **design) -> tuple:
         words = self.design(design.get("control"), design.get("design"))
         return self.bound(
-            lambda built: (self.attempt(self.impl.Summary.from_stats, stats, metrics=built), words),
+            lambda built: (
+                self.attempt(self.impl.Summary.from_stats, stats, metrics=built),
+                words,
+            ),
             metrics,
             None,
             plan,
         )
 
     def from_moments(
-        self, rows: object, *, metrics: object, experiment_id: object = None, **options: object
+        self,
+        rows: object,
+        *,
+        metrics: object,
+        experiment_id: object = None,
+        **options: object,
     ) -> tuple[Bound, Bound]:
         if not isinstance(rows, Declared):
             raise LeftOut("source: moments file")
@@ -834,7 +1317,7 @@ class Today(shared.Today):
         *,
         metrics: object = None,
         decision_method: Declared | None = None,
-        sensitivity_methods: object = (),
+        sensitivity_methods: object = None,
         exploratory_metrics: object = (),
         estimands: object = ("itt",),
         value_scale: object = None,
@@ -845,6 +1328,7 @@ class Today(shared.Today):
         views: object = None,
         results_store: object = None,
         comparisons: object = None,
+        decision_log: object = None,
     ) -> Ran:
         """The analysis already made, or made again for the options that change it."""
         if prior is not None:
@@ -854,7 +1338,6 @@ class Today(shared.Today):
         if population == "triggered":
             raise LeftOut("unit: warehouse")
         for name, unlike in {
-            "sensitivity_methods": bool(sensitivity_methods),
             "exploratory_metrics": bool(exploratory_metrics),
             "estimands": list(estimands) != ["itt"],
             "value_scale": value_scale is not None,
@@ -862,14 +1345,29 @@ class Today(shared.Today):
         }.items():
             if unlike:
                 raise NotExpressible(f"run({name}=)")
-        exact = decision_method is not None and decision_method.held == "exact"
-        only = experiment.names if metrics is None else metrics
-        if len(only) != len(set(only)) or not set(only) <= set(experiment.names) or not only:
-            raise NotExpressible("run(metrics=): a choice that is no set of the declared metrics")
-        if experiment.planned and set(only) != set(experiment.names):
-            raise NotExpressible("run(metrics=): a part of a plan, at the whole plan's levels")
-        whole = set(only) == set(experiment.names) and not exact
-        return Ran(experiment.result if whole else experiment.analyze(only, exact=exact))
+        chosen = experiment.views if views is None else views
+        if not chosen or len(set(chosen)) < len(chosen) or not set(chosen) <= set(experiment.views):
+            raise NotExpressible("run(views=): a choice that is no set of the declared views")
+        parts = {}
+        for view in chosen:
+            only = (
+                tuple(one.name for one in view.metrics)
+                or metrics
+                or (experiment.names if metrics is None else ())
+            )
+            known = set(only) <= set(experiment.names)
+            if not only or len(only) != len(set(only)) or not known:
+                raise NotExpressible("metrics=: a choice that is no set of the declared metrics")
+            whole = set(only) == set(experiment.names)
+            if view.view == "run" and experiment.planned and not whole:
+                raise NotExpressible("metrics=: a part of a plan, at the whole plan's levels")
+            over = experiment.over(view)
+            methods = {"decision": decision_method, "beside": sensitivity_methods}
+            made = [
+                experiment.analyze(only, **methods, by=column, trend=view.trend) for column in over
+            ]
+            parts[view] = list(zip(over, made, strict=True))
+        return Ran(parts)
 
     # The arm-size check.
 
@@ -934,6 +1432,17 @@ def chosen(rows: Mapping[int, Mapping]) -> set[int]:
     return {at for _, at in tests[: max((k for k, below in enumerate(cut, 1) if below), default=0)]}
 
 
+def as_day(given: object) -> object:
+    """A day as recorded, whatever type its library gave it: a date, a number or a label."""
+    if is_null(given) or not isinstance(given, str):
+        return given if given is None or is_null(given) else str(given)
+    given = re.sub(r"^(date|datetime):", "", given)
+    if given.startswith("float:"):
+        number_ = float(given[6:])
+        return str(int(number_)) if number_.is_integer() else str(number_)
+    return given[:10] if re.match(r"\d{4}-\d\d-\d\d", given) else given
+
+
 def finding(row: Mapping, shown: Mapping) -> str | None:
     """The row's conclusion, from its test and the interval on its scale."""
     if shown["effect"] is None:
@@ -961,8 +1470,19 @@ def finding(row: Mapping, shown: Mapping) -> str | None:
 
 def new_row(row: Mapping, detail: Mapping) -> dict:
     """One saved row under the new names. ``detail`` is the same row saved as an object."""
+    if "value" in row:  # one arm's own value, by day
+        names = {"value": "value", "value_lower": "lb", "value_upper": "ub", "n": "n"}
+        keys = ("metric", "arm", "segment", "dimension", "date")
+        out = {name: row.get(SAME[name]) for name in keys} | {"sensitivity": None}
+        return out | {name: row.get(today) for name, today in names.items()}
     out = {name: row.get(today) for name, today in SAME.items()}
-    out["role"] = None if row["role"] == "exploratory" else row["role"]
+    split = row["dimension"] is not None or row["ds"] is not None
+    out["thin"] = bool(row["low_reliability"]) if split else None
+    beside = row["method_role"] == "sensitivity"
+    out["sensitivity"] = row["method"] if beside else None
+    out["role"] = FREE if beside else row["role"]
+    if row["role"] == "exploratory":  # by segment today hides the role a metric has
+        out["role"] = None if row["dimension"] is None else FREE
     nothing = out["lift"] is None and out["diff"] is None
     scale = "diff" if row["null_abs"] is not None or out["lift"] is None else "lift"
     for end in ("", "_lower", "_upper"):
@@ -976,9 +1496,36 @@ def new_row(row: Mapping, detail: Mapping) -> dict:
     counted = [key for key in ("binomial_set", "delta_evidence") if f"{key}.x_c" in detail]
     for arm, count in {"control": "x_c", "treatment": "x_t"}.items():
         known = detail.get(f"{counted[0]}.{count}") if counted else FREE
-        out[f"successes_{arm}"] = known if row["metric_type"] == "conversion" else None
-    out["finding"] = finding(row, out)
+        out[f"successes_{arm}"] = (
+            known if row["metric_type"] in ("conversion", "retention") else None
+        )
+    out["finding"] = finding(row, out) if row["ds"] is None else "monitoring"
+    if row["abs_diff"] is not None and row["mean_control"] is None and row["n_clusters"] is None:
+        hidden = (
+            "control",
+            "treatment",
+            "n_control",
+            "n_treatment",
+        )  # by today, of a regression
+        out |= {name: FREE for name in hidden if out[name] is None}
+    if row["excluded"] is not None:  # why a row is empty; its units are counted all the same here
+        out |= {name: FREE for name in ("n_control", "n_treatment") if out[name] is None}
+        out["thin"] = FREE
+    out[LEVEL] = None if row["abs_alpha"] is None else 1 - number(row["abs_alpha"])
     return out
+
+
+def limited(rows: Mapping) -> tuple[set[str], set[str]]:
+    """The metrics whose cap or floor moved a value, by today's counts, and those with a count
+    missing: a metric without limits, or a row that today left empty."""
+    moved, silent = set(), set()
+    for row in rows.values():
+        ends = [f"{arm}_n_{end}" for arm in ("control", "treatment") for end in ("lower", "upper")]
+        counts = [row.get(f"winsor_{name}") for name in ends]
+        counts = [None if is_null(count) else number(count) for count in counts]
+        silent |= {row["metric"]} if None in counts else set()
+        moved |= {row["metric"]} if any(counts) else set()
+    return moved, silent
 
 
 def saved_notes(saved: Mapping, case: str, rows: Mapping) -> tuple[set[str], set[str]]:
@@ -994,8 +1541,10 @@ def saved_notes(saved: Mapping, case: str, rows: Mapping) -> tuple[set[str], set
                     if code == given and any(name.startswith(start[1] + needs) for name in row)
                 ]
                 # Today repeats an advisory on the arm's other rows; its context names the metric.
-                about = f"{row[start[1] + 'context.metric_name']} {row['group_id']}"
-                noted.update(f"{note} {about}" for note in known or [given])
+                named = (row.get(f"{start[1]}context.{name}") for name in ("metric_name", "metric"))
+                about = f"{next(filter(None, named), row['metric'])} {row['group_id']}"
+                if given not in NO_NOTE:
+                    noted.update(f"{note} {about}" for note in known or [given])
     for key, given in saved.items():
         if given in WARNINGS and re.match(re.escape(case) + r"(bind_)?warned\[\d+\]\.code$", key):
             about = key.removesuffix("code") + "context.metric"
@@ -1007,14 +1556,21 @@ class Plain(shared.Unit):
     name, module, adapter = "plain", "incr", Today
     promises = (
         *("analyze", "mean", "ratio", "conversion", "Randomized", "Spec", "IncrError"),
-        *("Summary.from_stats", "Result.rows", "Result.decision", "Result.sample_ratio"),
+        *(
+            "Summary.from_stats",
+            "Result.rows",
+            "Result.decision",
+            "Result.sample_ratio",
+        ),
     )
-    key = ("metric", "arm")
-    table = re.compile(r"readout(\.frame)?$")  # where a case saves its rows, and its verdict
+    key = ("metric", "arm", "dimension", "segment", "date", "sensitivity")
+    table = re.compile(
+        r"readout(:[\w:]+)?(\.frame)?$"
+    )  # where a case saves its rows, and its verdict
     program = "decisions.program"
     steps = ("bind", "run")
     columns, outside, skipped = COLUMNS, OUTSIDE, SKIPPED_CALLS
-    refusals, allowed = REFUSALS, ALLOWED
+    refusals, allowed, labels = REFUSALS, ALLOWED, LABELS
 
     def expected(self, saved: Mapping, site: str, rows: dict[int, dict]) -> dict[int, dict]:
         details = self.details(saved, site)
@@ -1023,12 +1579,19 @@ class Plain(shared.Unit):
         moved = chosen(ruled) != chosen(known)  # then the secondaries' levels move with them
         for index, row in ruled.items():
             out[index] = new_row(row, details[index])
+            why = row["excluded"] if row["ds"] is None else row["unavailable"]
+            if (row["dimension"] or row["ds"]) and why == "nonpositive_mean":
+                out[index] |= dict.fromkeys(BESIDE_THE_LIFT, FREE) | {RULED: BY_SEGMENT}
             if row is not known[index]:
                 out[index][RULED] = NO_BASE
                 if number(row["null_lift"]) != 0 or row["stat_sig"] is None:
                     out[index]["finding"] = "unavailable"
             if moved and row["family_q"]:
-                fixed = ("metric", "arm", *(name for name in EVERY if not name.endswith("er")))
+                fixed = (
+                    "metric",
+                    "arm",
+                    *(name for name in EVERY if not name.endswith("er")),
+                )
                 out[index] |= {name: FREE for name in COLUMNS if name not in fixed}
                 out[index].setdefault(RULED, f"selected together with such a row: {NO_BASE}")
         return out
@@ -1056,10 +1619,48 @@ class Plain(shared.Unit):
                         return True
         return False
 
+    def _keys(self, row: Mapping) -> tuple:
+        return super()._keys({**row, "date": as_day(row.get("date"))})
+
+    def surplus(self, new: Mapping) -> str | None:
+        return None if new.get("sensitivity") is None else ONE_ROW
+
+    def met(self, row: Mapping, new: Mapping) -> Mapping:
+        """A method beside the deciding one is a metric without a role here: it is tested at the
+        whole level, and by segment in a family of its own. Its bounds count at an equal level."""
+        if "value" in row:
+            return row
+        if row["selected"] is None and new.get("selected") is False and row["effect"] is None:
+            row = {
+                **row,
+                "selected": FREE,
+            }  # it counts in its family, and is never selected
+        level, new_level = row.get(LEVEL), number(new.get("confidence"))
+        if row["sensitivity"] is None or level is None:
+            return row
+        free = {"selected": FREE} | ({"finding": FREE} if new.get("selected") is not None else {})
+        if new_level is None or abs(level - new_level) > 1e-12:
+            free |= dict.fromkeys(
+                (*AT_A_LEVEL, "p_value"), FREE
+            )  # an exact p-value knows its level
+        return {**row, **free}
+
+    def respelled(self, key: tuple) -> tuple:
+        """``true`` for ``True``, ``1`` for ``1.0``, and a time without its empty fraction."""
+        rule = re.compile(r"^(True|False)$|(?<=\d)\.0$|(?<=:\d\d)\.0+$")
+        return tuple(
+            rule.sub(lambda m: (m[1] or "").lower(), part) if isinstance(part, str) else part
+            for part in key
+        )
+
+    def objects(self, site: str) -> str:
+        """Where the rows of a table are saved as objects too."""
+        return site.removesuffix("readout") + "rows["
+
     def details(self, saved: Mapping, site: str) -> dict[int, dict]:
         """What is saved of each row beside its frame: here, the same row as an object."""
         detail: dict[int, dict] = defaultdict(dict)
-        start = site.removesuffix("readout") + "rows["
+        start = self.objects(site)
         for key, value in saved.items():
             if key.startswith(start):
                 index, _, name = key[len(start) :].partition("].")
@@ -1081,12 +1682,20 @@ class Plain(shared.Unit):
             ours = [code for code in codes if code.startswith(("decision.", "integrity."))]
             want = {REASONS.get(code, code) for code in ours} - {None}
             got = set(values(program + "reason_codes["))
+            split = all(row.get("dimension") is not None for row in rows.values())
+            got -= {"incomplete_scope"} if split else set()  # a reading by segment decides nothing
             if all(row.get("role") != "primary" for row in rows.values()):
                 want, got = want - NO_PRIMARY, got - NO_PRIMARY
             out.check(f"{case}decision.reasons", sorted(want), sorted(got, key=str))
+        if not any(key.startswith(f"{case}metadata") for key in new):
+            return  # a script that does not record the result's notes
         noted, warned = saved_notes(saved, case, rows)
-        given = values(f"{case}metadata.notes[")
+        split = any(row.get("dimension") is not None for row in rows.values())
+        given = values(f"{case}metadata.{'segment_' * split}notes[")
         given = {about if (about := note.rpartition(" ")[0]) in warned else note for note in given}
+        moved, silent = limited(rows)
+        noted |= {f"values_limited {name}" for name in moved}
+        given -= {f"values_limited {name}" for name in silent - moved}
         out.check(f"{case}notes", sorted(noted | warned), sorted(given))
 
     def check_call(self, out: Outcome, saved: Mapping, new: Mapping, live: tuple | None) -> None:
@@ -1097,12 +1706,20 @@ class Plain(shared.Unit):
 
     def check_row(self, out: Outcome, name: str, saved: Mapping, new: Mapping) -> None:
         """A row has a reason when a number it shows, or its lift, is missing, and else has none."""
+        if "value" in saved:  # one arm's own value has no reason
+            return
         if ruling := saved.get(RULED):
             out.allowed.append((name, ruling))
+            given = new.get("reason")
             if ruling == NO_BASE and saved["p_value"] is not None:
-                out.check(f"{name}.reason", "nonpositive_mean", new.get("reason"))
+                out.check(f"{name}.reason", "nonpositive_mean", given)
+            if ruling == BY_SEGMENT:
+                words = ("nonpositive_mean", "zero_variance", *NO_RATIO)
+                out.check(f"{name}.reason", "nonpositive_mean", given, equal=given in words)
             return
         reason = new.get("reason")
+        if any(saved[column] == FREE for column in EVERY):
+            return
         if saved["lift"] is None or any(saved[column] is None for column in SHOWN):
             given = isinstance(reason, str) and bool(reason)
             out.check(f"{name}.reason", "<a reason>", reason, equal=given)
@@ -1114,7 +1731,7 @@ class Plain(shared.Unit):
     def outside_of(self, saved: Mapping, key: str) -> tuple | None:
         """Besides the list: what a ruling moves, and the echo of a declaration the script wrote."""
         found = super().outside_of(saved, key)
-        verdict = re.match(r"(.*\.)(decisions\.)?program\.status$", key)
+        verdict = re.match(r"(.*?\.)(decisions\.)?program\.status$", key)
         if found is None and verdict and self.verdict_moves(saved, verdict[1]):
             return None, False, NO_BASE
         parts = re.split(r"(?=[.\[])", key)

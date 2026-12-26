@@ -21,7 +21,7 @@ from scipy.optimize import brentq
 
 from incr.cells import Test
 from incr.errors import refuse
-from incr.numerics import critical
+from incr.numerics import critical, p_value
 
 EPS = 2.0**-52
 MOST_UNITS = 10**9  # per arm: the count thresholds must fit 64-bit whole numbers
@@ -479,10 +479,7 @@ def difference(counts: Counts, spent: float) -> tuple[float, float | None, float
 
 def difference_p_value(counts: Counts, side: str, null: float) -> float:
     """The score test's p-value against a difference of the rates."""
-    z = _score(counts, null)
-    if side == "two-sided":
-        return 2.0 * float(special.ndtr(-abs(z)))
-    return float(special.ndtr(-z if side == "greater" else z))
+    return p_value(_score(counts, null), None, side)
 
 
 def _observed(counts: Counts) -> float:
@@ -524,15 +521,5 @@ def _rate_under(counts: Counts, null: float) -> float:
         return low
     if not slope(high) < 0.0:
         return high
-    p = 0.5 * (low + high)
-    while low < p < high:  # Newton's steps, or the middle where one would leave the bracket
-        rise = slope(p)
-        low, high = (p, high) if rise > 0.0 else (low, p)
-        fall = pull(x_t, p + null) / (p + null) + pull(x_c, p) / p
-        fall += pull(n_t - x_t, (1.0 - p) - null) / ((1.0 - p) - null)
-        fall += pull(n_c - x_c, 1.0 - p) / (1.0 - p)
-        step = rise / fall
-        if abs(step) <= math.ulp(p):
-            break
-        p = p + step if low < p + step < high else 0.5 * (low + high)
-    return p
+    # atan keeps the slope's sign and bounds its size, so the root is found with no step blowing up
+    return brentq(lambda p: math.atan(slope(p)), low, high, xtol=1e-300, rtol=2.0**-50)

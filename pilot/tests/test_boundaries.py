@@ -19,7 +19,7 @@ from incr import _units
 INCR = Path(__file__).parents[1] / "incr"
 HEAVY = ("increment", "pydantic", "numpy", "scipy", "narwhals")
 UNITS = {path.name for path in INCR.iterdir() if path.is_dir() and path.name != "__pycache__"}
-UNITS |= {name.split(".")[1] for name in (_units.UNITS | _units.NAMESPACES).values()}
+UNITS |= {name.split(".")[1] for name in (_units.UNITS | _units.NAMESPACES | _units.NAMES).values()}
 
 
 def imported(path: Path) -> set[str]:
@@ -54,8 +54,12 @@ def test_no_file_imports_a_unit_but_the_units_own():
     found = [
         (file, path)
         for file, home, path in imports()
+        if file != "__init__.py"  # it names them for type checkers, which a test below checks
         if path[0] == "incr" and path[1:] and path[1] in UNITS - {home}
     ]
+    # The package shows a type checker the public classes that live in a unit.
+    named = {home.split(".")[1] for home in _units.NAMES.values()}
+    found = [(file, path) for file, path in found if file != "__init__.py" or path[1] not in named]
     assert not found, found
 
 

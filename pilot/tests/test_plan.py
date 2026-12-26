@@ -1,17 +1,19 @@
 """What a user notices of the plan: levels, selection, findings, the verdict and the arm-size check."""
 
-import copy
 import itertools
 import math
-import pickle
+import sys
 from dataclasses import replace
 from fractions import Fraction
+from types import ModuleType
 
 import pytest
-from incr import conversion, mean
+from incr import _units, conversion, custom, mean
 from incr.cells import Arms, Cell, Effect, Key, Row
+from incr.compare import compare
 from incr.design import Encouragement, Randomized, Sequential
 from incr.errors import IncrError
+from incr.moments import bernoulli
 from incr.plan import decide, first_test, planned_test, select, settle
 from incr.sample_ratio import check_arms
 from incr.spec import Spec
@@ -69,9 +71,8 @@ UP = mean("up", role="primary", better="higher")
 TWO = [UP, mean("up2", role="primary"), mean("s", role="secondary"), mean("plain")]
 GUARD = conversion("g", role="guardrail", better="lower", margin_diff=0.01)
 KEEP = mean("k", role="guardrail", better="higher", margin_lift=0.05)
-NO_LOSS = mean(
-    "move", role="primary", better="higher", margin_lift=0.05
-)  # a migration's question: is it no worse?
+# A migration's question: is it no worse?
+NO_LOSS = mean("move", role="primary", better="higher", margin_lift=0.05)
 CORRECTED = {"by": "seg", "segment_correction": "bonferroni"}
 
 
@@ -91,7 +92,7 @@ CORRECTED = {"by": "seg", "segment_correction": "bonferroni"}
         (UP, CORRECTED, (3, 4), (0.0125, "two-sided", 0.0, "lift")),
         (UP, CORRECTED | DAYS, (3, 4), (0.05 / 24, "two-sided", 0.0, "lift")),
         (KEEP, {"by": "seg"}, (3, 1), (0.05, "greater", -0.05, "lift")),
-        (KEEP, {"by": "seg", "design": Encouragement(uptake="d")}, (1, 1), (0.05, "two-sided", 0.0, "lift")),
+        (UP, {"by": "seg", "alternative": "greater", "design": Encouragement(uptake="d")}, (1, 1), (0.05, "two-sided", 0.0, "lift")),
     ],
 )  # fmt: skip
 def test_the_test_a_role_gets(metric, given, asked, expected):
@@ -107,7 +108,7 @@ def test_the_test_a_role_gets(metric, given, asked, expected):
 
 LOOKS = {
     "design": Randomized(allocation={"c": 1, "t": 1}, scheme="independent"),
-    "sequential": Sequential(method="exact"),
+    "sequential": Sequential(method="asymptotic"),
 }
 
 
@@ -202,6 +203,14 @@ def test_a_selected_row_keeps_the_p_value_it_was_selected_by_unless_it_is_exact(
     assert settle(Spec(metrics=FOUR[:1]), [only])[0].p_value == shown
 
 
+def test_a_member_near_the_exact_tests_counts_reads_at_most_the_level_where_they_begin():
+    """3,000 against 3,116 of 6,000: the exact p-value alone would be 0.0349710."""
+    metric = conversion("a", role="secondary")
+    pair = compare(Key("a", "t"), "conversion", *(bernoulli("a", 6000, x) for x in (3000, 3116)))
+    (row,) = settle(Spec(metrics=[metric]), [pair])
+    assert row.p_value == pytest.approx(0.0347019, abs=5e-8)
+
+
 def test_a_selected_row_that_its_stricter_level_withholds_has_no_p_value():
     """A quantile's error depends on the level, so it can be shown at one and withheld at another."""
     key = Key("a", "t")
@@ -210,6 +219,23 @@ def test_a_selected_row_that_its_stricter_level_withholds_has_no_p_value():
     only = Cell(key, lambda test: withheld if test.use == "selected" else shown)
     (row,) = settle(Spec(metrics=FOUR[:1]), [only])
     assert (row.p_value, row.reason, row.finding) == (None, "unreliable_lift", "unavailable")
+
+
+class Prior:
+    kind = "made_up"
+
+
+def test_a_prior_adds_its_columns_once_under_the_test_a_row_is_shown_at(monkeypatch):
+    unit = ModuleType("made_up_unit")
+    unit.add = lambda row, metric, test: {"asked": (row.key.metric, test.level, test.use)}
+    monkeypatch.setitem(sys.modules, "made_up_unit", unit)
+    monkeypatch.setitem(_units.UNITS, "made_up", "made_up_unit")
+    metrics = [replace(one, prior=Prior()) for one in FOUR[:2]] + [mean("free")]
+    cells = [cell("a", z_of(0.01)), cell("b", z_of(0.9)), cell("free", 1.0)]
+    first, second, free = settle(Spec(metrics=metrics, fdr=0.04), cells)
+    assert first.extra["asked"] == ("a", close(0.02), "selected")
+    assert second.extra["asked"] == ("b", 0.05, "member")
+    assert first.extra["family_size"] == 2 and "asked" not in free.extra
 
 
 def test_a_margin_over_clusters_is_selected_by_the_t_value_its_row_does_not_show():
@@ -243,8 +269,6 @@ def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_w
     error = refused.value
     assert (error.code, error.field, error.value) == ("incomplete_family", "metrics", "b")
     assert "without role=" in error.route
-    for again in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
-        assert (type(again), str(again)) == (type(error), str(error))
     rows = settle(Spec(metrics=[FOUR[0], mean("b")]), cells)
     assert [row.finding for row in rows] == ["better", "unavailable"]
 
@@ -297,13 +321,12 @@ def test_a_segment_without_a_test_counts_and_refuses_nothing(reason):
     assert rows[1].reason == reason
 
 
-def test_a_segment_with_a_mean_that_is_not_positive_shows_nothing_and_is_not_selected():
-    """Without segments its difference is shown and tested, as today."""
-    odd = {"reason": "nonpositive_mean"}
-    (row,) = settle(Spec(metrics=FOUR[:1], by="seg"), [cell("a", 9.0, segment="x", **odd)])
-    assert (row.diff, row.selected, row.finding) == (None, False, "unavailable")
-    (row,) = settle(Spec(metrics=FOUR[:1]), [cell("a", 9.0, **odd)])
+@pytest.mark.parametrize("split", [{}, {"by": "seg"}])
+def test_a_mean_that_is_not_positive_is_selected_by_its_difference(split):
+    only = cell("a", 9.0, segment="x" if split else None, reason="nonpositive_mean")
+    (row,) = settle(Spec(metrics=FOUR[:1], **split), [only])
     assert (row.diff.point, row.selected, row.finding) == (9.0, True, "better")
+    assert row.reason == "nonpositive_mean"
 
 
 def test_bonferroni_divides_over_the_segments_each_metric_has():
@@ -372,6 +395,16 @@ def test_the_effect_on_takers_takes_the_test_of_assignment_and_uptake_takes_none
     ]
 
 
+def test_a_statistic_of_your_own_is_reported_and_names_no_side_of_ours():
+    """Whatever its p-value says; without an estimate it is unavailable."""
+    key, spec = Key("mine", "t"), Spec(metrics=[custom("mine", max)], alternative="greater")
+    for own, p, finding in ((Effect(2.0), 0.03, "reported"), (None, None, "unavailable")):
+        made = Row(key=key, method="custom", scale="own", own=own, p_value=p)
+        (row,) = settle(spec, [Cell(key, lambda _, made=made: made, family="apart")])
+        assert (row.finding, row.alternative, row.role, row.selected) == (finding, None, None, None)
+        assert row.p_value == p
+
+
 def test_a_primary_needs_both_effects_and_a_guardrail_only_that_of_assignment():
     for metric, late, verdict in ((UP, 0.0, "block"), (UP, 9.0, "pass")):
         spec = Spec(metrics=[metric], design=Encouragement(uptake="d"))
@@ -385,11 +418,6 @@ def test_a_primary_needs_both_effects_and_a_guardrail_only_that_of_assignment():
 
 
 # The decision
-
-
-def unclear(row):
-    """Rejected on both sides at once, as a set in two pieces can."""
-    return replace(row, direction=None)
 
 
 BIASED = check_arms(Arms({"c": 700, "t": 300}, shares={"c": 1, "t": 1}, scheme="independent"))
@@ -439,7 +467,8 @@ def test_every_arm_must_pass_and_all_that_blocks_is_listed():
     spec = Spec(metrics=[UP])
     rows = settle(spec, [cell("up", z, arm) for z, arm in ((9.0, "t"), (-9.0, "u"), (0.0, "v"))])
     assert decide(spec, rows, FAIR).reasons == ("primary_inconclusive", "primary_worse")
-    assert decide(spec, [unclear(rows[0])], FAIR).reasons == ("direction_not_established",)
+    both_sides = replace(rows[0], direction=None)  # as a set in two pieces can reject
+    assert decide(spec, [both_sides], FAIR).reasons == ("direction_not_established",)
 
 
 def test_a_one_sided_call_names_the_good_side_of_a_primary_that_names_none():

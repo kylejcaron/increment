@@ -162,6 +162,14 @@ def test_a_bad_arm_costs_its_own_row(reason, role):
     assert all(row.p_value is not None for row in means)
 
 
+def test_an_arm_that_is_too_small_says_how_many_units_would_do():
+    slow = incr.quantile("y", 0.9)
+    row = analyze(table(waits(60), waits(20, 2)), slow).rows[0]
+    assert (row.n_treatment, row.reason, row.least_units) == (20, "too_few_for_quantile", 36)
+    assert analyze(table(waits(60), waits(35, 2)), slow).rows[0].least_units == 36
+    assert analyze(table(waits(60), waits(36, 2)), slow).rows[0].reason != "too_few_for_quantile"
+
+
 def test_an_arm_without_a_value_or_a_unit_says_so():
     skip = incr.quantile("y", 0.5, missing="skip")
     design = incr.Randomized(allocation={"a": 1, "b": 1, "c": 1})
@@ -254,6 +262,17 @@ def test_the_search_for_a_size_does_not_pass_over_a_smaller_one_nearby():
     assert incr.sample_size(base, lift=0.3).n_treatment == 114
     powers = [incr.power(base, lift=0.3, n_control=n).power for n in range(113, 120)]
     assert [power >= 0.8 for power in powers] == [False, True, *[False] * 4, True]
+
+
+def test_a_size_says_when_the_noise_of_the_lift_set_it():
+    """A sixfold median is found by fewer units than give a lift the analysis reports."""
+    noisy = pl.DataFrame({"y": np.random.default_rng(0).lognormal(0.0, 2.0, 1000)})
+    base = incr.Baseline.from_data(noisy, incr.quantile("y", 0.5))
+    by_noise = incr.sample_size(base, lift=5.0)
+    assert by_noise.set_by == "error" and "set_by='error'" in repr(by_noise)
+    fewer = incr.power(base, lift=5.0, n_control=by_noise.n_control - 1)
+    assert fewer.power >= 0.8 and fewer.set_by is None
+    assert incr.sample_size(base, lift=0.5).set_by is None
 
 
 def test_a_baseline_is_control_alone_and_a_role_sets_the_level():

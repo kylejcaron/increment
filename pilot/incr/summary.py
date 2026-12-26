@@ -1,0 +1,354 @@
+"""The sums per arm of a table whose rows are gone, or that you computed yourself.
+
+Section numbers are those of pilot/features/plain/method.md.
+"""
+
+import math
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from itertools import product
+from numbers import Integral, Real
+from os import PathLike
+from typing import NoReturn
+
+from incr.cells import NOTES, Arms, Day, Note, Slice, Trigger
+from incr.columns import RESERVED, as_values, open_table
+from incr.design import label
+from incr.errors import refuse
+from incr.metrics import Metric, as_call, written
+from incr.moments import Moments, bernoulli
+from incr.result import as_plain, from_plain, unreadable
+from incr.sample_ratio import REASONS
+from incr.spec import TRENDS, Spec, write_file
+
+STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
+JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
+# the options of a metric that change how it is judged and none of its sums
+PER_UNIT = {
+    "reason": "it needs a value of every unit, and a summary holds sums per arm",
+    "route": "incr.analyze(<the table>, ...)",
+}
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Summary:
+    """The sums an analysis needs, by metric and arm, without the rows they came from.
+
+    `a + b` is the summary of both tables; they must hold different units and whole clusters.
+    """
+
+    metrics: tuple[Metric, ...]
+    arms: Arms  # counts only: the shares are the analysis's to declare
+    moments: Mapping[Slice, Moments]
+    splits: Mapping[str, Mapping[Slice, Moments]] = field(default_factory=dict)
+    # segment column -> the same moments in each of its segments
+    columns: Mapping[str, str] = field(default_factory=dict)  # role -> the column it was read from
+    fills: Mapping[tuple[str, str, str], int] = field(default_factory=dict)
+    # metric, covariate, arm -> units whose missing covariate was filled
+    backend: str | None = None
+    uptake: tuple[str, int | None] | None = None
+    # of an encouragement: the column of who took up, and its `uptake_days`
+    trends: Mapping[tuple[str, str | None], Mapping[Slice, Moments]] = field(default_factory=dict)
+    # (trend, segment column or None) -> the same moments on each day; from a warehouse only
+    days: tuple[Day, ...] = ()  # every day of those, in order
+    notes: tuple[Note, ...] = ()  # what the source has to say of the units it left out
+    source: str | None = None  # as in `Reading`
+    trigger: Trigger | None = None
+
+    @classmethod
+    def from_stats(
+        cls,
+        stats: object,
+        *,
+        metrics: Iterable[Metric],
+        enrolled: Mapping[object, int] | None = None,
+    ) -> "Summary":
+        """A summary you computed: a table with a row per metric and arm.
+
+        A mean's row has `metric`, `arm`, `n`, `mean` and `sd`, the sample's (divided by n - 1);
+        a conversion's has `metric`, `arm`, `n` and `successes`. `enrolled` is how many units each
+        arm was given, also those without a value: with it the arm sizes can be checked.
+        """
+        metrics = Spec(metrics=() if metrics is None else metrics).metrics
+        for metric in metrics:
+            _check_stated(metric)
+        frame = open_table(stats)
+        for name in STATS[:3]:
+            if name not in frame.columns:
+                present, route = tuple(frame.columns), f"stats=<the table with a column {name!r}>"
+                refuse("unknown_column", field="stats", value=name, allowed=present, route=route)
+        for name in frame.columns:
+            if name not in STATS:
+                route = f"stats=<the table without the column {name!r}>"
+                refuse("invalid_option", field="stats", value=name, allowed=STATS, route=route)
+        named = {metric.name: metric for metric in metrics}
+        found: dict[Slice, Moments] = {}
+        columns = [as_values(frame[name]) for name in frame.columns]
+        for cells in zip(*columns, strict=True):
+            row = dict.fromkeys(STATS) | dict(zip(frame.columns, cells, strict=True))
+            key = _stated_key(row, named)
+            if key in found:
+                route = "stats=<the table with one row per metric and arm>"
+                reason = "another row has the same metric and arm"
+                _wrong("duplicate_units", "arm", route, reason, key)
+            found[key] = _stated(named[key.metric], key, row)
+        for name in named:
+            if not any(key.metric == name for key in found):
+                route = f"stats=<the table with rows of {name!r}> or metrics=<without it>"
+                refuse("unknown_metric", field="metrics", value=name, route=route)
+        arms = Arms(_largest(found), unchecked="not_counted")
+        if enrolled is not None:
+            arms = Arms(_enrolled(enrolled, found))
+            for name, arm in product(named, [arm for arm, units in arms.units.items() if units]):
+                # Units were enrolled and no row tells of them: none has a value.
+                none = Moments((named[name].outcome,), 0, (0.0,), (0.0,), ((0.0,),))
+                found.setdefault(Slice(name, arm), none)
+        return cls(metrics, arms, found, backend=str(frame.implementation))
+
+    def __add__(self, other: "Summary") -> "Summary":
+        """The summary of both tables together."""
+        if not isinstance(other, Summary):
+            return NotImplemented
+        same = self.metrics == other.metrics and self.columns == other.columns
+        same = same and self.splits.keys() == other.splits.keys() and self.uptake == other.uptake
+        if not same or self.arms.unchecked != other.arms.unchecked:
+            route = "summaries made by the same call, each on a part of the units"
+            refuse("conflicting_option", field="summary", value=other, route=route)
+        if "date" in self.columns or self.trends:
+            route = "incr.summarize(<the whole table>, ...)"
+            reason = "each part has a last day of its own, and windows are over by the last day"
+            refuse("unsupported", field="summary", value=other, route=route, reason=reason)
+        for metric in self.metrics:
+            filled = any(name == metric.name for name, _, _ in (*self.fills, *other.fills))
+            if metric.covariate_missing == "mean" and filled:
+                route = f"incr.summarize(<the whole table>, ...) or {written(metric)}"
+                route += " with covariate_missing='zero'"
+                reason = "each part filled missing values with a mean of its own"
+                value = metric.name
+                refuse("unsupported", field="summary", value=value, route=route, reason=reason)
+        found = _merged(self.moments, other.moments)
+        splits = {name: _merged(held, other.splits[name]) for name, held in self.splits.items()}
+        arms = Arms(
+            _largest(found) if self.arms.unchecked else _added(self.arms.units, other.arms.units),
+            None if self.arms.clusters is None else _added(self.arms.clusters, other.arms.clusters),
+            None if self.arms.unassigned is None else self.arms.unassigned + other.arms.unassigned,
+            mixed=None,  # a unit may be in both, under two arms, and no sum shows it
+            unchecked=self.arms.unchecked,
+        )
+        fills = _added(self.fills, other.fills)
+        return replace(self, arms=arms, moments=found, splits=splits, fills=fills)
+
+    def save(self, path: str | PathLike) -> None:
+        """Write the summary to a file that `incr.load` reads: sums and labels, and no unit's id."""
+        write_file(path, "summary", _nulled(as_plain(self)))
+
+
+def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dict[Slice, Moments]:
+    """The moments of two tables of different units, a slice of only one of them kept as it is."""
+    found = dict(one)
+    for key, sums in other.items():
+        found[key] = found[key] + sums if key in found else sums
+    return found
+
+
+def _added(one: Mapping, other: Mapping) -> dict:
+    """Two tables of counts together, a name in only one of them kept as it is."""
+    return {key: one.get(key, 0) + other.get(key, 0) for key in {**one, **other}}
+
+
+def _largest(sums: Mapping[Slice, Moments]) -> dict[str, int]:
+    """The most units any metric has, by arm: all that is known of an arm from its statistics."""
+    found = Counter()
+    for key, held in sums.items():
+        found[key.arm] = max(found[key.arm], held.n)
+    return dict(sorted(found.items()))
+
+
+def uptake_of(spec: Spec) -> tuple[str, int | None] | None:
+    """The column of who took up an encouragement, and the days in which it counts."""
+    column = getattr(spec.design, "uptake", None)
+    return None if column is None else (column, spec.design.uptake_days)
+
+
+def summed_as(metric: Metric) -> dict[str, object]:
+    """The options of a metric that its sums depend on."""
+    return {name: value for name, value in as_call(metric).items() if name not in JUDGED}
+
+
+def refuse_summed(metric: Metric) -> NoReturn:
+    """Refuse a metric that no sums per arm can answer."""
+    refuse("unsupported", field="metrics", value=metric.name, **PER_UNIT)
+
+
+# Files
+
+
+def summary_in(body: object, source: str) -> Summary:
+    """The summary in a saved file, checked; `source` is where the file was."""
+    try:
+        summary = from_plain(body, Summary, "the summary", gaps=True)
+        _check_whole(summary)
+    except ValueError as broken:
+        unreadable(source, str(broken))
+    return summary
+
+
+def _nulled(plain: object) -> object:
+    """Plain data with null for a number that is not finite: a covariate with a gap has such sums."""
+    if isinstance(plain, dict):
+        return {name: _nulled(item) for name, item in plain.items()}
+    if isinstance(plain, list):
+        return list(map(_nulled, plain))
+    return None if isinstance(plain, float) and not math.isfinite(plain) else plain
+
+
+def _check_whole(summary: Summary) -> None:
+    """ValueError for sums that no table of these metrics and arms gives."""
+    metrics = {metric.name: metric.measured for metric in summary.metrics}
+    unknown = [note.code for note in summary.notes if note.code not in NOTES]
+    unknown += [trend for trend, _ in summary.trends if trend not in TRENDS]
+    unknown += [word for word in (summary.arms.unchecked,) if word not in {None, *REASONS}]
+    if unknown:
+        raise ValueError(f"no summary has the word {unknown[0]!r}")
+    held = [(summary.moments, None, None)]
+    held += [(sums, by, None) for by, sums in summary.splits.items()]
+    held += [(sums, by, trend) for (trend, by), sums in summary.trends.items()]
+    for sums, by, trend in held:
+        for key, one in sums.items():
+            columns = metrics.get(key.metric, one.names if key.metric is None else ())
+            split = (key.segment is None, key.date is None) == (by is None, trend is None)
+            fits = (
+                columns and one.names[: len(columns)] == columns and key.arm in summary.arms.units
+            )
+            if not (split and fits and _possible(one)):
+                raise ValueError(f"no table gives such sums of the metric {key.metric!r}")
+    # In statistics of your own an arm may lack a metric; a table has every metric of every unit.
+    there = [arm for arm, units in summary.arms.units.items() if units and summary.columns]
+    for name, arm in product(metrics, there):
+        if Slice(name, arm) not in summary.moments:
+            raise ValueError(f"it lacks the sums of the metric {name!r} in the arm {arm!r}")
+
+
+def _possible(sums: Moments) -> bool:
+    """Whether the parts of an arm's moments go together."""
+    size, n = len(sums.names), sums.n
+    shapes = {len(sums.ref), len(sums.c1), len(sums.c2), *map(len, sums.c2)}
+    counted = 0 <= (sums.successes or 0) <= n <= (n if sums.units is None else sums.units)
+    return shapes == {size} and counted and not any(sums.c2[at][at] < 0 for at in range(size))
+
+
+# A table of statistics
+
+
+def _check_stated(metric: Metric) -> None:
+    """Refuse a metric that a mean and a spread, or two counts, do not describe."""
+    if metric.kind not in ("mean", "conversion"):
+        route = "incr.analyze(<a table with one row per unit>, ...)"
+        reason = f"a row of statistics cannot hold a {metric.kind}"
+        value = metric.name
+        refuse("unsupported", field="metrics", value=value, route=route, reason=reason)
+    for name in summed_as(metric):
+        if name not in ("kind", "column"):
+            route = f"{written(metric)} without {name}="
+            reason = "it is applied to units, and these are statistics already"
+            value = getattr(metric, name, metric.covariates)
+            refuse("unsupported", field=name, value=value, route=route, reason=reason)
+
+
+def _stated_key(row: Mapping[str, object], metrics: Mapping[str, Metric]) -> Slice:
+    """Whose statistics a row holds."""
+    name, arm = row["metric"], label(row["arm"])
+    if name not in metrics:
+        route = f"metrics=[..., <the metric {name!r}>] or stats=<the table without its rows>"
+        refuse("unknown_metric", field="metric", value=name, allowed=tuple(metrics), route=route)
+    key = Slice(name, arm)
+    if not (arm and arm.strip()):
+        route = "stats=<the table with an arm in every row>"
+        _wrong("missing_values", "arm", route, "it is empty", key)
+    if arm in RESERVED:
+        route = "stats=<the table with another label>"
+        _wrong("ambiguous_labels", "arm", route, "it is reserved", key)
+    return key
+
+
+def _stated(metric: Metric, key: Slice, row: Mapping[str, object]) -> Moments:
+    """One arm's moments from its statistics (§5.3)."""
+    counted = metric.kind == "conversion"
+    used = ("n", "successes") if counted else ("n", "mean", "sd")
+    for name in STATS[2:]:
+        if name not in used and row[name] is not None:
+            route = f"stats=<the table with {name!r} empty in the rows of a {metric.kind}>"
+            _wrong("invalid_option", name, route, f"a {metric.kind} does not use it", key)
+    number = {name: _stated_number(name, row[name], key) for name in used}
+    n = _whole("n", number["n"], 1 if counted else 2, math.inf, key)
+    if counted:
+        ones = _whole("successes", number["successes"], 0, n, key)
+        return bernoulli(metric.outcome, n, ones)
+    if number["sd"] < 0:
+        _wrong("impossible_moments", "sd", "sd=<a number of at least 0>", "it is below 0", key)
+    square = (n - 1) * number["sd"] * number["sd"]
+    if not math.isfinite(square):
+        route = "stats=<the table with the metric divided by a power of ten>"
+        _wrong("not_representable", "sd", route, "no float holds its square times n", key)
+    return Moments((metric.outcome,), n, (float(number["mean"]),), (0.0,), ((float(square),),))
+
+
+def _stated_number(name: str, value: object, key: Slice) -> float | int:
+    route = f"{name}=<a finite number>"
+    if value is None:
+        _wrong("missing_values", name, route, "it is empty", key)
+    if isinstance(value, bool) or not isinstance(value, Real | Decimal):
+        _wrong("not_numeric", name, route, "it is not a number", key)
+    try:
+        found = float(value)
+    except OverflowError:
+        found = math.inf
+    if not math.isfinite(found):
+        _wrong("missing_values", name, route, "it is not finite", key)
+    return value if isinstance(value, Integral) else found
+
+
+def _whole(name: str, value: float | int, least: int, most: float, key: Slice) -> int:
+    """A count; a whole float is one, because pandas makes counts floats beside an empty cell."""
+    if value != int(value) or not least <= value <= most:
+        route = f"{name}=<a whole number of at least {least}"
+        route += ">" if most == math.inf else " and at most n>"
+        reason = f"it is below {least}" if value < least else "it is above n"
+        reason = "it is not whole" if value != int(value) else reason
+        _wrong("impossible_moments", name, route, reason, key)
+    return int(value)
+
+
+def _wrong(code: str, name: str, route: str, reason: str, key: Slice) -> NoReturn:
+    """Refuse a cell of a table of statistics by its column and row; the number stays unsaid."""
+    details = {"metric": key.metric, "arm": key.arm}
+    refuse(code, field=name, value=name, route=route, reason=reason, details=details)
+
+
+def _enrolled(given: object, sums: Mapping[Slice, Moments]) -> dict[str, int]:
+    """The units of each arm as the user counted them, refused unless the statistics fit in."""
+    route = "enrolled={'<arm>': <how many units it was given>}"
+    if not isinstance(given, Mapping):
+        refuse("invalid_option", field="enrolled", value=given, route=route)
+    found: dict[str, int] = {}
+    for one, units in given.items():
+        arm, reason = label(one), None
+        if arm is None or arm in found or arm in RESERVED:
+            reason = "every arm needs a label of its own"
+        elif isinstance(units, bool) or not isinstance(units, Integral) or units < 0:
+            reason = "its count is no whole number of at least 0"
+        if reason:
+            refuse("invalid_option", field="enrolled", value=arm, route=route, reason=reason)
+        found[arm] = int(units)
+    for key, held in sums.items():
+        if key.arm not in found:
+            reason = "the statistics have rows of this arm"
+            refuse("invalid_option", field="enrolled", value=key.arm, route=route, reason=reason)
+        if held.n > found[key.arm]:
+            reason = f"more of its units have a value of {key.metric!r} than it was given"
+            refuse(
+                "impossible_moments", field="enrolled", value=key.arm, route=route, reason=reason
+            )
+    return found

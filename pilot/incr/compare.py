@@ -3,12 +3,12 @@ conversion's row. Section numbers are those of pilot/features/plain/method.md.
 
 `cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
 "cuped" before a section means pilot/features/cuped/method.md. The pieces other units call on their
-own moments are `mean_of`, `ratio_of`, `slope`, `adjusted_difference` and `balance_note`; one with
-an estimate of its own makes the same rows by `fault`, `apart`, `unavailable` and `unit_row`.
+own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
+with an estimate of its own makes the same rows by `fault`, `apart`, `unavailable`, `unit_row` and,
+where the arms' values share an error, `joint_row`.
 """
 
 import math
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -22,7 +22,7 @@ from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test
 from incr.errors import OutOfRange, refuse
 from incr.exact import Conversions, Counts, difference, difference_p_value
 from incr.metrics import Metric
-from incr.moments import Moments, bernoulli, covariance, exact_mean, mean
+from incr.moments import Moments, covariance, exact_mean, mean
 from incr.numerics import (
     LOG_LARGEST,
     UNIT,
@@ -32,7 +32,6 @@ from incr.numerics import (
     fieller_set,
     interval,
     lift_interval,
-    near_flat,
     p_value,
     root,
     welch_df,
@@ -44,10 +43,6 @@ IMPRECISE = 0.15  # relative standard error of a mean denominator worth a note (
 SKEWED = 0.30  # skewness of a mean denominator worth a note (§12.6)
 FEW_CLUSTERS = 40  # both arms together
 UNBALANCED = 0.001  # p-value of a covariate's difference below which it is noted
-# Reasons that follow from the numbers of units alone, so the cell has them before any test.
-COUNTED = frozenset({"no_units", "no_values", "too_few_units"})
-# Below this mean square, cubed deviations are lost to the smallest float.
-CUBES_LOST = (sys.float_info.min / (2.0 * UNIT)) ** (2.0 / 3.0)
 
 
 class ArmValue(NamedTuple):
@@ -63,7 +58,7 @@ class Estimate(NamedTuple):
 
     point: float  # the log ratio for a lift
     se: float
-    df: float
+    df: float | None  # None: a Normal reference
 
 
 def cells(reading: Reading, metric: Metric) -> list[Cell]:
@@ -141,16 +136,6 @@ def _compare(
         return _over_clusters(key, kind, control, treatment)
     if not counted:
         return _over_units(key, kind, control, treatment, covariate)
-    if control.successes is None or treatment.successes is None:
-        reason = "a conversion is tested on its counts, and this source gives only sums"
-        route = f"metrics=[incr.mean({control.names[0]!r})] or a source with the counts"
-        refuse("unsupported", field="metrics", value=key.metric, route=route, reason=reason)
-    if not (_counts_agree(control) and _counts_agree(treatment)):
-        return unavailable(key, "inconsistent_counts")
-    # From the counts alone, so that no rounding of the sums shows in the row (§3.3).
-    control, treatment = (
-        bernoulli(arm.names[0], arm.n, arm.successes) for arm in (control, treatment)
-    )
     cell = _over_units(key, kind, control, treatment)
     counts = Counts(control.successes, control.n, treatment.successes, treatment.n)
     # One for the cell: a second cut goes on where the first one's searches stopped.
@@ -176,7 +161,7 @@ def fault(key: Key, kind: str, control: Moments | None, treatment: Moments | Non
 def unavailable(key: Key, reason: str, notes: tuple[Note, ...] = ()) -> Cell:
     """The cell of a pair with nothing to show, whatever the test."""
     row = Row(key=key, method="welch", scale="diff", reason=reason)
-    return Cell(key, lambda _: row, notes=notes, reason=reason if reason in COUNTED else None)
+    return Cell(key, lambda _: row, notes=notes, reason=reason)
 
 
 # One arm
@@ -282,24 +267,16 @@ def _over_units(
         return unavailable(key, reason, notes)
     known = Row(key=key, method="welch", reason=reason)
     # Today such a mean loses its counts and its arms' values (defect 14), by segment the values only.
-    if reason == "nonpositive_mean" and kind != "ratio":
-        if key.segment is not None:
-            known = replace(known, n_control=control.n, n_treatment=treatment.n)
-    else:
-        counts = control.successes, treatment.successes
-        known = replace(
-            known,
-            n_control=control.n,
-            n_treatment=treatment.n,
-            control=float(raw[0].value),
-            treatment=float(raw[1].value),
-            successes=counts if kind == "conversion" else None,
-        )
-    log = (
-        None
-        if reason
-        else _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
-    )
+    valued = reason != "nonpositive_mean" or kind == "ratio"
+    if valued or key.segment is not None:
+        known = replace(known, n_control=control.n, n_treatment=treatment.n)
+    if valued:
+        counts = (control.successes, treatment.successes) if kind == "conversion" else None
+        values = {"control": float(raw[0].value), "treatment": float(raw[1].value)}
+        known = replace(known, successes=counts, **values)
+    log = None
+    if not reason:
+        log = _estimate(log_ratio(other.value / one.value), one.log_se, other.log_se, df)
     diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
     return Cell(key, partial(unit_row, known, log, diff), notes=notes)
 
@@ -329,7 +306,7 @@ def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Ro
     spent, tail = test.spent(clustered=known.clusters is not None), test.tail
     lift, reason, difference = None, known.reason, _effect(diff, spent)
     if log is not None:
-        point, lower, upper = lift_interval(*near_flat(log.point, log.se), log.df, tail)
+        point, lower, upper = lift_interval(*log, tail)
         reason = "one_sided" if test.opens else reason
         lift = Effect(point, log.se, log.df, *test.shown(lower, upper), 1.0 - spent)
     known = replace(known, lift=lift, diff=difference, reason=reason)
@@ -394,54 +371,63 @@ def _over_clusters(key: Key, kind: str, control: Moments, treatment: Moments) ->
         notes = (_note(key, "few_clusters", message, clusters=both),)
     if reason := _denominator_fault(control, treatment):
         return unavailable(key, reason, notes)
-    one, other = ratio_of(control), ratio_of(treatment)
-    df = control.n - 1, treatment.n - 1
     known = Row(
         key=key,
         method="fieller",
         n_control=control.units,
         n_treatment=treatment.units,
         clusters=(control.n, treatment.n),
-        control=None if kind == "ratio" else _per_unit(control),
-        treatment=None if kind == "ratio" else _per_unit(treatment),
+        control=None if kind == "ratio" else per_unit(control),
+        treatment=None if kind == "ratio" else per_unit(treatment),
         reason="unsupported_construction" if kind == "ratio" else None,
     )
-    diff = _estimate(as_float(other.value - one.value), one.se, other.se, df)
-    cut = partial(_cluster_row, known, one, other, min(df), diff)
+    one, other = ratio_of(control), ratio_of(treatment)
+    change, var_base = other.value - one.value, Fraction(one.se) ** 2
+    joint = change, one.value, var_base + Fraction(other.se) ** 2, var_base, -var_base
+    diff = _estimate(as_float(change), one.se, other.se, (control.n - 1, treatment.n - 1))
+    cut = partial(joint_row, known, joint, float(least - 1), diff)
     return Cell(key, cut, notes=notes)
 
 
-def _per_unit(moments: Moments) -> float:
+def per_unit(moments: Moments) -> float:
     """The mean per unit of a column of cluster totals."""
     return float(exact_mean(moments) * moments.n / moments.units)
 
 
-def _cluster_row(
-    known: Row, control: ArmValue, treatment: ArmValue, df: int, diff: Estimate, test: Test
+def joint_row(
+    known: Row,
+    joint: tuple[Fraction, ...],
+    df: float | None,
+    diff: Estimate,
+    test: Test,
+    on_diff: str = "welch",
 ) -> Row:
-    """The row of clusters: a set of lifts by Fieller's method, a Welch interval for the diff."""
-    spent = test.spent(clustered=True)
-    change, base = treatment.value - control.value, control.value
-    if base <= 0:  # a ruling of CORE.md: today shows a lift whose sign the arms' values contradict
-        reason = "nonpositive_mean"
-        if test.scale == "diff":
-            return _cluster_margin_row(replace(known, diff=_effect(diff, spent)), reason, test)
-        row = unit_row(replace(known, method="welch", reason=reason), None, diff, test)
-        return replace(row, reason=reason)  # also where the difference has no error
-    var_base = Fraction(control.se) ** 2
-    joint = change, base, var_base + Fraction(treatment.se) ** 2, var_base, -var_base
-    quantile = critical(test.tail, df)
-    certain = not treatment.se and not (control.se and treatment.value)
-    pieces = None if certain else _lifts_not_ruled_out(joint, quantile)
-    lift, reason = _cluster_lift(as_float(change / base), df, pieces, spent, test)
-    known = replace(known, lift=lift, diff=_effect(diff, spent), reason=reason or known.reason)
-    if test.scale == "diff":
-        return _cluster_margin_row(known, reason, test)
-    if certain:
-        return known
+    """The row of two estimates that share an error: a set of lifts by Fieller's method, beside
+    the difference with an interval of its own.
+
+    `joint` is the change, control's value, their variances and their covariance; `df` is of the
+    lift's Student-t reference, None for Normal; `on_diff` names the test of the difference.
+    """
+    change, base, var_change, var_base, cov = joint
+    clustered = known.clusters is not None
+    spent = test.spent(clustered=clustered)
+    lift, reason, pieces = None, "nonpositive_mean", None
+    if base > 0:  # else a lift's sign would contradict the arms' values: a ruling of CORE.md
+        at = change / base
+        if var_change - 2 * at * cov + at * at * var_base:
+            pieces = _lifts_not_ruled_out(joint, critical(test.tail, df))
+        lift, reason = _joint_lift(as_float(at), df, pieces, spent, test)
+    if lift is None or test.scale == "diff":
+        row = unit_row(replace(known, method=on_diff, reason=reason), None, diff, test)
+        if clustered and test.scale == "diff":  # today such a row has no p-value (defect 17)
+            return replace(row, lift=lift, p_value=None, reason=reason or "interval_only")
+        return replace(row, lift=lift, reason=row.reason or known.reason if lift else reason)
+    row = replace(known, lift=lift, diff=_effect(diff, spent), reason=reason or known.reason)
+    if pieces is None:
+        return row
     rejected, direction = _verdict(pieces, test.null, test.side)
     p = fieller_p_value(*joint, df, test.null, test.side)
-    return replace(known, p_value=p, rejected=rejected, direction=direction)
+    return replace(row, p_value=p, rejected=rejected, direction=direction)
 
 
 def _lifts_not_ruled_out(joint: tuple[Fraction, ...], quantile: float) -> tuple[Ends, ...]:
@@ -451,38 +437,22 @@ def _lifts_not_ruled_out(joint: tuple[Fraction, ...], quantile: float) -> tuple[
         return ((None, None),)
 
 
-def _cluster_lift(
-    point: float, df: int, pieces: tuple[Ends, ...] | None, spent: float, test: Test
+def _joint_lift(
+    point: float, df: float | None, pieces: tuple[Ends, ...] | None, spent: float, test: Test
 ) -> tuple[Effect, str | None]:
     """The lift with the ends its set has, if it is one piece, and why a number is missing."""
     if pieces is None:
-        return Effect(point, None, float(df)), "zero_relative_variance"
+        return Effect(point, None, df), "zero_relative_variance"
     lower, upper = pieces[0] if len(pieces) == 1 else (None, None)
     reason = "disconnected_interval" if None in (lower, upper) else None
     if reason is None and test.opens:
         lower, upper = test.shown(lower, upper)
         reason = "one_sided"
     confidence = None if lower is None and upper is None else 1.0 - spent
-    return Effect(point, None, float(df), lower, upper, confidence), reason
-
-
-def _cluster_margin_row(row: Row, reason: str | None, test: Test) -> Row:
-    """The row judged by its difference; today such a row has no p-value (defect 17)."""
-    verdict = None, None
-    if row.diff.se:
-        verdict = _verdict(((row.diff.lower, row.diff.upper),), test.null, test.side)
-    rejected, direction = verdict
-    row = replace(row, method="welch", scale="diff", reason=reason or "interval_only")
-    return replace(row, rejected=rejected, direction=direction)
+    return Effect(point, None, df, lower, upper, confidence), reason
 
 
 # Conversions with small counts (§3.3)
-
-
-def dense_level(least: int, side: str) -> float:
-    """The smallest level at which arms with this least count are tested as large (§3.3)."""
-    tail = float(special.ndtr(-((least / DENSE[1]) ** 0.25)))
-    return 2.0 * tail if side == "two-sided" else tail
 
 
 def _conversion_row(
@@ -496,11 +466,10 @@ def _conversion_row(
     """The large-count row where the counts allow it at this level, else the exact test's."""
     x_c, n_c, x_t, n_t = counts
     least = min(x_c, n_c - x_c, x_t, n_t - x_t)
-    needed = max(DENSE[0], DENSE[1] * float(special.ndtri(test.tail)) ** 4)
-    if exact or least < needed:
+    tail = float(special.ndtr(-((least / DENSE[1]) ** 0.25)))  # the least that finds them large
+    if exact or least < DENSE[0] or test.tail < tail:
         return small(test)
-    row = large(test)
-    limit = dense_level(least, test.side)
+    row, limit = large(test), 2.0 * tail if test.side == "two-sided" else tail
     # A family compares p-values with far stricter levels, at which the same counts are small.
     if test.use == "member" and test.scale == "lift" and row.p_value < limit:
         return small(test, large=row, limit=limit)
@@ -552,21 +521,6 @@ def _exact_row(
     return replace(row, method="score", p_value=p, rejected=rejected, direction=direction)
 
 
-def _counts_agree(moments: Moments) -> bool:
-    """Whether a conversion's sums are those of its counts, within rounding (§3.3)."""
-    n, x, ref = moments.n, moments.successes, moments.ref[0]
-    if not 0 <= x <= n:
-        return False
-    rounding = (n + 8) * UNIT / (1.0 - (n + 8) * UNIT)
-    size = x * abs(1.0 - ref) + (n - x) * abs(ref)
-    if abs(n * ref + moments.c1[0] - x) > max(1e-6, rounding * size):
-        return False
-    square, expected = moments.c2[0][0], x * (n - x) / n
-    size = max(abs(square), expected, 1.0)
-    allowed = max(2048.0 * UNIT * (4.0 + math.sqrt(n)), rounding) * size
-    return abs(square - expected) <= allowed
-
-
 # Denominators (§6.3, §10)
 
 
@@ -587,22 +541,13 @@ def denominator_error(moments: Moments) -> float:
 
 
 def _denominator_skew(moments: Moments) -> float | None:
-    """The skewness of the mean denominator; None when its sum of cubes cannot tell (§10.2)."""
-    n, c1, c2, c3 = moments.n, moments.c1[1], moments.c2[1][1], moments.c3
+    """The skewness of the mean denominator (§10.2); None when no float held its sum of cubes."""
+    n, off, c3 = moments.n, moments.c1[1] / moments.n, moments.c3
     square = covariance(moments, 1, 1) * (n - 1)
-    if c3 is None or (c3 == 0.0 and 0.0 < square / n < CUBES_LOST):
-        return None
-    off = c1 / n
-    terms = c3, -3.0 * off * c2, 2.0 * n * off * off * off
-    cube, size, rounding = sum(terms), sum(map(abs, terms)), 2.0 * UNIT * (4.0 + math.sqrt(n))
-    if not math.isfinite(cube):
-        return None
-    if not square:
-        return 0.0 if abs(cube) <= rounding * max(size, c2) else None
-    # No sample's cubes can exceed this bound (Kirby); beyond it the sums contradict each other.
-    found, bound = abs(cube) / square, (n - 2) / math.sqrt(n - 1) * math.sqrt(square / n)
-    allowed = 2.0 * rounding * max(bound, found, math.sqrt(square), size / square)
-    return cube / square / math.sqrt(square) if found - bound <= allowed else None
+    if c3 is None or not square:
+        return None if c3 is None else 0.0
+    cube = c3 - 3.0 * off * moments.c2[1][1] + 2.0 * n * off * off * off
+    return cube / square / math.sqrt(square)
 
 
 def _denominator_notes(
@@ -642,16 +587,6 @@ def slope(arms: Sequence[Moments], x: int, y: int = 0) -> float | None:
     return shared / sum(covariance(arm, x, x) / arm.n for arm in varying)
 
 
-def adjusted_difference(
-    control: Moments, treatment: Moments, theta: float, x: int, y: int = 0
-) -> Estimate:
-    """The difference of means less `theta` times the covariate's, with its Welch reference."""
-    arms, by = (control, treatment), Fraction(theta)
-    one, other = (exact_mean(arm, y) - by * exact_mean(arm, x) for arm in arms)
-    errors = (math.sqrt(as_float(residual_variance(arm, by, y, x)) / arm.n) for arm in arms)
-    return _estimate(as_float(other - one), *errors, (control.n - 1, treatment.n - 1))
-
-
 def _adjusted(
     kind: str, arms: tuple[Moments, Moments], x: int
 ) -> tuple[ArmValue, ArmValue, tuple[float, ...]] | str:
@@ -686,7 +621,7 @@ def _adjusted(
         parts = zip(slopes, *weights, strict=False)
         shared = sum(by * (one * n[1] + other * n[0]) for by, one, other in parts) / sum(n)
         return [
-            _error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)])
+            error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)])
             for arm, own in zip(arms, weights, strict=True)
         ]
 
@@ -701,17 +636,25 @@ def _adjusted(
     imprecision = []
     for own, there in ((0, 1), (1, 0)):
         moved = slopes[1] * n[there] / sum(n)  # by the other arm's part of the common mean
-        parts = _error_of(arms[own], [(1, 1), (x, -moved)]), _error_of(arms[there], [(x, moved)])
+        parts = error_of(arms[own], [(1, 1), (x, -moved)]), error_of(arms[there], [(x, moved)])
         imprecision.append(math.hypot(*parts) / float(bottoms[own]))
     return one, other, tuple(imprecision)
 
 
-def _error_of(moments: Moments, weights: Sequence[tuple[int, Fraction]]) -> float:
-    """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none."""
-    variance = sum(
+def error_of(
+    moments: Moments, weights: Sequence[tuple[int, Fraction]], rounding: float = 0.0
+) -> float:
+    """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none.
+
+    `rounding` is the share of the terms' sizes up to which what is left of them counts as nothing.
+    """
+    terms = [
         a * b * Fraction(covariance(moments, i, j)) for (i, a), (j, b) in product(weights, repeat=2)
-    )
-    return _held(root(variance / moments.n), moments.names[weights[0][0]]) if variance > 0 else 0.0
+    ]
+    variance = sum(terms)
+    if variance <= Fraction(rounding) * sum(map(abs, terms)):
+        return 0.0
+    return _held(root(variance / moments.n), moments.names[weights[0][0]])
 
 
 def balance_note(key: Key, control: Moments, treatment: Moments, x: int) -> Note | None:

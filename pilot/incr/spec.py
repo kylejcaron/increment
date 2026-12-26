@@ -163,24 +163,31 @@ DEFAULTS = {"design": Randomized(), "alpha": 0.05, "alternative": "two-sided", "
 
 
 def write_file(path: str | PathLike, holds: str, body: Mapping[str, object]) -> None:
-    """Write plain data as JSON, stamped with the format and the word for what it holds."""
-    stamped = {"format": FORMAT, "release": RELEASE, "holds": holds, "body": body}
-    text = json.dumps(stamped, allow_nan=False, indent=1)
-    Path(path).write_text(text + "\n", encoding="utf-8")
+    """Write plain data to a file that `incr.load` reads."""
+    Path(path).write_text(file_text(holds, body), encoding="utf-8")
 
 
-def read_file(path: str | PathLike) -> tuple[str, Mapping[str, object]]:
-    """What a saved file holds and its data; another format is refused."""
+def file_text(holds: str, body: Mapping[str, object], **beside: object) -> str:
+    """Plain data as JSON, stamped with the format and the word for what it holds.
+
+    `beside` are further keys for whoever keeps the file; `incr.load` passes over them.
+    """
+    stamped = beside | {"format": FORMAT, "release": RELEASE, "holds": holds, "body": body}
+    return json.dumps(stamped, allow_nan=False, indent=1) + "\n"
+
+
+def parse_file(written: str | bytes, source: str) -> dict[str, object]:
+    """The keys of a saved file, `holds` and `body` among them; another format is refused."""
     try:
-        saved = json.loads(Path(path).read_text(encoding="utf-8"))
-        stamp, holds, body = (saved[name] for name in ("format", "holds", "body"))
+        saved = json.loads(written.decode() if isinstance(written, bytes) else written)
+        stamp, _, _ = (saved[name] for name in ("format", "holds", "body"))
     except (ValueError, KeyError, TypeError):
-        _unreadable("path", str(path), "it is not a file incr saved")
+        _unreadable("path", source, "it is not a file incr saved")
     if type(stamp) is not int or stamp != FORMAT:
         writer = f"incr {saved.get('release', 'of the release that wrote it')}"
         route = f"{writer}, or the same call again and .save(path)"
         refuse("stale_artifact", field="format", value=stamp, allowed=FORMAT, route=route)
-    return holds, body
+    return saved
 
 
 def dump_value(value: Any) -> dict[str, object]:
@@ -189,6 +196,11 @@ def dump_value(value: Any) -> dict[str, object]:
         return {**value.to_dict(), "kind": value.kind}
     held = {one.name: getattr(value, one.name) for one in fields(value)}
     given = {name: item for name, item in held.items() if item is not None}
+    for name, item in given.items():
+        if callable(item):
+            route = f"design=incr.{type(value).__name__}(..., {name}=None)"
+            reason = "a file cannot hold a function"
+            refuse("unsupported", field=name, value=item, route=route, reason=reason)
     copied = {name: dict(item) for name, item in given.items() if isinstance(item, Mapping)}
     return {"kind": value.kind} | given | copied
 
@@ -367,7 +379,7 @@ def _check_columns(spec: Spec, names: Mapping[str, str | None]) -> None:
     roles["cluster"] = getattr(spec.design, "cluster", None)
     taken = {column: role for role, column in roles.items() if column}
     for metric in metrics:
-        for column in metric.columns[: 2 if metric.kind == "ratio" else 1]:
+        for column in metric.measured:
             if column in taken:
                 route = written(metric, other=column)
                 _conflict("metrics", column, route, f"it is the {taken[column]} column")

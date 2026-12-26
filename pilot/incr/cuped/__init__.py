@@ -42,9 +42,10 @@ def needs(metric: Metric, spec: Spec, schema: Schema) -> Needs:
 
 
 def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
-    """A metric's cells: by day, then segment, then arm, each in the reading's order."""
+    """A metric's cells: by segment, then arm, each in the reading's order."""
     summed = (sums.names for key, sums in reading.moments.items() if key.metric == metric.name)
-    if metric.covariates[0] in next(summed, ()):
+    # Without rows per unit there are only sums, which may be of no day yet.
+    if reading.units is None or metric.covariates[0] in next(summed, ()):
         return compare.cells(reading, metric)
     arms = list(reading.arms.units)
     segments = reading.segments or (None,)
@@ -53,16 +54,12 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         group += len(arms) * numbered(reading.units.segment, segments)
     order = np.argsort(group, kind="stable")
     places = np.split(order, np.searchsorted(group[order], range(1, len(arms) * len(segments))))
-    found = []
-    for date in reading.dates or (None,):
-        values = reading.values(metric, date)
-        for at, segment in enumerate(segments):
-            rows = dict(zip(arms, places[at * len(arms) :], strict=False))
-            sums = {
-                arm: reading.moments.get(Slice(metric.name, arm, segment, date)) for arm in arms
-            }
-            keys = [Key(metric.name, arm, segment, date) for arm in arms if arm != reading.control]
-            found += _fitted(metric, keys, reading.control, sums, rows, values)
+    found, values = [], reading.values(metric, None)
+    for at, segment in enumerate(segments):
+        rows = dict(zip(arms, places[at * len(arms) :], strict=False))
+        sums = {arm: reading.moments.get(Slice(metric.name, arm, segment)) for arm in arms}
+        keys = [Key(metric.name, arm, segment) for arm in arms if arm != reading.control]
+        found += _fitted(metric, keys, reading.control, sums, rows, values)
     return found
 
 
@@ -74,7 +71,7 @@ def _fitted(
     rows: Mapping[str, np.ndarray],
     values: Mapping[str, np.ndarray],
 ) -> list[Cell]:
-    """The cells of one segment and day, from one regression of the arms that have an estimate."""
+    """The cells of one segment, from one regression of the arms that have an estimate."""
     # A conversion is a mean of zeros and ones here: the exact test takes no covariate.
     kind = "ratio" if metric.kind == "ratio" else "mean"
     faults = {key.arm: compare.fault(key, kind, sums[control], sums[key.arm]) for key in keys}
@@ -114,9 +111,8 @@ def _cell(key: Key, metric: Metric, model: Fit, sums: list[Moments], at: int) ->
     tops = [model.means[0][a] for a in pair]
     bottoms = [model.means[1][a] if ratio else Fraction(1) for a in pair]
     if min(bottoms) <= 0:
-        return compare.unavailable(key, "nonpositive_denominator")
-    if ratio and min(tops) <= 0:
-        return compare.unavailable(key, "nonpositive_mean")
+        reason = "nonpositive_denominator" if min(bottoms) else "zero_denominator"
+        return compare.unavailable(key, reason)
     values = [top / bottom for top, bottom in zip(tops, bottoms, strict=True)]
 
     def contrast(point: float, *own: tuple[Fraction, Fraction]) -> compare.Estimate:
@@ -171,7 +167,7 @@ def _row(known: Row, log: compare.Estimate | None, diff: compare.Estimate, test:
 
 
 def _note(key: Key, code: str, message: str, **details: object) -> Note:
-    return Note(code, message, key.metric, key.arm, key.segment, key.date, details)
+    return Note(code, message, key.metric, key.arm, key.segment, details=details)
 
 
 def _noted(cells: list[Cell], note: Note) -> list[Cell]:

@@ -1,0 +1,207 @@
+"""The sections of the page, in reading order: the answer, then what it rests on.
+
+To add a view, write a function from `Page` to a `Section` or None and name it in `SECTIONS`.
+"""
+
+from collections import Counter
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import incr
+from incr.dashboard.checks import about, checks
+from incr.dashboard.days import days
+from incr.dashboard.effects import by_metric, by_segment, effects, exact, label
+from incr.dashboard.layout import Page, Section, download, note
+from incr.dashboard.markup import Html, folded, h, joined, listed
+from incr.dashboard.text import confidence, listing, p_text
+
+if TYPE_CHECKING:
+    from incr.result import ResultRow
+
+
+ROLES = {
+    "primary": "Primary metrics",
+    "guardrail": "Guardrails",
+    "secondary": "Secondary metrics",
+    None: "Other metrics, which decide nothing",
+}
+
+
+def answer(page: Page) -> Section:
+    """The verdict in words, why, and the primary metrics."""
+    whole = page.views.whole
+    if whole is None:
+        text = "This page has no overall result, so it holds no decision."
+        return Section("answer", "Answer", h("p", text, class_="verdict open"))
+    verdict, why = whole.decision.verdict, whole.decision.reasons
+    judged = any(metric.role == "primary" for metric in whole.spec.metrics)
+    more = "" if whole.spec.sequential is None else " yet"  # a look may be followed by another
+    unsettled = {"primary_inconclusive", "guardrail_inconclusive"}
+    harm = {*why} - unsettled or any(map(page.words.adverse, whole.rows))
+    tone, text = {
+        "pass": ("good", "The experiment passes its plan."),
+        "block": ("bad" if harm else "open", f"The experiment does not pass its plan{more}."),
+        "not_evaluated": ("open", "The plan gives no decision."),
+    }[verdict]
+    if not judged:
+        text = "No metric is declared primary, so this page shows results and no decision."
+        tone = "open"
+    lead = [row for row in whole.rows if _leads(row)]
+    parts = [
+        h("p", text, class_=f"verdict {tone}"),
+        listed(map(incr.explain, why or [verdict])) if judged else None,
+        h("div", *(_headline(page, row) for row in lead), class_="headlines") if lead else None,
+        *_alarms(page, whole),
+    ]
+    return Section("answer", "Answer", joined(parts))
+
+
+def _leads(row: "ResultRow") -> bool:
+    """Whether the answer shows a row: the primaries, and the guardrails that hold it back."""
+    if row.estimand not in (None, "itt"):
+        return False
+    return row.role == "primary" or (row.role == "guardrail" and row.finding != "no_worse")
+
+
+def _headline(page: Page, row: "ResultRow") -> Html:
+    words, shown = page.words, row.effect is not None
+    ends = (row.effect_lower, row.effect_upper) != (None, None)
+    level = f" ({confidence(row.confidence)} interval)" if ends and row.confidence else ""
+    arm = f", {row.arm}" if page.several_arms else ""
+    return h(
+        "div",
+        h("h3", f"{row.metric}{arm}"),
+        h("p", words.effect(row) if shown else "No estimate", class_="big"),
+        h("p", f"{words.interval(row)}{level}") if ends else None,
+        h("p", label(page, row), " ", words.meaning(row)),
+        h("p", words.reason(row)) if row.reason and not shown else None,
+        class_=f"headline {page.words.tone(row)}",
+    )
+
+
+def _alarms(page: Page, result: incr.Result) -> list[Html]:
+    """What makes the results doubtful, where nobody can miss it."""
+    found = []
+    if result.sample_ratio.finding == "mismatch":
+        found.append(h("p", "Arm sizes. ", incr.explain("mismatch"), class_="alarm"))
+    bad = dict.fromkeys(  # those the answer does not show already
+        row.metric for row in result.rows if page.words.adverse(row) and not _leads(row)
+    )
+    if bad:
+        text = f"Harm: the whole interval of {listing(bad)} lies on the bad side."
+        found.append(h("p", text, class_="alarm"))
+    if result.notes:
+        some = "1 caution" if len(result.notes) == 1 else f"{len(result.notes)} cautions"
+        found.append(h("p", h("a", some, href="#cautions"), " below the results."))
+    return found
+
+
+def results(page: Page) -> Section | None:
+    """Every metric beside the others, then the cautions and the exact numbers."""
+    whole = page.views.whole
+    if whole is None:
+        return None
+    groups = {ROLES[role]: [row for row in whole.rows if row.role == role] for role in ROLES}
+    if not any(metric.role for metric in whole.spec.metrics):
+        groups = {None: whole.rows}
+    cautions = listed(map(note, whole.notes))
+    parts = [
+        effects(page, groups, by_metric),
+        h("div", h("h3", "Cautions"), cautions, id="cautions") if cautions else None,
+        _how_to_read(whole),
+        folded(
+            "Every number and how each metric was tested", *(exact(page, r) for r in whole.rows)
+        ),
+        download(whole, "results"),
+    ]
+    return Section("results", "Results", joined(parts))
+
+
+def _how_to_read(result: incr.Result) -> Html:
+    """What the words and the intervals mean, only as far as this result uses them."""
+    spec, rows = result.spec, result.rows
+    said = [
+        "An interval holds the effects the data do not rule out. The line at zero is no change.",
+        "Inconclusive is no proof that nothing changed, and unavailable is not zero.",
+    ]
+    if any(row.scale == "lift" for row in rows):
+        said.append("A lift is relative to control: +5% means 5% more than control's value.")
+    if any(row.role == "guardrail" for row in rows):
+        text = "A guardrail is tested on one side, for staying within its margin, the dashed line. "
+        said.append(text + "It can pass while the metric falls a little.")
+    if any(row.alternative in ("greater", "less") for row in rows):
+        text = "Where a test looks at one side only, the end of the interval on that side is "
+        said.append(text + "what it rests on.")
+    if any(row.selected is not None for row in rows) and spec.by is None:
+        text = f"Secondary metrics were selected together, so that at most {confidence(spec.fdr)} "
+        text += "of those called different are expected to be false; this assumes that they are "
+        said.append(text + "independent or move together.")
+    said.append(_looks(spec))
+    return folded("How to read this", listed(said))
+
+
+def _looks(spec: incr.Spec) -> str:
+    if spec.sequential is None:
+        text = "The results hold for one look, planned in advance. Looking every day and stopping "
+        return text + "at the first good one finds differences that are not there."
+    if spec.sequential.method == "exact":
+        return "The results hold at every look, so the experiment may stop at any of them."
+    text = "The results hold at every look when each arm has many units; that is an approximation, "
+    return text + "not a guarantee for few."
+
+
+def segments(page: Page) -> Section | None:
+    """The effects by each column asked for, under the effect on all units."""
+    if not page.views.splits:
+        return None
+    parts = []
+    for split in page.views.splits:
+        rows, whole = split.result.rows, page.views.whole
+        blocks = []
+        for name in dict.fromkeys(row.metric for row in rows):
+            overall = [row for row in whole.rows if row.metric == name] if whole else []
+            held = [*overall, *(row for row in rows if row.metric == name)]
+            said = _differ(split.differences, name, held)
+            blocks += [h("h4", name or "Uptake"), *said, effects(page, {None: held}, by_segment)]
+        parts += [
+            h("h3", f"By {split.column}"),
+            h("p", _selected(split.result.spec)),
+            *blocks,
+            listed(map(note, split.result.notes)),
+            download(split.result, f"by {split.column}"),
+        ]
+    return Section("segments", "Segments", joined(parts))
+
+
+def _selected(spec: incr.Spec) -> str:
+    """How the segments were judged, and what that allows a reader to say."""
+    rule, rate = spec.segment_rule
+    how = {
+        "fdr": "All segments of all metrics are judged together: of those called different, at "
+        f"most {confidence(rate)} are expected to be false.",
+        "bonferroni": "Each metric's segments share its chance of a false alarm.",
+        "none": "Each segment is judged by itself, so with many segments some differ by chance.",
+    }[rule]
+    return f"{how} Read segments as leads to test, not as findings; the decision does not use them."
+
+
+def _differ(answer: object, metric: str | None, rows: Sequence["ResultRow"]) -> list[Html]:
+    """Whether the effects of one metric differ between segments, on the scale the rows show."""
+    shown = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
+    several = len({row.arm for row in rows}) > 1
+    found = []
+    for one in answer.rows if answer and shown else ():
+        if one.metric != metric or one.scale != shown[0][0]:
+            continue
+        p = f" (p = {p_text(one.p_value)})" if one.p_value is not None else ""
+        text = {
+            "differs": f"The effect differs between segments{p}.",
+            "inconclusive": f"No sign that the effect differs between segments{p}; few or noisy "
+            "segments can hide a difference.",
+            "unavailable": "Whether the effect differs between segments could not be tested.",
+        }[one.finding]
+        found.append(h("p", h("strong", f"{one.arm}: ") if several else None, text))
+    return found
+
+
+SECTIONS = (answer, results, segments, days, checks, about)

@@ -1,0 +1,176 @@
+"""Who was exposed, when, and what is measured on them, as tables of a warehouse."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, field
+from datetime import date, datetime, timedelta
+from numbers import Real
+from typing import ClassVar
+
+from incr.errors import check_choice, refuse
+from incr.stored import check_table
+from incr.warehouse.measure import Measure
+from incr.warehouse.statement import check_column
+
+LATEST = "latest_event"
+DAY = "exposed_day"  # a unit's day of exposure, a column that `by=` may name
+CONFLICTING = ("refuse", "leave_out")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Exposures:
+    """A log of exposures, the days it covers and the measures of each unit.
+
+    A unit is enrolled by its first row from `start` to `end`, both included, and has the arm all of
+    its rows there name. Rows without a unit or a time are ignored. Other columns of the log can be
+    named as covariates or in `by=`: a unit has the value of its first row.
+    """
+
+    table: object
+    _: KW_ONLY
+    unit: str  # the column of unit ids, here and in every events table
+    arm: str
+    exposed: str  # the column of when: a timestamp, read as UTC when it names no zone, or a date
+    start: date | str
+    end: date | str | None = None  # None: enrolment goes on
+    observed_through: date | str | None = None
+    # The last day for which the events tables are complete; a unit whose window is not over by then
+    # is left out of that metric. "latest_event": what the tables say, each up to its own last row
+    observation_end: date | str | None = None
+    # With "latest_event" only: the last day whose events count, whatever comes later
+    measures: Mapping[str, Measure] = field(default_factory=dict)  # name -> measure
+    trigger: Measure | None = None
+    # `occurred`: only units with such a row at or after exposure count, and from then on
+    utc_offset: float = 0.0  # hours the clock that days are counted on is ahead of UTC
+    conflicting: str = "refuse"  # units whose rows name two arms or none: one of CONFLICTING
+
+    kind: ClassVar[str] = "exposures"
+
+    def __post_init__(self) -> None:
+        check_table("exposures", self.table)
+        for role in ("unit", "arm", "exposed"):
+            check_column(role, getattr(self, role), self.table)
+        check_column("exposed", self.exposed, self.table, "time")
+        self._check_days()
+        self._check_measures()
+        check_choice("conflicting", self.conflicting, CONFLICTING)
+        offset = self.utc_offset
+        number = isinstance(offset, Real) and not isinstance(offset, bool)
+        if not number or not -14 <= offset <= 14 or offset * 60 % 1:
+            allowed = "hours from -14 to 14, to the minute"
+            route = "utc_offset=<such as -5 or 5.5>"
+            code = "out_of_range" if number and not -14 <= offset <= 14 else "invalid_option"
+            refuse(code, field="utc_offset", value=offset, allowed=allowed, route=route)
+
+    @property
+    def declares(self) -> dict[str, str]:
+        """The names this data gives, by the words of `Spec`."""
+        return {"arm": self.arm, "unit": self.unit, "exposed": self.exposed, "date": "(day)"}
+
+    @property
+    def offset(self) -> timedelta:
+        return timedelta(minutes=round(self.utc_offset * 60))
+
+    def units(self, *, keep: str | Sequence[str] = ()) -> object:
+        """An Ibis table with a row per enrolled unit and a column per measure, to read or to save.
+
+        `keep` names columns of the log that a later `by=`, `cluster=` or `covariate=` needs: a unit
+        has the value of its first row. A measure is null for a unit whose window is not over, or
+        whose value is undefined, so an analysis of these rows needs `missing="skip"`. A short query
+        first checks for units and events that `incr.analyze` would refuse.
+        """
+        from incr.warehouse.units import unit_table  # it reads this file
+
+        return unit_table(self, self._kept(keep))
+
+    def _kept(self, keep: object) -> tuple[str, ...]:
+        """The names given in `keep`, each once."""
+        names = (keep,) if isinstance(keep, str) else keep
+        if not isinstance(names, Sequence):
+            route = "keep=['<a column of the exposures>']"
+            refuse("invalid_option", field="keep", value=keep, route=route)
+        taken = (self.unit, self.arm, self.exposed, DAY, *self.measures)
+        for name in names:
+            if name in taken:
+                route = "keep= without it, or the measure under another name"
+                reason = "the table of units has a column of that name"
+                refuse("conflicting_option", field="keep", value=name, route=route, reason=reason)
+            check_column("keep", name, self.table)
+        return tuple(dict.fromkeys(names))
+
+    def _check_days(self) -> None:
+        if self.observed_through is None:
+            route = f"observed_through='<YYYY-MM-DD>' or observed_through={LATEST!r}"
+            reason = "it is the last day for which the events tables are complete"
+            refuse(
+                "missing_option", field="observed_through", value=None, route=route, reason=reason
+            )
+        for name in ("start", "end", "observed_through", "observation_end"):
+            value = getattr(self, name)
+            if value is not None and not (name == "observed_through" and value == LATEST):
+                object.__setattr__(self, name, read_day(name, value))
+        if self.observation_end is not None and self.observed_through != LATEST:
+            route = "observed_through=<the earlier of the two days> without observation_end="
+            refuse(
+                "conflicting_option",
+                field="observation_end",
+                value=self.observation_end,
+                route=route,
+            )
+        limits = [(name, getattr(self, name)) for name in ("end", "observed_through")]
+        for name, value in [*limits, ("observation_end", self.observation_end)]:
+            least = self.end if name == "observation_end" and self.end else self.start
+            if isinstance(value, date) and value < least:
+                route, reason = f"{name}=<a day from {least} on>", "no unit could be measured"
+                refuse("conflicting_option", field=name, value=value, route=route, reason=reason)
+
+    def _check_measures(self) -> None:
+        given = self.measures
+        route = "measures={'<name>': incr.measure.total(<events>, '<column>', days=7)}"
+        named = isinstance(given, Mapping) and all(isinstance(name, str) for name in given)
+        if not named or not all(isinstance(one, Measure) for one in given.values()):
+            refuse("invalid_option", field="measures", value=given, route=route)
+        object.__setattr__(self, "measures", dict(given))
+        taken = (self.unit, self.arm, self.exposed, DAY)
+        for name in given:
+            if name in taken:
+                reason = "the table of units has another column of that name"
+                refuse(
+                    "conflicting_option", field="measures", value=name, route=route, reason=reason
+                )
+        if self.trigger is not None:
+            one = self.trigger
+            plain = isinstance(one, Measure) and one.kind == "occurred" and one.pre_days is None
+            if not plain or (one.first, one.after) != (0, None):
+                route = "trigger=incr.measure.occurred(<events>) without days= and band="
+                refuse("invalid_option", field="trigger", value=one, route=route)
+        mine = self.table[self.unit].type()
+        for one in filter(None, [*given.values(), self.trigger]):
+            check_column("unit", self.unit, one.events.table)
+            theirs = one.events.table[self.unit].type()
+            whole = theirs.is_integer() and mine.is_integer()
+            if not whole and theirs.copy(nullable=True) != mine.copy(nullable=True):
+                route = f"the events table with {self.unit!r} cast to {mine}"
+                reason = "units are matched by it"
+                details = {"exposures": str(mine), "events": str(theirs)}
+                refuse(
+                    "invalid_option",
+                    field="unit",
+                    value=self.unit,
+                    route=route,
+                    reason=reason,
+                    details=details,
+                )
+
+
+def read_day(name: str, value: object) -> date:
+    """A day, given as a date or as YYYY-MM-DD."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    try:
+        found = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        found = None
+    if found is None or found.isoformat() != value:
+        route, reason = f"{name}='<YYYY-MM-DD>'", "it is a day on the clock of utc_offset="
+        refuse("invalid_option", field=name, value=value, route=route, reason=reason)
+    return found

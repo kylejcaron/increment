@@ -14,12 +14,11 @@ import numpy as np
 
 from incr.cells import Note, Row
 from incr.design import in_order, label
-from incr.errors import refuse
+from incr.errors import SHOWN, refuse
 from incr.spec import Spec
 
 MISSING = "__null__"  # the segment of units without a value; text that reads so joins them (§1.2)
 FEW = 50  # units in an arm below which a segment is noted (§10)
-SHOWN = 20  # labels a message lists: a column of more may be the wrong one, such as an address
 
 
 class Split(NamedTuple):
@@ -68,7 +67,8 @@ def small_segments(rows: Iterable[Row]) -> tuple[Note, ...]:
     for row in rows:
         counts = [row.n_control, row.n_treatment]
         estimated = (row.lift or row.diff) and None not in counts
-        if row.key.segment is not None and estimated and min(counts) < FEW:
+        split = row.key.segment is not None and row.key.date is None  # days have their own note
+        if split and estimated and min(counts) < FEW:
             found[row.key.metric][row.key.segment][row.key.arm] = counts
     return tuple(
         Note(

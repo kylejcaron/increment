@@ -22,6 +22,8 @@ EPS = float(np.finfo(float).eps)
 # and what a single unit may weigh in its own fitted value.
 MOST_PER_UNIT, MOST_LEVERAGE = 0.20, 0.45
 
+ROUNDING = Fraction(64 * EPS)  # of an adjusted mean, relative to what it is the difference of
+
 Weights = Sequence[Sequence[Fraction]]  # of the adjusted means in a contrast, by outcome and arm
 
 
@@ -150,9 +152,17 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
         slopes = np.linalg.solve(r, q.T @ (root * centred))
         explained.append(x @ slopes)
         residual.append(centred - explained[-1])
-        moved = map(Fraction, (away @ slopes).tolist())
-        means.append([exact_mean(m, f) - by for m, by in zip(sums, moved, strict=True)])
+        moved, size = (away @ slopes).tolist(), (np.abs(away) @ np.abs(slopes)).tolist()
+        means.append(
+            [_less(exact_mean(m, f), *by) for m, *by in zip(sums, moved, size, strict=True)]
+        )
     return Fit(n, means, away, q, r, np.array(explained), np.array(residual), leverage)
+
+
+def _less(mean: Fraction, moved: float, size: float) -> Fraction:
+    """A mean less what the covariates explain of it, zero where only their rounding is left."""
+    left = mean - Fraction(moved)
+    return left if abs(left) > ROUNDING * (abs(mean) + Fraction(size)) else Fraction(0)
 
 
 def _factors(x: np.ndarray, owners: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:

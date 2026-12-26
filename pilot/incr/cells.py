@@ -4,36 +4,46 @@ Reading holds what the data says, a Cell is one estimate that can be tested agai
 what the plan asks of it and a Row is the answer. Arm and segment labels are text throughout.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as Date
-from typing import NamedTuple
-
-import numpy as np
+from datetime import datetime
+from typing import TYPE_CHECKING, NamedTuple
 
 from incr.metrics import Metric
-from incr.moments import Moments
+
+if TYPE_CHECKING:  # only named here, so that a saved result opens without NumPy
+    import numpy as np
+
+    from incr.moments import Moments
 
 # What a table's column holds, by name: "number", "boolean", "category" or "time".
 Schema = Mapping[str, str]
 
 # A day: a date, or the label of a day column of numbers or of text such as "d9".
 Day = Date | str | int | float
+NUMBERED = re.compile(r"([^+\-0-9]*)([+-]?\d+)")  # a day as a label: d1, d-1, day_10
 
-SIZE = "(units)"  # the name of the column of cluster sizes in the moments of whole clusters
+# Columns of moments that no table has, by name.
+SIZE = "(units)"  # the size of each cluster, in the moments of whole clusters
+UPTAKE = (
+    "(uptake)"  # 1.0 for a unit that took up an encouragement, else 0.0; of a cluster, how many
+)
+TAKEN = "(outcome of takers)"  # the metric's outcome where the unit took it up, else 0.0
 
 # Why a number of a row is missing: the words of `Row.reason`, beside a custom statistic's own.
 REASONS = {
     "nonpositive_mean": "an arm's mean is zero or below, so there is no lift",
     "zero_variance": "an arm's values are all the same, so the lift has no error",
     "unreliable_lift": "an arm's value is too close to zero for its noise",
-    "zero_relative_variance": "over clusters, the lift has no error",
+    "zero_relative_variance": "the lift has no error",
     "no_values": "an arm enrolled units and none has a value of this metric",
     "no_units": "no unit of the arm is here",
-    "too_few_units": "an arm has a single unit with a value",
+    "too_few_units": "an arm, or a part of it, has too few units or clusters with a value",
+    "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "zero_denominator": "an arm's mean denominator is zero",
     "nonpositive_denominator": "an arm's mean denominator is below zero",
-    "inconsistent_counts": "a conversion's counts disagree with its sums",
     "too_few_for_quantile": "too few units to bound this quantile at this level",
     "nonpositive_quantile": "the quantile or the lower end of its bounds is zero or below",
     "beyond_exact_test": "the exact test cannot resolve a level this strict with this many units",
@@ -47,13 +57,19 @@ REASONS = {
     "too_many_covariates": "too many covariates or levels for this many units",
     "interval_only": "over clusters, a margin in the metric's units is judged by the interval alone",
     "unsupported_construction": "the design gives no lift or arm value for this metric",
+    "unresolved_error": "clusters that hold both arms leave the difference no error above zero",
+    # A statistic of your own, which is in no family.
+    "not_finite": "your statistic gave NaN or infinity",
+    "not_stated": "your statistic does not give every number of the row",
+    # An encouragement's effect on takers, which is never in a family.
+    "weak_first_stage": "the encouragement moved uptake too little to divide by",
+    "negative_first_stage": "the encouragement lowered uptake",
     # A switchback's own; it selects among no families, so they are in neither set below.
     "unobserved_response": "a step that counts was not measured, and no rule says what that means",
     "missing_forecast": "a period has no forecast",
     "missing_position_support": "at a position of the cycle this arm or control always or never runs",
     "too_few_windows": "no unit has two windows of this arm and two of control",
     "too_few_repeats": "too few independent units, blocks or windows for an error",
-    "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "high_leverage": "one unit, block or window alone sets the forecast's slope",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
@@ -66,20 +82,97 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable"}
+    | {"not_representable", "unresolved_error"}
 )
+
+# What gave a row its p-value, or its interval when there is none: the words of `Row.method`.
+METHODS = {
+    "welch": "each arm's own spread, and Student's t",
+    "fieller": "the set of lifts that the joint error of two arms does not rule out",
+    "exact": "a conversion's counts, whatever their size",
+    "score": "a conversion's counts against a margin in the metric's units",
+    "regression": "a regression on several covariates or on a category",
+    "order_statistic": "bounds on a quantile from the ordered values",
+    "custom": "a statistic of your own",
+    "wald": "an encouragement's effect on takers, or its uptake",
+    "asymptotic": "a boundary that holds at every look, for many units",
+    "iptw": "units weighted by their chance of the arm they chose",
+    "aipw": "such weights, and a model of the outcome",
+    "dml": "models of the choice and of the outcome, both taken out",
+    "switchback_unit_t": "a switchback whose units each drew their order",
+    "switchback_block_t": "a switchback whose units share one order",
+    "switchback_window_welch_t": "a switchback with a coin per window",
+    "switchback_ratio_t": "a ratio over a switchback",
+    "switchback_forecast_t": "a switchback adjusted by a forecast",
+}
+
+# The cautions a result can come with: the words of `Note.code`, beside those of REASONS, which are
+# used where a covariate is left out for one of them.
+NOTES = {
+    "few_clusters": "with so few clusters intervals can be too narrow",
+    "imprecise_denominator": "a ratio's denominator is imprecise",
+    "skewed_denominator": "a ratio's denominator is skewed for this many units",
+    "unchecked_denominator": "the skew of a ratio's denominator could not be checked",
+    "covariate_imbalance": "a covariate differs between the arms by more than chance explains",
+    "covariate_filled": "units without a value of a covariate were given one",
+    "covariate_widens": "adjusting for the covariate made the interval wider",
+    "missing_differs_by_arm": "values are missing more often in one arm than another",
+    "values_limited": "how many values `cap` and `floor` moved",
+    "small_segments": "a segment has few units in an arm",
+    "small_days": "a day has few units in an arm",
+    "window_not_over": "many units entered too late for their window to be over",
+    "conflicting_units": "units were seen in more than one arm, and are left out",
+    "no_events": "a measure found no event",
+    "late_needs_exclusion": "why an effect on takers is not given",
+    "uptake_unwindowed": "uptake is counted without an end",
+    "no_uptake_in_control": "nobody in control took it up",
+    "near_weak_first_stage": "the encouragement moved uptake little",
+    "not_randomized": "units chose their arm",
+    "covariate_gaps": "what was done with missing covariates",
+    "units_left_out": "units that no estimate uses",
+    "unbalanced": "covariates still differ between the arms once weighted",
+    "unseen_levels": "a level of a category that a model never saw",
+    "weighted_effect": "the effect is not the average over all units",
+    "chances_taken_as_known": "the error leaves out that the weights were estimated",
+    "approximate_t": "tests rest on few independent repeats",
+    "few_windows": "an arm has few windows",
+    "unobserved_response": "steps that count have no value",
+    "skewed_for_looks": "skewed values and unequal arms: false alarms can exceed alpha",
+    "unplanned_segments": "units in segments the plan of looks does not name",
+    "late_not_sequential": "a look gives no effect on takers",
+    "equal_segments": "every segment has the same estimate",
+}
+
+# A row's conclusion: the words of `Row.finding`.
+FINDINGS = ("better", "worse", "higher", "lower", "no_worse", "inconclusive", "unavailable")
+FINDINGS += ("monitoring", "reported")  # a day's row, and a statistic of your own: no conclusion
+
+SCALES = ("lift", "diff", "own")  # of a row's effect; "own": a custom statistic's
+VERDICTS = ("pass", "block", "not_evaluated")
+# The codes behind a verdict: the words of `Decision.reasons`.
+DECISION_REASONS = {
+    "incomplete_scope": "rows by segment or by day are for reading; the call without them decides",
+    "primary_unavailable": "no primary is declared, or a primary's row has no test",
+    "primary_inconclusive": "a primary is not shown to differ, or to stay within its margin",
+    "primary_worse": "a primary moved the wrong way",
+    "direction_not_established": "a primary differs, and which way is not settled",
+    "direction_unspecified": "a two-sided primary differs, and does not say which way is better",
+    "guardrail_unavailable": "a guardrail's row has no test",
+    "guardrail_inconclusive": "a guardrail is not shown to stay within its margin",
+    "allocation_mismatch": "the arm sizes do not fit the planned shares",
+    "allocation_not_declared": "the arm sizes need allocation= and scheme='independent'",
+    "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
+}
 
 
 class Slice(NamedTuple):
     """Which moments: the key of `Reading.moments`."""
 
-    metric: str | None  # the metric's name; None for enrolled units, whatever the metric
+    # The metric's name: the units it uses, after its missing-value policy. None: all enrolled units.
+    metric: str | None
     arm: str
     segment: str | None = None  # None: not split by segment
     date: Day | None = None  # the row's day; None: the whole table
-    units: str = "kept"
-    # "kept": the units this metric uses, after its missing-value policy; "enrolled": every
-    # assigned unit; "takers": the kept units that took up an encouragement
 
 
 class Key(NamedTuple):
@@ -99,11 +192,11 @@ class Units:
     Without an exposure column the order is the table's. Every array has the same length.
     """
 
-    arm: np.ndarray  # arm label, text
-    id: np.ndarray | None = None  # unit ids as given; None when the call names no unit column
-    cluster: np.ndarray | None = None  # cluster labels as given; None without clusters
-    segment: np.ndarray | None = None  # segment label, text; None without `by`
-    exposed: np.ndarray | None = (
+    arm: "np.ndarray"  # arm label, text
+    id: "np.ndarray | None" = None  # unit ids as given; None when the call names no unit column
+    cluster: "np.ndarray | None" = None  # cluster labels as given; None without clusters
+    segment: "np.ndarray | None" = None  # segment label, text; None without `by`
+    exposed: "np.ndarray | None" = (
         None  # first exposure: days, timestamps or numbers; None: not named
     )
 
@@ -125,6 +218,16 @@ class Arms:
 
 
 @dataclass(frozen=True, slots=True)
+class Trigger:
+    """The units a trigger picked after assignment, and how complete the events behind them are."""
+
+    arms: Arms  # the triggered units, and clusters, by arm; `shares` as planned for all units
+    # Metric -> the last day seen and the last known complete; None: the source cannot say.
+    days: Mapping[str, tuple[Date, Date | None] | None]
+    feeds: Mapping[str, datetime | None]  # source of events -> complete through; None: not known
+
+
+@dataclass(frozen=True, slots=True)
 class Note:
     """A caution about a result that stands: it never blocks and changes no number."""
 
@@ -143,32 +246,38 @@ class Reading:
 
     metrics: tuple[Metric, ...]  # in declared order
     control: str  # the control arm's label
-    arms: Arms
-    moments: Mapping[Slice, Moments]
+    arms: Arms  # every assigned unit, also where the rows are of the triggered ones alone
+    moments: "Mapping[Slice, Moments]"
     # An arm with units there, none of which this metric keeps, has a Moments with n = 0; a missing
     # key means the arm has no units there at all. The first stays in a family, the second does not.
     segments: tuple[str, ...] = ()  # the labels rows are given for, in order; empty without `by`
     dates: tuple[Day, ...] = ()  # the days rows are given for, in order; empty without `trend`
     units: Units | None = None  # None: the source keeps aggregates only
-    values: Callable[[Metric, Day | None], Mapping[str, np.ndarray]] | None = None
+    # With `trend=` a date gives that day's values, NaN for a unit that does not count yet; a
+    # metric's days are asked for in the order of `dates`, each once.
+    values: "Callable[[Metric, Day | None], Mapping[str, np.ndarray]] | None" = None
     # `values(metric, date)`: the metric's columns and what its unit asked for, by name, aligned
     # with `units`; floats, a category as text. The missing-value rules, `cap` and `floor` are
-    # applied: an outcome of NaN is a unit this metric leaves out. None as for `units`
+    # applied: an outcome of NaN is a unit this metric leaves out. A column a unit asked for is as
+    # it is: NaN where missing, an infinity kept. None as for `units`
     notes: tuple[Note, ...] = ()
     backend: str | None = None  # "polars", "pandas" or "pyarrow": the library results come back in
     source: str | None = None  # the data's snapshot identifier; None for a dataframe
-    payload: object = None  # only the unit that filled it opens it
+    # Only the unit that filled it opens it. A table's is an empty dict, in which the design's unit
+    # keeps what several metrics share.
+    payload: object = None
+    trigger: Trigger | None = None  # None: no trigger was declared
 
 
 @dataclass(frozen=True, slots=True)
 class Needs:
     """What a unit asks the reader to collect for one metric, before data is read once."""
 
-    columns: tuple[str, ...] = ()  # columns beyond the metric's own
+    # Columns beyond the metric's own: summed, or with `values` given by `Reading.values` alone.
+    columns: tuple[str, ...] = ()
     moments: bool = True  # sums of the metric's columns, then these, in that order
     # With `values` too, the metric's covariates are left out of the sums.
     values: bool = False  # one value per unit; an aggregates-only source must refuse
-    units: tuple[str, ...] = ("kept",)  # the sets of units to sum over: words of `Slice.units`
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +374,14 @@ class Cell:
     leader: str | None = None  # the estimand followed, same key otherwise; None unless "follows"
     notes: tuple[Note, ...] = ()  # about this pair of arms; a second cut adds none
     reason: str | None = None
-    # the reason every cut's row will have, when counts alone already say there is no estimate:
-    # "no_units", "no_values" or "too_few_units"; None: a test must be cut to know. Whether the cell
-    # still counts in its family is for NEVER_MEMBER to say: one with "no_values" does
+    # why there is no estimate, when that is known before any test: the reason of every cut's row.
+    # None: a test must be cut to know. Whether the cell still counts in its family is for
+    # NEVER_MEMBER to say: one with "no_values" does
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """The experiment's verdict, and the codes behind it."""
+
+    verdict: str  # one of VERDICTS
+    reasons: tuple[str, ...] = ()  # words of DECISION_REASONS, in alphabetical order

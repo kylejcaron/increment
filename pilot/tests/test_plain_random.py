@@ -13,7 +13,7 @@ import polars as pl
 import pytest
 
 from . import compare_support as shared
-from .plain_support import UNIT, Ran
+from .plain_support import OVERALL, UNIT, Ran
 
 CASES = int(os.environ.get("INCR_RANDOM_CASES", "30"))
 BACKENDS = {
@@ -23,8 +23,18 @@ BACKENDS = {
 }
 # One in three inputs gets one fault, which today refuses. Never two: which is told first is free.
 FAULTS = (
-    *("a primary against the side", "a margin without a direction", "a one-sided level of 0.6"),
-    *("a null value", "a null arm", "a repeated unit", "an undeclared arm", "exact over clusters"),
+    *(
+        "a primary against the side",
+        "a margin without a direction",
+        "a one-sided level of 0.6",
+    ),
+    *(
+        "a null value",
+        "a null arm",
+        "a repeated unit",
+        "an undeclared arm",
+        "exact over clusters",
+    ),
 )
 FLOATS = dict.fromkeys(("revenue", "orders", "converted"), pl.Float64)
 
@@ -34,7 +44,7 @@ def _units(rng, arms, *, clustered):
     dense = not clustered and rng.random() < 0.06
     size = 5_000 if dense else rng.choice((8, 25, 40, 90, 160))
     stores, rows = rng.choice((2, 6, 19, 25)), []
-    center, spread = rng.choice(((12.0, 4.0), (12.0, 4.0), (0.3, 5.0), (1e6, 3.0)))
+    center, spread = rng.choice(((12.0, 4.0), (12.0, 4.0), (0.3, 5.0), (-3.0, 1.0), (1e6, 3.0)))
     for arm in arms:
         count = size if dense or rng.random() < 0.92 else rng.choice((1, 2, size // 2 + 1))
         shift = rng.choice((0.0, 0.5, 2.0))
@@ -65,7 +75,10 @@ def _metrics(script, rng, side, fault, *, clustered, holes):
     if fault == "a primary against the side":
         ways = ["increase", "decrease"]
     missing = ["zero", "skip", "skip"] if holes else ["error", "zero", "skip"]
-    cap = {"upper_value": rng.choice((14.0, 20.0)), "lower_value": rng.choice((-1e9, 2.0))}
+    cap = {
+        "upper_value": rng.choice((14.0, 20.0)),
+        "lower_value": rng.choice((-1e9, 2.0)),
+    }
     if rng.random() < 0.5:
         del cap["lower_value"]
     exact = rng.random() < 0.15 and not clustered or fault == "exact over clusters"
@@ -73,7 +86,12 @@ def _metrics(script, rng, side, fault, *, clustered, holes):
     kinds = [
         {"name": "revenue"},
         {"name": "capped", "value_column": "revenue", "winsorization": cap},
-        {"name": "aov", "type": "ratio", "numerator": "revenue", "denominator": "orders"},
+        {
+            "name": "aov",
+            "type": "ratio",
+            "numerator": "revenue",
+            "denominator": "orders",
+        },
         {
             "name": "converted",
             "type": "conversion",
@@ -98,7 +116,8 @@ def _plan(script, rng, metrics, side, fault):
         directed = metric["preferred_direction"] or fault == "a margin without a direction"
         role = role if directed or role != "guardrails" else "secondaries"
         entry = metric["name"]
-        if role == "guardrails" or (directed and rng.random() < 0.15):
+        free = directed and fault != "a primary against the side"  # there a margin's side is ruled
+        if role == "guardrails" or (free and rng.random() < 0.15):
             margin = {rng.choice(("margin", "margin_abs")): rng.choice((0.02, 0.1, 0.6))}
             entry = script.ExperimentMetric(metric=entry, **margin)
         entries[role].append(entry)
@@ -115,7 +134,11 @@ def _design(script, rng, arms, control, scheme, fault):
         allocation["later"] = 0.2
     if fault == "an undeclared arm":
         allocation["other"] = allocation.pop(next(arm for arm in arms if arm != control))
-    design = {"control_group": control, "allocation": allocation, "allocation_scheme": scheme}
+    design = {
+        "control_group": control,
+        "allocation": allocation,
+        "allocation_scheme": scheme,
+    }
     return {"design": script.Randomized(**design)}
 
 
@@ -218,9 +241,13 @@ def test_a_metric_without_a_role_is_tested_on_the_calls_side(seed):
         result = incr.analyze(
             frame,
             **{"arm": "arm", "unit": "unit", "control": "control"},
-            **{"alternative": side, "alpha": level, "metrics": [getattr(incr, kind)(name)]},
+            **{
+                "alternative": side,
+                "alpha": level,
+                "metrics": [getattr(incr, kind)(name)],
+            },
         )
-        return {"readout": Ran(result).to_frame(backend="polars")}
+        return {"readout": Ran({OVERALL: [(None, result)]}).to_frame(backend="polars")}
 
     outcome = UNIT.compare(want, today.record(alone))
     if outcome.mismatches:

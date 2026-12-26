@@ -1,142 +1,87 @@
-"""Exact conversion, directed rounding, and the tail and quantile procedures of the method (§10)."""
+"""Numbers held exactly, and the binomial check of a realised order split (§2.2, §10)."""
 
 import math
-from decimal import ROUND_CEILING, Context, Decimal, localcontext
+from bisect import bisect_left
+from collections.abc import Callable
+from dataclasses import dataclass
 from fractions import Fraction
 
-from scipy import special
+import narwhals as nw
+import numpy as np
 
-from incr.numerics import DIGITS, down, quadratic_set, scaled_root, up
+from incr.numerics import exact
 
-SPLIT_FLOOR = 1e-6  # a realized order split with a binomial p-value below this is refused (§2.2)
-
-
-def root_up(value: Fraction) -> float:
-    """The smallest float whose square is not below the value (§10.2)."""
-    if not value:
-        return 0.0
-    found = scaled_root(value)  # within a float or two of the answer; the walk below settles it
-    while Fraction(found) ** 2 < value:
-        found = math.nextafter(found, math.inf)
-    while found > 0.0 and Fraction(math.nextafter(found, 0.0)) ** 2 >= value:
-        found = math.nextafter(found, 0.0)
-    if not math.isfinite(found):
-        raise OverflowError("the root is above every float")
-    return found
+SPLIT_FLOOR = 1e-6  # an order split with a binomial p-value below this is refused (§2.2)
 
 
-def tail_exact(
-    centre: Fraction, se: float, dof: float, null: float, alternative: str
-) -> tuple[float, str]:
-    """The t tail of the exact (centre - null) / se, and the side the difference lies on (§4.2)."""
-    difference = centre - Fraction(null)
-    side = "greater" if difference > 0 else "less" if difference < 0 else "split"
-    try:
-        z = float(difference / Fraction(se))  # rounded once, after the exact subtraction
-    except OverflowError:
-        z = math.inf if difference > 0 else -math.inf
-    if alternative == "two-sided":
-        return float(2 * special.stdtr(dof, -abs(z))), side
-    return float(special.stdtr(dof, -z if alternative == "greater" else z)), side
+@dataclass(frozen=True, slots=True, eq=False)
+class Exact:
+    """Numbers held exactly: Python integers in `values`, each times `unit`.
+
+    Sums and products of the integers never round, however large, so an estimate is rounded once.
+    """
+
+    values: np.ndarray
+    unit: Fraction = Fraction(1)
+
+    def fractions(self) -> list[Fraction]:
+        """The numbers, in row-major order."""
+        return [value * self.unit for value in self.values.flat]
+
+    def floats(self) -> list[float]:
+        """The numbers, each correctly rounded; OverflowError past the floats."""
+        top, bottom = self.unit.numerator, self.unit.denominator
+        return [value * top / bottom for value in self.values.flat]
 
 
-def tail_float(point: float, se: float, dof: float, null: float, alternative: str) -> float:
-    """The t tail of the rounded (point - null) / se, as the paired laws report it (§4.2)."""
-    if not math.isfinite(point - null):
-        point, null, se = point / se, null / se, 1.0
-    z = (point - null) / se
-    if alternative == "greater":
-        return float(special.stdtr(dof, -z))
-    if alternative == "less":
-        return float(special.stdtr(dof, z))
-    return float(2.0 * special.stdtr(dof, -abs(z)))
+def whole(column: nw.Series, missing: np.ndarray, read: Callable = exact) -> Exact:
+    """A column of finite numbers held exactly, 0 where `missing`.
+
+    `read` gives the Fraction of a cell for a column no array holds exactly: decimals and objects.
+    """
+    kind = column.dtype
+    if kind.is_float():
+        values = column.cast(nw.Float64).to_numpy()
+        return binary(np.where(missing, 0.0, values) if missing.any() else values)
+    if kind.is_integer() or kind == nw.Boolean:
+        filled = column.fill_null(0 if kind.is_integer() else False) if missing.any() else column
+        values = filled.to_numpy()
+        return Exact((values if kind.is_integer() else values.astype(np.int8)).astype(object))
+    cells = zip(column.to_list(), missing, strict=True)
+    found = [Fraction(0) if gone else read(cell) for cell, gone in cells]
+    scale = math.lcm(*{value.denominator for value in found})
+    return Exact(np.array([int(value * scale) for value in found], object), Fraction(1, scale))
 
 
-def split_p(ct: int, draws: int, probability_ct: float) -> float:
-    """The two-sided exact binomial p-value of a realized control-first count (§2.2)."""
+def binary(values: np.ndarray) -> Exact:
+    """Floats as odd integers shifted to one common power of two."""
+    fraction, exponent = np.frexp(values)
+    digits = (fraction * 2.0**53).astype(np.int64)
+    zeros = np.frexp((digits & -digits).astype(np.float64))[1] - 1  # trailing, by the lowest bit
+    zeros = np.where(digits == 0, 0, zeros)
+    power = exponent.astype(np.int64) - 53 + zeros
+    least = int(power[digits != 0].min(initial=2000))
+    shift = np.where(digits == 0, 0, power - least)
+    return Exact((digits >> zeros).astype(object) << shift.astype(object), Fraction(2) ** least)
+
+
+def split_p(control_first: int, draws: int, probability: float) -> float:
+    """The two-sided exact binomial p-value of a count of control-first cycles (§2.2)."""
     from scipy.stats import binomtest  # slow to load, and only this check needs it
 
-    return float(binomtest(ct, draws, probability_ct).pvalue)
+    return float(binomtest(control_first, draws, probability).pvalue)
 
 
-def accepted_counts(draws: int, probability_ct: float) -> tuple[int, int]:
-    """The least and greatest control-first counts the split rule accepts (§10.4).
+def accepted_counts(draws: int, probability: float) -> tuple[int, int]:
+    """The least and the greatest control-first count the split check accepts (§10.4).
 
-    The accepted counts are one run that holds the most likely count, so each end is found by
-    halving the range between that count and the end of the scale.
+    The accepted counts are one run that holds the most likely count.
     """
-    mode = min(draws, math.floor((draws + 1) * Fraction(probability_ct)))
+    mode = min(draws, math.floor((draws + 1) * Fraction(probability)))
 
     def accepted(count: int) -> bool:
-        return split_p(count, draws, probability_ct) >= SPLIT_FLOOR
+        return split_p(count, draws, probability) >= SPLIT_FLOOR
 
-    refused, least = -1, mode  # the least accepted count lies in (refused, least]
-    while least - refused > 1:
-        middle = (refused + least) // 2
-        if accepted(middle):
-            least = middle
-        else:
-            refused = middle
-    greatest, refused = mode, draws + 1  # the greatest accepted count lies in [greatest, refused)
-    while refused - greatest > 1:
-        middle = (greatest + refused) // 2
-        if accepted(middle):
-            greatest = middle
-        else:
-            refused = middle
-    return least, greatest
-
-
-def split_refusal_bound(draws: int, probability_ct: float) -> float:
-    """An upper bound on the chance that the split rule refuses an honest schedule (§10.4)."""
-    least, greatest = accepted_counts(draws, probability_ct)
-    bound = Fraction(0)
-    if least > 0:
-        bound += _tail_bound(draws, least - 1, probability_ct)
-    if greatest < draws:
-        bound += _tail_bound(draws, greatest + 1, probability_ct)
-    return up(min(Fraction(1), bound))
-
-
-def envelope_level(alpha: float, draws: int, probability_ct: float) -> tuple[float, float]:
-    """The level left to a variance envelope, and the split rule's refusal bound it gives up (§4.6).
-
-    The level is 0.0 when the bound uses up alpha: such an analysis is refused at admission.
-    """
-    refusal = split_refusal_bound(draws, probability_ct)
-    return down(max(Fraction(0), Fraction(alpha) - Fraction(refusal))), refusal
-
-
-def _tail_bound(n: int, k: int, p: float) -> Fraction:
-    """A rational not below exp(-n KL(k/n, p)), the Chernoff bound of a binomial tail (§10.4).
-
-    The exponent is n ln n + k ln p + (n-k) ln(1-p) - k ln k - (n-k) ln(n-k), every step
-    rounded so that the sum cannot fall below its true value.
-    """
-    chance = Decimal.from_float(p)  # exact
-    # Digits: enough to hold 1 - p exactly, and 32 beyond the digits of n in each product.
-    digits = max(DIGITS, len(str(n)) + 32, 4 - chance.as_tuple().exponent)
-    upward = Context(prec=digits, rounding=ROUND_CEILING, Emin=-999999, Emax=999999)
-    with localcontext(upward):
-        exponent = Decimal(0)
-        for weight, argument in (
-            (n, Decimal(n)),
-            (k, chance),
-            (n - k, 1 - chance),
-            (-k, Decimal(k)),
-            (k - n, Decimal(n - k)),
-        ):
-            if weight:  # a correctly rounded ln lies strictly between its two neighbours
-                log = argument.ln()
-                exponent += weight * (log.next_plus() if weight > 0 else log.next_minus())
-        if exponent >= 0:
-            return Fraction(1)
-        if exponent < -800:  # exp(-745) is already below the smallest positive float
-            return Fraction(math.ulp(0.0))
-        return min(Fraction(1), Fraction(exponent.exp().next_plus()))
-
-
-def quadratic_interval(a: Fraction, b: Fraction, c: Fraction) -> tuple[float, float] | None:
-    """Floats enclosing the set a x^2 + b x + c <= 0 when it is bounded, else None (§10.5)."""
-    pieces = quadratic_set(a, b, c) if a > 0 else ()
-    return pieces[0] if pieces else None
+    above = range(mode + 1, draws + 1)
+    least = bisect_left(range(mode), True, key=accepted)
+    return least, mode + bisect_left(above, True, key=lambda count: not accepted(count))

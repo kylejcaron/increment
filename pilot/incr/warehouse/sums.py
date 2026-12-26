@@ -1,0 +1,301 @@
+"""From a row per unit, still in the warehouse, to the sums per arm that a `Summary` holds.
+
+A sum of squares is taken about a value close to the group's own mean, so that a large offset costs
+no digits: first the centres are formed, then the residuals are added up (§3).
+"""
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import reduce
+from operator import and_
+
+import ibis
+
+from incr.cells import SIZE, TAKEN, UPTAKE, Needs, Slice
+from incr.design import label
+from incr.errors import refuse
+from incr.metrics import Metric
+from incr.moments import Moments, bernoulli
+from incr.segments import MISSING
+from incr.warehouse.statement import Statement
+
+NONE = ibis.null("float64")
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    """The columns to sum over the units one metric uses; without a name, over all of them."""
+
+    metric: Metric | None
+    names: tuple[str, ...]  # as in `Moments.names`
+
+    @property
+    def own(self) -> tuple[str, ...]:
+        """The metric's columns that are no covariate: a unit lacking one is left out."""
+        return self.metric.measured if self.metric else ()
+
+
+def requests(metrics: Iterable[Metric], needs: Mapping[str, Needs], uptake: str | None) -> list:
+    """What to sum for the metrics, and for the uptake of all units."""
+    found = [Request(None, (UPTAKE,))] if uptake else []
+    for metric in metrics:
+        asked = needs[metric.name].columns if metric.name in needs else ()
+        found.append(Request(metric, (*dict.fromkeys(metric.columns), *asked)))
+    return found
+
+
+class Sums:
+    """The sums of `requests` over the units of a table with `value_<name>` and `in_<name>`."""
+
+    def __init__(
+        self,
+        query: Statement,
+        asked: Sequence[Request],
+        *,
+        splits: Sequence[str],
+        clustered: bool,
+        uptake: str | None,
+        units: object,
+    ) -> None:
+        self.query, self.asked, self.splits = query, asked, splits
+        self.clustered, self.uptake = clustered, uptake
+        self.means = self._means(units)
+
+    def _means(self, units: object) -> object | None:
+        """The mean over all units of each covariate whose gaps it fills."""
+        wanted = {
+            name
+            for one in self.asked
+            if one.metric is not None and one.metric.covariate_missing == "mean"
+            for name in one.metric.covariates
+        }
+        if not wanted:
+            return None
+        found = {}
+        for name in sorted(wanted):
+            value = ibis.ifelse(units.counted, number(units, name), NONE)
+            found[f"mean_{name}"] = self.query.total(value) / value.count().nullif(0)
+        return self.query.step("means", units.aggregate(**found))
+
+    def of(self, units: object, part: str) -> object:
+        """A row per group of arm, segments and day, with the sums of each request."""
+        keys = [f"value_{name}" for name in self.splits]
+        keys = ["arm", *keys, *(["date"] if "date" in units.columns else [])]
+        used = self.query.step(f"{part}_used", self._used(units, keys))
+        if self.clustered:
+            used = self.query.step(f"{part}_clusters", self._by_cluster(used, keys))
+        names = [name for name in used.columns if name[0] == "x"]
+        centres = {}
+        for name in names:  # a constant is its own centre, whatever its average rounds to
+            held = used[name]
+            centres[f"p{name}"] = ibis.ifelse(held.min() == held.max(), held.min(), held.mean())
+        centres = self.query.step(f"{part}_centres", used.group_by(keys).aggregate(**centres))
+        same = [used[key].identical_to(centres[key]) for key in keys]
+        found = used.join(centres, same, rname="{name}_right")
+        found = found.group_by(keys).aggregate(**self._sums(found))
+        return self.query.step(f"{part}_sums", found.mutate(part=ibis.literal(part)))
+
+    def _used(self, units: object, keys: Sequence[str]) -> object:
+        """Each request's columns, null for a unit it does not use: `x<m>_<j>` for the j-th column of
+        the m-th request, `on<m>` for whether the unit counts and `has<m>` for whether it is used.
+        """
+        columns = {key: units[key] for key in keys}
+        if self.clustered:
+            columns["cluster"] = units.cluster
+        if self.means is not None:
+            units = units.cross_join(self.means)
+        for m, one in enumerate(self.asked):
+            read = one.own or (self.uptake,)  # the uptake of all units has no metric
+            on = reduce(and_, [units[f"in_{name}"] for name in read], units.counted)
+            has = reduce(and_, [self._known(one, name, units) for name in one.own], on)
+            # A unit whose window is not over is there without a value; on a day not its own it is not.
+            columns |= {f"on{m}": on if "date" in keys else units.counted, f"has{m}": has}
+            for j, name in enumerate(one.names):
+                value = self._column(one, name, units)
+                columns[f"x{m}_{j}"] = ibis.ifelse(has, value, NONE)
+            if one.metric is not None and (one.metric.floor, one.metric.cap) != (None, None):
+                outcome = number(units, one.own[0]).coalesce(0.0)
+                floor, cap = one.metric.floor, one.metric.cap
+                low = ibis.literal(False) if floor is None else outcome < floor
+                high = ibis.literal(False) if cap is None else outcome > cap
+                columns |= {f"low{m}": has & low, f"high{m}": has & high}
+        return units.select(**columns)
+
+    def _known(self, one: Request, name: str, units: object) -> object:
+        """Whether a unit has a value of a metric's own column."""
+        if one.metric.missing == "zero":
+            return ibis.literal(True)
+        return units[f"value_{name}"].notnull()
+
+    def _column(self, one: Request, name: str, units: object) -> object:
+        """A column of a request with the metric's limits and its rule for covariates applied."""
+        metric = one.metric
+        if name == UPTAKE:
+            return number(units, self.uptake)
+        if name == TAKEN:
+            return self._column(one, one.own[0], units) * number(units, self.uptake)
+        value = number(units, name)
+        if name in one.own and metric.missing == "zero":
+            value = value.coalesce(0.0)
+        if name == one.own[0]:
+            value = value if metric.floor is None else ibis.greatest(value, metric.floor)
+            return value if metric.cap is None else ibis.least(value, metric.cap)
+        if name in one.own or metric.covariate_missing == "refuse":
+            return value
+        return value.coalesce(0.0 if metric.covariate_missing == "zero" else units[f"mean_{name}"])
+
+    def _by_cluster(self, used: object, keys: Sequence[str]) -> object:
+        """The same by whole cluster: a cluster's value is its units' sum (§3.4)."""
+        columns = {}
+        for m, one in enumerate(self.asked):
+            has, sized = used[f"has{m}"], f"x{m}_{len(one.names)}"
+            columns |= {f"on{m}": used[f"on{m}"].any(), f"has{m}": has.any()}
+            for j in range(len(one.names)):
+                columns[f"x{m}_{j}"] = self.query.total(used[f"x{m}_{j}"], has)
+            if one.metric is None or one.metric.kind != "ratio":
+                size = used.count(where=has).nullif(0).cast("float64")
+                columns[sized] = size
+            columns[f"units{m}"] = used.count(where=has)
+            columns |= {
+                f"{word}{m}": used.count(where=used[f"{word}{m}"])
+                for word in ("low", "high")
+                if f"{word}{m}" in used.columns
+            }
+        return used.group_by(*keys, "cluster").aggregate(**columns)
+
+    def _names(self, one: Request) -> tuple[str, ...]:
+        """The columns of a request's moments, with the size of a cluster where it is the second."""
+        if not self.clustered or (one.metric is not None and one.metric.kind == "ratio"):
+            return one.names
+        return (*one.names, SIZE)
+
+    def _sums(self, table: object) -> dict[str, object]:
+        """Counts, and the sums of residuals and of their products (§3.1)."""
+        found = {}
+        for m, one in enumerate(self.asked):
+            has = table[f"has{m}"]
+            found |= {f"on{m}": table[f"on{m}"].any(), f"n{m}": table.count(where=has)}
+            names = self._names(one)
+            left = [table[f"x{m}_{j}"] - table[f"px{m}_{j}"] for j in range(len(names))]
+            for j, residual in enumerate(left):
+                found[f"p{m}_{j}"] = table[f"px{m}_{j}"].max()
+                found[f"a{m}_{j}"] = self.query.total(residual, has)
+                found[f"gone{m}_{j}"] = table.count(where=has & residual.isnull())
+                for k in range(j + 1):
+                    found[f"b{m}_{j}_{k}"] = self.query.total(residual * left[k], has)
+            if self._third(one):
+                found[f"c{m}"] = self.query.total(left[1] * left[1] * left[1], has)
+            if self.clustered:
+                found[f"units{m}"] = table[f"units{m}"].sum()
+            elif self._counted(one):
+                found[f"ones{m}"] = table.count(where=has & (table[f"x{m}_0"] == 1.0))
+            for word in ("low", "high"):
+                if f"{word}{m}" in table.columns:
+                    held = table[f"{word}{m}"]
+                    moved = held.sum() if self.clustered else table.count(where=held)
+                    found[f"{word}{m}"] = moved
+        return found
+
+    def _third(self, one: Request) -> bool:
+        return self.clustered or (one.metric is not None and one.metric.kind == "ratio")
+
+    def _counted(self, one: Request) -> bool:
+        """Whether the first column holds zeros and ones, which are counted."""
+        return one.metric is None or one.metric.kind == "conversion"
+
+    # What came back
+
+    def moments(self, rows: Iterable[Mapping], by: str | None) -> dict[Slice, Moments]:
+        """The moments by arm, and by the segments of one column, of the rows of one part."""
+        found: dict[Slice, Moments] = {}
+        for row in rows:
+            segment = None
+            if by is not None:
+                value = row[f"value_{by}"]
+                segment = MISSING if value is None or value != value else label(value)
+            for m, one in enumerate(self.asked):
+                if not row[f"on{m}"]:
+                    continue
+                name = None if one.metric is None else one.metric.name
+                key = Slice(name, label(row["arm"]), segment, row.get("date"))
+                sums = self._made(one, m, row)
+                found[key] = found[key] + sums if key in found else sums
+        return found
+
+    def _made(self, one: Request, m: int, row: Mapping) -> Moments:
+        """The moments of one request in one group."""
+        names, n = self._names(one), row[f"n{m}"]
+        ones = None if self.clustered or not self._counted(one) else row[f"ones{m}"]
+        if ones is not None and len(names) == 1 and n:
+            return bernoulli(names[0], n, ones)
+        span = range(len(names))
+        lacking = [row[f"gone{m}_{j}"] > 0 for j in span]  # a unit has no value of a covariate
+
+        def held(name: str, *places: int) -> float:
+            value = row[name] or 0.0
+            return math.nan if any(lacking[j] for j in places) else value
+
+        ref = tuple(held(f"p{m}_{j}", j) for j in span)
+        products = tuple(
+            tuple(held(f"b{m}_{max(j, k)}_{min(j, k)}", j, k) for k in span) for j in span
+        )
+        self._check_held(one, ref, products)
+        limited = f"low{m}" in row
+        return Moments(
+            names,
+            n,
+            ref,
+            tuple(held(f"a{m}_{j}", j) for j in span),
+            products,
+            held(f"c{m}") if self._third(one) else None,
+            ones,
+            int(row[f"units{m}"]) if self.clustered else None,  # a sum of counts is a decimal
+            (int(row[f"low{m}"] or 0), int(row[f"high{m}"] or 0)) if limited else None,
+        )
+
+    def _check_held(self, one: Request, ref: tuple, products: tuple) -> None:
+        """Refuse values so large that no float holds the sum of their squares."""
+        squares = [products[j][j] for j in range(len(ref))]
+        # Compensated sums turn an overflow into NaN; a covariate's gap is the only other NaN.
+        own = [*ref[: len(one.own)], *squares[: len(one.own)]]
+        if any(map(math.isinf, (*ref, *squares))) or any(map(math.isnan, own)):
+            reason = "its values are so large that no float holds the sum of their squares"
+            route = "the metric's columns divided by a power of ten"
+            value = one.metric and one.metric.name
+            refuse("not_representable", field="metrics", value=value, route=route, reason=reason)
+
+
+def number(units: object, name: str) -> object:
+    """A column's values as floats."""
+    value = units[f"value_{name}"]
+    value = value.cast("int8") if value.type().is_boolean() else value
+    return value.cast("float64")
+
+
+def account(units: object, asked: Sequence[Request], *, clustered: bool) -> dict[str, object]:
+    """Of a group of units: how many were assigned and count, how many values of each column cannot
+    be used, and how many units each request leaves out because their window is not over (§4).
+    """
+    counted = units.counted
+    found = {"assigned": units.count(), "used": units.count(where=counted)}
+    if clustered:
+        found |= {
+            "clusters": units.cluster.nunique(),
+            "clusters_used": units.cluster.nunique(where=counted),
+            "no_cluster": units.cluster.isnull().sum(),
+        }
+    columns = dict.fromkeys(name for one in asked if one.metric for name in one.metric.columns)
+    for name in columns:
+        if units[f"value_{name}"].type().is_string():
+            continue
+        value, here = number(units, name), counted & units[f"in_{name}"]
+        found[f"past_{name}"] = units.count(where=here & (value.isinf() | value.isnan()))
+        found[f"none_{name}"] = units.count(where=here & value.isnull())
+        found[f"odd_{name}"] = units.count(where=here & value.notin([0.0, 1.0]))
+        if f"gaps_{name}" in units.columns:
+            found[f"gaps_{name}"] = units[f"gaps_{name}"].sum()
+    for m, one in enumerate(asked):
+        on = reduce(and_, [units[f"in_{name}"] for name in one.own], counted)
+        found[f"open{m}"] = units.count(where=counted & ~on)
+    return found

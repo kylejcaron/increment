@@ -1,0 +1,277 @@
+"""The arms' sizes by segment, by day and from counts, and what is known of a trigger."""
+
+import datetime as dt
+import math
+from fractions import Fraction
+
+import incr
+import narwhals as nw
+import numpy as np
+import polars as pl
+import pytest
+from incr import health
+from incr.cells import Arms, Reading, Trigger
+from scipy import stats
+
+HALF = {"control": 0.5, "treatment": 0.5}
+SOUND = incr.Randomized(allocation=HALF, scheme="independent")
+DAY = dt.date(2026, 3, 1)
+LIBRARIES = {
+    "polars": lambda table: table,
+    "pandas": lambda table: table.to_pandas(),
+    "pyarrow": lambda table: table.to_arrow(),
+}
+
+
+def units(sizes, **columns):
+    """A row per unit: `sizes` maps segment, day and arm to how many."""
+    rows = [key for key, size in sizes.items() for _ in range(size)]
+    table = pl.DataFrame(rows, schema=["segment", "day", "arm"], orient="row")
+    return table.with_columns(y=pl.lit(1.0), unit=pl.int_range(pl.len()), **columns)
+
+
+# In "eu" the arms fit; in "us" treatment lost most of its units on the second day.
+SIZES = {
+    ("eu", DAY, "control"): 200,
+    ("eu", DAY, "treatment"): 205,
+    ("us", DAY, "control"): 210,
+    ("us", DAY, "treatment"): 200,
+    ("us", DAY + dt.timedelta(days=2), "control"): 150,
+    ("us", DAY + dt.timedelta(days=2), "treatment"): 40,
+}
+TABLE = units(SIZES)
+SPEC = incr.Spec(
+    metrics=[incr.mean("y")], arm="arm", control="control", unit="unit", exposed="day", design=SOUND
+)
+
+
+def e_value(counts, shares):
+    """The multinomial's average likelihood over all shares, over that at the planned ones."""
+    k, n = len(counts), sum(counts)
+    top = math.factorial(k - 1) * math.prod(map(math.factorial, counts))
+    planned = math.prod(
+        Fraction(share) ** count for share, count in zip(shares, counts, strict=True)
+    )
+    return float(Fraction(top, math.factorial(k - 1 + n)) / planned)
+
+
+def test_counts_you_have_against_a_plan():
+    """The guide's example, and the two tests by hand."""
+    counts = {"control": 5120, "treatment": 4880}
+    often, once = health.arm_sizes(counts, HALF), health.arm_sizes(counts, HALF, once=True)
+    assert (often.finding, once.finding) == ("consistent", "consistent")
+    assert often.details["log_e_value"] == pytest.approx(-1.4994653484, abs=1e-9)
+    assert once.p_value == pytest.approx(stats.chi2.sf(2 * 120**2 / 5000, 1), rel=1e-12)
+    counts, shares = {"a": 30, "b": 5, "c": 11}, {"a": 2, "b": 1, "c": 1}
+    p = 1 / e_value(counts.values(), (Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)))
+    found = health.arm_sizes(counts, shares, alpha=0.5)
+    assert found.p_value == pytest.approx(min(p, 1), rel=1e-12)
+    assert found.details["planned"] == {"a": 0.5, "b": 0.25, "c": 0.25}
+
+
+def test_the_level_is_where_the_finding_turns():
+    counts = {"control": 620, "treatment": 500}
+    for once in (False, True):
+        p = health.arm_sizes(counts, HALF, once=once).p_value
+        assert 1e-6 < p < 0.1
+        found = [health.arm_sizes(counts, HALF, alpha=a * p, once=once) for a in (0.99, 1.01)]
+        assert [one.finding for one in found] == ["consistent", "mismatch"]
+
+
+def test_an_arm_nobody_got_counts_as_empty_and_few_units_make_one_look_rough():
+    assert health.arm_sizes({"control": 40}, HALF).finding == "mismatch"
+    for total, reason in ((9, "sparse_arms"), (10, None)):
+        assert health.arm_sizes({"control": total}, HALF, once=True).reason == reason
+    assert health.arm_sizes({"control": 3}, HALF).reason is None  # exact at any size
+    empty = health.arm_sizes({"control": 0}, HALF)
+    assert (empty.finding, empty.reason) == ("unavailable", "not_counted")
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_every_segment_is_tested_and_all_share_one_chance_of_a_false_alarm(library):
+    found = health.check(LIBRARIES[library](TABLE), SPEC, by="segment")
+    whole, eu, us = found.rows[:3]
+    assert [row.segment for row in (whole, eu, us)] == [None, "eu", "us"]
+    assert whole.details["units"] == {"control": 560, "treatment": 445}
+    assert us.details["units"] == {"control": 360, "treatment": 240}
+    assert [row.finding for row in (whole, eu, us)] == ["consistent", "consistent", "mismatch"]
+    frame = found.to_frame()
+    assert type(frame) is type(LIBRARIES[library](TABLE))
+    assert nw.from_native(frame).columns == ["check", "segment", "finding", "p_value", "reason"]
+
+
+def test_a_summary_answers_as_its_table_does():
+    summary = incr.summarize(TABLE, SPEC)
+    found = health.check(summary, control="control", design=SOUND)
+    assert found.rows == health.check(TABLE, SPEC).rows
+
+
+def test_a_segments_level_is_its_part_of_a_thousandth():
+    sizes = {("x", DAY, "control"): 247, ("x", DAY, "treatment"): 157}
+    p = health.arm_sizes({"control": 247, "treatment": 157}, HALF).p_value
+    assert 0.0005 < p < 0.001
+    one = health.check(units(sizes), SPEC, by="segment")
+    assert [row.finding for row in one.rows[:2]] == ["mismatch", "mismatch"]
+    more = sizes | {("y", DAY, "control"): 10, ("y", DAY, "treatment"): 10}
+    assert health.check(units(more), SPEC, by="segment").rows[1].finding == "consistent"
+
+
+def test_a_unit_with_many_days_is_one_unit_and_a_segment_may_be_missing():
+    gap = pl.when(pl.col("segment") == "us").then(2.0).otherwise(math.nan)
+    wide = TABLE.with_columns(code=gap, at=pl.lit([DAY, DAY + dt.timedelta(days=1)])).explode("at")
+    spec = SPEC.replace(date="at")
+    found = health.check(wide, spec, by="code")
+    assert [row.segment for row in found.rows[:3]] == [None, "2", "__null__"]
+    assert found.rows[2].details["units"] == {"control": 200, "treatment": 205}
+    assert health.by_day(wide, spec).rows == health.by_day(TABLE, SPEC).rows
+
+
+def test_a_question_nobody_raised_is_not_one_without_an_answer():
+    undeclared = health.check(TABLE, SPEC.replace(design=None, unit=None))
+    assert [(row.check, row.finding, row.reason) for row in undeclared.rows] == [
+        ("arm_sizes", "unavailable", "scheme_not_declared"),
+        ("unassigned_units", "consistent", None),
+        ("units_in_two_arms", "unavailable", "not_recorded"),
+        ("trigger", "not_asked", "no_trigger"),
+    ]
+    assert all(row.reason in str(undeclared) for row in undeclared.rows if row.reason)
+    chosen = SPEC.replace(design=incr.Observational(adjust=["unit"]), unit=None)
+    first = health.check(TABLE, chosen).rows[0]
+    assert (first.finding, first.reason) == ("not_asked", "observational")
+
+
+@pytest.mark.parametrize("library", LIBRARIES)
+def test_the_arms_by_day_from_units_and_from_counts(library):
+    make = LIBRARIES[library]
+    found = health.by_day(make(TABLE), SPEC, confidence=0.9)
+    counts = TABLE.group_by("day", "arm").len("new").sort("new")
+    given = {"arm": "arm", "exposed": "day", "design": SOUND, "confidence": 0.9}
+    assert health.by_day(make(counts), count="new", **given).rows == found.rows
+    assert [(row.date, row.arm, row.units, row.units_so_far) for row in found.rows] == [
+        (DAY, "control", 410, 410),
+        (DAY, "treatment", 405, 405),
+        (DAY + dt.timedelta(days=2), "control", 150, 560),
+        (DAY + dt.timedelta(days=2), "treatment", 40, 445),
+    ]
+    last = found.rows[-1]
+    beta = stats.beta(1 + 445, 1 + 560)
+    ends = (last.share_lower, last.share_upper)
+    assert ends == pytest.approx((beta.ppf(0.05), beta.isf(0.05)), rel=1e-9)
+    assert (last.share, last.planned) == (445 / 1005, 0.5)
+    tested = health.arm_sizes({"control": 560, "treatment": 445}, HALF)
+    assert (last.p_value, last.finding) == (tested.p_value, tested.finding)
+    assert found.rows[0].p_value == 1.0
+    assert len(found.to_frame().columns) == 11
+
+
+def test_a_day_with_nobody_in_an_arm_and_a_plan_nobody_declared():
+    counts = pl.DataFrame({"d": ["d2", "d10", "d2"], "arm": ["a", "b", "a"], "n": [3, 4, 0]})
+    rows = health.by_day(counts, arm="arm", exposed="d", count="n").rows
+    assert [(row.date, row.arm, row.units, row.units_so_far) for row in rows] == [
+        ("d2", "a", 3, 3),
+        ("d2", "b", 0, 0),
+        ("d10", "a", 0, 3),
+        ("d10", "b", 4, 4),
+    ]
+    assert (rows[1].share, rows[1].planned, rows[1].finding) == (0.0, None, "unavailable")
+    empty = pl.DataFrame({"d": [1, 1, 2], "arm": ["a", "b", "a"], "n": [0, 0, 1]})
+    first = health.by_day(empty, arm="arm", exposed="d", count="n", design=None).rows[0]
+    assert (first.share, first.share_lower, first.units) == (None, None, 0)
+
+
+def triggered(monkeypatch, trigger, shares=HALF, scheme="blocked"):
+    """The rows about a trigger, whose source is a warehouse's reader."""
+    assigned = Arms({"control": 100, "treatment": 100}, shares=shares, scheme=scheme, mixed=3)
+    reading = Reading((), "control", assigned, {}, trigger=trigger)
+    monkeypatch.setattr(health, "read", lambda data, spec, needs: reading)
+    rows = health.check(None).rows
+    assert (rows[2].check, rows[2].finding, rows[2].details) == (
+        "units_in_two_arms",
+        "warning",
+        {"units": 3},
+    )
+    return {(row.check, row.metric or row.feed): row for row in rows[3:]}
+
+
+def test_what_is_known_of_a_trigger(monkeypatch):
+    certain = DAY + dt.timedelta(days=5)
+    trigger = Trigger(
+        Arms({"control": 90, "treatment": 20}, shares=HALF, unchecked="triggered"),
+        days={"spend": (certain, DAY), "visits": (certain, None), "refunds": None},
+        feeds={"orders": dt.datetime(2026, 3, 5), "clicks": None},
+    )
+    rows = triggered(monkeypatch, trigger)
+    assert {key: (row.finding, row.reason) for key, row in rows.items()} == {
+        ("triggered_arm_sizes", None): ("mismatch", None),
+        ("trigger_rates", None): ("described", None),
+        ("trigger_days", "refunds"): ("unavailable", "not_recorded"),
+        ("trigger_days", "spend"): ("described", None),
+        ("trigger_days", "visits"): ("warning", "not_certified"),
+        ("trigger_feed", "orders"): ("described", None),
+        ("trigger_feed", "clicks"): ("unavailable", "not_certified"),
+    }
+    assert rows["trigger_rates", None].details == {"rates": {"control": 0.9, "treatment": 0.2}}
+
+
+def test_a_trigger_of_one_arm_and_one_nobody_can_count(monkeypatch):
+    silent = Trigger(Arms({"treatment": 20}, shares=HALF), days={}, feeds={})
+    rows = triggered(monkeypatch, silent)
+    assert rows["trigger_rates", None].reason == "silent_arm"
+    assert rows["trigger_feed", None].reason == "not_certified"
+    lost = Trigger(Arms({}, shares=HALF, unchecked="not_counted"), days={}, feeds={})
+    rows = triggered(monkeypatch, lost)
+    for check in ("triggered_arm_sizes", "trigger_rates"):
+        assert (rows[check, None].finding, rows[check, None].reason) == (
+            "unavailable",
+            "not_counted",
+        )
+
+
+def by_day(data=TABLE, **given):
+    return health.by_day(data, **{"arm": "arm", "exposed": "day", **given})
+
+
+REFUSED = [
+    (lambda: health.arm_sizes([1, 2], HALF), "invalid_option", "counts"),
+    (lambda: health.arm_sizes({"control": 1.5}, HALF), "out_of_range", "counts['control']"),
+    (lambda: health.arm_sizes({"control": -1}, HALF), "out_of_range", "counts['control']"),
+    (lambda: health.arm_sizes({"control": 10**400}, HALF), "out_of_range", "counts['control']"),
+    (lambda: health.arm_sizes({"control": True}, HALF), "invalid_option", "counts['control']"),
+    (lambda: health.arm_sizes({"other": 1}, HALF), "undeclared_arm", "allocation"),
+    (lambda: health.arm_sizes({}, None), "invalid_option", "allocation"),
+    (lambda: health.arm_sizes({}, {"control": 1, "treatment": 0}), "out_of_range", "allocation"),
+    (lambda: health.arm_sizes({}, HALF, alpha=1), "out_of_range", "alpha"),
+    (lambda: health.arm_sizes({}, HALF, once="yes"), "invalid_option", "once"),
+    (lambda: by_day(exposed=None), "missing_option", "exposed"),
+    (lambda: by_day(arm="variant"), "unknown_column", "arm"),
+    (lambda: by_day(confidence=1), "out_of_range", "confidence"),
+    (lambda: by_day(design=incr.Randomized(cluster="unit")), "unsupported", "cluster"),
+    (
+        lambda: by_day(design=incr.Randomized(allocation={"control": 1, "b": 1})),
+        "undeclared_arm",
+        "allocation",
+    ),
+    (lambda: by_day(TABLE.with_columns(day=None)), "missing_values", "exposed"),
+    (lambda: by_day(TABLE.with_columns(unit=1), unit="unit"), "varying_unit", "unit"),
+    (lambda: by_day(TABLE.with_columns(n=pl.lit(0.5)), count="n"), "out_of_range", "count='n'"),
+]
+
+
+@pytest.mark.parametrize(("call", "code", "field"), REFUSED)
+def test_what_cannot_be_counted_is_refused(call, code, field):
+    with pytest.raises(incr.IncrError) as caught:
+        call()
+    assert (caught.value.code, caught.value.field) == (code, field)
+    assert caught.value.route
+
+
+def test_looking_every_day_does_not_raise_the_chance_of_a_false_alarm():
+    """Every path of twelve fair draws, looked at after each at a level of 5%."""
+    alarms = {}
+    for n in range(1, 13):
+        for k in range(n + 1):
+            row = health.arm_sizes({"control": k, "treatment": n - k}, HALF, alpha=0.05)
+            alarms[n, k] = row.finding == "mismatch"
+    paths = np.array([[path >> i & 1 for i in range(12)] for path in range(2**12)]).cumsum(axis=1)
+    ever = np.mean([any(alarms[n + 1, k] for n, k in enumerate(path)) for path in paths.tolist()])
+    assert ever == 0.01171875

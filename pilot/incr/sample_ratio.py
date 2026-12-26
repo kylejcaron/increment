@@ -13,10 +13,12 @@ from incr.cells import Arms
 from incr.errors import refuse
 
 ALPHA = 0.001
+FINDINGS = ("consistent", "mismatch", "unavailable")
 
 # Why the check was not made: the words of `SampleRatio.reason`.
 REASONS = {
     "observational": "units chose their arm, so no share was planned",
+    "fixed_by_design": "the schedule fixes how often each arm occurs, so the counts test nothing",
     "triggered": "the units were picked after assignment, which the treatment can change",
     "scheme_not_declared": "the design does not say how units were drawn",
     "scheme_not_independent": "units were not drawn one by one, which the test needs",
@@ -33,7 +35,7 @@ class SampleRatio:
 
     counts: Mapping[str, int]  # units in each arm, or clusters; empty when nobody counted them
     expected: Mapping[str, float] | None  # each arm's planned share, adding up to 1; None: no plan
-    finding: str  # "consistent", "mismatch", or "unavailable" when the check was not made
+    finding: str  # one of FINDINGS, "unavailable" when the check was not made
     reason: str | None = None  # why it was not made, a word of REASONS
     clusters: bool = False  # whether `counts` are of clusters, which were then what was drawn
     log_e_value: float | None = None  # evidence against the plan; a mismatch from -ln(ALPHA) on

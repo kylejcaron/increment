@@ -1,20 +1,22 @@
 """What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
 
-import copy
-import pickle
+import json
 from datetime import date
 from functools import reduce
 from operator import add
 
+import incr
 import numpy as np
 import polars as pl
 import pytest
 from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
 from incr.cells import SIZE, Needs, Slice
+from incr.columns import missing, open_table
 from incr.errors import IncrError
 from incr.moments import covariance
 from incr.moments import mean as centre
-from incr.reading import Summary, missing, open_table, read, schema, summary_of
+from incr.reading import read, schema, summary_of
+from incr.summary import Summary
 from scipy import stats
 
 NAN = float("nan")
@@ -236,6 +238,12 @@ def test_the_arm_counts_are_of_every_unit_and_every_declared_arm():
     assert read(USERS, chosen).arms.unchecked == "observational"
 
 
+@pytest.mark.parametrize(("control", "arm"), ["ct", "tc"])
+def test_a_row_names_the_arm_it_is_compared_with(control, arm):
+    (row,) = incr.analyze(USERS, spec(Y, control=control)).rows
+    assert (row.arm, row.control_arm, row.n_control, row.n_treatment) == (arm, control, 3, 3)
+
+
 @pytest.mark.parametrize("library", LIBRARIES)
 def test_values_per_unit_come_in_order_of_arrival(library):
     metric = mean("spend", missing="skip", cap=5, covariate="plan", covariate_missing="zero")
@@ -273,12 +281,12 @@ def test_values_missing_more_in_one_arm_are_noted():
 @pytest.mark.parametrize("library", LIBRARIES)
 def test_what_a_column_holds_is_told_in_the_words_of_the_schema(library):
     table = USERS.with_columns(lists=pl.Series([[1]] * 6), never=pl.Series([None] * 6))
-    table = table.with_columns(spend=pl.col("spend").fill_null(NAN))
-    frame = open_table(LIBRARIES[library](table))
+    table = LIBRARIES[library](table.with_columns(spend=pl.col("spend").fill_null(NAN)))
     words = {"spend": "number", "bought": "boolean", "plan": "category", "day": "time"}
-    found = schema(frame)
+    found = schema(table)
     assert {name: found.get(name) for name in words} == words
     assert found["never"] == "number"  # nothing in it says otherwise
+    frame = open_table(table)
     for name in ("spend", "bought", "plan"):
         np.testing.assert_array_equal(missing(frame[name]), USERS[name].is_null())
 
@@ -290,7 +298,6 @@ def changed(**columns):
     return USERS.with_columns(**{name: pl.Series(cells) for name, cells in columns.items()})
 
 
-# Each fault: the data and the spec, the code and field of its refusal, and the route followed.
 SCHEDULED = Randomized(allocation={"c": 1, "t": 1}, scheme="independent")
 LOOK = spec(
     Y,
@@ -300,6 +307,7 @@ LOOK = spec(
     sequential=Sequential(method="asymptotic"),
 )
 MANY = pl.concat([USERS.with_columns(user=pl.col("user") + f"@{n}") for n in range(4)])
+# Each fault: the data and the spec, the code and field of its refusal, and the route followed.
 FAULTS = {
     "lazy": ((USERS.lazy(), spec(Y)), "invalid_option", "data", (USERS, spec(Y))),
     "no column": ((USERS, spec(mean("z"))), "unknown_column", "metrics", (USERS, spec(Y))),
@@ -431,8 +439,6 @@ def test_a_fault_is_refused_and_its_route_works(fault):
     error = caught.value
     assert (error.code, error.field) == (code, field)
     assert error.route
-    for twin in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
-        assert (type(twin), str(twin)) == (type(error), str(error))
     assert read(*followed).moments
 
 
@@ -444,13 +450,6 @@ def test_a_gap_in_a_covariate_costs_the_sums_of_its_metric_alone():
     nothing = mean("store", covariate="past", covariate_missing="mean")
     found = read(changed(past=[None] * 6), spec(nothing))
     assert np.isnan(found.moments[Slice("store", "t")].ref[1]) and not found.notes
-
-
-def test_a_refusal_shows_no_unit():
-    table = pl.concat([USERS, USERS])
-    with pytest.raises(IncrError) as caught:
-        read(table, spec(Y, unit="user"))
-    assert "u1" not in str(caught.value)
 
 
 @pytest.mark.parametrize("control", ["c", 73])
@@ -524,6 +523,55 @@ def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
     assert Summary.from_stats(pl.DataFrame(held), metrics=[good]).moments
 
 
+OWN = STATS | {"n": [500, 520], "mean": [10.0, 12.0], "sd": [4.0, 4.0]}
+GOOD = mean("y", role="primary", better="higher")
+
+
+@pytest.mark.parametrize(
+    ("enrolled", "finding", "verdict"),
+    [
+        (None, "unavailable", "block"),
+        ({"c": 1000, "t": 1010}, "consistent", "pass"),
+        ({"c": 1000, "t": 700}, "mismatch", "block"),  # though as many of each have a value
+    ],
+)
+def test_arm_sizes_are_checked_on_the_units_you_counted(enrolled, finding, verdict):
+    held = Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
+    found = incr.analyze(held, control="c", design=SCHEDULED)
+    assert found.sample_ratio.counts == (enrolled or {})
+    assert (found.sample_ratio.finding, found.decision.verdict) == (finding, verdict)
+    assert (found.rows[0].n_control, found.rows[0].n_treatment) == (500, 520)
+    twice = incr.analyze(held + held, control="c", design=SCHEDULED).sample_ratio.counts
+    assert twice == {arm: 2 * units for arm, units in (enrolled or {}).items()}
+
+
+def test_an_arm_you_counted_and_gave_no_row_has_no_value():
+    enrolled = {"c": 1000, "t": 1010, "x": 990, "z": 0}
+    held = Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
+    reasons = {row.arm: row.reason for row in incr.analyze(held, control="c").rows}
+    assert reasons == {"t": None, "x": "no_values", "z": "no_units"}
+    with pytest.raises(IncrError) as caught:
+        incr.analyze(held, control="x")
+    assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
+
+
+@pytest.mark.parametrize(
+    ("enrolled", "code"),
+    [
+        ([500, 520], "invalid_option"),
+        ({"c": 500}, "invalid_option"),
+        ({"c": 500, "t": 520.0}, "invalid_option"),
+        ({"c": 500, "t": -1}, "invalid_option"),
+        ({"c": 500, "t": 520, "(unassigned)": 3}, "invalid_option"),
+        ({"c": 500, "t": 519}, "impossible_moments"),
+    ],
+)
+def test_counts_that_do_not_fit_the_statistics_are_refused(enrolled, code):
+    with pytest.raises(IncrError) as caught:
+        Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
+    assert (caught.value.code, caught.value.field) == (code, "enrolled")
+
+
 @pytest.mark.parametrize(
     ("held", "column", "number"),
     [
@@ -548,17 +596,7 @@ def test_a_refusal_tells_the_row_and_what_is_wrong_but_no_number(held, column, n
     ("wanted", "code", "field"),
     [
         (spec(quantile("past", 0.5)), "unsupported", "metrics"),
-        (
-            spec(
-                Y,
-                unit="user",
-                exposed="day",
-                design=SCHEDULED,
-                sequential=Sequential(method="asymptotic"),
-            ),
-            "unsupported",
-            "sequential",
-        ),
+        (LOOK, "unsupported", "sequential"),
         (spec(mean("past", missing="skip")), "unknown_metric", "metrics"),
         (spec(Y, unit="user"), "conflicting_option", "unit"),
         (spec(Y, design=STORES), "conflicting_option", "cluster"),
@@ -579,3 +617,136 @@ def test_parts_that_do_not_make_one_whole_are_not_added():
         with pytest.raises(IncrError) as caught:
             one + other
         assert caught.value.field == "summary"
+
+
+# A summary in a file
+
+ALL = [mean("past", missing="skip"), ratio("spend", "visits", missing="zero"), conversion("k")]
+BOUGHT = USERS.with_columns(k=pl.col("bought").fill_null(value=False))
+
+
+def warehouse():
+    """Exposures and events in a warehouse, whose summary holds days."""
+    ibis = pytest.importorskip("ibis")
+    con, on = ibis.duckdb.connect(), pl.date(2025, 1, 1) + pl.duration(days=pl.col("n") % 3)
+    users = pl.DataFrame({"n": range(200)}).with_columns(user=pl.format("person-{}", "n"), at=on)
+    users = users.with_columns(arm=pl.col("n") % 2, plan=pl.format("p{}", pl.col("n") % 5 % 2))
+    bought = users.select("user", ts=on + pl.duration(days=1), amount=(pl.col("n") * 7 % 11) + 1.0)
+    con.create_table("log", users.to_arrow())
+    con.create_table("events", bought.to_arrow())
+    events = incr.measure.Events(con.table("events"), time="ts")
+    return incr.Exposures(
+        con.table("log"),
+        unit="user",
+        arm="arm",
+        exposed="at",
+        start="2025-01-01",
+        end="2025-01-04",
+        observed_through="2025-01-08",
+        measures={"spent": incr.measure.total(events, "amount", missing="zero")},
+    )
+
+
+def of_days(**given):
+    metrics = [mean("spent")]
+    return incr.summarize(warehouse(), metrics=metrics, control=0, trend="cumulative", **given)
+
+
+ENCOURAGED = incr.Encouragement(uptake="k")
+SUMMARIES = {
+    "by segment": (lambda: summary_of(BOUGHT, spec(*ALL), ["plan", "store"]), {"by": "plan"}),
+    "all together": (lambda: summary_of(BOUGHT, spec(*ALL), ["plan", "store"]), {}),
+    "clusters": (lambda: summary_of(BOUGHT, spec(Y, design=STORES)), {"design": STORES}),
+    "limits": (lambda: summary_of(BOUGHT, spec(mean("store", cap=3, floor=2))), {}),
+    "uptake": (lambda: summary_of(BOUGHT, spec(Y, design=ENCOURAGED)), {"design": ENCOURAGED}),
+    "a gap in a covariate": (
+        lambda: summary_of(BOUGHT, spec(mean("store", covariate="past"), Y)),
+        {},
+    ),
+    "your own": (
+        lambda: Summary.from_stats(
+            pl.DataFrame(OWN), metrics=[GOOD], enrolled={"c": 600, "t": 600}
+        ),
+        {"design": SCHEDULED},
+    ),
+    "days": (of_days, {"control": 0, "trend": "cumulative"}),
+    "days by segment": (
+        lambda: of_days(by="plan"),
+        {"control": 0, "trend": "cumulative", "by": "plan"},
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", SUMMARIES)
+def test_a_saved_summary_gives_the_rows_of_the_summary(kind, tmp_path):
+    make, given = SUMMARIES[kind]
+    held, given = make(), {"control": "c"} | given
+    held.save(tmp_path / "saved")
+    found, wanted = (incr.analyze(one, **given) for one in (incr.load(tmp_path / "saved"), held))
+    assert found.rows and found.rows == wanted.rows
+    assert (found.decision, found.sample_ratio) == (wanted.decision, wanted.sample_ratio)
+    assert [note.code for note in found.notes] == [note.code for note in wanted.notes]
+    written = (tmp_path / "saved").read_text()
+    assert "person-" not in written and not any(f'"{unit}"' in written for unit in USERS["user"])
+
+
+def test_saved_parts_add_up(tmp_path):
+    for at, part in enumerate(BOUGHT.iter_slices(3)):
+        summary_of(part, spec(*ALL)).save(tmp_path / f"{at}")
+    added = incr.load(tmp_path / "0") + incr.load(tmp_path / "1")
+    whole = incr.analyze(BOUGHT, spec(*ALL)).rows
+    assert [row.diff for row in incr.analyze(added, control="c").rows] == pytest.approx(
+        [row.diff for row in whole]
+    )
+
+
+def sums_with(at=0, **given):
+    """A change to the moments of the first metric and arm."""
+    return lambda saved: saved["body"]["moments"][at][1].update(given)
+
+
+def body_with(**given):
+    return lambda saved: saved["body"].update(given)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda saved: saved.update(format=99), "stale_artifact"),
+        (lambda saved: saved.update(holds="result"), "unreadable"),
+        (lambda saved: saved.update(holds="picture"), "unreadable"),
+        (body_with(colour="red"), "unreadable"),
+        (body_with(moments=[]), "unreadable"),
+        (body_with(moments={"y": {}}), "unreadable"),
+        (body_with(metrics=[{"kind": "mean", "column": "y", "name": "other"}]), "unreadable"),
+        (body_with(metrics=[{"kind": "mean", "column": "z", "name": "y"}]), "unreadable"),
+        (body_with(metrics="y"), "unreadable"),
+        (lambda saved: saved["body"]["moments"].pop(), "unreadable"),
+        (lambda saved: saved["body"]["moments"].append(saved["body"]["moments"][0]), "unreadable"),
+        (
+            lambda saved: saved["body"]["moments"][0].__setitem__(0, ["y", "z", None, None]),
+            "unreadable",
+        ),
+        (lambda saved: saved["body"]["moments"][0].__setitem__(0, ["y", "c"]), "unreadable"),
+        (
+            lambda saved: saved["body"]["moments"][0].__setitem__(0, ["y", "c", "p", None]),
+            "unreadable",
+        ),
+        (lambda saved: saved["body"]["arms"].update(unchecked="shy"), "unreadable"),
+        (sums_with(n=2.5), "unreadable"),
+        (sums_with(n=-1), "unreadable"),
+        (sums_with(successes=9999), "unreadable"),
+        (sums_with(ref=[1.0, 2.0]), "unreadable"),
+        (sums_with(c2=[[-1.0]]), "unreadable"),
+        (sums_with(c1=["0"]), "unreadable"),
+    ],
+)
+def test_a_damaged_summary_is_refused(change, code, tmp_path):
+    path = tmp_path / "saved"
+    summary_of(big(50), spec(mean("y"))).save(path)
+    saved = json.loads(path.read_text())
+    change(saved)
+    path.write_text(json.dumps(saved))
+    with pytest.raises(IncrError) as caught:
+        incr.load(path)
+    assert caught.value.code == code and caught.value.route

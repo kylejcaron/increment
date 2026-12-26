@@ -1,0 +1,201 @@
+"""What the page shows, asked of the package as any user would, and what it could not get."""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import NamedTuple, NoReturn
+
+import incr
+
+WHOLE, SEGMENTS, DAYS = "Results", "Effects by segment", "Effects by day"
+SHARES = "Arm sizes by day"
+DAY_COUNT = "(units)"  # the column of a day's new units, in a table counted by a warehouse
+GIVEN = "only results were given, and this needs the data"
+
+
+class Missing(NamedTuple):
+    """A view the page lacks: which, why, and the call or change that brings it."""
+
+    view: str
+    why: str
+    route: str
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """The effects by the segments of one column."""
+
+    result: incr.Result
+    differences: object = None  # what `incr.heterogeneity.test` says of them; None: it refused
+
+    @property
+    def column(self) -> str:
+        return self.result.spec.by
+
+
+@dataclass(slots=True)
+class Views:
+    """Everything the page draws; a view nobody could give is None or empty, and in `missing`."""
+
+    whole: incr.Result | None = None
+    splits: list[Split] = field(default_factory=list)
+    days: list[incr.Result] = field(default_factory=list)
+    checks: object = None  # `incr.health.check`
+    shares: object = None  # `incr.health.by_day`
+    missing: list[Missing] = field(default_factory=list)
+
+    @property
+    def results(self) -> list[incr.Result]:
+        """Every result, the one without segments and days first."""
+        return [*filter(None, [self.whole]), *(one.result for one in self.splits), *self.days]
+
+    @property
+    def metrics(self) -> dict[str, incr.Metric]:
+        """Every metric of the results, by name."""
+        return {metric.name: metric for one in self.results for metric in one.spec.metrics}
+
+    def ask(self, view: str, call: Callable[[], object]) -> object:
+        """What a call gives, or None and a line in `missing` when it is refused."""
+        try:
+            return call()
+        except incr.IncrError as refused:
+            self.lack(view, refused)
+        return None
+
+    def lack(self, view: str, refused: incr.IncrError) -> None:
+        """Note a view that was refused."""
+        why = refused.reason or incr.explain(refused.code)
+        if refused.code == "missing_option":
+            why = f"no {refused.field}= was given" + (f" ({why})" if refused.reason else "")
+        self.missing.append(Missing(view, why.rstrip("."), refused.route))
+
+    def split(self, result: incr.Result) -> None:
+        """Take in a result by segment, and ask whether its segments differ."""
+        view = f"Whether effects differ by {result.spec.by}"
+        self.splits.append(Split(result, self.ask(view, lambda: incr.heterogeneity.test(result))))
+
+
+def of_data(data: object, spec: incr.Spec | None, by: Sequence[str]) -> Views:
+    """Every reading the data allows. The one without segments and days must succeed."""
+    spec = spec or incr.Spec()
+    columns = dict.fromkeys([*filter(None, [spec.by]), *by])
+    plan = spec.replace(by=None, trend=None)
+    trends = [spec.trend] if spec.trend else ["cumulative", "daily"]
+    source = _read_once(data, plan, list(columns), trends[0])
+    views = Views(whole=incr.analyze(source, plan))
+    for column in columns:
+        found = _most(views, f"{SEGMENTS} of {column}", source, plan, by=column)
+        if found is not None:
+            views.split(found)
+    for trend, held in zip(trends, (source, data), strict=False):
+        found = _most(views, f"{DAYS}, {trend}", held, plan, trend=trend)
+        if found is None:
+            break  # the next would be refused for the same reason
+        views.days.append(found)
+    views.checks = views.ask("Checks of the data", lambda: incr.health.check(source, plan))
+    views.shares = views.ask(SHARES, lambda: _by_day(data, plan))
+    if not columns:
+        views.missing.append(Missing(SEGMENTS, "no column was named", "by='<column>'"))
+    return views
+
+
+def of_results(results: Sequence[incr.Result]) -> Views:
+    """The views that results alone can give."""
+    views, seen, known = Views(), set(), {}
+    for result in results:
+        spec = result.spec
+        reading = (spec.by, spec.trend)
+        if reading in seen:
+            _refuse("two results are of the same reading", "each reading once, such as one by=")
+        seen.add(reading)
+        first = results[0].spec
+        same = all(known.setdefault(metric.name, metric) == metric for metric in spec.metrics)
+        if not same or (spec.arm, spec.control) != (first.arm, first.control):
+            reason = "the results do not share their metrics, arms and control"
+            _refuse(reason, "the results of one experiment, or a page for each")
+        if spec.trend:
+            views.days.append(result)
+        elif spec.by:
+            views.split(result)
+        else:
+            views.whole = result
+    calls = {
+        WHOLE: (views.whole, "incr.analyze(data, spec) among the results"),
+        SEGMENTS: (views.splits, "incr.analyze(data, spec, by='<column>') among the results"),
+        DAYS: (views.days, "incr.analyze(data, spec, trend='cumulative') among the results"),
+        SHARES: (None, "incr.dashboard.html(data, spec) in place of the results"),
+    }
+    views.missing += [
+        Missing(view, GIVEN, route) for view, (held, route) in calls.items() if not held
+    ]
+    return views
+
+
+def _read_once(data: object, plan: incr.Spec, by: list[str], trend: str) -> object:
+    """What a warehouse holds, summed in one query so that every view is of one moment.
+
+    What cannot be summed, such as a quantile, is read again for each view.
+    """
+    kept = _logged(data) or type(data).__module__.partition(".")[0] == "ibis"
+    for days in ({"trend": trend}, {}) if kept else ():
+        try:
+            return incr.summarize(data, plan, by=by or None, **days)
+        except incr.IncrError:
+            continue  # the reading itself says what is wrong, if anything is
+    return data
+
+
+def _most(views: Views, view: str, data: object, plan: incr.Spec, **reading: str) -> object:
+    """The rows by segment or by day, of the metrics that have any: a quantile has none."""
+    declared = views.whole.spec.metrics
+
+    def ask(metrics: Sequence[incr.Metric]) -> incr.Result:
+        return incr.analyze(data, plan.replace(metrics=metrics, **reading))
+
+    try:
+        return ask(declared)
+    except incr.IncrError as refused:
+        first = refused
+    kept, lost = [], []
+    for metric in declared if len(declared) > 1 else ():
+        try:
+            ask([metric])
+            kept.append(metric)
+        except incr.IncrError as refused:
+            lost.append((metric, refused))
+    if not kept:
+        views.lack(view, first)
+        return None
+    for metric, refused in lost:
+        views.lack(f"{view}: {metric.name}", refused)
+    return views.ask(view, lambda: ask(kept))
+
+
+def _logged(data: object) -> bool:
+    """Whether the data is an `incr.Exposures`; asking its class would load the warehouse."""
+    return getattr(data, "kind", None) == "exposures"
+
+
+def _by_day(data: object, plan: incr.Spec) -> object:
+    """Each arm's share by day of enrollment; a warehouse counts its own units."""
+    if not _logged(data):
+        return incr.health.by_day(data, plan)
+    units = data.units()
+    counts = units.group_by([data.arm, "exposed_day"]).agg(**{DAY_COUNT: units.count()})
+    named = {"arm": data.arm, "exposed": "exposed_day", "count": DAY_COUNT}
+    return incr.health.by_day(counts.to_pyarrow(), design=plan.design, **named)
+
+
+def check_symbols(symbols: Mapping[str, str] | None, views: Views) -> dict[str, str]:
+    """The symbols by metric, each of a metric the page shows."""
+    names = list(views.metrics)
+    for name, symbol in (symbols or {}).items():
+        if name not in names or not isinstance(symbol, str) or not symbol.strip():
+            route = f"symbols={{{names[0]!r}: '$'}}"
+            reason = "it maps a metric's name to what its numbers are in"
+            _refuse(reason, route, field="symbols", value=str(name), allowed=tuple(names))
+    return dict(symbols or {})
+
+
+def _refuse(reason: str, route: str, field: str = "data", **about: object) -> NoReturn:
+    about = {"value": None} | about
+    raise incr.InvalidArgument("invalid_option", field=field, route=route, reason=reason, **about)

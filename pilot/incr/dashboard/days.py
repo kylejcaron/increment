@@ -1,0 +1,132 @@
+"""Effects by day: a drawing for each metric, with the arms' values and the numbers behind it."""
+
+from collections import Counter
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import incr
+from incr.dashboard.charts import Line, over_days
+from incr.dashboard.layout import Page, Section, download, legend, note, segment_name
+from incr.dashboard.markup import Html, folded, h, joined, listed, table
+from incr.dashboard.text import confidence, count, explained
+
+if TYPE_CHECKING:
+    from incr.result import ResultRow
+
+
+TRENDS = {
+    "cumulative": "Everything up to each day",
+    "completed": "Everything up to each day, from units whose window is over",
+    "daily": "Each day by itself",
+}
+
+
+def days(page: Page) -> Section | None:
+    """The effects by day as lines, with the arms' values and a table behind each drawing."""
+    if not page.views.days:
+        return None
+    text = "For watching: nothing is concluded from a day, and the decision does not use them."
+    parts = [h("p", text)]
+    for result in page.views.days:
+        series: dict[tuple, list] = {}
+        for row in result.rows:
+            series.setdefault((row.metric, row.estimand, row.segment), []).append(row)
+        figures = [_figure(page, result, key, rows) for key, rows in series.items()]
+        parts += [
+            h("h3", TRENDS[result.spec.trend]),
+            h("div", *figures, class_="figures"),
+            listed(map(note, result.notes)),
+            download(result, f"by day, {result.spec.trend}"),
+        ]
+    return Section("days", "Over time", joined(parts))
+
+
+def _figure(page: Page, result: incr.Result, key: tuple, rows: Sequence["ResultRow"]) -> Html:
+    """One metric's effect over days, one line for each arm."""
+    words = page.words
+    metric, estimand, segment = key
+    dates = list(dict.fromkeys(row.date for row in rows))
+    arms = list(dict.fromkeys(row.arm for row in rows))
+    # A day without a lift may still show a difference; the drawing keeps to one scale.
+    scale = Counter(row.scale for row in rows if row.effect is not None).most_common(1)
+    scale = scale[0][0] if scale else "lift"
+    drawn = [row for row in rows if row.scale == scale]
+    at = {(row.arm, row.date): (row.effect, row.effect_lower, row.effect_upper) for row in drawn}
+    nothing = (None, None, None)
+    lines = [
+        Line(arm, page.arms.get(arm, "arm1"), [at.get((arm, day), nothing) for day in dates])
+        for arm in arms
+    ]
+    form = words.effect_format(metric, scale)
+    names = [metric or "uptake", estimand, segment and f"{result.spec.by} {segment_name(segment)}"]
+    title = ", ".join(filter(None, names))
+    last = next((row for row in reversed(rows) if row.effect is not None), None)
+    if last is None:
+        return h("figure", h("figcaption", h("strong", title), " no day has an estimate."))
+    across = [(0.0, "zero")]
+    if words.null(last) and last.scale == scale:
+        across.append((words.null(last), "margin"))
+    drawing, cut = over_days(dates, lines, form.tick, across=across)
+    level = f", {confidence(last.confidence)} interval" if last.confidence else ""
+    arm = f" {last.arm}" if len(lines) > 1 else ""
+    latest = f"{arm} {last.date}: {words.effect(last)} ({words.interval(last)}{level})"
+    beyond = f"Numbers beyond the edge of the drawing: {cut}. The table has them." if cut else None
+    remarks = [h("small", text) for text in (beyond, _gaps(rows)) if text]
+    return h(
+        "figure",
+        h("figcaption", h("strong", title), latest),
+        legend(lines) if len(lines) > 1 else None,
+        drawing,
+        *remarks,
+        _arm_values(page, dates, rows, is_open=result.spec.trend == "daily"),
+        folded("The numbers", _day_table(page, rows)),
+    )
+
+
+def _gaps(rows: Sequence["ResultRow"]) -> str | None:
+    """How many days lack an effect, and why; they are gaps, not zeros."""
+    lost = Counter(row.reason for row in rows if row.effect is None and row.reason)
+    said = [f"{count(n)} of {len(rows)}. {explained(code)}" for code, n in lost.items()]
+    return f"Days without an effect: {' '.join(said)}" if said else None
+
+
+def _arm_values(
+    page: Page, dates: list, rows: Sequence["ResultRow"], *, is_open: bool
+) -> Html | None:
+    """Each arm's own value over days."""
+    held: dict[str, dict] = {}
+    for row in rows:
+        for arm, side in ((row.control_arm, "control"), (row.arm, "treatment")):
+            ends = (row.extra.get(f"{side}_{end}") for end in ("lower", "upper"))
+            held.setdefault(arm, {})[row.date] = (getattr(row, side), *ends)
+    nothing = (None, None, None)
+    lines = [
+        Line(arm, page.arms.get(arm, "arm1"), [points.get(day, nothing) for day in dates])
+        for arm, points in held.items()
+    ]
+    if not any(point[0] is not None for line in lines for point in line.points):
+        return None
+    form = page.words.value_format(rows[0].metric)
+    drawing, _ = over_days(dates, lines, form.tick)
+    title = h("summary", "Each arm's value")
+    return h("details", title, legend(lines), drawing, open=is_open)
+
+
+def _day_table(page: Page, rows: Sequence["ResultRow"]) -> Html:
+    words, form = page.words, page.words.value_format(rows[0].metric)
+    several = page.several_arms
+    head = ["Day", *(["Arm"] if several else []), "Control", "Treatment", "Effect", "Interval"]
+    return table(
+        head,
+        [
+            [
+                row.date,
+                *([row.arm] if several else []),
+                form.text(row.control),
+                form.text(row.treatment),
+                words.effect(row),
+                words.interval(row),
+            ]
+            for row in rows
+        ],
+    )

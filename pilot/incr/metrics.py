@@ -18,6 +18,7 @@ ROLES = ("primary", "guardrail", "secondary")
 BETTER = ("higher", "lower")
 MISSING = ("refuse", "zero", "skip")
 COVARIATE_MISSING = ("refuse", "zero", "mean", "indicator")
+TAKES = ("arms", "units")  # of a custom statistic: two arms' values, or every unit of all arms
 
 _MARGINS = ("margin_lift", "margin_diff")
 
@@ -44,12 +45,13 @@ class Metric:
     cap: float | None = None  # values above are cut to it, after `missing`; mean only
     floor: float | None = None  # values below are raised to it; mean only
     method: str | None = None  # "exact": always the finite-sample test; conversion only
-    prior: object = None  # a unit's value with a `kind`, on the lift
+    prior: object = None  # a unit's value with a `kind`, on the scale its `on` names
     band: tuple[int, int | None] | None = (
         None  # retention: first day, and first day after (None: ever)
     )
     q: float | None = None  # quantile only: which one, strictly between 0 and 1
-    fn: Callable | None = None  # custom only: fn(treatment, control) -> {"estimate": ..., ...}
+    fn: Callable | None = None  # custom only
+    takes: str = "arms"  # custom only: what `fn` is given, one of TAKES
 
     @property
     def outcome(self) -> str:
@@ -62,9 +64,14 @@ class Metric:
         return self.columns[1] if self.kind == "ratio" else None
 
     @property
+    def measured(self) -> tuple[str, ...]:
+        """The outcome, and a ratio's denominator: the columns that are no covariate."""
+        return self.columns[: 2 if self.kind == "ratio" else 1]
+
+    @property
     def covariates(self) -> tuple[str, ...]:
         """The covariate columns, in the order declared."""
-        return self.columns[2 if self.kind == "ratio" else 1 :]
+        return self.columns[len(self.measured) :]
 
     @property
     def adjusted(self) -> bool:
@@ -246,16 +253,24 @@ def custom(
     fn: Callable,
     *,
     name: str | None = None,
+    takes: str = "arms",
     missing: str = "refuse",
     days: int | None = None,
     **others: object,
 ) -> Metric:
-    """A statistic of your own: `fn(treatment, control)` gets each arm's values as an array."""
+    """A statistic of your own, shown as it is given.
+
+    `fn(treatment, control)` gets two arms' values as arrays and returns a mapping of any of
+    `estimate`, `p_value`, `lower` and `upper` with `confidence`, and `reason`. With
+    `takes="units"`, `fn(units, control)` gets the arrays "unit", "arm" and "value" of all arms,
+    and returns such a mapping for each treatment arm.
+    """
     return _metric(
         "custom",
         (column,),
         others,
         fn=fn,
+        takes=takes,
         name=name,
         missing=missing,
         days=days,
@@ -322,7 +337,7 @@ def from_call(call: Mapping[str, object]) -> Metric:
 def written(metric: Metric, change: str = "", *, other: str | None = None) -> str:
     """The metric's call for a route, with a change to it and a column to replace by another."""
     kind = metric.kind if metric.band is None else "retention"
-    columns = metric.columns[: 2 if metric.kind == "ratio" else 1]
+    columns = metric.measured
     own = ["'<another column>'" if column == other else repr(column) for column in columns]
     return f"incr.{kind}({', '.join([*own, '...', *filter(None, [change])])})"
 
@@ -383,8 +398,9 @@ def _check_kind(metric: Metric) -> dict[str, object]:
             _refuse_option("quantile", metric.outcome, "role", metric.role)
         return {"q": check_fraction("q", metric.q, 0.9)}
     if metric.kind == "custom" and not callable(metric.fn):
-        route = "fn=<a function of the two arms' arrays, treatment first>"
+        route = "fn=<a function of your own>"
         refuse("invalid_option", field="fn", value=metric.fn, route=route)
+    check_choice("takes", metric.takes, TAKES)
     if metric.method is not None:
         check_choice("method", metric.method, ("exact",))
         if metric.adjusted:
@@ -440,6 +456,10 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
     if option not in {one.name for one in fields(Metric)} | {"covariate"}:
         reason = f"incr.{made_by} has no such option"
         route = f"without {option}="
+        limit = {"upper_percentile": "cap", "lower_percentile": "floor"}.get(option)
+        if limit in allowed:
+            reason = "a limit is a fixed value, not taken from the outcomes it limits"
+            route = f"{limit}=<that percentile of the column before the experiment> {route}"
         refuse(
             "invalid_option", field=option, value=value, allowed=allowed, route=route, reason=reason
         )

@@ -1,27 +1,30 @@
 """What an analysis gives back: its rows, the frames made of them, the printed table and the file."""
 
-from collections.abc import Iterable, Mapping, Sequence
+import math
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date as Date
+from datetime import datetime
+from functools import partial
 from html import escape
-from importlib.util import find_spec
 from os import PathLike
+from pathlib import Path
 from types import UnionType
-from typing import NoReturn, get_args, get_origin
+from typing import TYPE_CHECKING, NoReturn, get_args, get_origin
 
-import narwhals as nw
-
-from incr.cells import Effect, Note, Row
+from incr import cells, sample_ratio
+from incr.cells import NUMBERED, Day, Decision, Effect, Note, Row
 from incr.design import label
-from incr.errors import check_choice, refuse
-from incr.plan import Decision
-from incr.reading import BACKENDS
+from incr.errors import ALTERNATIVES, SHOWN, check_choice, refuse
+from incr.metrics import Metric
 from incr.sample_ratio import SampleRatio
-from incr.segments import SHOWN
-from incr.spec import Spec, read_file, write_file
+from incr.spec import Spec, file_text, parse_file, write_file
+from incr.tables import aligned, as_frame, as_text
+
+if TYPE_CHECKING:
+    from incr.summary import Summary
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
-KINDS = {str: nw.String, float: nw.Float64, int: nw.Int64, bool: nw.Boolean, Date: nw.Date}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -30,7 +33,7 @@ class ResultRow:
 
     metric: str | None
     segment: str | None = None
-    date: Date | None = None
+    date: Day | None = None
     estimand: str | None = None
     arm: str | None
     control: float | None = None  # the arms' plain averages, ratios or rates
@@ -49,9 +52,11 @@ class ResultRow:
     lift: float | None = None
     lift_lower: float | None = None
     lift_upper: float | None = None
+    lift_se: float | None = None  # of the logarithm of the ratio; None: its test has no error
     diff: float | None = None
     diff_lower: float | None = None
     diff_upper: float | None = None
+    diff_se: float | None = None
     se: float | None = None  # of the effect; a lift's is on the log scale, as its interval is
     df: float | None = None
     role: str | None = None
@@ -62,7 +67,8 @@ class ResultRow:
     clusters_treatment: int | None = None
     successes_control: int | None = None
     successes_treatment: int | None = None
-    extra: Mapping[str, object] = field(default_factory=dict)  # what one feature or test adds
+    extra: Mapping[str, object] = field(default_factory=dict)
+    # what one feature or test adds; a name that starts with "_" is saved and never shown
 
     def __getattr__(self, name: str) -> object:
         """A column a feature added."""
@@ -70,12 +76,21 @@ class ResultRow:
             return self.extra[name]
         raise AttributeError(f"a result's row has no column {name!r}")
 
+    def __repr__(self) -> str:
+        """Every column by its name, the added ones last."""
+        held = {name: getattr(self, name) for name in (*KEYS, *COLUMNS)} | _shown(self.extra)
+        return f"ResultRow({', '.join(f'{name}={value!r}' for name, value in held.items())})"
+
+
+def _shown(extra: Mapping[str, object]) -> dict[str, object]:
+    """The added columns that a reader sees, in a frame or in print."""
+    return {name: value for name, value in extra.items() if not name.startswith("_")}
+
 
 # The columns after the keys, the default frame's first.
 COLUMNS = tuple(one.name for one in fields(ResultRow) if one.name not in (*KEYS, "extra"))
 DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
 MOVED = ("treatment", "p_value")  # to full detail, one for each further key: twelve is the limit
-TYPES = {one.name: get_args(one.type)[0] for one in fields(ResultRow) if one.name != "extra"}
 
 
 def result_row(row: Row, control: str) -> ResultRow:
@@ -101,9 +116,11 @@ def result_row(row: Row, control: str) -> ResultRow:
         lift=lift.point,
         lift_lower=lift.lower,
         lift_upper=lift.upper,
+        lift_se=lift.se,
         diff=diff.point,
         diff_lower=diff.lower,
         diff_upper=diff.upper,
+        diff_se=diff.se,
         se=shown.se,
         df=shown.df,
         role=row.role,
@@ -130,23 +147,15 @@ class Result:
     provenance: Mapping[str, str | None] = field(default_factory=dict, compare=False)
     # the release that made it, when, and the data's snapshot identifier if it has one
     backend: str | None = None  # the library the data came in
+    unfilled: tuple[str, ...] = ()  # default columns the design never fills: left out of the frame
+    look: Mapping[str, object] | None = None  # what the next look needs of this one; None: no look
 
     def to_frame(self, detail: str = "default", backend: str | None = None) -> object:
         """The rows as a dataframe, in the data's own library unless `backend` names another.
 
         The default has at most twelve columns; `detail="full"` has every one.
         """
-        backend = backend or self.backend or next(filter(find_spec, BACKENDS))
-        check_choice("backend", backend, BACKENDS)
-        names = self._names(detail)
-        columns = {name: [getattr(row, name, None) for row in self.rows] for name in names}
-        # pandas holds a null in a column of whole numbers or booleans only untyped: left as built.
-        typed = [
-            nw.col(name).cast(KINDS[kind])
-            for name, kind in ((name, _type(name, held)) for name, held in columns.items())
-            if backend != "pandas" or kind not in (int, bool) or None not in columns[name]
-        ]
-        return nw.from_dict(columns, backend=backend).with_columns(typed).to_native()
+        return as_frame(self.rows, self.columns(detail), backend or self.backend)
 
     def row(
         self,
@@ -154,50 +163,37 @@ class Result:
         metric: str | None = None,
         arm: object = None,
         segment: object = None,
-        date: Date | str | None = None,
+        date: Day | None = None,
         estimand: str | None = None,
     ) -> ResultRow:
         """The one row with these keys; a key may be left out when every row it leaves shares it."""
         given = {"metric": metric, "arm": arm, "segment": segment, "date": date}
-        given |= {"estimand": estimand}
-        given = {name: value for name, value in given.items() if value is not None}
-        found = self.rows
-        for name, value in given.items():
-            have = _labels(found, name)
-            allowed = have if len(have) <= SHOWN else None
-            found = [row for row in found if label(getattr(row, name)) == label(value)]
-            if not found:
-                code = "unknown_metric" if name == "metric" else "invalid_option"
-                refuse(code, field=name, value=value, allowed=allowed, route=_one_of(name, have))
+        found = rows_with(self.rows, "result.row", **given, estimand=estimand)
         for name in KEYS:
             have = _labels(found, name)
             if len(have) > 1:
                 reason = f"{len(found)} rows have the keys given"
-                route = _one_of(name, have)
+                route = _one_of("result.row", name, have)
                 refuse("missing_option", field=name, value=None, route=route, reason=reason)
         return found[0]
 
     def save(self, path: str | PathLike) -> None:
         """Write the result, with its spec, to a file that `incr.load` reads."""
-        write_file(path, "result", _plain(self))
+        write_file(path, "result", as_plain(self))
 
-    def _names(self, detail: str = "default") -> list[str]:
+    def columns(self, detail: str = "default") -> list[str]:
         """The columns of a frame, in order; a key that no row has is left out."""
         check_choice("detail", detail, ("default", "full"))
         further = [
             name for name in KEYS[1:-1] if any(getattr(row, name) is not None for row in self.rows)
         ]
         moved = MOVED[: len(further)]
-        names = ["metric", *further, "arm", *(name for name in DEFAULT if name not in moved)]
+        left_out = (*moved, *self.unfilled)
+        names = ["metric", *further, "arm", *(name for name in DEFAULT if name not in left_out)]
         if detail == "full":
-            added = dict.fromkeys(name for row in self.rows for name in row.extra)
-            names += [*moved, *COLUMNS[len(DEFAULT) :], *added]
+            added = dict.fromkeys(name for row in self.rows for name in _shown(row.extra))
+            names += [*dict.fromkeys(left_out), *COLUMNS[len(DEFAULT) :], *added]
         return names
-
-    def _cells(self) -> list[list[str]]:
-        """The default columns as text, their names first."""
-        names = self._names()
-        return [names, *([_text(name, getattr(row, name)) for name in names] for row in self.rows)]
 
     def _remarks(self) -> list[str]:
         """What a reader of the table must know beside it."""
@@ -208,22 +204,21 @@ class Result:
         if self.sample_ratio.finding != "unavailable":
             found.append(f"arm sizes: {self.sample_ratio.finding}")
         for note in self.notes:
-            about = " ".join(filter(None, (note.metric, note.segment, note.arm)))
+            day = None if note.date is None else label(note.date)
+            about = " ".join(filter(None, (note.metric, note.segment, day, note.arm)))
             found.append(f"note: {f'{about}: ' if about else ''}{note.message}")
         return found
 
     def __repr__(self) -> str:
         """The default frame as a table, then the decision, the arm sizes and the notes."""
-        cells = self._cells()
-        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-        lines = ["  ".join(map(str.ljust, line, widths)).rstrip() for line in cells]
-        return "\n".join([*lines, *self._remarks()])
+        return "\n".join([*aligned(as_text(self.rows, self.columns())), *self._remarks()])
 
     def _repr_html_(self) -> str:
         """The same for a notebook."""
+        cells = as_text(self.rows, self.columns())
         head, *body = (
             "".join(f"<{tag}>{escape(cell)}</{tag}>" for cell in line)
-            for tag, line in zip(["th"] + ["td"] * len(self.rows), self._cells(), strict=True)
+            for tag, line in zip(["th"] + ["td"] * len(self.rows), cells, strict=True)
         )
         rows = "".join(f"<tr>{line}</tr>" for line in body)
         remarks = "".join(f"<p>{escape(line)}</p>" for line in self._remarks())
@@ -235,103 +230,162 @@ def _labels(rows: Iterable[ResultRow], name: str) -> tuple[str | None, ...]:
     return tuple(dict.fromkeys(label(getattr(row, name)) for row in rows))
 
 
-def _one_of(name: str, values: Sequence[str | None]) -> str:
+def rows_with(rows: Sequence[ResultRow], call: str, **keys: object) -> Sequence[ResultRow]:
+    """The rows with the keys that are not None; a key that none of them has is refused."""
+    for name, value in keys.items():
+        if value is None:
+            continue
+        have = _labels(rows, name)
+        allowed = have if len(have) <= SHOWN else None
+        rows = [row for row in rows if label(getattr(row, name)) == label(value)]
+        if not rows:
+            code = "unknown_metric" if name == "metric" else "invalid_option"
+            route = _one_of(call, name, have)
+            refuse(code, field=name, value=value, allowed=allowed, route=route)
+    return rows
+
+
+def _one_of(call: str, name: str, values: Sequence[str | None]) -> str:
     listed = ", ".join(map(repr, values)) if len(values) <= SHOWN else f"{len(values)} labels"
-    return f"result.row(..., {name}=<one of {listed}>)"
-
-
-def _type(name: str, values: Iterable[object]) -> type:
-    """What a column holds; a feature's own column holds what its values are, else numbers."""
-    if name in TYPES:
-        return TYPES[name]
-    held = {type(value) for value in values if value is not None}
-    return held.pop() if len(held) == 1 else float
-
-
-def _text(name: str, value: object) -> str:
-    """A cell for people: four decimals, or three digits where those would hide the value."""
-    if value is None:
-        return "null"
-    if not isinstance(value, float):
-        return str(value)
-    if name == "confidence":
-        return f"{value:.4g}"
-    small = name == "p_value" or 0 < abs(value) < 0.0005 or abs(value) >= 1e9
-    return f"{value:.3g}" if small else f"{value:.4f}"
+    return f"{call}(..., {name}=<one of {listed}>)"
 
 
 # Files
 
 
-def load(path: str | PathLike) -> Spec | Result:
-    """The spec or the result saved at a path."""
-    holds, body = read_file(path)
-    if holds == "spec":
-        return Spec.from_dict(body)
-    if holds != "result":
-        _unreadable(path, f"it holds a {holds}, and only a spec or a result can be loaded")
+def load(path: str | PathLike) -> "Spec | Result | Summary":
+    """The spec, the result or the summary saved at a path."""
+    saved = parse_file(Path(path).read_bytes(), str(path))
+    if saved["holds"] == "summary":
+        from incr.summary import summary_in  # here, so that a result opens without NumPy
+
+        return summary_in(saved["body"], str(path))
+    return Spec.from_dict(saved["body"]) if saved["holds"] == "spec" else made_of(saved, str(path))
+
+
+def made_of(saved: Mapping[str, object], source: str) -> Result:
+    """The result in the keys of a saved file, checked; `source` is where the file was."""
+    if saved["holds"] != "result":
+        reason = (
+            f"it holds a {saved['holds']}, and only a spec, a result or a summary can be loaded"
+        )
+        unreadable(source, reason)
     try:
-        result = _made(body, Result, "the result")
+        result = from_plain(saved["body"], Result, "the result")
         _check_whole(result)
     except ValueError as broken:
-        _unreadable(path, str(broken))
+        unreadable(source, str(broken))
     return result
 
 
-def _plain(value: object) -> object:
-    """A result, or a part of one, as plain data."""
+def text_of(result: Result, **beside: object) -> str:
+    """The file `Result.save` writes, as text, with further keys beside the result."""
+    return file_text("result", as_plain(result), **beside)
+
+
+def as_plain(value: object) -> object:
+    """A result, a summary or a part of one as plain data."""
     if isinstance(value, Spec):
         return value.to_dict()
+    if isinstance(value, Metric):
+        return Spec(metrics=[value]).to_dict()["metrics"][0]
     if is_dataclass(value):
-        return {one.name: _plain(getattr(value, one.name)) for one in fields(value)}
+        return {one.name: as_plain(getattr(value, one.name)) for one in fields(value)}
+    if isinstance(value, Mapping) and any(isinstance(name, tuple) for name in value):
+        return [[as_plain(name), as_plain(item)] for name, item in value.items()]
     if isinstance(value, Mapping):
-        return {name: _plain(item) for name, item in value.items()}
+        return {name: as_plain(item) for name, item in value.items()}
     if isinstance(value, list | tuple):
-        return list(map(_plain, value))
+        return list(map(as_plain, value))
     return value.isoformat() if isinstance(value, Date) else value
 
 
-def _made(saved: object, kind: type, name: str) -> object:
-    """What `_plain` described, as the type its field declares; ValueError when it is not that."""
-    parts = get_args(kind)
+def from_plain(saved: object, kind: type, name: str, *, gaps: bool = False) -> object:
+    """What `as_plain` described, as the type its field declares; ValueError when it is not that.
+
+    With `gaps`, null where a number has to be is NaN, which a file cannot hold.
+    """
+    parts, made = get_args(kind), partial(from_plain, gaps=gaps)
     if isinstance(kind, UnionType):
-        return None if saved is None else _made(saved, parts[0], name)
+        if Date in parts and (not isinstance(saved, str) or NUMBERED.fullmatch(saved)):
+            parts = [part for part in parts if isinstance(saved, part)] or parts  # a day such as d9
+        return None if saved is None else made(saved, parts[0], name)
     kind = get_origin(kind) or kind
     if kind is Spec:
         return Spec.from_dict(saved)
+    if kind is Metric:
+        return Spec.from_dict({"metrics": [saved]}).metrics[0]
     if is_dataclass(kind) and isinstance(saved, dict):
         types = {one.name: one.type for one in fields(kind)}
         if wrong := sorted(types.keys() ^ saved.keys()):
             raise ValueError(f"{name} lacks a field, or has one too many: {', '.join(wrong)}")
-        return kind(**{field: _made(saved[field], types[field], field) for field in types})
-    if kind is tuple and isinstance(saved, list):
-        return tuple(_made(item, parts[0], name) for item in saved)
+        return kind(**{field: made(saved[field], types[field], field) for field in types})
+    if isinstance(saved, list) and issubclass(kind, tuple):
+        named = getattr(kind, "_fields", ())  # those of a NamedTuple
+        parts = tuple(kind.__annotations__[one] for one in named) or parts
+        parts = parts[:1] * len(saved) if parts[-1] is ... else parts
+        if len(saved) != len(parts):
+            raise ValueError(f"{name} holds {len(saved)} values, not {len(parts)}")
+        found = [made(item, part, name) for item, part in zip(saved, parts, strict=True)]
+        return kind(*found) if named else tuple(found)
+    if kind is Mapping and isinstance(saved, list) and parts[0] is not str:
+        pairs = made(saved, tuple[tuple[parts], ...], name)
+        if len(dict(pairs)) < len(pairs):
+            raise ValueError(f"{name} holds the same key twice")
+        return dict(pairs)
     if kind is Mapping and isinstance(saved, dict):
-        return {key: _made(item, parts[1], name) for key, item in saved.items()}
-    if kind is Date and isinstance(saved, str):
-        return Date.fromisoformat(saved)
+        return {key: made(item, parts[1], f"{name}.{key}") for key, item in saved.items()}
+    if kind in (Date, datetime) and isinstance(saved, str):
+        return kind.fromisoformat(saved)
+    if gaps and kind is float and saved is None:
+        return math.nan
     held = int | float if kind is float else kind
     if not isinstance(saved, held) or (isinstance(saved, bool) and kind not in (bool, object)):
         raise ValueError(f"{name} holds something of another type")
+    if isinstance(saved, float) and not math.isfinite(saved):
+        raise ValueError(f"{name} holds a number that is not finite")
     return saved
 
 
 def _check_whole(result: Result) -> None:
-    """ValueError for a row that the spec beside it could not have given."""
-    metrics = {None, *(metric.name for metric in result.spec.metrics or ())}
+    """ValueError for a word that no result has, or a row the spec beside it could not have given."""
+    metrics = {metric.name: metric for metric in result.spec.metrics or ()}
     sizes, shares = result.sample_ratio, getattr(result.spec.design, "allocation", None)
     arms = {*sizes.counts, *(sizes.expected or shares or ())}
+    _known("finding of the arm sizes", sizes.finding, sample_ratio.FINDINGS)
+    _known("reason", sizes.reason, {None, *sample_ratio.REASONS})
+    _known("verdict", result.decision.verdict, cells.VERDICTS)
+    for reason in result.decision.reasons:
+        _known("reason", reason, cells.DECISION_REASONS)
+    if (result.decision.verdict == "pass") == bool(result.decision.reasons):
+        raise ValueError(f"no verdict {result.decision.verdict!r} has these reasons")
+    for note in result.notes:
+        _known("note", note.code, cells.NOTES.keys() | cells.REASONS)
+        _known("metric", note.metric, {None, *metrics})
     for row in result.rows:
-        if row.metric not in metrics:
-            raise ValueError(f"the spec has no metric {row.metric!r}")
+        _known("metric", row.metric, {None, *metrics})
         if arms and not {row.arm, row.control_arm} <= arms:
             raise ValueError(f"a row compares {row.arm!r} with {row.control_arm!r}: unknown arms")
+        _known("role", row.role, {None, row.metric and metrics[row.metric].role})
+        _known("finding", row.finding, cells.FINDINGS)
+        _known("scale", row.scale, cells.SCALES)
+        _known("method", row.method, cells.METHODS)
+        _known("reason", row.reason, {None, *cells.REASONS})
+        _known("alternative", row.alternative, {None, *ALTERNATIVES})
+        for name in ("p_value", "confidence"):
+            if not 0.0 <= (getattr(row, name) or 0.0) <= 1.0:
+                raise ValueError(f"the {name} of a row lies outside 0 to 1")
         for name in ("effect", "lift", "diff"):
             lower, upper = getattr(row, f"{name}_lower"), getattr(row, f"{name}_upper")
             if None not in (lower, upper) and lower > upper:
                 raise ValueError(f"the interval of a row's {name} ends before it begins")
 
 
-def _unreadable(path: str | PathLike, reason: str) -> NoReturn:
+def _known(what: str, word: str | None, words: Collection[str | None]) -> None:
+    if word not in words:
+        raise ValueError(f"no {what} of this result can be {word!r}")
+
+
+def unreadable(source: str, reason: str) -> NoReturn:
     route = "a file that incr saved, or the same call again and .save(path)"
-    refuse("unreadable", field="path", value=str(path), route=route, reason=reason)
+    refuse("unreadable", field="path", value=source, route=route, reason=reason)
