@@ -22,5 +22,10 @@ The rebuild gives today's numbers first. These changes alter a number, an interv
 | 16 | Power of a switchback with a coin per window and few windows | The formula promises 0.815 where 2,000 simulated experiments find 0.754 (20 windows a unit, 30% treated); 0.824 against 0.807 at 80 windows; right at 200 | `incr/switchback/planning/` |
 | 17 | Percentiles by segment and by day | Refused, as today; nothing in the method stands in the way of one interval per segment | `quantiles.py` |
 | 18 | Weighted comparisons after trimming | The error is 1.4 times the true spread, so a 95% interval covers 99.3%; the `aipw` method does not have the problem | `incr/observational/` |
+| 19 | Sizing a guardrail with a margin on the difference | Refused, as today, although the page's own example uses such a margin. Turning it into a margin on the lift would be wrong: 7,147 per arm instead of 3,715 in one case, 150 instead of 198 in another. It needs its own model of the test on the difference | `closed_form.py` |
+| 20 | Switchback sizes from a small pilot of paired orders | With a pilot of 5 units a plan says 0.82 where the true power averages 0.69; the pilot's variance is raised only for a coin | `incr/switchback/planning/` |
+| 21 | The test for a difference between segments | It treats each segment's error as known: with ten segments of 5 units per arm it finds a difference in 16.5% of experiments where there is none; Welch's statistic gives 4.9% | `incr/heterogeneity/` |
+| 22 | The rollout verdict | It follows the expected gain alone: with no effect anywhere it still names a segment in 52 to 61% of experiments (the words now say how unsure it is). A rule that asks for a high chance would end that | `incr/heterogeneity/` |
+| 23 | Intervals with a covariate and a small arm | They are too narrow: 87.8% instead of 95% at 5 against 50 units, 92.4% at 10 against 100, where the plain interval covers 94.2 and 94.8%. An error of the HC2 kind mends it; a note says so until then | `incr/cuped/`, `compare.py` |
 
 Skewed means are not on the list: at 300 against 60 units coverage is 0.92, which the page should say; it is a property of the method, not a fault.

@@ -52,7 +52,7 @@
   ],
   "still_yours": [
     {
-      "text": "Two faults in the released package (v0.1.0a5, a6 and main) that give wrong answers without a warning; shall they be fixed there now, or wait for the new package? (1) A sample size can come out far too small, 544 instead of 1,944, when a pilot metric lists CUPED only as a second method. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. Recommendation: fix both now.",
+      "text": "Three faults in the released package that give wrong answers without a warning; shall they be fixed there now, or wait for the new package? (1) A sample size can come out far too small, 544 instead of 1,944, when a pilot metric lists CUPED only as a second method. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. (3) A ratio adjusted by its own denominator loses its effect: a real -9.9% reads as -0.2%. Recommendation: fix all three now.",
       "pending": true
     },
     {
