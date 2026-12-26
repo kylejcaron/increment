@@ -62,7 +62,7 @@
     },
     "planning": {
       "compared": true,
-      "reviewed": "fixing",
+      "reviewed": true,
       "landed": false
     },
     "conversion_exact": {
@@ -108,7 +108,7 @@
     },
     "sequential_sizing": {
       "compared": true,
-      "reviewed": "fixing",
+      "reviewed": true,
       "landed": false
     },
     "encouragement": {
@@ -138,7 +138,7 @@
     },
     "sitewide": {
       "compared": true,
-      "reviewed": "fixing",
+      "reviewed": true,
       "landed": false
     },
     "assignment": {
@@ -250,7 +250,7 @@
   ],
   "still_yours": [
     {
-      "text": "Three faults in the released package that give wrong answers without a warning; shall they be fixed there now, or wait for the new package? (1) A sample size can come out far too small, 544 instead of 1,944, when a pilot metric lists CUPED only as a second method. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. (3) A ratio adjusted by its own denominator loses its effect: a real -9.9% reads as -0.2%. Recommendation: fix all three now.",
+      "text": "Four faults in the released package that mislead without a warning; shall they be fixed there now, or wait for the new package? (1) Sample sizes can come out far too small: 544 instead of 1,944 when a pilot metric lists CUPED only as a second method, and about half the promised power when a pilot has many missing values. (2) Results by segment are wrong, once even in sign, when missing values are skipped and several covariates are used. (3) A ratio adjusted by its own denominator loses its effect: a real -9.9% reads as -0.2%. (4) Watching an experiment with the large-sample method from its first users on raises false alarms up to 18% of the time instead of 5%. Recommendation: fix 1 to 3 now, and wait with 4.",
       "pending": true
     },
     {

@@ -47,7 +47,7 @@ Rows of the log that name another experiment are left out; when no row names one
 2. Group by unit. A unit with rows of two arms is *mixed*, one with a null arm *unassigned*. Either: refuse (`error`), or leave out with a warning (`warn`), or leave out (`exclude`) (`itg:112-156`).
 3. `e` is the earliest kept row, `E` its local day. A cluster's label is that row's (`bld:417-421`).
 
-A unit first seen before `start` and again after it is enrolled at the later row.
+A unit first seen before `start` and again after it is enrolled by today's package at the later row. The new package takes a unit's first row of all, up to `end`, and enrols the unit if that row's day is `start` or later: whoever saw an arm earlier has been affected before the comparison began. Note `exposed_before_start` counts those left out.
 
 ### 2.2 The horizon
 
@@ -57,7 +57,15 @@ A unit first seen before `start` and again after it is enrolled at the later row
 
 `L_f` is the latest local day of any row of fact `f`, whatever its unit and filters; for a ratio the earlier of its two facts (`nat:3284-3311`, `nat:3054-3066`). No row at all means no limit, and a warning.
 
-A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the last day the outcome depends on: `w - 1` for a window, `b - 1` for a band, `a` for a band without an end, and 0 without a window (`bld:1843-1877`). An incomplete unit is left out of that metric, not counted as zero. In the new package the user can say `observed_through=<day>` instead, which replaces both `H` and `L_f`.
+A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the last day the outcome depends on: `w - 1` for a window, `b - 1` for a band, `a` for a band without an end, and 0 without a window (`bld:1843-1877`). An incomplete unit is left out of that metric, not counted as zero. 
+**In the new package** each table `g` has its own last whole day `Q_g`, which replaces `H` and `L_f`. With `l_g` the day of its last row, of any unit and any filter:
+
+- `observed_through=O`, a day: `Q_g = O` if `l_g >= O`, else `l_g - 1`. The day a table stops on may be a part of one; a day the user names is whole if the table reaches it. Note `events_end_early` when a table stops short.
+- `observed_through="latest_event"`: `Q_g = min(l_g - 1, observation_end)`.
+- No row at all: no `Q_g`, so no window is over and nobody has a value. Today gives zeros and a warning.
+- Rows of a day later than tomorrow on the user's clock, and than `O`, are mistakes: they are left out before `l_g` is read, with their number in the note `events_in_future`.
+
+A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both.
 
 ### 2.4 Values
 
@@ -71,11 +79,13 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 | `avg_event` | `Σ v / rows` | none: the unit is left out |
 | `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, w)` days | 0 |
 | `min`, `max` | of `v` | 0 |
-| `count_distinct` | number of different daily totals `Σ_{T=d} v` | 0 |
+| `count_distinct` | today: number of different daily totals `Σ_{T=d} v`; new: number of different values `v` in the window | 0 |
 
 (`bld:1057-1105`.) A conversion of a fact with a column has no occurrence in a row whose value is null under `skip`.
 
 A row at the instant of exposure itself is neither before nor after it: not an outcome, not a covariate.
+
+**Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. Today refuses a column of dates.
 
 ### 2.5 What came before
 
@@ -93,17 +103,21 @@ All are anchored at `e`, also with a trigger (`nat:2953-2966`).
 
 With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
 
+In the new package a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
+
 ### 2.8 By day
 
 For each unit and each local day `d` from `S` to `H` (`bld:1261-1344`), with `i = d - S`:
 
 | Series | Units on day `d` | Value |
 |---|---|---|
-| daily | `0 <= i < w` | the measure over the rows of day `d` alone; `count_distinct` is 0 or 1 |
+| daily | `0 <= i < w` | the measure over the rows of day `d` alone; `count_distinct` is 0 or 1 today, the values of that day in the new package |
 | as of a day | `i >= 0`, retention `i >= a` | over all rows of the window up to `d`; `avg_calendar_day` divides by `min(i + 1, w)` |
 | as of, completed | complete units with `i >= w`, retention `i >= b` | the same |
 
 (`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in the new package a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
+
+Numbers of different values by day do not add up. As of a day, `count_distinct` is the sum over days of the rows that are the first of their value in the unit's window (`row_number() = 1` by unit and value, in order of days).
 
 ## 3. From values to sums
 
@@ -160,6 +174,14 @@ With two faults: assignment first, then nulls, then arms.
 | units whose window is not over | more than 10% of a metric's enrolled units (`CENSOR_WARN_FRACTION`) | `frame.censoring.dropped_units`, `bld:1945-1993` |
 | a fact without a row | none at all | `nat:3357-3373` |
 | covariates filled | any | `nat:2546-2558` |
+| events without a value left out, under `skip` | any, with their number | none |
+| a table that ends before `observed_through` | when a unit counts through later days | none |
+| events of a day still to come | any | none |
+| the day of exposure counts whole | a column of dates | none |
+| units exposed before `start` | any | none |
+| no event in any unit's days | a measure | none |
+
+When a table has rows and none belongs to an enrolled unit, `no_events` says so for the table, with the number of its events: a wrong id column, a filter, or an experiment too young to have events. It is no refusal, since a daily job on the first day must not fail. Ids of types that cannot be compared are refused.
 
 The new package gives the first also under `exclude`.
 
@@ -172,7 +194,14 @@ The new package gives the first also under `exclude`.
 | retention by exposure day is a segment, at its own level | the level is divided over primaries and arms |
 | a day nobody has an event is a row without an estimate | no row |
 | the difference is shown where only the lift is withheld, by day and segment too | nothing |
-| a text value is refused | cast |
+| a text value is refused, except in `distinct` | cast |
+| the last day of a table is over when the table goes past it, or the user names it (§2.3) | the day of the last event counts whole |
+| a unit seen before `start` is not enrolled (§2.1) | enrolled at its next row |
+| `distinct` counts values (§2.4) | different daily totals |
+| dates are compared by day | a column of dates is refused |
+| a unit whose time to take up is not over is left out (§2.7) | counted as not having taken up |
+| two names that differ only in capitals are refused: many warehouses read them as one | both kept |
+| an events table that shares no unit with the exposures has a note | zeros, silently |
 
 ## 7. Numerical care
 
@@ -183,7 +212,11 @@ The new package gives the first also under `exclude`.
 
 ## 8. Other warehouses
 
-Only DuckDB was run. What would differ, all in `statement.py` or the types Ibis picks: compensated sums (`fsum` is DuckDB's; elsewhere a plain `SUM`, which can cost digits when values of very different size meet); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
+DuckDB is run in the tests. On a scratch PostgreSQL 16, with the session on New York time, 15 random worlds of the test `test_warehouse_world.py` gave the same values per unit and the same 75 analyses to 1e-9. For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. They were **not run**.
+
+The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
+
+What would differ, all in `statement.py` or the types Ibis picks: compensated sums (`fsum` is DuckDB's; elsewhere a plain `SUM`, which can cost digits when values of very different size meet); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
 
 ## 9. The comparison
 

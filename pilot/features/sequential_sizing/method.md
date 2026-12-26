@@ -52,13 +52,15 @@ A look tests the gap between treatment and `r0` times control. At the last look 
 
 `z = m (r - r0) / √(v_t / n_t + r0² v / n_c)`
 
-from 0, with `v_t = v` for a mean or a ratio, and `v_t = v · p_t (1 - p_t) / (p (1 - p))` for a rate `p = m`, `p_t = p r`. `m (r - r0)` is computed as `m r0 · expm1(d)`, `d = ln r - ln r0`, so that a lift beside the null keeps its digits.
+from 0, with `v_t = v · max(1, r)²` for a mean or a ratio, and `v_t = v · p_t (1 - p_t) / (p (1 - p))` for a rate `p = m`, `p_t = p r`. `m (r - r0)` is computed as `m r0 · expm1(d)`, `d = ln r - ln r0`, so that a lift beside the null keeps its digits.
 
 **Not as today, ruled.** Today plans on the log ratio (`pc:1426-1480`, `pc:2081-2087`), as one test at the end is analysed:
 
 `z = d / √(v_t / (n_t m² r²) + v / (n_c m²))`
 
 The look tests the gap, not the logarithm. The two agree to first order at equal arms only. §8 has what follows.
+
+**Not as today, ruled** (review of sizing, finding 5): today's `v_t = v` says that a lift adds the same amount to every value. An increase that multiplies the values, as most lifts of revenue do, multiplies their standard deviation too; `max(1, r)` takes for each direction the case that needs more units. So `|z|` cannot pass `√(n_t v) m / v`, however large the lift: with few units and a noisy metric no lift is found often enough.
 
 ### 2.3 Metric kinds
 
@@ -80,7 +82,7 @@ with `C_k` taken at the counts expected at look `k`, `t_k n p` and `t_k n (1 - p
 
 One- and two-sided tests spend `α` alike. There is no floor. Several treatment arms are allowed; the smallest is sized (planning note), and the units on average are those until **its** test stops.
 
-`G` is a difference of sums that grow with the units, so its digits run out: at 10^12 units its error is about 1e-4, at 10^15 it decides. Plans above 10^12 units are refused.
+`G` is a difference of sums that grow with the units, so its digits run out: at 10^12 units its error is about 1e-4, at 10^15 it decides. The planner stops at 10^12 units an arm.
 
 This is an approximation, checked by simulating counts: §7. It errs to the safe side where few conversions or non-conversions are expected.
 
@@ -101,7 +103,7 @@ Today's own numbers carry certificates (interval bounds on the quadrature, `ps:4
 ## 5. The three answers
 
 **Power rises** with the units and with the distance of the lift from the null, for the asymptotic method:
-- `|z|` rises with both. In the units: at once. In the distance, for a rate falling from `p`: the slope of `ln |z|` has the sign of `2 p_t (1 - p_t) - (2 p_t - 1)(p - p_t)` or better, and `p - p_t <= 1 - p_t` makes it positive; the other cases are easier.
+- `|z|` rises with both. In the units: at once. In the distance, for a mean that increases: the slope of `ln z` is `1/(r - r0)` less at most `1/r`, which is above 0. For a rate falling from `p`: the slope of `ln |z|` has the sign of `2 p_t (1 - p_t) - (2 p_t - 1)(p - p_t)` or better, and `p - p_t <= 1 - p_t` makes it positive; the other cases are easier.
 - Two-sided: the paths that never stop fill a set that is convex and symmetric, whose chance falls as the drift grows (Anderson, Proc. AMS 6, 1955, 170-176).
 - One-sided: raising the drift raises every path, so one that first left above still does.
 - The floor only adds looks as arms grow.
@@ -137,7 +139,7 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 | Condition | Here | Today | |
 |---|---|---|---|
 | `looks` above 256 | `out_of_range`, `looks` | `power.boundary_crossing_quadrature`; answered when the counts merge into fewer looks | ran |
-| more than 10^12 units, exact method | `out_of_range`, `sequential`; route the asymptotic method | refuses the method | ran |
+| a lift above 10^6, or more than 10^12 units an arm | `out_of_range`, the planner's | answered | ran |
 | fewer than 20 units in an arm, asymptotic | `out_of_range`, `n_control` or `n_treatment` | below 2: `power.core.n_per_arm_min` | ran |
 | `by=` | `unsupported`; the route drops `segments` too | plans a segment through the full constructor | ran |
 | the target is reached with no effect | `out_of_range`, `power` | `power.sequential_mde.design_search_minimum` | ran |
@@ -170,7 +172,14 @@ Numbers 1 to 9 of `sequential_sizing/reports/reference.md` stand. New:
    | 10% | 0.762 | 0.696 | 0.650 | 0.928 | 0.761 | 0.692 | 0.630 | 0.922 |
    | 80% | 0.830 | 0.884 | 0.925 | 0.718 | 0.830 | 0.875 | 0.912 | 0.692 |
 
-   Fixed here, as ruled: a listed difference.
+   Fixed here, as ruled: a listed difference. The means of this table have the same amount added to each value. Where the lift multiplies them, today's size gives less still, equal arms included:
+
+   | Share treated | +2% | +10% | +30% | +50% |
+   |---|---|---|---|---|
+   | 50% | 0.786 | 0.751 | 0.660 | 0.584 |
+   | 20% | 0.778 | 0.688 | 0.486 | 0.345 |
+   | 10% | 0.772 | 0.667 | 0.427 | 0.279 |
+   | 80% | 0.802 | 0.811 | 0.828 | 0.841 |
 2. The reference report's number 3, power that falls towards 0 for near-total decreases, is the same fault: the logarithm of a mean near 0 has an error without bound; the gap has not.
 3. A power within rounding of 0 or 1 is refused (`power.boundary_crossing_quadrature`) where a formula would say 1.0: 9 of 600 random requests, at equal and unequal arms. ran.
 
