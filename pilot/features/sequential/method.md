@@ -427,7 +427,7 @@ About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: th
 
 **What it lacks**, exactly:
 
-1. `numerics.log_bounds(value: Fraction, digits: int = 60) -> tuple[Fraction, Fraction]`, §12.1. `quantile` needs it too.
+1. `numerics.log_bounds(value: Fraction, digits: int = 60) -> tuple[Fraction, Fraction]`, §12.1.
 2. `analysis.analyze` has no branch that calls `look`, and `Result` no field for its state: `Result.state: object | None = None`, written by `spec.dump_value`, read by `spec.load_value` through `_units.find("look", "load")`. `UNITS` needs `"sequential"` and `"look"`.
 3. `analyze(data, previous=look)` must take the spec from `look.spec` and refuse a different one. A new code `changed_look` (`InvalidData`): `field` is `spec`, `exposed` or `unit`; `details` the position and what changed (`arm`, `values`, `order`, `missing`).
 4. A look returns rows, not cells, so the last step of `plan.settle` must be callable: `plan._finished(spec, metric, cell, row, test, lost)` without its `Cell`.
@@ -437,6 +437,8 @@ About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: th
 8. `Row.extra` gets `log_evidence`, `family_size`, `family_threshold`, and `pieces` as text for a set in two.
 9. `Table.arrival` sorts ids by their own type, today by their text; `Reading.values` gives floats, today an integer above 2^53 stays exact. Two listed differences.
 10. `spec._check_sequential` lacks: a quantile or custom metric, `prior`, `cluster`, `trend`, `missing="skip"`, `margin_diff`, two treatment arms under `"asymptotic"`, a mean, ratio or covariate under `"exact"`. They go in this unit's `check(spec)`.
+
+**One listed departure from today** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with today.
 
 **CORE.md's open points, settled.**
 

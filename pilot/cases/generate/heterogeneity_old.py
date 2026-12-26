@@ -216,7 +216,9 @@ def answers(
     """Every answer the feature gives on one segment result, each recorded or its refusal.
 
     Each mapping names a sub-result and the keyword options of its call; ``pairs`` names
-    contrasts as thunks, because a contrast needs rows scoped to one grouping first.
+    contrasts as thunks, because a contrast needs rows scoped to one grouping first. An empty
+    mapping reads as none given, so five calls also hold a ``default`` answer nobody meant to
+    pin; it is a true answer and stays.
     """
     out: dict[str, Any] = {}
     if show_input:

@@ -65,12 +65,15 @@ from increment import (
     AdjustmentSet,
     AnalysisPlan,
     CupedCovariate,
+    Encouragement,
+    ExclusionRestriction,
     ExperimentMetric,
     InferenceSpec,
     Method,
     MetricSpec,
     Observational,
     Randomized,
+    UptakeSpec,
     View,
     Winsorization,
     from_definitions,
@@ -3825,6 +3828,34 @@ def _directed_failed_roots() -> Any:
         "null_lift_-1": attempt(lambda: direct_row(state, null_lift=-1.0)),
         "reintervalized_0.2": attempt(lambda: brief_row(row.reintervalize(0.2))),
         "saved_equals_row": attempt(lambda: saved(row) == row),
+    }
+
+
+@call(
+    "directed.encouragement_with_cap",
+    "A capped metric under an encouragement: assignment, uptake and takers, and the counts",
+)
+def _directed_encouragement() -> Any:
+    frame = units(240, 5, zero=0.1)
+    design = Encouragement(
+        control_group=C,
+        uptake=UptakeSpec(fact="took"),
+        exclusion_restriction=ExclusionRestriction(justification="nothing else changes"),
+    )
+    options = {"estimands": ("itt", "compliance", "late")}
+
+    def moved(metric: MetricSpec, **bind: Any) -> Any:
+        return reading(
+            lambda: summary(frame, metric, design=design, **bind), run_options=dict(options)
+        )
+
+    both = {"lower_value": 2.0, "upper_value": 20.0}
+    return {
+        "upper": moved(revenue(FIXED)),
+        "both": moved(revenue(both)),
+        "cuped": moved(revenue(both, decision_method=Method.cuped(covariates=PRE))),
+        "cluster": moved(revenue(both), cluster="cluster"),
+        "percentile": moved(revenue(P90)),
     }
 
 

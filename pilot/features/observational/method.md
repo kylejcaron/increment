@@ -181,7 +181,7 @@ Unclustered: the plain row, with the first part of its `note` saying that it is 
 
 `var(a) = f_s·Σ_G num_G²/N²`, `var(c) = f_h·Σ_G den_G²/N²`, `cov = √(f_s f_h)·Σ_G num_G den_G/N²`, `f = K/(K-1)`, or 1 without clusters.
 
-The sums are exact integers; the square root is taken only when the supports have different numbers of clusters, rounded down to a multiple of `2^-64`. `h = s` for IPTW and AIPW; for DML `h` is the whole cohort. The six numbers go through the joint reference of plain §4.2 step 2 with a Normal reference, then its set, geometry, interval and p-value (`res:3588-3641`, `res:3736-3793`). A squared statistic of 1600 or more gives `p = 5e-324`.
+The sums are exact integers; the square root is taken only when the supports have different numbers of clusters, rounded down to a multiple of `2^-64`. `h = s` for IPTW and AIPW; for DML `h` is the whole cohort. The five numbers go through the joint reference of plain §4.2, steps 2 to 6 with a Normal reference, then its set, geometry, interval and p-value (`res:3588-3641`, `res:3736-3793`). A squared statistic of 1600 or more gives `p = 5e-324`.
 
 Without a representable reference the row keeps `tau/mu_0` as a point, `relative_unavailable_reason`, and the additive side from §4.3.
 

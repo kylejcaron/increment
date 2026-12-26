@@ -482,7 +482,7 @@ def snapshot_record(snapshot: Any) -> dict[str, Any]:
             "exploratory_metrics": config.exploratory_metrics,
         },
         "computed_at_offset": snapshot.computed_at.utcoffset(),
-        "prepare_warnings": _WARNED.get(id(snapshot)),
+        "prepare_warnings": warned(snapshot),
         "readout_rows": readout_rows(snapshot),
         "display_rows_same": tuple(snapshot.display_readout_rows) == tuple(snapshot.readout_rows),
         "estimates": {
@@ -614,9 +614,11 @@ def bound(
         con.disconnect()
 
 
-# The coded warnings each preparation emitted, by snapshot. A snapshot is often prepared once
-# and read by several calls, so its warnings are saved with it, not with the first call.
-_WARNED: dict[int, list[list[str]]] = {}
+# The coded warnings each preparation emitted, kept with the snapshot itself. The snapshot is
+# held alongside them so its id cannot be reused by another object while the entry lives, and
+# a lookup answers only for that same object. A snapshot is often prepared once and read by
+# several calls, so its warnings are saved with it, not with the first call.
+_WARNED: dict[int, tuple[Any, list[list[str]]]] = {}
 
 
 def coded(caught: Sequence[Any]) -> list[list[str]]:
@@ -629,12 +631,24 @@ def coded(caught: Sequence[Any]) -> list[list[str]]:
     return [list(item) for item in sorted(found)]
 
 
+def keep_warnings(snapshot: Any, caught: Sequence[Any]) -> None:
+    _WARNED[id(snapshot)] = (snapshot, coded(caught))
+
+
+def warned(snapshot: Any) -> list[list[str]]:
+    """The warnings recorded for this snapshot; a snapshot never recorded is an error."""
+    entry = _WARNED.get(id(snapshot))
+    if entry is None or entry[0] is not snapshot:
+        raise LookupError("snapshot was not prepared through a recording path")
+    return entry[1]
+
+
 def prepare(experiment: Any, reader: Any, configuration: Any, **options: Any) -> Any:
     """``prepare_dashboard`` with its coded warnings kept beside the snapshot."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         snapshot = prepare_dashboard(experiment, reader, config=configuration, **options)
-    _WARNED[id(snapshot)] = coded(caught)
+    keep_warnings(snapshot, caught)
     return snapshot
 
 
@@ -1243,7 +1257,7 @@ def brief(experiment: Any, snapshot: Any) -> dict[str, Any]:
 def facts(experiment: Any, snapshot: Any) -> dict[str, Any]:
     """The headline of a variant: its rows and allocation, and the sections that print them."""
     return {
-        "prepare_warnings": _WARNED.get(id(snapshot)),
+        "prepare_warnings": warned(snapshot),
         "readout_rows": readout_rows(snapshot),
         "allocation": snapshot.allocation,
         "allocation_refusal": _refusal(snapshot.allocation_refusal),
@@ -3348,7 +3362,7 @@ def interaction_record(experiment: Any, snapshot: Any) -> Any:
     return _without_run_digests(
         norm(
             {
-                "prepare_warnings": _WARNED.get(id(snapshot)),
+                "prepare_warnings": warned(snapshot),
                 "unverified": snapshot.interaction_source_unverified,
                 "scan": None
                 if scan is None
@@ -3398,7 +3412,7 @@ def discovered(**options: Any) -> Any:
         ):
             warnings.simplefilter("always")
             snapshot = opened.prepare()
-            _WARNED[id(snapshot)] = coded(caught)
+            keep_warnings(snapshot, caught)
             experiment = opened.experiment
     except Exception as error:
         return {"prepare": refusal(error)}
@@ -3428,9 +3442,12 @@ def _() -> Any:
 
     def shown(opened: Any, **options: Any) -> Any:
         try:
-            snapshot = opened.prepare(**options)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                snapshot = opened.prepare(**options)
         except Exception as error:
             return {"prepare": refusal(error)}
+        keep_warnings(snapshot, caught)
         return interaction_record(opened.source.experiment, snapshot)
 
     with (

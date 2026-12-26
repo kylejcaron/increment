@@ -77,8 +77,8 @@ Two lanes in turn per unit, by `recipe/reference.md` then `recipe/method.md`. **
 | 6 | `plain`, with clustered units and triggered populations |
 | 7 | `decisions` |
 | 8 | `planning` |
-| 9 | `sbplan`: switchback planning by closed form, schedule checks, unit-cycle bounds |
-| 10 | `sbplan_sim`: switchback planning by simulation. Seeded through the public argument, so the saved draws compare exactly; the note says which results a different seed would move and by how much |
+| 9 | `sbplan`: switchback planning by closed form, schedule checks; unit-cycle bounds saved, then retired |
+| 10 | `sbplan_sim`: switchback planning by simulation: results saved, then retired for the formula of task 9. Seeded through the public argument, so the saved draws compare exactly; the note says which results a different seed would move and by how much |
 | 11 | `sb_warehouse`: the switchback warehouse source |
 | 12 | `conversion_exact` |
 | 13 | `cuped`: estimators and saved evidence. Its method lane also saves today's `absorb_factor` on a few inputs beside the categorical covariate that replaces it, so the note can say how far the two differ |
@@ -95,7 +95,7 @@ Two lanes in turn per unit, by `recipe/reference.md` then `recipe/method.md`. **
 | 24 | `specification`; `store` |
 | 25 | `warehouse_defs` |
 | 26 | `warehouse_reader`, with the CUPED warehouse routes |
-| 27 | `artifacts` |
+| 27 | `artifacts`: results saved, then retired; the note lists each call's route and loss |
 | 28 | `sitewide` |
 | 29 | `overlap` |
 | 30 | `dashboard`: what each view shows, from the same inputs |
@@ -107,7 +107,7 @@ Lift the comparison rules, tally, refusal checks, summary and scorecard timing o
 `pilot/CORE.md`: the core's files, the one data structure between reading and computing, how a unit attaches (options, designs, sizing, extra columns) without the core importing units or units importing each other, and which combinations live where. Drafted from part 14 of the plain unit's note, then challenged by an independent reviewer before any code. It names the parts that units outside the core share (observational's encoding, assignment, warehouse reading, health checks, the specification), says for each whether it becomes a core file, and settles whether warehouse reading is the core's. After task 34 the core keeps an owner: one core lane runs beside task 37 and makes the changes units ask for. **Waits for:** 5, 6. **Verify:** every option and design on `pilot/API.md` and every edge in `FEATURES.md`'s dependency column has a row saying where it lives; the reviewer's findings are answered on the tracker.
 
 ### Task 33: The core: metrics, plan, `analyze`, results
-Units `plain`, `decisions` and `conversion_exact` as core files, to the API page, in the order `pilot/CORE.md` gives; `cap` and `floor` (`winsor`) are part of its reader. **Waits for:** 7, 12, 31, 32. **Verify:** the comparer prints `mismatches: 0` for all three; the scorecard is on their result page; independent review with a fix round and a re-check.
+Units `plain`, `decisions` and `conversion_exact` as core files, to the API page, in the order `pilot/CORE.md` gives; `cap` and `floor` (`winsor`) are part of its reader. **Waits for:** 7, 12, 14 (`winsor`), 31, 32. **Verify:** the comparer prints `mismatches: 0` for all three and for the saved `winsor` calls with fixed caps; the scorecard is on their result page; independent review with a fix round and a re-check.
 
 ### Task 34: The core: segments, days and sizing
 Units `segments`, `days` and `planning` as core files, side by side in separate files once task 33's contract file exists. **Waits for:** 8, 18, 19, 33 (contract). **Verify:** as task 33.
@@ -122,7 +122,7 @@ One small pull request: rule 10 of the engineering standard names `analyze` and 
 Today a pull request can be green without one pilot test running: the root configuration packages and tests only `increment`. Add a CI job that `ci-ok` requires, which runs the pilot suite and then the lasting tests with today's package unimportable; add the rebuilt package to the layer checks; say in `pyproject.toml` that it is not shipped yet. **Waits for:** 33. **Verify:** a planted failure in a pilot test turns the pull request red.
 
 ### Task 37: Each remaining unit's code
-One task per unit, added to the tracker when its note exists, in the order of `FEATURES.md` section 3. `pilot/CORE.md` merges some: `sequential` with `sequential_sizing`, `observational` with `cate_targeting`, and the three warehouse units; `specification` dissolves into the core and the units' own checks. **Waits for:** that unit's answer key, 33, and the core pieces it uses. **Verify, for each:** comparer `mismatches: 0`; thousands of random inputs with no mismatch; `pilot/tests/test_boundaries.py` passes; one independent review by someone who wrote none of it, one fix round, one re-check; result page with the scorecard. `sequential` also documents what to do when a look is refused because earlier values changed: the route, what a new sequence costs, and how to freeze outcomes upstream, from what today's package does.
+One task per unit, added to the tracker when its note exists, in the order of `FEATURES.md` section 3. `pilot/CORE.md` merges some: `sequential` with `sequential_sizing`, `observational` with `cate_targeting`, and the three warehouse units; `specification` dissolves into the core and the units' own checks, and `winsor` into the core's reader. **Waits for:** that unit's answer key, 33, and the core pieces it uses. **Verify, for each:** comparer `mismatches: 0`; thousands of random inputs with no mismatch; `pilot/tests/test_boundaries.py` passes; one independent review by someone who wrote none of it, one fix round, one re-check; result page with the scorecard. `sequential` also documents what to do when a look is refused because earlier values changed: the route, what a new sequence costs, and how to freeze outcomes upstream, from what today's package does.
 
 ### Task 38: Each unit lands, is frozen and brought to the standard
 One task per unit. A pull request to main merged by the coordinator; the lasting tests run with today's package unimportable; each change that alters a result listed on the progress page before it is made. **Waits for:** that unit's code. **Verify:** the scorecard's rows measured again after each step, every miss listed with its step.

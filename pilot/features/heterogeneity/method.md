@@ -1,0 +1,226 @@
+# Do effects differ between segments: the method
+
+What today's package (`increment/`, tag `answer-key-2026-12-25`) computes from the rows of a comparison by segment, and in planning such a comparison; written so that it can be implemented without reading that code. "Ran" means today's package was run and its result is saved in `pilot/cases/heterogeneity_old.json.xz`; "read" means the code was read. How the rows by segment come about is `segments/method.md`; the plain comparison is `plain/method.md`.
+
+**File keys**, under `increment/`: `het` breakout/heterogeneity.py · `meta` estimation/meta.py · `rol` breakout/rollout.py · `est` estimation/rollout.py · `be` breakout/estimates.py · `pw` power/pairwise.py · `pc` power/core.py · `ps` power/_shared.py · `cr` estimation/conversion_route.py · `rr` estimation/_readout_refusals.py. `guide` is docs/guides/heterogeneity-and-rollout.md.
+
+**Notation.** `K` segments; segment `k` has an estimate `y_k` with standard error `s_k` and variance `v_k = s_k²`; its true effect is `θ_k`. `w_k = 1/v_k`. `τ` is the standard deviation of the true effects between segments. `z(a)`, `t(a, f)` are the values with upper tail `a`. On the relative scale `y` is the logarithm of the ratio of the arms.
+
+## Where documents and code disagree (the code wins)
+
+| Document says | Code does |
+|---|---|
+| the interval of a shrunken effect is an interval of the posterior (`het` field text) | a Normal interval around the posterior mean with the posterior standard deviation (guide says so too); §4 |
+| "a tau posterior that cannot be integrated is refused" (`meta` text) | `segment_heterogeneity` withholds the shrunken rows and warns; only rollout raises; ran: `doc.unresolved_posterior` |
+| a joint test should be used when scanning pairs (`het:345`) | nothing stops the user from running every pair; no correction, no warning |
+| the power of Q under a random spread is right to 4% for variances up to 8 times apart (`pc` text) | off by +10% for errors 0.5, 0.6, 0.7 with a spread of 0.7 at `alpha` 0.1 (0.420 against 0.381 in 1,000,000 draws), by +24% for 0.5, 1, 1.4 with a spread of 1.5 at 0.05; within 2% when the spread is no larger than the errors |
+| shrunken intervals cover 94 to 98% (`meta` text) | 93.1% (±0.15) with twelve segments, a spread of 0.03 and errors from 0.013 to 0.040, exactly Normal estimates, 4,000 draws; 93.7% with six and 0.05; 95.1% with three |
+| rollout reads "relative moments only" | a family on the absolute scale gives no row and no message; ran: `doc.absolute_families_not_priced` |
+
+## Behaviour that looks like a defect (each ran)
+
+1. A small `alpha` crashes the pooled effect with an uncoded `OverflowError`: at `1e-5` with two segments, `1e-17` with five (`directed.small_alpha`). Long before that its upper end is meaningless: a lift of 6.8e13 at `alpha=0.001` with two segments.
+2. A baseline mean whose square is no float crashes the three pairwise solvers (`ZeroDivisionError`, `directed.pairwise_float_limits`).
+3. Rollout gives two empty lists for the rows of a sequential plan, which the other two calls refuse.
+4. An unusable prior scale is refused by the test always, by rollout only if some group is priced, and under two codes.
+5. `rollout_cost="0.02"` is read letter by letter as metric names; `True` is a cost of +100%.
+6. A segment contrasted with itself gives 0 with the interval of two independent segments.
+7. A metric for which a decrease is good refuses the pricing of every other metric in the result.
+8. The posterior of `τ` is given up on inputs that can be integrated: a spike in the tail of the prior, such as estimates millions of standard errors apart with the default prior (`doc.unresolved_posterior`; §4, "when it fails").
+9. Fewer than two usable segments give no row and no message (`missing.too_few_live_segments`).
+10. The size of a pairwise plan depends on where its search starts: dividing whole units over segments makes the power wobble with the size (§7.3).
+
+## Where the new package differs on purpose
+
+Ruled after an independent review. Sections 1 to 7 give today's rules, and the comparison with today runs with them switched on; these replace them for a user.
+
+| Today | New | Why |
+|---|---|---|
+| the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
+| | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
+| a rollout says no more than its verdict (§6) | each segment has the chance `E[Φ((m_k − c)/√V_k)]` over `p(τ)` that it gains more than the cost. The words say "gains" from 95% on, "expected to gain" from 50%, else nothing. The verdict says the same: `gains` with a value above zero and a chosen segment at 95%, `expected_gain` with such a value and none, `no_gain` for `no_net_benefit`, `not_evaluated` for `refuse` | with no effect anywhere the value is above zero about half of the time |
+| a metric without a direction is priced as if higher were better | refused; uptake, which has no good side, is left out | a slower page was recommended |
+| a small segment's caution stays with the rows | it comes along with every answer | errors of few units are uncertain, and Q is then too large |
+| the pooled interval of two segments (§3) | none, reason `interval_needs_three_segments` | it has one degree of freedom: +10% and +5% with errors of 0.02 give −20% to +44% |
+| a reason beside a missing `I²` | none | nobody misses a number that is not shown |
+| a segment against itself: 0, with the interval of two independent segments (§5) | refused | it is no comparison |
+| an interval's end past the floats refuses the call (§9) | the row lacks it, reason `not_representable`; only a contrast is refused | one metric should not cost the others |
+
+## 1. The data
+
+One row per metric, treatment arm, segment, and under an encouragement estimand. A **group** is the rows that share everything but the segment (`het:660`); each group is answered by itself. Rows of different runs merge silently (`guide`: do not do it).
+
+What is read of a row (`be:2196-2221`, `het:985-998`):
+
+| Scale | Row | `y`, `s` |
+|---|---|---|
+| relative | an ordinary one | the log ratio and its standard error, as estimated: before any prior, whatever the level, side, null, role or selection of the row |
+| relative | a conversion decided by the exact test, `x_t` of `n_t` and `x_c` of `n_c` | `y = ln x_t − ln n_t − ln x_c + ln n_c`, `v = 1/x_t − 1/n_t + 1/x_c − 1/n_c`, both summed exactly. No `y` if `x_t = 0`, `x_c = 0` or `v ≤ 0` |
+| additive | any | the difference and its standard error; for a conversion decided by the exact test `s² = r_t(1−r_t)/(n_t−1) + r_c(1−r_c)/(n_c−1)` |
+
+Under an encouragement the effect on takers (`late`) and uptake are read the same way. Today keeps the two scales of `late` as two families; the numbers are the same.
+
+**A segment takes part** on a scale if `y` is finite and `0 < v < ∞`. The others are counted in two ways (`het:943-1021`):
+
+- *lost to counts*: no units in an arm, or too few (reasons `few_units`, `no_control_arm`, `no_treatment_arm`). Arm sizes say nothing about the effect, so the rest is still a fair picture.
+- *lost to outcomes*: any other reason, or no usable variance on this scale. Leaving these out depends on what was measured, so what describes the spread over **all** segments is withheld (§2).
+
+Estimates made elsewhere enter as the same rows: a point and its standard error for each segment, one row a segment for each metric, estimand and arm.
+
+In a result's full detail and in a table of estimates, `log_lift_se` is the standard error of `ln(1 + lift)`, not of the lift. From the lift's own error: `log_lift_se = se(lift)/(1 + lift)`, to first order.
+
+## 2. Is there a difference: Cochran's Q
+
+For each group and scale with `K ≥ 2` segments taking part (`meta:160-203`), `alpha` two-sided (default 0.05):
+
+| Number | Formula |
+|---|---|
+| fixed-effect mean | `m = Σ w y / Σ w` |
+| `Q` | `Σ w (y − m)²` |
+| p-value | `P(χ²_{K−1} > Q)`. Under equal effects, with known variances and Normal estimates |
+| `τ²` (DerSimonian and Laird) | `max(0, (Q − (K−1)) / (Σw − Σw²/Σw))` |
+| `I²` | `max(0, (Q − (K−1))/Q)`, 0 when `Q = 0`. Only for `K ≥ 5`: with equal effects it exceeds 25% in 21 to 26 of 100 experiments |
+| ends of `I²` (Higgins and Thompson 2002) | none for `K = 2`. `H = max(1, √(Q/(K−1)))`; `e = ½(ln Q − ln(K−1))/(√(2Q) − √(2K−3))` if `Q > K`, else `e = √( (1/(2(K−2))) (1 − 1/(3(K−2)²)) )`. Ends of `H`: `max(1, exp(ln H − z e))` and `exp(ln H + z e)`, `z = z(alpha/2)`; each becomes `max(0, 1 − 1/H²)` |
+
+If a segment was lost to outcomes, `τ²`, `I²` and its ends are withheld; `Q`, its p-value and the pooled effect stay (`het:1024-1027`). The reason recorded for a missing `I²` is that, or else fewer than five segments.
+
+Both scales are answered, because equal ratios are not equal differences when segments have different averages.
+
+## 3. The pooled effect
+
+Hartung, Knapp, Sidik and Jonkman (`meta:955-1000`): `u_k = 1/(v_k + τ²)` with `τ²` of §2 (also when it is withheld), `μ = Σuy/Σu`, `V = Σ u (y−μ)² / ((K−1) Σu)`, interval `μ ± t(alpha/2, K−1) √V`. No floor on `V`.
+
+If `V < 1e-8 / Σu`, the segments are the same to rounding: the interval is `μ ± z(alpha/2)/√Σu`, with a warning. On the relative scale the point and both ends are shown as `e^x − 1`.
+
+With three or four segments this interval can be too narrow (`docs/limitations.md`).
+
+## 4. Shrunken effects
+
+A segment's own estimate is pulled toward the others by as much as the data say the segments are alike. Morris (1983), with `τ` integrated out (`meta:880-950`):
+
+- Given `τ`: `u_k = 1/(v_k+τ²)`, `μ(τ) = Σuy/Σu`, `λ_k = τ²/(v_k+τ²)`; `θ_k` is Normal with mean `μ + λ_k(y_k−μ)` and variance `λ_k v_k + (1−λ_k)²/Σu`.
+- Weight of a `τ`: `p(τ) ∝ exp(−τ²/(2S²)) · Π(v_k+τ²)^{−1/2} · (Σu)^{−1/2} · exp(−½ Σu(y−μ)²)`: a half-Normal prior with scale `S` times the likelihood with the mean profiled out.
+- Averages over `p`: the shrunken effect `E θ_k`; its variance `E[var] + Var[mean]`; the weight `E λ_k`; the pooled mean `E μ`.
+- Interval: `Eθ_k ± z(alpha/2) √Var`. A Normal summary, not quantiles of the posterior.
+
+`S` is 0.30 by default, on the scale of the estimates: right for a log ratio, and far too narrow for most additive effects, which it shrinks hard. One `S` serves both scales of a call.
+
+**The integral** must be right to about 1e-9; how is free. Today refines a quadrature until two levels agree to 1e-6, so its values are in fact good to about 1e-12. What works: units of the smallest `s`; `τ = c·sinh(t)` with `c = min(S, 1)` in those units; everything as logarithms; find the stretch of `t` where the density is within `e^{−45}` of its top; then the trapezoid rule, halving the step until all averages agree to 1e-9. The integrand is an even function of `t` that dies at both ends, for which the trapezoid rule converges faster than any power: 128 steps suffice in nearly every case.
+
+**When it fails:** the spread of the estimates or the ratio of the errors is beyond about 1e150, or the density's own rounding (its logarithm is a sum of terms as large as `Σu(y−μ)²`) spoils the averages. Then this scale has no shrunken effects; everything else stands. Today's method also fails on narrower inputs (defect 8).
+
+A segment that does not take part has neither its own effect here nor a shrunken one, only the reason.
+
+## 5. Two segments against each other
+
+`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: today `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+
+It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
+
+For one pair chosen beforehand. Over all pairs, §2 is the test.
+
+## 6. Which segments to roll out to
+
+On the relative scale only (`est`, `rol`). `cost` is the lift below which rolling out does not pay, default 0, one number or one per metric; `c = ln(1 + cost)`. A higher metric must be better.
+
+| Number | Formula |
+|---|---|
+| chosen | `y_k > c`: the value of a set of segments is the sum over its members, so this set has the largest |
+| offset | `(c − E μ)/√(mean of v_k)`, `E μ` of §4 |
+| raw value | `Σ over chosen (y_k − c)` |
+| selection bias | `Σ over all k of v_k · E[ φ((c − m_k)/√(v_k+V_k)) / √(v_k+V_k) ]`, with `m_k`, `V_k` the mean and variance of §4 given `τ`, `φ` the Normal density, `E` over `p(τ)`. It is the posterior mean of `s_k φ((c−θ_k)/s_k)`, the bias of keeping an estimate only when it exceeds `c` |
+| value | raw value − bias |
+| share | bias / raw value; none when nothing is chosen |
+
+| Verdict | When |
+|---|---|
+| withheld (`refuse`) | offset ≥ 2: the cost lies so far above a typical segment that what exceeds it is mostly noise. No value is given; the chosen set is shown as evidence only |
+| `rollout` | value > 0 |
+| `no_net_benefit` | value ≤ 0: not a forecast of a loss |
+
+Every segment counts the same, however many units it has. The limit 2 was measured in simulation (`est` text): the corrected value keeps at most a quarter of the bias, and at most 2.3% of healthy cases are withheld. An integral that fails (§4) raises.
+
+## 7. Planning
+
+### 7.1 The power of Q
+
+Given the errors `s_k` a design would give (`pc:5073-5210`), and `x = χ²` value with upper tail `alpha` at `K−1`:
+
+| Question | Power |
+|---|---|
+| the effects are exactly `θ_k` | `P(χ'²_{K−1}(L) > x)`, `L = Σ w (θ − θ̄)²`, `θ̄` weighted by `w`. Exactly 1 when `√L ≥ √x + 40` or `L` is no float |
+| effects vary with standard deviation `τ` | equal variances (to 1e-12 relative): `P(χ²_{K−1} > x/(1 + τ²/v))`, exact. Otherwise `L = τ²(Σw − Σw²/Σw)` in the formula above, an approximation: see the first table |
+
+### 7.2 Two segments: the variance
+
+Segment `a` holds the share `q_a` of the whole experiment, `b` holds `q_b`; `q_a + q_b ≤ 1` (to 1e-9). `θ = ln((1+r_a)/(1+r_b))` is the contrast of §5. With `V = v/m²` per unit from the segment's baseline (after covariate, factor and clusters, planning §1.5), used for **both** arms:
+
+`var = V_a(1/n_at + 1/n_ac) + V_b(1/n_bt + 1/n_bc)`
+
+The four cells are whole units: each arm is divided over `a`, `b` and the rest by highest averages (Jefferson): start from `floor(n q)` in exact fractions, then give the units left one at a time to the largest `q/(count+1)`, the earlier on a tie (`pw:246-262`). Treatment has `n_t` units and control `max(2, ceil(n_t(1−p)/p))` for a treatment share `p`.
+
+Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigned; and for a conversion decided by counts `2·max(412, ceil(145 z(tail)⁴))` units, so that the segment's rows are not decided by the exact test, which §5 cannot contrast (`pw:437-456`, `cr:161-167`).
+
+### 7.3 The three questions
+
+- **Power:** Normal at `θ/√var` standard errors, both tails when two-sided.
+- **Size:** the smallest `n_t` with the power, searched up or down in doubling steps, then by halving, from the closed form `(z(tail) + z(1−power))² (V_a/q_a + V_b/q_b)(1 + p/(1−p))/θ²` (both tails counted, when two-sided). Because cells are whole units the power is not quite monotone in `n_t`, so another start can end a few units away.
+- **Smallest effect:** the first float `r` with `ln(1+r)` found with the power; an increase, or a decrease when the test looks for one. None when the power asked for is at most the power at no difference, or when no float is large enough.
+
+`r = (1+r_a)/(1+r_b) − 1` is what a plan reports. Quantiles, sequential plans, shifted nulls and forced exact tests have no such plan.
+
+## 8. Missing numbers
+
+| Situation | What is missing |
+|---|---|
+| fewer than 2 segments take part on a scale | everything on that scale |
+| a segment lost to outcomes | `τ²`, `I²` and its ends |
+| `K < 5`; `K = 2` | `I²`; and its ends |
+| §4 fails | shrunken effects of that scale; the value of a rollout |
+| offset ≥ 2 | the value, the bias and its share |
+| nothing chosen | the bias's share |
+
+## 9. Refusals
+
+`V` protects validity, `I` is hygiene. All ran.
+
+| Condition | Today's code | Kind |
+|---|---|---|
+| rows of a sequential plan, for the test and the contrast | `sequential.route.unsupported`, `breakout.segment_contrast_reference_fixed_horizon` | V |
+| `alpha` not in (0, 1), or `alpha/2` is zero | `estimation.meta.alpha_strictly_between`, `.alpha_too_small` | I |
+| prior scale not finite and positive | `breakout.tau_prior_scale`, `estimation.meta.tau_prior_scale` | I |
+| contrast: a segment is absent, or rows of two groups fit | `breakout.segment_contrast_expected`, `.segment_contrast_dimension` | V |
+| contrast: a segment without an estimate | `breakout.segment_contrast_estimate` | I |
+| contrast: decided by the exact test | `breakout.segment_contrast_reference_fixed_horizon` | V |
+| cost not finite or ≤ −1; a cost for an unknown metric | `breakout.rollout_cost_rollout`; `.rollout_cost_names` | I |
+| rollout of a metric for which higher is not better | `breakout.price_rollout_metrics` | V |
+| rollout: §4 fails | `estimation.meta.posterior_integration_unresolved` | V |
+| `Q` or an interval is no float | `estimation.meta.tau2_finite`, `estimation.tails.unresolvable` | I |
+| §7.1: fewer than two errors; lengths differ; an error not finite and positive; an effect not finite; `τ < 0` | `power.need_least_segments`, `.theta_var_same`, `estimation.meta.var_finite_strictly`, `power.theta_contains_non`, `.tau_b` | I |
+| §7.2: a share not in (0, 1); shares above 1 together | `power.q_a`, `.q_b`, `.q_a_q` | I |
+| size: no difference to find, or on the side not tested | `power.r_a_r`, `.r_a_below`, `.r_a_above` | V |
+| size: the effect is too small for any number of units | `power.segment_pairwise_contrast_range` | I |
+| arms too small for the cells of §7.2 | `power.segment_pairwise_achieved_n_per_arm_too_small`, `.segment_clustered_baseline`, `.segment_pairwise_reference_floor` | V |
+| a baseline with an uptake or an eligible share | `power.segment_pairwise_solvers` | V |
+| a variance that is zero as a float | `power.segment_pairwise_variance_underflow` | I |
+| sequential, additive scale, shifted null, quantile, exact test forced, percentile cap | `power.supports_fixed_horizon`, `.power_solvers_relative`, `.segment_pairwise_*`, `readout.metric.*` | V |
+| conversion: a lift that takes a rate to 1 or above | `power.segment_pairwise_reference_degenerate`, `power.bounded_metric.rate_above_one` | V |
+
+## 10. Numerical care that changes a shown number
+
+- Chi-square, Normal and Student values and tails come from the survival side; `1 − alpha` is never formed.
+- The moments of an exact conversion are summed exactly; with floats the last two digits of `v` move.
+- `e^x − 1` and `ln(1+x)` by `expm1`, `log1p`.
+- The relative estimate of a row is shown after a flat prior of width 1e6 (plain §4.1); reading it back from the shown lift moves `y` by at most 3e-13 of itself.
+- Saved values that are rounding noise: `Q` of identical segments (about 1e-32), and p-values beside it.
+
+## 11. Not carried
+
+| Today | Instead, or what is lost |
+|---|---|
+| the unshrunken interval rebuilt at another `alpha` (`het:775-873`), or withheld | the interval of the analysis is shown as it is; for another level, the analysis at that `alpha` |
+| `baseline`, role, selection, family columns copied onto each segment | they are on the analysis's own rows |
+| errors solved back from an interval for rows saved without their moments | a saved result keeps the errors |
+| costs and directions declared in definitions | `cost=`, and `better=` on the metric |
+| the array functions `cochran_q`, `hksj_pooled_mean`, `marginalized_segment_intervals`, `segment_rollout` and their classes | the same calls on a table of estimates, a row for each segment: `segment`, and `lift` with `log_lift_se` or `diff` with `diff_se` |
+| a refusal when the two lifts of a pairwise plan take a rate above 1 | only their ratio is asked for; the user checks the rates |

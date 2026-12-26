@@ -26,7 +26,7 @@ Written first, because every lane builds against them.
 | `Units` | one row per unit, in arrival order: id, arm, cluster, segment, first exposed. Every column of `values` aligns to it |
 | `Arms` | per arm the units, clusters, unassigned and mixed units, the planned shares and the scheme. `sample_ratio.py` reads nothing else |
 | `Reading` | metrics; control; `Arms`; `moments` by metric, segment, date, arm and set of units (enrolled, or kept for the metric); `values(metric, date)`; `Units`; notes; and `payload`, which only the unit that filled it opens. One `Reading` per segment column and trend, so two segment columns never share a key |
-| `Test` | `level`; `side`; the null, on `lift` or `diff`; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
+| `Test` | `level`; `side`; the null, on `lift` or `diff`; its methods say what a level means (one side, a selected row, clusters, which end opens), so no unit derives it; and `use`: `alone`, `member` of a family about to be selected from, or `selected` |
 | `Effect` | point, standard error, degrees of freedom, lower and upper end |
 | `Row` | its keys; the arm values; `lift`, `diff` and `own` (a custom statistic), each an `Effect` or none; `scale`, which names the one shown; the p-value and the method that gave it; the counts of a conversion; `reason`; extra columns |
 | `Cell` | its keys (metric, arm, segment, date, estimand); `cut(test) -> Row`; `family`; `reason`, when the counts alone already say there is no estimate; and notes on this pair of arms, given once and not again at a second cut. A unit returns a cell for every arm seen, also where it has no estimate, because families are counted from cells |
@@ -50,13 +50,18 @@ Written first, because every lane builds against them.
 | `cells.py` | the types above |
 | `metrics.py`, `design.py`, `spec.py` | every option on the API page as plain values; the checks that need no data and belong to no unit; save and load |
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
+| `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
+| `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
-| `reading.py` | dataframes to a `Reading`: clusters, unassigned units, missing values, `cap` and `floor`, a summary the user built |
+| `reading.py` | asks the design for its own reader, or turns a dataframe into a `Reading` |
+| `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |
+| `unit_table.py` | one row per unit: clusters, unassigned units, missing values, `cap` and `floor`, and the sums of each group |
+| `summary.py` | `incr.Summary`: sums per arm without the rows, from a table or typed by the user |
 | `compare.py` | the plain estimator, callable on two arms' moments; the slope of one covariate; the rule that sends small counts to the exact test, applied at every cut; the notes on covariate balance, few clusters and a skewed denominator |
 | `exact.py` | the finite-sample conversion test |
 | `plan.py` | roles, the split of the level over metrics and arms, families with and without segments, margins, selection, the verdict |
 | `sample_ratio.py` | the arm-size check, which every result and every verdict uses |
-| `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `reading`; `planning.py` holds the solvers' search |
+| `segments.py`, `days.py`, `planning.py` | three units built as core files; the first two return keyed moments to `unit_table.py`; `planning.py` holds the solvers' search |
 | `result.py`, `analysis.py` | rows to frames, print, save; the one entry |
 | `_units.py` | the table below, and the lazy namespaces (`incr.switchback`, `incr.health`) |
 
@@ -69,17 +74,17 @@ The words are in `metrics.py`, `design.py` and `spec.py`. What each one does is 
 | Option | File or unit |
 |---|---|
 | `alpha`, `alternative`, `fdr`, `segment_correction`, `segment_fdr`, `role`, `better`, `margin_lift`, `margin_diff` | `plan.py` |
-| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `reading.py` |
+| `arm`, `control`, `unit`, `missing`, `covariate_missing`, `cap`, `floor`, `Randomized(cluster=)`; `incr.summarize`, `incr.Summary` | `table_checks.py`, `unit_table.py`; `summary.py` |
 | `by` | `segments.py` for the moments, `plan.py` for the family |
 | `date`, `exposed`, `trend`, `days=`, `incr.retention` | `days.py` |
 | `Randomized(allocation=, scheme=)` | `sample_ratio.py` |
 | `incr.mean`, `incr.ratio`, `incr.conversion` | `compare.py`; `exact.py` for `method="exact"` and small counts |
 | `covariate` | one number: `compare.py`; several, or a category: the CUPED unit |
-| `incr.quantile`, `incr.custom`, `prior`, `Encouragement`, `Observational` with `incr.observational.sensitivity` | their units, through the table below |
+| `incr.quantile` (`quantiles.py`), `incr.custom` (`statistics.py`), `prior` (`bayes.py`), `Encouragement` (`encouragement.py`), `Observational` with `incr.observational.sensitivity` | their units, through the table below; the four in brackets are one file each |
 | `Sequential` and all its keywords, `previous` | the sequential unit: `look`, and `solve` for `looks` and sizing |
 | the switchback laws, `incr.switchback.draw`, `Schedule`, `unusable_chance` | the switchback unit |
-| `Exposures`, `incr.measure`, `incr.warehouse.load`, `incr.artifacts.publish` | the warehouse unit, through `read` |
-| `sample_size`, `power`, `mde`, `Baseline` | `planning.py`, and a unit's `solve` and `baseline` |
+| `Exposures`, `incr.measure`, `incr.warehouse.load` | the warehouse unit, through `read`. There is no artifacts module: a pinned copy is a table the user saves from `exposures.units(keep=)`, or a saved `Summary` |
+| `sample_size`, `power`, `mde`, `Baseline`, `Plan` | `planning.py`; its formulas in `closed_form.py`, conversions tested exactly in `exact_power.py`; and a unit's `solve` and `baseline` |
 | `incr.load`; a result's `to_frame`, `row`, `save` | `result.py`, and a unit's `load` |
 | a metric's `name`; `Spec.replace`, `Spec.from_dict` and saving | `metrics.py`; `spec.py`, and a unit's `load` |
 | `incr.health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard` | units a user calls directly, as lazy namespaces |
@@ -93,7 +98,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 | `check(spec)` | the unit's own rules on what may be combined, before data is read |
 | `needs(metric, spec, schema)` | what to collect: extra columns, moments or values, enrolled or kept units. Data is read once. The schema says whether a covariate is a number or a category |
 | `cells(reading, metric, spec)` | `covariate`, `incr.quantile`, `incr.custom`, `Encouragement`, `Observational` |
-| `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table, an artifact. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
+| `read(data, spec, needs)` | a switchback schedule, which has its own table shape, and a data source: an `Exposures`, an Ibis table. It always returns a `Reading`; a schedule's carries its panel as the `payload` |
 | `add(row, metric, test)` | `prior`: extra columns from the row's own point and error, so an adjusted row gets an adjusted answer |
 | `look(reading, spec, previous)` | `sequential=`, `previous=` |
 | `solve(request)` | `sample_size`, `power`, `mde` for a design or metric with its own arithmetic |
@@ -119,19 +124,19 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 | Unit | Needed from another | Settled as |
 |---|---|---|
-| `sbplan`, `sbplan_sim`, `sb_warehouse` | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
+| `sbplan`, `sb_warehouse` (`sbplan_sim` is retired) | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `incr/switchback/` |
 | `sequential_sizing` | `sequential`: the boundary | one unit, `incr/sequential/` |
 | `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `incr/observational/`, with `incr.targeting` as a namespace |
-| `warehouse_defs`, `warehouse_reader`, `artifacts` | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
+| `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `incr/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
 | `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
-| `winsor` | nothing | a clip and two counts in `reading.py` and in the warehouse's SQL; no unit of its own |
+| `winsor` | nothing | a clip and two counts in `unit_table.py` and in the warehouse's SQL; no unit of its own |
 | `sitewide` | site totals; the sample-ratio test | takes an `Exposures`; the test is `sample_ratio.py` |
 | `overlap` | assignment's evaluator; warehouse reading; the dashboard's theme | takes a compiled assignment and an `Exposures`; returns rows, and the dashboard draws them |
 | `quantile` | nothing: its note (§11) shows that exact bounds on a logarithm change no result | `quantiles.py`, one file; a module named `quantile` would replace the function |
 | `srm-health` | `switchback`: the laws, to check a schedule; `sequential`: the boundary of the balance check | the schedule's `Arms` carry the counts and shares its law plans; the balance check is always-valid by a rule of its own, which the health note states |
-| `cuped` | `observational`: the test for a null cell | a core function in `reading.py` |
+| `cuped` | `observational`: the test for a null cell | a core function in `columns.py` |
 | `specification` | the options of every unit | dissolves: words and general checks in `spec.py`, a unit's own rules in its `check`, saved values in its `load` |
 | `store` | the specification | saving one result is `result.py`. Keeping many runs, their history and the decision log stays a small unit over saved results; the API page still needs its calls |
 
@@ -155,7 +160,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Order of building
 
 1. `cells`, `errors`, `metrics`, `design`, `spec`, `numerics`, and `_units` with an empty table, because `spec` calls a unit's `check` and `load`: the contract, one lane.
-2. Side by side, in separate files: `reading`; `compare`; `exact`; `plan` with `sample_ratio`. Two of every five saved plain calls hold an exact row, so the core cannot be proved without `exact`.
+2. Side by side, in separate files: `reading` (now five files); `compare`; `exact`; `plan` with `sample_ratio`. Two of every five saved plain calls hold an exact row, so the core cannot be proved without `exact`.
 3. `result`, `analyze`; then `segments`, `days`, `planning`.
 
 ## What this does not settle
