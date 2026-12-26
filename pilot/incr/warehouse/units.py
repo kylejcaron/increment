@@ -17,7 +17,7 @@ from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import TAKEN_DAY, connection
 from incr.warehouse.exposures import DAY, LATEST, Exposures
-from incr.warehouse.measure import Events, Measure
+from incr.warehouse.measure import Events, Measure, counts_from_zero
 from incr.warehouse.statement import Statement, check_column, check_spelling, local_day
 
 NEVER = date(1, 1, 1)
@@ -54,6 +54,8 @@ class UnitSteps:
             check_column("cluster", cluster, said.table)
         self.measures = {name: said.measures[name] for name in self.names if name in said.measures}
         took_up = uptake[0] if uptake else None
+        if took_up in self.measures:
+            _check_uptake(self.measures[took_up])
         # The measures that add up the rows of a window: after the unit's start, or before exposure.
         self.windows = {
             name: one
@@ -185,7 +187,7 @@ class UnitSteps:
     def _rows(self, name: str, measure: Measure) -> object:
         """The rows of events that one measure counts, whatever their time."""
         table, events = measure.events.table, measure.events
-        value = {} if measure.column is None else {"value": table[measure.column]}
+        value = {} if measure.column is None else {"value": without_nan(table[measure.column])}
         at = self.query.instant(table[events.time])
         rows = table.filter(_counts(measure, table)).select(
             unit=table[self.said.unit], at=at, **value
@@ -215,8 +217,11 @@ class UnitSteps:
                 value = without_nan(table[one.column])
                 columns[f"null_{name}"] = value.isnull()
                 if one.kind == "distinct":
-                    zero = ibis.literal(0).cast(value.type()) if one.missing == "zero" else None
-                    columns[f"value_{name}"] = value if zero is None else value.coalesce(zero)
+                    kind = value.type()
+                    zero = ibis.literal(False) if kind.is_boolean() else ibis.literal(0).cast(kind)
+                    columns[f"value_{name}"] = (
+                        value.coalesce(zero) if one.missing == "zero" else value
+                    )
                 elif one.kind not in ("count", "occurred"):
                     columns[f"value_{name}"] = as_float(value)
         at_ = self.query.instant(table[events.time])
@@ -457,7 +462,11 @@ def _days_later(day: object, days: int) -> object:
 
 
 def without_nan(value: object) -> object:
-    """A column with null for NaN, which is no value; not every warehouse holds NaN equal to NaN."""
+    """A column with null for NaN, which is no value; not every warehouse holds NaN equal to NaN. One
+    of nothing but nulls may have no type, and is one of numbers.
+    """
+    if value.type().is_null():
+        return value.cast("float64")
     if not value.type().is_floating():
         return value
     return ibis.ifelse(value.isnan(), ibis.null(value.type()), value)
@@ -554,10 +563,26 @@ def refuse_conflicting(said: Exposures, fact: Mapping[str, object]) -> None:
         refuse(code, field="arm", value=said.arm, route=route, reason=reason, details=details)
 
 
+def _check_uptake(measure: Measure) -> None:
+    """Refuse a measure that does not say when a unit first took up, or that has days of its own."""
+    if measure.kind == "occurred" and (measure.first, measure.after, measure.pre_days) == (
+        0,
+        None,
+        None,
+    ):
+        return
+    route = "incr.measure.occurred(<events>, where=...) without days=, band= and pre_days="
+    reason = "it is taken up at an event, within uptake_days= of the design"
+    refuse("invalid_option", field="uptake", value=measure, route=route, reason=reason)
+
+
 def refuse_gaps(measure: Measure, name: str, rows: int) -> None:
     """Refuse a measure some of whose events have a null that no rule explains."""
     if rows:
-        route = f"incr.measure.{measure.kind}(..., missing='zero') or missing='skip'"
+        words = ("zero", "skip")
+        if measure.kind == "distinct" and not counts_from_zero(measure.events, measure.column):
+            words = ("skip",)
+        route = " or ".join(f"incr.measure.{measure.kind}(..., missing={one!r})" for one in words)
         details = {"column": measure.column, "rows": rows}
         refuse("missing_values", field="measures", value=name, route=route, details=details)
 

@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 from incr.cells import Test
 from incr.moments import centred
+from incr.numerics import gap_skewness
 from incr.sequential.boundary import LEAST, Boundary, contrast, least
 from incr.sequential.counts import SeenCounts
 
@@ -729,7 +730,7 @@ UNEVEN = UNEVEN.with_columns(
 
 
 @pytest.mark.parametrize(
-    ("metric", "gated"),
+    ("metric", "held"),
     [
         (incr.mean("noise"), True),
         (incr.mean("huge"), True),
@@ -739,20 +740,68 @@ UNEVEN = UNEVEN.with_columns(
         (incr.mean("explained"), True),
         (incr.mean("explained", covariate="noise"), False),
         (incr.ratio("each", "visits"), True),
-        (incr.ratio("follows", "noise"), False),  # both skewed, and what is left of them is not
+        (incr.ratio("follows", "noise"), True),  # both skewed, and what is left of them less
         (incr.ratio("above", "below", covariate="noise"), False),
         (incr.conversion("rare"), True),
         (incr.conversion("rare", method="exact"), False),
     ],
 )
-def test_skewed_values_in_unequal_arms_give_no_verdict(metric, gated):
+def test_skewed_values_in_unequal_arms_are_compared_on_part_of_the_larger(metric, held):
     """As the test reads them: after a covariate, and a ratio after its denominator."""
     found = look(UNEVEN, [metric], ROUGH, **FIFTH)
-    row = found.row()
-    assert (row.reason == "skewed_for_looks") == gated == (row.finding == "unavailable")
-    assert row.lift is not None and (row.lift_lower is None) == gated
+    row, units = found.row(), dict(UNEVEN["arm"].value_counts().iter_rows())
+    assert [note.code for note in found.notes] == ["skewed_for_looks"] * held
+    assert row.n_treatment == units["b"] and (row.n_control < units["a"]) == held
+    assert row.finding != "unavailable"
+    if held:
+        (note,) = found.notes
+        assert note.details["units_compared"] == row.n_control
+        skewness = note.details["skewness"]
+        left = gap_skewness(skewness, row.n_control, row.n_treatment)
+        assert left == pytest.approx(0.04, abs=0.007)  # whole units, evenly spread
     even = look(TABLE.with_columns(UNEVEN["noise"]), [incr.mean("noise")], ROUGH)
-    assert even.row().reason is None
+    assert even.row().n_control + even.row().n_treatment == N and not even.notes
+
+
+def test_the_shares_that_were_planned_decide_what_part_is_compared():
+    """Not those of the units that came, which move with every look."""
+    halves = look(UNEVEN, [incr.mean("noise")], ROUGH).row()
+    assert halves.n_control + halves.n_treatment == N
+    data = UNEVEN.sort("arm", descending=True).slice(98, 270)  # 22 treated, twice the share
+    design = incr.Randomized(allocation={"a": 0.96, "b": 0.04}, scheme="independent")
+    few = look(data, [incr.mean("noise")], ROUGH, design=design).row()
+    assert (few.n_control, few.n_treatment) == (20, 22) and few.finding == "inconclusive"
+
+
+def test_arms_named_true_and_false_are_compared_alike():
+    design = incr.Randomized(allocation={"false": 0.8, "true": 0.2}, scheme="independent")
+    named = UNEVEN.with_columns(arm=pl.col("arm") == "b")
+    found = look(named, [incr.mean("noise")], ROUGH, control=False, design=design).row()
+    same = look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH).row()
+    assert (found.n_control, found.lift_lower) == (same.n_control, same.lift_lower)
+
+
+@pytest.mark.parametrize("large", ["a", "b"])
+def test_a_metric_that_moves_with_time_is_no_effect(large):
+    """The units of the larger arm that are compared lie evenly over all that came."""
+    n, rng = 4000, np.random.default_rng(3)
+    small = "b" if large == "a" else "a"
+    data = pl.DataFrame({"id": range(n), "day": range(n), "at": np.arange(n) / n})
+    data = data.with_columns(
+        arm=np.where(rng.random(n) < 0.05, small, large),
+        y=(1 + 9 * pl.col("at")) * rng.exponential(1.0, n),
+    )
+    shares = {large: 0.95, small: 0.05}
+    design = incr.Randomized(allocation=shares, scheme="independent")
+    row = look(data, [incr.mean("y")], ROUGH, design=design).row()
+    kept = {"a": row.n_control, "b": row.n_treatment}
+    assert kept[large] < 2000 and row.finding == "inconclusive"
+    # The earliest units alone would have less than half the average.
+    (first,) = (
+        data.filter(pl.col("arm") == large).head(kept[large]).select(pl.col("y").mean()).row(0)
+    )
+    other = data.filter(pl.col("arm") == small)["y"].mean()
+    assert abs(row.lift) < 0.25 < abs(first / other - 1)
 
 
 @pytest.mark.parametrize("times", [0.5, 2.0])
@@ -770,37 +819,33 @@ def test_an_effect_in_a_small_arm_is_not_taken_for_skew(metric, times):
     assert (row.finding, row.reason) == ("higher" if times > 1 else "lower", None)
 
 
-def test_a_withheld_verdict_is_selected_by_nothing():
+def test_a_comparison_on_part_of_an_arm_is_selected_by_its_own_evidence():
     moved = UNEVEN.with_columns(noise=pl.col("noise") * (1 + 8 * (pl.col("arm") == "b")))
     found = look(moved, [incr.mean("noise", role="secondary"), CLICK], ROUGH, **FIFTH)
-    assert [row.selected for row in found.rows] == [False, False]
-    assert found.rows[0].reason == "skewed_for_looks" and found.rows[0].lift > 1
+    assert [row.selected for row in found.rows] == [True, False]
+    assert found.rows[0].finding == "higher" and found.rows[0].n_control < 400
 
 
-def test_a_withheld_verdict_says_from_how_many_units_it_comes():
+def test_a_note_says_from_how_many_units_all_are_compared():
     """The skewness of a mean of two arms' difference, written out from the arms' own numbers."""
     found = look(UNEVEN, [incr.mean("noise")], ROUGH, **FIFTH)
     (note,) = found.notes
     around = pl.col("noise") - pl.col("noise").mean().over("arm")
     skewness = float(UNEVEN.select(around)["noise"].skew())
     assert note.details["skewness"] == pytest.approx(skewness)
-    assert note.details["units_needed"] == math.ceil(225 * skewness**2)  # .6^2 / (.2 * .8 * .1^2)
+    needed = 0.6**2 / (0.2 * 0.8 * 0.04**2) * skewness**2  # at 20% treated
+    assert note.details["units_needed"] == pytest.approx(needed, abs=1)
     assert str(note.details["units_needed"]) in note.message
-    many = pl.concat([UNEVEN.with_columns(id=pl.col("id") + N * k, day=k) for k in range(20)])
+    many = pl.concat([UNEVEN.with_columns(id=pl.col("id") + N * k, day=k) for k in range(24)])
     first = int(note.details["units_needed"]) // N + 1
-    for days, reason in ((first - 1, "skewed_for_looks"), (first, None)):
-        assert (
-            look(many.filter(pl.col("day") < days), [incr.mean("noise")], ROUGH, **FIFTH)
-            .row()
-            .reason
-            == reason
-        )
+    for days, held in ((first - 1, True), (first, False)):
+        row = look(many.filter(pl.col("day") < days), [incr.mean("noise")], ROUGH, **FIFTH).row()
+        assert (row.n_control + row.n_treatment < days * N) == held
     rare = look(UNEVEN, [incr.conversion("rare")], ROUGH, **FIFTH)
     assert "method='exact'" in rare.notes[0].message
-    assert look(UNEVEN, [incr.conversion("rare", method="exact")], ROUGH, **FIFTH).row().finding
 
 
-def test_each_segment_and_each_frozen_metric_is_gated_by_its_own_values():
+def test_each_segment_and_each_frozen_metric_is_held_by_its_own_values():
     named = incr.Sequential(
         method="asymptotic", expected_units=N, segments={"land": ["us", "eu", "uk"]}
     )
@@ -808,15 +853,91 @@ def test_each_segment_and_each_frozen_metric_is_gated_by_its_own_values():
         some=pl.when(pl.col("land") == "eu").then("noise").otherwise(pl.col("normal") * 9)
     )
     found = look(one, [incr.mean("apart"), incr.mean("some")], named, by="land", **FIFTH)
-    gated = {(row.metric, row.segment) for row in found.rows if row.reason == "skewed_for_looks"}
-    assert gated == {("some", "eu")}
     said = [note for note in found.notes if note.code == "skewed_for_looks"]
     assert [(note.metric, note.segment) for note in said] == [("some", "eu")]
+    held, inside = found.row(metric="some", segment="eu"), one.filter(pl.col("land") == "eu")
+    assert held.n_treatment == inside.filter(pl.col("arm") == "b").height
+    assert held.n_control < inside.filter(pl.col("arm") == "a").height
     late = UNEVEN.with_columns(y=pl.col("normal") + (pl.col("day") > 9) * 20 * pl.col("noise"))
     late = late.with_columns(z="y")
     first = look(until(9, late), [incr.mean("y"), incr.mean("z")], ROUGH, **FIFTH)
     then = incr.analyze(late, previous=first, freeze="y")
-    assert [row.reason for row in then.rows] == [None, "skewed_for_looks"]
+    assert [note.metric for note in then.notes if note.code == "skewed_for_looks"] == ["z"]
+    assert then.row(metric="y").n_control == first.row(metric="y").n_control
+
+
+# An arm whose units all have one value
+
+
+@pytest.mark.parametrize("place", [0, 1])
+def test_the_other_arms_spread_stands_in_for_one_that_shows_none(place):
+    values = np.tile([4.0, 6.0], 40), np.full(30, 9.0)
+    arms = pair(*(values if place else values[::-1]))
+    made = contrast("mean", arms, None, FAIR, 0.05, 0.05)
+    half = math.sqrt(FAIR.square(0.05) * (1 / 80 + 1 / 30))  # the varied arm's variance is 1
+    change = 4 if place else -4
+    lower, upper = made.cut(Test(0.05, scale="diff")).difference
+    assert (made.flat, lower, upper) == pytest.approx((place, change - half, change + half))
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        incr.mean("y", role="primary", better="higher"),
+        incr.mean("y", role="primary", better="higher", covariate="pre"),
+        incr.ratio("y", "visits", role="primary", better="higher"),
+        incr.conversion("bought", role="primary", better="higher"),
+    ],
+)
+def test_a_metric_that_died_in_one_arm_is_worse_and_blocks(metric):
+    alive = pl.col("arm") == "a"
+    data = UNEVEN.with_columns(
+        y=pl.when(alive).then("noise").otherwise(0.0), bought=alive & (pl.col("id") % 3 == 0)
+    )
+    found = look(data, [metric], ROUGH, **FIFTH)
+    row = found.row()
+    assert (
+        row.finding == "worse" and row.lift == pytest.approx(-1.0, abs=0.01) and row.lift_upper < 0
+    )
+    assert found.decision.verdict == "block"
+    (note,) = [note for note in found.notes if note.code == "no_spread"]
+    assert note.arm == "b" and f"{row.n_treatment} units of 'b'" in note.message
+
+
+# A margin in the metric's units
+
+
+@pytest.mark.parametrize(
+    ("change", "finding"), [(0.0, "no_worse"), (-1.0, "inconclusive"), (-5.0, "worse")]
+)
+@pytest.mark.parametrize("level", [-10.0, 0.0, 40.0])
+def test_a_margin_on_the_difference_is_judged_at_any_average(level, change, finding):
+    noise = np.random.default_rng(2).normal(0.0, 1.0, N)
+    treated = TABLE["arm"].to_numpy() == "b"
+    data = TABLE.with_columns(y=level + noise + change * treated)
+    guard = incr.mean("y", role="guardrail", better="higher", margin_diff=1.0)
+    found = look(data, [SPEND, guard], ROUGH)
+    row, half = found.row(metric="y"), data.filter(pl.col("day") < 10)
+    assert (row.finding, row.scale) == (finding, "diff")
+    assert row.effect == pytest.approx(change, abs=0.3)
+    assert "guardrail_worse" in found.decision.reasons or finding != "worse"
+    kept = incr.mean("y", role="secondary", better="higher", margin_diff=1.0)
+    assert look(data, [kept], ROUGH).row().selected == (finding == "no_worse")
+    again = incr.analyze(data, previous=look(half, [SPEND, guard], ROUGH))
+    assert again.row(metric="y").effect_lower == row.effect_lower
+
+
+def test_a_margin_on_the_difference_shows_the_lift_too_and_matches_its_boundary():
+    made = contrast(
+        "mean", pair(np.tile([9.0, 11.0], 30), np.tile([8.0, 12.0], 30)), None, FAIR, 0.05, 0.05
+    )
+    half = math.sqrt(FAIR.square(0.10) * (1 + 4) / 60)
+    for margin, rejected in ((half * 1.001, True), (half * 0.999, False)):
+        cut = made.cut(Test(0.05, "greater", -margin, "diff"))
+        assert cut.rejected == rejected and cut.difference == (pytest.approx(-half), None)
+        assert cut.pieces == made.cut(Test(0.05, "greater")).pieces
+        evidence = made.log_e(Test(0.05, "greater", -margin, "diff"))
+        assert (evidence > math.log(1 / 0.10)) == rejected
 
 
 def test_a_conversion_may_be_tested_exactly_beside_means():
@@ -884,7 +1005,7 @@ def test_units_of_a_segment_the_plan_does_not_name_are_in_no_row():
         (
             TABLE.with_columns(spend=pl.col("spend") * (pl.col("arm") == "b")),
             incr.mean("spend"),
-            "zero_variance",
+            "nonpositive_mean",
         ),
         (TABLE.with_columns(spend=pl.col("pre")), incr.mean("spend"), "disconnected_interval"),
         (
@@ -917,10 +1038,20 @@ REFUSED = {
         {"metrics": [incr.conversion("bought", covariate="pre")]}, "covariate", {"sequential": ROUGH}
     ),
     "two arms, roughly": (PLAN | THREE, "allocation", {"metrics": [BOUGHT], "sequential": EXACT}),
-    "a margin in units": (
-        PLAN | {"metrics": [incr.mean("spend", better="higher", margin_diff=0.1)]},
+    "a margin in units, of one tested exactly": (
+        PLAN
+        | {
+            "metrics": [
+                incr.conversion("bought", better="higher", margin_diff=0.1, method="exact")
+            ]
+        },
         "margin_diff",
-        {"metrics": [incr.mean("spend", better="higher", margin_lift=0.1)]},
+        {"metrics": [incr.conversion("bought", better="higher", margin_diff=0.1)]},
+    ),
+    "a margin in units, exactly": (
+        {"metrics": [incr.conversion("bought", better="higher", margin_diff=0.1)]},
+        "margin_diff",
+        {"metrics": [incr.conversion("bought", better="higher", margin_lift=0.1)]},
     ),
     "units left out": (
         PLAN | {"metrics": [incr.mean("spend", missing="skip")]}, "missing", {"metrics": [incr.mean("spend", missing="zero")]}
@@ -955,6 +1086,11 @@ REFUSED = {
         {"design": incr.Encouragement(uptake="click", **HALVES)}
         | {"metrics": [incr.conversion("bought", better="higher", margin_lift=0.1)]},
         "margin_lift", {"metrics": [BOUGHT]},
+    ),
+    "a margin in units with an encouragement": (
+        {"design": incr.Encouragement(uptake="click", **HALVES)}
+        | {"metrics": [incr.conversion("bought", better="higher", margin_diff=0.1)], "sequential": ROUGH},
+        "margin_diff", {"metrics": [BOUGHT]},
     ),
     "uptake control cannot have": (
         {"design": incr.Encouragement(uptake="click", one_sided=True, **HALVES)},

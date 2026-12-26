@@ -19,9 +19,17 @@ from incr.columns import among
 from incr.errors import listed, one_of, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
-from incr.numerics import SKEWED_GAP, Ends, down, gap_skewness, nearest
+from incr.numerics import Ends, down, gap_skewness, nearest
 from incr.plan import beyond_margin, finished, first_test, select
-from incr.sequential.boundary import Boundary, JointArms, LiftBounds, contrast
+from incr.sequential.boundary import (
+    ADMITTED,
+    Boundary,
+    JointArms,
+    LiftBounds,
+    comparable,
+    contrast,
+    least,
+)
 from incr.sequential.counts import SeenCounts
 from incr.sequential.seen import Seen
 from incr.sequential.sizing import solve as solve
@@ -33,6 +41,7 @@ PRICE = (  # sized for 14 looks
     " with baseline_rate="
 )
 UNBALANCED = 0.001  # the level at which a covariate's difference is noted, at any look
+GOLDEN = (math.sqrt(5.0) - 1.0) / 2.0
 unfilled = ("control", "treatment", "p_value")  # default columns a look has nothing for
 
 
@@ -65,9 +74,9 @@ def _check_metric(spec: Spec, metric: Metric, *, exact: bool) -> None:
         _refuse("covariate", metric.covariates[0], route, reason)
     if metric.prior is not None:
         _refuse("prior", metric.prior, f"{own} without prior=", "it has no rule for looks")
-    if metric.margin_diff is not None:
+    if metric.margin_diff is not None and (exact or metric.method == "exact"):
         route = f"{own} with margin_lift= in place of margin_diff="
-        _refuse("margin_diff", metric.margin_diff, route, "a look tests the lift")
+        _refuse("margin_diff", metric.margin_diff, route, "the exact method tests the lift")
     if metric.missing == "skip":
         route = written(metric, "missing='zero'") + " or without missing="
         _refuse("missing", "skip", route, "who is left out may depend on the outcome")
@@ -95,9 +104,10 @@ def _check_design(spec: Spec, *, exact: bool) -> None:
     if design.kind != "encouragement":
         return
     for metric in spec.metrics or ():
-        if metric.margin_lift is not None:
-            route = f"{written(metric)} without margin_lift= or without role='guardrail'"
-            _refuse("margin_lift", metric.margin_lift, route, "an encouragement takes no margins")
+        for name in ("margin_lift", "margin_diff"):
+            if (margin := getattr(metric, name)) is not None:
+                route = f"{written(metric)} without {name}= or without role='guardrail'"
+                _refuse(name, margin, route, "an encouragement takes no margins")
     if design.one_sided:
         reason = "uptake is compared between the arms, and here control never has any"
         _refuse("one_sided", True, "without one_sided=", reason)
@@ -228,9 +238,10 @@ def look(
                 key = Key(name, arm, segment, None, estimand)
                 cell = _cell(spec, key, metrics.get(name), test, (control, treatment))
                 if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
-                    read, first = group[: frozen.get(name)], at * len(arms)
-                    pair = [read == first + arms.index(one) for one in (reading.control, arm)]
-                    notes += _gate(cell, columns[name], pair)
+                    labels, read = (reading.control, arm), group[: frozen.get(name)]
+                    pair = [read == at * len(arms) + arms.index(one) for one in labels]
+                    cell, said = _level_arms(spec, cell, columns[name], pair, labels)
+                    notes += said
                 cells.append(cell)
     _select(spec, cells, rate)
     notes = [*notes, *(note for cell in cells if (note := _imbalance(cell)))]
@@ -363,10 +374,14 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
     point = None if lift is None else nearest(lift)
     lower, upper = found.pieces[0] if len(found.pieces) == 1 else (None, None)
     reason = found.reason
+    difference, shown = None, (lower, upper)
+    if isinstance(estimate, JointArms) and (lift is None or test.scale == "diff"):
+        shown = found.difference
+        difference = _effect(nearest(estimate.treatment - estimate.control), shown, test)
     if reason is None and point is None:
         reason = "nonpositive_mean" if lift is None else "not_representable"
-    if reason is None and None in (lower, upper):
-        one_end = test.side != "two-sided" and (lower, upper) != (None, None)
+    if reason is None and None in shown:
+        one_end = test.side != "two-sided" and shown != (None, None)
         reason = "one_sided" if one_end else "disconnected_interval"
     extra = {}
     if isinstance(estimate, SeenCounts) and math.isfinite(evidence := estimate.log_e(test)):
@@ -375,10 +390,6 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         (_, below), (above, _) = found.pieces
         extra["lift_pieces"] = f"up to {below!r}, and from {above!r}"
     counted = cell.metric is None or cell.metric.kind == "conversion"
-    difference = None
-    if isinstance(estimate, JointArms) and lift is None:
-        change = nearest(estimate.treatment - estimate.control)
-        difference = _effect(change, found.difference, test)
     return Row(
         key=cell.key,
         method="exact" if isinstance(estimate, SeenCounts) else "asymptotic",
@@ -421,40 +432,86 @@ def _imbalance(cell: _PlannedCell) -> Note | None:
         cell.key,
         "covariate_imbalance",
         message,
-        covariate=name,
+        covariates=[name],
         difference=float(treatment - control),
         se=math.sqrt(variance),
         p_value=math.exp(-evidence),
     )
 
 
-def _gate(
-    cell: _PlannedCell, columns: Mapping[str, np.ndarray], pair: Sequence[np.ndarray]
-) -> list[Note]:
-    """Withhold the verdict on skewed values in unequal arms, and say until when. The gap between
-    such arms is skewed too, which the asymptotic method takes for a difference too often.
+def _level_arms(
+    spec: Spec,
+    cell: _PlannedCell,
+    columns: Mapping[str, np.ndarray],
+    pair: Sequence[np.ndarray],
+    labels: tuple[str, str],
+) -> tuple[_PlannedCell, list[Note]]:
+    """The comparison without the units of the larger arm that skewed values do not allow, and what
+    is to be said of its arms. `pair` marks the units of control and of treatment.
+
+    Between unequal arms the gap of skewed values is skewed too, which the asymptotic method takes
+    for a difference too often. So all of the smaller arm is compared with a part of the larger one
+    that leaves the gap nearly symmetric.
     """
-    one, other = (arm.n for arm in cell.arms)
-    if one == other:
-        return []
-    skewness = _skewness(cell.metric, columns, cell.estimate, pair)
-    left = gap_skewness(skewness, one, other)
-    if left < SKEWED_GAP:
-        return []
-    cell.estimate = replace(cell.estimate, reason="skewed_for_looks", variance=None)
-    cell.row = _row(cell, cell.test)
-    needed = math.ceil((one + other) * (left / SKEWED_GAP) ** 2)
+    sizes, notes = [arm.n for arm in cell.arms], []
+    planned = sorted(spec.design.allocation.values())  # this method takes two arms
+    small, large = (sum(sizes) * share / sum(planned) for share in planned)
+    skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
+    # The part follows from the shares as planned: with those of the units that came, it would move
+    # to and fro, and each unit that goes in and out gives chance another try.
+    part, larger = comparable(skewness, small) / large, int(sizes[1] > sizes[0])
+    if part < 1.0:
+        kept = pair[0] | pair[1]
+        left_out = _left_out(sizes[larger], part, least(cell.test.level))
+        kept[np.flatnonzero(pair[larger])[left_out]] = False
+        held = {name: columns[name][: len(kept)][kept] for name in cell.metric.columns}
+        arms = group_moments(cell.metric, held, group_rows(pair[1][kept].astype(np.intp), 2))
+        cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms))
+        needed = math.ceil(sum(sizes) * (gap_skewness(skewness, small, large) / ADMITTED) ** 2)
+        notes.append(_held_note(cell, skewness, sizes, needed, labels))
+    if isinstance(cell.estimate, JointArms) and cell.estimate.flat is not None:
+        flat = cell.estimate.flat
+        message = (
+            f"the {cell.arms[flat].n} units of {labels[flat]!r} all have the same value, so the "
+            f"spread of {labels[1 - flat]!r} stands in for theirs"
+        )
+        notes.append(note_on(cell.key, "no_spread", message, units=cell.arms[flat].n))
+    return cell, notes
+
+
+def _left_out(units: int, part: float, fewest: int) -> np.ndarray:
+    """The places of an arm's units, by arrival, when `part` of them are compared, or the `fewest`.
+
+    Those compared lie evenly over all that have come: were they the earliest, a metric that moves
+    with time would look like an effect. The multiples of the golden ratio, less their whole part,
+    fall evenly over 0 to 1 however many are taken. So a unit is compared while its own lies below
+    `part`, and stays so as more arrive and the part grows.
+    """
+    ranks = np.arange(units) * GOLDEN % 1.0
+    most = max(np.count_nonzero(ranks < part), fewest)
+    return np.argpartition(ranks, most)[most:] if most < units else np.arange(0)
+
+
+def _held_note(
+    cell: _PlannedCell, skewness: float, sizes: Sequence[int], needed: int, labels: Sequence[str]
+) -> Note:
+    """What part of the larger arm is compared, why, and until when."""
+    larger = int(sizes[1] > sizes[0])
     message = (
-        f"no verdict yet: its values are skewed ({skewness:.2g}) and the arms unequal ({one} and "
-        f"{other} units), so false alarms would exceed alpha. At this skewness and these shares "
-        f"one can come from about {needed} units on, in equal arms from the start"
+        f"its values are skewed ({skewness:.2g}) and the arms unequal ({sizes[0]} and {sizes[1]} "
+        f"units). Compared whole, such arms are called different too often when they are not. So "
+        f"this look compares the {sizes[1 - larger]} units of {labels[1 - larger]!r} with "
+        f"{cell.arms[larger].n} of {labels[larger]!r}, spread evenly over their arrival; more join "
+        f"as units arrive, all of them from about {needed} units in both arms on. The verdict holds "
+        "at alpha; it comes later than in equal arms"
     )
     if cell.metric.kind == "conversion":
         route = written(cell.metric, "method='exact'")
         route += " without covariate=" if cell.metric.adjusted else ""
-        message += f", and with {route} at any look"
-    details = {"skewness": skewness, "n_control": one, "n_treatment": other, "units_needed": needed}
-    return [note_on(cell.key, "skewed_for_looks", message, **details)]
+        message += f". With {route} all are compared at any look"
+    details = {"skewness": skewness, "n_control": sizes[0], "n_treatment": sizes[1]}
+    details |= {"units_compared": cell.arms[larger].n, "units_needed": needed}
+    return note_on(cell.key, "skewed_for_looks", message, **details)
 
 
 def _skewness(

@@ -243,7 +243,7 @@ def _cut(predicted: np.ndarray, groups: int) -> np.ndarray:
 
 
 def moved(question: Question) -> tuple[Note, ...]:
-    """The reader's notes, and one when a covariate differs between arms that were drawn: it was
+    """The reader's notes, and one for each covariate that differs between arms that were drawn: it was
     counted too late, or the assignment is broken (§6.1).
     """
     sample, found = question.sample, {}
@@ -257,14 +257,20 @@ def moved(question: Question) -> tuple[Note, ...]:
         p = p_value(gap / se, df, "two-sided") if se and df > 0 else 1.0
         if p * len(columns) < UNBALANCED:
             found[name] = {"difference": gap, "se": se, "p_value": p}
-    if not found:
-        return question.notes
-    message = (
-        f"{', '.join(map(repr, found))}: the arms differ by more than chance explains. Was it "
+    said = (
+        "the arms differ by more than chance explains. Was it known before the experiment? What "
+        "the treatment moved says nothing of whom to treat"
     )
-    message += "known before the experiment? What the treatment moved says nothing of whom to treat"
-    note = Note("covariate_imbalance", message, question.metric.name, details=found)
-    return (*question.notes, note)
+    moved_ones = (
+        Note(
+            "covariate_imbalance",
+            f"{name!r}: {said}",
+            question.metric.name,
+            details={"covariates": [name], **numbers},
+        )
+        for name, numbers in found.items()
+    )
+    return (*question.notes, *moved_ones)
 
 
 def _rough(
@@ -286,10 +292,11 @@ def _rough(
             "with so few clusters intervals can be too narrow, most of all with few in one arm"
         )
         notes.append(Note("few_clusters", message, metric, details={"clusters": clusters}))
-    if any(skewed(sample, *n) for n in counts.values()):
+    if uneven := {name: {} for name, n in counts.items() if skewed(sample, *n)}:
         message = "skewed values and arms of unequal size: the intervals above are too narrow, and "
         message += "those of five groups may all hold only 50 to 80% of the time; the test of the "
-        notes.append(Note("skewed_segments", message + "ranking stands", metric))
+        message += "ranking stands"
+        notes.append(Note("skewed_segments", message, metric, details={"segments": uneven}))
     return notes
 
 

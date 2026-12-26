@@ -18,7 +18,7 @@ import pyarrow.compute as pc
 from incr.columns import open_table
 from incr.errors import refuse
 from incr.metrics import Metric
-from incr.stored import check_table, like, name_of
+from incr.stored import as_utc, check_table, like, name_of
 from incr.switchback.panel import CLOCKS, need, none_inside
 from incr.switchback.schedule import Schedule
 
@@ -96,8 +96,11 @@ def _keys(data: object, schedule: Schedule, forecasts: Sequence[str]) -> dict[st
         reason = "an event is placed by when it happened"
         refuse("invalid_times", field="time", value=str(at.type()), route=route, reason=reason)
     start, end = like(law.first_step, at), like(law.ends(schedule.cycles), at)
-    # Whole microseconds since the start, rounded down: no zone and no clock change enters.
-    place = at.delta(start, unit="microsecond") // (law.step_length // MICROSECOND)
+    # Whole microseconds since the start, rounded down; in UTC, as PostgreSQL would subtract times
+    # with a zone on the session's clock, which changes in spring.
+    clock = as_utc(at, data.get_backend().name)
+    since = clock.delta(like(law.first_step, clock), unit="microsecond")
+    place = since // (law.step_length // MICROSECOND)
     early, late = (at < start, ibis.literal(-1)), (at >= end, ibis.literal(_steps(schedule)))
     return keys | {"(place)": ibis.cases(early, late, else_=place)}
 
@@ -107,9 +110,10 @@ def _held(
 ) -> Metric:
     """The metric as it is: `read_panel` refuses a step of several rows, and judges the rest."""
     for name in metric.measured:
-        _numeric(data[name], name)
-        if name not in forecasts:
-            found[name] = data[name].arbitrary()
+        value = data[name]
+        _numeric(value, name)
+        if name not in forecasts:  # the value of the one row, by what every warehouse has
+            found[name] = value.any() if value.type().is_boolean() else value.max()
     return metric
 
 
@@ -131,7 +135,7 @@ def _summed(
             found[names[-1]] = _whole(value, event.max())
         else:
             names.append(f"{name} (total)" if name in forecasts else name)
-            total = (value.cast("int64") if kind.is_boolean() else value).sum()
+            total = (ibis.ifelse(value, 1, 0) if kind.is_boolean() else value).sum()
             # As text: the sum of a type may need more digits than the type Ibis reads it as.
             exact = total if kind.is_floating() else total.cast("string")
             found[names[-1]] = _whole(value, exact)

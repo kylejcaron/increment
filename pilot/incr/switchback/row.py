@@ -125,7 +125,9 @@ def _approximate(
         if repeats < FEW_REPEATS and not law.coin:
             message += ": so few that intervals can be too narrow and false alarms too frequent"
         methods = ", ".join(sorted(set().union(*tested.values())))
-        yield Note("approximate_t", message, details={"methods": methods, what: repeats})
+        yield Note(
+            "approximate_t", message, details={"methods": methods, "repeats": repeats, "of": what}
+        )
 
 
 def _repeats(rests: Mapping[str, int], what: str) -> int:
@@ -155,7 +157,8 @@ def _few_windows(panel: Panel, rests: Mapping) -> Iterable[Note]:
         message = (
             f"{left} of {len(panel.units)} units have fewer than two windows of an arm: left out"
         )
-        yield Note("units_left_out", message, arm=arm, details={"units": left})
+        details = {"left_out": left, "units": len(panel.units)}
+        yield Note("units_left_out", message, arm=arm, details=details)
 
 
 def few_events(panel: Panel, measure: PeriodValues, arm: str) -> Iterable[Note]:

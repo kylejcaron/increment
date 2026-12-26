@@ -297,11 +297,11 @@ def test_a_gap_of_one_or_two_units_does_not_cost_the_metric(counts):
         same(found, analyze(metric, data=whole))
         assert found.rows[0].effect is not None
         names = [name for name in np.atleast_1d(covariate).tolist() if name != "z"]
-        (told,) = [note for note in found.notes if "covariates" in note.details]
-        assert (told.code, told.details["covariates"]) == ("covariate_filled", names)
+        (told,) = small(found, "covariate_gap_filled")
+        assert told.details == {"covariates": names, "segments": []}
     split = analyze(metric, data=data, by="where", segment_correction="none")
     assert all(row.effect is not None for row in split.rows)
-    assert len([note for note in split.notes if "covariates" in note.details]) == 1
+    assert len(small(split, "covariate_gap_filled")) == 1
 
 
 def test_a_gap_has_an_effect_of_its_own_only_where_no_unit_sets_it_alone():
@@ -325,8 +325,33 @@ def test_a_gap_has_an_effect_of_its_own_only_where_no_unit_sets_it_alone():
         found = analyze(metric, data=data)
         assert found.rows[0].effect is not None
         assert found.rows[0].covariate_columns == columns
-        told = [note.details["covariates"] for note in found.notes if "covariates" in note.details]
-        assert told == names
+        told = small(found, "covariate_gap_filled")
+        assert [note.details["covariates"] for note in told] == names
+
+
+def test_only_the_gap_that_a_unit_sets_alone_loses_its_effect():
+    """Neither one that an outlier happens to share, nor a rarer one that others of its arm have."""
+    at, seen = pl.int_range(pl.len()), set()
+    metric = incr.mean("y", covariate=["x", "few"], covariate_missing="indicator")
+    for far in [*np.linspace(40.0, 42.5, 11), 1e4]:  # first with its gap at the limit
+        shared = TABLE.with_columns(
+            x=pl.when(at == 3).then(far).otherwise("x"), few=pl.when(at % 10 != 3).then("z")
+        )
+        result = analyze(metric, data=shared)
+        named = [note.details["covariate"] for note in small(result, "high_leverage")]
+        assert not small(result, "covariate_gap_filled")
+        assert named == ["x"] if result.rows[0].reason else result.rows[0].covariate_columns == 3
+        seen.add(result.rows[0].reason)
+    assert seen == {None, "high_leverage"}
+    # Unit 100 alone of its arm lacks "often"; two others of that arm lack "few" with it.
+    two = TABLE.filter(pl.col("arm") != "b").with_columns(
+        few=pl.when(~at.is_between(100, 102)).then("z"),
+        often=pl.when(~at.is_in([0, 1, 2, 100])).then("x"),
+    )
+    metric = incr.mean("y", covariate=["few", "often"], covariate_missing="indicator")
+    result = analyze(metric, data=two)
+    (note,) = small(result, "covariate_gap_filled")
+    assert note.details["covariates"] == ["often"] and result.rows[0].effect is not None
 
 
 def test_a_number_and_a_category_that_share_their_gaps_have_one_column_for_them():
@@ -371,6 +396,16 @@ def test_a_gap_without_a_rule_refuses_the_call_and_each_way_out_works(covariate,
     for way in ways:
         metric = incr.mean("y", covariate=covariate, covariate_missing=way)
         assert any(row.effect is not None for row in analyze(metric, data=data, **given).rows)
+
+
+def test_true_and_false_beside_none_in_pandas_are_refused_with_a_way_that_works():
+    """Such a column holds Python's objects, which are read as a category."""
+    data = TABLE.with_columns(seen=pl.when(pl.col("z") <= 1.2).then(pl.col("x") > 10.0))
+    with pytest.raises(incr.InvalidData) as raised:
+        analyze(incr.mean("y", covariate="seen"), data=data.to_pandas())
+    assert raised.value.code == "missing_values" and "'indicator'" in raised.value.route
+    metric = incr.mean("y", covariate="seen", covariate_missing="indicator")
+    same(analyze(metric, data=data.to_pandas()), analyze(metric, data=data))
 
 
 def test_a_summary_names_the_ways_that_it_can_hold():
@@ -496,9 +531,11 @@ def test_the_regression_answers_only_where_its_coverage_was_simulated():
 
     def reason(arm, **columns):
         data = pl.DataFrame({"arm": arm, "y": RNG.normal(5.0, 1.0, len(arm)), **columns})
-        return analyze(incr.mean("y", covariate=[*columns]), data=data).rows[0].reason
+        result = analyze(incr.mean("y", covariate=[*columns]), data=data)
+        crowds.extend(small(result, lost))
+        return result.rows[0].reason
 
-    lost = "too_many_covariates"
+    lost, crowds = "too_many_covariates", []
     for few, want in ((10, None), (9, lost)):  # two columns for the units of the smaller arm
         p, q = np.arange(100 + few) % 2, np.arange(100 + few) // 2 % 2
         assert reason(["c"] * 100 + ["a"] * few, p=p, q=q) == want
@@ -513,6 +550,34 @@ def test_the_regression_answers_only_where_its_coverage_was_simulated():
             [f"l{i // step % most}" for i in range(2400)] for step, most in ((1, 150), (7, levels))
         )
         assert reason(arm, p=p, q=q) == want
+    told = [tuple(note.details.items()) for note in crowds]
+    limits = ((None, 2, 1), ("p", 200, 199), (None, 204, 203))
+    assert told == [
+        tuple(zip(("covariate", "columns", "most"), one, strict=True)) for one in limits
+    ]
+
+
+def test_two_units_beside_covariates_that_never_change_are_compared_plainly():
+    """In a small segment too, which must not take the others with it, and in a pilot."""
+    at = pl.int_range(pl.len())
+    data = TABLE.filter((pl.col("arm") == "c") | at.is_between(100, 101)).with_columns(
+        same=pl.lit("one"), rare=pl.when(at > 0).then(3.0)
+    )
+    for covariate in (["flat", "same"], "same", "rare", ["rare", "same"]):
+        metric = incr.mean("y", covariate=covariate, covariate_missing="indicator")
+        plain = analyze(incr.mean("y"), data=data).rows[0]
+        (row,) = analyze(metric, data=data).rows
+        assert (row.diff, row.diff_se) == (close(plain.diff), close(plain.diff_se))
+        assert row.reason is None and 1.0 <= row.df < 1.2  # the spread of two units
+        incr.Baseline.from_data(data, metric, arm="arm", control="c")
+        for arms in ("c", "a"):  # the small one may be either
+            turned = analyze(metric, data=data, control=arms).rows[0]
+            assert abs(turned.diff) == close(abs(plain.diff))
+    changes = TABLE.with_columns(
+        where=pl.when(at.is_in([0, 1, 100, 101, 160, 161])).then(pl.lit("tiny")).otherwise("where"),
+    ).with_columns(x=pl.when(pl.col("where") == "tiny").then(1.0).otherwise("x"))
+    split = analyze(incr.mean("y", covariate=["x", "flat"]), data=changes, by="where")
+    assert len(split.rows) == 6 and all(row.effect is not None for row in split.rows)
 
 
 def test_a_unit_that_carries_the_fit_is_named_by_its_covariate_and_costs_one_metric():

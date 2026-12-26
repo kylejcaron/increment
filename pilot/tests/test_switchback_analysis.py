@@ -23,6 +23,8 @@ from incr.switchback.estimate import estimate
 from incr.switchback.row import cut
 from scipy import stats
 
+from .warehouse_support import connect
+
 ONE = {"washout": 0, "observe": 1}
 WIDE = {"washout": 1, "observe": 3, "carryover": 1, "burnout": 1}
 KEPT = {5: (2, 3)}  # by the steps of a period, the ones that count; where not named, all do
@@ -279,7 +281,7 @@ def same(one, other):
 
 @pytest.fixture(scope="module")
 def con():
-    return ibis.duckdb.connect()
+    return connect()
 
 
 @pytest.mark.parametrize("name", ["paired", "fixed shared", "coin, two arms"])
@@ -306,7 +308,7 @@ def test_neither_order_nor_library_nor_warehouse_matters(name, con):
         same(found, want)
         assert found.sample_ratio == want.sample_ratio and found.notes == want.notes
     assert check(stored, design=remote) == check(table, design=schedule)
-    assert found.provenance["source"] == f"memory.main.steps ({len(table)} rows)"
+    assert found.provenance["source"] == f"{stored.get_name()} ({len(table)} rows)"
     floating = con.create_table("floating", rows, overwrite=True)  # a sum of one row is that row
     assert numbers(incr.analyze(floating, design=remote, metrics=METRICS)) == numbers(want)
 
@@ -467,7 +469,7 @@ def test_cautions_come_with_the_result():
     assert rests["units"] == result.rows[0].units
     few = scheduled(Paired(shared=False, **ONE))
     result = incr.analyze(panel(few), design=few, metrics=METRICS[:1])
-    assert result.notes[0].details["units"] == 4 and "4 independent units" in repr(result)
+    assert result.notes[0].details["repeats"] == 4 and "4 independent units" in repr(result)
     assert "too narrow" in repr(result)
     many = scheduled(Paired(shared=True, **ONE), cycles=30)
     assert "too narrow" not in repr(incr.analyze(panel(many), design=many, metrics=METRICS[:1]))
@@ -954,7 +956,7 @@ def test_a_log_of_another_warehouse_is_read_and_a_table_in_memory_is_not_one(con
     schedule = scheduled(LAW, cycles=4)
     table = panel(schedule).with_columns(y=pl.col("y").cast(pl.Decimal(12, 3)))
     stored = con.create_table("apart", table, overwrite=True)
-    elsewhere = ibis.duckdb.connect().create_table("log", schedule.to_frame())
+    elsewhere = connect().create_table("log", schedule.to_frame())
     about = {"units": schedule.units, "cycles": 4, "control": "a"}
     apart = Schedule(schedule.law, elsewhere, **about)
     found = [incr.analyze(stored, design=d, metrics=METRICS[:1]) for d in (apart, schedule)]

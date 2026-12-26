@@ -151,15 +151,20 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         left = score = _score(metric, found["average"], known)
         if fitted:
             left, slopes = _fitted(metric, control, found["average"], table, sums)
-            found["variance"] = raised(found["pilot"].variance, len(score) - 1)
-            found["rho"] = _gained(
-                metric, _mean_square(left) / _mean_square(score), len(score), slopes
-            )
-        elif metric.adjusted and np.ptp(x := known[metric.covariates[0]]):
-            x = x - x.mean()
-            left = score - x * (score @ x) / (x @ x)
-        df = _settled(metric, found["average"], score, left)
-        found["pilot"] = replace(found["pilot"], df=df)
+            n, square = len(score), _mean_square(score)
+            found["rho"] = _gained(metric, _mean_square(left) / square, n, slopes)
+            # Of the values, as beside one covariate: a conversion's own would be of its rate.
+            variance = square * n / (n - 1)
+            found["variance"] = raised(variance, n - 1)
+            found["pilot"] = replace(found["pilot"], variance=variance)
+        elif metric.adjusted:
+            x = known[metric.covariates[0]]
+            shared = float(_slope(metric, list(sums.values()), Fraction(found["average"])))
+            bottom = known[metric.denominator].mean() if metric.kind == "ratio" else 1.0
+            left = score - (x - x.mean()) * (shared / bottom)
+        skewness = None if metric.kind == "conversion" else _skewness(left)
+        df = _settled(found["average"], score, left, skewness)
+        found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
     found |= _shares(metric, control, found, summary or table)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
 
@@ -314,7 +319,12 @@ def _mean_square(values: np.ndarray) -> float:
     return float(np.mean(values * values))
 
 
-def _settled(metric: Metric, average: float, score: np.ndarray, left: np.ndarray) -> float:
+def _skewness(left: np.ndarray) -> float:
+    left = left / math.sqrt(_mean_square(left))
+    return round(float(np.mean(left**3)), 9)  # the order of the rows changes the last digits
+
+
+def _settled(average: float, score: np.ndarray, left: np.ndarray, skewness: float | None) -> float:
     """`Pilot.df`, from how much each unit moves the variance over the squared average; `left` is what
     the covariates leave of the scores.
 
@@ -325,10 +335,9 @@ def _settled(metric: Metric, average: float, score: np.ndarray, left: np.ndarray
     left = left / math.sqrt(_mean_square(left))
     spread = float((left * left - 2.0 * score / average).var())
     # Of two values, the one can move the variance as it moves the squared average.
-    found = 2.0 * len(left) / spread if spread > UNIT else math.inf
-    if metric.kind != "conversion":
-        skew = float(np.mean(left**3))
-        found = min(found, len(left) / max(skew * skew, 1e-9))
+    found = 2.0 * len(left) / max(spread, 1e-9)
+    if skewness is not None:
+        found = min(found, len(left) / max(skewness * skewness, 1e-9))
     return max(round(found, 6), 1.0)  # the order of the rows changes the last digits
 
 
@@ -367,11 +376,7 @@ def _unclustered(
             route = " or ".join(f"metric={written(metric, way)}" for way in ways)
             value = metric.covariates[0]
             refuse("missing_values", field="covariate", value=value, route=route)
-        slopes = [slope(every, x, y) for y in range(x)]
-        if None in slopes:
-            _refuse_pilot(metric, "covariate", "the covariate is the same for every unit")
-        shared = sum(weight * Fraction(one) for weight, one in zip(weights, slopes, strict=True))
-        left = _spread(held, [*weights, -shared])
+        left = _spread(held, [*weights, -_slope(metric, every, by)])
         sizes = [
             abs(a * b * _cov(held, i, j))
             for i, a in enumerate(weights)
@@ -381,6 +386,17 @@ def _unclustered(
             left = Fraction(0)  # only rounding is left
         found["rho"] = _gained(metric, float(left / raw), held.n)
     return found
+
+
+def _slope(metric: Metric, arms: Sequence[Moments], by: Fraction) -> Fraction:
+    """The covariate's slope over all arms, for a ratio that of its numerator less `by` times its
+    denominator.
+    """
+    x = len(metric.measured)
+    slopes = [slope(arms, x, y) for y in range(x)]
+    if None in slopes:
+        _refuse_pilot(metric, "covariate", "the covariate is the same for every unit")
+    return Fraction(slopes[0]) - (by * Fraction(slopes[1]) if x > 1 else 0)
 
 
 def _cov(moments: Moments, one: int, other: int) -> Fraction:
@@ -490,4 +506,5 @@ def _positive_denominator(metric: Metric, average: float) -> float:
 def _refuse_pilot(metric: Metric, field: str, reason: str) -> NoReturn:
     """Refuse units that a baseline cannot be read from."""
     route = "a typed baseline, such as incr.Baseline.mean(<mean>, <sd>), or data=<other units>"
-    refuse("out_of_range", field=field, value=metric.name, route=route, reason=reason)
+    value = ", ".join(metric.covariates) if field == "covariate" else metric.name
+    refuse("out_of_range", field=field, value=value, route=route, reason=reason)

@@ -7,8 +7,9 @@ import math
 import incr
 import numpy as np
 import pytest
+from incr.numerics import gap_skewness
 from incr.sequential.boundary import Boundary
-from scipy import integrate, special, stats
+from scipy import integrate, optimize, special, stats
 
 HALVES = {"allocation": {"control": 0.5, "treatment": 0.5}, "scheme": "independent"}
 MEAN = incr.Baseline.mean(10.0, 5.0)
@@ -66,10 +67,16 @@ def test_the_gap_that_is_planned_is_the_one_a_look_tests():
     metric = incr.conversion("y", role="guardrail", better="higher", margin_lift=0.1)
     plan = spec(metric, looks=1, design=incr.Randomized(**uneven))
     found = incr.power(incr.Baseline.conversion(0.2), plan, lift=0.5, n_control=2700)
-    error = math.sqrt(0.3 * 0.7 / 300 + 0.9**2 * 0.2 * 0.8 / 2700)
+    # Rates are skewed, so all of the smaller arm is compared with a part of the larger.
+    compared = found.sequential.expected_units - 300
+    cubes = 0.9 * 0.2 * 0.8 * 0.6 + 0.1 * 0.3 * 0.7 * 0.4
+    skewness = cubes / (0.9 * 0.2 * 0.8 + 0.1 * 0.3 * 0.7) ** 1.5
+    assert compared < 2700
+    assert gap_skewness(skewness, 300, compared) == pytest.approx(0.04, rel=1e-2)
+    error = math.sqrt(0.3 * 0.7 / 300 + 0.9**2 * 0.2 * 0.8 / compared)
     [end] = ends(0.10, 1)
     assert (found.n_treatment, found.n_total) == (300, 3000)
-    assert found.power == pytest.approx(special.ndtr((0.3 - 0.9 * 0.2) / error - end), rel=1e-9)
+    assert found.power == pytest.approx(special.ndtr((0.3 - 0.9 * 0.2) / error - end), rel=1e-4)
 
 
 @pytest.mark.parametrize(("lift", "spread"), [(0.3, 1.3), (-0.03, 1.0)])
@@ -228,6 +235,62 @@ def test_a_size_is_the_first_with_the_power_and_finds_its_lift(case):
     assert found.lift == pytest.approx(lift, abs=2e-3)
     assert found.power == pytest.approx(0.8, abs=1e-9)
     assert size.n_expected < size.n_total
+
+
+def test_skewed_values_in_unequal_arms_need_more_units_and_equal_arms_do_not():
+    """All of the smaller arm, and of the larger what a look compares."""
+    tenth = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
+    uneven = spec(design=incr.Randomized(**tenth))
+    plain, skewed = (incr.Baseline.mean(10.0, 10.0, skewness=one) for one in (0.0, 2.0))
+    few, many = (incr.sample_size(one, uneven, lift=-0.5) for one in (plain, skewed))
+    assert (
+        many.n_total > 1.3 * few.n_total
+        and many.power >= 0.8 > incr.power(skewed, uneven, lift=-0.5, n_control=few.n_control).power
+    )
+    assert many.sequential.expected_units < many.n_total / 2
+    assert not many.notes and many.n_expected < many.n_total
+    assert incr.mde(skewed, uneven, n_control=many.n_control).lift == pytest.approx(0.75, abs=0.05)
+    # A sure finding stops at the first look with 20 treated, after a tenth of all units.
+    still, ten = incr.Baseline.mean(10.0, 0.1, skewness=2.0), spec(looks=10, design=uneven.design)
+    sure = incr.power(still, ten, lift=1.0, n_control=1800)
+    assert (sure.n_treatment, sure.n_expected) == (200, 200)
+    even = [incr.sample_size(one, spec(), lift=-0.5) for one in (plain, skewed)]
+    assert even[0].n_total == even[1].n_total
+
+
+def test_two_looks_at_part_of_an_arm_are_an_integral_over_the_first():
+    """Each look knows one over the variance of its gap, and has the boundary of its own units."""
+    tenth = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
+    base, lift = incr.Baseline.mean(10.0, 10.0, skewness=2.0), 0.5
+    plan = spec(looks=2, design=incr.Randomized(**tenth))
+    found = incr.power(base, plan, lift=lift, n_control=1800)
+    skewness = 2 * (0.9 + 0.1 * 1.5**3) / (0.9 + 0.1 * 1.5**2) ** 1.5  # of both arms together
+    treated = np.array([100, 200])
+    control = [
+        optimize.brentq(lambda m, n=n: gap_skewness(skewness, n, m) - 0.04, n, 9 * n)
+        for n in treated
+    ]
+    units, precise = treated + control, 1 / (1.5**2 / treated + 1 / np.array(control))
+    assert found.sequential.expected_units == round(units[1])
+    squares = (Boundary.tuned(0.05, 1, part).square(0.05) for part in units / units[1])
+    (first, last), z = (math.sqrt(float(one)) for one in squares), lift * np.sqrt(precise)
+    share = precise[0] / precise[1]
+
+    def missed(one):  # inside at the first look, at `one`, and at the last
+        rest = stats.norm(one * math.sqrt(share) + z[1] * (1 - share), math.sqrt(1 - share))
+        return stats.norm(z[0]).pdf(one) * (rest.cdf(last) - rest.cdf(-last))
+
+    inside = integrate.quad(missed, -first, first, epsabs=1e-12)[0]
+    assert found.power == pytest.approx(1 - inside, rel=1e-6)
+
+
+def test_a_plan_says_when_it_cannot_know_the_skewness():
+    tenth = {"allocation": {"control": 0.9, "treatment": 0.1}, "scheme": "independent"}
+    uneven = spec(design=incr.Randomized(**tenth))
+    assert [one.code for one in incr.sample_size(MEAN, uneven, lift=0.1).notes] == [
+        "skewness_unknown"
+    ]
+    assert not incr.sample_size(MEAN, spec(), lift=0.1).notes
 
 
 def test_a_plan_says_what_to_declare():

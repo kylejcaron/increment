@@ -20,7 +20,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | set `margin_lift=` on a conversion that nobody in control has | the difference is shown beside the p-value of the lift: 0 against 2 of 50 reads -1.3 to 11.4 points | the lift is shown, which was tested: no estimate, a lower end of the interval; the difference is in full detail |
 | have a conversion that nobody in control has | the interval of the difference beside the p-value of another test, and the two disagree: 0 against 9 of 200 reads 2.4 to 8.3 points beside p = 0.095 and "inconclusive" | both from one exact test of the difference: 2.0 to 8.4 points, p = 0.002, `higher` |
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
-| have a control average at or below zero, with clusters, in an observational design or in a look with the large-sample method | a lift over a negative base, whose sign contradicts the arm averages: from -10 to -5 reads -50% | no lift; the difference is shown and tested, reason `nonpositive_mean`; in a look, a metric with `margin_lift=` gets no verdict there |
+| have a control average at or below zero, with clusters, in an observational design or in a look with the large-sample method | a lift over a negative base, whose sign contradicts the arm averages: from -10 to -5 reads -50% | no lift; the difference is shown and tested, reason `nonpositive_mean`; in a look, a metric with `margin_lift=` gets no verdict there, and one with `margin_diff=` does |
 | have one arm or one metric with too few units, no spread, a rare category, or a percentile that is not above zero | often the whole call is refused, or every arm loses its row; in an observational design a single unit can give an answer | that row gives its reason, the others stand |
 | read only some of the metrics of a plan | the group the secondaries are selected in shrinks, so their verdicts change | a call answers for the metrics it names |
 | pass decimals as covariates of an observational design | an internal error about a digest | they are numbers |
@@ -91,6 +91,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 |---|---|---|
 | size from a pilot whose covariate served only a second, secondary method | sized as if the covariate decided: 544 units where 1,944 are needed | sized for the test that decides |
 | size a plan with looks and the large-sample method | sized on another scale than the looks test: with 10% treated, 80% power is promised and 63 to 76% given; at equal shares up to three times too large | sized on what the looks test |
+| size a plan with looks, unequal arms and skewed values | the skewness is not known: under a rule that keeps to `alpha`, plans for 80% power gave 25 to 93% | counted: the plan reads the skewness from past users, or takes `skewness=`, and says when it has neither | a promise is kept: 80% or more in 77 simulated plans |
 | size a secondary metric | sized at `fdr` divided by the number of secondaries, though no row is judged above `alpha`: 1,244 per arm where 1,579 are needed | sized at the level it is judged at |
 | size from a pilot in which half of the users have no value, with `missing="skip"` | counts only users with a value but says users to enroll: 53% power where 80% is promised | `eligible` is read from the pilot, and all users are counted |
 | ask for the smallest lift of a conversion at some sizes: 12,000 to 14,000 per arm at a rate of 6%, 80,000 at 1%, 3,000 at 50% | refused, though the power at the same sizes is given | answered wherever a power is; where both answer, the lifts agree to seven digits |
@@ -148,7 +149,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | You | Today | Here |
 |---|---|---|
 | compare overlapping experiments with small treated groups | each group's own spread, which is too small by chance in some: false alarms were 0.12 for one pair and 0.50 for a scan of ten experiments, where 0.05 is promised | at least the average spread of the groups; intervals up to a tenth wider |
-| read the launch decision of three or more overlapping experiments, or of a `compare=` without `both` | `not_requested` | `not_evaluated`, `incomplete_scope` (no primary's `both` is tested to judge); no `launching both` line |
+| read the launch decision of three or more overlapping experiments, or of a `compare=` without `both` | `not_requested` | `not_evaluated`, `incomplete_scope` (no primary's or guardrail's `both` is tested to judge); no `launching both` line |
 
 ### Switchbacks
 
@@ -264,7 +265,9 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | Today | Here | Why |
 |---|---|---|---|
-| have skewed data and arms of unequal size, with the large-sample method | a verdict | no interval and no verdict until there are enough units, reason `skewed_for_looks`; a note says how many | false alarms of 6 to 16% |
+| have skewed data and arms of unequal size, with the large-sample method | a verdict on all units | a verdict on all of the smaller arm and a part of the larger one, spread evenly over its arrival; the row counts the units compared, and the note `skewed_for_looks` says why | false alarms of 5 to 45% on skewed values, now at most 5%; a true change is seen later |
+| have an arm whose units all have one value, as when a metric dies | no verdict at any look; with a covariate, an interval from the covariate's spread alone | a verdict, with the other arm's spread in place of the missing one, and the note `no_spread` | the worst crash must not be the one that is not told |
+| set `margin_diff=` with the large-sample method | refused | works, also where control's average is zero or below | a guardrail on a balance had no way |
 | have a conversion beside other metrics in a large-sample plan | one method for the whole plan | `method="exact"` on the conversion tests it by its counts | rare events |
 | look at an encouragement with a covariate, or at a table by unit and day | refused | works | |
 | change a value that an earlier look used | refused, with the unit and what changed | refused, with the first and last of the 1,000 units it is among | a saved look is a thousand times smaller |

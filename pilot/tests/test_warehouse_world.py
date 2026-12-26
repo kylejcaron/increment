@@ -9,13 +9,14 @@ import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-import ibis
 import incr
 import numpy as np
 import polars as pl
 import pytest
 from ibis import _
 from incr import measure
+
+from .warehouse_support import connect
 
 DAY = timedelta(days=1)
 START, END = date(2025, 3, 3), date(2025, 3, 8)
@@ -244,7 +245,7 @@ def expected(world: World) -> dict[int, dict]:
 
 @pytest.fixture(scope="module")
 def con():
-    return ibis.duckdb.connect()
+    return connect()
 
 
 @pytest.mark.parametrize("seed", range(6))

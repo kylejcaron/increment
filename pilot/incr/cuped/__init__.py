@@ -122,25 +122,26 @@ def _fitted(
             at = arms.index(key.arm)
             found.append(compare.apart(key, partial(_cell, key, metric, model, held, at)))
     if model.filled:
-        found = _noted(found, _filled(about, model.filled))
+        segments = [] if about.segment is None else [about.segment]
+        found = _noted(found, _filled(about, model.filled, segments))
     if not used.dropped:
         return found
     message = f"{', '.join(map(repr, used.dropped))} adjusts nothing: every unit has the same value"
     return _noted(found, note_on(about, "constant_covariate", message, covariates=used.dropped))
 
 
-def _filled(about: Key, names: list[str], **details: object) -> Note:
+def _filled(about: Key, names: list[str], segments: list[str]) -> Note:
     """What became of gaps that too few units have for an effect of their own."""
     message = (
-        f"too few units lack {', '.join(map(repr, names))} for the gap to be a covariate of its "
-        "own: they have the average, or a category's most common level"
+        f"too few units, of all or of one arm, lack {', '.join(map(repr, names))} for the gap to be "
+        "a covariate of its own: they have the average, or a category's most common level"
     )
-    return note_on(about, "covariate_filled", message, covariates=names, **details)
+    return note_on(about, "covariate_gap_filled", message, covariates=names, segments=segments)
 
 
 def _filled_once(cells: list[Cell]) -> list[Cell]:
     """The cells with one note on such gaps for all segments."""
-    notes = [note for cell in cells for note in cell.notes if note.code == "covariate_filled"]
+    notes = [note for cell in cells for note in cell.notes if note.code == "covariate_gap_filled"]
     if len(notes) < 2:
         return cells
     names = list(dict.fromkeys(name for note in notes for name in note.details["covariates"]))
@@ -149,7 +150,7 @@ def _filled_once(cells: list[Cell]) -> list[Cell]:
         for cell in cells
     ]
     segments = [note.segment for note in notes]
-    return _noted(others, _filled(Key(notes[0].metric, None), names, segments=segments))
+    return _noted(others, _filled(Key(notes[0].metric, None), names, segments))
 
 
 def _regression(
@@ -256,12 +257,14 @@ def _cell(key: Key, metric: Metric, model: Regression, sums: list[Moments], at: 
         extra={"covariate_columns": model.q.shape[1], "max_leverage": float(model.leverage.max())},
     )
     cell = Cell(key, partial(_row, known, log, diff))
-    differs = model.imbalance(0, at)
-    if differs is None or differs["p_value"] >= compare.UNBALANCED:
+    chance = model.imbalance(0, at)
+    if chance is None or chance >= compare.UNBALANCED:
         return cell
     names = list(metric.covariates)
     message = f"{', '.join(map(repr, names))}: at least one {compare.DIFFERS}"
-    note = note_on(key, "covariate_imbalance", message, covariates=names, **differs)
+    # One test of all of them together, so no one difference.
+    details = {"covariates": names, "difference": None, "se": None, "p_value": chance}
+    note = note_on(key, "covariate_imbalance", message, **details)
     return replace(cell, notes=(note,))
 
 

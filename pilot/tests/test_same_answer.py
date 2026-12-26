@@ -17,6 +17,8 @@ import numpy as np
 import polars as pl
 import pytest
 
+from .warehouse_support import connect
+
 N = 160
 DAY = date(2025, 1, 1)
 
@@ -85,6 +87,21 @@ FAULTS = {
     "two for uptake": Fault(_with("took", 2)),
     "words for uptake": Fault(_with("took", "yes")),
     "no rows": Fault(SOUND[:0]),
+    # Not faults, but tables that a rule for a common one can get wrong.
+    "two units": Fault(SOUND[:2]),
+    "two units in each arm": Fault(SOUND[:4]),
+    "one arm": Fault(SOUND.filter(arm="c")),
+    "every value the same": Fault(SOUND.with_columns(y=pl.lit(3.0), w=pl.lit(1.0), hit=pl.lit(1))),
+    "nobody took it up": Fault(SOUND.with_columns(took=pl.lit(0))),
+    "one covariate for all": Fault(SOUND.with_columns(past=pl.lit(3.0))),
+    "truth values": Fault(
+        SOUND.with_columns(pl.col("hit", "took").cast(pl.Boolean), y=pl.col("y") > 14.0)
+    ),
+    "decimals": Fault(SOUND.with_columns(pl.col("y", "w", "past").cast(pl.Decimal(12, 2)))),
+    "values without a type": Fault(
+        SOUND.with_columns(pl.lit(None).alias(one) for one in MEASURED), skip=True
+    ),
+    "a covariate without a type": Fault(SOUND.with_columns(past=pl.lit(None))),
 }
 
 
@@ -122,9 +139,16 @@ CALL = {"arm": "arm", "control": "c", "unit": "user", "exposed": "since"}
 
 @pytest.fixture(scope="module")
 def con():
-    con = ibis.duckdb.connect()
+    con = connect()
     yield con
     con.disconnect()
+
+
+def _stored(con: object, name: str, table: pl.DataFrame) -> object:
+    """The table in the warehouse; a column without a type is one of its query, as no table has it."""
+    untyped = [one.name for one in table if one.dtype == pl.Null]
+    con.create_table(name, table.drop(untyped).to_arrow(), overwrite=True)
+    return con.table(name).mutate(**{one: ibis.null() for one in untyped})
 
 
 def _log(con: object, name: str, table: pl.DataFrame) -> incr.Exposures:
@@ -134,13 +158,11 @@ def _log(con: object, name: str, table: pl.DataFrame) -> incr.Exposures:
     # The table goes on after the last day that counts, so every day of it is over.
     after = pl.DataFrame({"user": [-1], "at": [datetime(2025, 1, 9)]})
     events = pl.concat([events, after], how="diagonal")
-    if name == "no value at all":  # nobody has a value where the events have not been loaded
+    if FAULTS[name].skip:  # nobody has a value where the events have not been loaded
         events = events[:0]
-    con.create_table("events", events.to_arrow(), overwrite=True)
-    con.create_table("log", table.drop(MEASURED).to_arrow(), overwrite=True)
-    source = incr.measure.Events(con.table("events"), time="at")
+    source = incr.measure.Events(_stored(con, "events", events), time="at")
     return incr.Exposures(
-        con.table("log"),
+        _stored(con, "log", table.drop(MEASURED)),
         unit="user",
         arm="arm",
         exposed="since",
@@ -185,14 +207,14 @@ def differences(con: object, name: str, pairs: list[tuple[str, str]]) -> list[st
     """Where the two sources in a warehouse do not answer as the dataframe does."""
     fault, found = FAULTS[name], []
     more = {"missing": "skip"} if fault.skip else {}
-    con.create_table("units", fault.table.to_arrow(), overwrite=True)
+    units = _stored(con, "units", fault.table)
     try:
         log, broken = _log(con, name, fault.table), None
     except incr.IncrError as refused:  # a measure is checked when it is made
         log, broken = None, refused.code
     for metric, design in pairs:
         call = CALL | DESIGNS[design] | {"metrics": [METRICS[metric](**more)]}
-        stored = answered(lambda: con.table("units"), call)
+        stored = answered(lambda: units, call)
         of_log = of_frame(name, metric, design, log=True)
         if of_log == "unsupported" and broken:
             continue

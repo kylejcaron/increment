@@ -262,7 +262,7 @@ def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -
         number = name in table.numbers
         gone = np.isnan(table.numbers[name]) if number else missing(table.frame[name])
         if gone.any():
-            gone &= ~np.isnan(table.columns(metric)[metric.outcome])
+            gone = gone & ~np.isnan(table.columns(metric)[metric.outcome])
         if gone.any():
             route = gap_routes(metric, spec, category=not number, summed=summed)
             _refuse_missing("covariate", name, gone, route)

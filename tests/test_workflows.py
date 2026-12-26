@@ -8,6 +8,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -794,6 +795,34 @@ def test_a_change_to_todays_package_runs_the_comparisons_where_they_are(
         timeout=30,
     )
     assert output.read_text().split() == [f"required={required}", f"only={only}"]
+
+
+def test_the_rebuilt_package_reads_the_postgresql_that_its_job_starts() -> None:
+    job = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["pilot"]
+    runs = [step.get("run", "") for step in job["steps"]]
+    (at,) = (i for i, run in enumerate(runs) if "make test-pilot-postgres" in run)
+    step, server = job["steps"][at], job["services"]["postgres"]
+    url = urlsplit(step["env"]["INCR_TEST_POSTGRES"])
+
+    assert (url.username, url.password) == ("postgres", server["env"]["POSTGRES_PASSWORD"])
+    assert (url.hostname, url.path) == ("localhost", f"/{server['env']['POSTGRES_DB']}")
+    assert f"{url.port}:5432" in server["ports"]
+    assert "matrix.python-version == '3.12'" in step["if"]
+    assert any("make test-pilot TIER" in run for run in runs[:at])
+
+
+@pytest.mark.integration
+def test_the_postgresql_run_is_refused_without_a_server() -> None:
+    """Without one the same files would pass on DuckDB, and nothing would say so."""
+    ran = subprocess.run(
+        ["make", "test-pilot-postgres"],
+        env={k: v for k, v in os.environ.items() if k != "INCR_TEST_POSTGRES"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert ran.returncode != 0
+    assert "usage: make test-pilot-postgres INCR_TEST_POSTGRES=" in ran.stdout
 
 
 def _makefile_recipes() -> dict[str, str]:

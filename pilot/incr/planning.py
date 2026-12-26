@@ -48,6 +48,7 @@ class Others(TypedDict, total=False):
     cluster_size: float  # mean assigned units in a cluster, when whole clusters are assigned
     icc: float  # the correlation of two units of a cluster; it goes with `cluster_size`
     cluster_size_cv: float  # the standard deviation of the cluster sizes over their mean
+    skewness: float  # of the units' values, for looks at arms of unequal size
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -68,6 +69,8 @@ class Baseline:
     icc: float | None = None
     cluster_size_cv: float = 0.0
     clusters_eligible: float | None = None  # of the clusters, those with an eligible unit
+    skewness: float | None = None
+    # of what a unit adds to the average, after the covariates; None: not known
     pilot: Pilot | None = None  # the units it was read from; None: typed
 
     def __post_init__(self) -> None:
@@ -82,6 +85,7 @@ class Baseline:
         self._share("eligible", above=0.0)
         self._share("absorbed", below=1.0)
         self._check_clusters()
+        self._check_skewness()
 
     def _share(self, name: str, *, above: float | None = None, below: float | None = None) -> None:
         """Keep a share as a float, refused outside its range: from 0 to 1 but for open ends."""
@@ -144,6 +148,20 @@ class Baseline:
             refuse(
                 "out_of_range", field="clusters_eligible", value=value, route=route, reason=reason
             )
+
+    def _check_skewness(self) -> None:
+        """Any number, where a plan can use it: not for a rate, nor for whole clusters."""
+        if self.skewness is None:
+            return
+        reasons = {
+            "the skewness of a conversion follows from its rate": self.kind == "conversion",
+            "looks take no whole clusters, and nothing else needs it": self.cluster_size
+            is not None,
+        }
+        for reason in (reason for reason, holds in reasons.items() if holds):
+            value, route = self.skewness, "without skewness="
+            refuse("conflicting_option", field="skewness", value=value, route=route, reason=reason)
+        keep(self, skewness=check_number("skewness", self.skewness))
 
     def __repr__(self) -> str:
         """What describes the metric, in the words it can be typed with, and what else applies."""

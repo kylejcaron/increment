@@ -429,8 +429,8 @@ def _moved(metric: Metric, sums: Mapping[Slice, Moments], *, clustered: bool) ->
     if not said:
         return []
     details = {"cap": metric.cap, "floor": metric.floor, **counts, "p_value": p}
-    if None not in held:
-        details["segments"] = {segment: _moved_by_arm(pairs) for segment, pairs in held.items()}
+    split = {segment: pairs for segment, pairs in held.items() if segment is not None}
+    details["segments"] = {segment: _moved_by_arm(pairs) for segment, pairs in split.items()}
     message = f"{' and '.join(said)}: the effect is on the limited values"
     return [Note("values_limited", message, metric.name, details=details)]
 

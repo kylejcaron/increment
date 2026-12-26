@@ -4,13 +4,14 @@ import math
 import pickle
 from itertools import product
 
-import ibis
 import incr
 import numpy as np
 import polars as pl
 import pytest
 from incr import overlap
 from scipy import optimize, stats
+
+from .warehouse_support import connect
 
 ARMS = {"arms": ["checkout", "banner"], "controls": ["old", False]}
 SHARES = [{"old": 0.4, "new": 0.6}, {False: 3, True: 1}]
@@ -285,9 +286,8 @@ def test_launching_both():
     assert decided([gain, tight]) == ("block", ("guardrail_worse",))
     flipped = incr.mean("orders", role="primary", better="lower")
     assert decided([flipped]) == ("block", ("primary_worse",))
-    none = "not_evaluated", ("primary_unavailable",)
     assert decided([gain], compare=["interaction"]) == ("not_evaluated", ("incomplete_scope",))
-    assert decided([ORDERS]) == none
+    assert decided([ORDERS]) == ("not_evaluated", ("incomplete_scope",))
     small = units(values | {(1, 1): spread(29, 14.0)})
     assert decided([gain], small)[0] == "not_evaluated"
     assert decided([gain], allocations=None) == ("not_evaluated", ("allocation_not_declared",))
@@ -326,6 +326,14 @@ def test_no_launch_decision_without_both():
     two = analyze(metrics=[primary_orders], compare=["interaction"])
     assert two.decision.reasons == ("incomplete_scope",)
     assert "launching both" not in repr(two)
+    guardrail = incr.mean("y", role="guardrail", better="lower", margin_diff=2.0)
+    alone = overlap.analyze(table, arms=["a", "b", "c"], controls=["x"] * 3, metrics=[guardrail])
+    assert alone.decision.reasons == ("incomplete_scope",)
+    assert "launching both" not in repr(alone)
+    lone = units({group: [10.0 + group[0]] for group in GROUPS})  # one unit per group
+    small = analyze(lone, metrics=[primary_orders], compare=["interaction"])
+    assert small.decision.reasons == ("incomplete_scope",)
+    assert "launching both" not in repr(small)
 
 
 def test_the_print_says_what_a_reader_may_miss():
@@ -364,7 +372,7 @@ def test_who_is_counted_and_what_does_not_matter():
     far = TABLE.with_columns((pl.col("orders") * 1024).round() / 1024)
     near, far = analyze(far).rows[-1], analyze(far.with_columns(pl.col("orders") + 1e12)).rows[-1]
     assert (far.effect, far.se) == pytest.approx((near.effect, near.se), rel=1e-9)
-    stored = ibis.duckdb.connect().create_table("units", TABLE.to_arrow())
+    stored = connect().create_table("units", TABLE.to_arrow())
     row = analyze(stored, delivered=["checkout", None]).rows[-1]
     assert (row.effect, row.effect_lower) == pytest.approx(
         (same.effect, same.effect_lower), rel=1e-9

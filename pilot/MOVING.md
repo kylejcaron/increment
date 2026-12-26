@@ -28,7 +28,7 @@ Files do not move: a result, a plan, an artifact or a store saved by today's pac
 | `RunResult`, `render` | `incr.Result`, `print(result)` |
 | `Runnable`, `runnable` | `incr.Spec(...)` refuses what cannot run, before there is data |
 | `EvidenceProvider` | not carried; reduce your source to `incr.Summary.from_stats` |
-| `__version__` | `incr.__version__`, `"unreleased"` from a checkout; `result.provenance["release"]` says which release made a result |
+| `__version__` | `incr.__version__`, of an editable install too, and `"unreleased"` from a checkout that is not installed; `result.provenance["release"]` says which release made a result |
 | `UnverifiedWarehouseWarning` | not carried |
 
 **`increment.estimators`, `increment.power`**

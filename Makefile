@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := install
-.PHONY: install fmt lint audit-verbosity complexity complexity-diff typecheck typecheck-sync test test-unit test-integration-fast test-tier test-pilot test-pilot-today test-fast test-slow test-exhaustive test-parameter-recovery test-numerical-certification test-scientific test-all test-versions test-examples test-doc-snippets prek check ci-local sim demo examples test-changed test-affected check-items mutate selection-map benchmark
+.PHONY: install fmt lint audit-verbosity complexity complexity-diff typecheck typecheck-sync test test-unit test-integration-fast test-tier test-pilot test-pilot-postgres test-pilot-today test-fast test-slow test-exhaustive test-parameter-recovery test-numerical-certification test-scientific test-all test-versions test-examples test-doc-snippets prek check ci-local sim demo examples test-changed test-affected check-items mutate selection-map benchmark
 
 BENCHMARK_BASELINE ?=
 benchmark:
@@ -79,13 +79,19 @@ test-tier:
 	$(SLOT) $(PYTEST) --benchmark-skip -m '$(TIER_MARKER)' $(if $(filter unit fast integration-fast,$(TIER)),-x) -q $(PYTEST_XDIST_ARGS) $(UNIT_CPU_ARGS) $(PYTEST_ARGS) $(SHARD_ARGS)
 # The rebuilt package, from its own folder. An installed `increment` can still be imported here; CI
 # moves `increment/` away first, so a lasting test that imports it fails there.
-PILOT_PYTEST = uv run --directory pilot --extra demo --extra tables --extra dashboard pytest
+PILOT_RUN = uv run --directory pilot --extra demo --extra tables --extra dashboard
+PILOT_PYTEST = $(PILOT_RUN) pytest
+# The files whose warehouse is DuckDB, or the PostgreSQL that INCR_TEST_POSTGRES names.
+PILOT_WAREHOUSE = $(shell cd pilot && grep -l warehouse_support tests/test_*.py)
 # The only tests that may import today's package. They live on the branch `pilot/core`, not on main;
 # where one of them is present, all must be.
 PILOT_TODAY = tests/test_plain_reference.py tests/test_plain_random.py tests/test_switchback_random.py
 test-pilot: TIER = fast
 test-pilot:
 	$(SLOT) $(PILOT_PYTEST) $(addprefix --ignore=,$(PILOT_TODAY)) -m '$(TIER_MARKER)' -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
+test-pilot-postgres:
+	@test -n "$(INCR_TEST_POSTGRES)" || { echo 'usage: make test-pilot-postgres INCR_TEST_POSTGRES=<url>'; exit 2; }
+	$(SLOT) $(PILOT_RUN) --group warehouse-backends pytest $(PILOT_WAREHOUSE) -m "" -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
 test-pilot-today:
 ifeq ($(wildcard $(addprefix pilot/,$(PILOT_TODAY))),)
 	@echo "No comparisons with today's package here; they are on the branch pilot/core."

@@ -12,11 +12,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
-import ibis
 import incr
 import polars as pl
 import pytest
 from incr.dashboard import charts, text
+
+from .warehouse_support import connect
 
 HALVES = incr.Randomized(allocation={"old": 0.5, "new": 0.5}, scheme="independent")
 START = date(2025, 3, 1)
@@ -483,7 +484,7 @@ def test_results_alone_are_drawn_and_the_page_says_what_it_lacks():
 
 def logged(users: pl.DataFrame, **given: object) -> incr.Exposures:
     """The units of a table as an exposure log, their spend as events an hour later."""
-    con = ibis.duckdb.connect()
+    con = connect()
     users = users.with_columns(at=pl.col("at").cast(pl.Datetime))
     con.create_table("users", users.to_arrow())
     orders = users.select("id", pl.col("at") + timedelta(hours=1), amount="spend")

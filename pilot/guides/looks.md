@@ -36,7 +36,11 @@ primary_inconclusive: a primary is not shown to differ, or to stay within its ma
 | `"exact"` | conversions | at every look, however few the users; it needs [far more of them](planning.md) to find the same lift |
 | `"asymptotic"` | means, ratios, conversions, covariates; one treatment arm | from 20 users in each arm at `alpha=0.05`, 40 at 0.005 and so on; before that there is no verdict |
 
-**`"asymptotic"` wants equal arms when values are skewed.** With equal arms it raised a false alarm in at most 4.5% of simulated experiments at `alpha=0.05`. With a 20/80 split and revenue-like values it was up to 15%. So such a row gives no verdict, with the reason `skewed_for_looks`, until there are enough users; its note says about how many. For lognormal values at 20/80 that withheld 91% of the looks at the first 5,000 users. Equal arms never wait, and neither does a conversion with its own `method="exact"`, as in `incr.conversion("purchased", method="exact")`.
+**`"asymptotic"` is quickest with equal arms when values are skewed.** From 20 users in each arm it raised a false alarm in at most 5% of simulated experiments at `alpha=0.05`, whatever the split. With skewed values in unequal arms it gets there by leaving part of the larger arm out, spread evenly over its arrival; the row counts the users compared, and the note `skewed_for_looks` says how many and why. So the verdict comes later. Half the experiments had seen an exponential metric halve by user 510 in a 10% canary, and by user 1,030 in a 5% one; a revenue that is zero for 90% of users, halved in a 5% canary, was seen within 5,000 users in 7 of 100 runs. For "did it break", add `incr.conversion("purchased", method="exact")`: it compares everyone.
+
+**A metric that dies** in one arm, zero for everybody, shows no spread there. The other arm's stands in for it, with the note `no_spread`: revenue gone from a 10% canary was seen in half the experiments by user 300 for exponential values, and by user 3,500 where 90% are zero anyway.
+
+**A guardrail on a metric that can be zero or below**, such as a balance, takes `margin_diff=`, in the metric's units: no lift can be given there.
 
 **Each look passes everyone so far, complete days only,** with outcomes that no longer change. If an earlier user is gone or has another value, or someone came between them, the look is refused:
 

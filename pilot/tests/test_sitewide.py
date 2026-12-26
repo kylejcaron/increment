@@ -6,7 +6,6 @@ import math
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-import ibis
 import incr
 import numpy as np
 import polars as pl
@@ -14,6 +13,8 @@ import pytest
 from ibis import _
 from incr import measure
 from incr.sitewide import ASSUMED, impact
+
+from .warehouse_support import connect
 
 T4 = 2.7764451051977987  # Student's t at 4 degrees of freedom, 2.5% beyond it
 RNG = np.random.default_rng(17)
@@ -209,7 +210,7 @@ VIEWS = LOG.select("id", at=pl.col("at") + pl.duration(hours=pl.int_range(60) % 
 
 @pytest.fixture(scope="module")
 def con():
-    con = ibis.duckdb.connect()
+    con = connect()
     # A feed that goes on: what a table holds of its last day may be a part of it.
     late = pl.DataFrame({"id": ["x"], "at": [datetime(2025, 3, 25)]})
     held = {"log": LOG, "events": EVENTS}
@@ -329,11 +330,16 @@ def test_a_total_reads_truth_values_and_passes_over_gaps_on_other_days(con):
 
 def test_an_events_table_without_a_row_has_no_day_that_is_over(con):
     empty = measure.Events(con.table("events").filter(_.v > 1e9), time="at")
-    data = exposures(con, measures={"v": measure.total(empty, "v"), "n": measure.count(empty)})
-    for metric in (incr.mean("v"), incr.ratio("v", "n")):
-        with pytest.raises(incr.IncrError) as caught:
-            impact(data, control="a", metrics=[metric])
-        assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
+    full = measure.Events(con.table("events"), time="at")
+    metrics = (incr.mean("v"), incr.ratio("v", "n"), incr.ratio("n", "v"))
+    # A day that the other table does not reach either has a note of its own to write.
+    for other, through in ((empty, "2025-03-20"), (full, "2025-03-20"), (full, "2026-01-01")):
+        measures = {"v": measure.total(empty, "v"), "n": measure.count(other)}
+        data = exposures(con, measures=measures, observed_through=through)
+        for metric in metrics:
+            with pytest.raises(incr.IncrError) as caught:
+                impact(data, control="a", metrics=[metric])
+            assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
 
 
 def test_units_without_a_value_are_left_out_and_told(con):

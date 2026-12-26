@@ -719,16 +719,20 @@ class _Exposed(_UnitStatement):
             table, events = name_of(self.found.sources[at].table), int(fact[f"held_{at}"])
             message = f"none of the {events:,} events in {table!r} belongs to an enrolled unit: a "
             message += "wrong id column, a filter, or an experiment too young to have events"
-            found.append(Note("no_events", message, details={"table": table, "events": events}))
+            details = {"table": table, "measure": None, "events": events}
+            found.append(Note("no_events", message, details=details))
         for name, measure in self.found.windows.items():
             if self.found.source(measure) in others:
                 continue
             if not self.total(f"events_{name}"):
-                empty = fact[f"last_{self.found.source(measure)}"] is None
+                at = self.found.source(measure)
+                empty = fact[f"last_{at}"] is None
+                table = name_of(self.found.sources[at].table)
                 message = f"no event of {name!r} falls into its days for any unit"
                 if empty:
                     message = f"the events table of {name!r} has no rows, so no day of it is over"
-                found.append(Note("no_events", message, details={"measure": name}))
+                details = {"table": table, "measure": name, "events": 0}
+                found.append(Note("no_events", message, details=details))
             if measure.missing == "skip" and (events := int(self.total(f"skipped_{name}"))):
                 message = f"{events:,} events without {measure.column!r} are left out of {name!r}"
                 details = {"measure": name, "column": measure.column, "events": events}
@@ -761,7 +765,7 @@ class _Exposed(_UnitStatement):
                 for one in outcomes
                 if said.observed_through != LATEST and fact["last_day"]
             ]
-            if last and ends and edge < max(ends):
+            if last and edge and ends and edge < max(ends):
                 message = (
                     f"the last event in {name!r} is of {last}, so its days count up to {edge} "
                 )

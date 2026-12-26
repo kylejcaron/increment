@@ -21,6 +21,8 @@ from incr.errors import IncrError
 from incr.result import ResultRow
 from incr.warehouse.api import units as fetch_units
 
+from .warehouse_support import connect
+
 RNG = np.random.default_rng(5)
 N = 480
 ARM = np.where(RNG.random(N) < 0.45, "a", np.where(RNG.random(N) < 0.6, "b", "c"))
@@ -65,7 +67,7 @@ DAYS = pl.concat(
 
 @pytest.fixture(scope="module")
 def con():
-    con = ibis.duckdb.connect()
+    con = connect()
     con.create_table("users", USERS.to_arrow())
     con.create_table("days", DAYS.to_arrow())
     con.create_table("log", LOG.to_arrow())
@@ -578,10 +580,12 @@ def test_a_total_of_many_rows_is_the_correctly_rounded_one(con):
     at = datetime(2025, 3, 3)
     log = pl.DataFrame({"user": ["u0"], "arm": ["a"], "at": [at]}).to_arrow()
     log = con.create_table("one_unit", log, overwrite=True)
-    query = "SELECT 'u0' AS \"user\", TIMESTAMP '2025-03-03 01:00:00' AS ts, 0.1::DOUBLE AS amount"
-    events = measure.Events(con.sql(f"{query} FROM range(1000000)"), time="ts")
+    query = "SELECT 'u0' AS \"user\", TIMESTAMP '2025-03-03 01:00:00' AS ts"
+    query += ", CAST(0.1 AS DOUBLE PRECISION) AS amount FROM generate_series(1, 1000000)"
+    events = measure.Events(con.sql(query), time="ts")
     data = exposures((log, events), {"x": measure.total(events, "amount")}, observed_through=START)
-    assert data.units().to_polars()["x"].to_list() == [100_000.0]
+    exact = 0.0 if con.name == "duckdb" else 1e-10  # others have a plain sum only
+    assert data.units().to_polars()["x"].to_list() == [pytest.approx(100_000.0, rel=exact, abs=0)]
 
 
 @pytest.mark.parametrize("trend", [None, "cumulative", "completed"])
@@ -970,7 +974,7 @@ def test_events_of_nobody_enrolled_are_told_and_ids_of_another_type_refused(con,
         found = incr.analyze(data, control="a", metrics=metrics, trend=trend)
         assert {row.control for row in found.rows if row.metric == "ever"} == {0.0}
         (note,) = (note for note in found.notes if note.code == "no_events")
-        assert note.details == {"table": "foreign", "events": len(EVENTS)}
+        assert note.details == {"table": "foreign", "measure": None, "events": len(EVENTS)}
     numbered = EVENTS.with_columns(user=pl.int_range(pl.len()))
     numbered = con.create_table("numbered", numbered.to_arrow(), overwrite=True)
     with pytest.raises(IncrError) as caught:
@@ -1063,12 +1067,15 @@ def test_a_spec_may_repeat_the_columns_an_exposures_names(metric, more, logs):
     assert_same(incr.analyze(data, repeated), incr.analyze(data, spec))
 
 
-def few(con, name: str, amounts: list, **given: object) -> dict[str, object]:
+def few(
+    con, name: str, amounts: list, kind: object = pl.Float64, **given: object
+) -> dict[str, object]:
     """The measures of one user in each arm, whose events of one day have these amounts."""
     users = pl.DataFrame({"user": ["x", "y"], "at": [datetime(2025, 3, 3)] * 2, "arm": ["a", "b"]})
     rows = [("x", datetime(2025, 3, 3, 1 + k), one) for k, one in enumerate(amounts)]
     rows += [("nobody", datetime(2025, 3, 12), None)]
-    table = pl.DataFrame(rows, schema=["user", "at", "amount"], orient="row")
+    columns = {"user": pl.String, "at": pl.Datetime, "amount": kind}
+    table = pl.DataFrame(rows, schema=columns, orient="row")
     log = con.create_table(f"{name}_users", users.to_arrow(), overwrite=True)
     events = measure.Events(con.create_table(name, table.to_arrow(), overwrite=True), time="at")
     kinds = ("total", "count", "occurred", "distinct", "average", "max", "min")
@@ -1099,6 +1106,65 @@ def test_different_words_have_no_zero(logs):
     with pytest.raises(IncrError) as caught:
         measure.distinct(logs[1], "kind", missing="zero")
     assert (caught.value.code, caught.value.field) == ("invalid_option", "missing")
+    empty = measure.Events(logs[1].table.mutate(kind=_.kind.nullif("paid")), time="ts")
+    for kind in (measure.distinct, measure.count, measure.occurred):
+        with pytest.raises(IncrError) as caught:  # the way out is one that is taken
+            data = exposures(logs, {"n": kind(empty, column="kind")})
+            incr.analyze(data, control="a", metrics=[incr.mean("n")])
+        assert caught.value.code == "missing_values" and "skip" in caught.value.route
+        assert ("zero" in caught.value.route) == (kind is not measure.distinct)
+
+
+@pytest.mark.parametrize("missing", ["zero", "skip"])
+@pytest.mark.parametrize("amounts", [[True, None, False], [True, None], [None, None]])
+def test_a_truth_value_is_a_number_to_every_measure(amounts, missing, con):
+    numbers = [None if one is None else float(one) for one in amounts]
+    read = few(con, "flags", amounts, kind=pl.Boolean, missing=missing)
+    assert read == few(con, "numbers", numbers, missing=missing)
+
+
+def test_a_column_without_a_type_is_an_empty_one(con):
+    con.create_table("one_user", LOG[:1].to_arrow(), overwrite=True)
+    events = measure.Events(con.table("one_user").mutate(amount=ibis.null()), time="at")
+    kinds = ("total", "count", "occurred", "distinct", "average", "max", "min")
+    for missing in ("zero", "skip"):
+        measures = {
+            kind: getattr(measure, kind)(events, column="amount", missing=missing, pre_days=30)
+            for kind in kinds
+        }
+        day = LOG["at"][0].date() + DAY
+        log = con.table("one_user").mutate(at=_["at"] + ibis.interval(days=1))
+        data = exposures((log, None), measures, start=day, end=day, observed_through="latest_event")
+        (row,) = data.units().select(*kinds).to_pyarrow().to_pylist()
+        read = float(missing == "zero")
+        assert row == dict.fromkeys(kinds, 0.0) | {
+            "count": read, "occurred": read, "distinct": read,
+            "average": 0.0 if read else None,
+        }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        lambda events: measure.total(events, "amount", missing="skip"),
+        lambda events: measure.count(events),
+        lambda events: measure.latest(events, "amount"),
+        lambda events: measure.occurred(events, days=3),
+        lambda events: measure.occurred(events, band=(1, 3)),
+        lambda events: measure.occurred(events, pre_days=3),
+    ],
+    ids=["total", "count", "latest", "days", "band", "before"],
+)
+def test_uptake_is_measured_as_whether_it_ever_occurred(made, logs):
+    """No other measure says when, and the days are the design's."""
+    data = exposures(logs, {"n": measure.count(logs[1]), "took": made(logs[1])})
+    spec = incr.Spec(
+        control="a", metrics=[incr.mean("n")], design=incr.Encouragement(uptake="took")
+    )
+    for ask in (incr.analyze, incr.summarize, lambda data, spec: data.units(spec)):
+        with pytest.raises(IncrError) as caught:
+            ask(data, spec)
+        assert (caught.value.code, caught.value.field) == ("invalid_option", "uptake")
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -1426,9 +1492,9 @@ def test_a_file_that_is_a_table_may_be_read(reader, tmp_path, con):
     assert incr.warehouse.load(written(tmp_path, text), con).experiments == ("checkout",)
 
 
-def test_sql_for_a_warehouse_that_nobody_can_parse_is_refused(tmp_path):
+def test_sql_for_a_warehouse_that_nobody_can_parse_is_refused(tmp_path, con):
     ours = {"name": "mystery", "dialect": None}
-    stranger = type("Stranger", (ibis.backends.duckdb.Backend,), ours)()
+    stranger = type("Stranger", (type(con),), ours)()
     with pytest.raises(IncrError, match="mystery") as caught:
         incr.warehouse.load(written(tmp_path), stranger)
     assert caught.value.code == "invalid_definition"
