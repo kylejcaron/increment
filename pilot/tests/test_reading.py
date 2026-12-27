@@ -776,7 +776,7 @@ def test_the_work_on_totals_grows_no_faster_than_the_metrics():
 
         def trace(frame, event, _):
             nonlocal ran
-            if "incr" not in frame.f_code.co_filename:
+            if not frame.f_globals.get("__name__", "").startswith("incr."):
                 return None
             ran += event == "line"
             return trace
