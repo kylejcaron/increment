@@ -841,7 +841,7 @@ def _check_derived(request: Request, n_control: int, n_treatment: int) -> None:
     largest = max(n_control, n_treatment, _largest_other(request, n_treatment))
     if largest <= MOST_UNITS:
         return
-    name = "n_treatment" if request.n_control is None else "n_control"
+    name = "n_control" if request.n_treatment is None else "n_treatment"  # which the others follow
     n = getattr(request, name)
     route = f"{name}=<at most {n * MOST_UNITS // largest}>"
     reason = f"the shares then give an arm {largest} units, and one has at most {MOST_UNITS}"

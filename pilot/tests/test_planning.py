@@ -1253,16 +1253,16 @@ def test_an_arm_that_the_shares_give_has_the_limit_of_one_that_is_typed(baseline
         ({"n_control": most}, {"allocation": shares}, "n_control"),
         ({"n_treatment": most}, {"allocation": turned}, "n_treatment"),
         ({"n_control": most // 2}, {"spec": three}, "n_control"),
+        ({"n_control": most // 9, "n_treatment": most // 2}, {"spec": three}, "n_treatment"),
     ]
     for sizes, options, field in beyond:
         for ask in (partial(incr.power, lift=1e-6), incr.mde):
             with pytest.raises(OutOfRange) as refused:
                 ask(baseline, **sizes, **options)
             assert (refused.value.code, refused.value.field) == ("out_of_range", field)
-            within = int(
-                re.search(r"\d+", refused.value.route)[0]
-            )  # and what it proposes is served
-            assert ask(baseline, **{field: within}, **options).n_total > most
+            within = int(re.search(r"\d+", refused.value.route)[0])
+            served = ask(baseline, **{**sizes, field: within}, **options)
+            assert served.n_total > most
     assert incr.power(baseline, lift=1e-6, n_control=most).n_treatment == most
     # A size keeps to it in every arm.
     lift = incr.mde(baseline, three, n_control=most // 3, power=0.8).lift * 0.9
