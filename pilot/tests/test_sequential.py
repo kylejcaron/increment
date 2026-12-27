@@ -470,7 +470,8 @@ def test_each_row_has_the_level_the_plan_gave_it(metrics, given, levels):
 
 def test_selected_rows_are_cut_again_at_the_level_of_the_family():
     """By hand: R is the most rows with evidence of m / (q R) or more; their level is q R / m."""
-    noise = [pl.Series(f"n{i}", RNG.random(N) < 0.3) for i in range(3)]
+    rng = np.random.default_rng(4)
+    noise = [pl.Series(f"n{i}", rng.random(N) < 0.3) for i in range(3)]
     metrics = [
         incr.conversion(name, role="secondary") for name in ("bought", "click", "n0", "n1", "n2")
     ]
@@ -715,13 +716,13 @@ def test_an_encouragement_gives_the_effect_of_assignment_and_uptake():
 
 
 FIFTH = {"design": incr.Randomized(allocation={"a": 0.8, "b": 0.2}, scheme="independent")}
-RNG = np.random.default_rng(9)
+DRAWN = np.random.default_rng(9)
 UNEVEN = TABLE.with_columns(
     arm=pl.when(pl.col("id") % 5 == 0).then(pl.lit("b")).otherwise(pl.lit("a")),
-    noise=RNG.lognormal(0.0, 1.0, N),
-    huge=RNG.lognormal(0.0, 1.0, N) * 1e150,
-    normal=RNG.normal(10.0, 1.0, N),
-    pre=RNG.normal(0.0, 1.0, N),
+    noise=DRAWN.lognormal(0.0, 1.0, N),
+    huge=DRAWN.lognormal(0.0, 1.0, N) * 1e150,
+    normal=DRAWN.normal(10.0, 1.0, N),
+    pre=DRAWN.normal(0.0, 1.0, N),
 )
 UNEVEN = UNEVEN.with_columns(
     hidden=20 + 50 * pl.col("pre") + pl.col("noise"),  # skewed once the covariate is taken out

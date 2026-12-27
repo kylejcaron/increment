@@ -8,8 +8,10 @@ from fractions import Fraction
 import incr
 import narwhals as nw
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
+from dateutil import tz
 from incr import health
 from incr.cells import Arms, Reading, Trigger
 from incr.errors import IncrError
@@ -369,6 +371,49 @@ def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
             )
             assert found[day] <= least + 1e-9  # a part of a unit may fit still better
             assert found[day] >= least - 0.3
+
+
+def test_a_job_that_writes_one_arm_a_date_late_is_looked_at_on_its_own_clock():
+    """Control at 01:00 and treatment at 12:00 in Tokyo, a look a day: the way out the guide names."""
+    treated = pl.col("unit") % 2 == 1
+    hours = pl.when(treated).then(12).otherwise(1)
+    local = pl.lit(DAY).cast(pl.Datetime) + pl.duration(days=pl.col("unit") // 400, hours=hours)
+    data = pl.DataFrame({"unit": range(4000)}).with_columns(
+        y=pl.col("unit") % 7 + 1.0,
+        arm=pl.when(treated).then(pl.lit("treatment")).otherwise(pl.lit("control")),
+        day=local.dt.replace_time_zone("Asia/Tokyo"),
+    )
+    plan = SPEC.replace(sequential=incr.Sequential(method="asymptotic", expected_units=4000))
+
+    def looks(clock):
+        look, found = None, []
+        day = pl.col("day").dt.convert_time_zone(clock).dt.date()
+        for at in range(10):
+            so_far = data.filter(day <= DAY + dt.timedelta(days=at))
+            look = (
+                incr.analyze(so_far, plan) if look is None else incr.analyze(so_far, previous=look)
+            )
+            found.append(look)
+        return found
+
+    assert {look.sample_ratio.finding for look in looks("Asia/Tokyo")} == {"consistent"}
+    blocked = looks("UTC")
+    assert {look.sample_ratio.finding for look in blocked} == {"mismatch"}
+    note = next(note for note in blocked[0].notes if note.code == "arms_off_plan")
+    assert "utc_offset=" in note.message and "previous=" in note.message
+
+
+@pytest.mark.parametrize(
+    "zone", [tz.tzlocal(), tz.tzoffset("PST", -28800), tz.tzoffset(None, -18000)], ids=str
+)
+def test_a_pandas_time_in_a_zone_without_a_known_name_stops_nothing(zone):
+    there = RAMP.to_pandas()
+    there["seen"] = pd.to_datetime(there["day"], utc=True).dt.tz_convert(zone)
+    assert (
+        incr.analyze(there, STAGED).rows == incr.analyze(RAMP, STAGED).rows
+    )  # it is not asked for
+    used = incr.analyze(there, STAGED.replace(exposed="seen"))
+    assert used.sample_ratio == incr.analyze(RAMP, STAGED).sample_ratio
 
 
 @pytest.mark.parametrize("ahead", range(-11, 15))

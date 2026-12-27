@@ -89,7 +89,8 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
     "units": ("data", "spec"),
     # of a warehouse's data and one metric -> (its Summary without needs, {arm: {(i, j, k): the sum
-    # over units of three columns' distances from `Moments.ref`, i <= j <= k}}), no sums of clusters
+    # over units of three columns' distances from `Moments.ref`, i <= j <= k}}, {arm: its clusters
+    # none of whose units has its window over}); of clusters the last alone, of units not that
     "pilot": ("data", "spec"),
     # of a source -> (it without the units that have no arm, how many), or (it, None) if it says so
     "armed": ("data", "spec"),

@@ -7,6 +7,8 @@ one row per unit, which `incr.reading` then reads as it reads any table.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import reduce
+from operator import and_
 from types import MappingProxyType
 
 import ibis
@@ -77,15 +79,24 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
     return _summed(data, spec, by, needs).summary()
 
 
-def pilot(data: object, spec: Spec) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]]]:
+def pilot(
+    data: object, spec: Spec
+) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]], dict[str, int]]:
     """The sums of one metric, and by arm those of the products of three of its columns, for how
-    skewed it is; without the latter by cluster or segment, and for a conversion.
+    skewed it is; without the latter by cluster or segment, and for a conversion. Of clusters, by arm
+    how many still wait: they have units that count, and none whose window is over.
     """
     source = _summed(data, spec, None, {})
     (metric,) = source.metrics
     alone = source.cluster is None and not source.by
     source.cubed = alone and metric.kind != "conversion"
-    return source.summary(), source.cubes
+    source.piloted = True
+    summary = source.summary()
+    waiting = {}
+    if source.cluster is not None:
+        over = source.by_arm("clusters_over")
+        waiting = {arm: n - over[arm] for arm, n in source.by_arm("clusters_used").items()}
+    return summary, source.cubes, waiting
 
 
 def _summed(
@@ -147,6 +158,7 @@ class _UnitStatement:
     units: object  # the step with a row per unit, its columns those of `UnitSteps.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
+    piloted = False  # whether it is for the size of an experiment, which asks how clusters stand
     cubed = False  # whether products of three columns are summed too, and by arm what they came to
     cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
@@ -201,6 +213,10 @@ class _UnitStatement:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
         found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        if self.piloted and clustered:
+            (metric,) = self.metrics
+            over = reduce(and_, [units[f"in_{name}"] for name in metric.measured], units.counted)
+            found["clusters_over"] = units["cluster"].nunique(where=over)
         arms = units.group_by("arm").aggregate(**found)
         step = self.query.step
         parts = [

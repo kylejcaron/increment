@@ -26,7 +26,7 @@ MONEY = re.compile(r"[-+]?[$£€¥]?\s?[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?\
 def behind(data: object) -> nw.DataFrame:
     """The table behind narwhals. It reads the names of some zones only, and takes a pandas column in
     another, such as America/New_York or Etc/GMT+5, for no type at all; so that column is handed to it
-    in Arrow's type, in the same zone. From narwhals 2.30 it reads them all and this can go.
+    in Arrow's type, in the same zone, or in UTC where Arrow does not know that either. From narwhals 2.30 it reads them all and this can go.
     """
     frame = nw.from_native(data, eager_only=True)
     if not frame.implementation.is_pandas():
@@ -39,8 +39,17 @@ def behind(data: object) -> nw.DataFrame:
     import pandas as pd
     import pyarrow as pa
 
-    arrow = {name: pd.ArrowDtype(pa.array(native[name][:0]).type) for name in unread}
-    return nw.from_native(native.astype(arrow), eager_only=True)
+    readable = {}
+    for name in unread:
+        times = native[name]
+        try:
+            readable[name] = times.astype(pd.ArrowDtype(pa.array(times[:0]).type))
+        except Exception:  # each kind of zone without a known name fails in a way of its own
+            readable[name] = times.dt.tz_convert("UTC")
+    held = native.copy(deep=False)
+    for name, times in readable.items():
+        held[name] = times
+    return nw.from_native(held, eager_only=True)
 
 
 def open_table(data: object, field: str = "data") -> nw.DataFrame:
@@ -108,7 +117,7 @@ def read_numbers(column: nw.Series, role: str = "metrics", *, shown: bool = Fals
             cell = column[int(np.flatnonzero(np.isnan(values) & ~gone)[0])]
             if shown and len(str(cell)) <= SHOWN:
                 details["value"] = cell if isinstance(cell, str) else str(cell)
-            if change := _mended(column.name, set(column.filter(~absent(column)).to_list())):
+            if change := _mended(column.name, column.filter(~absent(column)).to_list()):
                 line = f"data = nw.from_native(data).with_columns({change}).to_native()"
                 details["mend"] = f"import narwhals as nw; {line}"
         refuse("not_numeric", field=role, value=column.name, route=route, details=details)
@@ -119,7 +128,7 @@ def _mended(name: str, cells: Iterable[object]) -> str | None:
     """The code that makes numbers of a column of yes and no, or of money; None for any other."""
     if not all(isinstance(cell, str) for cell in cells):
         return None
-    flags = {cell: FLAGS.get(cell.strip().lower()) for cell in sorted(cells)}
+    flags = {cell: FLAGS.get(cell.strip().lower()) for cell in sorted(set(cells))}
     if None not in flags.values():
         # Not `== 'yes'`, which would count an empty cell as no.
         return f"nw.col({name!r}).replace_strict({[*flags]}, {[*flags.values()]})"

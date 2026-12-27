@@ -123,7 +123,8 @@ def off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
     if looks:
         message += (
             ". If a look was taken before the data of its day were complete, continue from the look "
-            "before it (previous=)"
+            "before it (previous=). If one arm is always written on a later date than the other, begin "
+            "again on tables cut at the end of the writing job's own day (utc_offset= of an Exposures)"
         )
     return Note("arms_off_plan", message, details={"units": dict(sizes.then or sizes.counts)})
 

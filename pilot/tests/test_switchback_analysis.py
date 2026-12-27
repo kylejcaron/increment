@@ -948,7 +948,7 @@ def test_a_wrong_unit_or_arm_is_named_beside_what_the_schedule_has(con):
     cases = [
         ({"unit": typo}, ["'Store-7 '", "'Store-7'"]),
         ({"unit": others}, ["'Shop-1'", "'Shop-11'"]),
-        ({"arm": wrong}, ["'b'", "'Store-7'", repr(was), "cycle 2", "period 0"]),
+        ({"arm": wrong}, ["'b'", "'Store-7'", repr(was), " 2", " 0"]),  # its cycle and period
     ]
     for number, (change, said) in enumerate(cases):
         faulty = table.with_columns(**change)

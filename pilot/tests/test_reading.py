@@ -9,6 +9,7 @@ from operator import add
 import ibis
 import incr
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
 from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
@@ -497,6 +498,20 @@ def test_text_that_could_be_two_numbers_is_quoted_and_not_mended(first):
     with pytest.raises(IncrError) as caught:
         read(data, spec(mean("paid", missing="skip")))
     assert (caught.value.code, caught.value.details["value"]) == ("not_numeric", first)
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [[[1, 2]] * 6, [{"a": 1}] * 6, [{1}] * 6, ["1", [2]] * 3],
+    ids=["list", "dict", "set", "mixed"],
+)
+def test_cells_that_hold_several_values_are_no_numbers(cells):
+    """As read wrongly from JSON; pandas keeps them as objects."""
+    frame = pd.DataFrame({"arm": ["a", "b"] * 3, "y": cells, "w": [1.0, 2.0, 3.0, 4.0, 5.0, 7.0]})
+    for metric in (mean("y"), mean("w", covariate="y")):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(frame, arm="arm", control="a", metrics=[metric])
+        assert caught.value.code == "not_numeric" and "'y'" in str(caught.value)
     assert "mend" not in caught.value.details
 
 

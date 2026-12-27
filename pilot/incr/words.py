@@ -122,8 +122,10 @@ FINDINGS = {
     "better": "the metric moved its good way, by more than chance explains",
     "worse": "the metric moved its bad way by more than chance explains, and past its margin if it "
     "has one",
-    "higher": "treatment lies above control, and the metric does not say which way is good",
-    "lower": "treatment lies below control, and the metric does not say which way is good",
+    "higher": "treatment lies above control; which way is good is not known, as the metric does not say "
+    "or the row is an interaction",
+    "lower": "treatment lies below control; which way is good is not known, as the metric does not say "
+    "or the row is an interaction",
     "no_worse": "any loss is shown to stay within the metric's margin, which proves no gain",
     "inconclusive": "the test does not settle it, which is no proof that there is no effect",
     "unavailable": "it could not be tested, which is not the same as finding no effect",
@@ -160,7 +162,7 @@ VERDICTS = {
 _WAIT = "Wait for more units."
 _BOTH_ENDS = "Read the difference in the metric's units, or wait for more units."
 _NUMERATOR = "Compare the numerator by itself with incr.mean, or check the denominator's column."
-_DIRECTION = "Add better='higher' or better='lower' to the metric."
+_DIRECTION = "Add better='higher' or better='lower' to the metric; an interaction has no good way."
 _ASSIGNMENT = "Read the effect of the encouragement itself, the row 'itt'."
 _RANDOMIZED = "Add design=incr.Randomized(allocation={...}) with the planned share of each arm."
 _CYCLES = "Run more cycles, or more units."

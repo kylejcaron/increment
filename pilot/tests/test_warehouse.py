@@ -851,7 +851,7 @@ def test_the_rows_a_unit_fetches_are_those_an_analysis_reads(con, logs):
 )
 def test_the_products_of_three_columns_are_summed_with_the_rest(metric, con):
     spec = incr.Spec(arm="arm", control="a", metrics=[metric])
-    found, cubes = sum_pilot(con.table("users"), spec)
+    found, cubes, _waiting = sum_pilot(con.table("users"), spec)
     alone = incr.summarize(con.table("users"), spec)
     assert (found.arms, found.fills) == (alone.arms, alone.fills)
     for at, held in alone.moments.items():  # a plain sum may end in another digit each time
@@ -870,11 +870,40 @@ def test_the_products_of_three_columns_are_summed_with_the_rest(metric, con):
         assert cubes[at.arm] == pytest.approx(want, rel=1e-9)
 
 
+@pytest.mark.parametrize("fires", [False, True])
+@pytest.mark.parametrize("ratio", [False, True])
+def test_clusters_none_of_whose_windows_is_over_are_told_to_a_pilot(ratio, fires, con, logs):
+    """Of those with a unit that counts, which with a trigger is one it picked."""
+    users = LOG.unique("user", keep="first", maintain_order=True).with_columns(
+        store=pl.col("arm") + (pl.col("user").str.slice(1).cast(pl.Int64) % 40).cast(pl.String)
+    )
+    place = pl.col("store").str.slice(1).cast(pl.Int64) % 6  # a store opens on one of six days
+    users = users.with_columns(at=pl.datetime(2025, 3, 3, 9) + pl.duration(days=place)).drop("shop")
+    con.create_table("by_store", users.to_arrow(), overwrite=True)
+    measures = {"n": measure.count(logs[1], days=4), "m": measure.count(logs[1], days=5)}
+    trigger = measure.occurred(logs[1], where=_.amount > 9.0) if fires else None
+    data = exposures((con.table("by_store"), None), measures, trigger=trigger)
+    metric = incr.ratio("n", "m") if ratio else incr.mean("n")
+    design = incr.Randomized(cluster="store")
+    spec = incr.Spec(control="a", metrics=[metric], design=design)
+    summary, cubes, waiting = sum_pilot(data, spec)
+    over = pl.all_horizontal(pl.col(*metric.measured).is_not_null())
+    stores = data.units(spec).to_polars().group_by("arm", "store").agg(over=over.any())
+    assert waiting == dict(stores.group_by("arm").agg((~pl.col("over")).sum()).iter_rows())
+    assert sum(waiting.values()) > 0 and cubes == {}
+    assert summary.arms == incr.summarize(data, spec).arms
+    table = con.table("users")
+    given = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y")])
+    shops = given.replace(design=incr.Randomized(cluster="shop"))
+    assert sum_pilot(table, shops)[2] == {"a": 0, "b": 0, "c": 0}
+    assert sum_pilot(table, given)[2] == {}
+
+
 def test_products_past_every_float_do_not_end_the_statement(con, logs):
     large = con.table("users").mutate(y=_.y * 1e120, same=3.0)
     spec = incr.Spec(arm="arm", control="a", metrics=[incr.mean("y")])
-    found, cubes = sum_pilot(large, spec)
-    assert len(found.moments) == 3
+    found, cubes, waiting = sum_pilot(large, spec)
+    assert len(found.moments) == 3 and waiting == {}
     assert not any(math.isfinite(one) for held in cubes.values() for one in held.values())
     assert set(sum_pilot(large, spec.replace(metrics=[incr.mean("same")]))[1]["a"].values()) == {
         0.0

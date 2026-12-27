@@ -520,7 +520,8 @@ def _left_out(units: int, part: float, fewest: int) -> np.ndarray:
     Those compared lie evenly over all that have come: were they the earliest, a metric that moves
     with time would look like an effect. The multiples of the golden ratio, less their whole part,
     fall evenly over 0 to 1 however many are taken. So a unit is compared while its own lies below
-    `part`, and stays so as more arrive and the part grows.
+    `part`. The part is measured anew at each look and often shrinks a little as values come, so that
+    some units leave the comparison again.
     """
     ranks = np.arange(units) * GOLDEN % 1.0
     most = max(np.count_nonzero(ranks < part), fewest)

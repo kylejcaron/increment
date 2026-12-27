@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
+from types import MappingProxyType
 from typing import NoReturn
 
 import narwhals as nw
@@ -134,11 +135,11 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         asked = _units.require("covariate", "needs")
         needs[metric.name] = asked(metric, spec, schema(data))
     fitted = metric.name in needs and needs[metric.name].values
-    summary = None
+    summary, waiting = None, {}
     if source_of(data):
         sums = spec.replace(metrics=(_without_covariates(metric),)) if fitted else spec
         enough = not (clustered or fitted or uptake is not None)  # for what is read of the units
-        summary, control, cubes = _summed(data, sums, cubes=enough)
+        summary, control, cubes, waiting = _summed(data, sums, more=enough or clustered)
         if enough and summary.arms.units[control] > MOST_FETCHED:
             return _of_sums(metric, control, summary.moments, summary, cubes)
     table, control = _pilot_table(data, spec, needs)
@@ -169,7 +170,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         skewness = None if metric.kind == "conversion" else _skewness(left)
         df = _settled(found["average"], score, left, skewness)
         found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
-    found |= _shares(metric, control, found, summary or table)
+    found |= _shares(metric, control, found, summary or table, waiting)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
 
 
@@ -235,19 +236,19 @@ def _by_arm(sums: Mapping[Slice, Moments]) -> dict[str, Moments]:
 
 
 def _summed(
-    data: object, spec: Spec, *, cubes: bool = False
-) -> tuple[Summary, str, Mapping[str, Cubes]]:
-    """The sums of a table or log in a warehouse, taken there, its control arm, and with `cubes` by
-    arm the sums that tell a skewness.
+    data: object, spec: Spec, *, more: bool = False
+) -> tuple[Summary, str, Mapping[str, Cubes], Mapping[str, int]]:
+    """The sums of a table or log in a warehouse, taken there, and its control arm. With `more`, by
+    arm: the sums that tell a skewness, and the clusters without a unit whose window is over.
     """
     data, spec = _with_arm(data, spec)
     names = spec.names(data.declares if _is_log(data) else None)
-    if cubes:
-        summary, products = _units.require(source_of(data), "pilot")(data, spec)
+    if more:
+        summary, cubes, waiting = _units.require(source_of(data), "pilot")(data, spec)
     else:
-        summary, products = summary_of(data, spec), NO_CUBES
+        summary, cubes, waiting = summary_of(data, spec), NO_CUBES, {}
     control = known_control(names["control"], summary.arms.units, names["arm"])
-    return summary, control, products
+    return summary, control, cubes, waiting
 
 
 def _is_log(data: object) -> bool:
@@ -285,15 +286,26 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
 
 
 def _shares(
-    metric: Metric, control: str, found: Mapping[str, object], source: Summary | UnitTable
+    metric: Metric,
+    control: str,
+    found: Mapping[str, object],
+    source: Summary | UnitTable,
+    waiting: Mapping[str, int] = MappingProxyType({}),
 ) -> dict[str, object]:
-    """The share of units and of clusters that are analysed, and the size of a cluster assigned."""
+    """The share of units and of clusters that are analysed, and the size of a cluster assigned.
+
+    `waiting`: by arm, the clusters that would have a value once their units' windows are over.
+    """
     pilot = found["pilot"]
     share = _eligible(metric, control, pilot.units, source)
     if share == 1.0 or pilot.clusters is None:
         return {"eligible": share}
     arms = source.assigned() if isinstance(source, UnitTable) else source.arms
-    clusters = pilot.clusters / arms.clusters[control]
+    every = picked = arms.clusters[control]
+    if isinstance(source, Summary) and source.trigger is not None:
+        picked = source.trigger.arms.clusters[control]
+    over = picked - waiting.get(control, 0)
+    clusters = picked / every * (pilot.clusters / max(over, pilot.clusters))
     size = found["cluster_size"] * clusters / share
     return {"eligible": share, "clusters_eligible": clusters, "cluster_size": size}
 
@@ -544,7 +556,9 @@ def _varying(metric: Metric, variance: float, average: float, *, differ: bool) -
         route = "data=<the table with the outcome in units nearer 1>"
         refuse("not_representable", field="data", value=metric.name, route=route)
     if average < math.sqrt(variance) * NEAR_ZERO:
-        _refuse_pilot(metric, "data", "the average is so near 0 that no lift of it is found")
+        reason = "the average is so near 0 that no lift of it is found"
+        details = {"average": average, "sd": math.sqrt(variance)}
+        _refuse_pilot(metric, "data", reason, details)
     return variance
 
 
@@ -562,8 +576,10 @@ def _positive_denominator(metric: Metric, average: float) -> float:
     return average
 
 
-def _refuse_pilot(metric: Metric, field: str, reason: str) -> NoReturn:
+def _refuse_pilot(
+    metric: Metric, field: str, reason: str, details: Mapping[str, float] | None = None
+) -> NoReturn:
     """Refuse units that a baseline cannot be read from."""
     route = "a typed baseline, such as incr.Baseline.mean(<mean>, <sd>), or data=<other units>"
     value = ", ".join(metric.covariates) if field == "covariate" else metric.name
-    refuse("out_of_range", field=field, value=value, route=route, reason=reason)
+    refuse("out_of_range", field=field, value=value, route=route, reason=reason, details=details)

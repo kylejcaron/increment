@@ -361,7 +361,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have an overlapping experiment that fails while a guardrail has too few units | `insufficient_evidence` | the launch is blocked | the failure is known |
 | scan a list of experiments that may not be complete | intervals are withheld | they are shown; name all you would have looked at | only you know the list |
 | simulate two experiments with a seed | sizes drawn one after another | in one draw | shorter; other draws of the same law |
-| look at an interaction | `benefit` and `difference` | `higher` or `lower`, never `better` | a larger effect beside another experiment is no gain by itself |
+| look at an interaction, with or without a margin on its metric | `benefit` and `difference`; a guardrail's margin tests it as `noninferiority` | `higher` or `lower`, two-sided against 0, never `better` or `no_worse` | a larger effect beside another experiment is no gain by itself; a margin is a loss tolerated on one effect |
 
 ### From a warehouse
 
