@@ -77,8 +77,9 @@ class Summary:
         """A summary you computed: a table with a row per metric and arm.
 
         A mean's row has `metric`, `arm`, `n`, `mean` and `sd`, the sample's (divided by n - 1);
-        a conversion's has `metric`, `arm`, `n` and `successes`. An arm of one unit or none, or one
-        whose `sd` is empty, gives a result row without numbers and with the reason. `enrolled` is
+        a conversion's has `metric`, `arm`, `n` and `successes`. An arm of nobody, and for a mean
+        one of a single unit or with an empty `sd`, gives a result row without numbers and with
+        the reason. `enrolled` is
         how many units each arm was given, also those without a value: with it the arm sizes can be
         checked.
         """
