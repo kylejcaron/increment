@@ -320,7 +320,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L106).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/_planning_baseline.py#L120).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -19960,13 +19960,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>assigned mean {avg_cluster_size}, trigger fraction {trigger_rate}, and cluster participation {cluster_participation} imply analyzed mean {analyzed_mean}; it must be finite and at least one; recount assigned units and contributing pilot clusters</p>
+<p>assigned mean {avg_cluster_size}, trigger fraction {trigger_rate}, observed fraction {observed_rate}, and cluster participation {cluster_participation} imply analyzed mean {analyzed_mean}; it must be finite and at least one; recount assigned units and contributing pilot clusters</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `analyzed_mean`, `avg_cluster_size`, `cluster_participation`, `route`, `trigger_rate`
+**Context keys:** `analyzed_mean`, `avg_cluster_size`, `cluster_participation`, `observed_rate`, `route`, `trigger_rate`
 
 **Registering modules:** `increment.power.core`
 
@@ -20024,13 +20024,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>clustered triggered planning requires cluster_participation: count contributing analyzed clusters and recruited assigned clusters in the pilot</p>
+<p>clustered planning requires cluster_participation where trigger_rate or observed_rate leaves out assigned units: count contributing analyzed clusters and recruited assigned clusters in the pilot</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `avg_cluster_size`, `cluster_participation`, `route`, `trigger_rate`
+**Context keys:** `avg_cluster_size`, `cluster_participation`, `observed_rate`, `route`, `trigger_rate`
 
 **Registering modules:** `increment.power.core`
 
@@ -20040,13 +20040,13 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-<p>cluster_participation must be 1.0 for an untriggered baseline</p>
+<p>cluster_participation must be 1.0 where every assigned unit is analyzed (trigger_rate and observed_rate are 1.0)</p>
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
 **Error class:** `InvalidRequestError`
 
-**Context keys:** `cluster_participation`, `route`, `trigger_rate`
+**Context keys:** `cluster_participation`, `observed_rate`, `route`, `trigger_rate`
 
 **Registering modules:** `increment.power.core`
 
@@ -20178,6 +20178,22 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Registering modules:** `increment.power.core`
 
+<span id="power.baseline.observed_rate"></span>
+
+### `power.baseline.observed_rate`
+
+**Cause and message:**
+
+<p>observed_rate must be in (0, 1]</p>
+
+**Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
+
+**Error class:** `InvalidRequestError`
+
+**Context keys:** —
+
+**Registering modules:** `increment.power.core`
+
 <span id="power.baseline.summarystats_bound_pilot"></span>
 
 ### `power.baseline.summarystats_bound_pilot`
@@ -20232,7 +20248,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3819).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3850).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20296,7 +20312,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3066).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3091).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20312,7 +20328,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3721).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3752).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20328,7 +20344,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3743).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L3774).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -20712,7 +20728,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2095).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L2120).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21032,7 +21048,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L295).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L304).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 
@@ -21064,7 +21080,7 @@ The cause depends on the supplied context; read the raised message. [Message rul
 
 **Cause and message:**
 
-The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L305).
+The cause depends on the supplied context; read the raised message. [Message rule](https://github.com/kylejcaron/increment/blob/main/increment/power/core.py#L314).
 
 **Action:** Check the named inputs against the message before retrying. [Recovery guidance](../guides/refusals.md#find-the-next-step-by-code-family).
 

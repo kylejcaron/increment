@@ -140,6 +140,7 @@ def _se_sq(n_T: float, n_C: float, baseline: Baseline) -> float:
     evaluates every arm at its segment's baseline. The arm trio uses
     ``_arm_log_se_sq`` instead.
     """
+    n_T, n_C = n_T * baseline.observed_rate, n_C * baseline.observed_rate
     return baseline.effective_var / (baseline.mean**2) * (1.0 / n_T + 1.0 / n_C)
 
 
@@ -447,8 +448,9 @@ def _pairwise_se_sq(
     _validate_pairwise_cluster_floor(b_t, b_c, baseline_b, segment="B")
     if _pairwise_count_routed(procedure):
         tail = procedure.compiled_tail_alpha
-        _validate_pairwise_reference_floor(a_t, a_c, segment="A", tail=tail)
-        _validate_pairwise_reference_floor(b_t, b_c, segment="B", tail=tail)
+        for segment, t, c, baseline in (("A", a_t, a_c, baseline_a), ("B", b_t, b_c, baseline_b)):
+            observed = (math.floor(n * baseline.observed_rate) for n in (t, c))
+            _validate_pairwise_reference_floor(*observed, segment=segment, tail=tail)
     return _se_sq(a_t, a_c, baseline_a) + _se_sq(b_t, b_c, baseline_b)
 
 

@@ -1216,7 +1216,7 @@ class _ArtifactFacadeSource(_ArtifactBase):
     def _reduce(
         self,
         metric: Metric,
-        grain: Grain,
+        grain: Grain | Literal["finished"],
         *,
         by: str | None = None,
         properties_table: ir.Table | None = None,
@@ -1651,6 +1651,25 @@ class _ArtifactFacadeSource(_ArtifactBase):
             trigger_inputs=trigger_inputs,
         )
         return self._snapshot.execute(relation)
+
+    def finished_counts(self, metric: Metric) -> dict[str, tuple[int, int | None]]:
+        """Per arm, the units whose window for *metric* is over, with or without a
+        value, and their clusters when one is declared."""
+        trusted = self.validated_metric(metric)
+
+        def by_arm(cluster: str | None) -> dict[str, int]:
+            rows = self._reduce(
+                trusted,
+                "finished",
+                cluster=cluster,
+                cluster_table=self._cluster_table() if cluster else None,
+                population_units=self._population_units,
+            )
+            return {str(row["group_id"]): int(row["n"]) for row in rows}
+
+        units, cluster = by_arm(None), self.context.cluster
+        clusters = by_arm(cluster) if cluster else {}
+        return {arm: (n, clusters.get(arm)) for arm, n in units.items()}
 
     def unit_frame(
         self,

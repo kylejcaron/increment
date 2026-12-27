@@ -91,6 +91,7 @@ from increment._source_types import (
 from increment._trigger_integrity import (
     validate_trigger_fires_in_every_arm as _validate_trigger,
 )
+from increment._window import counting_events
 from increment.decision import ContrastAnalysisState, DefinitionsArmAnalysisState
 from increment.errors import CapabilityError, CodedError, refuse
 from increment.semantics.assignment import BernoulliWindowOrder
@@ -721,6 +722,60 @@ def load_missing_value_account(src: EvidenceSource, metric: Any) -> MissingValue
         return None
     account = getattr(source, "missing_value_account", None)
     return account(metric) if callable(account) else None
+
+
+@dataclass(frozen=True, slots=True)
+class EligibleUnits:
+    """One arm's units that could have a value of a metric, with or without one.
+
+    ``units`` is ``None`` when the source does not count them, or when none of them can
+    lack a value. ``windows_over`` is false when some may only have an unfinished window.
+    """
+
+    units: int | None = None
+    clusters: int | None = None
+    windows_over: bool = True
+
+
+def load_eligible_units(
+    src: EvidenceSource,
+    metric: Any,
+    group: str,
+    *,
+    population: Literal["assigned", "triggered"] = "assigned",
+) -> EligibleUnits:
+    """The units of *group* that a metric leaving out units without a value is a part of."""
+    source = loader_source(src)
+    clustered = src.context.cluster is not None
+    account = load_missing_value_account(src, metric) if population == "assigned" else None
+    if account is not None:
+        clusters = None
+        if clustered:
+            clusters = load_counts(src, CountsRequest(kind="cluster")).counts[group]
+        return EligibleUnits(account.units_by_arm[group], clusters)
+    if not is_builtin_source(source) or hasattr(source, "missing_value_account"):
+        try:
+            request = CountsRequest(kind="unit", population=population)
+            units = load_counts(src, request).counts.get(group)
+        except CapabilityError:
+            units = None
+        return EligibleUnits(units, windows_over=False)
+    # Values are formed from events here. An average has none for a unit without events,
+    # whose number of events is 0.
+    counted = counting_events(metric)
+    if counted is None:
+        return EligibleUnits()
+    if callable(finished := getattr(source, "finished_counts", None)):
+        return EligibleUnits(*finished(metric)[group])
+    if metric.type != "quantile" and not clustered:
+        rows = load_moments(src, MomentsRequest(metric=counted, population=population))
+        records = cast("list[Mapping[str, Any]]", rows)
+        return EligibleUnits(next(int(row["n"]) for row in records if row["group_id"] == group))
+    import narwhals as nw
+
+    unit_rows = load_unit_rows(src, UnitRowsRequest(metric=counted, population=population))
+    arm = nw.from_native(unit_rows, eager_only=True).filter(nw.col("group_id") == group)
+    return EligibleUnits(len(arm), arm["cluster_id"].n_unique() if clustered else None)
 
 
 def load_counts(src: EvidenceSource, request: CountsRequest) -> CountEvidence:

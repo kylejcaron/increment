@@ -15,10 +15,26 @@ instructions for the current API.
 - Segments of a summary dataframe with `missing="skip"` and `Method.cuped_multicovariate` were
   fitted with units without a value counted as 0. Read such results again; unsegmented ones were
   right.
+- With three or more arms and `Method.cuped_multicovariate`, a segment in which one arm's average
+  was zero or negative gave the other arms a wrong effect and interval, on every source. Read such
+  segments again; unsegmented results were right.
+- A breakout with a CUPED method no longer stops because one arm of one segment has a single unit,
+  no value, an average at or below zero or no conversions. That arm's row says why it is
+  unavailable.
 - A ratio, mean or conversion adjusted by a column it measures lost its effect. The call is now
   refused.
 - Sizes planned from a pilot that listed CUPED only as a sensitivity method were too small. Plan
   such experiments again.
+- Sizes planned from a pilot in which some units had no value (`missing="skip"`, or an average per
+  event in a warehouse) counted only units with a value, not assigned units. With half of the
+  values missing, a plan for 80% power had about 50%. `planning_baseline` now reads the share with
+  a value as `Baseline.observed_rate`, and every solver uses it. Plan such experiments again;
+  plans from pilots without missing values are unchanged. An earlier version drops this field from
+  a saved baseline without a warning: plan with the version that saved it.
+- `planning_baseline` refuses a quantile of a clustered pilot (`arm.metric.quantile_cluster`), as
+  its readout does. The plan it gave before ignored the clusters.
+- `increment[demo]` requires DuckDB below 2: with DuckDB 2 and Ibis 12, SQL definitions fail with
+  an `AttributeError`.
 
 ## Bandit arm weights
 

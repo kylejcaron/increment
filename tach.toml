@@ -1895,7 +1895,7 @@ path = "increment._planning_baseline"
 layer = "core"
 depends_on = [
   "increment._analysis_config", "increment._evidence_types",
-  "increment.errors", "increment.power",
+  "increment.compatibility", "increment.errors", "increment.power",
   "increment.power.core", "increment.readouts", "increment.sources",
   "increment._trigger_integrity", "increment.estimation.armstats", "increment.estimation.engine", "increment.estimation.cuped",
 ]

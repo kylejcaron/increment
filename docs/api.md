@@ -340,6 +340,14 @@ values.
   `Method.cuped_multicovariate` leaves out units without a value. Each segment's fit counted
   them as 0, so its effect and interval were wrong, once in sign; unsegmented results are
   unchanged.
+- In a breakout, what one arm measured no longer moves the other arms' rows. With
+  `Method.cuped_multicovariate`, an arm whose average in a segment was zero or negative was left
+  out of the fit all arms share, so the other arms' effects and intervals there were wrong: a
+  standard error read 0.25 where the segment analyzed alone gives 0.39. That arm's own row is
+  still unavailable. An arm with one unit in a segment, none with a value, or an average at or
+  below zero no longer takes the other arms' `Method.cuped` rows, or the whole breakout, with it;
+  nor does an arm in which nobody converts. Under Bonferroni with a prior, an arm with one unit no
+  longer widens the other arms' `Method.cuped` intervals.
 - A sample size, power or smallest effect planned from a pilot credits CUPED only when CUPED is
   the pilot's decision method. A pilot that listed it as a sensitivity method was sized as if it
   decided: 214 users per arm where 744 are needed. Declare CUPED as the `decision_method` to plan
