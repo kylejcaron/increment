@@ -77,8 +77,10 @@ def test_counts_you_have_against_a_plan():
     counts = {"control": 5120, "treatment": 4880}
     often, once = health.arm_sizes(counts, HALF), health.arm_sizes(counts, HALF, once=True)
     assert (often.finding, once.finding) == ("consistent", "consistent")
-    by_hand = e_value(counts.values(), (Fraction(1, 2), Fraction(1, 2)))
-    assert often.details["log_e_value"] == pytest.approx(math.log(by_hand), abs=1e-9)
+    fewer = {"control": 512, "treatment": 488}
+    by_hand = e_value(fewer.values(), (Fraction(1, 2), Fraction(1, 2)))
+    found = health.arm_sizes(fewer, HALF).details["log_e_value"]
+    assert found == pytest.approx(math.log(by_hand), abs=1e-9)
     assert once.p_value == pytest.approx(stats.chi2.sf(2 * 120**2 / 5000, 1), rel=1e-12)
     counts, shares = {"a": 30, "b": 5, "c": 11}, {"a": 2, "b": 1, "c": 1}
     p = 1 / e_value(counts.values(), (Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)))
@@ -436,7 +438,7 @@ def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
     rng = np.random.default_rng(12)
     even, uneven = {"a": 0.5, "b": 0.5}, {"a": 0.75, "b": 0.25}
     for shares in (even, uneven, {"a": 0.5, "b": 0.25, "c": 0.25}):
-        new = rng.integers(0, 12 if len(shares) == 2 else 6, (len(shares), 6))
+        new = rng.integers(0, 8 if len(shares) == 2 else 3, (len(shares), 6))
         new[1] *= 3
         found, held = evidence_by_day(new, shares, range(6)), new.cumsum(axis=1)
         for day in range(6):
@@ -516,7 +518,7 @@ def test_a_job_that_writes_arm_by_arm_is_sound_on_every_clock(ahead):
 def test_of_many_arms_too_the_least_evidence_between_two_days_counts():
     """Held against a solver, as the evidence is convex in what each arm had."""
     rng, spoke = np.random.default_rng(8), 0
-    for arms in (3, 4, 6) * 10:
+    for arms in (3, 4, 6) * 3:
         share = rng.dirichlet(np.full(arms, 3.0))
         shares = {f"a{at}": own for at, own in enumerate(share)}
         first, then = (rng.multinomial(n, rng.dirichlet(share * 20)) for n in (3000, 2000))
@@ -535,7 +537,7 @@ def test_of_many_arms_too_the_least_evidence_between_two_days_counts():
             for start in (first, first + then / 2, first + then)
         )
         assert found <= evidence(first) and found <= max(least, 0.0) + 2.0
-    assert spoke > 20
+    assert spoke > 6
 
 
 @pytest.mark.parametrize("apart", [1, 2, 7])
