@@ -293,8 +293,8 @@ def test_every_view_of_one_rollout_says_the_same():
     assert "of the first 2,000" in repr(checked[0])
     assert checked[1].finding == "consistent"  # a segment is counted in all, and has no days
     parts = [RAMP.filter(pl.col("unit") % 3 == 0), RAMP.filter(pl.col("unit") % 3 > 0)]
-    sums = [incr.summarize(part, STAGED) for part in (RAMP, *parts)]
-    for one in (sums[0], sums[1] + sums[2]):
+    sums = [incr.summarize(part, STAGED) for part in (RAMP, *parts, RAMP.head(0))]
+    for one in (sums[0], sums[1] + sums[2], sums[0] + sums[3], sums[3] + sums[0]):
         # Of two tables nobody knows whether a unit is in both.
         found = dataclasses.replace(incr.analyze(one, STAGED).sample_ratio, mixed=0)
         assert found == whole

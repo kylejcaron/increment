@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from decimal import Decimal
+from functools import reduce
 from itertools import product
 from numbers import Integral, Real
 from os import PathLike
@@ -141,7 +142,7 @@ class Summary:
             None if self.arms.unassigned is None else self.arms.unassigned + other.arms.unassigned,
             mixed=None,  # a unit may be in both, under two arms, and no sum shows it
             unchecked=self.arms.unchecked,
-            entered=_entered(self.arms.entered, other.arms.entered),
+            entered=_entered(self.arms, other.arms),
         )
         fills = _added(self.fills, other.fills)
         control = self.control if self.control == other.control else None
@@ -185,11 +186,12 @@ def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dic
     return found
 
 
-def _entered(one: Mapping | None, other: Mapping | None) -> dict | None:
-    """`Arms.entered` of both; no days are known where one of them has none to tell."""
-    if one is None or other is None:
+def _entered(one: Arms, other: Arms) -> dict | None:
+    """`Arms.entered` of both; no days are known where one that has units has none to tell."""
+    if one.entered is None or other.entered is None:
         return None
-    return _added(one, other) if one and other else {}
+    counted = [arms.entered for arms in (one, other) if any(arms.units.values())]
+    return reduce(_added, counted, {}) if all(counted) else {}
 
 
 def _added(one: Mapping, other: Mapping) -> dict:
