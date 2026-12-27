@@ -15,8 +15,8 @@ from scipy import special
 
 from incr import _units
 from incr.cells import Arms, Day, Needs, Reading, Trigger
-from incr.columns import absent, missing, open_table, spelling_route
-from incr.days import day_labels, read_line
+from incr.columns import absent, behind, missing, open_table, spelling_route
+from incr.days import day_labels, entry_line
 from incr.design import Randomized, in_order, label
 from incr.errors import check_alpha, refuse
 from incr.reading import read, source_of
@@ -189,7 +189,7 @@ def _armed(data: object, spec: Spec) -> tuple[object, int | None]:
         own = _units.find(word, "armed")
         return own(data, spec) if own else (data, None)
     try:
-        frame = nw.from_native(data, eager_only=True)
+        frame = behind(data)
     except (TypeError, nw.exceptions.DuplicateError):
         return data, None
     if spec.arm not in frame.columns:
@@ -246,7 +246,7 @@ def by_day(
     spec = (spec or Spec()).adding(**given)
     tail = spec.alpha / 2.0
     frame = _enrolled(data, spec, count)
-    line = read_line(frame[spec.exposed], "exposed")
+    line = entry_line(frame[spec.exposed])
     days, day = np.unique(line.number, return_inverse=True)
     arms = split(frame[spec.arm], frame[spec.arm].is_null())
     planned = getattr(spec.design, "allocation", None)
@@ -263,10 +263,10 @@ def by_day(
     lower, upper = special.betaincinv(*beta, tail), special.betainccinv(*beta, tail)
     drawn = Arms({}, shares=planned, scheme=getattr(spec.design, "scheme", None))
     rows, most = [], None
-    if planned is not None:
+    if planned is not None and len(days):
         shares = check_arms(replace(drawn, units=dict.fromkeys(labels, 1))).expected
         by_arm = new[:, [labels.index(arm) for arm in shares]].T
-        most = np.maximum.accumulate(evidence_by_day(by_arm, shares)).tolist()
+        most = np.maximum.accumulate(evidence_by_day(by_arm, shares, days)).tolist()
     for at, date in enumerate(day_labels(line, days)):
         held = dict(zip(labels, so_far[at].tolist(), strict=True))
         tested = check_arms(replace(drawn, units=held))

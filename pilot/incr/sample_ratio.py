@@ -151,7 +151,7 @@ def _by_day(
     """
     days = sorted({day for day, _ in entered})
     new = [[entered.get((day, arm), 0) for day in days] for arm in shares]
-    by_day = evidence_by_day(new, shares)
+    by_day = evidence_by_day(new, shares, days)
     so_far = zip(*(accumulate(row) for row in new), strict=True)
     failed = [
         dict(zip(shares, held, strict=True))
@@ -162,13 +162,15 @@ def _by_day(
     return max(by_day), plainest
 
 
-def evidence_by_day(new: Sequence[Sequence[int]], shares: Mapping[str, float]) -> list[float]:
+def evidence_by_day(
+    new: Sequence[Sequence[int]], shares: Mapping[str, float], days: Sequence[float]
+) -> list[float]:
     """The evidence against the shares at the end of each day, from the units that entered on it: a
-    row for each arm.
+    row for each arm, and the days as numbers.
 
     A job may write one arm in the morning and the other at night, and on another clock those are two
     days, so that one arm is always ahead. So before the last day an arm counts as anything from what
-    it had to what it had a day later, whatever speaks least against the plan. That is never more
+    it had to what it had on the next date, whatever speaks least against the plan. That is never more
     than the evidence of the counts as they were, whose bound it keeps.
     """
     import numpy as np  # a saved result opens without them
@@ -176,7 +178,8 @@ def evidence_by_day(new: Sequence[Sequence[int]], shares: Mapping[str, float]) -
 
     share = np.array([*shares.values()])[:, None]
     held = np.cumsum(np.array(new, dtype=np.int64), axis=1)
-    low, high = held[:, :-1], held[:, 1:]
+    low = held[:, :-1]
+    high = np.where(np.diff(days) <= 1, held[:, 1:], low)
     # Units at which an arm begins or ceases to fit; between two of them lies any number that fits all.
     totals = np.concatenate([low / share, high / share])
     least = np.full(low.shape[1], np.inf)

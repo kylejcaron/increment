@@ -62,7 +62,7 @@ def _sizes(sizes: object) -> Html | None:
                 count(n),
                 PERCENT.text(n / total if total else None),
                 PERCENT.text(shares.get(arm)),
-                *([f"{count(then[arm])} ({PERCENT.text(then[arm] / first)})"] if then else []),
+                *([PERCENT.text(then[arm] / first)] if then else []),
             ]
             for arm, n in sizes.counts.items()
         ],

@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 from incr import health
 from incr.cells import Arms, Reading, Trigger
+from incr.errors import IncrError
 from incr.sample_ratio import evidence_by_day
 from scipy import stats
 
@@ -321,7 +322,15 @@ def test_without_days_to_go_by_the_total_is_checked_as_before(days):
     assert not note_codes(incr.analyze(data, nothing_planned))
     halves = STAGED.replace(exposed=None if days is None else "day", design=SOUND)
     off = incr.analyze(data, halves)
-    assert (off.sample_ratio.finding, note_codes(off)) == ("mismatch", said)
+    assert off.sample_ratio.finding == "mismatch"
+    assert note_codes(off) == [*(["arms_off_plan"] if said else []), *said]
+
+
+def test_a_look_that_reads_no_day_still_says_that_the_arms_are_off_plan():
+    looks = incr.Sequential(method="asymptotic", expected_units=4_000)
+    seconds = RAMP.with_columns(day=pl.col("day").cast(pl.Datetime).dt.epoch("s"))
+    look = incr.analyze(seconds, STAGED.replace(design=SOUND, unit="unit", sequential=looks))
+    assert {"arms_off_plan", "entry_not_dated"} <= set(note_codes(look))
 
 
 @pytest.mark.parametrize("zone", [None, "Asia/Tokyo"])
@@ -348,7 +357,7 @@ def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
     rng = np.random.default_rng(12)
     for shares in ({"a": 0.5, "b": 0.5}, {"a": 0.8, "b": 0.2}):
         new = rng.integers(0, 12, (2, 6)) * [[1], [3]]
-        found, held = evidence_by_day(new, shares), new.cumsum(axis=1)
+        found, held = evidence_by_day(new, shares, range(6)), new.cumsum(axis=1)
         for day in range(6):
             ends = held[:, min(day + 1, 5)]
             ways = np.meshgrid(
@@ -375,6 +384,96 @@ def test_a_job_that_writes_arm_by_arm_is_sound_on_every_clock(ahead):
     found = incr.analyze(data, SPEC).sample_ratio
     assert (found.finding, found.then) == ("consistent", None)
     assert {row.finding for row in health.by_day(data, SPEC).rows} == {"consistent"}
+
+
+@pytest.mark.parametrize("apart", [1, 2, 7])
+def test_only_the_next_date_can_explain_a_day(apart):
+    """A job writes an arm a day late, not a week: cohorts of 2% and then 18% are a rollout."""
+    size = pl.when(pl.col("unit") < 1000).then(20).otherwise(180)
+    data = pl.DataFrame({"unit": range(2000)}).with_columns(
+        y=pl.col("unit") % 7 + 1.0,
+        day=pl.lit(DAY) + pl.duration(days=pl.col("unit") // 1000 * apart),
+        arm=pl.when(pl.col("unit") % 1000 < size)
+        .then(pl.lit("treatment"))
+        .otherwise(pl.lit("control")),
+    )
+    found = incr.analyze(data, STAGED).sample_ratio
+    assert found.finding == ("consistent" if apart == 1 else "mismatch")
+    assert {row.finding for row in health.by_day(data, STAGED).rows} == {found.finding}
+
+
+def test_a_job_that_rests_at_weekends_is_sound():
+    """Its last arm of Friday and the first of Monday are days apart, and level."""
+    weekdays = [day for day in range(28) if day % 7 < 5]
+    treated = pl.col("unit") % 2 == 1
+    data = pl.DataFrame({"unit": range(400 * len(weekdays))}).with_columns(
+        y=pl.col("unit") % 7 + 1.0,
+        arm=pl.when(treated).then(pl.lit("treatment")).otherwise(pl.lit("control")),
+        day=pl.Series([weekdays[at // 400] for at in range(400 * len(weekdays))]),
+    )
+    for ahead in (-6, 0, 9):
+        hours = pl.when(treated).then(12).otherwise(1) - ahead
+        stamp = pl.lit(dt.datetime(2026, 3, 2)) + pl.duration(days="day", hours=hours)
+        assert incr.analyze(data.with_columns(day=stamp), SPEC).sample_ratio.finding == "consistent"
+
+
+def test_no_unit_yet_is_no_row_and_no_failure(library):
+    nobody = library(TABLE.head(0))
+    for design in (SOUND, incr.Randomized()):
+        assert health.by_day(nobody, SPEC.replace(design=design)).rows == ()
+
+
+@pytest.mark.parametrize("kind", ["zone", "text", "seconds"])
+def test_the_days_shown_are_those_the_analysis_checks(kind):
+    """At 01:00 in Tokyo it is the day before in UTC."""
+    stamp = pl.col("day").cast(pl.Datetime) + pl.duration(hours=1)
+    said = {
+        "zone": stamp.dt.replace_time_zone("Asia/Tokyo"),
+        "text": stamp.dt.to_string("%Y-%m-%d %H:%M"),
+        "seconds": stamp.dt.epoch("s"),
+    }[kind]
+    data = RAMP.with_columns(day=said)
+    whole = incr.analyze(data, STAGED)
+    if kind == "seconds":
+        assert "entry_not_dated" in note_codes(whole)
+        with pytest.raises(IncrError) as refusal:
+            health.by_day(data, STAGED)
+        assert refusal.value.code == "invalid_option"
+        return
+    rows = health.by_day(data, STAGED).rows
+    first = DAY - dt.timedelta(days=kind == "zone")
+    assert [row.date for row in rows[::2]] == [first + dt.timedelta(days=at) for at in range(10)]
+    assert (rows[-1].finding, rows[-1].p_value) == ("mismatch", whole.sample_ratio.p_value)
+
+
+ZONES = ["America/New_York", "America/Los_Angeles", "Europe/Berlin"]
+
+
+@pytest.mark.parametrize("zone", ZONES)
+def test_pandas_times_in_any_zone_are_times(zone):
+    """narwhals does not know a zone whose name has an underscore, and called such a column nothing."""
+    stamp = pl.col("day").cast(pl.Datetime("us", "UTC")) + pl.duration(hours=pl.col("unit") % 20)
+    here = RAMP.with_columns(day=stamp.dt.convert_time_zone(zone))
+    there = here.to_pandas()
+    kept = there.copy()
+    assert str(there["day"].dt.tz) == zone
+    for spec in (STAGED, STAGED.replace(by="segment")):
+        one, other = incr.analyze(here, spec), incr.analyze(there, spec)
+        assert (one.rows, one.sample_ratio) == (other.rows, other.sample_ratio)
+        assert note_codes(one) == note_codes(other)
+        assert health.check(here, spec).rows == health.check(there, spec).rows
+    assert health.by_day(here, STAGED).rows == health.by_day(there, STAGED).rows
+    assert len(incr.analyze(there, STAGED.replace(by="day", exposed=None)).rows) == len(
+        incr.analyze(here, STAGED.replace(by="day", exposed=None)).rows
+    )
+    looks = incr.Sequential(method="asymptotic", expected_units=4000)
+    one, other = (incr.analyze(data, STAGED.replace(sequential=looks)) for data in (here, there))
+    assert (one.rows, one.look) == (other.rows, other.look)
+    for data in (here, there):  # which day a moment is on, `date=` leaves to the user
+        with pytest.raises(IncrError) as refusal:
+            incr.analyze(data, STAGED.replace(date="day", trend="daily"))
+        assert refusal.value.code == "invalid_option" and "time zone" in str(refusal.value)
+    assert there.equals(kept)  # the user's table is not touched
 
 
 def test_the_days_of_clusters_are_not_checked():

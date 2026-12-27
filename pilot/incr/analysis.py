@@ -90,11 +90,9 @@ def analyze(  # noqa: PLR0913
         frozen = (freeze,) if isinstance(freeze, str) else tuple(freeze)
         look = _units.require("sequential", "look")
         rows, notes, state, sizes = look(reading, spec, before, frozen, sizes)
-    if sizes.finding == "mismatch" and (reading.arms.entered or sizes.then):
-        notes = [
-            *notes,
-            off_plan(sizes, looks=spec.sequential is not None),
-        ]  # a rollout in steps is one reason
+    looks = spec.sequential is not None
+    if sizes.finding == "mismatch" and (looks or reading.arms.entered is not None or sizes.then):
+        notes = [*notes, off_plan(sizes, looks=looks)]  # a rollout in steps is one reason
     if reading.arms.entered == {} and sizes.log_e_value is not None:
         notes = [*notes, undated(spec.exposed)]
     return Result(

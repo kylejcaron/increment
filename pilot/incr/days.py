@@ -80,25 +80,29 @@ def read_line(column: nw.Series, role: str) -> DayLine:
     return DayLine(name, number.to_numpy().astype(np.int64), text)
 
 
-def entry_days(column: nw.Series) -> np.ndarray | None:
-    """The day each unit entered as a number, a time of day dropped, for counting arms by day. A
-    time with a zone counts on its day in UTC, as in a warehouse, and a text on the day it begins with.
-
-    None where the column does not tell a day of every unit: the arm sizes are then checked in all.
+def entry_line(column: nw.Series) -> DayLine:
+    """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
+    zone counts on its day in UTC, as in a warehouse, a text on the day it begins with, and a part of
+    a day as that day.
     """
-    if missing(column).any():
-        return None
     if getattr(column.dtype, "time_zone", None):
         column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
     elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
         column = column.str.slice(0, 10)
+    line = read_line(column, "exposed")
+    # Within a time in seconds, say, an arm may be written at once.
+    _check_counted(line, "exposed", column.name)
+    return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
+
+
+def entry_days(column: nw.Series) -> np.ndarray | None:
+    """`entry_line` as numbers; None where the column does not tell a day of every unit: the arm sizes
+    are then checked in all.
+    """
     try:
-        line = read_line(column, "exposed")
+        return None if missing(column).any() else entry_line(column).number
     except IncrError:
         return None
-    if line.kind != "dates" and len(line.number) and np.abs(line.number).max() > MOST_DAYS:
-        return None  # a time in seconds, say, within whose days an arm may be written at once
-    return np.floor(line.number)
 
 
 def _read_text(values: list[str], role: str, column: nw.Series) -> tuple[str, list[int]]:

@@ -23,10 +23,27 @@ FLAGS = {"yes": 1, "no": 0, "true": 1, "false": 0, "y": 1, "n": 0}
 MONEY = re.compile(r"[-+]?[$£€¥]?\s?[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?\s?[$£€¥]?")
 
 
+def behind(data: object) -> nw.DataFrame:
+    """The table behind narwhals, whose times in pandas are all times: it takes a zone whose name has
+    an underscore, such as America/New_York, for no type at all, so such a column goes to UTC.
+    """
+    frame = nw.from_native(data, eager_only=True)
+    if not frame.implementation.is_pandas():
+        return frame
+    kinds = zip(frame.columns, frame.to_native().dtypes, strict=True)
+    lost = [name for name, kind in kinds if "_" in str(getattr(kind, "tz", None) or "")]
+    if not lost:
+        return frame
+    held = frame.to_native().copy(deep=False)
+    for name in lost:
+        held[name] = held[name].dt.tz_convert("UTC")
+    return nw.from_native(held, eager_only=True)
+
+
 def open_table(data: object, field: str = "data") -> nw.DataFrame:
     """The table behind narwhals, refused unless one of BACKENDS with a name for each column."""
     try:
-        frame = nw.from_native(data, eager_only=True)
+        frame = behind(data)
     except nw.exceptions.DuplicateError:
         route = f"{field}=<the table with a different name for every column>"
         refuse("invalid_option", field=field, value=data, route=route)
