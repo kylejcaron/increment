@@ -249,8 +249,8 @@ the assigned share that a trigger selects, and `observed_rate` the share of
 those that will have a value. `planning_baseline()` reads both from the pilot.
 Clustered plans also need assigned mean cluster
 size, analyzed-score ICC and the size CV across **contributing** clusters.
-For triggered clusters, `cluster_participation` is the fraction of recruited
-clusters contributing, not the unit trigger rate.
+Where a trigger or missing values leave units out, `cluster_participation` is the
+fraction of recruited clusters contributing, not the share of units.
 
 Cluster counts and t references are pilot-conditioned approximations. They
 require at least two represented clusters per arm, not ten; two does not
