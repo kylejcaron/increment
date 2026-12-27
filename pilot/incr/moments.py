@@ -11,6 +11,7 @@ from fractions import Fraction
 import numpy as np
 
 from incr.errors import InternalError
+from incr.numerics import ALIKE, leftover
 
 
 def exact_sum(values: Sequence[float]) -> float:
@@ -155,7 +156,24 @@ def exact_mean(moments: Moments, column: int = 0) -> Fraction:
 
 
 def covariance(moments: Moments, one: int = 0, other: int = 0) -> float:
-    """The sample covariance (n - 1) of two columns, or one column's variance, never negative."""
+    """The sample covariance (n - 1) of two columns, or one column's variance: never negative, and
+    0 where the values differ by no more than their own rounding.
+    """
     size = math.sqrt(moments.n)
     left = moments.c2[one][other] - (moments.c1[one] / size) * (moments.c1[other] / size)
-    return (max(left, 0.0) if one == other else left) / (moments.n - 1)
+    left /= moments.n - 1
+    if one == other and (left <= 0.0 or math.sqrt(left) <= ALIKE * abs(mean(moments, one))):
+        return 0.0
+    return left
+
+
+def spread(moments: Moments, weights: Sequence[tuple[int, Fraction]]) -> Fraction:
+    """The variance of a weighted sum of columns, exact in their covariances; 0 where all that is
+    left of them is rounding (§11). `weights` pairs a column's place with its weight.
+    """
+    each = {j: Fraction(math.sqrt(covariance(moments, j, j))) for j, by in weights if by}
+    varying = [(j, by) for j, by in weights if by and each[j]]
+    total = sum(a * b * Fraction(covariance(moments, i, j)) for i, a in varying for j, b in varying)
+    size = sum(abs(by) * each[j] for j, by in varying)
+    level = sum(abs(by * exact_mean(moments, j)) for j, by in weights if by)
+    return total if total > leftover(size, level) else Fraction(0)

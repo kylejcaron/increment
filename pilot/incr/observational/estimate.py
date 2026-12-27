@@ -20,7 +20,7 @@ from incr.columns import among
 from incr.design import Observational
 from incr.errors import refuse
 from incr.metrics import Metric
-from incr.numerics import scaled_root
+from incr.numerics import LOST, scaled_root
 from incr.observational.cohort import (
     Cohort,
     Told,
@@ -426,7 +426,9 @@ def _cell(
         treatment=one.treated,
         extra=extra,
     )
-    if not joint[2]:
+    # Were every unit's outcome its arm's mean but for rounding, the change would have such an error.
+    level = abs(one.base) + abs(one.base + one.change)
+    if joint[2] <= (Fraction(LOST) * Fraction(level)) ** 2 / len(cohort.y):
         return compare.unavailable(key, "zero_variance")
     diff = compare.Estimate(one.change, scaled_root(joint[2]), df)
     return Cell(key, partial(compare.joint_row, known, joint, df, diff))

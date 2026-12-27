@@ -25,7 +25,7 @@ from incr.design import Randomized, label
 from incr.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments
-from incr.numerics import critical, down, p_value
+from incr.numerics import ALIKE, critical, down, p_value
 from incr.plan import decide
 from incr.reading import read, summary_of
 from incr.result import rows_with
@@ -959,6 +959,8 @@ def _pooled(metric: Metric, units: int, parts: np.ndarray) -> GroupValues:
     away = at - base + rest
     mean = n @ away / total
     variance = (within.sum() + n @ (away - mean) ** 2) / max(total - 1, 1)
+    if math.sqrt(variance) <= ALIKE * abs(base + mean):
+        variance = 0.0  # one value, but for its rounding
     successes = int(ones.sum()) if metric.kind == "conversion" else None
     return GroupValues(units, int(total), float(base), float(mean), float(variance), successes)
 

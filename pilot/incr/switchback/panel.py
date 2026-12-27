@@ -444,7 +444,7 @@ class Cells:
             np.add.at(grid, self.at, values)
         else:
             grid[self.at] = values
-        return Exact(grid.sum(axis=1).reshape(shape), found.unit)
+        return replace(found, values=grid.sum(axis=1).reshape(shape))
 
 
 def _measure(metric: Metric, cells: Cells, schedule: "Schedule") -> PeriodValues:
@@ -563,7 +563,7 @@ def _forecast(
         route = f"data with one value of {name!r} per unit, cycle and period"
         refuse("invalid_forecast", field="covariate", value=name, route=route, reason=reason)
     shape = panel.arms.shape
-    return Exact(values.reshape(shape), held.unit), absent.reshape(shape)
+    return replace(held, values=values.reshape(shape)), absent.reshape(shape)
 
 
 def check_clocks(made: nw.Series, assigned: nw.Series) -> None:

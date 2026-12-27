@@ -16,13 +16,12 @@ from scipy import linalg, special
 from incr.compare import Estimate, as_float
 from incr.cuped.columns import Columns, Unfit
 from incr.moments import Moments, exact_mean
+from incr.numerics import LOST
 
 EPS = float(np.finfo(float).eps)
 # Where the interval's coverage was simulated (§3.4): columns for each unit of the smallest arm,
 # and what a single unit may weigh in its own fitted value.
 MOST_PER_UNIT, MOST_LEVERAGE = 0.20, 0.45
-
-ROUNDING = Fraction(64 * EPS)  # of what the covariates leave, relative to what it is left of
 
 Weights = Sequence[Sequence[Fraction]]  # of the adjusted means in a contrast, by outcome and arm
 
@@ -55,9 +54,9 @@ class Regression:
         parts = (own * self.residual + moved[:, None] * self.explained).sum(axis=0)
         se = _norm(parts)
         held = np.array([_norm(one) for one in own]) + np.abs(moved) * math.sqrt(len(parts))
-        if se <= float(ROUNDING) * float(held @ self.size):
+        if se <= LOST * float(held @ self.size):
             se = 0.0
-            least = ROUNDING * size * Fraction(float(np.abs(scaled).sum(axis=1) @ self.size))
+            least = size * Fraction(LOST * float(np.abs(scaled).sum(axis=1) @ self.size))
             point = 0.0 if abs(Fraction(point)) <= least else point
         return Estimate(point, as_float(Fraction(se) * size), self._df(own))
 
@@ -194,7 +193,7 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
 def _less(mean: Fraction, moved: float, size: float) -> Fraction:
     """A mean less what the covariates explain of it, zero where only their rounding is left."""
     left = mean - Fraction(moved)
-    return left if abs(left) > ROUNDING * (abs(mean) + Fraction(size)) else Fraction(0)
+    return left if abs(left) > Fraction(LOST) * (abs(mean) + Fraction(size)) else Fraction(0)
 
 
 def _factors(x: np.ndarray, owners: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:

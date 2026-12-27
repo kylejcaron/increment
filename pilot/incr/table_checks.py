@@ -184,11 +184,16 @@ def _check_columns(
             value = str(frame.schema[column])
             refuse("invalid_option", field=role, value=value, route=route)
     for metric in metrics:
-        if metric.denominator == metric.outcome:
-            value = metric.outcome
-            route = f"incr.ratio({value!r}, '<another column>', ...)"
-            reason = "a column over itself is always 1"
-            refuse("conflicting_option", field="metrics", value=value, route=route, reason=reason)
+        refuse_itself(metric)
+
+
+def refuse_itself(metric: Metric) -> None:
+    """Refuse a ratio of a column to itself."""
+    if metric.denominator == metric.outcome:
+        value = metric.outcome
+        route = f"incr.ratio({value!r}, '<another column>', ...)"
+        reason = "a column over itself is always 1"
+        refuse("conflicting_option", field="metrics", value=value, route=route, reason=reason)
 
 
 def _check_present(frame: nw.DataFrame, names: Mapping[str, str | None], role: str) -> None:

@@ -19,7 +19,7 @@ from incr.errors import refuse
 from incr.metrics import Metric
 from incr.moments import Moments, bernoulli
 from incr.segments import MISSING
-from incr.warehouse.statement import Statement
+from incr.warehouse.statement import Statement, anchor
 from incr.warehouse.units import as_float, without_nan
 
 NONE = ibis.null("float64")
@@ -99,15 +99,22 @@ class Sums:
         used = self.query.step(f"{part}_used", self._used(units, keys))
         if self.clustered:
             used = self.query.step(f"{part}_clusters", self._by_cluster(used, keys))
-        names = [name for name in used.columns if name[0] == "x"]
         centres = {}
-        for name in names:  # a constant is its own centre, whatever its average rounds to
-            held = used[name]
-            low, high = held.min(), held.max()
-            centre = ibis.ifelse(low == high, low, held.mean())
-            centres[f"p{name}"] = centre
-            if self.cubed:  # how far from it any value is
-                centres[f"q{name}"] = ibis.greatest(high - centre, centre - low)
+        for m, one in enumerate(self.asked):
+            size = []
+            for j in range(len(one.names)):  # a constant is its own centre, whatever its average is
+                held = used[f"x{m}_{j}"]
+                low, high = held.min(), held.max()
+                centre = ibis.ifelse(low == high, low, held.mean())
+                centres[f"px{m}_{j}"] = centre
+                size.append(ibis.greatest(high - centre, centre - low))  # as far as any value is
+            if self.cubed:
+                centres |= {f"qx{m}_{j}": most for j, most in enumerate(size)}
+            # Variances and covariances are subtracted from each other: SUM would lose too much.
+            if len(size) > 1 and not self.query.careful:
+                count = used.count(where=used[f"has{m}"])
+                for j, k in combinations_with_replacement(range(len(size)), 2):
+                    centres[f"k{m}_{k}_{j}"] = anchor(count, size[j], size[k])
         centres = self.query.step(f"{part}_centres", used.group_by(keys).aggregate(**centres))
         same = [used[key].identical_to(centres[key]) for key in keys]
         found = used.join(centres, same, rname="{name}_right")
@@ -194,7 +201,9 @@ class Sums:
                 found[f"a{m}_{j}"] = self.query.total(residual, has)
                 found[f"gone{m}_{j}"] = table.count(where=has & residual.isnull())
                 for k in range(j + 1):
-                    found[f"b{m}_{j}_{k}"] = self.query.total(residual * left[k], has)
+                    name = f"k{m}_{j}_{k}"
+                    exact = table[name] if name in table.columns else None
+                    found[f"b{m}_{j}_{k}"] = self.query.total(residual * left[k], has, exact)
             if self._third(one):
                 found[f"c{m}"] = self.query.total(left[1] * left[1] * left[1], has)
             if self.cubed and one.metric is not None:

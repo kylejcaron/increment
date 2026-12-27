@@ -3,14 +3,14 @@
 import math
 from bisect import bisect_left
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import MAX_PREC, Context, Decimal, localcontext
 from fractions import Fraction
 
 import narwhals as nw
 import numpy as np
 
-from incr.numerics import exact
+from incr.numerics import exact, rounded
 
 SPLIT_FLOOR = 1e-6  # an order split with a binomial p-value below this is refused (§2.2)
 
@@ -24,6 +24,13 @@ class Exact:
 
     values: np.ndarray
     unit: Fraction = Fraction(1)
+    # How much coarser than a float's the rounding was that each number had before it was held: 1 for
+    # floats of 64 bits, 2^29 for those of 32, 0 for whole numbers and decimals.
+    coarse: int = 0
+
+    def least(self, square: Fraction) -> Fraction:
+        """The most variance that rounding leaves in numbers with this mean square."""
+        return rounded(self.coarse) * square
 
     def fractions(self) -> list[Fraction]:
         """The numbers, in row-major order."""
@@ -43,7 +50,8 @@ def whole(column: nw.Series, missing: np.ndarray, read: Callable = exact) -> Exa
     kind = column.dtype
     if kind.is_float():
         values = column.cast(nw.Float64).to_numpy()
-        return _binary(np.where(missing, 0.0, values) if missing.any() else values)
+        held = _binary(np.where(missing, 0.0, values) if missing.any() else values)
+        return replace(held, coarse=2**29) if kind == nw.Float32 else held
     if kind.is_integer() or kind == nw.Boolean:
         filled = column.fill_null(0 if kind.is_integer() else False) if missing.any() else column
         values = filled.to_numpy()
@@ -69,7 +77,8 @@ def _binary(values: np.ndarray) -> Exact:
     power = exponent.astype(np.int64) - 53 + zeros
     least = int(power[digits != 0].min(initial=2000))
     shift = np.where(digits == 0, 0, power - least)
-    return Exact((digits >> zeros).astype(object) << shift.astype(object), Fraction(2) ** least)
+    held = (digits >> zeros).astype(object) << shift.astype(object)
+    return Exact(held, Fraction(2) ** least, coarse=1)
 
 
 def split_p(control_first: int, draws: int, probability: float) -> float:

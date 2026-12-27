@@ -4,8 +4,11 @@ Every step is compiled by itself and reads the steps before it by name, so that 
 the SQL. What differs between warehouses is in this file and in `incr.stored`, and nowhere else.
 """
 
+import math
 from collections.abc import Iterable
 from datetime import timedelta
+from functools import reduce
+from operator import add
 
 import ibis
 import pyarrow as pa
@@ -17,8 +20,8 @@ from incr.stored import as_utc
 
 PREFIX = "incr_"  # of every step's name, so that none hides a table the user's own SQL reads
 
-# Warehouses with an own aggregate that adds floats without losing digits; elsewhere SUM is used,
-# whose last digits depend on the order of the rows.
+# Warehouses with an own aggregate that adds floats without losing digits. SUM loses some with every
+# row, always in the same direction where few values repeat: `Statement.total` with an anchor.
 CAREFUL = {"duckdb": "fsum"}
 
 
@@ -60,10 +63,21 @@ class Statement:
     def run(self) -> pa.Table:
         return self.table().to_pyarrow()
 
-    def total(self, values: object, where: object = None) -> object:
-        """The sum of a column of floats."""
-        name = CAREFUL.get(self.con.name)
-        return _careful(name)(values, where=where) if name else values.sum(where=where)
+    @property
+    def careful(self) -> bool:
+        """Whether the warehouse itself adds floats without losing digits."""
+        return self.con.name in CAREFUL
+
+    def total(self, values: object, where: object = None, anchor: object = None) -> object:
+        """The sum of a column of floats; with an `anchor` of theirs, to its last digits."""
+        if self.careful:
+            return _careful(CAREFUL[self.con.name])(values, where=where)
+        if anchor is None:
+            return values.sum(where=where)
+        # The leading digits of each value are whole numbers of one step, whose sum is exact; the
+        # rest is so small that what SUM loses of it does not show.
+        lead = (values + anchor) - anchor
+        return lead.sum(where=where) + (values - lead).sum(where=where)
 
     def instant(self, column: object) -> object:
         """A time in UTC; one that names no zone is UTC already. A date is the start of that day on
@@ -80,6 +94,16 @@ class Statement:
         aside.steps = dict(self.steps)
         aside.step("looked", table)
         return aside.run().to_pylist()[0]
+
+
+def anchor(count: object, *largest: object) -> object:
+    """What to add to and take from products of factors no larger than these, so that the digits
+    kept add up exactly over `count` rows; 0 where they are all 0 or near the ends of the floats.
+    """
+    sizes = [ibis.least(size.cast("float64"), 1e300) for size in (count, *largest)]  # not infinite
+    logs = [size.nullif(0.0).ln() for size in sizes]
+    power = (reduce(add, logs) / math.log(2.0)).ceil() + 1
+    return ibis.ifelse(power.between(-900, 1000), ibis.literal(2.0).pow(power) * 1.5, 0.0)
 
 
 def _careful(name: str) -> object:

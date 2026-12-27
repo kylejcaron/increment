@@ -203,6 +203,7 @@ ADVICE = {
     "too_few_repeats": _CYCLES,
     "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
     # Notes
+    "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
     "few_clusters": "Read a result near the edge as inconclusive.",
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,

@@ -51,7 +51,7 @@ From the guide, `docs/api.md` and the 120 saved calls:
 
 | Rule | Today | New |
 |---|---|---|
-| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. On a disk without hard links (exFAT, some mounts; today a bare `OSError`) an empty file takes the name first, created only if it is not there, and the written one then replaces it; a reader in that moment is told the file is unreadable. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
+| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. On a disk without hard links (exFAT, some mounts; today a bare `OSError`) an empty file takes the name first, created only if it is not there, and the written one then replaces it; a list of the runs passes over it in that moment. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
 | A name is unique within | experiment and digest of the plan | experiment |
 | What cannot be kept | a method held as a Python object, a live raw-outcome set, an empty selection of metrics, a changed plan | a result that holds a function (`Result.save` refuses it); an empty list of metrics is no analysis |
 | Nothing is left after a refusal | the temporary file is removed | the same; the text is made before anything is written |
@@ -96,7 +96,7 @@ New: the rows of every run that have the keys given (`metric`, `arm`, `segment`,
 | Another format | `store.run.manifest_unsupported` | `stale_artifact`, naming the release that wrote it |
 | Reached by a scan (last, history, runs) | refuses, since the run may belong to what was asked; opening another run by name works | the same, but a scan opens only the experiment's own files or tables, so another experiment's damage stops nothing but `runs()` |
 | A number was edited | refused: digests over the cells and the manifest | not noticed, unless the result can no longer be true (`incr.load`'s checks: words, arms, ends of intervals). Ruled: no digest over computed numbers |
-| Files and tables of others | ignored | ignored: a file without `@` in its name, a table without the prefix. A half-written file starts with a dot and has no `@`; on a disk without hard links the name is first taken by an empty file, which a reader in that instant is told is unreadable |
+| Files and tables of others | ignored | ignored: a file without `@` in its name, a table without the prefix. A half-written file starts with a dot and has no `@`; on a disk without hard links the name is first taken by an empty file, which a list of the runs passes over |
 
 ## 6. The decision log
 

@@ -28,6 +28,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | adjust a conversion with few events by a covariate | the exact test is silently replaced: p = 0.119 becomes 0.024 with pure noise | a note says so; no lift over a control average that is mostly noise |
 | adjust with a covariate and a very small arm | intervals too narrow, 88% instead of 95% at 5 against 50 units, without a word | the same interval, with a note |
 | adjust a metric that follows exactly from its covariates, such as the same amount in another currency | a finding from rounding: p below 0.05 in 44 of 100 tables without an effect, at a difference near 1e-15 | no answer, reason `zero_variance` |
+| measure a number that is one in every unit of an arm, such as revenue per item at a fixed price | tested on what rounding leaves, in 29 of 40 such tables: `better` with p = 5e-300, or "inconclusive" at one price in both arms; no answer in the others | never an answer, from any source: reason `zero_variance`, over clusters `zero_relative_variance` |
+| have a real scatter as small as rounding: about a ratio, below a six-millionth of the spread of the amounts; in a mean, values that differ by their last digit alone, such as neighbouring whole numbers above 2^53 | tested, with an error that is partly rounding | no answer, `zero_variance`: from sums the two cannot be told apart. One customer far above all others makes that spread large: with 1,000 users in each arm and one in each who buys a million times the usual amount at exactly the list price, scatter among the others below about 1% can read as none |
 
 ### By segment
 

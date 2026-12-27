@@ -9,7 +9,9 @@ from collections.abc import Mapping
 from dataclasses import fields, replace
 from datetime import date, timedelta
 from functools import cache, partial
-from itertools import combinations
+from itertools import combinations, product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import ibis
 import incr
@@ -318,7 +320,20 @@ def of_table(shape: str, call: dict) -> incr.Result:
 
 
 def of_summary(shape: str, call: dict) -> incr.Result:
-    return incr.analyze(incr.summarize(data_of(shape), **call), **call)
+    return incr.analyze(loaded(incr.summarize(data_of(shape), **call)), **call)
+
+
+def loaded(summary: incr.Summary) -> incr.Summary:
+    """The summary as its own file gives it back: that it loads is no question of the options."""
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "saved"
+        summary.save(path)
+        try:
+            found = incr.load(path)
+        except errors.IncrError as refused:
+            raise AssertionError(f"its own file does not load: {refused}") from refused
+    assert found == summary
+    return found
 
 
 def of_days(shape: str, call: dict) -> incr.Result:
@@ -384,7 +399,10 @@ def warehouse():
         """The log names these columns itself; a spec that names them too serves both."""
         return incr.analyze(log, **call)
 
-    yield {"stored": stored, "logged": logged, "written out": written_out}
+    def sources(shape: str) -> tuple[object, ...]:
+        return con.table(shape), log
+
+    yield {"stored": stored, "logged": logged, "written out": written_out, "sources": sources}
     con.disconnect()
 
 
@@ -511,6 +529,22 @@ def test_an_option_that_changes_the_answer_does_so_beside_any_other():
 @pytest.mark.parametrize(("place", "beside"), [("stored", of_table), ("logged", of_days)])
 def test_two_options_in_a_warehouse_are_answered_as_the_table_or_refused(place, beside, warehouse):
     assert not faults(warehouse[place], combinations(STATEMENTS, 2), beside)
+
+
+@pytest.mark.integration
+def test_a_summary_of_two_options_in_a_warehouse_loads(warehouse):
+    count = 0
+    for names, which in product(combinations(STATEMENTS, 2), (0, 1)):
+        if (found := together(*names)) is None:
+            continue
+        try:
+            shape, call = written(found)
+            summary = incr.summarize(warehouse["sources"](shape)[which], **call)
+        except errors.IncrError:
+            continue
+        loaded(summary)
+        count += 1
+    assert count > 50
 
 
 @pytest.mark.integration

@@ -122,6 +122,7 @@ NOTES = {
     "adjusted_small_counts": "counts this small are tested exactly only without a covariate",
     "missing_differs_by_arm": "values are missing more often in one arm than another",
     "values_skipped": "units without a value of a metric are left out of it",
+    "single_precision": "values of 32 bits hold seven digits, and the spread may be their rounding",
     "values_limited": "how many values `cap` and `floor` moved",
     "segment_without_value": "the segment '__null__' holds the units without a value",
     "segments_differ_by_arm": "arms are unlike between segments, as if treatment changed the segment",

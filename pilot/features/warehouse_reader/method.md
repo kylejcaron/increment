@@ -221,7 +221,7 @@ The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with
 
 The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
 
-What would differ, all in `statement.py` or the types Ibis picks: compensated sums (`fsum` is DuckDB's; elsewhere a plain `SUM`, which can cost digits when values of very different size meet); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
+What would differ, all in `statement.py` or the types Ibis picks: sums that lose no digits (`fsum` is DuckDB's; elsewhere each value is cut in two on a grid on which the larger parts add up exactly, and both are given to `SUM`, for squares and products of a metric with several columns, which are subtracted from each other: at a million units PostgreSQL's plain sum was off by up to 8e-12, this one by 2e-16); moving a zoned instant to UTC; `GREATEST` over nulls (handled: none is passed); the days of a unit are unnested from a range, which Ibis has to support for the backend; a date minus a date.
 
 ## 9. The comparison
 

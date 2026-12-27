@@ -14,7 +14,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from itertools import product
 from typing import NamedTuple
 
 from scipy import special
@@ -24,15 +23,17 @@ from incr.cells import Cell, Effect, Key, Note, Reading, Row, Slice, Test, note_
 from incr.errors import OutOfRange, refuse
 from incr.exact import Counts
 from incr.metrics import Metric
-from incr.moments import Moments, covariance, exact_mean, mean
+from incr.moments import Moments, covariance, exact_mean, mean, spread
 from incr.numerics import (
     LOG_LARGEST,
+    LOST,
     UNIT,
     Ends,
     critical,
     fieller_p_value,
     fieller_set,
     interval,
+    leftover,
     lift_interval,
     p_value,
     root,
@@ -46,9 +47,6 @@ SKEWED = 0.30  # skewness of a mean denominator worth a note (§12.6)
 FEW_CLUSTERS = 40  # both arms together
 UNBALANCED = 0.001  # p-value of a covariate's difference below which it is noted
 SMALL_ARM = 30  # units from which one covariate no longer narrows an interval too much
-# What a covariate that gives the metric exactly leaves is rounding: up to this share of the terms'
-# sizes in a variance, and of the values' own in a mean (cuped §3.1).
-SHARE, FLOOR = 16 * UNIT, Fraction(128 * UNIT)
 DIFFERS = (
     "differs between the arms by more than chance explains: if assignment could change it, the "
     "adjusted effect is wrong"
@@ -179,8 +177,6 @@ def mean_of(moments: Moments, y: int = 0) -> ArmValue:
 
 def ratio_of(moments: Moments, y: int = 0, w: int = 1) -> ArmValue:
     """The mean of one column over the positive mean of another."""
-    # The slope is the quotient of the rounded means: the tiny error today gives a ratio that is
-    # the same in every unit is what that rounding leaves (§11).
     top, bottom = Fraction(mean(moments, y)), Fraction(mean(moments, w))
     variance = residual_variance(moments, top / bottom, y, w) / moments.n
     se = log_se = 0.0
@@ -202,11 +198,13 @@ def _held(error: float | None, column: str) -> float:
 def residual_variance(moments: Moments, slope: Fraction, y: int = 0, x: int = 1) -> Fraction:
     """The variance of y - slope * x over the units, exact in the rounded variances (§3.2).
 
-    A deficit that rounding explains counts as zero; moments that no data has are refused.
+    What rounding explains, above zero or below, is zero; moments that no data has are refused.
     """
     n = moments.n
     var_y, var_x, cov = (Fraction(covariance(moments, *ij)) for ij in ((y, y), (x, x), (y, x)))
-    square_y, square_x = Fraction(mean(moments, y)) ** 2, Fraction(mean(moments, x)) ** 2
+    mean_y, mean_x = Fraction(mean(moments, y)), Fraction(mean(moments, x))
+    square_y, square_x = mean_y**2, mean_x**2
+    # Another tool's sums may be a plain running total, which loses more the more units it adds.
     rounding = Fraction((4.0 + math.sqrt(n)) * 2.0 * UNIT)
     slack = rounding + 16 * Fraction(UNIT)
     noise = 2 * n * rounding / (n - 1)  # of a variance, relative to the square of its mean
@@ -227,7 +225,8 @@ def residual_variance(moments: Moments, slope: Fraction, y: int = 0, x: int = 1)
         route = "the units themselves, or moments made together from the same rows"
         value = moments.names[y]
         refuse("impossible_moments", field="metrics", value=value, route=route, reason=reason)
-    return max(total, Fraction(0))
+    size = Fraction(math.sqrt(var_y)) + abs(slope) * Fraction(math.sqrt(var_x))
+    return total if total > leftover(size, abs(mean_y) + abs(slope * mean_x)) else Fraction(0)
 
 
 # Units assigned one by one (§3.1, §3.2, §4.1)
@@ -417,7 +416,8 @@ def joint_row(
     lift, reason, pieces = None, "nonpositive_mean", None
     if base > 0:  # else a lift's sign would contradict the arms' values: a ruling of CORE.md
         at = change / base
-        if var_change - 2 * at * cov + at * at * var_base:
+        size = root(var_change) or 0.0, root(at * at * var_base) or 0.0
+        if var_change - 2 * at * cov + at * at * var_base > leftover(sum(map(Fraction, size)), 0):
             pieces = _lifts_not_ruled_out(joint, critical(test.tail, df))
         lift, reason = _joint_lift(as_float(at), df, pieces, spent, test)
     if lift is None or test.scale == "diff":
@@ -642,7 +642,7 @@ def _adjusted(
         parts = zip(slopes, *weights, strict=False)
         shared = sum(by * (one * n[1] + other * n[0]) for by, one, other in parts) / sum(n)
         return [
-            error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)], SHARE, FLOOR)
+            error_of(arm, [*zip(range(len(slopes)), own, strict=False), (x, -shared)])
             for arm, own in zip(arms, weights, strict=True)
         ]
 
@@ -656,7 +656,7 @@ def _adjusted(
             for arm, own in zip(arms, on_diff, strict=True)
             for y, (by, weight) in enumerate(zip(slopes, own, strict=False))
         )
-        if abs(values[1] - values[0]) <= FLOOR * size:
+        if abs(values[1] - values[0]) <= Fraction(LOST) * size:
             return "zero_variance"
     if min(tops) > 0:
         log_errors = errors(*((1 / t, -1 / b) for t, b in zip(tops, bottoms, strict=True)))
@@ -676,25 +676,10 @@ def _size(moments: Moments, y: int) -> Fraction:
     return Fraction(math.hypot(math.sqrt(covariance(moments, y, y)), mean(moments, y)))
 
 
-def error_of(
-    moments: Moments,
-    weights: Sequence[tuple[int, Fraction]],
-    rounding: float = 0.0,
-    floor: Fraction = Fraction(0),
-) -> float:
-    """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none.
-
-    `rounding` is the share of the terms' sizes up to which what is left of them counts as nothing,
-    and `floor` that of the columns' means up to which a spread is the rounding of their values.
-    """
-    terms = [
-        a * b * Fraction(covariance(moments, i, j)) for (i, a), (j, b) in product(weights, repeat=2)
-    ]
-    variance = sum(terms)
-    least = Fraction(rounding) * sum(map(abs, terms))
-    if floor:
-        least += floor**2 * sum((weight * exact_mean(moments, at)) ** 2 for at, weight in weights)
-    if variance <= least:
+def error_of(moments: Moments, weights: Sequence[tuple[int, Fraction]]) -> float:
+    """The standard error of the mean of a weighted sum of columns; 0.0 where rounding leaves none."""
+    variance = spread(moments, weights)
+    if not variance:
         return 0.0
     return _held(root(variance / moments.n), moments.names[weights[0][0]])
 

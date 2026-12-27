@@ -354,6 +354,10 @@ class UnitTable:
             now = Groups(groups.order[here], before[groups.stops].tolist(), None)
             yield self.panel.labels[place], now, self._with_uptake(metric, columns, asked, place)
 
+    def single(self) -> set[str]:
+        """The columns that hold floats of 32 bits."""
+        return {name for name, kind in self.frame.schema.items() if kind == nw.Float32}
+
     def day_notes(self, trend: str | None = None) -> tuple[Note, ...]:
         """What to know of units whose days are not all in the table: on each metric that leaves
         many out, their window not being over, or that counts some without their first days.

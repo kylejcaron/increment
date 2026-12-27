@@ -18,6 +18,10 @@ DIGITS = 80  # decimal digits of a root before it is rounded to a float
 UNIT = 2.0**-53  # half the spacing of floats at 1
 LOG_LARGEST = math.log(sys.float_info.max)
 SKEWED_GAP = 0.1  # `gap_skewness` from which false alarms exceed their level too much
+# A number that is one in every unit (§11): its values are one of the two floats beside it, so their
+# standard deviation is at most the first of these, relative to it; and a covariance, a few roundings
+# of sums that are each rounded once, is off by less than the second, relative to what it multiplies.
+ALIKE, LOST = 1.5 * UNIT, 64.0 * UNIT
 
 
 # Exact values and rounding
@@ -60,6 +64,20 @@ def nearest(value: Fraction) -> float | None:
     except OverflowError:
         return None
     return None if value and not rounded else rounded
+
+
+def rounded(level: Fraction) -> Fraction:
+    """The most variance that values have which are all `level` but for their own rounding."""
+    return (Fraction(ALIKE) * level) ** 2
+
+
+def leftover(spread: Fraction, level: Fraction) -> Fraction:
+    """The variance up to which a weighted sum of columns is one number in every unit (§11).
+
+    `spread` and `level` add up the columns' weighted standard deviations and means. The products
+    that cancel are as large as the square of `spread`; the values themselves are as large as `level`.
+    """
+    return Fraction(LOST) * spread * spread + rounded(level)
 
 
 def scaled_root(value: Fraction) -> float:

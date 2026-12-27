@@ -18,7 +18,7 @@ from scipy import special
 
 from incr.cells import Test
 from incr.compare import slope
-from incr.moments import Moments, covariance, exact_mean
+from incr.moments import Moments, covariance, exact_mean, spread
 from incr.numerics import Ends, quadratic_set, up
 
 OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
@@ -26,8 +26,6 @@ LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alar
 # The `gap_skewness` below which arms are compared. It is less than SKEWED_GAP because looks at arms
 # that are cut to a limit all sit at it: from 0.05 on, one-sided false alarms exceed the level.
 ADMITTED = 0.04
-DIGIT = Fraction(1, 2**104)  # the square of a float's last digit, relative to it
-ROUNDING = Fraction(1, 2**40)  # a variance this small beside its terms is what rounding left of 0
 
 
 def least(level: float) -> int:
@@ -286,18 +284,17 @@ def _joint(
 
 
 def _spread(arm: Moments, left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
-    """One arm's part, for each of its units: over n where the plain comparison has n - 1. What
-    rounding leaves is 0.
+    """One arm's part, for each of its units: over n where the plain comparison has n - 1. Nothing
+    varies with a number that rounding alone moves.
     """
-    total = size = Fraction(0)
-    for i, j in product(range(len(left)), repeat=2):
-        if by := left[i] * right[j]:
-            held = Fraction(covariance(arm, i, j))
-            total += by * held
-            # A column that never varies leaves squares of its last digit, not 0.
-            size += abs(by) * (abs(held) + abs(Fraction(arm.ref[i]) * Fraction(arm.ref[j])) * DIGIT)
-    if abs(total) <= ROUNDING * size:
-        return Fraction(0)
+    total = spread(arm, list(enumerate(left)))
+    if total and left != right:
+        total = Fraction(0)
+        if spread(arm, list(enumerate(right))):
+            pairs = product(enumerate(left), enumerate(right))
+            total = sum(
+                a * b * Fraction(covariance(arm, i, j)) for (i, a), (j, b) in pairs if a * b
+            )
     return total * (arm.n - 1) / arm.n
 
 

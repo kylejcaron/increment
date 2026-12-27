@@ -23,8 +23,8 @@ from incr.columns import open_table
 from incr.compare import slope
 from incr.errors import refuse
 from incr.metrics import Metric, conversion, written
-from incr.moments import Moments, covariance, mean
-from incr.numerics import UNIT
+from incr.moments import Moments, mean, spread
+from incr.numerics import ALIKE
 from incr.reading import read, schema, source_of, summary_of
 from incr.spec import Spec
 from incr.summary import Summary
@@ -150,9 +150,8 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     else:
         summed = _without_covariates(metric) if fitted else metric
         sums = _by_arm(table.moments([summed], None))
-        values = known[metric.outcome]
-        differ = metric.kind != "ratio" and values.size > 0 and values.min() < values.max()
-        found = _unclustered(summed, control, sums, differ=bool(differ))
+        differ = metric.kind != "ratio" and _differ(known[metric.outcome])
+        found = _unclustered(summed, control, sums, differ=differ)
         left = score = _score(metric, found["average"], known)
         if fitted:
             left, slopes = _fitted(metric, control, found["average"], table, sums)
@@ -211,7 +210,7 @@ def _of_cubes(
     span = range(len(held.names))
     if not products or any(one is None or not math.isfinite(one) for one in products.values()):
         return None
-    if any(not 1e-190 < covariance(held, j, j) < 1e190 for j in span if held.c2[j][j]):
+    if any(not 1e-190 < held.c2[j][j] / held.n < 1e190 for j in span if held.c2[j][j]):
         return None  # a cube of such values is infinite or 0
     by = Fraction(0)
     if metric.kind == "ratio":
@@ -227,7 +226,9 @@ def _of_cubes(
         )
         moved += 2 * held.n * off[i] * off[j] * off[k]
         third += weights[i] * weights[j] * weights[k] * moved
-    square = float(_spread(held, weights)) * (held.n - 1) / held.n
+    square = float(spread(held, list(enumerate(weights)))) * (held.n - 1) / held.n
+    if not square:
+        return None
     return round(float(third / held.n) / square**1.5, 9)
 
 
@@ -386,6 +387,23 @@ def _fitted(
     return (left[0] - average * left[1]) / mean(sums[control], 1), slopes
 
 
+def size_of(values: np.ndarray) -> float:
+    """The root mean square, whose squares do not leave the floats."""
+    largest = float(np.abs(values).max(initial=0.0))
+    return largest * math.sqrt(_mean_square(values / largest)) if largest else 0.0
+
+
+def _differ(values: np.ndarray, size: float | None = None) -> bool:
+    """Whether values differ by more than their rounding, however small they are; `size` is that of
+    what they are left of, if not their own.
+    """
+    largest = float(np.abs(values).max(initial=0.0))
+    if not largest:
+        return False
+    level = abs(float((values / largest).mean())) if size is None else size / largest
+    return float(_centred(values / largest).std()) > ALIKE * level
+
+
 def _mean_square(values: np.ndarray) -> float:
     return float(np.mean(values * values))
 
@@ -427,7 +445,7 @@ def _unclustered(
         bottom = Fraction(_positive_denominator(metric, mean(held, 1)))
     by = top / bottom if ratio else Fraction(0)
     weights = [Fraction(1), -by] if ratio else [Fraction(1)]
-    raw = _spread(held, weights)
+    raw = spread(held, list(enumerate(weights)))
     average = _positive(metric, float(top / bottom))
     variance = _varying(metric, float(raw / bottom**2), average, differ=differ or raw > 0)
     if metric.kind == "conversion" and not metric.adjusted:
@@ -447,14 +465,7 @@ def _unclustered(
             route = " or ".join(f"metric={written(metric, way)}" for way in ways)
             value = metric.covariates[0]
             refuse("missing_values", field="covariate", value=value, route=route)
-        left = _spread(held, [*weights, -_slope(metric, every, by)])
-        sizes = [
-            abs(a * b * _cov(held, i, j))
-            for i, a in enumerate(weights)
-            for j, b in enumerate(weights)
-        ]
-        if left <= Fraction((4.0 + math.sqrt(held.n)) * 2.0 * UNIT) * sum(sizes):
-            left = Fraction(0)  # only rounding is left
+        left = spread(held, list(enumerate([*weights, -_slope(metric, every, by)])))
         found["rho"] = _gained(metric, float(left / raw), held.n)
     return found
 
@@ -470,17 +481,6 @@ def _slope(metric: Metric, arms: Sequence[Moments], by: Fraction) -> Fraction:
     return Fraction(slopes[0]) - (by * Fraction(slopes[1]) if x > 1 else 0)
 
 
-def _cov(moments: Moments, one: int, other: int) -> Fraction:
-    return Fraction(covariance(moments, one, other))
-
-
-def _spread(moments: Moments, weights: Sequence[Fraction]) -> Fraction:
-    """The variance of a weighted sum of the columns, exact in their covariances."""
-    return sum(
-        a * b * _cov(moments, i, j) for i, a in enumerate(weights) for j, b in enumerate(weights)
-    )
-
-
 def _clustered(
     metric: Metric, values: Mapping[str, np.ndarray], labels: np.ndarray
 ) -> dict[str, object]:
@@ -493,15 +493,16 @@ def _clustered(
     if n == count:
         _refuse_pilot(metric, "cluster", "no cluster of control has two units to compare")
     average, bottom = outcome.mean(), 1.0
+    size = size_of(outcome)
     if metric.kind == "ratio":
         denominator = values[metric.denominator]
         bottom = _positive_denominator(metric, denominator.mean())
-        average /= bottom
+        average, size = average / bottom, 2.0 * size
         outcome = outcome - average * denominator
     average = _positive(metric, float(average))
     with np.errstate(over="ignore", under="ignore"):
         variance = float(outcome.var(ddof=1)) / bottom**2
-    variance = _varying(metric, variance, average, differ=outcome.min() < outcome.max())
+    variance = _varying(metric, variance, average, differ=_differ(outcome, size))
     centre = outcome.mean()
     means = np.bincount(cluster, weights=outcome) / sizes
     between = float((sizes * (means - centre) ** 2).sum()) / (count - 1)

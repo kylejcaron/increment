@@ -11,13 +11,12 @@ import numpy as np
 
 from incr.errors import check_fraction, check_number, refuse
 from incr.metrics import Metric
-from incr.numerics import scaled_root
-from incr.pilot import raised
+from incr.numerics import rounded, scaled_root
+from incr.pilot import raised, size_of
 from incr.spec import Spec
 from incr.switchback.api import reduced
 from incr.switchback.declare import Declared, check_law, named
 from incr.switchback.estimate import estimate, replicates, window_spreads
-from incr.switchback.numeric import Exact
 from incr.switchback.planning.closed import Noise, Orders, Windows
 from incr.switchback.planning.unusable import CONTROL, check_size
 from incr.switchback.schedule import unsupported_positions
@@ -292,9 +291,11 @@ def _orders(panel: Panel, measure: PeriodValues, arm: str) -> Orders:
     contrasts, weights, controls = replicates(panel, measure, arm)
     repeats, by_cycle = len(contrasts), None
     try:
-        noise = _noise(contrasts, weights)
+        treated = [one + base for one, base in zip(contrasts, controls, strict=True)]
+        least = measure.outcome.least(sum(one * one for one in treated + controls) / repeats)
+        noise = _noise(contrasts, weights, least)
         if not law.shared and panel.cycles > 1:
-            by_cycle = _noise(*_cycles_apart(panel, measure, arm), groups=repeats)
+            by_cycle = _noise(*_cycles_apart(panel, measure, arm), least, groups=repeats)
         at, level = float(sum(contrasts) / repeats), float(sum(controls) / repeats)
         scaled_root(noise.still or Fraction(1))
     except OverflowError:
@@ -335,12 +336,16 @@ def _cycles_apart(
     units, cycles, periods = panel.arms.shape
     shape = units * cycles, 1, periods
     apart = replace(panel, units=panel.units * cycles, cycles=1, arms=panel.arms.reshape(shape))
-    outcome = Exact(measure.outcome.values.reshape(shape), measure.outcome.unit)
+    outcome = replace(measure.outcome, values=measure.outcome.values.reshape(shape))
     return replicates(apart, replace(measure, outcome=outcome), arm)[:2]
 
 
-def _noise(contrasts: Sequence[Fraction], weights: Sequence[float], groups: int = 1) -> Noise:
-    """The pooled variance of contrasts about their group's mean, as the effect moves them."""
+def _noise(
+    contrasts: Sequence[Fraction], weights: Sequence[float], least: Fraction, groups: int = 1
+) -> Noise:
+    """The pooled variance of contrasts about their group's mean, as the effect moves them; none
+    up to `least`, which rounding explains.
+    """
     # The first is taken off exactly, so that a large offset costs no digits.
     x = np.array([float(one - contrasts[0]) for one in contrasts]).reshape(groups, -1)
     scale, df = float(abs(x).max()) or 1.0, x.size - groups
@@ -350,7 +355,10 @@ def _noise(contrasts: Sequence[Fraction], weights: Sequence[float], groups: int 
     square, across, weight = (
         Fraction(float((a * b).sum())) / df for a, b in ((x, x), (x, g), (g, g))
     )
-    return Noise(square * Fraction(scale) ** 2, 2 * across * Fraction(scale), weight)
+    still = square * Fraction(scale) ** 2
+    if still <= least:
+        return Noise(Fraction(0), Fraction(0), weight)
+    return Noise(still, 2 * across * Fraction(scale), weight)
 
 
 def _windows(panel: Panel, measure: PeriodValues, arm: str) -> Windows:
@@ -387,6 +395,7 @@ def _pooled_sd(squares: float | Fraction, df: int) -> float:
 
 def _past_sd(tops: np.ndarray, bottoms: np.ndarray | None, length: int, *, shared: bool) -> float:
     """The spread of windows within stretches of history (§1.4)."""
+    size = size_of(tops)
     tops = tops - tops[0, 0] if bottoms is None else tops  # so that a large offset costs no digits
     if shared:  # one draw decides a window of every unit, so their mean is what varies
         tops = tops.mean(axis=0, keepdims=True)
@@ -401,8 +410,12 @@ def _past_sd(tops: np.ndarray, bottoms: np.ndarray | None, length: int, *, share
             route = "denominators= whose mean is not zero in any stretch of `cycles` windows"
             refuse("out_of_range", field="denominators", value=0.0, route=route)
         tops = (tops - tops.mean(axis=(0, 2), keepdims=True) / below * bottoms) / below
+        size = 2.0 * size / np.abs(below).min()
     offsets = tops - tops.mean(axis=2, keepdims=True)
-    return _pooled_sd(float((offsets**2).sum()), offsets.size - offsets.shape[0] * stretches)
+    squares, df = float((offsets**2).sum()), offsets.size - offsets.shape[0] * stretches
+    if df > 0 and Fraction(squares) / df <= rounded(Fraction(float(size))):
+        squares = 0.0
+    return _pooled_sd(squares, df)
 
 
 # Numbers typed by hand

@@ -23,7 +23,7 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import split_arms, told_once, triggered
+from incr.reading import single_precision, split_arms, told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
@@ -33,6 +33,7 @@ from incr.table_checks import (
     check_uptake_days,
     gap_routes,
     refuse_copy,
+    refuse_itself,
     refuse_split,
     refuse_uptake,
     value_routes,
@@ -395,7 +396,7 @@ class _UnitStatement:
         parts = self.answer()
         whole = parts["whole"].to_pylist()
         self.cubes = self.sums.cubes(whole) if self.cubed else {}
-        trends = {}
+        sums, trends = self.sums.moments(whole, None), {}
         for trend in self.trends:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
@@ -403,7 +404,7 @@ class _UnitStatement:
         return Summary(
             self.metrics,
             self.arms(),
-            self.sums.moments(whole, None),
+            sums,
             {by: self.sums.moments(whole, by) for by in self.by},
             self.columns,
             {
@@ -418,7 +419,7 @@ class _UnitStatement:
             uptake=uptake_of(self.spec),
             trends=trends,
             days=self.days() if self.trends else (),
-            notes=self.notes(),
+            notes=(*self.notes(), *single_precision(self.metrics, sums, self.single())),
             source=self.source(),
             trigger=self.trigger(),
             segment_arms=self.segment_arms,
@@ -448,6 +449,10 @@ class _UnitStatement:
     def notes(self) -> tuple[Note, ...]:
         return ()
 
+    def single(self) -> set[str]:
+        """The columns, or measures of columns, that hold floats of 32 bits."""
+        raise NotImplementedError
+
     def trigger(self) -> Trigger | None:
         return None
 
@@ -476,6 +481,7 @@ class _LazyTable(_UnitStatement):
         for metric in self.metrics:
             for name in metric.columns:
                 check_column("metrics", name, data)
+            refuse_itself(metric)
         for need in self.needs.values():
             for name in {*need.columns} - {UPTAKE, TAKEN}:
                 check_column("data", name, data)
@@ -570,6 +576,9 @@ class _LazyTable(_UnitStatement):
         self.check_binary()
         self.check_clusters()
 
+    def single(self) -> set[str]:
+        return {name for name, kind in self.data.schema().items() if kind.is_float32()}
+
     def _lacking(
         self, role: str, rows: int, route: str, reason: str | None = None, name: str | None = None
     ) -> None:
@@ -614,6 +623,7 @@ class _Exposed(_UnitStatement):
 
     def _check_metric(self, metric: Metric) -> None:
         """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
+        refuse_itself(metric)
         for name in ("days", "band"):
             if getattr(metric, name) is not None:
                 route = f"{written(metric)} of a measure made with {name}="
@@ -765,6 +775,11 @@ class _Exposed(_UnitStatement):
             through = midnight + timedelta(days=1) - said.offset
         feeds = {name_of(events.table): through for events in self.found.sources}
         return Trigger(self.arms("used"), days, feeds)
+
+    def single(self) -> set[str]:
+        read = {name: one for name, one in self.data.measures.items() if one.column is not None}
+        kinds = {name: one.events.table[one.column].type() for name, one in read.items()}
+        return {name for name, kind in kinds.items() if kind.is_float32()}
 
     def notes(self) -> tuple[Note, ...]:
         """Who was left out, and tables without a row (§5)."""
