@@ -29,6 +29,7 @@ from incr.sequential.boundary import (
     LiftBounds,
     comparable,
     contrast,
+    least,
     lone_skewness,
 )
 from incr.sequential.counts import SeenCounts
@@ -461,7 +462,8 @@ def _level_arms(
     sizes, cut, lent = [arm.n for arm in cell.arms], None, None
     larger, (small, large) = int(sizes[1] > sizes[0]), sorted(sizes)
     skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
-    left_out = _left_out(large, comparable(skewness, small) / large)
+    fewest = max(small, least(cell.test.level))
+    left_out = _left_out(large, comparable(skewness, small) / large, fewest)
     if len(left_out):
         kept = pair[0] | pair[1]
         kept[np.flatnonzero(pair[larger])[left_out]] = False
@@ -511,15 +513,18 @@ def _lend_spread(
     return cell, note_on(cell.key, "no_spread", message, units=cell.arms[flat].n)
 
 
-def _left_out(units: int, part: float) -> np.ndarray:
-    """The places of those of an arm's units, by arrival, that are not compared when `part` are.
+def _left_out(units: int, part: float, fewest: int) -> np.ndarray:
+    """The places of those of an arm's units, by arrival, that are not compared when `part` are, or
+    the `fewest` if that is more.
 
     Those compared lie evenly over all that have come: were they the earliest, a metric that moves
     with time would look like an effect. The multiples of the golden ratio, less their whole part,
     fall evenly over 0 to 1 however many are taken. So a unit is compared while its own lies below
     `part`, and stays so as more arrive and the part grows.
     """
-    return np.flatnonzero(np.arange(units) * GOLDEN % 1.0 >= part)
+    ranks = np.arange(units) * GOLDEN % 1.0
+    most = max(np.count_nonzero(ranks < part), fewest)
+    return np.argpartition(ranks, most)[most:] if most < units else np.arange(0)
 
 
 def _held_note(

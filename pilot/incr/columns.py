@@ -24,20 +24,23 @@ MONEY = re.compile(r"[-+]?[$£€¥]?\s?[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?\
 
 
 def behind(data: object) -> nw.DataFrame:
-    """The table behind narwhals, whose times in pandas are all times: it takes a zone whose name has
-    an underscore, such as America/New_York, for no type at all, so such a column goes to UTC.
+    """The table behind narwhals. It reads the names of some zones only, and takes a pandas column in
+    another, such as America/New_York or Etc/GMT+5, for no type at all; so that column is handed to it
+    in Arrow's type, in the same zone. From narwhals 2.30 it reads them all and this can go.
     """
     frame = nw.from_native(data, eager_only=True)
     if not frame.implementation.is_pandas():
         return frame
-    kinds = zip(frame.columns, frame.to_native().dtypes, strict=True)
-    lost = [name for name, kind in kinds if "_" in str(getattr(kind, "tz", None) or "")]
-    if not lost:
+    native = frame.to_native()
+    zoned = [name for name, kind in native.dtypes.items() if getattr(kind, "tz", None)]
+    unread = [name for name in zoned if frame[name].dtype == nw.Unknown]
+    if not unread:
         return frame
-    held = frame.to_native().copy(deep=False)
-    for name in lost:
-        held[name] = held[name].dt.tz_convert("UTC")
-    return nw.from_native(held, eager_only=True)
+    import pandas as pd
+    import pyarrow as pa
+
+    arrow = {name: pd.ArrowDtype(pa.array(native[name][:0]).type) for name in unread}
+    return nw.from_native(native.astype(arrow), eager_only=True)
 
 
 def open_table(data: object, field: str = "data") -> nw.DataFrame:

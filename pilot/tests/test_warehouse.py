@@ -2095,7 +2095,7 @@ def test_a_look_after_a_sound_one_is_as_if_it_were_the_first(con):
     assert then.sample_ratio.then is None and then.rows == alone.rows
 
 
-@pytest.mark.parametrize("zone", ["America/New_York", "Europe/Berlin"])
+@pytest.mark.parametrize("zone", ["America/New_York", "Etc/GMT+5", "Europe/Berlin"])
 def test_a_log_fetched_into_pandas_is_read_as_it_was_stored(con, zone):
     """A session's own zone comes with its times."""
     users = day_one(17).with_columns(

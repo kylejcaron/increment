@@ -355,7 +355,9 @@ def events(schedule):
     return pl.DataFrame(rows, schema=["unit", "at", "y"], orient="row")
 
 
-@pytest.mark.parametrize("zone", ["America/New_York", "America/Los_Angeles", "Europe/Berlin"])
+@pytest.mark.parametrize(
+    "zone", ["America/New_York", "America/Port-au-Prince", "Etc/GMT+5", "Europe/Berlin"]
+)
 def test_events_in_pandas_fall_in_the_same_step_whatever_their_zone(zone):
     """Those of the log of the schedule too."""
     schedule = timed()

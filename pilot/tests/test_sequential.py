@@ -16,7 +16,8 @@ from incr.cells import Arms, Test
 from incr.moments import centred
 from incr.numerics import gap_skewness
 from incr.sample_ratio import check_arms, worst
-from incr.sequential.boundary import LEAST, Boundary, contrast, least, lone_skewness
+from incr.sequential import GOLDEN, _left_out
+from incr.sequential.boundary import LEAST, Boundary, comparable, contrast, least, lone_skewness
 from incr.sequential.counts import SeenCounts
 
 RNG = np.random.default_rng(5)
@@ -1034,6 +1035,22 @@ def test_what_an_earlier_look_found_of_the_arms_stands_whatever_this_one_can_say
     # Where nobody came since, the units then are those of now.
     again = check_arms(Arms({"a": 90, "b": 10}, **plan))
     assert worst(again, bad | {"evidence": again.log_e_value + 1.0}).then is None
+
+
+def test_the_larger_arm_keeps_as_many_as_the_smaller_and_as_a_verdict_needs():
+    """At any skewness and sizes; of 65 beside 29 units at 60, evenly spread, one too few lie below."""
+    rng = np.random.default_rng(10)
+    cases = [(60.0, 29, 65, 0.05), (60.0, 43, 80, 0.05)]
+    for _ in range(3000):
+        small = int(rng.integers(1, 400))
+        large = small + int(rng.integers(0, 4000 if rng.random() < 0.5 else 60))
+        cases.append((rng.uniform(-80, 80), small, large, rng.choice([0.05, 0.01, 0.001])))
+    for skewness, small, large, level in cases:
+        part, fewest = comparable(skewness, small) / large, max(small, least(level))
+        out = _left_out(large, part, fewest)
+        kept, ranks = np.setdiff1d(np.arange(large), out), np.arange(large) * GOLDEN % 1.0
+        assert len(kept) == min(large, max(fewest, np.count_nonzero(ranks < part)))
+        assert not len(out) or ranks[kept].max() < ranks[out].min()  # those of the lowest ranks
 
 
 def lone(control, treatment, **columns):

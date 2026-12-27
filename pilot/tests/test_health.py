@@ -446,12 +446,12 @@ def test_the_days_shown_are_those_the_analysis_checks(kind):
     assert (rows[-1].finding, rows[-1].p_value) == ("mismatch", whole.sample_ratio.p_value)
 
 
-ZONES = ["America/New_York", "America/Los_Angeles", "Europe/Berlin"]
+ZONES = ["America/New_York", "America/Port-au-Prince", "Etc/GMT+5", "Europe/Berlin"]
 
 
 @pytest.mark.parametrize("zone", ZONES)
 def test_pandas_times_in_any_zone_are_times(zone):
-    """narwhals does not know a zone whose name has an underscore, and called such a column nothing."""
+    """narwhals reads the names of some zones only, and called a column in another nothing."""
     stamp = pl.col("day").cast(pl.Datetime("us", "UTC")) + pl.duration(hours=pl.col("unit") % 20)
     here = RAMP.with_columns(day=stamp.dt.convert_time_zone(zone))
     there = here.to_pandas()
@@ -463,9 +463,9 @@ def test_pandas_times_in_any_zone_are_times(zone):
         assert note_codes(one) == note_codes(other)
         assert health.check(here, spec).rows == health.check(there, spec).rows
     assert health.by_day(here, STAGED).rows == health.by_day(there, STAGED).rows
-    assert len(incr.analyze(there, STAGED.replace(by="day", exposed=None)).rows) == len(
-        incr.analyze(here, STAGED.replace(by="day", exposed=None)).rows
-    )
+    by_time = STAGED.replace(by="day", exposed=None)  # whose labels are the user's own clock
+    one, other = incr.analyze(here, by_time), incr.analyze(there, by_time)
+    assert one.rows == other.rows and one.rows[0].segment.endswith(str(here["day"].min())[-6:])
     looks = incr.Sequential(method="asymptotic", expected_units=4000)
     one, other = (incr.analyze(data, STAGED.replace(sequential=looks)) for data in (here, there))
     assert (one.rows, one.look) == (other.rows, other.look)
