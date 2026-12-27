@@ -21,7 +21,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 
 **Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package). The first twelve were found by the reference lane and are described in its report; they are named here so that this list is complete.
 
-1. A ratio that is the same in every unit of an arm gets a standard error of about 4e-9 and a p-value of 5e-300 (`unavailable.ratio.constant_ratio_both_arms`; cause in §11).
+1. A ratio that is the same in every unit of an arm gets a standard error of about 4e-9 and a p-value of 5e-300 (`unavailable.ratio.constant_ratio_both_arms`; cause in §11). Mended in `incr`: §11 has its rule.
 2. A moments file with edited numbers is read without complaint (`state.moments_edited`). The only consistency test is that no sum contradicts another (§5.2).
 3. A level below the tail's reach refuses the whole run (`plan.alpha_values`).
 4. Codes named for other features are raised on this path (§7, column "code").
@@ -446,7 +446,14 @@ Each exact step was replaced by plain float64, one at a time, over every recompu
 | Student-t quantile (§12.1) | `scipy.stats.t.isf` | `lowlevel.student_t_tails` | up to 9e-4 at tails near 1e-320; a number where today refuses |
 | Upper-tail quantile | `ppf(1 - p)` | `plan.alpha_values`, `directed.tiny_alpha_small_arms`, `lowlevel.student_t_tails` | 8e-5 at a level of 1e-12, 7e-7 at 1e-9; at a level one float below 1 a row becomes a refusal |
 
-**Why a constant ratio gets an SE** (defect 1): the float means and products of units with `y = 2w` leave `Vy·w̄² - 2·C·ȳ·w̄ + Vw·ȳ²` about 1e-17 above 0. The exact arithmetic keeps that remainder; the clamp of §3.2 step 3 acts only on negative values. A tolerance on the positive side, as in the first pilot, removes it.
+**Why a constant ratio gets an SE** (defect 1): the float means and products of units with `y = 2w` leave `Vy·w̄² - 2·C·ȳ·w̄ + Vw·ȳ²` about 1e-17 above 0. The exact arithmetic keeps that remainder; the clamp of §3.2 step 3 acts only on negative values. 
+
+*The rule of `incr`* (`numerics.ALIKE`, `LOST`, `leftover`; `moments.covariance`, `spread`). With `u = 2^-53`, the variance of `Σ a_j x_j` is 0 when it is at most `64u·(Σ|a_j| s_j)² + (1.5u·Σ|a_j m_j|)²`, `s_j` and `m_j` the standard deviation and mean of column `j`.
+- *First part.* Each product of two residuals is rounded about three times, its sum once and the covariance about three times more: 7u of the sizes at most, and by Cauchy those sizes add up to no more than `(Σ|a_j| s_j)²`. The number of units does not enter, because every sum is correctly rounded: by `fsum`, and in a warehouse without it by two sums, of which one is exact (`Statement.total`). Each merge rounds again; over 365 merged parts the worst seen was 9u.
+- *Second part.* A value rounded once is one of the two floats beside the number, at most `2u` of it apart: a standard deviation of at most `u·m`, 1.4 `u·m` for two units. For one column only this part counts.
+- *What it costs.* A real scatter about a ratio below `1.6e-7` (for `y = r·w`: `2·√(64u)`) of the spread of `y` reads as none. Just above it the error shown is right within a few per cent, at ten times it within 1e-3. A mean keeps any spread above its last digit: 1e-6 beside 1e9, at 10 to 10,000,000 units.
+- Where values are held exactly (switchbacks), only the second part is used, with the root mean square of the values in place of their mean, as a few very large windows decide what rounding leaves (at a lognormal number of items with sigma 3, the mean amount let 9 of 12 fixed prices be tested). For whole numbers and decimals the part is 0; for a column of 32-bit floats `u` is `2^-24`.
+- Elsewhere the sums do not say what the column's type was. Where a spread above the rule is still no more than `1.5·2^-23` of `Σ|a_j m_j|` and a column has 32 bits, the note `single_precision` says so (a ratio of about 1,000 items a user; a mean of one number). A regression on several covariates is judged on its values: an error is 0 up to `1.5u` of the outcome's size and `64u` of what the covariates give of it (5u of both together was the most seen in 1,500 exact outcomes). An observational design is judged by `1.5u` of the outcomes at the weights its units have: 1e-6 beside 1e9 has an error there too.
 
 **Library routines the last digits depend on** (SciPy 1.x as installed): `special.ndtri`, `betaincinv`, `betainccinv`, `betaln`, `zeta`; `stats.t.sf`, `.cdf`, `.logsf`; `stats.norm.isf`, `.sf`; `stats.chi2.sf`; C `log`, `exp`, `log1p`, `expm1`, `hypot`, `sqrt`.
 

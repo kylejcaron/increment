@@ -39,7 +39,7 @@ _TABLE = {
     (
         "arm sizes",
     ): "whether the arms have the shares planned: consistent, mismatch or unavailable. "
-    "The check may be repeated daily and raises a false alarm once in 1,000 experiments",
+    "With exposed= it is made at the end of every day, so a share that was raised on the way is a mismatch too. The check may be repeated daily and raises a false alarm once in 1,000 experiments",
     (
         "estimand",
     ): "whose effect, under an encouragement: itt of being encouraged, late of taking it "
@@ -122,8 +122,10 @@ FINDINGS = {
     "better": "the metric moved its good way, by more than chance explains",
     "worse": "the metric moved its bad way by more than chance explains, and past its margin if it "
     "has one",
-    "higher": "treatment lies above control, and the metric does not say which way is good",
-    "lower": "treatment lies below control, and the metric does not say which way is good",
+    "higher": "treatment lies above control; which way is good is not known, as the metric does not say "
+    "or the row is an interaction",
+    "lower": "treatment lies below control; which way is good is not known, as the metric does not say "
+    "or the row is an interaction",
     "no_worse": "any loss is shown to stay within the metric's margin, which proves no gain",
     "inconclusive": "the test does not settle it, which is no proof that there is no effect",
     "unavailable": "it could not be tested, which is not the same as finding no effect",
@@ -160,7 +162,7 @@ VERDICTS = {
 _WAIT = "Wait for more units."
 _BOTH_ENDS = "Read the difference in the metric's units, or wait for more units."
 _NUMERATOR = "Compare the numerator by itself with incr.mean, or check the denominator's column."
-_DIRECTION = "Add better='higher' or better='lower' to the metric."
+_DIRECTION = "Add better='higher' or better='lower' to the metric; an interaction has no good way."
 _ASSIGNMENT = "Read the effect of the encouragement itself, the row 'itt'."
 _RANDOMIZED = "Add design=incr.Randomized(allocation={...}) with the planned share of each arm."
 _CYCLES = "Run more cycles, or more units."
@@ -201,6 +203,7 @@ ADVICE = {
     "too_few_repeats": _CYCLES,
     "high_leverage": "Look at that unit and its covariates, or leave out covariate=.",
     # Notes
+    "single_precision": "Store the column with 64 bits where it is made: a later cast mends nothing.",
     "few_clusters": "Read a result near the edge as inconclusive.",
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,
@@ -233,8 +236,10 @@ ADVICE = {
     "skewed_for_looks": "Nothing to do: in simulations such verdicts kept to alpha. For an earlier one, plan equal arms, or add "
     "incr.conversion(..., method='exact') before the first look.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
-    "arms_off_plan": "Find out why. If the share was changed on the way, give each share a plan of its "
-    "own, of the users who came under it.",
+    "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
+    "was reached, or give each share a plan of its own.",
+    "entry_not_dated": "Give exposed= a column of dates, of times, of ISO text or of days counted from a "
+    "first one. date= alone is not enough.",
     # Findings and decisions
     "higher": _DIRECTION,
     "lower": _DIRECTION,

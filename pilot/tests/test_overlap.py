@@ -230,15 +230,34 @@ def test_findings(shift, option, finding):
         assert whole.finding == ("higher" if shift > 0 else "lower")
 
 
-@pytest.mark.parametrize(("shift", "finding"), [(8.0, "no_worse"), (-8.0, "worse")])
-def test_a_margin_judges_an_interaction_too(shift, finding):
-    """A metric's margin applies to every comparison of it, the interaction included."""
+@pytest.mark.parametrize(
+    "compare", [["interaction"], ["interaction", "both", "checkout with banner on"]]
+)
+@pytest.mark.parametrize("role", ["primary", "guardrail", None])
+@pytest.mark.parametrize(("shift", "effect_finding"), [(8.0, "no_worse"), (-8.0, "worse")])
+def test_a_margin_tests_the_effects_not_the_interaction(compare, role, shift, effect_finding):
+    """An interaction asks whether there is any, two-sided against 0; a margin is about effects."""
     values = {g: spread(60, 10.0) for g in GROUPS} | {(1, 1): spread(60, 10.0 + shift)}
-    metric = incr.mean("orders", role="guardrail", better="higher", margin_diff=4.0)
-    row = analyze(units(values), [metric], compare=["interaction"]).row(comparison="interaction")
-    assert row.finding == finding
-    null = -4.0
-    assert row.p_value == pytest.approx(2 * stats.t.sf(abs(row.effect - null) / row.se, row.df))
+    metric = incr.mean("orders", role=role, better="higher", margin_diff=4.0)
+    found = analyze(units(values), [metric], compare=compare)
+    row = found.row(comparison="interaction")
+    assert row.finding == ("higher" if shift > 0 else "lower")
+    assert row.p_value == pytest.approx(2 * stats.t.sf(abs(row.effect) / row.se, row.df))
+    for name in compare[1:]:
+        row = found.row(comparison=name)
+        assert row.finding == effect_finding
+        null = -4.0
+        assert row.p_value == pytest.approx(2 * stats.t.sf(abs(row.effect - null) / row.se, row.df))
+
+
+@pytest.mark.integration
+def test_a_margin_interaction_is_the_same_from_a_warehouse():
+    data = units({g: spread(60, 10.0) for g in GROUPS} | {(1, 1): spread(60, 18.0)})
+    metric = incr.mean("orders", role="primary", better="higher", margin_diff=4.0)
+    same = analyze(data, [metric], compare=["interaction"]).row(comparison="interaction")
+    stored = connect().create_table("units", data.to_arrow())
+    row = analyze(stored, [metric], compare=["interaction"]).row(comparison="interaction")
+    assert (row.finding, row.p_value) == (same.finding, pytest.approx(same.p_value, rel=1e-9))
 
 
 @pytest.mark.parametrize(
@@ -543,6 +562,19 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
             == "better"
         )
     assert hits / 300 == pytest.approx(both.chance, abs=4 * math.sqrt(0.25 / 300 + 0.25 / 1500))
+
+
+@pytest.mark.parametrize("role", ["primary", "guardrail"])
+def test_an_additive_experiment_is_inconclusive_at_one_minus_alpha(role):
+    """With no interaction, a margin on the metric does not make an interaction findable."""
+    means = dict(zip(GROUPS, (10, 11, 13, 14), strict=True))
+    additive = units({g: spread(60, at) for g, at in means.items()})
+    metric = incr.mean("orders", role=role, better="higher", margin_diff=4.0)
+    shares = [{"old": 1, "new": 1}, {False: 1, True: 1}]  # every group judgeable
+    given = PLANNED | {"metrics": [metric], "compare": ["interaction"], "allocations": shares}
+    (row,) = overlap.simulate(additive, units=240, seed=7, runs=2000, **given).rows
+    assert row.true_effect == 0.0 and row.ready == 1.0 and row.chance_of == "false_alarm"
+    assert 1 - row.chance == pytest.approx(0.95, abs=4 * math.sqrt(0.05 * 0.95 / 2000))
 
 
 def test_planning_with_no_effect_counts_false_alarms():

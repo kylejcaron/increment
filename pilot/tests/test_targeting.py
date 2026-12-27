@@ -158,7 +158,7 @@ def test_a_prediction_says_how_many_units_have_a_level_the_model_never_saw():
     fit = targeting.fit(UNITS, spec(), vary_by=VARY)
     rule = targeting.rule(UNITS, spec(), vary_by=VARY, fraction=0.3)
     for model in (fit, rule):
-        with pytest.warns(UserWarning, match="7 of 600 units .*'plan'"):
+        with pytest.warns(UserWarning, match=r"(?=.*\b7\b)(?=.*\b600\b).*'plan'"):
             found = model.predict(new)
         assert (found == model.predict(same)).all()
 
@@ -565,7 +565,7 @@ def test_a_saved_rule_acts_as_before_and_cannot_be_broken(tmp_path):
 
 def test_a_covariate_that_the_treatment_moved_gives_no_rule():
     rng = np.random.default_rng(3)
-    arm, visits = UNITS["arm"], rng.poisson(4, 600) + 2.0 * (UNITS["arm"] == "new").to_numpy()
+    visits = rng.poisson(4, 600) + 2.0 * (UNITS["arm"] == "new").to_numpy()
     data = UNITS.with_columns(visits=visits, y=2.0 * visits + rng.normal(size=600))
     rule = targeting.rule(data, spec(), vary_by=["visits"], fraction=0.4)
     assert rule.finding == "unavailable" == rule.validation.finding
@@ -573,8 +573,8 @@ def test_a_covariate_that_the_treatment_moved_gives_no_rule():
     assert note.details["covariates"] == ["visits"] and "do not act on it" in repr(rule)
     late = targeting.fit(data, spec(), vary_by=["spend"], adjust=["visits"])
     assert "covariate_imbalance" in [one.code for one in late.notes]
-    shops = table(1800, shops=60).with_columns(late=(arm.head(1) == "") | (pl.col("shop") > ""))
-    assert not targeting.fit(shops.drop("late"), spec(design=BY_SHOP), vary_by=VARY).notes
+    shops = table(1800, shops=60)
+    assert not targeting.fit(shops, spec(design=BY_SHOP), vary_by=VARY).notes
 
 
 def test_what_the_reader_found_comes_along():

@@ -815,7 +815,7 @@ def _size(
     else:
         arms = smallest_size(model, shift)
         found = None if arms is None else (arms, arms.power(shift), None)
-    if found is None:
+    if found is None or _largest_other(request, found[0].n_treatment) > MOST_UNITS:
         route = "lift=<one further from the null> or power=<a lower one>"
         reason = f"no arms of up to {MOST_UNITS:.0e} units find it"
         refuse("out_of_range", field="lift", value=lift, route=route, reason=reason)
@@ -832,7 +832,24 @@ def arm_sizes(model: PlannedTest, request: Request) -> tuple[int, int]:
         n_control = model.control_beside(n_treatment)
     elif n_treatment is None:
         n_treatment = model.treatment_beside(n_control)
+    _check_derived(request, n_control, n_treatment)
     return n_control, n_treatment
+
+
+def _check_derived(request: Request, n_control: int, n_treatment: int) -> None:
+    """Refuse a size from which the shares give an arm past the limit of one that is typed."""
+    largest = max(n_control, n_treatment, _largest_other(request, n_treatment))
+    if largest <= MOST_UNITS:
+        return
+    name = "n_control" if request.n_treatment is None else "n_treatment"  # which the others follow
+    n = getattr(request, name)
+    route = f"{name}=<at most {n * MOST_UNITS // largest}>"
+    reason = f"the shares then give an arm {largest} units, and one has at most {MOST_UNITS}"
+    refuse("out_of_range", field=name, value=n, route=route, reason=reason)
+
+
+def _largest_other(request: Request, n_treatment: int) -> int:
+    return max((_beside(n_treatment, one) for one in request.others.values()), default=0)
 
 
 def _given_arms(model: PlannedTest, request: Request) -> SizedPlan:

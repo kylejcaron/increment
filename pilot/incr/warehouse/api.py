@@ -7,20 +7,23 @@ one row per unit, which `incr.reading` then reads as it reads any table.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial, reduce
+from operator import and_
 from types import MappingProxyType
 
 import ibis
+import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
 from incr.cells import TAKEN, UPTAKE, Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import RESERVED
-from incr.days import ONE_IN
+from incr.days import MOST_DAYS, ONE_IN, entry_days
 from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import split_arms, told_once, triggered
+from incr.reading import single_precision, split_arms, told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
@@ -30,6 +33,7 @@ from incr.table_checks import (
     check_uptake_days,
     gap_routes,
     refuse_copy,
+    refuse_itself,
     refuse_split,
     refuse_uptake,
     value_routes,
@@ -46,6 +50,8 @@ from incr.warehouse.units import (
     refuse_relabelled,
     without_nan,
 )
+
+MOST_COUNTED = 1_000_000  # rows of units by day and arm: with more, the days are none
 
 
 def schema(data: object) -> dict[str, str]:
@@ -74,15 +80,24 @@ def summary(data: object, spec: Spec, by: object, needs: Mapping[str, Needs]) ->
     return _summed(data, spec, by, needs).summary()
 
 
-def pilot(data: object, spec: Spec) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]]]:
+def pilot(
+    data: object, spec: Spec
+) -> tuple[Summary, dict[str, dict[tuple[int, int, int], float]], dict[str, int]]:
     """The sums of one metric, and by arm those of the products of three of its columns, for how
-    skewed it is; without the latter by cluster or segment, and for a conversion.
+    skewed it is; without the latter by cluster or segment, and for a conversion. Of clusters, by arm
+    how many still wait: they have units that count, and none whose window is over.
     """
     source = _summed(data, spec, None, {})
     (metric,) = source.metrics
     alone = source.cluster is None and not source.by
     source.cubed = alone and metric.kind != "conversion"
-    return source.summary(), source.cubes
+    source.piloted = True
+    summary = source.summary()
+    waiting = {}
+    if source.cluster is not None:
+        over = source.by_arm("clusters_over")
+        waiting = {arm: n - over[arm] for arm, n in source.by_arm("clusters_used").items()}
+    return summary, source.cubes, waiting
 
 
 def _summed(
@@ -144,6 +159,7 @@ class _UnitStatement:
     units: object  # the step with a row per unit, its columns those of `UnitSteps.table`
     facts: object  # one row about the whole
     columns: dict[str, str]  # role -> column, as `Summary.columns`
+    piloted = False  # whether it is for the size of an experiment, which asks how clusters stand
     cubed = False  # whether products of three columns are summed too, and by arm what they came to
     cubes: Mapping[str, dict[tuple[int, int, int], float]] = MappingProxyType({})
     kept = False  # whether the sums are for `incr.summarize`, which keeps nothing else
@@ -198,6 +214,10 @@ class _UnitStatement:
         """Add the last steps and send the statement."""
         units, clustered = self.units, self.cluster is not None
         found = account(units, self.asked, clustered=clustered, by_day=bool(self.trends))
+        if self.piloted and clustered:
+            (metric,) = self.metrics
+            over = reduce(and_, [units[f"in_{name}"] for name in metric.measured], units.counted)
+            found["clusters_over"] = units["cluster"].nunique(where=over)
         arms = units.group_by("arm").aggregate(**found)
         step = self.query.step
         parts = [
@@ -224,6 +244,12 @@ class _UnitStatement:
             )
             parts.append(self.sums.of(units, "whole"))
             parts += [self.sums.of(self.by_day(trend), trend) for trend in self.trends]
+        day = None if clustered else self.entry_day()
+        self.dated = day is not None
+        if self.dated:
+            days = units.group_by("arm", entered=day).aggregate(assigned=units.count())
+            days = days.limit(MOST_COUNTED)  # a text may be another for every unit
+            parts.append(step("entered", days.mutate(part=ibis.literal("entered"))))
         for at, name in enumerate(self.by):
             split = units.mutate(segment=without_nan(units[f"value_{name}"]))
             size = split.count() if self.cluster is None else split["cluster"].nunique()
@@ -235,6 +261,12 @@ class _UnitStatement:
     def by_day(self, trend: str) -> object:
         raise NotImplementedError
 
+    def entry_day(self) -> object | None:
+        """The day each unit entered, or a text or number that `entry_days` reads as one, for counting
+        the arms by day; None: no column says it.
+        """
+        raise NotImplementedError
+
     def rows(self) -> tuple[pa.Table, Spec]:
         """What `units` gives."""
         raise NotImplementedError
@@ -244,10 +276,11 @@ class _UnitStatement:
         found = self.query.run()
         part = found["part"]
         splits = [f"split_{at}" for at in range(len(self.by))]
-        names = ("facts", "arms", "units", "whole", *splits, *self.trends)
+        names = ("facts", "arms", "entered", "units", "whole", *splits, *self.trends)
         parts = {name: found.filter(pa.compute.equal(part, name)) for name in names}
         self.fact = parts["facts"].to_pylist()[0]
         self.arm_rows = parts["arms"].to_pylist()
+        self.entered = _entered(parts["entered"]) if self.dated else None
         self.segment_arms = {
             (name, segment_of(row[f"value_{name}"]), label(row["arm"])): row["assigned"]
             for at, name in enumerate(self.by)
@@ -363,16 +396,21 @@ class _UnitStatement:
         parts = self.answer()
         whole = parts["whole"].to_pylist()
         self.cubes = self.sums.cubes(whole) if self.cubed else {}
-        trends = {}
+        sums, trends = self.sums.moments(whole, None), {}
         for trend in self.trends:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
+        splits = {by: self.sums.moments(whole, by) for by in self.by}
+        held = {(by, None): one for by, one in {None: sums, **splits}.items()}
+        held |= {(by, trend): one for (trend, by), one in trends.items()}
+        single = partial(single_precision, self.metrics, single=self.single())
+        told = [note for (by, at), one in held.items() for note in single(one, by=by, trend=at)]
         return Summary(
             self.metrics,
             self.arms(),
-            self.sums.moments(whole, None),
-            {by: self.sums.moments(whole, by) for by in self.by},
+            sums,
+            splits,
             self.columns,
             {
                 (metric.name, name, arm): units
@@ -386,7 +424,7 @@ class _UnitStatement:
             uptake=uptake_of(self.spec),
             trends=trends,
             days=self.days() if self.trends else (),
-            notes=self.notes(),
+            notes=(*self.notes(), *told),
             source=self.source(),
             trigger=self.trigger(),
             segment_arms=self.segment_arms,
@@ -400,8 +438,12 @@ class _UnitStatement:
         )
 
     def arms(self, word: str = "assigned") -> Arms:
-        clusters = "clusters" if word == "assigned" else "clusters_used"
-        return Arms(self.by_arm(word), self.by_arm(clusters) if self.cluster else None)
+        """The units, and clusters, that were assigned, or with "used" those whose trigger fired; the
+        days of entry are known of the first alone.
+        """
+        every = word == "assigned"
+        clusters = self.by_arm("clusters" if every else "clusters_used") if self.cluster else None
+        return Arms(self.by_arm(word), clusters, entered=self.entered if every else None)
 
     def shown(self, day: date) -> bool:
         return True
@@ -411,6 +453,10 @@ class _UnitStatement:
 
     def notes(self) -> tuple[Note, ...]:
         return ()
+
+    def single(self) -> set[str]:
+        """The columns, or measures of columns, that hold floats of 32 bits."""
+        raise NotImplementedError
 
     def trigger(self) -> Trigger | None:
         return None
@@ -440,6 +486,7 @@ class _LazyTable(_UnitStatement):
         for metric in self.metrics:
             for name in metric.columns:
                 check_column("metrics", name, data)
+            refuse_itself(metric)
         for need in self.needs.values():
             for name in {*need.columns} - {UPTAKE, TAKEN}:
                 check_column("data", name, data)
@@ -456,6 +503,7 @@ class _LazyTable(_UnitStatement):
         self.query = Statement(connection([data]))
         columns = {"arm": data[spec.arm], "counted": ibis.literal(True)}
         columns |= {} if self.cluster is None else {"cluster": data[self.cluster]}
+        columns |= {} if spec.exposed is None else {"exposed": data[spec.exposed]}
         columns |= {} if spec.unit is None else {"unit": data[spec.unit]}
         if "taken_day" in self.columns:
             columns["taken_day"] = data[TAKEN_DAY]
@@ -463,6 +511,20 @@ class _LazyTable(_UnitStatement):
             columns |= {f"value_{name}": without_nan(value), f"in_{name}": ibis.literal(True)}
         self.units = self.query.step("units", data.select(**columns))
         self.facts = self._facts()
+
+    def entry_day(self) -> object | None:
+        if self.spec.exposed is None:
+            return None
+        found = self.units.exposed
+        if found.type().is_timestamp() or found.type().is_date():
+            # In UTC: a session has a clock of its own, on which a cast would take the day.
+            return local_day(self.query.instant(found), timedelta(0))
+        if found.type().is_string():
+            return ibis.ifelse(found.like("____-__-__%"), found.left(10), found)
+        if not found.type().is_numeric():
+            return ibis.null("int64")
+        fits = found.between(-MOST_DAYS, MOST_DAYS)
+        return ibis.ifelse(fits, found, ibis.null(found.type())).floor()
 
     def _facts(self) -> object:
         units = self.units
@@ -519,6 +581,9 @@ class _LazyTable(_UnitStatement):
         self.check_binary()
         self.check_clusters()
 
+    def single(self) -> set[str]:
+        return {name for name, kind in self.data.schema().items() if kind.is_float32()}
+
     def _lacking(
         self, role: str, rows: int, route: str, reason: str | None = None, name: str | None = None
     ) -> None:
@@ -555,10 +620,15 @@ class _Exposed(_UnitStatement):
         self.told = self.uptake in own  # by a column of the log, at exposure
         self.query, self.units = self.found.query, self.found.table
         self.columns = dict(said.declares) | ({"cluster": self.cluster} if self.cluster else {})
+        if self.fetched and spec.trend is not None:
+            route = "without trend="
+            reason = "a value of every unit is read once, not for every day"
+            refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
         self.facts = self._facts()
 
     def _check_metric(self, metric: Metric) -> None:
         """Refuse what a measure says already, and a covariate or outcome of the wrong time."""
+        refuse_itself(metric)
         for name in ("days", "band"):
             if getattr(metric, name) is not None:
                 route = f"{written(metric)} of a measure made with {name}="
@@ -632,6 +702,9 @@ class _Exposed(_UnitStatement):
 
     def by_day(self, trend: str) -> object:
         return self.found.by_day(trend)
+
+    def entry_day(self) -> object:
+        return self.units.exposed_day
 
     def check(self) -> None:
         said, fact = self.data, self.fact
@@ -707,6 +780,11 @@ class _Exposed(_UnitStatement):
             through = midnight + timedelta(days=1) - said.offset
         feeds = {name_of(events.table): through for events in self.found.sources}
         return Trigger(self.arms("used"), days, feeds)
+
+    def single(self) -> set[str]:
+        read = {name: one for name, one in self.data.measures.items() if one.column is not None}
+        kinds = {name: one.events.table[one.column].type() for name, one in read.items()}
+        return {name for name, kind in kinds.items() if kind.is_float32()}
 
     def notes(self) -> tuple[Note, ...]:
         """Who was left out, and tables without a row (§5)."""
@@ -804,10 +882,6 @@ class _Exposed(_UnitStatement):
         return found
 
     def rows(self) -> tuple[pa.Table, Spec]:
-        if self.spec.trend is not None:
-            route = "without trend="
-            reason = "a value of every unit is read once, not for every day"
-            refuse("unsupported", field="trend", value=self.spec.trend, route=route, reason=reason)
         self.ask()
         rows = self.answer()["units"]
         said = self.data
@@ -887,3 +961,16 @@ def site(data: Exposures, spec: Spec) -> tuple[Reading, dict[str, float], tuple[
     from incr.warehouse.site import read_site  # it reads this file
 
     return read_site(data, spec)
+
+
+def _entered(counts: pa.Table) -> dict[tuple[float, str], int]:
+    """`Arms.entered` from the units by day and arm; empty unless every one of them has a day."""
+    if not len(counts) or len(counts) == MOST_COUNTED:
+        return {}
+    days = entry_days(nw.from_native(counts["entered"], series_only=True))
+    if days is None:
+        return {}
+    rows = zip(
+        days.tolist(), counts["arm"].to_pylist(), counts["assigned"].to_pylist(), strict=True
+    )
+    return {(day, label(arm)): units for day, arm, units in rows}

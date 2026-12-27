@@ -77,13 +77,13 @@ There a look compares all of the smaller arm with a part of the larger one, sinc
 
    For a mean or a ratio `g_c = g_t`, the baseline's; for a rate `p` it is `(1 - 2p) / √(p (1 - p))`, each arm at its own rate.
 2. **Units compared at look `k`** (`_compared`). Let `s = t_k min(n_c, n_t)`. The skewness of the gap between `s` and `m` such units is `|g| (m - s) / √(s m (s + m))`, which rises with `m`. The larger arm gives the `m` at which it is 0.04 (`boundary.ADMITTED`), or all of its `t_k max(n_c, n_t)` when that is fewer. With `h = s (0.04 / g)²`: `m = s (2 + h + √(h (h + 8))) / (2 (1 - h))`, and no limit from `h = 1` on. Equal arms and symmetric values are compared whole.
-3. **Information.** With `a_k`, `u_k` the units of control and treatment compared, a look knows `I_k = 1 / (v_t / u_k + r0² v / a_k)`. Units once compared stay so, but for noise in the measured skewness; then the gap at one look has, with that at a later one, the variance of the later as covariance, and `S` of §4 has independent steps in the share `I_k / I_K`. That share takes the place of `t_k` in §4, steps 1 to 4 (`Limits.shares`).
+3. **Information.** With `a_k`, `u_k` the units of control and treatment compared, a look knows `I_k = 1 / (v_t / u_k + r0² v / a_k)`. Units once compared are taken to stay so. In fact some leave again at 26 to 40% of looks, as the skewness is measured anew at each, and at 1 to 5% fewer are compared than before (the looks report §16); then the gap at one look has, with that at a later one, the variance of the later as covariance, and `S` of §4 has independent steps in the share `I_k / I_K`. That share takes the place of `t_k` in §4, steps 1 to 4 (`Limits.shares`).
 4. **Boundary.** `c_k²` of §2.1 with `y = x* (a_k + u_k) / (a_K + u_K)`: read at the units compared, narrowest at those of the last look. The drift is `z = m (r - r0) √I_K`.
 5. **Units on average** count all that have come, compared or not: `t_k` in step 5 of §4 stays (`Limits.came`).
 
 A plan at unequal shares for a mean or a ratio whose baseline has no skewness (typed without it, or from a `Summary`) takes the values to be symmetric, and says so with the note `skewness_unknown`.
 
-Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; and an arm with one value takes the other's spread. §7 has what they amount to.
+Not planned for: the skewness a look measures varies about the true one and is too small in small samples; the larger arm's part is a whole number of units; the part follows from the arms as they came, which lie near the plan; and an arm with one value takes the other's spread. §7 has what they amount to.
 
 ## 3. The exact method: new
 
@@ -175,15 +175,17 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 
 Units drawn, and read at every look by the unit's own test: the report has the table. Known-variance paths, 100,000 each, 56 plans (a mean and a 10% rate; 50%, 20%, 10%, 80% treated; lifts ±2% to ±50%): planned at 0.80, simulated 0.798 to 0.808.
 
-**Skewed values in unequal arms** (§2.4; `held/planned.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.796 to 0.993. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
+**Skewed values in unequal arms** (§2.4; `split/planned_came.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.790 to 0.992, with the larger arm cut by the units that came; by the planned shares it was within 0.009 of that. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
 
 | Values, treated, change | Units planned | Power | Planned without the skewness | Power |
 |---|---|---|---|---|
-| exponential, 10%, -50% | 940 | 0.989 | 600 | 0.796 |
-| exponential, 10%, +20% | 6,200 | 0.804 | 5,170 | 0.639 |
-| exponential, 5%, +50% | 3,140 | 0.826 | 2,460 | 0.390 |
-| revenue, 10%, +50% | 42,170 | 0.818 | 32,950 | 0.532 |
-| 10% rate, 10%, -20% | 29,280 | 0.812 | | |
+| exponential, 10%, -50% | 940 | 0.983 | 600 | 0.780 |
+| exponential, 10%, +20% | 6,200 | 0.803 | 5,170 | 0.631 |
+| exponential, 5%, +50% | 3,140 | 0.823 | 2,460 | 0.387 |
+| revenue, 10%, +50% | 42,170 | 0.820 | 32,950 | 0.531 |
+| 10% rate, 10%, -20% | 29,280 | 0.805 | | |
+
+**False alarms of that cut**, a look after every user to 3,000, the worst of two-sided and both one-sided tests. Units that come as planned, 5 to 90% treated (`split/plain.py`, 10,000 runs a case, standard error 0.22%): at most 4.7% at 0.05 and 1.0% at 0.01. Segments and experiments that lie otherwise than planned, 2 to 90% treated where 10 to 90% was planned, and 60/40 and 55/45 with their crossings (`split/split.py`, 72 cases, 4,000 runs each, standard error 0.34%): at most 5.5% and 1.1%.
 
 What the plan does not know, and which way it errs:
 - A decrease that multiplies every value shrinks the spread, which the plan does not count on (§2.2): 0.84 to 0.99 for 0.80, with skewed values and without.

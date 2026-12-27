@@ -14,7 +14,7 @@ import numpy as np
 
 from incr.cells import SIZE, TAKEN, UPTAKE, Arms, Day, Needs, Note, Slice, Units
 from incr.columns import as_labels, missing
-from incr.days import DayPanel, cut_off, not_over, read_line
+from incr.days import DayPanel, cut_off, entry_days, not_over, read_line
 from incr.errors import InternalError, refuse
 from incr.metrics import Metric
 from incr.moments import Moments, bernoulli, centred, exact_sum
@@ -276,7 +276,18 @@ class UnitTable:
             _, first = np.unique(self.cluster * len(self.arms) + self.arm, return_index=True)
             clusters = self.count(first)
         mixed = None if self.names["unit"] is None else 0
-        return Arms(self.count(), clusters, unassigned=0, mixed=mixed)
+        entered = None if clusters else self._entered()
+        return Arms(self.count(), clusters, unassigned=0, mixed=mixed, entered=entered)
+
+    def _entered(self) -> dict[tuple[float, str], int] | None:
+        """`Arms.entered`: how many units of each arm entered on each day."""
+        if self.names["exposed"] is None:
+            return None
+        if (number := entry_days(self.frame[self.names["exposed"]])) is None:
+            return {}
+        days, day = np.unique(number, return_inverse=True)
+        counts = np.bincount(day * len(self.arms) + self.arm, minlength=len(days) * len(self.arms))
+        return dict(zip(product(days.tolist(), self.arms), counts.tolist(), strict=True))
 
     def count(self, rows: np.ndarray | None = None) -> dict[str, int]:
         """Units per arm, of all rows or of those picked."""
@@ -342,6 +353,10 @@ class UnitTable:
             before = np.concatenate([[0], np.cumsum(here)])
             now = Groups(groups.order[here], before[groups.stops].tolist(), None)
             yield self.panel.labels[place], now, self._with_uptake(metric, columns, asked, place)
+
+    def single(self) -> set[str]:
+        """The columns that hold floats of 32 bits."""
+        return {name for name, kind in self.frame.schema.items() if kind == nw.Float32}
 
     def day_notes(self, trend: str | None = None) -> tuple[Note, ...]:
         """What to know of units whose days are not all in the table: on each metric that leaves

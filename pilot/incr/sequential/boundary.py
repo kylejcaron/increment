@@ -18,7 +18,7 @@ from scipy import special
 
 from incr.cells import Test
 from incr.compare import slope
-from incr.moments import Moments, covariance, exact_mean
+from incr.moments import Moments, covariance, exact_mean, spread
 from incr.numerics import Ends, quadratic_set, up
 
 OPEN: tuple[Ends, ...] = ((None, None),)  # every lift
@@ -26,8 +26,6 @@ LEAST = 20  # units in each arm before a verdict at 0.05: with fewer, false alar
 # The `gap_skewness` below which arms are compared. It is less than SKEWED_GAP because looks at arms
 # that are cut to a limit all sit at it: from 0.05 on, one-sided false alarms exceed the level.
 ADMITTED = 0.04
-DIGIT = Fraction(1, 2**104)  # the square of a float's last digit, relative to it
-ROUNDING = Fraction(1, 2**40)  # a variance this small beside its terms is what rounding left of 0
 
 
 def least(level: float) -> int:
@@ -45,6 +43,13 @@ def comparable(skewness: float, small: float) -> float:
         return math.inf
     # Solves (m - small)^2 = share * m * (m + small) for the larger m.
     return small * (2.0 + share + math.sqrt(share * (share + 8.0))) / (2.0 * (1.0 - share))
+
+
+def lone_skewness(skewness: float, units: int, other: int) -> float:
+    """The `gap_skewness` where only the arm with `units` has such values, and the `other` units have
+    their spread alone: nothing there cancels it.
+    """
+    return abs(skewness) / math.sqrt(units) / (1.0 + units / other) ** 1.5
 
 
 class LiftBounds(NamedTuple):
@@ -243,10 +248,6 @@ def contrast(
     leads = [
         [1 / bottom, -value / bottom][:own] for value, bottom in zip(values, bottoms, strict=True)
     ]
-    control, treatment = (weights(arm, lead) for arm, lead in enumerate(leads))
-    gap = tuple(
-        [a - b for a, b in zip(*pair, strict=True)] for pair in zip(treatment, control, strict=True)
-    )
     steady = None
     if own == 2:
         errors = [_joint(arms, one, one, n=n) for one in (weights(arm, [0, 1]) for arm in (0, 1))]
@@ -260,9 +261,15 @@ def contrast(
     if not any(varying):
         return JointArms(*values, boundary, alpha, steady=steady)
     # Units that are all alike do not show how such units differ. If treatment did nothing they
-    # differ as the other arm's do, so that arm's spread stands in, over their own number.
-    flat = None if all(varying) else varying.index(False)
-    spreads = arms if flat is None else (arms[1 - flat],) * 2
+    # differ as the other arm's do, so that arm's spread stands in, over their own number: of its
+    # values as they are, a ratio's over its own denominator.
+    flat, spreads = None if all(varying) else varying.index(False), arms
+    if flat is not None:
+        spreads, leads = (arms[1 - flat],) * 2, (leads[1 - flat],) * 2
+    control, treatment = (weights(arm, lead) for arm, lead in enumerate(leads))
+    gap = tuple(
+        [a - b for a, b in zip(*pair, strict=True)] for pair in zip(treatment, control, strict=True)
+    )
     joint = partial(_joint, spreads, n=n)
     variance = joint(gap, gap), -joint(gap, control), joint(control, control)
     return JointArms(*values, boundary, alpha, None, variance, steady, tuple(slopes), flat)
@@ -277,18 +284,17 @@ def _joint(
 
 
 def _spread(arm: Moments, left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
-    """One arm's part, for each of its units: over n where the plain comparison has n - 1. What
-    rounding leaves is 0.
+    """One arm's part, for each of its units: over n where the plain comparison has n - 1. Nothing
+    varies with a number that rounding alone moves.
     """
-    total = size = Fraction(0)
-    for i, j in product(range(len(left)), repeat=2):
-        if by := left[i] * right[j]:
-            held = Fraction(covariance(arm, i, j))
-            total += by * held
-            # A column that never varies leaves squares of its last digit, not 0.
-            size += abs(by) * (abs(held) + abs(Fraction(arm.ref[i]) * Fraction(arm.ref[j])) * DIGIT)
-    if abs(total) <= ROUNDING * size:
-        return Fraction(0)
+    total = spread(arm, list(enumerate(left)))
+    if total and left != right:
+        total = Fraction(0)
+        if spread(arm, list(enumerate(right))):
+            pairs = product(enumerate(left), enumerate(right))
+            total = sum(
+                a * b * Fraction(covariance(arm, i, j)) for (i, a), (j, b) in pairs if a * b
+            )
     return total * (arm.n - 1) / arm.n
 
 

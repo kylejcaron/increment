@@ -12,7 +12,7 @@ import incr
 from incr.dashboard.checks import about, check_name, checks
 from incr.dashboard.days import days
 from incr.dashboard.effects import by_metric, by_segment, effects, exact, label
-from incr.dashboard.layout import Page, Section, download, note
+from incr.dashboard.layout import Page, Section, download, misfit, note
 from incr.dashboard.markup import Html, folded, h, joined, listed
 from incr.dashboard.text import confidence, listing, off_scale, p_text
 
@@ -116,7 +116,7 @@ def alarms(page: Page) -> list[Html]:
     """What makes the results doubtful, where nobody can miss it, whichever parts are shown."""
     found, result = [], page.first
     if result.sample_ratio.finding == "mismatch":
-        found.append(h("p", "Arm sizes. ", incr.explain("mismatch"), class_="alarm"))
+        found.append(h("p", "Arm sizes. ", misfit(result.sample_ratio), class_="alarm"))
     bad = dict.fromkeys(  # those the answer does not show already
         page.words.name(row, arm=page.several_arms)
         for row in result.rows

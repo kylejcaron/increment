@@ -20,7 +20,7 @@ from incr.columns import among
 from incr.design import Observational
 from incr.errors import refuse
 from incr.metrics import Metric
-from incr.numerics import scaled_root
+from incr.numerics import rounded, scaled_root
 from incr.observational.cohort import (
     Cohort,
     Told,
@@ -70,6 +70,9 @@ class TreatmentEffect(NamedTuple):
     moves_base: np.ndarray
     rests_on: np.ndarray  # the units the change rests on
     base_rests_on: np.ndarray
+    # The root of the sum of squares of what each unit's outcome itself adds to the change: were the
+    # outcomes one number but for their rounding, the change's error would be theirs times this.
+    level: float
 
 
 def cells(reading: Reading, metric: Metric, design: Observational) -> list[Cell]:
@@ -319,12 +322,15 @@ def _means(
         moves = _with_fitting(cohort, q, models, p, np.column_stack(moves)).T
     # Weights taken as known rest a change on its own two arms, every other error on everyone.
     known = not (models or outcome)
-    found = []
+    found, sizes = [], [math.sqrt(float(w @ w)) / float(w.sum()) for w in weights]
     for a in range(1, len(weights)):
         change = math.fsum((*parts[a], *(-part for part in parts[0])))
         on = cohort.pair(a) if known else everyone
         base, treated = (math.fsum((origin, *parts[b])) for b in (0, a))
-        found.append(TreatmentEffect(change, base, treated, moves[a] - moves[0], moves[0], on, on))
+        level = math.hypot(base * sizes[0], treated * sizes[a])
+        found.append(
+            TreatmentEffect(change, base, treated, moves[a] - moves[0], moves[0], on, on, level)
+        )
     return found
 
 
@@ -363,7 +369,8 @@ def _slopes(
         change = float(surprise @ missed) / size
         moves = n / size * surprise * (missed - change * surprise)
         everyone = np.ones(n, dtype=bool)
-        found.append(TreatmentEffect(change, base, None, moves, moves_base, on, everyone))
+        level = max(abs(base), abs(base + change)) / math.sqrt(size)
+        found.append(TreatmentEffect(change, base, None, moves, moves_base, on, everyone, level))
     return found
 
 
@@ -426,7 +433,7 @@ def _cell(
         treatment=one.treated,
         extra=extra,
     )
-    if not joint[2]:
+    if joint[2] <= rounded(Fraction(one.level)):
         return compare.unavailable(key, "zero_variance")
     diff = compare.Estimate(one.change, scaled_root(joint[2]), df)
     return Cell(key, partial(compare.joint_row, known, joint, df, diff))

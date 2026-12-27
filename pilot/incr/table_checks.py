@@ -131,8 +131,8 @@ def _one_per_unit(table: UnitTable, spec: Spec) -> UnitTable:
     frame, names, uptake = table.frame, table.names, table.uptake
     own = {c for m in (*table.metrics, *filter(None, [uptake])) for c in m.measured}
     unit = numbered(frame[names["unit"]])
-    first = np.zeros(unit.max(initial=-1) + 1, dtype=np.int64)
-    first[unit[::-1]] = np.arange(len(unit))[::-1]  # the last write, a unit's first row, stays
+    first = np.full(unit.max(initial=-1) + 1, len(unit), dtype=np.int64)  # each unit's first row
+    np.minimum.at(first, unit, np.arange(len(unit)))
     exposed = None if names["exposed"] is None else frame[names["exposed"]]
     panel, enters = read_panel(frame[names["date"]], exposed, unit, first, spec.trend)
     repeated = np.count_nonzero(np.diff(np.sort(unit * len(panel.labels) + panel.day)) == 0)
@@ -184,11 +184,16 @@ def _check_columns(
             value = str(frame.schema[column])
             refuse("invalid_option", field=role, value=value, route=route)
     for metric in metrics:
-        if metric.denominator == metric.outcome:
-            value = metric.outcome
-            route = f"incr.ratio({value!r}, '<another column>', ...)"
-            reason = "a column over itself is always 1"
-            refuse("conflicting_option", field="metrics", value=value, route=route, reason=reason)
+        refuse_itself(metric)
+
+
+def refuse_itself(metric: Metric) -> None:
+    """Refuse a ratio of a column to itself."""
+    if metric.denominator == metric.outcome:
+        value = metric.outcome
+        route = f"incr.ratio({value!r}, '<another column>', ...)"
+        reason = "a column over itself is always 1"
+        refuse("conflicting_option", field="metrics", value=value, route=route, reason=reason)
 
 
 def _check_present(frame: nw.DataFrame, names: Mapping[str, str | None], role: str) -> None:

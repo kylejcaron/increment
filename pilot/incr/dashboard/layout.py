@@ -58,6 +58,12 @@ def straddled(sizes: object) -> bool:
     return sizes.clusters and sizes.reason == "observational"
 
 
+def misfit(sizes: object) -> str:
+    """What to do about arm sizes that do not fit, and when they did not if the totals now do."""
+    when = f" They did not at one time: {sizes.plainest}." if sizes.then else ""
+    return incr.explain("mismatch") + when
+
+
 def note(note: object) -> Html:
     """A caution, and what it is about."""
     where = [note.metric, note.segment and segment_name(note.segment), note.date, note.arm]

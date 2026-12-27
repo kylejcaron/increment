@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
+from types import MappingProxyType
 from typing import NoReturn
 
 import narwhals as nw
@@ -22,8 +23,8 @@ from incr.columns import open_table
 from incr.compare import slope
 from incr.errors import refuse
 from incr.metrics import Metric, conversion, written
-from incr.moments import Moments, covariance, mean
-from incr.numerics import UNIT
+from incr.moments import Moments, mean, spread
+from incr.numerics import ALIKE
 from incr.reading import read, schema, source_of, summary_of
 from incr.spec import Spec
 from incr.summary import Summary
@@ -134,11 +135,11 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         asked = _units.require("covariate", "needs")
         needs[metric.name] = asked(metric, spec, schema(data))
     fitted = metric.name in needs and needs[metric.name].values
-    summary = None
+    summary, waiting = None, {}
     if source_of(data):
         sums = spec.replace(metrics=(_without_covariates(metric),)) if fitted else spec
         enough = not (clustered or fitted or uptake is not None)  # for what is read of the units
-        summary, control, cubes = _summed(data, sums, cubes=enough)
+        summary, control, cubes, waiting = _summed(data, sums, more=enough or clustered)
         if enough and summary.arms.units[control] > MOST_FETCHED:
             return _of_sums(metric, control, summary.moments, summary, cubes)
     table, control = _pilot_table(data, spec, needs)
@@ -149,9 +150,8 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
     else:
         summed = _without_covariates(metric) if fitted else metric
         sums = _by_arm(table.moments([summed], None))
-        values = known[metric.outcome]
-        differ = metric.kind != "ratio" and values.size > 0 and values.min() < values.max()
-        found = _unclustered(summed, control, sums, differ=bool(differ))
+        differ = metric.kind != "ratio" and _differ(known[metric.outcome])
+        found = _unclustered(summed, control, sums, differ=differ)
         left = score = _score(metric, found["average"], known)
         if fitted:
             left, slopes = _fitted(metric, control, found["average"], table, sums)
@@ -169,7 +169,7 @@ def _read(data: object, metric: Metric, spec: Spec) -> dict[str, object]:
         skewness = None if metric.kind == "conversion" else _skewness(left)
         df = _settled(found["average"], score, left, skewness)
         found |= {"skewness": skewness, "pilot": replace(found["pilot"], df=df)}
-    found |= _shares(metric, control, found, summary or table)
+    found |= _shares(metric, control, found, summary or table, waiting)
     return found | ({"uptake": _uptake(table, control)} if uptake is not None else {})
 
 
@@ -210,7 +210,7 @@ def _of_cubes(
     span = range(len(held.names))
     if not products or any(one is None or not math.isfinite(one) for one in products.values()):
         return None
-    if any(not 1e-190 < covariance(held, j, j) < 1e190 for j in span if held.c2[j][j]):
+    if any(not 1e-190 < held.c2[j][j] / held.n < 1e190 for j in span if held.c2[j][j]):
         return None  # a cube of such values is infinite or 0
     by = Fraction(0)
     if metric.kind == "ratio":
@@ -226,7 +226,9 @@ def _of_cubes(
         )
         moved += 2 * held.n * off[i] * off[j] * off[k]
         third += weights[i] * weights[j] * weights[k] * moved
-    square = float(_spread(held, weights)) * (held.n - 1) / held.n
+    square = float(spread(held, list(enumerate(weights)))) * (held.n - 1) / held.n
+    if not square:
+        return None
     return round(float(third / held.n) / square**1.5, 9)
 
 
@@ -235,19 +237,19 @@ def _by_arm(sums: Mapping[Slice, Moments]) -> dict[str, Moments]:
 
 
 def _summed(
-    data: object, spec: Spec, *, cubes: bool = False
-) -> tuple[Summary, str, Mapping[str, Cubes]]:
-    """The sums of a table or log in a warehouse, taken there, its control arm, and with `cubes` by
-    arm the sums that tell a skewness.
+    data: object, spec: Spec, *, more: bool = False
+) -> tuple[Summary, str, Mapping[str, Cubes], Mapping[str, int]]:
+    """The sums of a table or log in a warehouse, taken there, and its control arm. With `more`, by
+    arm: the sums that tell a skewness, and the clusters without a unit whose window is over.
     """
     data, spec = _with_arm(data, spec)
     names = spec.names(data.declares if _is_log(data) else None)
-    if cubes:
-        summary, products = _units.require(source_of(data), "pilot")(data, spec)
+    if more:
+        summary, cubes, waiting = _units.require(source_of(data), "pilot")(data, spec)
     else:
-        summary, products = summary_of(data, spec), NO_CUBES
+        summary, cubes, waiting = summary_of(data, spec), NO_CUBES, {}
     control = known_control(names["control"], summary.arms.units, names["arm"])
-    return summary, control, products
+    return summary, control, cubes, waiting
 
 
 def _is_log(data: object) -> bool:
@@ -285,15 +287,26 @@ def _eligible(metric: Metric, control: str, valued: int, source: Summary | UnitT
 
 
 def _shares(
-    metric: Metric, control: str, found: Mapping[str, object], source: Summary | UnitTable
+    metric: Metric,
+    control: str,
+    found: Mapping[str, object],
+    source: Summary | UnitTable,
+    waiting: Mapping[str, int] = MappingProxyType({}),
 ) -> dict[str, object]:
-    """The share of units and of clusters that are analysed, and the size of a cluster assigned."""
+    """The share of units and of clusters that are analysed, and the size of a cluster assigned.
+
+    `waiting`: by arm, the clusters that would have a value once their units' windows are over.
+    """
     pilot = found["pilot"]
     share = _eligible(metric, control, pilot.units, source)
     if share == 1.0 or pilot.clusters is None:
         return {"eligible": share}
     arms = source.assigned() if isinstance(source, UnitTable) else source.arms
-    clusters = pilot.clusters / arms.clusters[control]
+    every = picked = arms.clusters[control]
+    if isinstance(source, Summary) and source.trigger is not None:
+        picked = source.trigger.arms.clusters[control]
+    over = picked - waiting.get(control, 0)
+    clusters = picked / every * (pilot.clusters / max(over, pilot.clusters))
     size = found["cluster_size"] * clusters / share
     return {"eligible": share, "clusters_eligible": clusters, "cluster_size": size}
 
@@ -374,6 +387,23 @@ def _fitted(
     return (left[0] - average * left[1]) / mean(sums[control], 1), slopes
 
 
+def size_of(values: np.ndarray) -> float:
+    """The root mean square, whose squares do not leave the floats."""
+    largest = float(np.abs(values).max(initial=0.0))
+    return largest * math.sqrt(_mean_square(values / largest)) if largest else 0.0
+
+
+def _differ(values: np.ndarray, size: float | None = None) -> bool:
+    """Whether values differ by more than their rounding, however small they are; `size` is that of
+    what they are left of, if not their own.
+    """
+    largest = float(np.abs(values).max(initial=0.0))
+    if not largest:
+        return False
+    level = abs(float((values / largest).mean())) if size is None else size / largest
+    return float(_centred(values / largest).std()) > ALIKE * level
+
+
 def _mean_square(values: np.ndarray) -> float:
     return float(np.mean(values * values))
 
@@ -415,7 +445,7 @@ def _unclustered(
         bottom = Fraction(_positive_denominator(metric, mean(held, 1)))
     by = top / bottom if ratio else Fraction(0)
     weights = [Fraction(1), -by] if ratio else [Fraction(1)]
-    raw = _spread(held, weights)
+    raw = spread(held, list(enumerate(weights)))
     average = _positive(metric, float(top / bottom))
     variance = _varying(metric, float(raw / bottom**2), average, differ=differ or raw > 0)
     if metric.kind == "conversion" and not metric.adjusted:
@@ -435,14 +465,7 @@ def _unclustered(
             route = " or ".join(f"metric={written(metric, way)}" for way in ways)
             value = metric.covariates[0]
             refuse("missing_values", field="covariate", value=value, route=route)
-        left = _spread(held, [*weights, -_slope(metric, every, by)])
-        sizes = [
-            abs(a * b * _cov(held, i, j))
-            for i, a in enumerate(weights)
-            for j, b in enumerate(weights)
-        ]
-        if left <= Fraction((4.0 + math.sqrt(held.n)) * 2.0 * UNIT) * sum(sizes):
-            left = Fraction(0)  # only rounding is left
+        left = spread(held, list(enumerate([*weights, -_slope(metric, every, by)])))
         found["rho"] = _gained(metric, float(left / raw), held.n)
     return found
 
@@ -458,17 +481,6 @@ def _slope(metric: Metric, arms: Sequence[Moments], by: Fraction) -> Fraction:
     return Fraction(slopes[0]) - (by * Fraction(slopes[1]) if x > 1 else 0)
 
 
-def _cov(moments: Moments, one: int, other: int) -> Fraction:
-    return Fraction(covariance(moments, one, other))
-
-
-def _spread(moments: Moments, weights: Sequence[Fraction]) -> Fraction:
-    """The variance of a weighted sum of the columns, exact in their covariances."""
-    return sum(
-        a * b * _cov(moments, i, j) for i, a in enumerate(weights) for j, b in enumerate(weights)
-    )
-
-
 def _clustered(
     metric: Metric, values: Mapping[str, np.ndarray], labels: np.ndarray
 ) -> dict[str, object]:
@@ -481,15 +493,16 @@ def _clustered(
     if n == count:
         _refuse_pilot(metric, "cluster", "no cluster of control has two units to compare")
     average, bottom = outcome.mean(), 1.0
+    size = size_of(outcome)
     if metric.kind == "ratio":
         denominator = values[metric.denominator]
         bottom = _positive_denominator(metric, denominator.mean())
-        average /= bottom
+        average, size = average / bottom, 2.0 * size
         outcome = outcome - average * denominator
     average = _positive(metric, float(average))
     with np.errstate(over="ignore", under="ignore"):
         variance = float(outcome.var(ddof=1)) / bottom**2
-    variance = _varying(metric, variance, average, differ=outcome.min() < outcome.max())
+    variance = _varying(metric, variance, average, differ=_differ(outcome, size))
     centre = outcome.mean()
     means = np.bincount(cluster, weights=outcome) / sizes
     between = float((sizes * (means - centre) ** 2).sum()) / (count - 1)
@@ -544,7 +557,9 @@ def _varying(metric: Metric, variance: float, average: float, *, differ: bool) -
         route = "data=<the table with the outcome in units nearer 1>"
         refuse("not_representable", field="data", value=metric.name, route=route)
     if average < math.sqrt(variance) * NEAR_ZERO:
-        _refuse_pilot(metric, "data", "the average is so near 0 that no lift of it is found")
+        reason = "the average is so near 0 that no lift of it is found"
+        details = {"average": average, "sd": math.sqrt(variance)}
+        _refuse_pilot(metric, "data", reason, details)
     return variance
 
 
@@ -562,8 +577,10 @@ def _positive_denominator(metric: Metric, average: float) -> float:
     return average
 
 
-def _refuse_pilot(metric: Metric, field: str, reason: str) -> NoReturn:
+def _refuse_pilot(
+    metric: Metric, field: str, reason: str, details: Mapping[str, float] | None = None
+) -> NoReturn:
     """Refuse units that a baseline cannot be read from."""
     route = "a typed baseline, such as incr.Baseline.mean(<mean>, <sd>), or data=<other units>"
     value = ", ".join(metric.covariates) if field == "covariate" else metric.name
-    refuse("out_of_range", field=field, value=value, route=route, reason=reason)
+    refuse("out_of_range", field=field, value=value, route=route, reason=reason, details=details)

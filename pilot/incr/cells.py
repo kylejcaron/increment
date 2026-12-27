@@ -122,6 +122,7 @@ NOTES = {
     "adjusted_small_counts": "counts this small are tested exactly only without a covariate",
     "missing_differs_by_arm": "values are missing more often in one arm than another",
     "values_skipped": "units without a value of a metric are left out of it",
+    "single_precision": "values of 32 bits hold seven digits, and the spread may be their rounding",
     "values_limited": "how many values `cap` and `floor` moved",
     "segment_without_value": "the segment '__null__' holds the units without a value",
     "segments_differ_by_arm": "arms are unlike between segments, as if treatment changed the segment",
@@ -162,6 +163,7 @@ NOTES = {
     "unplanned_segments": "units in segments the plan of looks does not name",
     "skewed_for_looks": "skewed values in unequal arms: a look compares a part of the larger arm",
     "arms_off_plan": "the arms do not have, or once did not have, the planned shares",
+    "entry_not_dated": "the arm sizes were checked in all, as no day of entry could be read",
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",
@@ -243,6 +245,9 @@ class Arms:
     # why the arm sizes cannot be tested, whatever was planned: "triggered" (a trigger comes after
     # assignment), "observational" (nothing was assigned), "fixed_by_design" (a schedule fixes them)
     # or "not_counted" (`units` is the largest n of any metric, not an enrolment count); None: they can
+    entered: Mapping[tuple[float, str], int] | None = None
+    # (day as a number, arm) -> how many of `units` entered on it; empty: the column of when they
+    # entered tells no days; None: there is no such column, or clusters were assigned
 
 
 @dataclass(frozen=True, slots=True)

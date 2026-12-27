@@ -141,7 +141,7 @@ On the second: such people are in `V` as untouched. A mean's `diff` does not dep
 
 - `d_ij` is a difference of two means that may share a large offset: subtract exact means, not rounded ones.
 - `B_0` is a difference of totals. Rounding of the sums leaves a residue of about `2^-53` of the largest total, so a baseline within `2^-40` of the sizes that made it counts as zero (defect 2).
-- The derivatives cancel between arms and between columns; formed exactly they do not. A variance or covariance within `2^-48` of the terms it was added from counts as zero: over clusters whose totals follow their sizes only rounding is left.
+- The derivatives cancel between arms and between columns; formed exactly they do not. A variance within the rounding of the terms it was added from (plain §11) counts as zero: over clusters whose totals follow their sizes only rounding is left.
 - Nothing else depends on the last digits; the saved calls agree to 1e-9 or better with plain float sums.
 
 No random procedure. The delta method and Satterthwaite's degrees of freedom (*Biometrics Bulletin* 2, 1946, 110) are the only published procedures.

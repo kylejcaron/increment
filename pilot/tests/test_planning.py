@@ -770,6 +770,42 @@ def test_a_log_tells_units_still_waiting_from_those_without_a_value(tmp_path):
         assert encouraged.eligible == 1.0
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("picked", [1.0, 0.5])
+def test_clusters_still_waiting_are_not_clusters_without_a_value(picked):
+    """Of 80 shops of 40 users, half of whom are triggered, the last 30 started too late."""
+    unit = np.arange(80 * 40)
+    shop = unit // 40
+    users = pl.DataFrame({"id": unit, "shop": shop, "arm": np.where(shop % 2 == 0, "c", "t")})
+    late = pl.when(pl.col("shop") >= 50).then(datetime(2025, 3, 8)).otherwise(datetime(2025, 3, 1))
+    users = users.with_columns(at=late)
+    seen = users.filter((pl.col("id") % 2 == 0) & (pl.col("shop") % 20 < 20 * picked))
+    paid = users.with_columns(y=20.0 + pl.col("shop") % 7 + pl.col("id") % 5)
+    con = connect()
+
+    def events(name, rows, *columns, after):
+        rows = rows.select("id", *columns, ts=pl.col("at").dt.offset_by(after))
+        last = rows.head(1).with_columns(id=pl.lit(-1, pl.Int64), ts=datetime(2025, 3, 9))
+        rows = pl.concat([rows, last.cast(rows.schema)])  # the table is there up to that day
+        return incr.measure.Events(con.create_table(name, rows.to_arrow()), time="ts")
+
+    data = incr.Exposures(
+        con.create_table("users", users.to_arrow()),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-09",
+        measures={"y": incr.measure.total(events("paid", paid, "y", after="2h"), "y", days=5)},
+        trigger=incr.measure.occurred(events("seen", seen, after="1h")),
+    )
+    design = incr.Randomized(cluster="shop")
+    found = Baseline.from_data(data, incr.mean("y"), control="c", design=design)
+    assert found.eligible == pytest.approx(picked / 2)
+    assert found.clusters_eligible == pytest.approx(picked)
+    assert found.analysed_size == pytest.approx(20.0)
+
+
 def test_a_baseline_from_clusters(pilot):
     design = incr.Randomized(cluster="store")
     found = Baseline.from_data(pilot, incr.mean("y"), design=design)
@@ -1035,9 +1071,11 @@ def test_values_whose_variance_no_float_holds_are_refused_as_such(metric, design
 
 def test_an_average_that_the_noise_drowns_is_refused():
     values = np.random.default_rng(1).normal(size=200)
-    past = pl.DataFrame({"y": values - values.mean() + 1e-9})
-    with pytest.raises(OutOfRange, match="near 0"):
-        Baseline.from_data(past, incr.mean("y"))
+    values = values - values.mean() + 1e-9
+    with pytest.raises(OutOfRange) as refused:
+        Baseline.from_data(pl.DataFrame({"y": values}), incr.mean("y"))
+    details = refused.value.details
+    assert details == pytest.approx({"average": 1e-9, "sd": values.std(ddof=1)}, rel=1e-6)
     skewed = pl.DataFrame({"y": [0.0] * 999 + [1.0] * 1}).with_columns(y=pl.col("y") * 1e3)
     (note,) = incr.sample_size(Baseline.from_data(skewed, incr.mean("y")), lift=1.0).notes
     assert math.isfinite(note.details["most"])
@@ -1201,6 +1239,43 @@ def test_looks_at_unequal_arms_are_planned_alike_from_a_large_table(monkeypatch)
     summed = incr.sample_size(Baseline.from_data(stored, incr.mean("y")), spec, lift=0.1)
     assert summed.n_total == fetched.n_total
     assert "skewness_unknown" not in [note.code for note in summed.notes]
+
+
+@pytest.mark.parametrize("baseline", [SPEND, Baseline.conversion(0.1)], ids=["mean", "rate"])
+def test_an_arm_that_the_shares_give_has_the_limit_of_one_that_is_typed(baseline):
+    most = 10**12
+    shares = {"control": 0.01, "treatment": 0.99}
+    turned = {"control": 0.99, "treatment": 0.01}
+    metric = incr.conversion("y") if baseline.kind == "conversion" else incr.mean("y")
+    design = incr.Randomized(allocation={"control": 0.2, "a": 0.2, "b": 0.6})
+    three = incr.Spec(metrics=[metric], control="control", design=design)
+    beyond = [
+        ({"n_control": most}, {"allocation": shares}, "n_control"),
+        ({"n_treatment": most}, {"allocation": turned}, "n_treatment"),
+        ({"n_control": most // 2}, {"spec": three}, "n_control"),
+        ({"n_control": most // 9, "n_treatment": most // 2}, {"spec": three}, "n_treatment"),
+    ]
+    for sizes, options, field in beyond:
+        for ask in (partial(incr.power, lift=1e-6), incr.mde):
+            with pytest.raises(OutOfRange) as refused:
+                ask(baseline, **sizes, **options)
+            assert (refused.value.code, refused.value.field) == ("out_of_range", field)
+            within = int(re.search(r"\d+", refused.value.route)[0])
+            served = ask(baseline, **{**sizes, field: within}, **options)
+            assert served.n_total > most
+    assert incr.power(baseline, lift=1e-6, n_control=most).n_treatment == most
+    # A size keeps to it in every arm.
+    lift = incr.mde(baseline, three, n_control=most // 3, power=0.8).lift * 0.9
+    with pytest.raises(OutOfRange):
+        incr.sample_size(baseline, three, lift=lift)
+
+
+def test_a_power_is_the_same_however_few_chances_are_held_at_once(monkeypatch):
+    spec = incr.Spec(metrics=[incr.conversion("y", method="exact")])
+    ask = partial(incr.power, Baseline.conversion(0.1), spec, lift=0.2, n_control=3000)
+    whole = ask().power
+    monkeypatch.setattr(exact_power, "AT_ONCE", 1)
+    assert ask().power == pytest.approx(whole, rel=1e-12)
 
 
 def test_values_far_from_zero_are_as_skewed_as_near_it():

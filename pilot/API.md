@@ -478,7 +478,7 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 | `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |
-| arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
+| arm sizes | whether the arms have the shares planned: `consistent`, `mismatch` or `unavailable`. With `exposed=` it is made at the end of every day, so a share that was raised on the way is a `mismatch` too. The check may be repeated daily and raises a false alarm once in 1,000 experiments |
 | `estimand` | whose effect, under an encouragement: `itt` of being encouraged, `late` of taking it up; `unadjusted` where people chose their arm and nothing is adjusted for |
 
 `incr.explain(word)` gives a sentence for every column, also those of full detail, and for every finding, reason, note and refusal, with what to do about it.

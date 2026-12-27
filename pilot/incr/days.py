@@ -19,8 +19,9 @@ import narwhals as nw
 import numpy as np
 
 from incr.cells import NUMBERED, Day, Note, Reading, Row, Slice
+from incr.columns import missing
 from incr.compare import mean_of, ratio_of
-from incr.errors import OutOfRange, refuse
+from incr.errors import IncrError, OutOfRange, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, exact_sum, mean
 from incr.numerics import LOG_LARGEST, critical
@@ -77,6 +78,31 @@ def read_line(column: nw.Series, role: str) -> DayLine:
     text = {} if name == "dates" else dict(zip(places, values, strict=True))
     number = column.replace_strict(values, places, return_dtype=nw.Int64) if values else column
     return DayLine(name, number.to_numpy().astype(np.int64), text)
+
+
+def entry_line(column: nw.Series) -> DayLine:
+    """The day each unit entered, for counting arms by day, of a column without nulls. A time with a
+    zone counts on its day in UTC, as in a warehouse, a text on the day it begins with, and a part of
+    a day as that day.
+    """
+    if getattr(column.dtype, "time_zone", None):
+        column = column.dt.convert_time_zone("UTC").dt.replace_time_zone(None)
+    elif column.dtype == nw.String and len(column) and ISO.match(column[0]):
+        column = column.str.slice(0, 10)
+    line = read_line(column, "exposed")
+    # Within a time in seconds, say, an arm may be written at once.
+    _check_counted(line, "exposed", column.name)
+    return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
+
+
+def entry_days(column: nw.Series) -> np.ndarray | None:
+    """`entry_line` as numbers; None where the column does not tell a day of every unit: the arm sizes
+    are then checked in all.
+    """
+    try:
+        return None if missing(column).any() else entry_line(column).number
+    except IncrError:
+        return None
 
 
 def _read_text(values: list[str], role: str, column: nw.Series) -> tuple[str, list[int]]:

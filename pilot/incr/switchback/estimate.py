@@ -1,10 +1,12 @@
 """The estimators: one metric and treatment arm of a Panel against control (§2, §3).
 
-Every sum is of exact whole numbers, and an estimate is rounded once, at its end.
+Every sum is of exact whole numbers, and an estimate is rounded once, at its end. Floats were
+rounded before that: a spread that this explains is none (`Exact.least`).
 """
 
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -44,11 +46,14 @@ def estimate(panel: Panel, measure: PeriodValues, arm: str) -> SwitchbackEstimat
             return _windows(known, panel, measure, arm)
         top, bottom, unit = _levels(panel, arm, measure.outcome)
         if measure.kind == "ratio":
-            return _ratio(known, (top, bottom), _levels(panel, arm, measure.denominator), unit)
+            below = _levels(panel, arm, measure.denominator)
+            return _ratio(
+                known, (top, bottom), below, unit, _near(measure.outcome, measure.denominator)
+            )
         if measure.covariate:
-            treated, control, _ = _levels(panel, arm, measure.forecast)
-            return _jackknife(known, (top - bottom).tolist(), (treated - control).tolist(), unit)
-        return _difference(known, top, bottom, unit)
+            forecast = _levels(panel, arm, measure.forecast)
+            return _jackknife(known, (top, bottom), forecast[:2], unit, measure.outcome)
+        return _difference(known, top, bottom, unit, measure.outcome)
     except OverflowError:
         reason = "a total, an effect or its spread is past what a floating-point number can hold"
         route = f"data with {measure.name!r} divided by a power of ten"
@@ -118,7 +123,7 @@ def replicates(panel: Panel, measure: PeriodValues, arm: str) -> Replicates:
 
 
 def _difference(
-    known: SwitchbackEstimate, top: np.ndarray, bottom: np.ndarray, unit: Fraction
+    known: SwitchbackEstimate, top: np.ndarray, bottom: np.ndarray, unit: Fraction, held: Exact
 ) -> SwitchbackEstimate:
     """The mean contrast of the replicates and its Student-t error (§2.1)."""
     contrasts, n = top - bottom, len(top)
@@ -128,15 +133,31 @@ def _difference(
     point = float(centre)
     if n < 2:
         return _without(known, "too_few_repeats", point)
-    se = root(unit * unit * Fraction(spread, n * n * (n - 1))) if spread else 0.0
+    variance = unit * unit * Fraction(spread, n * n * (n - 1))
+    if variance <= held.least(unit**2 * (_square(top) + _square(bottom))) / n:
+        variance = ZERO
+    se = root(variance) if variance else 0.0
     if se is None:
         raise OverflowError
-    reason = None if spread else "zero_variance"
-    control = _control(contrasts, bottom, unit)
+    reason = None if variance else "zero_variance"
+    control = _control(contrasts, bottom, unit, held)
+    if not variance:
+        control = control._replace(var_effect=ZERO, covariance=ZERO)
     return SwitchbackEstimate(known.method, point, centre, se, float(n - 1), reason, control)
 
 
-def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction) -> Control:
+def _near(y: Exact, d: Exact) -> Exact:
+    """A ratio's numerators, rounded as the coarser of its columns was."""
+    return replace(y, coarse=max(y.coarse, d.coarse))
+
+
+def _square(values: np.ndarray) -> Fraction:
+    """The mean square of whole numbers. Each is rounded in proportion to its own size, so a few
+    large ones decide how much rounding leaves."""
+    return Fraction(int((values * values).sum()), values.size)
+
+
+def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction, held: Exact) -> Control:
     """Control's level and its moments with the effect, exact: with two replicates the lift's set
     is singular, and rounding would decide what it reads (§4.5)."""
     n, total, below = len(levels), int(contrasts.sum()), int(levels.sum())
@@ -144,6 +165,8 @@ def _control(contrasts: np.ndarray, levels: np.ndarray, unit: Fraction) -> Contr
     effect = n * int((contrasts * contrasts).sum()) - total * total
     level = n * int((levels * levels).sum()) - below * below
     both = n * int((contrasts * levels).sum()) - total * below
+    if each * level <= held.least(unit**2 * _square(levels)) / n:
+        level = both = 0
     return Control(
         unit * Fraction(below, n), float(n - 1), *(each * m for m in (effect, level, both))
     )
@@ -153,7 +176,7 @@ Arms = tuple[np.ndarray, np.ndarray]
 
 
 def _ratio(
-    known: SwitchbackEstimate, tops: Arms, bottoms: tuple, unit: Fraction
+    known: SwitchbackEstimate, tops: Arms, bottoms: tuple, unit: Fraction, held: Exact
 ) -> SwitchbackEstimate:
     """The difference of two ratios of totals, by the linearised error of each replicate (§3.1)."""
     n, scale = len(tops[0]), unit / bottoms[2]
@@ -176,7 +199,10 @@ def _ratio(
     treated = (tops[0] * d1 - y1 * bottoms[0]) * d0**2
     paired = treated - (tops[1] * d0 - y0 * bottoms[1]) * d1**2
     variance = scale**2 * Fraction(n * int((paired * paired).sum()), (n - 1) * (d1 * d0) ** 4)
-    return _tested(known, centre, variance, float(n - 1), denominators=tuple(weak))
+    # What is left of a numerator and of the rate times its denominator, which is as large.
+    size = sum(_square(top) / Fraction(d, n) ** 2 for top, d in zip(tops, (d1, d0), strict=True))
+    least = held.least(4 * scale**2 * size) / n
+    return _tested(known, centre, variance, float(n - 1), least, denominators=tuple(weak))
 
 
 def _tested(
@@ -184,13 +210,19 @@ def _tested(
     centre: Fraction,
     variance: Fraction,
     df: float,
+    least: Fraction,
     control: Control | None = None,
     denominators: tuple = (),
 ) -> SwitchbackEstimate:
-    """A point with its exact variance; without one, or past the floats, the point alone."""
+    """A point with its exact variance, none up to `least`; without one, or past the floats, the
+    point alone.
+    """
     point = nearest(centre)
     if point is None:
         return _without(known, "not_representable")
+    if variance <= least:
+        variance = ZERO
+        control = control and control._replace(var_effect=ZERO, covariance=ZERO)
     se = root(variance) if variance else 0.0
     reason = "not_representable" if se is None else None if se else "zero_variance"
     return SwitchbackEstimate(
@@ -199,9 +231,12 @@ def _tested(
 
 
 def _jackknife(
-    known: SwitchbackEstimate, outcome: list[int], forecast: list[int], unit: Fraction
+    known: SwitchbackEstimate, outcomes: Arms, forecasts: Arms, unit: Fraction, held: Exact
 ) -> SwitchbackEstimate:
-    """The intercept of outcome contrasts on forecast contrasts, delete-one jackknife (§3.2)."""
+    """The intercept of outcome contrasts on forecast contrasts, delete-one jackknife (§3.2), from
+    both levels of each.
+    """
+    outcome, forecast = ((one - other).tolist() for one, other in (outcomes, forecasts))
     n = len(outcome)
     if n < 2:
         return _without(known, "too_few_repeats")
@@ -216,19 +251,26 @@ def _jackknife(
         return _without(known, "not_representable")
     if n == 2:
         return _without(known, "too_few_repeats", point)
-    deleted = []
+    deleted, pulls = [], []
     for x, y in zip(forecast, outcome, strict=True):
         without = (n - 1) * (sxx - x * x) - (sx - x) ** 2
         if not without:
             return _without(known, "high_leverage", point)
         deleted.append(Fraction((sxx - x * x) * (sy - y) - (sx - x) * (sxy - x * y), without))
+        pulls.append(Fraction(sxx - sx * x, without))  # by how much a unit's own error moves it
     low, span = min(deleted), max(deleted) - min(deleted)
+    slope = Fraction(n * sxy - sx * sy, determinant)
+    squares, explained = (sum(one * one for one in pair) for pair in (outcomes, forecasts))
+    sizes = zip(pulls, squares.tolist(), explained.tolist(), strict=True)
+    left = sum((by * by * (y + slope * slope * x) for by, y, x in sizes), ZERO)
+    least = held.least(2 * unit * unit * left)
     if not span:
         return _without(known, "zero_variance", point)
     scaled = [float((value - low) / span) for value in deleted]
     mean = math.fsum(scaled) / n
-    squares = Fraction(math.fsum((value - mean) ** 2 for value in scaled))
-    return _tested(known, centre, squares * Fraction(n - 1, n) * (span * unit) ** 2, float(n - 2))
+    around = Fraction(math.fsum((value - mean) ** 2 for value in scaled))
+    variance = around * Fraction(n - 1, n) * (span * unit) ** 2
+    return _tested(known, centre, variance, float(n - 2), least)
 
 
 # Windows, each with an arm of its own
@@ -255,8 +297,9 @@ def _pair(panel: Panel, arm: str) -> tuple[Arms, list[Series]]:
 def _series(panel: Panel, arm: str, grid: Exact) -> Exact:
     """The windows' values by series: a kept unit's own, or the roster's mean."""
     if panel.law.shared:
-        return Exact(grid.values[:, :, 0].sum(axis=0)[None, :], grid.unit / len(panel.units))
-    return Exact(grid.values[kept(panel, arm), :, 0], grid.unit)
+        mean = grid.values[:, :, 0].sum(axis=0)[None, :]
+        return replace(grid, values=mean, unit=grid.unit / len(panel.units))
+    return replace(grid, values=grid.values[kept(panel, arm), :, 0])
 
 
 def _windows(
@@ -271,7 +314,7 @@ def _windows(
         )
     if measure.kind == "ratio":
         below = _series(panel, arm, measure.denominator)
-        return _window_ratio(known, marks, series, outcome, below)
+        return _window_ratio(known, marks, series, _near(outcome, below), below)
     return _window_difference(known, marks, series, outcome)
 
 
@@ -299,8 +342,9 @@ def _window_difference(
     known: SwitchbackEstimate, marks: Arms, series: list[Series], y: Exact
 ) -> SwitchbackEstimate:
     """The difference of arm means weighted by windows, with Welch's error (§2.5)."""
-    levels, terms, by_arm = [], [], []
+    levels, terms, by_arm, least = [], [], [], ZERO
     for side, mark in enumerate(marks):
+        least += _least(series, side, mark, y, y.unit)
         sums, spreads = _sums(mark, y.values), _spreads(mark, y.values, y.values)
         levels.append(
             sum(
@@ -324,7 +368,16 @@ def _window_difference(
         square * control_variance,
         -square * control_variance,
     )
-    return _tested(known, centre, square * variance, df or None, moments)
+    return _tested(known, centre, square * variance, df or None, least, moments)
+
+
+def _least(
+    series: Sequence[Series], side: int, mark: np.ndarray, y: Exact, unit: Fraction
+) -> Fraction:
+    """The variance of an arm's weighted mean of windows that rounding explains."""
+    squares = _sums(mark, y.values, y.values)
+    parts = [(s.weight * unit / s.n[side], total) for s, total in zip(series, squares, strict=True)]
+    return sum((y.least(by * by * total) for by, total in parts), ZERO)
 
 
 def window_spreads(
@@ -341,6 +394,7 @@ def window_spreads(
         values, square = y.values, y.unit**2
         if measure.kind == "ratio":
             d = _series(panel, arm, measure.denominator)
+            y = _near(y, d)
             level, below = (_level(series, side, _sums(mark, one)) for one in (y.values, d.values))
             if not below:
                 arms = (arm, panel.law.control)
@@ -351,6 +405,13 @@ def window_spreads(
             values = y.values * rate.denominator - rate.numerator * d.values
             square = (y.unit / (d.unit * below * rate.denominator)) ** 2
         spreads = _spreads(mark, values, values)
+        # Of a ratio, the values are what is left of two products as large as this.
+        squares = _sums(mark, y.values, y.values)
+        size = (2 * y.unit / (d.unit * below)) ** 2 if measure.kind == "ratio" else y.unit**2
+        spreads = [
+            0 if square * Fraction(m2, n - 1) <= y.least(size * total) else m2
+            for m2, total, n in zip(spreads, squares, (s.n[side] for s in series), strict=True)
+        ]
         found.append(
             [
                 (s.n[side], square * Fraction(m2, s.n[side] * (s.n[side] - 1)))
@@ -369,12 +430,13 @@ def _window_ratio(
     known: SwitchbackEstimate, marks: Arms, series: list[Series], y: Exact, d: Exact
 ) -> SwitchbackEstimate:
     """The difference of arm ratios of weighted means (§3.3)."""
-    scale, rates, weak, terms = y.unit / d.unit, [], [], []
+    scale, rates, weak, terms, least = y.unit / d.unit, [], [], [], ZERO
     for side, (name, mark) in enumerate(zip(("treatment", "control"), marks, strict=True)):
         level, below = (_level(series, side, _sums(mark, one.values)) for one in (y, d))
         if not below:
             return _without(known, "zero_denominator")
         rate = level / below
+        least += _least(series, side, mark, y, 2 * abs(scale / below))
         # By series: n - 1, the variance of its mean denominator and of its mean residual.
         off = y.values * rate.denominator - rate.numerator * d.values
         parts = zip(_spreads(mark, d.values, d.values), _spreads(mark, off, off), strict=True)
@@ -388,7 +450,7 @@ def _window_ratio(
         weak.append((name, *_satterthwaite(relative)))
     variance, df = _satterthwaite(terms)
     centre = scale * (rates[0] - rates[1])
-    return _tested(known, centre, scale**2 * variance, df or None, denominators=tuple(weak))
+    return _tested(known, centre, scale**2 * variance, df or None, least, denominators=tuple(weak))
 
 
 def _adjusted_windows(
@@ -399,13 +461,15 @@ def _adjusted_windows(
         return _without(known, "too_few_repeats")  # a lone series needs three windows per arm
     both = [sum(pair) for pair in zip(*(_sums(mark, f.values) for mark in marks), strict=True)]
     anchors = [Fraction(total, sum(s.n)) for s, total in zip(series, both, strict=True)]
-    levels, terms, high = [], [], False
+    levels, terms, high, least = [], [], False, ZERO
     for side, mark in enumerate(marks):
         fitted = _adjusted_arm(mark, series, side, anchors, y.values, f.values)
         if fitted is None:
             return _without(known, "constant_covariate")
         level, variances = fitted
         levels.append(level)
+        # What the forecast explains is about as large as the outcome's own spread, or its level.
+        least += _least(series, side, mark, y, 2 * y.unit)
         high = high or variances is None
         terms += variances or []
     centre = y.unit * (levels[0] - levels[1])
@@ -413,7 +477,7 @@ def _adjusted_windows(
         point = nearest(centre)
         return _without(known, "not_representable" if point is None else "high_leverage", point)
     variance, df = _satterthwaite(terms)
-    return _tested(known, centre, y.unit**2 * variance, df or None)
+    return _tested(known, centre, y.unit**2 * variance, df or None, least)
 
 
 def _adjusted_arm(

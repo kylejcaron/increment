@@ -105,13 +105,9 @@ def _ticks(times: nw.Series) -> tuple[np.ndarray, int] | None:
     column holds no times. One without a zone is in UTC.
     """
     kind = times.dtype
-    if isinstance(kind, nw.Datetime):
-        return times.cast(nw.Int64).to_numpy(), NANOSECONDS[kind.time_unit]
-    held = times.to_list() if kind == nw.Unknown else []  # pandas with a zone narwhals cannot read
-    if not held or not all(isinstance(time, datetime) for time in held):
+    if not isinstance(kind, nw.Datetime):
         return None
-    zoned = [time if time.tzinfo else time.replace(tzinfo=UTC) for time in held]
-    return np.array([(t - EPOCH) // TICK * 1000 + getattr(t, "nanosecond", 0) for t in zoned]), 1
+    return times.cast(nw.Int64).to_numpy(), NANOSECONDS[kind.time_unit]
 
 
 def _placed(times: nw.Series, schedule: "Schedule") -> tuple[np.ndarray, np.ndarray, tuple]:
@@ -448,7 +444,7 @@ class Cells:
             np.add.at(grid, self.at, values)
         else:
             grid[self.at] = values
-        return Exact(grid.sum(axis=1).reshape(shape), found.unit)
+        return replace(found, values=grid.sum(axis=1).reshape(shape))
 
 
 def _measure(metric: Metric, cells: Cells, schedule: "Schedule") -> PeriodValues:
@@ -567,7 +563,7 @@ def _forecast(
         route = f"data with one value of {name!r} per unit, cycle and period"
         refuse("invalid_forecast", field="covariate", value=name, route=route, reason=reason)
     shape = panel.arms.shape
-    return Exact(values.reshape(shape), held.unit), absent.reshape(shape)
+    return replace(held, values=values.reshape(shape)), absent.reshape(shape)
 
 
 def check_clocks(made: nw.Series, assigned: nw.Series) -> None:

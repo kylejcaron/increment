@@ -65,13 +65,13 @@ A conversion is a mean of zeros and ones, with `S = k (n - k) / n`; no pooled or
 
     lower, upper = effect -+ t(alpha / (2 M), df) se.
 
-**P-value** (`est:298-302`): two-sided at the null, `p = 2 P(T_df <= -|effect - null| / se)`; adjusted `min(1, M p)`. The null is 0, or for a metric with a margin the loss it tolerates: `-margin` when higher is better, `+margin` when lower is (`est:259-262`).
+**P-value** (`est:298-302`): two-sided at the null, `p = 2 P(T_df <= -|effect - null| / se)`; adjusted `min(1, M p)`. The null is 0, or for an averaged effect of a metric with a margin the loss it tolerates: `-margin` when higher is better, `+margin` when lower is (`est:259-262`). An interaction is tested against 0 whatever its metric's margin.
 
 **What is concluded** (`est:239-256`), by the interval with strict inequalities; a bound exactly on the null concludes nothing:
 
 | Today: alternative, decision | New `finding` |
 |---|---|
-| `difference`, `reject` | `better`/`worse`; `higher`/`lower` for a metric that does not say which is good, and always for an interaction, which has no good side |
+| `difference`, `reject` | `better`/`worse`; `higher`/`lower` for a metric that does not say which is good, and always for an interaction, which has no good side and no margin |
 | `benefit`, `clear` | `better` |
 | `benefit`, `inconclusive` | `inconclusive`, or `worse` when the whole interval is on the bad side |
 | `noninferiority`, `clear`: the interval's bad end is inside the margin | `no_worse` |
@@ -193,7 +193,7 @@ Resampling: each imagined outcome table is the population of its group. This is 
 3. `rng = numpy.random.Generator(numpy.random.PCG64(seed))`, one stream for all runs.
 4. **Departure from today: a seed gives other counts.** In each run draw the group sizes at once, `rng.multinomial(n, p)`, in the order `00, 10, 01, 11`. Today draws them one after another from the least likely, `rng.binomial(left, p_g / P)`, `P` being one minus the chances already taken: the same law, other draws.
 5. Then in that order, for each group, `rng.multinomial(n_g, proportions)` over its distinct rows.
-6. Rows of the run by §3 with every value observed. A run counts as *ready* when its row has an interval and no reason, and as a *finding* when it concludes `better` for an effect of a metric that says which way is good, `no_worse` for a margin, and any difference for an interaction or a metric without a good side.
+6. Rows of the run by §3 with every value observed. A run counts as *ready* when its row has an interval and no reason, and as a *finding* when it concludes `better` for an effect of a metric that says which way is good, `no_worse` for an effect with a margin, and any difference for an interaction or a metric without a good side.
 
 Reported per comparison: the true effect from the group tables; the share of **all** runs with a finding, its 95% Clopper-Pearson interval (beta quantiles, 0 and 1 at the ends); the share of ready runs. If the true effect is not in the direction a finding claims (0 for a difference, at or past the null for the others), the share is a false-alarm rate, not power. A true effect below 1e-12 of the values' spread is 0: group averages of decimals differ by rounding. Also the share of runs in which launching both passes.
 

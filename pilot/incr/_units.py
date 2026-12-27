@@ -81,13 +81,16 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # the metric, for the cells of the whole call, such as each arm's uptake; it may have none.
     "cells": ("reading", "metric", "spec"),
     "read": ("data", "spec", "needs"),  # needs: metric name -> Needs; -> Reading
+    # of a design with a `read` of its own -> the SQL it sends for data in a warehouse
+    "sql": ("data", "spec"),
     "schema": ("data",),  # of a data source -> cells.Schema, what each name of it holds
     # -> reading.Summary, split by each column of `by` and, as the spec says, by day
     "summary": ("data", "spec", "by", "needs"),
     # of a warehouse's data -> (a row per unit in memory, the spec that reads those rows)
     "units": ("data", "spec"),
     # of a warehouse's data and one metric -> (its Summary without needs, {arm: {(i, j, k): the sum
-    # over units of three columns' distances from `Moments.ref`, i <= j <= k}}), no sums of clusters
+    # over units of three columns' distances from `Moments.ref`, i <= j <= k}}, {arm: its clusters
+    # none of whose units has its window over}); of clusters the last alone, of units not that
     "pilot": ("data", "spec"),
     # of a source -> (it without the units that have no arm, how many), or (it, None) if it says so
     "armed": ("data", "spec"),
@@ -95,9 +98,9 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "site": ("data", "spec"),
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
     "remarks": ("rows",),  # of a unit with `add` -> notes on the rows it added to
-    # -> (list[Row], notes, state): the state is plain data, kept on `Result.look`. `freeze` names
-    # the metrics read from now on, only on the units that `previous` held; `sizes` is the check of
-    # the arm sizes.
+    # -> (list[Row], notes, state, sizes): the state is plain data, kept on `Result.look`; `sizes`
+    # is the check of the arm sizes at this look, and returned the worst so far. `freeze` names
+    # the metrics read from now on, only on the units that `previous` held.
     "look": ("reading", "spec", "previous", "freeze", "sizes"),
     "solve": ("request",),  # a planning.Request -> planning.Plan, or the unit's own result
     "baseline": ("data", "metric", "spec"),  # -> a value with a kind, which `solve` is found by

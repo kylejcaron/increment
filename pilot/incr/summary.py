@@ -8,15 +8,16 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from decimal import Decimal
+from functools import reduce
 from itertools import product
 from numbers import Integral, Real
 from os import PathLike
 from typing import NoReturn
 
-from incr.cells import NOTES, Arms, Day, Note, Slice, Trigger
+from incr.cells import NOTES, SIZE, TAKEN, UPTAKE, Arms, Day, Note, Slice, Trigger
 from incr.columns import RESERVED, as_values, open_table
 from incr.design import in_order, label
-from incr.errors import listed, refuse, to_float
+from incr.errors import IncrError, listed, refuse, to_float
 from incr.metrics import Metric, as_call, written
 from incr.moments import Moments, bernoulli
 from incr.result import as_plain, from_plain
@@ -141,6 +142,7 @@ class Summary:
             None if self.arms.unassigned is None else self.arms.unassigned + other.arms.unassigned,
             mixed=None,  # a unit may be in both, under two arms, and no sum shows it
             unchecked=self.arms.unchecked,
+            entered=_entered(self.arms, other.arms),
         )
         fills = _added(self.fills, other.fills)
         control = self.control if self.control == other.control else None
@@ -184,6 +186,14 @@ def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dic
     return found
 
 
+def _entered(one: Arms, other: Arms) -> dict | None:
+    """`Arms.entered` of both; no days are known where one that has units has none to tell."""
+    if one.entered is None or other.entered is None:
+        return None
+    counted = [arms.entered for arms in (one, other) if any(arms.units.values())]
+    return reduce(_added, counted, {}) if all(counted) else {}
+
+
 def _added(one: Mapping, other: Mapping) -> dict:
     """Two tables of counts together, a name in only one of them kept as it is."""
     return {key: one.get(key, 0) + other.get(key, 0) for key in {**one, **other}}
@@ -213,6 +223,15 @@ def summed_as(metric: Metric) -> dict[str, object]:
     return {name: value for name, value in as_call(metric).items() if name not in JUDGED}
 
 
+def summable(metric: Metric) -> bool:
+    """Whether sums per arm can answer for a metric: else it needs a value of every unit."""
+    return (
+        metric.kind not in ("quantile", "custom")
+        and len(metric.covariates) < 2
+        and metric.covariate_missing != "indicator"
+    )
+
+
 def refuse_summed(metric: Metric) -> NoReturn:
     """Refuse a metric that no sums per arm can answer."""
     refuse("unsupported", field="metrics", value=metric.name, **PER_UNIT)
@@ -226,6 +245,8 @@ def summary_in(body: object, source: str) -> Summary:
     try:
         summary = from_plain(body, Summary, "the summary", gaps=True)
         _check_whole(summary)
+    except IncrError as broken:  # a metric that no call can declare
+        unreadable(source, str(broken).splitlines()[0])
     except ValueError as broken:
         unreadable(source, str(broken))
     return summary
@@ -249,7 +270,17 @@ def _nulled(plain: object) -> object:
 
 def _check_whole(summary: Summary) -> None:
     """ValueError for sums that no table of these metrics and arms gives."""
-    metrics = {metric.name: metric.measured for metric in summary.metrics}
+    metrics = {metric.name: metric for metric in summary.metrics}
+    for metric in summary.metrics:
+        dated = summary.source is not None or "date" in summary.columns
+        if not summable(metric) or not (dated or (metric.days, metric.band) == (None, None)):
+            raise ValueError(f"no summary holds such a metric as {metric.name!r}")
+    for name, covariate, _ in summary.fills:
+        one = metrics.get(name)
+        if not one or covariate not in one.covariates or one.covariate_missing == "refuse":
+            raise ValueError(
+                f"it counts filled gaps of {covariate!r}, which {name!r} does not fill"
+            )
     unknown = [note.code for note in summary.notes if note.code not in NOTES]
     unknown += [trend for trend, _ in summary.trends if trend not in TRENDS]
     unknown += [word for word in (summary.arms.unchecked,) if word not in {None, *REASONS}]
@@ -260,12 +291,9 @@ def _check_whole(summary: Summary) -> None:
     held += [(sums, by, trend) for (trend, by), sums in summary.trends.items()]
     for sums, by, trend in held:
         for key, one in sums.items():
-            columns = metrics.get(key.metric, one.names if key.metric is None else ())
             split = (key.segment is None, key.date is None) == (by is None, trend is None)
-            fits = (
-                columns and one.names[: len(columns)] == columns and key.arm in summary.arms.units
-            )
-            if not (split and fits and _possible(one)):
+            fits = key.metric is None or (key.metric in metrics and _fits(metrics[key.metric], one))
+            if not (split and fits and key.arm in summary.arms.units and _possible(one)):
                 raise ValueError(f"no table gives such sums of the metric {key.metric!r}")
     # In statistics of your own an arm may lack a metric; a table has every metric of every unit.
     there = [arm for arm, units in summary.arms.units.items() if units and summary.columns]
@@ -273,11 +301,31 @@ def _check_whole(summary: Summary) -> None:
         if Slice(name, arm) not in summary.moments:
             raise ValueError(f"it lacks the sums of the metric {name!r} in the arm {arm!r}")
     told = (summary.trigger or summary).arms.units
+    every = summary.columns and summary.source is None and summary.arms.unchecked != "not_counted"
+    for name, arm in product(metrics, there if every else ()):
+        one, valued = metrics[name], units_of(summary.moments[Slice(name, arm)])
+        # Nor has a unit a value yet whose window is not over.
+        if one.missing != "skip" and one.days is None and one.band is None and valued < told[arm]:
+            raise ValueError(f"units of {arm!r} lack a value, and {name!r} does not skip them")
     for key, units in summary.waiting.items():
         sums = summary.moments.get(key)
         whole = sums is not None and (key.segment, key.date) == (None, None)
         if not whole or not 0 <= units <= told.get(key.arm, 0) - units_of(sums):
             raise ValueError(f"no table has so many units waiting of the metric {key.metric!r}")
+
+
+def _fits(metric: Metric, sums: Moments) -> bool:
+    """Whether the sums are of a metric's columns, with the counts that its kind and limits need."""
+    own = tuple(name for name in sums.names if name not in (SIZE, UPTAKE, TAKEN))
+    counted = metric.kind == "conversion" and sums.units is None
+    if not sums.n and sums.successes is None:  # of nobody your own statistics give no count
+        counted = False
+    limited = (metric.floor, metric.cap) != (None, None)
+    return (own, sums.successes is not None, sums.clipped is not None) == (
+        metric.columns,
+        counted,
+        limited,
+    )
 
 
 def _possible(sums: Moments) -> bool:

@@ -21,7 +21,7 @@ from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
 from incr.compare import UNRELIABLE, log_ratio
 from incr.errors import OutOfRange, refuse
 from incr.metrics import Metric, written
-from incr.numerics import critical, lift_interval
+from incr.numerics import ALIKE, critical, lift_interval
 from incr.pilot import Pilot, values_of
 from incr.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
 from incr.spec import Spec
@@ -169,7 +169,7 @@ class SortedValues:
             half = float(half_width(self.point, within[0], within[-1], self.grain))
             if math.isnan(half):
                 return Width(math.nan, math.nan, "nonpositive_quantile")
-        return Width(half, classical, None if half else "zero_variance")
+        return Width(half, classical, None if half > ALIKE else "zero_variance")
 
 
 def _tied(values: np.ndarray) -> bool:

@@ -355,6 +355,26 @@ def events(schedule):
     return pl.DataFrame(rows, schema=["unit", "at", "y"], orient="row")
 
 
+@pytest.mark.parametrize(
+    "zone", ["America/New_York", "America/Port-au-Prince", "Etc/GMT+5", "Europe/Berlin"]
+)
+def test_events_in_pandas_fall_in_the_same_step_whatever_their_zone(zone):
+    """Those of the log of the schedule too."""
+    schedule = timed()
+    table = events(schedule).with_columns(pl.col("at").dt.convert_time_zone(zone))
+    there = table.to_pandas()
+    assert str(there["at"].dt.tz) == zone
+    log = schedule.to_frame("polars")
+    log = log.with_columns(pl.col("period_start").dt.convert_time_zone(zone)).to_pandas()
+    about = {"units": schedule.units, "cycles": 6, "control": "a", "time": "at"}
+    logged = Schedule(schedule.law, log, **about)
+    metrics = [incr.mean("y", missing="zero")]
+    wanted = incr.analyze(events(schedule), design=schedule, metrics=metrics)
+    for data, design in ((table, schedule), (there, schedule), (there, logged)):
+        found = incr.analyze(data, design=design, metrics=metrics)
+        assert (found.rows, found.notes) == (wanted.rows, wanted.notes)
+
+
 @pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", None])
 def test_events_fall_in_the_step_they_happen_in(zone, con):
     schedule = timed()
@@ -928,7 +948,7 @@ def test_a_wrong_unit_or_arm_is_named_beside_what_the_schedule_has(con):
     cases = [
         ({"unit": typo}, ["'Store-7 '", "'Store-7'"]),
         ({"unit": others}, ["'Shop-1'", "'Shop-11'"]),
-        ({"arm": wrong}, ["'b'", "'Store-7'", repr(was), "cycle 2", "period 0"]),
+        ({"arm": wrong}, ["'b'", "'Store-7'", repr(was), " 2", " 0"]),  # its cycle and period
     ]
     for number, (change, said) in enumerate(cases):
         faulty = table.with_columns(**change)

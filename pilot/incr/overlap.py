@@ -25,7 +25,7 @@ from incr.design import Randomized, label
 from incr.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments
-from incr.numerics import critical, down, p_value
+from incr.numerics import ALIKE, critical, down, p_value
 from incr.plan import decide
 from incr.reading import read, summary_of
 from incr.result import rows_with
@@ -497,7 +497,7 @@ def _repeated(
 
 def _sought(metric: Metric, contrast: "GroupWeights") -> tuple[str, ...]:
     """The findings a run is hoped to give (§7 step 6)."""
-    if metric.margin_diff is not None:
+    if metric.margin_diff is not None and contrast.averages:
         return ("no_worse",)
     if metric.better is not None and contrast.averages:
         return ("better",)
@@ -518,7 +518,7 @@ def _chance_row(
     truth = 0.0 if abs(truth) <= 1e-12 * spread else truth  # what decimals leave of nothing
     good = 1.0 if metric.better == "higher" else -1.0
     several = len(_sought(metric, contrast)) > 1
-    there = truth != 0.0 if several else good * (truth - _null(metric)) > 0.0
+    there = truth != 0.0 if several else good * (truth - _null(metric, contrast)) > 0.0
     return Chance(
         metric=metric.name,
         comparison=contrast.name,
@@ -679,9 +679,12 @@ class _SharedTest(NamedTuple):
         return cls(count, down(Fraction(alpha) / count), 1.0 - alpha / count)
 
 
-def _null(metric: Metric) -> float:
-    """What the metric is tested against: the loss it tolerates, with its sign."""
-    if metric.margin_diff is None:
+def _null(metric: Metric, contrast: GroupWeights) -> float:
+    """What the comparison is tested against: the loss a margin tolerates, with its sign.
+
+    Only an averaged effect has a margin; an interaction is tested against 0 whatever the margin.
+    """
+    if metric.margin_diff is None or not contrast.averages:
         return 0.0
     return -metric.margin_diff if metric.better == "higher" else metric.margin_diff
 
@@ -754,9 +757,10 @@ def _row(
     lower, upper = effect - half, effect + half
     if not (math.isfinite(lower) and math.isfinite(upper)):
         return replace(row, reason="not_representable")
-    p = p_value((effect - _null(metric)) / se, df, "two-sided")
+    null = _null(metric, contrast)
+    p = p_value((effect - null) / se, df, "two-sided")
     good = metric.better if contrast.averages else None
-    finding = "inconclusive" if reason else _finding(_null(metric), good, lower, upper)
+    finding = "inconclusive" if reason else _finding(null, good, lower, upper)
     return replace(
         row,
         effect_lower=lower,
@@ -805,7 +809,8 @@ def _shortfall(groups: Sequence[GroupValues], *, tested: bool) -> str | None:
 def _finding(null: float, good: str | None, lower: float, upper: float) -> str:
     """What an interval concludes; an end exactly on the null concludes nothing (§3).
 
-    An interaction has no good side: that one effect is larger beside the other says nothing of it.
+    An interaction has no good side and no margin: that one effect is larger beside the other says
+    nothing of it.
     """
     if lower > null:
         side = "higher"
@@ -954,6 +959,8 @@ def _pooled(metric: Metric, units: int, parts: np.ndarray) -> GroupValues:
     away = at - base + rest
     mean = n @ away / total
     variance = (within.sum() + n @ (away - mean) ** 2) / max(total - 1, 1)
+    if math.sqrt(variance) <= ALIKE * abs(base + mean):
+        variance = 0.0  # one value, but for its rounding
     successes = int(ones.sum()) if metric.kind == "conversion" else None
     return GroupValues(units, int(total), float(base), float(mean), float(variance), successes)
 

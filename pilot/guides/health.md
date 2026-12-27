@@ -31,11 +31,16 @@ no_trigger: no trigger was declared
 
 Here an eighth of the treated US users were never logged. A `mismatch` means that the assignment, the logging or the plan is wrong; it does not say which. Do not read results until you know: users who went missing are rarely ordinary ones.
 
+**A share that was raised on the way**, from 2% to 18%, is 10% in all, and still misleads: the treated users are mostly late ones. With `exposed=` (dates, times, ISO text, or days counted from a first one; `date=` alone is not enough), `incr.analyze` therefore checks the arms at the end of every day; a share that was clearly off the plan blocks (`allocation_mismatch`), and the note `arms_off_plan` says when. A wrong share of a single day can go unseen, as it looks like a job that writes one arm a day late. Where no day can be read, the note `entry_not_dated` says that only the total was checked. The way out is one of two:
+
+- leave out the ramp: start on the day the planned share was reached, with `start=` of an `Exposures` or a filter on the table;
+- give each share a plan of its own.
+
 The arms are tested for every segment together, at one false alarm in 1,000 experiments however often you look.
 
 | Question | Call |
 |---|---|
-| Since when? Did the share change on the way? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share. A `mismatch` on any day is one, also if the last day reads `consistent`: a share that rose from 2% to 18% is 10% in all. `incr.analyze` sees only the total, unless it is a [look](looks.md) |
+| Since when? Did the share change on the way? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share. Once a day reads `mismatch`, so do those after it |
 | I only have counts | `incr.health.arm_sizes({"control": 5120, "treatment": 4880}, {"control": 0.5, "treatment": 0.5})` |
 | I look exactly once, at a time fixed beforehand | the same with `once=True`: a test that finds smaller mismatches |
 

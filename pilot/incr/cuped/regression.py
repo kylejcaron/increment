@@ -16,13 +16,12 @@ from scipy import linalg, special
 from incr.compare import Estimate, as_float
 from incr.cuped.columns import Columns, Unfit
 from incr.moments import Moments, exact_mean
+from incr.numerics import ALIKE, LOST
 
 EPS = float(np.finfo(float).eps)
 # Where the interval's coverage was simulated (§3.4): columns for each unit of the smallest arm,
 # and what a single unit may weigh in its own fitted value.
 MOST_PER_UNIT, MOST_LEVERAGE = 0.20, 0.45
-
-ROUNDING = Fraction(64 * EPS)  # of what the covariates leave, relative to what it is left of
 
 Weights = Sequence[Sequence[Fraction]]  # of the adjusted means in a contrast, by outcome and arm
 
@@ -39,7 +38,9 @@ class Regression:
     explained: np.ndarray  # by the covariates, by outcome and unit
     residual: np.ndarray  # by outcome and unit
     leverage: np.ndarray  # by unit
-    size: np.ndarray  # by outcome: of a unit's value and what the covariates give of it
+    # By outcome, the most a unit's part is off by: its value was rounded, and what the covariates give
+    # of it is a sum of products that cancels.
+    noise: np.ndarray
     filled: list[str]  # covariates with gaps that have no effect of their own
 
     def contrast(self, point: float, weights: Weights) -> Estimate:
@@ -55,9 +56,9 @@ class Regression:
         parts = (own * self.residual + moved[:, None] * self.explained).sum(axis=0)
         se = _norm(parts)
         held = np.array([_norm(one) for one in own]) + np.abs(moved) * math.sqrt(len(parts))
-        if se <= float(ROUNDING) * float(held @ self.size):
+        if se <= float(held @ self.noise):
             se = 0.0
-            least = ROUNDING * size * Fraction(float(np.abs(scaled).sum(axis=1) @ self.size))
+            least = size * Fraction(float(np.abs(scaled).sum(axis=1) @ self.noise))
             point = 0.0 if abs(Fraction(point)) <= least else point
         return Estimate(point, as_float(Fraction(se) * size), self._df(own))
 
@@ -175,26 +176,26 @@ def fit(columns: Columns, outcomes: Sequence[np.ndarray], sums: Sequence[Moments
         alone = np.abs(x[most, :known]) / np.linalg.norm(x[:, :known] * root[:, None], axis=0)
         numbers = {"leverage": float(leverage[most]), "units": int(over.sum())}
         raise Unfit("high_leverage", covariate=columns.owners[int(alone.argmax())], **numbers)
-    means, explained, residual, size = [], [], [], []
+    means, explained, residual, noise = [], [], [], []
     for f, y in enumerate(outcomes):
         parts = zip(np.split(y, stops), sums, strict=True)
         centred = np.concatenate([(own - m.ref[f]) - m.c1[f] / m.n for own, m in parts])
         slopes = np.linalg.solve(r, q.T @ (root * centred))
         explained.append(x @ slopes)
         residual.append(centred - explained[-1])
-        size.append(_norm(y) / math.sqrt(len(y)) + float(spread @ np.abs(slopes)))
+        noise.append(ALIKE * _norm(y) / math.sqrt(len(y)) + LOST * float(spread @ np.abs(slopes)))
         moved, terms = (away @ slopes).tolist(), (np.abs(away) @ np.abs(slopes)).tolist()
         means.append(
             [_less(exact_mean(m, f), *by) for m, *by in zip(sums, moved, terms, strict=True)]
         )
-    held = np.array(explained), np.array(residual), leverage, np.array(size)
+    held = np.array(explained), np.array(residual), leverage, np.array(noise)
     return Regression(n, means, away, q, r, *held, columns.filled)
 
 
 def _less(mean: Fraction, moved: float, size: float) -> Fraction:
     """A mean less what the covariates explain of it, zero where only their rounding is left."""
     left = mean - Fraction(moved)
-    return left if abs(left) > ROUNDING * (abs(mean) + Fraction(size)) else Fraction(0)
+    return left if abs(left) > Fraction(LOST) * (abs(mean) + Fraction(size)) else Fraction(0)
 
 
 def _factors(x: np.ndarray, owners: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:

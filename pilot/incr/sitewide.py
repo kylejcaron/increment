@@ -4,6 +4,7 @@ The gain is the effect per unit times the enrolled units, and its share is of wh
 have had with nobody treated. Section numbers are those of pilot/features/sitewide/method.md.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -19,8 +20,8 @@ from incr.compare import FEW_CLUSTERS, as_float
 from incr.design import label
 from incr.errors import check_choice, check_number, refuse
 from incr.metrics import Metric, written
-from incr.moments import covariance, exact_mean
-from incr.numerics import interval, root
+from incr.moments import Moments, covariance, exact_mean
+from incr.numerics import interval, leftover, root
 from incr.reading import read, source_of
 from incr.result import Result, ResultRow
 from incr.sample_ratio import SampleRatio, check_arms
@@ -37,8 +38,7 @@ def __dir__() -> list[str]:
 
 
 UNEVEN = Fraction(1, 5)  # how much larger one arm's clusters may be than control's
-NOISE = Fraction(1, 2**48)  # a variance below this part of its terms is what rounding left
-NOTHING = Fraction(1, 2**40)  # and a baseline below this part of the totals it was made from
+NOTHING = Fraction(1, 2**40)  # a baseline below this part of the totals it was made from is none
 REASONS = {
     "no_values": "the arm has no unit with a value",
     "too_few_units": "an arm has one unit, which has no spread",
@@ -319,6 +319,10 @@ class _Arm(NamedTuple):
     df: float  # the degrees of freedom of `spread`
     means: tuple[Fraction, ...]
     spread: tuple[tuple[Fraction, ...], ...]  # the covariances of those means
+    # By column, the standard deviations and the means that were taken from each other for it, of
+    # whole clusters where those were drawn.
+    # Empty: `spread` is none, or judged already.
+    sizes: tuple[tuple[Fraction, Fraction], ...] = ()
 
 
 class _Found(NamedTuple):
@@ -356,7 +360,8 @@ def _arm(reading: Reading, metric: Metric, arm: str, *, clustered: bool) -> _Arm
     if not clustered:
         means = tuple(exact_mean(held, j) for j in columns)
         spread = [[Fraction(covariance(held, j, k)) / held.n for k in columns] for j in columns]
-        return _Arm(held.n, held.n, held.n - 1, means, tuple(map(tuple, spread)))
+        sizes = tuple((_sd(held, j), abs(one)) for j, one in enumerate(means))
+        return _Arm(held.n, held.n, held.n - 1, means, tuple(map(tuple, spread)), sizes)
     alone = [held]
     if metric.kind == "ratio":
         alone = [reading.moments[Slice(f"({name})", arm)] for name in metric.measured]
@@ -369,16 +374,24 @@ def _arm(reading: Reading, metric: Metric, arm: str, *, clustered: bool) -> _Arm
     def moved(j: int, k: int) -> Fraction:
         both = Fraction(covariance(held, j, k) if len(alone) > 1 else covariance(held))
         terms = [both, -means[k] * with_size[j], -means[j] * with_size[k]]
-        return _settled([*terms, means[j] * means[k] * of_size]) / (held.n * each**2)
+        return (sum(terms) + means[j] * means[k] * of_size) / (held.n * each**2)
 
     spread = tuple(tuple(moved(j, k) for k in columns) for j in columns)
-    return _Arm(held.units, held.n, held.n - 1, means, spread)
+    sizes = tuple(
+        ((_sd(alone[j]) + abs(one) * _sd(alone[0], size)) / abs(each), 2 * abs(one))
+        for j, one in enumerate(means)
+    )
+    return _Arm(held.units, held.n, held.n - 1, means, spread, sizes)
 
 
-def _settled(terms: Sequence[Fraction], limit: Fraction = NOISE) -> Fraction:
-    """A sum of terms that may cancel, zero where only their rounding is left (§7)."""
+def _sd(held: Moments, column: int = 0) -> Fraction:
+    return Fraction(math.sqrt(covariance(held, column, column)))
+
+
+def _settled(terms: Sequence[Fraction]) -> Fraction:
+    """A sum of totals, zero where only their rounding is left (§7)."""
     total = sum(terms)
-    return total if abs(total) > limit * sum(map(abs, terms)) else Fraction(0)
+    return total if abs(total) > NOTHING * sum(map(abs, terms)) else Fraction(0)
 
 
 def _told(notes: Sequence[Note], metric: Metric) -> list[Note]:
@@ -497,7 +510,7 @@ def _too_small(metric: Metric, site: Sequence[Fraction], arms: Mapping[str, _Arm
     notes = []
     for j, column in enumerate(metric.measured):
         enrolled = sum(one.units * one.means[j] for one in arms.values())
-        if _settled([enrolled, -site[j]], NOTHING) <= 0:
+        if _settled([enrolled, -site[j]]) <= 0:
             continue
         held, given = as_float(enrolled), as_float(site[j])
         message = f"the enrolled units alone had {held:,.6g} of {column!r}, more than site_total= "
@@ -579,9 +592,10 @@ def _part(
     terms = [site]
     for one in arms.values():  # every arm's effect is in the site's total
         terms += [-one.units * one.means[j], one.units * base.means[j]]
-    baseline = _settled(terms, NOTHING)
-    shipped = _settled([*terms, units * target.means[j], -units * base.means[j]], NOTHING)
+    baseline = _settled(terms)
+    shipped = _settled([*terms, units * target.means[j], -units * base.means[j]])
     enrolled = sum(one.units * one.means[j] for one in arms.values())
+    alone = [Fraction(at == j) for at in range(len(base.means))]
     part = Part(
         arm=arm,
         column=column,
@@ -589,7 +603,7 @@ def _part(
         baseline=as_float(baseline),
         shipped=as_float(shipped),
         unit_diff=as_float(target.means[j] - base.means[j]),
-        unit_diff_se=root(base.spread[j][j] + target.spread[j][j]),
+        unit_diff_se=root(_variance(base, alone) + _variance(target, alone)),
         share=as_float(enrolled / site) if site > 0 else None,
     )
     return baseline, shipped, part
@@ -630,7 +644,7 @@ def _around(
     """
     # Every effect is measured from the same control, whose own error enters with their sum.
     weights = {**slopes, control: [-sum(own) for own in zip(*slopes.values(), strict=True)]}
-    parts = {name: _variance(arms[name].spread, own) for name, own in weights.items()}
+    parts = {name: _variance(arms[name], own) for name, own in weights.items()}
     variance = sum(parts.values())
     value, se = as_float(point), root(variance)
     if se is None:
@@ -642,7 +656,14 @@ def _around(
     return {scale: value, f"{scale}_se": se, f"{scale}_df": df, **ends}
 
 
-def _variance(spread: Sequence[Sequence[Fraction]], weights: Sequence[Fraction]) -> Fraction:
-    """The variance of a weighted sum of means."""
-    pairs = product(range(len(spread)), repeat=2)
-    return max(_settled([weights[j] * weights[k] * spread[j][k] for j, k in pairs]), Fraction(0))
+def _variance(arm: _Arm, weights: Sequence[Fraction]) -> Fraction:
+    """The variance of a weighted sum of an arm's means, 0 where only rounding is left."""
+    pairs = product(range(len(arm.means)), repeat=2)
+    total = sum(weights[j] * weights[k] * arm.spread[j][k] for j, k in pairs)
+    if not arm.sizes:
+        return total
+    columns = [
+        (abs(by) * sd, abs(by) * level) for by, (sd, level) in zip(weights, arm.sizes, strict=False)
+    ]
+    least = leftover(*map(sum, zip(*columns, strict=True))) / arm.repeats
+    return total if total > least else Fraction(0)

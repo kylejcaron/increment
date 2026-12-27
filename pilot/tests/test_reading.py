@@ -9,6 +9,7 @@ from operator import add
 import ibis
 import incr
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
 from incr import Observational, Randomized, Sequential, Spec, conversion, mean, quantile, ratio
@@ -500,6 +501,21 @@ def test_text_that_could_be_two_numbers_is_quoted_and_not_mended(first):
     assert "mend" not in caught.value.details
 
 
+@pytest.mark.parametrize(
+    "cells",
+    [[[1, 2]] * 6, [{"a": 1}] * 6, [{1}] * 6, ["1", [2]] * 3],
+    ids=["list", "dict", "set", "mixed"],
+)
+def test_cells_that_hold_several_values_are_no_numbers(cells):
+    """As read wrongly from JSON; pandas keeps them as objects."""
+    frame = pd.DataFrame({"arm": ["a", "b"] * 3, "y": cells, "w": [1.0, 2.0, 3.0, 4.0, 5.0, 7.0]})
+    for metric in (mean("y"), mean("w", covariate="y")):
+        with pytest.raises(IncrError) as caught:
+            incr.analyze(frame, arm="arm", control="a", metrics=[metric])
+        assert caught.value.code == "not_numeric" and "'y'" in str(caught.value)
+        assert "mend" not in caught.value.details
+
+
 def test_the_rows_of_a_unit_that_recurs_are_found(library):
     twice = pl.concat([USERS, USERS.head(2)])
     for table, more in ((twice, {}), (twice.with_columns(day=1), {"date": "day"})):
@@ -893,3 +909,61 @@ def test_a_damaged_summary_is_refused(change, code, tmp_path):
     with pytest.raises(IncrError) as caught:
         incr.load(path)
     assert caught.value.code == code and caught.value.route
+
+
+PLAIN = {"kind": "mean", "column": "y", "name": "y"}
+FILLED = {"covariate": "x", "covariate_missing": "mean"}
+
+
+@pytest.mark.parametrize(
+    ("made", "edited"),
+    [
+        ({}, {"kind": "conversion"}),
+        ({}, {"kind": "ratio", "denominator": "x"}),
+        ({}, {"kind": "quantile", "q": 0.5}),
+        ({}, {"kind": "odd"}),
+        ({}, {"column": "x"}),
+        ({}, {"covariate": "x"}),
+        ({}, {"cap": 5.0}),
+        ({}, {"floor": 1.0}),
+        ({}, {"days": 3}),
+        ({}, {"role": "odd"}),
+        ({}, {"better": 3}),
+        ({}, {"margin_lift": "a"}),
+        ({"cap": 5.0}, {"cap": None}),
+        ({"missing": "skip"}, {"missing": "refuse"}),
+        (FILLED, {"covariate": None, "covariate_missing": None}),
+        (FILLED, {"covariate": ["x", "y2"]}),
+        (FILLED, {"covariate_missing": "refuse"}),
+        (FILLED, {"covariate_missing": "indicator"}),
+    ],
+)
+def test_a_summary_whose_metric_was_edited_is_refused(made, edited, tmp_path):
+    """Its sums are not those of the metric it names; a bare error in the analysis would say less."""
+    at, path = np.arange(60), tmp_path / "saved"
+    table = pl.DataFrame({"arm": np.where(at % 2 == 1, "t", "c"), "y": at % 7 + 1.0, "x": at % 5.0})
+    if made:
+        table = table.with_columns(
+            pl.when(at > 3).then(name).alias(name)
+            for name in (("y",) if "missing" in made else ("x",))
+        )
+    given = {name: value for name, value in made.items() if value is not None}
+    incr.summarize(table, arm="arm", control="c", metrics=[mean("y", **given)]).save(path)
+    assert incr.load(path)
+    saved = json.loads(path.read_text())
+    metric = PLAIN | made | edited
+    saved["body"]["metrics"] = [{name: one for name, one in metric.items() if one is not None}]
+    path.write_text(json.dumps(saved))
+    with pytest.raises(IncrError) as caught:
+        incr.load(path)
+    assert caught.value.code == "unreadable" and caught.value.route
+
+
+def test_how_a_saved_metric_is_judged_may_be_edited(tmp_path):
+    """The sums are the same whatever its role is."""
+    path = tmp_path / "saved"
+    summary_of(big(50), spec(mean("y"))).save(path)
+    saved = json.loads(path.read_text())
+    saved["body"]["metrics"] = [PLAIN | {"role": "primary", "better": "higher"}]
+    path.write_text(json.dumps(saved))
+    assert incr.analyze(incr.load(path), control="c").rows[0].role == "primary"

@@ -28,6 +28,8 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | adjust a conversion with few events by a covariate | the exact test is silently replaced: p = 0.119 becomes 0.024 with pure noise | a note says so; no lift over a control average that is mostly noise |
 | adjust with a covariate and a very small arm | intervals too narrow, 88% instead of 95% at 5 against 50 units, without a word | the same interval, with a note |
 | adjust a metric that follows exactly from its covariates, such as the same amount in another currency | a finding from rounding: p below 0.05 in 44 of 100 tables without an effect, at a difference near 1e-15 | no answer, reason `zero_variance` |
+| measure a number that is one in every unit of an arm, such as revenue per item at a fixed price | tested on what rounding leaves, in 29 of 40 such tables: `better` with p = 5e-300, or "inconclusive" at one price in both arms; no answer in the others | never an answer, from any source: reason `zero_variance`, over clusters `zero_relative_variance` |
+| have a real scatter as small as rounding: about a ratio, below a six-millionth of the spread of the amounts; in a mean, values that differ by their last digit alone, such as neighbouring whole numbers above 2^53 | tested, with an error that is partly rounding | no answer, `zero_variance`: from sums the two cannot be told apart. One customer far above all others makes that spread large: with 1,000 users in each arm and one in each who buys a million times the usual amount at exactly the list price, scatter among the others below about 1% can read as none |
 
 ### By segment
 
@@ -265,9 +267,9 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | Today | Here | Why |
 |---|---|---|---|
-| have skewed data and arms of unequal size, with the large-sample method | a verdict on all units | a verdict on all of the smaller arm and a part of the larger one, spread evenly over its arrival; the row counts the units compared, and the note `skewed_for_looks` says why | false alarms of 5 to 45% on skewed values, now at most 5% in every simulated case; a true change is seen later |
-| have an arm whose units all have one value, as when a metric dies | no verdict at any look; with a covariate, an interval from the covariate's spread alone | a verdict, with the other arm's spread in place of the missing one, and the note `no_spread` | the worst crash must not be the one that is not told |
-| change the share of an arm on the way, as in a staged rollout | the arm sizes are checked on the total, which can fit: with a metric that moves, up to all experiments without an effect are called different | checked at every moment so far, with the same chance of a false alarm, 1 in 1,000; a share that was ever off the plan blocks, and a note says when | a metric that moves with time looks like an effect |
+| have skewed data and arms of unequal size, with the large-sample method | a verdict on all units | a verdict on all of the smaller arm and a part of the larger one, spread evenly over its arrival; the row counts the units compared, and the note `skewed_for_looks` says why | false alarms of 5 to 45% on skewed values, now at most 5% in the simulated cases, and at most 5.5% where the arms lie otherwise than planned, as in a segment; a true change is seen later |
+| have an arm whose units all have one value, as when a metric dies | no verdict at any look; with a covariate, an interval from the covariate's spread alone | a verdict, with the other arm's spread in place of the missing one, and the note `no_spread`; where the one value is not 0, only once the other arm's values are nearly symmetric | the worst crash must not be the one that is not told |
+| change the share of an arm on the way, as in a staged rollout | the arm sizes are checked on the total, which can fit: with a metric that moves, up to all experiments without an effect are called different | with `exposed=`, or from an exposure log, checked at the end of every day, in looks and finished analyses, with the same chance of a false alarm, 1 in 1,000; a share that was clearly off the plan blocks, and a note says when and what to do; one day's difference is allowed for, as a job may write one arm a day late. Clusters and triggered units are checked on the total | a metric that moves with time looks like an effect |
 | set `margin_diff=` with the large-sample method | refused | works, also where control's average is zero or below | a guardrail on a balance had no way |
 | have a conversion beside other metrics in a large-sample plan | one method for the whole plan | `method="exact"` on the conversion tests it by its counts | rare events |
 | look at an encouragement with a covariate, or at a table by unit and day | refused | works | |
@@ -361,7 +363,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | have an overlapping experiment that fails while a guardrail has too few units | `insufficient_evidence` | the launch is blocked | the failure is known |
 | scan a list of experiments that may not be complete | intervals are withheld | they are shown; name all you would have looked at | only you know the list |
 | simulate two experiments with a seed | sizes drawn one after another | in one draw | shorter; other draws of the same law |
-| look at an interaction | `benefit` and `difference` | `higher` or `lower`, never `better` | a larger effect beside another experiment is no gain by itself |
+| look at an interaction, with or without a margin on its metric | `benefit` and `difference`; a guardrail's margin tests it as `noninferiority` | `higher` or `lower`, two-sided against 0, never `better` or `no_worse` | a larger effect beside another experiment is no gain by itself; a margin is a loss tolerated on one effect |
 
 ### From a warehouse
 

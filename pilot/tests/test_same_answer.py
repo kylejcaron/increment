@@ -241,6 +241,29 @@ def test_a_bad_table_has_one_answer_wherever_it_is(name, con):
     assert not differences(con, name, EACH)
 
 
+@pytest.mark.integration
+def test_a_ratio_of_a_column_to_itself_has_one_answer_wherever_it_is(con):
+    metrics = [incr.ratio("y", "y")]
+    call, seen = {"arm": "arm", "control": "c", "metrics": metrics}, set()
+    held = con.create_table("itself", SOUND.to_arrow(), overwrite=True)
+    events = incr.measure.Events(held.mutate(at=held.since), time="at")
+    log = incr.Exposures(
+        held.select("user", "arm", "since"),
+        unit="user",
+        arm="arm",
+        exposed="since",
+        start="2025-01-01",
+        observed_through="2025-01-08",
+        measures={"y": incr.measure.total(events, "y")},
+    )
+    for data, given in ((SOUND, call), (held, call), (log, {"control": "c", "metrics": metrics})):
+        for ask in (incr.analyze, incr.summarize):
+            with pytest.raises(incr.IncrError) as caught:
+                ask(data, **given)
+            seen.add((caught.value.code, caught.value.field, str(caught.value)))
+    assert len(seen) == 1 and "conflicting_option" in next(iter(seen))
+
+
 @pytest.mark.slow
 @pytest.mark.integration
 @pytest.mark.parametrize("name", FAULTS)

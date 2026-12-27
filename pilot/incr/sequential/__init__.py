@@ -21,7 +21,7 @@ from incr.metrics import Metric, written
 from incr.moments import Moments, bernoulli, covariance, exact_mean
 from incr.numerics import Ends, down, gap_skewness, nearest
 from incr.plan import beyond_margin, finished, first_test, select
-from incr.sample_ratio import SampleRatio
+from incr.sample_ratio import SampleRatio, worst
 from incr.sequential.boundary import (
     ADMITTED,
     Boundary,
@@ -30,6 +30,7 @@ from incr.sequential.boundary import (
     comparable,
     contrast,
     least,
+    lone_skewness,
 )
 from incr.sequential.counts import SeenCounts
 from incr.sequential.seen import Seen
@@ -209,11 +210,12 @@ def look(
     previous: Mapping[str, object] | None,
     freeze: Sequence[str],
     sizes: SampleRatio,
-) -> tuple[list[Row], list[Note], dict[str, object]]:
-    """The rows of one look, its notes, and what the next look needs of it.
+) -> tuple[list[Row], list[Note], dict[str, object], SampleRatio]:
+    """The rows of one look, its notes, what the next look needs of it, and the check of the arm
+    sizes, which is the worst of this look, whose `sizes` is, and of those before.
 
     `previous` is what the look before kept; a metric in `freeze` keeps to the units of that look, as
-    does one frozen before. `sizes` is the check of the arm sizes at every number of units so far.
+    does one frozen before.
     """
     arms = tuple(reading.arms.units)
     segments = (None,) if spec.by is None else spec.sequential.segments[spec.by]
@@ -225,6 +227,7 @@ def look(
     if previous is not None:
         seen.check(previous)
         frozen = dict.fromkeys(freeze, previous["units"]) | previous["frozen"]
+        sizes = worst(sizes, previous["arms"])
     sums = _sums(reading.metrics, columns, group, (len(segments) + 1) * len(arms), frozen)
     tests, rate = _tests(spec, len(arms) - 1)
     metrics = {metric.name: metric for metric in reading.metrics}
@@ -242,10 +245,7 @@ def look(
                 if isinstance(cell.estimate, JointArms) and cell.estimate.variance is not None:
                     labels, read = (reading.control, arm), group[: frozen.get(name)]
                     pair = [read == at * len(arms) + arms.index(one) for one in labels]
-                    as_planned = sizes.finding != "mismatch"
-                    cell, said = _level_arms(
-                        spec, cell, columns[name], pair, labels, as_planned=as_planned
-                    )
+                    cell, said = _level_arms(spec, cell, columns[name], pair, labels)
                     notes += said
                 cells.append(cell)
     _select(spec, cells, rate)
@@ -254,18 +254,10 @@ def look(
         message = "no row has the units of segments the plan does not name: "
         message += listed(unplanned, "segments")
         notes.append(Note("unplanned_segments", message, details={"segments": len(unplanned)}))
-    if sizes.finding == "mismatch":
-        message = (
-            "no row of this look can be trusted, whatever its interval says, as the arms do not "
-            f"have the planned shares: {sizes.plainest}. A share that was changed on the way is "
-            "such a case: the arms then hold users of different days. Give each share a plan of "
-            "its own, of the users who came under it"
-        )
-        notes.append(Note("arms_off_plan", message, details={"units": sizes.then or sizes.counts}))
     if encouraged:
         message = "a look compares the arms as assigned; the effect on takers has no such method"
         notes.append(Note("late_not_sequential", message))
-    return [cell.row for cell in cells], notes, seen.state(frozen)
+    return [cell.row for cell in cells], notes, seen.state(frozen, sizes), sizes
 
 
 def _final(
@@ -458,52 +450,78 @@ def _level_arms(
     columns: Mapping[str, np.ndarray],
     pair: Sequence[np.ndarray],
     labels: tuple[str, str],
-    *,
-    as_planned: bool,
 ) -> tuple[_PlannedCell, list[Note]]:
     """The comparison without the units of the larger arm that skewed values do not allow, and what
-    is to be said of its arms. `pair` marks the units of control and of treatment; `as_planned`:
-    their numbers fit the planned shares.
+    is to be said of its arms. `pair` marks the units of control and of treatment.
 
     Between unequal arms the gap of skewed values is skewed too, which the asymptotic method takes
-    for a difference too often. So all of the smaller arm is compared with a part of the larger one
-    that leaves the gap nearly symmetric.
+    for a difference too often. So all of the smaller arm is compared with a part of the larger one,
+    never fewer units, that leaves the gap nearly symmetric. It follows from the units of this comparison
+    and not from the plan, from which a segment may be far.
     """
-    sizes, notes = [arm.n for arm in cell.arms], []
-    # The part follows from the shares as planned: with those of the units that came, it would move
-    # to and fro, and each unit that goes in and out gives chance another try. Where the plan is not
-    # what happened, the units that came are all there is to go by.
-    shares = sorted(spec.design.allocation.values() if as_planned else sizes)  # of two arms
-    small, large = (sum(sizes) * share / sum(shares) for share in shares)
+    sizes, cut, lent = [arm.n for arm in cell.arms], None, None
+    larger, (small, large) = int(sizes[1] > sizes[0]), sorted(sizes)
     skewness = _skewness(cell.metric, columns, cell.estimate, pair) if small < large else 0.0
-    part, larger = comparable(skewness, small) / large, int(sizes[1] > sizes[0])
-    if part < 1.0:
+    fewest = max(small, least(cell.test.level))
+    left_out = _left_out(large, comparable(skewness, small) / large, fewest)
+    if len(left_out):
         kept = pair[0] | pair[1]
-        left_out = _left_out(sizes[larger], part, least(cell.test.level))
         kept[np.flatnonzero(pair[larger])[left_out]] = False
+        pair = [one & kept for one in pair]
         held = {name: columns[name][: len(kept)][kept] for name in cell.metric.columns}
         arms = group_moments(cell.metric, held, group_rows(pair[1][kept].astype(np.intp), 2))
         cell = _cell(spec, cell.key, cell.metric, cell.test, tuple(arms))
         needed = math.ceil(sum(sizes) * (gap_skewness(skewness, small, large) / ADMITTED) ** 2)
         within = needed <= spec.sequential.expected_units
-        notes.append(_held_note(cell, skewness, sizes, needed, labels, within=within))
+        cut = _held_note(cell, skewness, sizes, needed, labels, within=within)
     if isinstance(cell.estimate, JointArms) and cell.estimate.flat is not None:
-        flat = cell.estimate.flat
-        message = (
-            f"the {cell.arms[flat].n} units of {labels[flat]!r} all have the same value, so the "
-            f"spread of {labels[1 - flat]!r} stands in for theirs"
-        )
-        notes.append(note_on(cell.key, "no_spread", message, units=cell.arms[flat].n))
-    return cell, notes
+        cell, lent = _lend_spread(cell, columns, pair, labels)
+    if not isinstance(cell.estimate, JointArms) or cell.estimate.variance is None:
+        return cell, []  # its reason says why there is no verdict
+    return cell, [note for note in (cut, lent) if note]
+
+
+def _lend_spread(
+    cell: _PlannedCell,
+    columns: Mapping[str, np.ndarray],
+    pair: Sequence[np.ndarray],
+    labels: tuple[str, str],
+) -> tuple[_PlannedCell, Note | None]:
+    """The comparison of an arm without a spread, with a note that the other's stands in; or none
+    yet.
+
+    A metric that died is 0 for all of an arm, beside values of one sign, and is told at once. An arm
+    with another value may have the other's average, and does not cancel its skewness: of values
+    that are mostly 0, the few that matter have not come yet. It waits until they are symmetric.
+    """
+    estimate, metric, flat = cell.estimate, cell.metric, cell.estimate.flat
+    own, others = (columns[metric.outcome][: len(one)][one] for one in (pair[flat], pair[1 - flat]))
+    died = not own.any() and (others.min() >= 0 or others.max() <= 0)
+    if not died and metric.kind != "conversion":
+        alone = _skewness(metric, columns, estimate, pair, arms=[1 - flat])
+        if lone_skewness(alone, cell.arms[1 - flat].n, cell.arms[flat].n) > ADMITTED:
+            cell.estimate = replace(estimate, variance=None, flat=None)
+            cell.row = _row(cell, cell.test)
+            return cell, None
+    why = "all have the same value"
+    if metric.adjusted and own.min() < own.max():
+        why = f"do not differ but for what {metric.covariates[0]!r} explains"
+    message = (
+        f"the {cell.arms[flat].n} units of {labels[flat]!r} {why}, so the spread of "
+        f"{labels[1 - flat]!r} stands in for theirs"
+    )
+    return cell, note_on(cell.key, "no_spread", message, units=cell.arms[flat].n)
 
 
 def _left_out(units: int, part: float, fewest: int) -> np.ndarray:
-    """The places of an arm's units, by arrival, when `part` of them are compared, or the `fewest`.
+    """The places of those of an arm's units, by arrival, that are not compared when `part` are, or
+    the `fewest` if that is more.
 
     Those compared lie evenly over all that have come: were they the earliest, a metric that moves
     with time would look like an effect. The multiples of the golden ratio, less their whole part,
     fall evenly over 0 to 1 however many are taken. So a unit is compared while its own lies below
-    `part`, and stays so as more arrive and the part grows.
+    `part`. The part is measured anew at each look and often shrinks a little as values come, so that
+    some units leave the comparison again.
     """
     ranks = np.arange(units) * GOLDEN % 1.0
     most = max(np.count_nonzero(ranks < part), fewest)
@@ -548,13 +566,15 @@ def _skewness(
     columns: Mapping[str, np.ndarray],
     estimate: JointArms,
     pair: Sequence[np.ndarray],
+    arms: Sequence[int] = (0, 1),
 ) -> float:
     """The skewness of what the test averages: the outcome, a ratio's less its share of the
     denominator, less what the covariate explains of it. Each arm of the pair, a mask of its units,
-    is taken around its own mean, so that an effect does not count as skewness.
+    is taken around its own mean, so that an effect does not count as skewness; `arms` picks one.
     """
     parts = []
-    for mine, value in zip(pair, (estimate.control, estimate.treatment), strict=True):
+    for arm in arms:
+        mine, value = pair[arm], (estimate.control, estimate.treatment)[arm]
         by, *below = estimate.slopes
         weights = {metric.outcome: 1.0}
         if metric.denominator is not None:

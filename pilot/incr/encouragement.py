@@ -34,7 +34,7 @@ from incr.design import Encouragement
 from incr.errors import refuse
 from incr.metrics import Metric, written
 from incr.moments import Moments, exact_mean, mean
-from incr.numerics import UNIT, welch_df
+from incr.numerics import welch_df
 from incr.spec import Spec
 
 NEAR = 2.0
@@ -333,8 +333,8 @@ def _share(arm: Moments, column: int, weight: Fraction) -> list[tuple[int, Fract
 
 
 def _error(arm: Moments, weights: list[tuple[int, Fraction]]) -> float:
-    """The standard error of a weighted sum; one that rounding explains is none (§2.3)."""
-    return compare.error_of(arm, weights, (4.0 + math.sqrt(arm.n)) * 2.0 * UNIT)
+    """The standard error of a weighted sum (§2.3)."""
+    return compare.error_of(arm, weights)
 
 
 def _estimate(point: Fraction, errors: list[float], pair: tuple[Moments, Moments]) -> Estimate:

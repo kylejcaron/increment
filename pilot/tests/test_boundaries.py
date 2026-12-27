@@ -227,3 +227,12 @@ def test_a_type_checker_sees_the_names_a_user_gets():
 def test_no_public_name_is_also_a_module():
     """Loading a module puts it on the package under its own name, in place of a function."""
     assert not set(import_module("incr").__all__) & {path.stem for path in INCR.iterdir()}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("used", ["warehouse.load", "Exposures", "measure"])
+def test_without_the_warehouse_extra_it_says_what_to_install(used):
+    asks = f"import sys; sys.modules['ibis'] = None; import incr; incr.{used}"
+    given = {"cwd": INCR.parent, "capture_output": True, "text": True}
+    said = subprocess.run([sys.executable, "-c", asks], **given).stderr
+    assert 'pip install "increment[warehouse]"' in said.splitlines()[-1]

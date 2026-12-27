@@ -15,12 +15,12 @@ from scipy import special
 
 from incr import _units
 from incr.cells import Arms, Day, Needs, Reading, Trigger
-from incr.columns import absent, missing, open_table, spelling_route
-from incr.days import day_labels, read_line
+from incr.columns import absent, behind, missing, open_table, spelling_route
+from incr.days import day_labels, entry_line
 from incr.design import Randomized, in_order, label
 from incr.errors import check_alpha, refuse
 from incr.reading import read, source_of
-from incr.sample_ratio import ALPHA, check_arms
+from incr.sample_ratio import ALPHA, check_arms, evidence_by_day, found_at
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
 from incr.spec import Given, Spec, unmeasured
@@ -42,6 +42,7 @@ SPARSE = 5  # planned units in an arm below which the test of a single look is o
 REASONS = UNTESTED | {  # the words of `Check.reason`
     "sparse_arms": f"an arm was planned fewer than {SPARSE} units, so the p-value is only rough",
     "not_recorded": "the source cannot tell, such as a table without unit=",
+    "not_dated": "no day of entry could be read, so only the arm sizes in all were checked",
     "no_trigger": "no trigger was declared",
     "silent_arm": "the trigger fires in some arms only, so it is part of the treatment",
     "not_certified": "the source does not say through when its events are complete",
@@ -60,7 +61,9 @@ class Check:
     # was seen; "warning": something is there that should not be; "unavailable": the question
     # stands and cannot be answered; "not_asked": nothing declared raises it
     p_value: float | None = None
-    reason: str | None = None  # why it is "unavailable", "not_asked" or a "warning"
+    reason: str | None = (
+        None  # why it is "unavailable", "not_asked" or a "warning", or what a test leaves open
+    )
     segment: str | None = None
     metric: str | None = None
     feed: str | None = None  # the source of events it is about
@@ -77,7 +80,7 @@ class Check:
 
 @dataclass(frozen=True, slots=True)
 class DayRow:
-    """One arm on one day of enrollment; a day's test is on every unit up to it."""
+    """One arm on one day of enrollment, with the test of the arm sizes on this day or before."""
 
     date: Day
     arm: str
@@ -141,7 +144,8 @@ def _numbers(row: Check) -> str | None:
         grain = "clusters" if "clusters" in held else "units"
         counts = ", ".join(f"{arm} {held[grain].get(arm, 0):,}" for arm in held["planned"])
         planned = ", ".join(f"{100.0 * share:.4g}%" for share in held["planned"].values())
-        return f"{counts} {grain}; planned {planned}"
+        first = f"; {held['plainest']}" if "plainest" in held else ""
+        return f"{counts} {grain}; planned {planned}{first}"
     units = held.get("units")
     return f"{units:,} units" if isinstance(units, int) else None
 
@@ -185,7 +189,7 @@ def _armed(data: object, spec: Spec) -> tuple[object, int | None]:
         own = _units.find(word, "armed")
         return own(data, spec) if own else (data, None)
     try:
-        frame = nw.from_native(data, eager_only=True)
+        frame = behind(data)
     except (TypeError, nw.exceptions.DuplicateError):
         return data, None
     if spec.arm not in frame.columns:
@@ -236,13 +240,13 @@ def by_day(
 
     `data` has a row per unit, or per unit and day with `unit=`, and `exposed` names the column of
     when a unit entered. A table of counts has a row per day and arm, and `count` names the
-    column of that day's new units. The interval of a share describes one day and tests nothing;
+    column of that day's new units. Once a day fails, so do those after it. The interval of a share describes one day and tests nothing;
     it misses the share at a rate of `alpha`, 0.05 unless you say another.
     """
     spec = (spec or Spec()).adding(**given)
     tail = spec.alpha / 2.0
     frame = _enrolled(data, spec, count)
-    line = read_line(frame[spec.exposed], "exposed")
+    line = entry_line(frame[spec.exposed])
     days, day = np.unique(line.number, return_inverse=True)
     arms = split(frame[spec.arm], frame[spec.arm].is_null())
     planned = getattr(spec.design, "allocation", None)
@@ -258,10 +262,16 @@ def by_day(
     beta = 1.0 + so_far, 1.0 + total - so_far
     lower, upper = special.betaincinv(*beta, tail), special.betainccinv(*beta, tail)
     drawn = Arms({}, shares=planned, scheme=getattr(spec.design, "scheme", None))
-    rows = []
+    rows, most = [], None
+    if planned is not None and len(days):
+        shares = check_arms(replace(drawn, units=dict.fromkeys(labels, 1))).expected
+        by_arm = new[:, [labels.index(arm) for arm in shares]].T
+        most = np.maximum.accumulate(evidence_by_day(by_arm, shares, days)).tolist()
     for at, date in enumerate(day_labels(line, days)):
         held = dict(zip(labels, so_far[at].tolist(), strict=True))
         tested = check_arms(replace(drawn, units=held))
+        if tested.reason is None:  # as in `incr.analyze`, a day that failed is not taken back
+            tested = replace(tested, log_e_value=most[at], finding=found_at(most[at]))
         for arm, name in enumerate(labels):
             some = bool(total[at, 0])
             rows.append(
@@ -294,7 +304,10 @@ def _tested(
         finding = "not_asked" if found.reason in NOTHING_PLANNED else "unavailable"
         return Check(name, finding, None, found.reason, segment, details=details)
     details["log_e_value"] = found.log_e_value
-    p, reason, failed = found.p_value, None, found.log_e_value >= -math.log(alpha)
+    if found.then:
+        details["plainest"] = found.plainest
+    reason = "not_dated" if arms.entered == {} else None
+    p, failed = found.p_value, found.log_e_value >= -math.log(alpha)
     if once:
         total = sum(found.counts.values())
         planned = {arm: share * total for arm, share in found.expected.items()}
@@ -325,7 +338,7 @@ def _by_segment(data: object, spec: Spec, reading: Reading, assigned: Arms) -> l
     for segment, held in segments.items():
         counts = dict.fromkeys(assigned.units, 0) | held
         clusters = None if assigned.clusters is None else counts
-        arms = replace(assigned, units=counts, clusters=clusters)
+        arms = replace(assigned, units=counts, clusters=clusters, entered=None)
         rows.append(_tested("arm_sizes", arms, alpha=level, segment=segment))
     return rows
 

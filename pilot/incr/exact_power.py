@@ -29,7 +29,8 @@ SLIGHT = 1e-9  # the chance of one count up to which a power leaves it out
 CLOSE = 1e-10  # how near two lifts are taken as one, over 1 plus the lift
 NEXT = 8  # the sizes right after a size that must have the power too
 FINER = 0.1  # between two rates of the grid, in standard errors: it has no parabola
-TOGETHER = 8, 400_000  # rates of the grid taken at a time: these, or more for fewer tables
+TOGETHER = 8  # rates of the grid whose tables are found together
+AT_ONCE = 400_000  # tables, over all rates, whose chances are held in memory, or those of one rate
 NEAR = 0.01, 1.0  # from the critical value to the edge: this, and this over the root of the events
 MOST_TABLES = 10_000_000  # near one edge: held in memory together, and over a second to rank
 WIDEST = 8.0  # from the critical value: further than any table's rejection was seen to turn
@@ -205,7 +206,7 @@ class _Edge:
         orders = [np.argsort(rank, kind="stable") for rank in ranks]
         reached = [np.empty(self.rates.size, dtype=int) for _ in ranks]
         limit = (side.tail - exact.UNSEEN) / exact.ROOM
-        most = max(TOGETHER[0], TOGETHER[1] // max(self.rows.size, 1))
+        most = max(TOGETHER, AT_ONCE // max(self.rows.size, 1))
         for some in np.array_split(np.arange(self.rates.size), math.ceil(self.rates.size / most)):
             rates = self.rates[some]
             here = exact.likely(side.n, rates)
@@ -217,9 +218,13 @@ class _Edge:
             first, last = np.searchsorted(self.rows, (start, stop))
             for rank, order, into in zip(ranks, orders, reached, strict=True):
                 tables = order[(order >= first) & (order < last)]
-                each = of_i[:, self.rows[tables] - start] * of_j[:, self.places[tables]]
-                fits = (surely[:, None] + np.cumsum(each, axis=1) < limit).sum(axis=1)
-                into[some] = np.append(rank[tables], rank.size)[fits]
+                row, place = self.rows[tables] - start, self.places[tables]
+                step = max(1, AT_ONCE // max(tables.size, 1))
+                for at in range(0, some.size, step):
+                    part = slice(at, at + step)
+                    each = of_i[part][:, row] * of_j[part][:, place]
+                    fits = (surely[part, None] + np.cumsum(each, axis=1) < limit).sum(axis=1)
+                    into[some[part]] = np.append(rank[tables], rank.size)[fits]
         return list(zip(ranks, reached, strict=True))
 
     def _approximate(self, i: np.ndarray, j: np.ndarray) -> np.ndarray:
