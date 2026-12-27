@@ -35,7 +35,7 @@ from increment._labels import MIXED_ASSIGNMENT_LABEL, UNASSIGNED_LABEL
 from increment._metric_specs import MetricSpec, coerce_metrics, synthesise_metric
 from increment._moment_plan import COMPLIANCE_ARM_FROM_CLUSTER_ROW
 from increment._source_types import EvidenceCapabilities, _BuiltinMomentSource
-from increment._window import NO_DATA_SIGNAL
+from increment._window import NO_DATA_SIGNAL, counting_events
 from increment.errors import (
     CapabilityError,
     CodedError,
@@ -1451,7 +1451,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
     def _reduce(
         self,
         metric: Metric,
-        grain: Grain,
+        grain: Grain | Literal["finished"],
         *,
         by: str | None = None,
         properties_table: ir.Table | None = None,
@@ -1479,7 +1479,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
     def reduce_triggered(
         self,
         metric: Metric,
-        grain: Grain,
+        grain: Grain | Literal["finished"],
         *,
         inputs: _TriggeredReductionInputs,
         by: str | None = None,
@@ -1672,7 +1672,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
     def _reduction_query(  # noqa: PLR0915
         self,
         metric: Metric,
-        grain: Grain | Literal["unit", "membership"],
+        grain: Grain | Literal["finished", "unit", "membership"],
         *,
         by: str | None = None,
         properties_table: ir.Table | None = None,
@@ -1685,12 +1685,17 @@ class ArtifactMomentSource(SequentialSourceMixin):
         finalized_as_of: dt.date | None = None,
         calendar_end: dt.date | None = None,
     ) -> ir.Table:
-        """Reduce every artifact source through the same observation spine."""
-        if cluster is not None and grain not in ("total", "unit", "membership"):
+        """Reduce every artifact source through the same observation spine.
+
+        ``finished`` is ``total`` over every unit whose window is over, also those
+        without the events that an average needs.
+        """
+        if cluster is not None and grain not in ("total", "finished", "unit", "membership"):
             from increment._evidence_refusals import require_evidence
 
             require_evidence(self, grain=grain)
         metric = self._normalize_metric(metric)
+        metric = (grain == "finished" and counting_events(metric)) or metric
         properties_table = _restore_raw_dimension_values(properties_table, by)
         uptake_events, uptake_window_days, has_uptake, uptake_certified_edge = self._uptake_inputs()
         exposures = (
@@ -1843,7 +1848,7 @@ class ArtifactMomentSource(SequentialSourceMixin):
         uptake_panel = self._uptake_panel(uptake_spine, uptake_events)
 
         by_list = [by] if by else None
-        if grain in ("total", "unit", "membership"):
+        if grain in ("total", "finished", "unit", "membership"):
             total_experiment = experiment
             if grain == "total" and spine_edge is not None and trigger_inputs is None:
                 # Every observed spine ends at this edge; null-day units stay censored.

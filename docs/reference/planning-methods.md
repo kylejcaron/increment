@@ -46,6 +46,16 @@ evidence the source does not carry (a unit-day artifact published without
 the `trigger_population` and `assignment_counts` extensions) refuses with
 `analysis.planning_baseline.trigger_evidence_unavailable`.
 
+Some units of that population may have no value: a null under
+`missing="skip"`, or an average per event of a unit without events. The
+moments are those of the units with a value, and `observed_rate` is their share
+of the control units that could have one, so that planned sizes count assigned
+units. A unit whose window is not over is not counted as one without a value.
+Zero-filled pilots have `observed_rate=1.0`. Replayed moments of a warehouse
+metric do not tell an unfinished window from a missing value: the
+baseline then keeps `observed_rate=1.0` and warns with
+`analysis.planning_baseline.observed_rate_unknown`.
+
 From that population's control arm: per-unit mean/var (or a ratio's
 linearized moments); `cuped_rho` when this metric's decision method is CUPED,
 as the control arm's variance reduction under the runtime's own CUPED fit
@@ -351,13 +361,17 @@ Rescales a diluted encouragement effect. A pilot with several treatment arms giv
 
 The fraction of assigned units entering a triggered analysis.
 
+### `observed_rate`
+
+The fraction of those units expected to have a value, for a metric that leaves out units without one. It multiplies with `trigger_rate`. At 0.5, twice as many units have to be assigned. Values are taken to be missing at random within the arm.
+
 ### `avg_cluster_size`, `cluster_icc`, `cluster_size_cv`
 
 Clustered randomization: assigned mean size, ICC on analyzed scores, and the size CV across contributing clusters.
 
 ### `cluster_participation`
 
-For a triggered cluster design, the fraction of recruited clusters that contributed at least one analyzed unit in a comparable pilot. `planning_baseline()` derives it on the definitions and sufficiently published artifact routes.
+For a cluster design whose analysis leaves out some assigned units (a trigger, or units without a value), the fraction of recruited clusters that contributed at least one analyzed unit in a comparable pilot. `planning_baseline()` derives it on the definitions and sufficiently published artifact routes.
 
 
 !!! warning "Measure the cluster size CV across contributing clusters only"
@@ -367,7 +381,8 @@ For a triggered cluster design, the fraction of recruited clusters that contribu
 
 ### Cluster design effect and reference
 
-Writing assigned mean size as $m$, unit trigger fraction as $q$, contributing
+Writing assigned mean size as $m$, analyzed unit fraction (`trigger_rate` times
+`observed_rate`) as $q$, contributing
 cluster fraction as $p$, and analyzed size CV as $c$, the analyzed mean size is
 $m q/p$ and the design effect is $1 + ((1+c^2)m q/p - 1)\rho$.
 For example, 100 assigned units in ten clusters with 20 triggered units have

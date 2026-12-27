@@ -249,6 +249,7 @@ _REFUSALS = refusals(
         "power.baseline.cuped_rho": "cuped_rho must be in (-1, 1)",
         "power.baseline.compliance": "compliance must be in (0, 1]",
         "power.baseline.trigger_rate": "trigger_rate must be in (0, 1]",
+        "power.baseline.observed_rate": "observed_rate must be in (0, 1]",
         "power.baseline.cluster_participation": RefusalSpec(
             "power.baseline.cluster_participation",
             InvalidRequestError,
@@ -258,19 +259,27 @@ _REFUSALS = refusals(
         "power.baseline.cluster_participation_triggered": RefusalSpec(
             "power.baseline.cluster_participation_triggered",
             InvalidRequestError,
-            template="clustered triggered planning requires cluster_participation: count contributing analyzed clusters and recruited assigned clusters in the pilot",
-            keys=frozenset({"avg_cluster_size", "cluster_participation", "trigger_rate", "route"}),
+            template="clustered planning requires cluster_participation where trigger_rate or observed_rate leaves out assigned units: count contributing analyzed clusters and recruited assigned clusters in the pilot",
+            keys=frozenset(
+                {
+                    "avg_cluster_size",
+                    "cluster_participation",
+                    "trigger_rate",
+                    "observed_rate",
+                    "route",
+                }
+            ),
         ),
         "power.baseline.cluster_participation_untriggered": RefusalSpec(
             "power.baseline.cluster_participation_untriggered",
             InvalidRequestError,
-            template="cluster_participation must be 1.0 for an untriggered baseline",
-            keys=frozenset({"cluster_participation", "trigger_rate", "route"}),
+            template="cluster_participation must be 1.0 where every assigned unit is analyzed (trigger_rate and observed_rate are 1.0)",
+            keys=frozenset({"cluster_participation", "trigger_rate", "observed_rate", "route"}),
         ),
         "power.baseline.cluster_analyzed_mean": RefusalSpec(
             "power.baseline.cluster_analyzed_mean",
             InvalidRequestError,
-            template="assigned mean {avg_cluster_size}, trigger fraction {trigger_rate}, and cluster participation {cluster_participation} imply analyzed mean {analyzed_mean}; it must be finite and at least one; recount assigned units and contributing pilot clusters",
+            template="assigned mean {avg_cluster_size}, trigger fraction {trigger_rate}, observed fraction {observed_rate}, and cluster participation {cluster_participation} imply analyzed mean {analyzed_mean}; it must be finite and at least one; recount assigned units and contributing pilot clusters",
             keys=frozenset({"route"}),
         ),
         "power.baseline.icc": "icc must be in [0, 1)",
@@ -495,18 +504,23 @@ class Baseline(CodedModel, BaseModel):
     avg_cluster_size : float
         Expected assigned units per randomized cluster; drives recruitment
         counts. Triggered analyses convert this to an analyzed mean size using
-        ``avg_cluster_size * trigger_rate / cluster_participation``.
+        ``avg_cluster_size * trigger_rate * observed_rate / cluster_participation``.
     cluster_size_cv : float
         Coefficient of variation of analyzed sizes among contributing clusters.
     cluster_participation : float | None
         Pilot fraction of recruited clusters contributing analyzed observations.
-        Required for clustered triggered planning, and defaults to 1.0 only for
-        untriggered baselines.
+        Required for clustered planning when some assigned units are not
+        analyzed, and defaults to 1.0 only when all of them are.
     trigger_rate : float
         Share of assigned units expected to become treatment-eligible,
         in ``(0, 1]``; inflates required n by 1 / ``trigger_rate``.
         Distinct from ``compliance``, which inflates by the square - use
         ``compliance`` for a diluted-effect readout instead. Default 1.0.
+    observed_rate : float
+        Share of those units expected to have a value of the metric, in
+        ``(0, 1]``, for a metric that leaves out units without one (an order
+        value, ``missing="skip"``); inflates required n by
+        1 / ``observed_rate``. Default 1.0.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -516,6 +530,7 @@ class Baseline(CodedModel, BaseModel):
     cuped_rho: float = 0.0
     compliance: float = 1.0
     trigger_rate: float = 1.0
+    observed_rate: float = Field(default=1.0, exclude_if=lambda v: v == 1.0)
     icc: float = 0.0
     # Cluster knobs live on Baseline, not PowerDesign: every solver reads variance
     # only through Baseline.effective_var, and `compliance` set that precedent.
@@ -571,6 +586,8 @@ class Baseline(CodedModel, BaseModel):
             _raise("power.baseline.compliance")
         if not 0 < self.trigger_rate <= 1:
             _raise("power.baseline.trigger_rate")
+        if not 0 < self.observed_rate <= 1:
+            _raise("power.baseline.observed_rate")
         if not 0.0 <= self.icc < 1.0:
             _raise("power.baseline.icc")
         if not 0.0 <= self.cluster_icc < 1.0:
@@ -583,18 +600,20 @@ class Baseline(CodedModel, BaseModel):
                     cluster_participation=self.cluster_participation,
                     route="count contributing clusters / assigned clusters in the pilot",
                 )
-        if self.trigger_rate == 1.0:
+        if self._analyzed_share == 1.0:
             if self.cluster_participation not in (None, 1.0):
                 _raise(
                     "power.baseline.cluster_participation_untriggered",
                     trigger_rate=self.trigger_rate,
+                    observed_rate=self.observed_rate,
                     cluster_participation=self.cluster_participation,
-                    route="use full participation for an untriggered population",
+                    route="use full participation, or set the rate that leaves units out",
                 )
         elif self.avg_cluster_size > 1.0 and self.cluster_participation is None:
             _raise(
                 "power.baseline.cluster_participation_triggered",
                 trigger_rate=self.trigger_rate,
+                observed_rate=self.observed_rate,
                 avg_cluster_size=self.avg_cluster_size,
                 cluster_participation=None,
                 route="count contributing clusters / assigned clusters in the pilot",
@@ -608,13 +627,14 @@ class Baseline(CodedModel, BaseModel):
         analyzed_mean = self.avg_cluster_size
         if self.cluster_participation is not None:
             analyzed_mean = _analyzed_cluster_mean(
-                self.avg_cluster_size, self.trigger_rate, self.cluster_participation
+                self.avg_cluster_size, self._analyzed_share, self.cluster_participation
             )
             if not math.isfinite(analyzed_mean) or analyzed_mean < 1.0:
                 _raise(
                     "power.baseline.cluster_analyzed_mean",
                     avg_cluster_size=self.avg_cluster_size,
                     trigger_rate=self.trigger_rate,
+                    observed_rate=self.observed_rate,
                     cluster_participation=self.cluster_participation,
                     analyzed_mean=analyzed_mean,
                     route="recount assigned units and contributing pilot clusters",
@@ -630,13 +650,18 @@ class Baseline(CodedModel, BaseModel):
 
     # Computed
     @property
+    def _analyzed_share(self) -> float:
+        """The share of assigned units that the analysis uses."""
+        return self.trigger_rate * self.observed_rate
+
+    @property
     def design_effect(self) -> float:
         """Kish DEFF on analyzed sizes of contributing clusters."""
         if self.avg_cluster_size <= 1.0 or self.cluster_icc == 0.0:
             return 1.0
         participation = 1.0 if self.cluster_participation is None else self.cluster_participation
         analyzed_mean = _analyzed_cluster_mean(
-            self.avg_cluster_size, self.trigger_rate, participation
+            self.avg_cluster_size, self._analyzed_share, participation
         )
         m_eff = (1.0 + self.cluster_size_cv**2) * analyzed_mean
         return 1.0 + (m_eff - 1.0) * self.cluster_icc
@@ -971,8 +996,8 @@ class PowerResult(CodedModel, BaseModel):
         each arm costs two whole clusters). ``None`` under unit
         randomization.
     n_triggered_per_arm, n_triggered_total : int | None
-        Units actually entering a triggered analysis
-        (``n_per_arm``/``n_total`` times ``trigger_rate``). ``None`` when
+        Units actually entering a triggered analysis (``n_per_arm``/``n_total``
+        times ``trigger_rate`` and ``observed_rate``). ``None`` when
         no ``trigger_rate`` was declared; ``n_per_arm``/``n_total``
         always count assigned units.
     expected_n_total : int | None
@@ -1750,7 +1775,7 @@ def _minimum_per_arm(procedure: ArmPlanningProcedure) -> int:
 
 
 def _assigned_minimum_per_arm(procedure: ArmPlanningProcedure, baseline: Baseline) -> int:
-    return math.ceil(_minimum_per_arm(procedure) / baseline.trigger_rate)
+    return math.ceil(_minimum_per_arm(procedure) / baseline._analyzed_share)
 
 
 def _count_schedule(
@@ -1822,7 +1847,7 @@ def _quantile_size_search(  # noqa: PLR0915
     whether the guard rather than power set it: one unit fewer reaches the
     target power but not the guard. A candidate is planned as
     ``achieved_power`` plans it: the allocation's control size and analyzed
-    counts ``assigned * trigger_rate``. Its per-arm variance (the pilot's
+    counts ``assigned * _analyzed_share``. Its per-arm variance (the pilot's
     projection) is a function of each arm's analyzed count, so it cannot be
     solved in the single closed-form step a fixed-variance baseline uses --
     the search re-evaluates it at each candidate it probes.
@@ -1852,7 +1877,7 @@ def _quantile_size_search(  # noqa: PLR0915
     whose step from the quantile keeps the SE past the guard's limit, is
     refused naming the smallest such combined SE.
     """
-    trigger = baseline.trigger_rate
+    trigger = baseline._analyzed_share
     q, alpha = baseline.quantile_q, procedure.compiled_alpha
     projection = baseline._projection(alpha)
     minimum = _assigned_minimum_per_arm(procedure, baseline)
@@ -2201,7 +2226,7 @@ class _ArmPlan:
     def look_log_se_sq(self, schedule: _CountSchedule, theta: float) -> tuple[float, ...]:
         """``log S^2(theta)`` at each resolved look's assigned counts; the
         final pair is this plan's own."""
-        trigger = self.baseline.trigger_rate
+        trigger = self.baseline._analyzed_share
         return tuple(
             _arm_log_se_sq(
                 n_t * trigger,
@@ -2745,7 +2770,7 @@ def _sequential_point(
             effective_var=baseline.effective_var,
             mean=baseline.mean,
             bounded=plan.bounded,
-            trigger=baseline.trigger_rate,
+            trigger=baseline._analyzed_share,
         ),
         family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
         theta=theta,
@@ -2795,7 +2820,7 @@ def _sequential_size(
             effective_var=baseline.effective_var,
             mean=baseline.mean,
             bounded=bounded,
-            trigger=baseline.trigger_rate,
+            trigger=baseline._analyzed_share,
         ),
         family=_BoundaryFamily(alpha_seq, exit_side, e_value_dual),
         theta=theta,
@@ -3212,12 +3237,18 @@ def _binomial_plan(
     )
 
 
+def _inference_to_declare(n_total: int, baseline: Baseline) -> InferenceSpec:
+    """The runtime boundary's tuning size counts the units its looks analyze."""
+    analyzed = max(2, round(n_total * baseline._analyzed_share))
+    return InferenceSpec(kind="asymptotic_mean", expected_decision_sample_size=analyzed)
+
+
 def _analyzed_counts(n_T: int, n_C: int, baseline: Baseline) -> tuple[int, int]:
     """Integer analyzed counts behind assigned arms: the binomial law needs
     whole units, and these are the triggered counts the result reports."""
-    if baseline.trigger_rate == 1.0:
+    if baseline._analyzed_share == 1.0:
         return n_T, n_C
-    return round(n_T * baseline.trigger_rate), round(n_C * baseline.trigger_rate)
+    return round(n_T * baseline._analyzed_share), round(n_C * baseline._analyzed_share)
 
 
 # Evaluations and interval bounds one binomial effect search may spend.
@@ -4195,7 +4226,7 @@ def _binomial_arm_ceiling(design: PowerDesign, floor: int, baseline: Baseline) -
 
 def _analyzed_count_ceiling(design: PowerDesign, floor: int, baseline: Baseline, limit: int) -> int:
     """Largest assigned treatment size whose analyzed arms both stay within ``limit``."""
-    lo, hi = floor, math.ceil(limit / baseline.trigger_rate) + 1
+    lo, hi = floor, math.ceil(limit / baseline._analyzed_share) + 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
         arms = _compute_arms(mid, design, minimum_per_arm=floor)
@@ -4387,12 +4418,12 @@ def _fixed_horizon_size(
     log-scale delta-method contrast, whose planned arms that contrast's guard
     admits at the treatment mean ``mean_t``; ``None`` beyond float64 sizes. A
     candidate is planned as ``achieved_power`` plans it: the allocation's
-    control size, analyzed counts ``assigned * trigger_rate`` (triggering
+    control size, analyzed counts ``assigned * _analyzed_share`` (triggering
     follows recruitment) and, clustered, the conservative cluster reference.
     Power and the guard both improve as either arm grows, and the control size
     never shrinks with the treatment size, so acceptance switches once."""
     floor = _assigned_minimum_per_arm(procedure, baseline)
-    trigger = baseline.trigger_rate
+    trigger = baseline._analyzed_share
 
     def admissible(assigned_t: int) -> bool:
         assigned_t, assigned_c = _compute_arms(assigned_t, design, minimum_per_arm=floor)
@@ -4597,7 +4628,7 @@ def required_sample_size(  # noqa: PLR0915
                 theta=theta,
                 distance=distance,
                 bounded=bounded,
-                proposal=math.ceil(n_T / baseline.trigger_rate),
+                proposal=math.ceil(n_T / baseline._analyzed_share),
                 relative_lift=relative_lift,
                 null_lift=decision.null_lift,
                 cache={},
@@ -4632,7 +4663,7 @@ def required_sample_size(  # noqa: PLR0915
                 distance=distance,
                 mean_t=mean_t,
                 bounded=bounded,
-                seed=math.ceil(n_T / baseline.trigger_rate),
+                seed=math.ceil(n_T / baseline._analyzed_share),
                 clustered=clustered,
             )
             if sized is None:
@@ -4648,8 +4679,8 @@ def required_sample_size(  # noqa: PLR0915
         # The fixed-horizon and sequential searches already chose assigned
         # units; do not ceil a second, independently rounded analyzed pair.
         assigned_T, assigned_C = n_T, n_C
-        analyzed_T = assigned_T * baseline.trigger_rate
-        analyzed_C = assigned_C * baseline.trigger_rate
+        analyzed_T = assigned_T * baseline._analyzed_share
+        analyzed_C = assigned_C * baseline._analyzed_share
     elif model is not None:
         # The binomial search already chose assigned units; report the
         # analyzed counts its power was integrated at.
@@ -4657,8 +4688,8 @@ def required_sample_size(  # noqa: PLR0915
         n_T, n_C = _analyzed_counts(assigned_T, assigned_C, baseline)
         analyzed_T, analyzed_C = n_T, n_C
     else:
-        assigned_T = math.ceil(n_T / baseline.trigger_rate)
-        assigned_C = math.ceil(n_C / baseline.trigger_rate)
+        assigned_T = math.ceil(n_T / baseline._analyzed_share)
+        assigned_C = math.ceil(n_C / baseline._analyzed_share)
         analyzed_T, analyzed_C = n_T, n_C
     cluster_dof = _cluster_dof(assigned_T, assigned_C, baseline) if clustered else None
     plan = _ArmPlan(procedure, baseline, analyzed_T, analyzed_C, cluster_dof, bounded)
@@ -4722,7 +4753,7 @@ def required_sample_size(  # noqa: PLR0915
         else None,
         expected_n_total=_expected_n_total(expected_t, n_total),
         inference_to_declare=(
-            InferenceSpec(kind="asymptotic_mean", expected_decision_sample_size=n_total)
+            _inference_to_declare(n_total, baseline)
             if isinstance(procedure.inference, GaussianScoreMixture)
             else None
         ),
@@ -4819,8 +4850,8 @@ def _achieved_power(
     n_T, n_C = _compute_arms(
         n_per_arm, design, minimum_per_arm=_assigned_minimum_per_arm(procedure, baseline)
     )
-    analyzed_T = n_T * baseline.trigger_rate
-    analyzed_C = n_C * baseline.trigger_rate
+    analyzed_T = n_T * baseline._analyzed_share
+    analyzed_C = n_C * baseline._analyzed_share
     alpha_seq, exit_side, e_value_dual = _sequential_side(procedure)
     theta_dir = _sequential_drift(procedure, distance)
 
@@ -4878,7 +4909,7 @@ def _achieved_power(
         n_triggered_total=round(analyzed_T + analyzed_C) if triggered else None,
         expected_n_total=_expected_n_total(expected_t, n_total),
         inference_to_declare=(
-            InferenceSpec(kind="asymptotic_mean", expected_decision_sample_size=n_total)
+            _inference_to_declare(n_total, baseline)
             if isinstance(procedure.inference, GaussianScoreMixture)
             else None
         ),
@@ -4956,8 +4987,8 @@ def _minimum_detectable_effect(
     n_T, n_C = _compute_arms(
         n_per_arm, design, minimum_per_arm=_assigned_minimum_per_arm(procedure, baseline)
     )
-    analyzed_T = n_T * baseline.trigger_rate
-    analyzed_C = n_C * baseline.trigger_rate
+    analyzed_T = n_T * baseline._analyzed_share
+    analyzed_C = n_C * baseline._analyzed_share
     runtime_binomial = _runtime_binomial(procedure)
     if runtime_binomial:
         analyzed_T, analyzed_C = _analyzed_counts(n_T, n_C, baseline)
@@ -5025,7 +5056,7 @@ def _minimum_detectable_effect(
         n_triggered_total=round(analyzed_T + analyzed_C) if triggered else None,
         expected_n_total=_expected_n_total(expected_t, n_total),
         inference_to_declare=(
-            InferenceSpec(kind="asymptotic_mean", expected_decision_sample_size=n_total)
+            _inference_to_declare(n_total, baseline)
             if isinstance(procedure.inference, GaussianScoreMixture)
             else None
         ),

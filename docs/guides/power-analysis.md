@@ -245,7 +245,9 @@ with `power.cuped_linear_unavailable`; a scalar substitute is an approximation,
 not guaranteed conservative when extra fitted columns cost degrees of freedom.
 
 `compliance` accounts for diluted encouragement effects; `trigger_rate` is
-the assigned share analyzed. Clustered plans also need assigned mean cluster
+the assigned share that a trigger selects, and `observed_rate` the share of
+those that will have a value. `planning_baseline()` reads both from the pilot.
+Clustered plans also need assigned mean cluster
 size, analyzed-score ICC and the size CV across **contributing** clusters.
 For triggered clusters, `cluster_participation` is the fraction of recruited
 clusters contributing, not the unit trigger rate.

@@ -497,7 +497,7 @@ class _SequentialMdeSearch:
                 effective_var=baseline.effective_var,
                 mean=baseline.mean,
                 bounded=search.plan.bounded,
-                trigger=baseline.trigger_rate,
+                trigger=baseline._analyzed_share,
             ),
             looks=_LookBox.from_schedule(schedule),
             domain=_PublicEffects(search),
