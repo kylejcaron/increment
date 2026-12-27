@@ -14,7 +14,7 @@ from incr.errors import IncrError
 from incr.switchback import Coin, Paired, draw
 from incr.warehouse.statement import CAREFUL
 
-from .warehouse_support import connect
+from .warehouse_support import POSTGRES, connect
 
 NONE = {"zero_variance", "zero_relative_variance"}
 HALVES = {"a": 1, "b": 1}
@@ -258,7 +258,9 @@ def error_of(own: np.ndarray, treated: np.ndarray) -> float:
     )
 
 
-SIZES = [10, 1000, 100_000, pytest.param(10_000_000, marks=pytest.mark.slow)]
+SIZES = [10, 1000, 100_000]
+if not POSTGRES:  # which takes minutes to be given as many, and shows its rounding before
+    SIZES.append(pytest.param(10_000_000, marks=pytest.mark.slow))
 
 
 @pytest.mark.parametrize("n", SIZES)
