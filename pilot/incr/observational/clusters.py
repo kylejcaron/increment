@@ -14,7 +14,7 @@ from incr import compare
 from incr.cells import Cell, Key, Reading, Row, note_on
 from incr.metrics import Metric
 from incr.moments import Moments
-from incr.numerics import LOST, leftover
+from incr.numerics import leftover, rounded
 
 ROUNDING = 1e-12  # what counts as zero beside terms near 1
 
@@ -63,12 +63,14 @@ def _spanning(
     )
     var_c, var_t, cov = _covariances(shares, scores, present, clusters)
     var_change = var_t + var_c - 2.0 * cov
-    # What is left of scores that cancel, one by one or between the arms, is the rounding of sums.
+    # A score is what is left of a unit's total and, of a ratio, of the rate times its denominator.
+    terms = 2 if kind == "ratio" else 1
     levels = [
-        abs(value) * Fraction(math.hypot(*own)) for value, own in zip(values, shares, strict=True)
+        terms * abs(value) * Fraction(math.hypot(*own))
+        for value, own in zip(values, shares, strict=True)
     ]
     var_c, var_t = (
-        0.0 if var <= (Fraction(LOST) * level) ** 2 else var
+        0.0 if var <= rounded(level) else var
         for var, level in zip((var_c, var_t), levels, strict=True)
     )
     spread = Fraction(math.sqrt(var_c)) + Fraction(math.sqrt(max(var_t, 0.0)))

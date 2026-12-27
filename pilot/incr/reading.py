@@ -102,7 +102,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
             *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
-            *single_precision(table.metrics, sums, table.single()),
+            *single_precision(table.metrics, sums, table.single(), spec.by, spec.trend),
         ),
         backend=str(table.frame.implementation),
         payload={},
@@ -128,17 +128,19 @@ def summary_of(
         refuse("unsupported", field="trend", value=spec.trend, route=route, reason=reason)
     table = check_table(data, spec, needs, split_by(by, spec), control=None)
     sums = partial(table.moments, _summed(table, needs), needs=needs)
-    whole = sums(None)
+    whole, splits = sums(None), {name: sums(held) for name, held in table.splits.items()}
+    single = partial(single_precision, table.metrics, single=table.single())
+    told = [note for by, held in {None: whole, **splits}.items() for note in single(held, by=by)]
     return Summary(
         table.metrics,
         table.assigned(),
         whole,
-        {name: sums(segments) for name, segments in table.splits.items()},
+        splits,
         {role: column for role, column in table.names.items() if column is not None},
         table.fills(),
         str(table.frame.implementation),
         uptake_of(spec),
-        notes=(*table.day_notes(), *single_precision(table.metrics, whole, table.single())),
+        notes=(*table.day_notes(), *told),
         segment_arms={
             (name, segment, arm): n
             for name, by in table.splits.items()
@@ -237,7 +239,7 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         dates=() if spec.trend is None else summary.days,
         notes=told_once(
             (
-                *summary.notes,
+                *(note for note in summary.notes if _is_shown(note, spec)),
                 *_notes(metrics, arms, left, summary.fills, held, told.units),
                 *moved,
                 *_without_value(spec.by, segments),
@@ -372,10 +374,15 @@ def _notes(
 
 
 def single_precision(
-    metrics: Iterable[Metric], sums: Mapping[Slice, Moments], single: Container[str]
+    metrics: Iterable[Metric],
+    sums: Mapping[Slice, Moments],
+    single: Container[str],
+    by: str | None = None,
+    trend: str | None = None,
 ) -> list[Note]:
     """A note on each metric whose spread is no more than the rounding of `single`, its columns that
     hold floats of 32 bits: of a ratio, what is left beside its rate; with a covariate, beside that.
+    `sums` are those of an analysis with this `by` and `trend`, and the note is on it alone.
     """
     found = []
     for metric in metrics:
@@ -386,9 +393,16 @@ def single_precision(
                 f"{', '.join(map(repr, columns))} hold floats of 32 bits, about seven digits, "
             )
             message += "and the spread that is tested is as small as their rounding"
-            details = {"columns": columns}
+            details = {"columns": columns, "by": by, "trend": trend}
             found.append(Note("single_precision", message, metric.name, details=details))
     return found
+
+
+def _is_shown(note: Note, spec: Spec) -> bool:
+    """Whether a summary's note is on what this analysis shows, and not on another split of it."""
+    shown = {"by": spec.by, "trend": spec.trend}
+    said = {name: note.details.get(name) for name in shown}
+    return note.code != "single_precision" or said == shown
 
 
 def _is_rounding(metric: Metric, sums: Moments) -> bool:

@@ -229,6 +229,21 @@ def test_a_spread_that_is_the_rounding_of_32_bits_has_a_note(metric, con):
     assert "single_precision" not in {note.code for note in result.notes}
 
 
+def test_the_note_on_32_bits_is_of_the_slices_that_are_shown(con):
+    """A price fixed in each country and not in all: by country the spread is rounding."""
+    price = pl.when(pl.col("land") == "eu").then(9.99).otherwise(12.49)
+    table = units(1).with_columns(pl.col("items") + 1000.0)
+    table = table.with_columns(paid=price * pl.col("items")).cast({"paid": pl.Float32})
+    held = con.create_table("narrow", table.to_arrow(), overwrite=True)
+    call = {"arm": "arm", "control": "a", "design": R, "metrics": [PRICE]}
+    sources = [(table, call), (held, call)]
+    sources += [(incr.summarize(data, by="land", **call), {}) for data in (table, held)]
+    for data, given in sources:
+        for by, count in ((None, 0), ("land", 1)):
+            notes = [note.code for note in incr.analyze(data, by=by, **given).notes]
+            assert notes.count("single_precision") == count
+
+
 # Real spreads
 
 
@@ -257,6 +272,37 @@ def test_a_small_spread_beside_large_values_is_kept(offset, sd, n, con):
     for source, (row,) in answers(table, con, **call).items():
         assert row.diff_se == pytest.approx(error, rel=1e-9), source
         assert row.p_value is not None
+
+
+DESIGNS = {
+    "unadjusted": (incr.Observational(method="unadjusted"), None),
+    "unadjusted over stores": (incr.Observational(method="unadjusted", cluster="store"), None),
+    "unadjusted over shops": (incr.Observational(method="unadjusted", cluster="shop"), None),
+    "iptw": (incr.Observational(method="iptw", adjust=["dollars"]), None),
+    "aipw": (incr.Observational(method="aipw", adjust=["dollars"]), None),
+    "dml": (incr.Observational(method="dml", adjust=["dollars"]), None),
+    "clusters": (SHOPS, None),
+    "one covariate": (R, "dollars"),
+    "several covariates": (R, ["dollars", "items"]),
+}
+
+
+@pytest.mark.parametrize("name", DESIGNS)
+def test_every_design_keeps_a_spread_above_the_last_digit(name):
+    """1e-6 beside 1e9, eight steps of a double there, as one arm against the other would."""
+    design, covariate = DESIGNS[name]
+    noise = 1e-6 * np.random.default_rng(1).normal(size=400)
+    table = units(1).with_columns(big=pl.Series(1e9 + noise))
+    call = {"arm": "arm", "control": "a", "unit": "id"}
+    row = incr.analyze(
+        table, metrics=[incr.mean("big", covariate=covariate)], design=design, **call
+    ).rows[0]
+    plain = incr.analyze(table, metrics=[incr.mean("big")], design=R, **call).rows[0]
+    assert row.p_value is not None
+    assert row.diff_se == pytest.approx(plain.diff_se, rel=0.3)
+    if row.lift_lower is not None:  # control's own error is in it
+        width = plain.lift_upper - plain.lift_lower
+        assert row.lift_upper - row.lift_lower == pytest.approx(width, rel=0.3)
 
 
 @pytest.mark.parametrize("n", SIZES)

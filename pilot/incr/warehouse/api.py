@@ -7,7 +7,7 @@ one row per unit, which `incr.reading` then reads as it reads any table.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from functools import reduce
+from functools import partial, reduce
 from operator import and_
 from types import MappingProxyType
 
@@ -401,11 +401,16 @@ class _UnitStatement:
             rows = [row for row in parts[trend].to_pylist() if self.shown(row["date"])]
             for by in (None, *self.by):
                 trends[trend, by] = self.sums.moments(rows, by)
+        splits = {by: self.sums.moments(whole, by) for by in self.by}
+        held = {(by, None): one for by, one in {None: sums, **splits}.items()}
+        held |= {(by, trend): one for (trend, by), one in trends.items()}
+        single = partial(single_precision, self.metrics, single=self.single())
+        told = [note for (by, at), one in held.items() for note in single(one, by=by, trend=at)]
         return Summary(
             self.metrics,
             self.arms(),
             sums,
-            {by: self.sums.moments(whole, by) for by in self.by},
+            splits,
             self.columns,
             {
                 (metric.name, name, arm): units
@@ -419,7 +424,7 @@ class _UnitStatement:
             uptake=uptake_of(self.spec),
             trends=trends,
             days=self.days() if self.trends else (),
-            notes=(*self.notes(), *single_precision(self.metrics, sums, self.single())),
+            notes=(*self.notes(), *told),
             source=self.source(),
             trigger=self.trigger(),
             segment_arms=self.segment_arms,

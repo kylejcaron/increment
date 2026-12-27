@@ -25,6 +25,7 @@ from incr.exact import Counts
 from incr.metrics import Metric
 from incr.moments import Moments, covariance, exact_mean, mean, spread
 from incr.numerics import (
+    ALIKE,
     LOG_LARGEST,
     LOST,
     UNIT,
@@ -656,7 +657,12 @@ def _adjusted(
             for arm, own in zip(arms, on_diff, strict=True)
             for y, (by, weight) in enumerate(zip(slopes, own, strict=False))
         )
-        if abs(values[1] - values[0]) <= Fraction(LOST) * size:
+        moved = sum(  # and of the products that are taken from the means
+            abs(weight * by * (mean_x - centre))
+            for mean_x, own in zip(at, on_diff, strict=True)
+            for by, weight in zip(slopes, own, strict=False)
+        )
+        if abs(values[1] - values[0]) <= Fraction(ALIKE) * size + Fraction(LOST) * moved:
             return "zero_variance"
     if min(tops) > 0:
         log_errors = errors(*((1 / t, -1 / b) for t, b in zip(tops, bottoms, strict=True)))
