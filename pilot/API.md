@@ -474,7 +474,7 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 | `lift` | treatment over control minus one, so 0.05 is 5% more |
 | `diff` | treatment minus control, in the metric's units |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
-| `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. A conversion tested exactly shows 2e-09 at the least, or 1e-09 one-sided, which means at most that |
+| `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
 | `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |

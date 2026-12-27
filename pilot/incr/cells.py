@@ -76,8 +76,8 @@ REASONS = {
     "trusted",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
-# no family and is not counted when a level is split. "too_few_units" is so only by segment; in rows
-# that are not split, a selection with such a member is refused as `incomplete_family`.
+# no family and is not counted when a level is split. "too_few_units" is so only by segment: in rows
+# that are not split it stays, as one that is surely not selected.
 NEVER_MEMBER = frozenset({"no_units", "too_few_units"})
 # A row without a p-value for one of these stays among the metrics selected together, as one that
 # is surely not selected; for any other reason the selection itself is refused.
@@ -85,10 +85,10 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "high_leverage", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable"}
+    | {"not_representable", "too_few_units", "unknown_spread"}
 )
 
-EXACT_FLOOR = 1e-9  # the least one-sided p-value the exact test tells, however far the counts are
+EXACT_FLOOR = 1e-9  # the least one-sided p-value of the exact test itself, whatever the counts
 
 # What gave a row its p-value, or its interval when there is none: the words of `Row.method`.
 METHODS = {

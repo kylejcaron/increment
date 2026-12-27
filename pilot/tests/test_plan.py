@@ -267,7 +267,7 @@ def test_who_counts_among_the_secondaries():
 
 
 def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_works():
-    cells = [cell("a", 3.0), cell("b", reason="too_few_units")]
+    cells = [cell("a", 3.0), cell("b", reason="weak_denominator")]
     with pytest.raises(IncrError) as refused:
         settle(Spec(metrics=FOUR[:2]), cells)
     error = refused.value

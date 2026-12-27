@@ -22,6 +22,7 @@ Today's answer is wrong, or wrong in some cases. Mostly there is no warning.
 | read `confidence` on a one-sided row with one end, of few conversions or of clusters | 0.90, though the one end shown holds in 95% | 0.95, as in every other row with one end |
 | have a control average at or below zero, with clusters, in an observational design or in a look with the large-sample method | a lift over a negative base, whose sign contradicts the arm averages: from -10 to -5 reads -50% | no lift; the difference is shown and tested, reason `nonpositive_mean`; in a look, a metric with `margin_lift=` gets no verdict there, and one with `margin_diff=` does |
 | pass totals of your own of which one is of nobody or lacks its spread | the call is refused | that row gives its reason, `no_values` or `unknown_spread`, as for the same users in a table, and the others stand |
+| have a secondary with fewer than two units in an arm | the call is refused | that row gives its reason, counts among the secondaries and is not selected; the others stand |
 | have one arm or one metric with too few units, no spread, a rare category, or a percentile that is not above zero | often the whole call is refused, or every arm loses its row; in an observational design a single unit can give an answer | that row gives its reason, the others stand |
 | read only some of the metrics of a plan | the group the secondaries are selected in shrinks, so their verdicts change | a call answers for the metrics it names |
 | pass decimals as covariates of an observational design | an internal error about a digest | they are numbers |
@@ -245,7 +246,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 |---|---|---|---|
 | use a Student-t or a mixture with an encouragement or an observational design | refused | works | |
 | have fewer than 30 units in an arm beside a prior | nothing | a note | the posterior is too sure there |
-| have a conversion tested exactly that is far beyond doubt | the p-value stops at 2e-06 | it stops at 2e-09, and a line says that it is at most that | the test sets aside that chance for rates it does not try |
+| have a conversion tested exactly that is far beyond doubt | the p-value stops at 2e-06 | it stops at 2e-09, or lower with some hundred thousand conversions, and a line says that it is at most that | the test sets aside that chance for rates it does not try |
 | compare percentiles whose values many users share | a sentence on the row when its interval is any wider for it | the note `tied_values`, from 5% wider on | |
 | compare percentiles | the arms' percentiles are not shown | in `control` and `treatment` | they are what is compared |
 | let your own function fail | some errors pass, others are wrapped | one refusal, with the error beside it | |
@@ -437,7 +438,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 | four history tables and a certified list for overlapping experiments | one table with a column per experiment | naming the pairs that do not fit; proof that the list is whole |
 | sets of three to five experiments beside a scan | one `analyze` per set, `alpha` divided by their number | one family for both |
 | counts of pending and not eligible units in each group of an overlap | `assign_all(...)`, `to_frame("groups")` | telling pending from missing |
-| a prior of your own for the shares of the arms, in their check | | any start but a flat one |
+| a prior of your own for the shares of the arms, in their check | | a start of your own: the core's is fixed, and finds many small deviations and one arm that is off |
 | the batch names of a policy log, and how far an unmeasured cause would move each rate | the log itself; the strength that `incr.observational.sensitivity` gives | numbers that were only shown |
 | a registry of logging policies, and two built-in policies | `incr.logged_policy.Table`, or a function | |
 | shrinking many covariates of a targeting fit (`ard=True`), scores of your own, saved fits and validations | fewer columns in `vary_by`; `incr.Observational(propensity=, outcome=)`; `to_frame()` | reopening a fit |

@@ -1,5 +1,6 @@
 """What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
 
+import copy
 import json
 import sys
 from dataclasses import replace
@@ -684,6 +685,77 @@ def test_a_metric_without_any_spread_costs_its_own_rows_alone():
     held = Summary.from_stats(table, metrics=[mean("y"), mean("x")])
     y, x = incr.analyze(held, control="c").rows
     assert (y.reason, x.reason) == ("unknown_spread", None) and x.diff_se
+
+
+THIN = {"no_values": (0, None), "too_few_units": (1, None), "unknown_spread": (50, None)}
+
+
+@pytest.mark.parametrize("arm", ["c", "t"])
+@pytest.mark.parametrize("reason", THIN)
+@pytest.mark.parametrize("role", ["primary", "secondary", "guardrail"])
+def test_a_thin_total_counts_in_its_family_and_never_passes(role, reason, arm):
+    """The others are judged as beside a metric that shows nothing, and at no looser a level."""
+    margin = {"margin_diff": 0.5} if role == "guardrail" else {}
+    metrics = [mean(name, role=role, better="higher", **margin) for name in "xyz"]
+    metrics += [mean("main", role="primary", better="higher")]
+    table = {"metric": [m.name for m in metrics for _ in "ct"], "arm": ["c", "t"] * 4}
+    table |= {"n": [50] * 8, "mean": [5.0, 9.0, 5.0, 5.46, 5.0, 5.0, 5.0, 9.0], "sd": [1.0] * 8}
+    (n, sd), at = THIN[reason], 4 + "ct".index(arm)
+    thin = copy.deepcopy(table)
+    thin["n"][at], thin["sd"][at] = n, sd
+    thin["mean"][at] = 5.0 if n else None
+
+    def found(held):
+        counted = {"c": 60, "t": 60}
+        summary = Summary.from_stats(pl.DataFrame(held), metrics=metrics, enrolled=counted)
+        return incr.analyze(summary, control="c", design=SCHEDULED)
+
+    x, y, z, main = found(thin).rows
+    assert (z.reason, z.finding, z.p_value) == (reason, "unavailable", None) and not z.selected
+    usual = found(table).rows
+    for one, other in zip((x, y, main), (*usual[:2], usual[3]), strict=True):
+        assert (one.p_value, one.finding, one.selected) == (
+            other.p_value,
+            other.finding,
+            other.selected,
+        )
+        assert one.confidence == other.confidence
+    verdict = found(thin).decision.verdict
+    assert verdict == ("pass" if role == "secondary" else "not_evaluated")
+
+
+@pytest.mark.parametrize("correction", ["fdr", "bonferroni"])
+@pytest.mark.parametrize(("kept", "reason"), [(0, "no_values"), (1, "too_few_units")])
+def test_a_thin_segment_of_a_summary_leaves_the_others_judged(kept, reason, correction):
+    part = [(s, a, i) for s in ("apac", "eu", "us") for a in "ct" for i in range(60)]
+    users = pl.DataFrame(part, schema=["land", "arm", "i"], orient="row").with_columns(
+        y=pl.when((pl.col("land") == "us") & (pl.col("arm") == "t") & (pl.col("i") >= kept))
+        .then(None)
+        .otherwise(5.0 + pl.col("i") % 7 + 3 * (pl.col("arm") == "t"))
+    )
+    asked = {"metrics": [mean("y", missing="skip")], "arm": "arm", "control": "c"}
+    summary = incr.summarize(users, **asked, by=["land"])
+    asked |= {"by": "land", "segment_correction": correction}
+    apac, eu, us = incr.analyze(summary, **asked).rows
+    assert (us.reason, us.finding) == (reason, "unavailable") and not us.selected
+    assert (apac.finding, eu.finding) == ("higher", "higher")
+
+
+@pytest.mark.parametrize(
+    ("units", "ones", "bound"),
+    [
+        (21_306, (2_262, 3_894), True),
+        (2_000_000, (1_000_000, 1_050_000), True),  # shown below what the exact test itself tells
+        (21_306, (2_262, 2_350), False),
+    ],
+)
+def test_an_exact_p_value_that_is_only_a_bound_is_told_beside_the_table(units, ones, bound):
+    metrics = [conversion(name, role="secondary") for name in "xy"]
+    table = {"metric": ["x", "x", "y", "y"], "arm": ["c", "t"] * 2, "n": [units] * 4}
+    held = Summary.from_stats(pl.DataFrame(table | {"successes": [*ones] * 2}), metrics=metrics)
+    found = incr.analyze(held, control="c")
+    assert (found.rows[0].p_value < 2.1e-9) is bound
+    assert any(line.startswith("p_value:") for line in repr(found).splitlines()) is bound
 
 
 def test_the_work_on_totals_grows_no_faster_than_the_metrics():

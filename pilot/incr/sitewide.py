@@ -99,7 +99,7 @@ class Part:
     baseline: float
     shipped: float
     unit_diff: float  # treatment less control, per unit
-    unit_diff_se: float | None  # None: no value differs from another
+    unit_diff_se: float | None  # None: no value differs from another, or an arm's spread is unknown
     share: (
         float | None
     )  # of the site's total, what the enrolled units had; None: it is not positive
@@ -599,6 +599,7 @@ def _part(
     shipped = _settled([*terms, units * target.means[j], -units * base.means[j]])
     enrolled = sum(one.units * one.means[j] for one in arms.values())
     alone = [Fraction(at == j) for at in range(len(base.means))]
+    told = min(base.repeats, target.repeats) > 1  # else an arm's spread is not known, and reads 0
     part = Part(
         arm=arm,
         column=column,
@@ -606,7 +607,7 @@ def _part(
         baseline=as_float(baseline),
         shipped=as_float(shipped),
         unit_diff=as_float(target.means[j] - base.means[j]),
-        unit_diff_se=root(_variance(base, alone) + _variance(target, alone)),
+        unit_diff_se=root(_variance(base, alone) + _variance(target, alone)) if told else None,
         share=as_float(enrolled / site) if site > 0 else None,
     )
     return baseline, shipped, part

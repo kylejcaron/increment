@@ -217,10 +217,9 @@ class Result:
         if self.loaded:
             found.append(f"plan: {self._planned()}")
         if any(row.method == "exact" and _at_floor(row.p_value) for row in self.rows):
-            two, one = (f"{sides * cells.EXACT_FLOOR:.0e}" for sides in (2, 1))
+            floor = f"{2 * cells.EXACT_FLOOR:.0e}"
             found.append(
-                f"p_value: {two} (one-sided: {one}) is the least the exact test tells; "
-                "read it as at most that"
+                f"p_value: one of {floor} or less, of a conversion tested exactly, says at most that"
             )
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]

@@ -26,8 +26,7 @@ _TABLE = {
     "one end",
     ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
     "from the margin of a metric that has one. It is not the chance that there is no "
-    "effect. A conversion tested exactly shows 2e-09 at the least, or 1e-09 one-sided, which means at "
-    "most that",
+    "effect. In a conversion tested exactly, 2e-09 or less means at most that",
     (
         "finding",
     ): "better, worse, which with a margin means beyond it; higher, lower when the metric "

@@ -381,6 +381,11 @@ def test_totals_without_a_spread_give_the_gain_without_its_error():
     held = incr.Summary.from_stats(table, metrics=[incr.mean("v")])
     (row,) = impact(held, control="a", site_total=3e3).rows
     assert (row.reason, row.diff_lower) == ("unknown_spread", None)
+    assert impact(held, control="a", site_total=3e3).parts[0].unit_diff_se is None
+    assert (
+        impact(tiny([1, 2, 3], [4]), metrics=[MEAN], site_total=4e1, **ASKED).parts[0].unit_diff_se
+        is None
+    )
     assert row.baseline == pytest.approx(3e3 - 50)
 
 
