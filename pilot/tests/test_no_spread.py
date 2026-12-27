@@ -117,6 +117,19 @@ def test_nor_is_it_in_an_observational_design(cluster):
         assert row.reason in NONE and row.p_value is None
 
 
+@pytest.mark.parametrize("cluster", ["shop", "store"])
+@pytest.mark.parametrize("method", ["unadjusted", "iptw", "aipw", "dml"])
+def test_nor_are_clusters_whose_units_all_share_a_last_digit(method, cluster):
+    """Of eight units rounded alike, the rounding does not average out."""
+    table = units(1)
+    low = (np.random.default_rng(1).random(400) < 0.5)[table[cluster].to_numpy()]
+    table = table.with_columns(same=pl.Series(np.where(low, 0.3, np.nextafter(0.3, 1.0))))
+    adjust = {} if method == "unadjusted" else {"adjust": ["dollars"]}
+    design = incr.Observational(method=method, cluster=cluster, **adjust)
+    (row,) = answers(table, None, metrics=[SAME], design=design, unit="id")["frame"]
+    assert row.reason in NONE and row.p_value is None
+
+
 def test_nor_is_an_encouragement_without_an_outcome(con):
     call = {"metrics": [SAME], "design": incr.Encouragement(uptake="took")}
     table = units(2).with_columns(same=pl.col("same") - 0.4 * (pl.col("arm") == "b"))
@@ -242,6 +255,31 @@ def test_the_note_on_32_bits_is_of_the_slices_that_are_shown(con):
         for by, count in ((None, 0), ("land", 1)):
             notes = [note.code for note in incr.analyze(data, by=by, **given).notes]
             assert notes.count("single_precision") == count
+
+
+def test_a_sum_of_summaries_has_the_note_on_32_bits_of_its_own_sums():
+    """Not that of the part named first: another part may vary, or be the one that does not."""
+    flat = units(1).with_columns(pl.col("items") + 1000.0)
+    flat = flat.with_columns(paid=9.99 * pl.col("items"))
+    varied = flat.with_columns(paid=pl.col("paid") * (1 + pl.col("id") / 1e4))
+    call = {"arm": "arm", "control": "a", "design": R, "metrics": [PRICE], "by": "land"}
+
+    def summed(*parts):
+        return [incr.summarize(part.cast({"paid": pl.Float32}), **call) for part in parts]
+
+    def told(summary, by):
+        notes = incr.analyze(summary, by=by, design=R).notes
+        return [note.code for note in notes].count("single_precision")
+
+    eu = pl.col("land") == "eu"
+    half = pl.col("id") < 200
+    one, other, wild = summed(flat.filter(half), flat.filter(~half), varied.filter(~half))
+    only_eu = summed(pl.concat([flat.filter(~half & eu), varied.filter(~half & ~eu)]))[0]
+    for by in (None, "land"):
+        assert told(one + other, by) == told(other + one, by) == 1
+        assert told(one + wild, by) == told(wild + one, by) == 0
+    assert (told(one + only_eu, None), told(only_eu + one, None)) == (0, 0)
+    assert (told(one + only_eu, "land"), told(only_eu + one, "land")) == (1, 1)
 
 
 # Real spreads

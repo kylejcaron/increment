@@ -70,8 +70,9 @@ class TreatmentEffect(NamedTuple):
     moves_base: np.ndarray
     rests_on: np.ndarray  # the units the change rests on
     base_rests_on: np.ndarray
-    # The root of the sum of squares of what each unit's outcome itself adds to the change: were the
-    # outcomes one number but for their rounding, the change's error would be theirs times this.
+    # The root of the sum of squares of what the outcomes of each unit, or cluster, themselves add to
+    # the change: were they one number but for their rounding, alike in all of a cluster, the
+    # change's error would be theirs times this.
     level: float
 
 
@@ -302,6 +303,12 @@ def _arm_mean(
     return (*level, *rest), moves
 
 
+def _length(cohort: Cohort, w: np.ndarray) -> float:
+    """The root of the sum of squares of the weights that units have, or whole clusters."""
+    own = w if cohort.cluster is None else np.bincount(cohort.cluster, w)
+    return math.sqrt(float(own @ own))
+
+
 def _means(
     cohort: Cohort,
     q: np.ndarray,
@@ -322,7 +329,7 @@ def _means(
         moves = _with_fitting(cohort, q, models, p, np.column_stack(moves)).T
     # Weights taken as known rest a change on its own two arms, every other error on everyone.
     known = not (models or outcome)
-    found, sizes = [], [math.sqrt(float(w @ w)) / float(w.sum()) for w in weights]
+    found, sizes = [], [_length(cohort, w) / float(w.sum()) for w in weights]
     for a in range(1, len(weights)):
         change = math.fsum((*parts[a], *(-part for part in parts[0])))
         on = cohort.pair(a) if known else everyone
@@ -369,7 +376,7 @@ def _slopes(
         change = float(surprise @ missed) / size
         moves = n / size * surprise * (missed - change * surprise)
         everyone = np.ones(n, dtype=bool)
-        level = max(abs(base), abs(base + change)) / math.sqrt(size)
+        level = max(abs(base), abs(base + change)) * _length(cohort, np.abs(surprise)) / size
         found.append(TreatmentEffect(change, base, None, moves, moves_base, on, everyone, level))
     return found
 

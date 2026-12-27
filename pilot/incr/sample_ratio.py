@@ -112,7 +112,21 @@ def worst(now: SampleRatio, before: Mapping[str, Any]) -> SampleRatio:
     return replace(now, finding=finding, reason=None, log_e_value=evidence, then=then)
 
 
-def off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
+def notes_on(
+    sizes: SampleRatio, arms: Arms, exposed: str | None, *, looks: bool = False
+) -> list[Note]:
+    """What to say beside the check of `arms`, whatever returns it: of a rollout in steps, which is one
+    reason for a mismatch, and of the day of entry, from the column `exposed`, that no one could read.
+    """
+    found = []
+    if sizes.finding == "mismatch" and (looks or arms.entered is not None or sizes.then):
+        found.append(_off_plan(sizes, looks=looks))
+    if arms.entered == {} and sizes.log_e_value is not None:
+        found.append(_undated(exposed))
+    return found
+
+
+def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
     """What a mismatch means, and the ways out of a rollout in steps or a look taken too early."""
     message = (
         "no row can be trusted, whatever its interval says, as the arms do not have the planned "
@@ -129,7 +143,7 @@ def off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
     return Note("arms_off_plan", message, details={"units": dict(sizes.then or sizes.counts)})
 
 
-def undated(column: str | None) -> Note:
+def _undated(column: str | None) -> Note:
     """That a share raised on the way would not be seen, as no day of entry could be read."""
     named = "" if column is None else f" from {column!r}"
     message = (
