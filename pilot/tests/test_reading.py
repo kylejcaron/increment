@@ -1,9 +1,11 @@
 """What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
 
 import json
+import sys
 from dataclasses import replace
 from datetime import date
 from functools import reduce
+from itertools import zip_longest
 from operator import add
 
 import ibis
@@ -601,7 +603,11 @@ COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1,
         ({"metric": ["y", "z"]}, mean("y"), "unknown_metric", "metric"),
         ({"arm": ["c", "c"]}, mean("y"), "duplicate_units", "arm"),
         ({"arm": ["c", ""]}, mean("y"), "missing_values", "arm"),
-        ({"n": [5, 1]}, mean("y"), "impossible_moments", "n"),
+        ({"n": [5, -1]}, mean("y"), "impossible_moments", "n"),
+        ({"n": [5, None]}, mean("y"), "missing_values", "n"),
+        ({"n": [5, 0]}, mean("y"), "impossible_moments", "mean"),
+        ({"n": [5, 1]}, mean("y"), "impossible_moments", "sd"),
+        ({"sd": [None, None]}, mean("y"), "missing_values", "sd"),
         ({"n": [5, 4.5]}, mean("y"), "impossible_moments", "n"),
         ({"mean": [1.0, NAN]}, mean("y"), "missing_values", "mean"),
         ({"mean": ["1", "2"]}, mean("y"), "not_numeric", "mean"),
@@ -611,6 +617,8 @@ COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1,
         ({}, ratio("y", "w", name="y"), "unsupported", "metrics"),
         ({}, mean("z"), "unknown_metric", "metric"),
         ({"successes": [1, 6]}, conversion("y"), "impossible_moments", "successes"),
+        ({"successes": [1, None]}, conversion("y"), "missing_values", "successes"),
+        ({"n": [5, 0]}, conversion("y"), "impossible_moments", "successes"),
     ],
 )
 def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
@@ -620,6 +628,97 @@ def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
     assert (caught.value.code, caught.value.field) == (code, field)
     good = (conversion if metric.kind == "conversion" else mean)("y")
     assert Summary.from_stats(pl.DataFrame(held), metrics=[good]).moments
+
+
+@pytest.mark.parametrize("arm", ["c", "t"])
+@pytest.mark.parametrize("values", [[], [4.0]], ids=["nobody", "one unit"])
+@pytest.mark.parametrize("empty", [None, NAN, 0.0])
+def test_a_thin_arm_of_your_own_totals_reads_as_the_same_users_do(arm, values, empty):
+    """One metric is thin in one arm; the other metric keeps its numbers."""
+    held = {"c": [1.0, 0, 1, 1], "t": [0.0, 1, 1, 0]}
+    thin = held | {arm: values}
+    users = [(a, y, x) for a in held for y, x in zip_longest(held[a], thin[a])]
+    users = pl.DataFrame(users, schema=["arm", "y", "x"], orient="row")
+    metrics = [mean("y"), mean("x")]
+    stated = [
+        {
+            "metric": name,
+            "arm": a,
+            "n": len(own),
+            "mean": np.mean(own) if own else empty,
+            "sd": np.std(own, ddof=1) if len(own) > 1 else empty,
+        }
+        for name, arms in (("y", held), ("x", thin))
+        for a, own in arms.items()
+    ]
+    for given in (pl.DataFrame(stated), pd.DataFrame(stated)):
+        found = incr.analyze(Summary.from_stats(given, metrics=metrics), control="c").rows
+        skipped = [mean("y"), mean("x", missing="skip")]
+        want = incr.analyze(users, arm="arm", control="c", metrics=skipped).rows
+        assert [row.reason for row in found] == [row.reason for row in want]
+        assert found[1].reason in ("no_values", "too_few_units")
+        assert found[0].diff_se == pytest.approx(want[0].diff_se)
+
+
+def test_a_conversion_of_nobody_reads_as_one_without_values(tmp_path):
+    table = {"metric": ["y", "y", "x", "x"], "arm": ["c", "t"] * 2, "n": [5, 5, 5, 0]}
+    table = pl.DataFrame(table | {"successes": [1, 2, 3, None]})
+    held = Summary.from_stats(table, metrics=[conversion("y"), conversion("x")])
+    held.save(tmp_path / "sums")
+    for one in (held, incr.load(tmp_path / "sums"), held + held):
+        assert [row.reason for row in incr.analyze(one, control="c").rows] == [None, "no_values"]
+
+
+def test_a_mean_without_its_spread_costs_its_own_rows_alone(tmp_path):
+    table = {"metric": ["y"] * 3, "arm": ["c", "t", "u"], "n": [50] * 3, "mean": [1.0, 2.0, 3.0]}
+    held = Summary.from_stats(pl.DataFrame(table | {"sd": [1.0, None, 1.0]}), metrics=[mean("y")])
+    held.save(tmp_path / "sums")
+    for one in (held, incr.load(tmp_path / "sums"), held + held):
+        t, u = incr.analyze(one, control="c").rows
+        assert (t.reason, t.diff_se, u.reason) == ("unknown_spread", None, None)
+
+
+def test_a_metric_without_any_spread_costs_its_own_rows_alone():
+    table = {"metric": ["y", "y", "x", "x"], "arm": ["c", "t"] * 2, "n": [50] * 4}
+    table = pl.DataFrame(table | {"mean": [1.0, 2.0] * 2, "sd": [None, None, 1.0, 1.0]})
+    held = Summary.from_stats(table, metrics=[mean("y"), mean("x")])
+    y, x = incr.analyze(held, control="c").rows
+    assert (y.reason, x.reason) == ("unknown_spread", None) and x.diff_se
+
+
+def test_the_work_on_totals_grows_no_faster_than_the_metrics():
+    def lines(count):
+        """How many lines of `incr` run: the same on every machine, unlike the time."""
+        metrics = [mean(f"m{i}", cap=9.0 if i % 2 else None) for i in range(count)]
+        stated = [replace(metric, cap=None) for metric in metrics]
+        table = pl.DataFrame([
+            {"metric": one.name, "arm": arm, "n": 50, "mean": 1.0 + (arm == "t"), "sd": 1.0}
+            for one in metrics
+            for arm in "ct"
+        ])  # fmt: skip
+        users = pl.DataFrame(
+            {"arm": ["c", "t"] * 4, **{m.name: [1.0, 2, 3, 4] * 2 for m in metrics}}
+        )
+        summed = incr.summarize(users, metrics=metrics, arm="arm", control="c")
+        ran = 0
+
+        def trace(frame, event, _):
+            nonlocal ran
+            if "incr" not in frame.f_code.co_filename:
+                return None
+            ran += event == "line"
+            return trace
+
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            incr.analyze(Summary.from_stats(table, metrics=stated), control="c")
+            incr.analyze(summed, control="c")
+        finally:
+            sys.settrace(before)
+        return ran
+
+    assert lines(160) < 4.4 * lines(40)
 
 
 OWN = STATS | {"n": [500, 520], "mean": [10.0, 12.0], "sd": [4.0, 4.0]}
@@ -649,9 +748,7 @@ def test_an_arm_you_counted_and_gave_no_row_has_no_value():
     held = Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
     reasons = {row.arm: row.reason for row in incr.analyze(held, control="c").rows}
     assert reasons == {"t": None, "x": "no_values", "z": "no_units"}
-    with pytest.raises(IncrError) as caught:
-        incr.analyze(held, control="x")
-    assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
+    assert {row.reason for row in incr.analyze(held, control="x").rows} == {"no_values", "no_units"}
 
 
 @pytest.mark.parametrize(

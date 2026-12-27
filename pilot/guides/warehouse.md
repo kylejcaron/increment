@@ -1,6 +1,6 @@
 # From a warehouse
 
-You name the table that says who saw what, and the events that say what followed. `incr` sends one query and writes nothing.
+You name the table that says who saw what, and the events that say what followed. `incr` sends one query and writes nothing. For most metrics only totals come back; [some fetch a row per user](#what-is-fetched).
 
 <details>
 <summary>The example: an <code>exposures</code> and a <code>payments</code> table in DuckDB</summary>
@@ -106,3 +106,16 @@ A user whose days are not over is empty in that table, not zero. If there are an
 **Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place.
 
 DuckDB and PostgreSQL are tested. For Snowflake and BigQuery the query was written out and never run. `incr` sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
+
+## What is fetched
+
+| Only totals, whatever the number of users | A row per user, to the memory of your machine |
+|---|---|
+| means, conversions and ratios, also with a cap, `by=`, `cluster=` or a prior | `incr.quantile` and `incr.custom` |
+| one number as covariate, a gap filled with `"mean"` or `"zero"` | several covariates, a category, or `covariate_missing="indicator"` |
+| `incr.Encouragement` | looks (`sequential=`), `incr.Observational` with adjustment or clusters, and a table with a row per user and day (`date=`) |
+
+- **How much.** With three million users in DuckDB a median took 0.4 GB of memory, a mean with two covariates 1.9 GB, a mean with one covariate no more than any total. With 14 million users and twelve covariates it was 15 GB and 14 seconds.
+- **One such metric makes the whole call fetch.** The row then holds the columns of every metric in the call. Ask for it in a call of its own; metrics that are judged together need one call.
+- **To stay with totals,** use one covariate, such as a model's prediction made from the others, or a conversion over a limit in place of a percentile.
+- [Sizing](planning.md) from a warehouse fetches at most 100,000 users; beyond that it asks for totals, but for a percentile, several covariates, clusters and uptake.

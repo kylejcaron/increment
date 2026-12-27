@@ -7,7 +7,7 @@ Section numbers are those of pilot/features/quantile/method.md, or planning/meth
 
 import math
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cache, cached_property, partial
@@ -16,7 +16,7 @@ from typing import ClassVar, NamedTuple, NoReturn
 import numpy as np
 from scipy import special
 
-from incr.cells import REASONS, Cell, Effect, Key, Needs, Reading, Row, Schema, Test
+from incr.cells import REASONS, Cell, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
 from incr.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
 from incr.compare import UNRELIABLE, log_ratio
 from incr.errors import OutOfRange, refuse
@@ -29,6 +29,7 @@ from incr.summary import Summary
 
 RESOLVED = 12  # repeated values within the ranks from which ties no longer move the quantile (§3.3)
 LEAST_P, MOST_P = 1e-300, math.nextafter(1.0, 0.0)  # where the search for a p-value ends (§4.3)
+WIDENED = 1.05  # how much wider than without its ties an interval is noted from
 FEWEST = 20  # analysed units an arm is planned with (planning §2.1)
 LARGEST = 2**40  # analysed units per arm at which the search for a size ends (planning §3.4)
 
@@ -76,6 +77,21 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
     }
     control = samples.pop(reading.control)
     return [_cell(Key(metric.name, arm), control, sample) for arm, sample in samples.items()]
+
+
+def remarks(rows: Iterable[Row]) -> list[Note]:
+    """A note on each row whose interval ties made clearly wider (§3.4)."""
+    notes = []
+    for row in rows:
+        if row.method != "order_statistic" or row.lift is None:
+            continue
+        usual = row.extra["classical_se"]
+        by = row.lift.se / usual if usual else None
+        if by is None or by >= WIDENED:
+            wide = "has a width only" if by is None else f"is {by:.2g} times as wide as usual"
+            text = f"its interval {wide} because many units share the values around the percentile"
+            notes.append(note_on(row.key, "tied_values", text, times=by))
+    return notes
 
 
 # One arm

@@ -556,10 +556,17 @@ def test_a_one_sided_call_names_the_good_side_of_a_primary_that_names_none():
 
 
 def test_the_evidence_of_a_table_worked_by_hand():
-    """Counts 2, 1, 0 at equal shares: E = 2! * (2! * 1!) / 5! * 27 = 0.9."""
+    """Counts 2, 1, 0 at equal shares, for each s of 1, 16, 256, ...: over all shares the evidence is
+    s (s + 3) / m with m = (s + 1) (s + 2); over the share of the first arm alone the same, of the
+    second s (2s + 3) / 2m, and of the third (s + 3) (2s + 3) / 2m.
+    """
     plan = {"c": 5, "t": 5.0, "u": 5}
     found = check_arms(Arms({"c": 2, "t": 1}, shares=plan, scheme="independent"))
-    assert found.log_e_value == close(math.log(0.9))
+    evidence = 0.0
+    for s in (16**at for at in range(7)):
+        first, second, third = s * (s + 3), s * (2 * s + 3) / 2, (s + 3) * (2 * s + 3) / 2
+        evidence += (0.9 * first + 0.1 * (first + second + third) / 3) / (s + 1) / (s + 2) / 7
+    assert found.log_e_value == close(math.log(evidence))
     assert (found.finding, found.p_value) == ("consistent", 1.0)
     assert found.counts == {"c": 2, "t": 1, "u": 0}
     assert found.expected == {arm: close(1 / 3) for arm in "ctu"}

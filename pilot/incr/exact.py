@@ -37,8 +37,10 @@ import numpy as np
 from scipy import special
 from scipy.optimize import brentq
 
+from incr.cells import EXACT_FLOOR
+
 MOST_UNITS = 10**9  # per arm: up to where the sums were checked
-UNSEEN = 1e-9  # the chance, part of every p-value, that the true rates are not among those allowed
+UNSEEN = EXACT_FLOOR  # the chance, part of every p-value, that the true rates are not among those allowed
 STEP = 0.3  # between two rates tried, in standard errors
 ROOM = 1.004  # what the largest chance found is raised by, for what lies between two rates
 NARROW = 0.002  # how near an end is found, in standard errors; it is reported that much outside

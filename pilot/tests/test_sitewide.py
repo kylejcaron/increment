@@ -375,6 +375,15 @@ def test_a_missing_number_has_its_reason(name):
     assert f"{reason}: " in repr(found)
 
 
+def test_totals_without_a_spread_give_the_gain_without_its_error():
+    table = {"metric": ["v"] * 2, "arm": ["a", "b"], "n": [50] * 2, "mean": [4.0, 5.0]}
+    table = pl.DataFrame(table | {"sd": [2.0, None]})
+    held = incr.Summary.from_stats(table, metrics=[incr.mean("v")])
+    (row,) = impact(held, control="a", site_total=3e3).rows
+    assert (row.reason, row.diff_lower) == ("unknown_spread", None)
+    assert row.baseline == pytest.approx(3e3 - 50)
+
+
 def test_only_the_arm_at_fault_goes_without_a_number():
     """The site's sessions under arm b would be below zero; and c's shops are larger than a's."""
     half = UNITS.with_columns(w=pl.when(arm="b").then(pl.col("w") * 0.01).otherwise("w"))

@@ -85,10 +85,22 @@ def test_tied_values_widen_the_interval():
     assert row.classical_se == pytest.approx(math.hypot(math.log(12 / 8) / 2, apart) / Z, rel=1e-9)
 
 
+def test_an_interval_that_ties_made_wider_is_noted_with_how_much():
+    counts = [float(x) for x in range(1, 9) for _ in range(40)]
+    found = analyze(table(counts, counts, c=waits(80)), MEDIAN, incr.mean("spend"))
+    notes = {(note.metric, note.arm): note for note in found.notes if note.code == "tied_values"}
+    wide = {(row.metric, row.arm): row for row in found.rows if row.metric == MEDIAN.name}
+    assert notes.keys() == wide.keys()
+    for key, row in wide.items():
+        assert notes[key].details == {"times": pytest.approx(row.se / row.classical_se)}
+        assert notes[key].details["times"] > 1.05
+
+
 def test_many_repeated_values_around_the_quantile_need_no_allowance():
     fine = [float(x) for x in range(100, 200) for _ in range(3)]
-    row = analyze(table(fine, fine)).rows[0]
-    assert row.se == row.classical_se
+    found = analyze(table(fine, fine))
+    assert found.rows[0].se == found.rows[0].classical_se
+    assert not found.notes
 
 
 # What must not change it

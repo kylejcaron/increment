@@ -13,7 +13,7 @@ from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
 from incr.sample_ratio import check_arms, notes_on
-from incr.segments import skewed_segments, small_groups
+from incr.segments import many_segments, skewed_segments, small_groups
 from incr.spec import Spec, Unsplit, check_names, now
 from incr.summary import Summary
 
@@ -102,6 +102,7 @@ def analyze(  # noqa: PLR0913
             *notes,
             *skewed_segments(rows, reading.skewness, notes),
             *small_groups(rows),
+            *many_segments(rows, spec.by),
         ),
         provenance={
             "release": __version__,
@@ -130,7 +131,8 @@ def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
         # One about the whole result, such as who is compared, comes from each metric alike.
         if note.metric is not None or note not in notes:
             notes.append(note)
-    for kind in {metric.prior.kind: None for metric in spec.metrics if metric.prior is not None}:
+    priors = [metric.prior.kind for metric in spec.metrics if metric.prior is not None]
+    for kind in dict.fromkeys([*(metric.kind for metric in spec.metrics), *priors]):
         remarks = _units.find(kind, "remarks")
         notes += remarks(rows) if remarks else []
     notes += compare.adjusted_notes(reading, rows)

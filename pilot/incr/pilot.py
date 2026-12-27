@@ -18,7 +18,7 @@ from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units
-from incr.cells import Needs, Note, Slice
+from incr.cells import REASONS, Needs, Note, Slice
 from incr.columns import open_table
 from incr.compare import slope
 from incr.errors import refuse
@@ -188,7 +188,9 @@ def _of_sums(
     summary: Summary,
     cubes: Mapping[str, Cubes] = NO_CUBES,
 ) -> dict[str, object]:
-    arms = _by_arm(sums)
+    arms = _by_arm({key: held for key, held in sums.items() if key.metric == metric.name})
+    if math.isnan(arms[control].c2[0][0]):
+        _refuse_pilot(metric, "data", REASONS["unknown_spread"])
     found = _unclustered(metric, control, arms)
     skewness = None if metric.kind == "conversion" else _of_cubes(metric, control, arms, cubes)
     if skewness is not None:

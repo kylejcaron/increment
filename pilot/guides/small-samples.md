@@ -15,10 +15,11 @@ A note under the result names the ratio's and the clusters' cases when they occu
 
 **The exact test keeps its promise at every rate and size.** It is used below about 2,100 conversions per arm (more for a stricter `alpha`), for a lift, a difference and a margin alike. A true null is rejected in at most 5% of experiments and a true effect missed in at most 5%, however few convert. It costs little: 300 against 336 conversions of 2,500 each read 0.127, as with the large-sample test of `incr.mean` on the same column; 3 against 12 of 400 read 0.019, where Fisher's exact test gives 0.034. A rise from 10% to 14% is found in 79% of experiments of 1,000 per arm. For the same power, ordinary experiments need 4 to 7% fewer users than with Fisher's test, and 10 to 36% fewer than with the test of the released package. [Sizing](planning.md) uses the same test.
 
-Three things about it can surprise:
+Four things about it can surprise:
 
 - **Another `alpha` can take a finding away, also a looser one.** 12 against 22 of 60 is a finding at 0.05 and none at 0.06, because each level has its own best interval. Choose `alpha` before you look, and keep it.
 - **A `p_value` that equals `alpha`, with `inconclusive`:** 13 against 22 of 40 reads 0.050. The p-value by itself would be 0.048, but the interval of the lift still holds zero. A finding needs both, so the larger number is shown.
+- **A `p_value` of 2e-09 is as low as it goes,** or 1e-09 for one side: read it as "at most". The test allows a chance of one in a billion that the true rates lie outside those it tried. Where several results are judged together (arms, primaries, segments), large counts are tested exactly as well, so a p-value of 1e-107 then shows as 2e-09, and a line under the result says so. It is the same finding.
 - **The lift can leave out zero where the difference just holds it,** in very few experiments. The row is decided on the scale it names.
 
 **Nobody in control converts,** as with a button that only the treatment has. Then there is no lift. The row shows the difference and is tested on it: 0 against 9 of 200 reads 2.0 to 8.4 points, p = 0.002. Only with `margin_lift=` it is tested on the lift, and shows the lowest lift that the counts allow.
@@ -46,4 +47,4 @@ revenue  treatment  16.8324  16.5517    -0.0167  -0.0508       0.0180        lif
 note: revenue treatment: with 30 clusters in both arms, intervals can be too narrow
 ```
 
-With fewer than 40 clusters a note says that intervals can be too narrow. A stricter level needs more of them: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so. Without `cluster=`, a thousand customers of ten stores count as a thousand answers, and chance differences between stores look like effects.
+With fewer than 40 clusters a note says that intervals can be too narrow. A stricter level needs more of them: with two treatment arms, two primaries and 25 unequal clusters in each arm, some primary was found in 6.1% of experiments without an effect, not 5%, and no note says so. Without `cluster=`, a thousand customers of ten stores count as a thousand answers, and chance differences between stores look like effects. No note can tell: the data does not show how users were assigned. In a mailing experiment on whole households the p-value went from 8e-127 to 5e-230 without it.

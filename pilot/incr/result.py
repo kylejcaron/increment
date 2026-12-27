@@ -216,6 +216,12 @@ class Result:
             found.append(f"arm sizes: {self.sample_ratio.said}")
         if self.loaded:
             found.append(f"plan: {self._planned()}")
+        if any(row.method == "exact" and _at_floor(row.p_value) for row in self.rows):
+            two, one = (f"{sides * cells.EXACT_FLOOR:.0e}" for sides in (2, 1))
+            found.append(
+                f"p_value: {two} (one-sided: {one}) is the least the exact test tells; "
+                "read it as at most that"
+            )
         means = cells.DECISION_REASONS | cells.REASONS  # a statistic of your own has its own words
         found += [f"{code}: {means[code]}" for code in dict.fromkeys(said) if code in means]
         return [*found, *map(str, self.notes)]
@@ -259,6 +265,10 @@ class Result:
         remarks = "".join(f"<p>{escape(line)}</p>" for line in self._remarks())
         table = f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
         return table + remarks
+
+
+def _at_floor(p_value: float | None) -> bool:
+    return p_value is not None and p_value < 2.01 * cells.EXACT_FLOOR
 
 
 def _minute(moment: str) -> str:

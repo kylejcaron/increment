@@ -267,6 +267,17 @@ def test_segments_with_fewer_than_fifty_units_in_an_arm_are_noted(sizes):
     assert noted("small_days", watched) and not noted("small_segments", watched)
 
 
+def test_a_column_whose_values_are_no_groups_is_noted():
+    def told(by):
+        return noted("many_segments", analyze(USERS.with_columns(country=by), ALONE))
+
+    row = pl.col("user")
+    (note,) = told(pl.when(row < 300).then(-1).otherwise(row))
+    segments = len(USERS) - 300 + 1
+    assert note.details == {"segments": segments, "with_numbers": 1} and segments > 100
+    assert not told(row % 101) and not told(row % 3)
+
+
 def test_a_note_does_not_list_very_many_segments():
     many = USERS.with_columns(country=pl.col("user") // 12)
     (note,) = noted("small_segments", analyze(many, ALONE))

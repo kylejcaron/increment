@@ -28,6 +28,8 @@ purchased  treatment  0.6992   0.7142     0.0214  0.0033        0.0398        li
 
 `enrolled` is how many users each arm was given, also those without a value: without it the arm sizes cannot be checked, and nothing can `pass`.
 
+**A thin total costs its own row only.** An arm with `n` of 0 or 1 gives a row without numbers and the reason `no_values` or `too_few_units`; leave its `mean` and `sd` empty. An arm of more users with an empty `sd` gives `unknown_spread`; only a table without any `sd` is refused. What cannot be is refused: an `sd` below zero, more `successes` than `n`, a count that is not whole.
+
 **Reduce once, read often.** `incr.summarize` keeps only totals, so the users can go. It serves the overall reading and each split you name:
 
 ```python

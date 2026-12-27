@@ -153,6 +153,8 @@ def fault(key: Key, kind: str, control: Moments | None, treatment: Moments | Non
         return "too_few_units" if lone else "no_values"
     if least < 2:
         return "too_few_units"
+    if math.isnan(control.c2[0][0]) or math.isnan(treatment.c2[0][0]):
+        return "unknown_spread"  # only totals of your own can leave it out
     return _denominator_fault(control, treatment) if kind == "ratio" else None
 
 
