@@ -286,6 +286,31 @@ def test_a_finished_rollout_whose_share_moved_blocks_though_its_total_fits(libra
     assert alone.sample_ratio.finding == "consistent" and not alone.notes
 
 
+@pytest.mark.integration
+def test_whatever_returns_the_arm_sizes_says_what_a_rollout_did_to_them():
+    """The same notes, once, from the gain of the whole site and from a rule for whom to treat."""
+    ramp = RAMP.with_columns(age=20 + pl.col("unit") % 11)
+    stored = connect().create_table("ramp", ramp.to_arrow())
+    seconds = ramp.with_columns(day=pl.col("day").cast(pl.Datetime).dt.epoch("s"))
+    for data, code in (
+        (ramp, "arms_off_plan"),
+        (stored, "arms_off_plan"),
+        (seconds, "entry_not_dated"),
+    ):
+        whole = incr.analyze(data, STAGED)
+        wanted = [note for note in whole.notes if note.code == code]
+        assert len(wanted) == 1
+        for asked in (data, incr.summarize(data, STAGED)):
+            found = incr.sitewide.impact(asked, STAGED, site_total=1e6)
+            assert [note for note in found.notes if note.code == code] == wanted
+        found = incr.sitewide.impact(whole, site_total=1e6)
+        assert [note for note in found.notes if note.code == code] == wanted
+        rule = incr.targeting.fit(data, STAGED, vary_by=["age"])
+        assert [note for note in rule.notes if note.code == code] == wanted
+    sound = incr.sitewide.impact(RAMP, STAGED.replace(exposed=None), site_total=1e6)
+    assert not {"arms_off_plan", "entry_not_dated"} & {note.code for note in sound.notes}
+
+
 def test_every_view_of_one_rollout_says_the_same():
     whole = incr.analyze(RAMP, STAGED).sample_ratio
     last = health.by_day(RAMP, STAGED).rows[-1]

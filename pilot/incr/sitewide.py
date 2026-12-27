@@ -24,7 +24,7 @@ from incr.moments import Moments, covariance, exact_mean
 from incr.numerics import interval, leftover, root
 from incr.reading import read, source_of
 from incr.result import Result, ResultRow
-from incr.sample_ratio import SampleRatio, check_arms
+from incr.sample_ratio import SampleRatio, check_arms, notes_on
 from incr.spec import Given, Spec
 from incr.summary import Summary
 from incr.tables import aligned, as_frame, as_text
@@ -214,7 +214,7 @@ def impact(
     else:
         totals = _given(site_total, asked)
         reading = read(data, spec)
-    return _answer(asked, _of_reading(reading, asked), totals, days, spec.alpha)
+    return _answer(asked, _of_reading(reading, asked, spec.exposed), totals, days, spec.alpha)
 
 
 # What is asked
@@ -337,7 +337,7 @@ class _Found(NamedTuple):
     backend: str | None
 
 
-def _of_reading(reading: Reading, metric: Metric) -> _Found:
+def _of_reading(reading: Reading, metric: Metric, exposed: str | None) -> _Found:
     enrolled, clustered = reading.arms, reading.arms.clusters is not None
     if reading.trigger is not None:  # whatever the scheme, as in `incr.health`
         enrolled = replace(reading.trigger.arms, scheme="independent")
@@ -345,6 +345,7 @@ def _of_reading(reading: Reading, metric: Metric) -> _Found:
     notes = _told(reading.notes, metric) + _left_out(metric, arms, enrolled)
     triggered = reading.trigger is not None
     sizes = check_arms(enrolled)
+    notes += notes_on(sizes, enrolled, exposed)
     return _Found(reading.control, arms, clustered, triggered, sizes, tuple(notes), reading.backend)
 
 

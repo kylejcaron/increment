@@ -5,11 +5,9 @@ warehouse reads itself goes to its unit. Section numbers are those of
 pilot/features/plain/method.md.
 """
 
-import math
 from collections import Counter
-from collections.abc import Container, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from fractions import Fraction
 from functools import partial
 
 import numpy as np
@@ -17,20 +15,27 @@ from narwhals.dependencies import is_ibis_table
 from scipy import special
 
 from incr import _units
-from incr.cells import SIZE, Arms, Needs, Note, Reading, Slice, Trigger
+from incr.cells import Arms, Needs, Note, Reading, Slice, Trigger
 from incr.columns import holds, open_table, spelling_route
 from incr.design import in_order
 from incr.errors import refuse
 from incr.metrics import Metric, written
-from incr.moments import Moments, covariance, exact_mean, spread
-from incr.numerics import rounded
+from incr.moments import Moments
 from incr.segments import MISSING, Split, split_by
 from incr.spec import Spec
-from incr.summary import PER_UNIT, Summary, refuse_summed, summable, summed_as, units_of, uptake_of
+from incr.summary import (
+    PER_UNIT,
+    Summary,
+    refuse_summed,
+    single_precision,
+    summable,
+    summed_as,
+    units_of,
+    uptake_of,
+)
 from incr.table_checks import as_spelled, check_table, known_arms, known_control
 from incr.unit_table import NO_NEEDS, UnitTable
 
-SINGLE = 2**30  # how much coarser floats of 32 bits are, twice: a total of a few adds up more
 DIFFERS = 0.001
 # p-value below which what differs by arm is noted: missing values, segments (§10.3)
 LEAST = 5  # units expected in a cell from which a chi-square is trusted
@@ -373,53 +378,11 @@ def _notes(
     return tuple(notes)
 
 
-def single_precision(
-    metrics: Iterable[Metric],
-    sums: Mapping[Slice, Moments],
-    single: Container[str],
-    by: str | None = None,
-    trend: str | None = None,
-) -> list[Note]:
-    """A note on each metric whose spread is no more than the rounding of `single`, its columns that
-    hold floats of 32 bits: of a ratio, what is left beside its rate; with a covariate, beside that.
-    `sums` are those of an analysis with this `by` and `trend`, and the note is on it alone.
-    """
-    found = []
-    for metric in metrics:
-        columns = [name for name in metric.columns if name in single]
-        held = (one for key, one in sums.items() if key.metric == metric.name and one.n > 1)
-        if columns and any(_is_rounding(metric, one) for one in held):
-            message = (
-                f"{', '.join(map(repr, columns))} hold floats of 32 bits, about seven digits, "
-            )
-            message += "and the spread that is tested is as small as their rounding"
-            details = {"columns": columns, "by": by, "trend": trend}
-            found.append(Note("single_precision", message, metric.name, details=details))
-    return found
-
-
 def _is_shown(note: Note, spec: Spec) -> bool:
     """Whether a summary's note is on what this analysis shows, and not on another split of it."""
     shown = {"by": spec.by, "trend": spec.trend}
     said = {name: note.details.get(name) for name in shown}
     return note.code != "single_precision" or said == shown
-
-
-def _is_rounding(metric: Metric, sums: Moments) -> bool:
-    """Whether an arm's spread is some that values of 32 bits have by their rounding alone."""
-    weights = [(0, Fraction(1))]
-    if metric.kind == "ratio" or SIZE in sums.names:
-        below = exact_mean(sums, 1)
-        weights += [(1, -exact_mean(sums) / below)] if below else []
-    if len(metric.covariates) == 1 and metric.covariates[0] in sums.names:
-        x = sums.names.index(metric.covariates[0])
-        square = covariance(sums, x, x)
-        if square and math.isfinite(square):
-            moved = sum(by * Fraction(covariance(sums, j, x)) for j, by in weights)
-            weights.append((x, -moved / Fraction(square)))
-    left = spread(sums, weights)
-    level = sum(abs(by * exact_mean(sums, j)) for j, by in weights)
-    return 0 < left <= rounded(SINGLE * level)
 
 
 def told_once(notes: Iterable[Note], *, clustered: bool) -> tuple[Note, ...]:

@@ -5,9 +5,10 @@ Section numbers are those of pilot/features/plain/method.md.
 
 import math
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from decimal import Decimal
+from fractions import Fraction
 from functools import reduce
 from itertools import product
 from numbers import Integral, Real
@@ -19,7 +20,8 @@ from incr.columns import RESERVED, as_values, open_table
 from incr.design import in_order, label
 from incr.errors import IncrError, listed, refuse, to_float
 from incr.metrics import Metric, as_call, written
-from incr.moments import Moments, bernoulli
+from incr.moments import Moments, bernoulli, covariance, exact_mean, spread
+from incr.numerics import rounded
 from incr.result import as_plain, from_plain
 from incr.sample_ratio import REASONS
 from incr.spec import TRENDS, Spec, unreadable, write_file
@@ -27,6 +29,7 @@ from incr.spec import TRENDS, Spec, unreadable, write_file
 STATS = ("metric", "arm", "n", "mean", "sd", "successes")  # the columns `from_stats` reads
 JUDGED = ("name", "role", "better", "margin_lift", "margin_diff", "method", "prior")
 # the options of a metric that change how it is judged and none of its sums
+SINGLE = 2**30  # how much coarser floats of 32 bits are, twice: a total of a few adds up more
 PER_UNIT = {
     "reason": "it needs a value of every unit, and a summary holds sums per arm",
     "route": "incr.analyze(<the table>, ...)",
@@ -148,7 +151,16 @@ class Summary:
         control = self.control if self.control == other.control else None
         found = {"arms": arms, "moments": found, "splits": splits, "fills": fills}
         found["segment_arms"] = _added(self.segment_arms, other.segment_arms)
-        return replace(self, control=control, **found)
+        # The only notes that parts without days have: judged again, on the columns that either names.
+        said = [note for note in (*self.notes, *other.notes) if note.code == "single_precision"]
+        single = {name for note in said for name in note.details["columns"]}
+        held = {None: found["moments"], **splits}
+        notes = [
+            note
+            for by, sums in held.items()
+            for note in single_precision(self.metrics, sums, single, by)
+        ]
+        return replace(self, control=control, notes=tuple(notes), **found)
 
     def __eq__(self, other: object) -> bool:
         """By what it holds; a sum that is not a number, of a covariate with a gap, equals another."""
@@ -176,6 +188,48 @@ class Summary:
         parts += [listed(sizes, "arms"), *(f"also by {by}" for by in self.splits)]
         parts += [f"also {trend} by day" for trend in dict.fromkeys(one for one, _ in self.trends)]
         return f"Summary({'; '.join(parts)})"
+
+
+def single_precision(
+    metrics: Iterable[Metric],
+    sums: Mapping[Slice, Moments],
+    single: Container[str],
+    by: str | None = None,
+    trend: str | None = None,
+) -> list[Note]:
+    """A note on each metric whose spread is no more than the rounding of `single`, its columns that
+    hold floats of 32 bits: of a ratio, what is left beside its rate; with a covariate, beside that.
+    `sums` are those of an analysis with this `by` and `trend`, and the note is on it alone.
+    """
+    found = []
+    for metric in metrics:
+        columns = [name for name in metric.columns if name in single]
+        held = (one for key, one in sums.items() if key.metric == metric.name and one.n > 1)
+        if columns and any(_is_rounding(metric, one) for one in held):
+            message = (
+                f"{', '.join(map(repr, columns))} hold floats of 32 bits, about seven digits, "
+            )
+            message += "and the spread that is tested is as small as their rounding"
+            details = {"columns": columns, "by": by, "trend": trend}
+            found.append(Note("single_precision", message, metric.name, details=details))
+    return found
+
+
+def _is_rounding(metric: Metric, sums: Moments) -> bool:
+    """Whether an arm's spread is some that values of 32 bits have by their rounding alone."""
+    weights = [(0, Fraction(1))]
+    if metric.kind == "ratio" or SIZE in sums.names:
+        below = exact_mean(sums, 1)
+        weights += [(1, -exact_mean(sums) / below)] if below else []
+    if len(metric.covariates) == 1 and metric.covariates[0] in sums.names:
+        x = sums.names.index(metric.covariates[0])
+        square = covariance(sums, x, x)
+        if square and math.isfinite(square):
+            moved = sum(by * Fraction(covariance(sums, j, x)) for j, by in weights)
+            weights.append((x, -moved / Fraction(square)))
+    left = spread(sums, weights)
+    level = sum(abs(by * exact_mean(sums, j)) for j, by in weights)
+    return 0 < left <= rounded(SINGLE * level)
 
 
 def _merged(one: Mapping[Slice, Moments], other: Mapping[Slice, Moments]) -> dict[Slice, Moments]:

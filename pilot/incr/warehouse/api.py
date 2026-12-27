@@ -23,11 +23,11 @@ from incr.design import label
 from incr.errors import SHOWN, hidden, refuse
 from incr.metrics import Metric, written
 from incr.reading import read as read_table
-from incr.reading import single_precision, split_arms, told_once, triggered
+from incr.reading import split_arms, told_once, triggered
 from incr.segments import split_by
 from incr.spec import Spec
 from incr.stored import EXPOSED_DAY, TAKEN_DAY, check_table, connection, name_of, union
-from incr.summary import PER_UNIT, Summary, refuse_summed, uptake_of
+from incr.summary import PER_UNIT, Summary, refuse_summed, single_precision, uptake_of
 from incr.table_checks import (
     check_copied,
     check_uptake_days,
