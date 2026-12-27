@@ -143,7 +143,8 @@ _OBSERVED_RATE_UNKNOWN = WarningSpec(
         )
         + ". Sizes planned from this baseline count units with a value, not assigned units: plan "
         "from the pilot's own rows or definitions, or set the share of assigned units that will "
-        "have a value with baseline.model_copy(update={'observed_rate': <share>})"
+        "have a value with "
+        "Baseline.model_validate({**baseline.model_dump(), 'observed_rate': <share>})"
     ),
 )
 

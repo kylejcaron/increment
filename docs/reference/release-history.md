@@ -31,6 +31,8 @@ instructions for the current API.
   a value as `Baseline.observed_rate`, and every solver uses it. Plan such experiments again;
   plans from pilots without missing values are unchanged. An earlier version drops this field from
   a saved baseline without a warning: plan with the version that saved it.
+- `planning_baseline` refuses a quantile of a clustered pilot (`arm.metric.quantile_cluster`), as
+  its readout does. The plan it gave before ignored the clusters.
 - `increment[demo]` requires DuckDB below 2: with DuckDB 2 and Ibis 12, SQL definitions fail with
   an `AttributeError`.
 
