@@ -42,6 +42,7 @@ REASONS = {
     "no_values": "an arm enrolled units and none has a value of this metric",
     "no_units": "no unit of the arm is here",
     "too_few_units": "an arm has too few units or clusters with a value, or a part of it has",
+    "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "weak_denominator": "a ratio's denominator is too close to zero for its noise",
     "zero_denominator": "an arm's mean denominator is zero",
     "nonpositive_denominator": "an arm's mean denominator is below zero",
@@ -75,8 +76,8 @@ REASONS = {
     "trusted",
 }
 # A cell with one of these, known from the number of units alone, was never a hypothesis: it is in
-# no family and is not counted when a level is split. "too_few_units" is so only by segment; in rows
-# that are not split, a selection with such a member is refused as `incomplete_family`.
+# no family and is not counted when a level is split. "too_few_units" is so only by segment: in rows
+# that are not split it stays, as one that is surely not selected.
 NEVER_MEMBER = frozenset({"no_units", "too_few_units"})
 # A row without a p-value for one of these stays among the metrics selected together, as one that
 # is surely not selected; for any other reason the selection itself is refused.
@@ -84,8 +85,10 @@ NEVER_SELECTED = frozenset(
     {"nonpositive_mean", "zero_variance", "unreliable_lift", "zero_relative_variance", "no_values"}
     | {"missing_covariate", "constant_covariate", "redundant_covariates", "rare_category"}
     | {"too_many_covariates", "high_leverage", "too_few_for_quantile", "nonpositive_quantile"}
-    | {"not_representable"}
+    | {"not_representable", "too_few_units", "unknown_spread"}
 )
+
+EXACT_FLOOR = 1e-9  # the least one-sided p-value of the exact test itself, whatever the counts
 
 # What gave a row its p-value, or its interval when there is none: the words of `Row.method`.
 METHODS = {
@@ -129,6 +132,7 @@ NOTES = {
     "skewed_segments": "skewed values: segments without an effect are reported too often",
     "small_segments": "a segment has few units in an arm",
     "small_days": "a day has few units in an arm",
+    "many_segments": "so many segments that most have no numbers",
     "few_units_posterior": "a posterior from so few units can be too sure",
     "window_not_over": "many units entered too late for their window to be over",
     "table_starts_late": "units entered before the table's first day, and those days count as 0",
@@ -164,6 +168,7 @@ NOTES = {
     "skewed_for_looks": "skewed values in unequal arms: a look compares a part of the larger arm",
     "arms_off_plan": "the arms do not have, or once did not have, the planned shares",
     "entry_not_dated": "the arm sizes were checked in all, as no day of entry could be read",
+    "tied_values": "repeated values make a percentile's interval wider than usual",
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
     "late_not_sequential": "a look gives no effect on takers",
     "equal_segments": "every segment has the same estimate",

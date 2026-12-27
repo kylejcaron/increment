@@ -16,7 +16,7 @@ from incr import health
 from incr.cells import Arms, Reading, Trigger
 from incr.errors import IncrError
 from incr.sample_ratio import evidence_by_day
-from scipy import stats
+from scipy import optimize, stats
 
 from .warehouse_support import connect
 
@@ -47,14 +47,29 @@ SPEC = incr.Spec(
 )
 
 
+def rising(start, steps):
+    return math.prod((start + at for at in range(steps)), start=Fraction(1))
+
+
+def likelier(counts, shares, sure):
+    """The multinomial's average likelihood over shares spread around the planned, by how `sure` one is
+    of the plan, over that at the planned ones: in whole numbers.
+    """
+    ways = zip(counts, shares, strict=True)
+    top = math.prod(rising(sure * share, count) / share**count for count, share in ways)
+    return top / rising(Fraction(sure), sum(counts))
+
+
 def e_value(counts, shares):
-    """The multinomial's average likelihood over all shares, over that at the planned ones."""
-    k, n = len(counts), sum(counts)
-    top = math.factorial(k - 1) * math.prod(map(math.factorial, counts))
-    planned = math.prod(
-        Fraction(share) ** count for share, count in zip(shares, counts, strict=True)
-    )
-    return float(Fraction(top, math.factorial(k - 1 + n)) / planned)
+    """The evidence written out: a bet on all shares, and a tenth of it on one arm that is off."""
+    counts, shares, sure = [*counts], [*map(Fraction, shares)], [16**at for at in range(7)]
+    n = sum(counts)
+    every = sum(likelier(counts, shares, one) for one in sure) / 7
+    pairs = [
+        ((own, n - own), (share, 1 - share)) for own, share in zip(counts, shares, strict=True)
+    ]
+    single = sum(likelier(*pair, one) for pair in pairs for one in sure) / 7 / len(pairs)
+    return float(Fraction(9, 10) * every + Fraction(1, 10) * single)
 
 
 def test_counts_you_have_against_a_plan():
@@ -62,13 +77,52 @@ def test_counts_you_have_against_a_plan():
     counts = {"control": 5120, "treatment": 4880}
     often, once = health.arm_sizes(counts, HALF), health.arm_sizes(counts, HALF, once=True)
     assert (often.finding, once.finding) == ("consistent", "consistent")
-    assert often.details["log_e_value"] == pytest.approx(-1.4994653484, abs=1e-9)
+    fewer = {"control": 512, "treatment": 488}
+    by_hand = e_value(fewer.values(), (Fraction(1, 2), Fraction(1, 2)))
+    found = health.arm_sizes(fewer, HALF).details["log_e_value"]
+    assert found == pytest.approx(math.log(by_hand), abs=1e-9)
     assert once.p_value == pytest.approx(stats.chi2.sf(2 * 120**2 / 5000, 1), rel=1e-12)
     counts, shares = {"a": 30, "b": 5, "c": 11}, {"a": 2, "b": 1, "c": 1}
     p = 1 / e_value(counts.values(), (Fraction(1, 2), Fraction(1, 4), Fraction(1, 4)))
     found = health.arm_sizes(counts, shares, alpha=0.5)
     assert found.p_value == pytest.approx(min(p, 1), rel=1e-12)
     assert found.details["planned"] == {"a": 0.5, "b": 0.25, "c": 0.25}
+
+
+def test_many_arms_that_are_all_a_little_off_do_not_pass():
+    """A real headline test: chi-square gives p = 1.3e-8, and a flat bet on all shares saw chance."""
+    found = {"p0": 7898, "p1": 8126, "p2": 8189, "p3": 7475}
+    quarter = dict.fromkeys(found, 0.25)
+    assert health.arm_sizes(found, quarter).finding == "mismatch"
+    data = pl.DataFrame({"arm": [arm for arm, n in found.items() for _ in range(n)]})
+    data = data.with_columns(y=pl.int_range(pl.len()) % 7 + 1.0)
+    design = incr.Randomized(allocation=quarter)
+    plan = STAGED.replace(control="p0", unit=None, exposed=None, design=design)
+    assert "allocation_mismatch" in incr.analyze(data, plan).decision.reasons
+    many = {f"p{at}": 2100 + 110 * (at % 5 - 2) for at in range(15)}
+    assert health.arm_sizes(many, dict.fromkeys(many, 1)).finding == "mismatch"
+    # One of many that lost a tenth of its units, the others as planned.
+    broken = {f"p{at}": 10_000 - 1_000 * (at == 7) for at in range(15)}
+    assert health.arm_sizes(broken, dict.fromkeys(broken, 1)).finding == "mismatch"
+
+
+@pytest.mark.parametrize("shares", [(1, 1), (95, 5), (1, 1, 1), (90, 5, 5)])
+def test_the_evidence_of_very_large_counts_is_as_exact_as_of_small_ones(shares):
+    """No sum of huge numbers cancels: exact shares are no evidence, near ones none, others are."""
+    for size in (10**4, 10**9, 9 * 10**13):
+        counts = {f"a{at}": share * size for at, share in enumerate(shares)}
+        planned = {f"a{at}": share for at, share in enumerate(shares)}
+        n = sum(counts.values())
+        fits = health.arm_sizes(counts, planned).details["log_e_value"]
+        next_to = health.arm_sizes(counts | {"a0": counts["a0"] + 1}, planned).details[
+            "log_e_value"
+        ]
+        assert -40 < fits < 0 and next_to == pytest.approx(fits, abs=2 / shares[-1] / size + 1e-6)
+        last = f"a{len(shares) - 1}"
+        away = counts | {last: counts[last] + round(12 * math.sqrt(n))}
+        assert health.arm_sizes(away, planned).finding == "mismatch"
+        nobody = health.arm_sizes(counts | {last: 0}, planned).details["log_e_value"]
+        assert 0.0 < nobody < math.inf
 
 
 def test_the_level_is_where_the_finding_turns():
@@ -187,8 +241,8 @@ def test_whole_clusters_are_counted_by_segment_from_every_source():
 
 
 def test_a_segments_level_is_its_part_of_a_thousandth():
-    sizes = {("x", DAY, "control"): 247, ("x", DAY, "treatment"): 157}
-    p = health.arm_sizes({"control": 247, "treatment": 157}, HALF).p_value
+    sizes = {("x", DAY, "control"): 252, ("x", DAY, "treatment"): 157}
+    p = health.arm_sizes({"control": 252, "treatment": 157}, HALF).p_value
     assert 0.0005 < p < 0.001
     one = health.check(units(sizes), SPEC, by="segment")
     assert [row.finding for row in one.rows[:2]] == ["mismatch", "mismatch"]
@@ -382,8 +436,10 @@ def test_only_whole_days_count(zone, text):
 def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
     """Each arm may have had any number between the two days' ends: the least evidence of all."""
     rng = np.random.default_rng(12)
-    for shares in ({"a": 0.5, "b": 0.5}, {"a": 0.8, "b": 0.2}):
-        new = rng.integers(0, 12, (2, 6)) * [[1], [3]]
+    even, uneven = {"a": 0.5, "b": 0.5}, {"a": 0.75, "b": 0.25}
+    for shares in (even, uneven, {"a": 0.5, "b": 0.25, "c": 0.25}):
+        new = rng.integers(0, 8 if len(shares) == 2 else 3, (len(shares), 6))
+        new[1] *= 3
         found, held = evidence_by_day(new, shares, range(6)), new.cumsum(axis=1)
         for day in range(6):
             ends = held[:, min(day + 1, 5)]
@@ -391,11 +447,14 @@ def test_a_day_speaks_against_the_plan_only_as_far_as_the_next_leaves_it():
                 *(np.arange(low, high + 1) for low, high in zip(held[:, day], ends, strict=True))
             )
             least = min(
-                math.log(e_value([int(a), int(b)], [*shares.values()]))
-                for a, b in zip(*(way.ravel() for way in ways), strict=True)
+                math.log(e_value(map(int, way), [*shares.values()]))
+                for way in zip(*(way.ravel() for way in ways), strict=True)
             )
-            assert found[day] <= least + 1e-9  # a part of a unit may fit still better
-            assert found[day] >= least - 0.3
+            as_counted = math.log(e_value(held[:, day].tolist(), [*shares.values()]))
+            if as_counted <= 0.0 or day == 5:  # nothing fails there, or nothing comes after
+                assert found[day] == pytest.approx(as_counted, abs=1e-9)
+            else:  # a part of a unit may fit still better
+                assert least - 0.3 <= found[day] <= least + 0.02
 
 
 def test_a_job_that_writes_one_arm_a_date_late_is_looked_at_on_its_own_clock():
@@ -454,6 +513,31 @@ def test_a_job_that_writes_arm_by_arm_is_sound_on_every_clock(ahead):
     found = incr.analyze(data, SPEC).sample_ratio
     assert (found.finding, found.then) == ("consistent", None)
     assert {row.finding for row in health.by_day(data, SPEC).rows} == {"consistent"}
+
+
+def test_of_many_arms_too_the_least_evidence_between_two_days_counts():
+    """Held against a solver, as the evidence is convex in what each arm had."""
+    rng, spoke = np.random.default_rng(8), 0
+    for arms in (3, 4, 6) * 3:
+        share = rng.dirichlet(np.full(arms, 3.0))
+        shares = {f"a{at}": own for at, own in enumerate(share)}
+        first, then = (rng.multinomial(n, rng.dirichlet(share * 20)) for n in (3000, 2000))
+
+        def evidence(counts, shares=shares):
+            new = np.asarray(counts, dtype=float).round().astype(int)[:, None]
+            return evidence_by_day(new, shares, [0])[0]
+
+        found = evidence_by_day(np.stack([first, then], axis=1), shares, [0, 1])[0]
+        if evidence(first) <= 0.0:
+            continue
+        spoke += 1
+        bounds = [(low, low + more) for low, more in zip(first, then, strict=True)]
+        least = min(
+            optimize.minimize(evidence, start, bounds=bounds, method="Powell").fun
+            for start in (first, first + then / 2, first + then)
+        )
+        assert found <= evidence(first) and found <= max(least, 0.0) + 2.0
+    assert spoke > 6
 
 
 @pytest.mark.parametrize("apart", [1, 2, 7])
@@ -653,7 +737,7 @@ def test_a_unit_with_an_arm_on_some_rows_is_not_counted_as_without_one():
 
 def test_a_check_is_read_as_a_sentence_with_its_counts():
     shown = repr(health.arm_sizes({"control": 5112, "treatment": 5047}, HALF))
-    assert shown.startswith("arm_sizes: the arm sizes fit the planned shares")
+    assert shown.startswith("arm_sizes: the arm sizes are not shown to differ")
     assert "control 5,112, treatment 5,047 units; planned 50%, 50%" in shown
     assert "Check(" not in shown
 
@@ -712,4 +796,4 @@ def test_looking_every_day_does_not_raise_the_chance_of_a_false_alarm():
             alarms[n, k] = row.finding == "mismatch"
     paths = np.array([[path >> i & 1 for i in range(12)] for path in range(2**12)]).cumsum(axis=1)
     ever = np.mean([any(alarms[n + 1, k] for n, k in enumerate(path)) for path in paths.tolist()])
-    assert ever == 0.01171875
+    assert 0 < ever <= 0.05

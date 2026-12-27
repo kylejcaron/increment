@@ -652,6 +652,19 @@ def test_a_baseline_from_an_experiment_is_its_control_arm(pilot):
     from_sums = Baseline.from_data(summary, metric, **arms)  # which do not say how skewed units are
     assert from_sums.skewness is None
     assert replace(from_sums, pilot=None) == replace(found, pilot=None, skewness=None)
+    every = [metric, incr.mean("x", name="another")]  # whose sums the summary holds beside its own
+    both = incr.summarize(pilot, metrics=every, **arms)
+    assert Baseline.from_data(both, metric, **arms) == from_sums
+
+
+def test_a_baseline_from_your_own_totals_needs_the_spread_of_control():
+    table = {"metric": ["y"] * 2, "arm": ["c", "t"], "n": [50] * 2, "mean": [4.0, 5.0]}
+    table = pl.DataFrame(table | {"sd": [2.0, None]})
+    held = incr.Summary.from_stats(table, metrics=[incr.mean("y")])
+    assert Baseline.from_data(held, incr.mean("y"), control="c").average == 4.0
+    with pytest.raises(IncrError) as caught:
+        Baseline.from_data(held, incr.mean("y"), control="t")
+    assert (caught.value.code, caught.value.field) == ("out_of_range", "data")
 
 
 @pytest.mark.parametrize(

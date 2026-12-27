@@ -97,7 +97,7 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     # of a source with events -> (Reading, {column: the whole site's total}, (first day, last day))
     "site": ("data", "spec"),
     "add": ("row", "metric", "test"),  # -> extra columns, name to value
-    "remarks": ("rows",),  # of a unit with `add` -> notes on the rows it added to
+    "remarks": ("rows",),  # -> notes on the finished rows: all of the call, not only its own
     # -> (list[Row], notes, state, sizes): the state is plain data, kept on `Result.look`; `sizes`
     # is the check of the arm sizes at this look, and returned the worst so far. `freeze` names
     # the metrics read from now on, only on the units that `previous` held.

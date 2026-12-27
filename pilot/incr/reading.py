@@ -203,12 +203,11 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         route = f"incr.summarize(<the table>, ..., {design})"
         reason = "the summary was made without this uptake"
         refuse("conflicting_option", field="uptake", value=value, route=route, reason=reason)
-    metrics = tuple(_held(summary, metric) for metric in spec.metrics or summary.metrics)
+    metrics = _held(summary, spec.metrics or summary.metrics)
     arms, control = _arms(summary.arms, spec, control)
     for metric in metrics:
         # Rows always give an arm its sums; a table of your own may lack control's.
-        of_control = summary.moments.get(Slice(metric.name, control))
-        if of_control is None or not (of_control.n or summary.columns):
+        if Slice(metric.name, control) not in summary.moments:
             reason = f"it has no row of {metric.name!r} for control"
             route = "stats=<the table with a row for control under every metric>"
             refuse("too_few_arms", field="control", value=control, route=route, reason=reason)
@@ -276,22 +275,24 @@ def triggered(trigger: Trigger | None, planned: Arms) -> Trigger | None:
     return replace(trigger, arms=replace(trigger.arms, shares=planned.shares))
 
 
-def _held(summary: Summary, metric: Metric) -> Metric:
-    """The metric as the analysis declares it, refused when its sums are not here."""
-    own = {held.name: held for held in summary.metrics}.get(metric.name)
-    if own is None or summed_as(own) != summed_as(metric):
-        names = tuple(held.name for held in summary.metrics)
+def _held(summary: Summary, metrics: tuple[Metric, ...]) -> tuple[Metric, ...]:
+    """The metrics as the analysis declares them, refused when the sums of one are not here."""
+    known = {held.name: held for held in summary.metrics}
+    for metric in metrics:
+        own = known.get(metric.name)
+        if own is not None and summed_as(own) == summed_as(metric):
+            continue
         reason = None if own is None else "the summary holds it with other columns or options"
         route = f"incr.summarize(<the table>, ..., metrics=[{written(metric)}])"
         refuse(
             "unknown_metric",
             field="metrics",
             value=metric.name,
-            allowed=names,
+            allowed=tuple(known),
             route=route,
             reason=reason,
         )
-    return metric
+    return metrics
 
 
 def _by_segment(summary: Summary, by: str) -> Mapping[Slice, Moments]:
@@ -363,8 +364,13 @@ def _notes(
     leaves out, of the `whole` number it could have counted.
     """
     notes = []
+    limited: dict[str, list[tuple[Slice, Moments]]] = {}
+    for key, one in sums.items():
+        if one.clipped is not None:
+            limited.setdefault(key.metric, []).append((key, one))
     for metric in metrics:
-        notes += _moved(metric, sums, clustered=arms.clusters is not None)
+        if metric.name in limited:
+            notes += _moved(metric, limited[metric.name], clustered=arms.clusters is not None)
         gone = {arm: n for arm, n in left.get(metric.name, {}).items() if whole[arm]}
         if any(gone.values()):
             clustered = arms.clusters is not None
@@ -420,12 +426,11 @@ def _skipped(
     return Note(code, message, metric, details=details)
 
 
-def _moved(metric: Metric, sums: Mapping[Slice, Moments], *, clustered: bool) -> list[Note]:
+def _moved(metric: Metric, sums: Iterable[tuple[Slice, Moments]], *, clustered: bool) -> list[Note]:
     """How many values of each arm `floor` and `cap` moved, in all segments; none if none moved."""
     held: dict[str | None, list[tuple[str, Moments]]] = {}
-    for key, one in sums.items():
-        if key.metric == metric.name and one.clipped is not None:
-            held.setdefault(key.segment, []).append((key.arm, one))
+    for key, one in sums:
+        held.setdefault(key.segment, []).append((key.arm, one))
     counts = _moved_by_arm([pair for pairs in held.values() for pair in pairs])
     units, said, p = {arm: n for arm, n in counts["units"].items() if n}, [], {}
     for word, side in (("cut", f"above {metric.cap}"), ("raised", f"below {metric.floor}")):

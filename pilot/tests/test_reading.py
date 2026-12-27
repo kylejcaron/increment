@@ -1,9 +1,12 @@
 """What a user notices of reading a table: the sums each option gives, the counts and the refusals."""
 
+import copy
 import json
+import sys
 from dataclasses import replace
 from datetime import date
 from functools import reduce
+from itertools import zip_longest
 from operator import add
 
 import ibis
@@ -601,7 +604,11 @@ COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1,
         ({"metric": ["y", "z"]}, mean("y"), "unknown_metric", "metric"),
         ({"arm": ["c", "c"]}, mean("y"), "duplicate_units", "arm"),
         ({"arm": ["c", ""]}, mean("y"), "missing_values", "arm"),
-        ({"n": [5, 1]}, mean("y"), "impossible_moments", "n"),
+        ({"n": [5, -1]}, mean("y"), "impossible_moments", "n"),
+        ({"n": [5, None]}, mean("y"), "missing_values", "n"),
+        ({"n": [5, 0]}, mean("y"), "impossible_moments", "mean"),
+        ({"n": [5, 1]}, mean("y"), "impossible_moments", "sd"),
+        ({"sd": [None, None]}, mean("y"), "missing_values", "sd"),
         ({"n": [5, 4.5]}, mean("y"), "impossible_moments", "n"),
         ({"mean": [1.0, NAN]}, mean("y"), "missing_values", "mean"),
         ({"mean": ["1", "2"]}, mean("y"), "not_numeric", "mean"),
@@ -611,6 +618,8 @@ COUNTS = {"metric": ["y", "y"], "arm": ["c", "t"], "n": [5, 5], "successes": [1,
         ({}, ratio("y", "w", name="y"), "unsupported", "metrics"),
         ({}, mean("z"), "unknown_metric", "metric"),
         ({"successes": [1, 6]}, conversion("y"), "impossible_moments", "successes"),
+        ({"successes": [1, None]}, conversion("y"), "missing_values", "successes"),
+        ({"n": [5, 0]}, conversion("y"), "impossible_moments", "successes"),
     ],
 )
 def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
@@ -620,6 +629,168 @@ def test_statistics_that_cannot_be_are_refused(change, metric, code, field):
     assert (caught.value.code, caught.value.field) == (code, field)
     good = (conversion if metric.kind == "conversion" else mean)("y")
     assert Summary.from_stats(pl.DataFrame(held), metrics=[good]).moments
+
+
+@pytest.mark.parametrize("arm", ["c", "t"])
+@pytest.mark.parametrize("values", [[], [4.0]], ids=["nobody", "one unit"])
+@pytest.mark.parametrize("empty", [None, NAN, 0.0])
+def test_a_thin_arm_of_your_own_totals_reads_as_the_same_users_do(arm, values, empty):
+    """One metric is thin in one arm; the other metric keeps its numbers."""
+    held = {"c": [1.0, 0, 1, 1], "t": [0.0, 1, 1, 0]}
+    thin = held | {arm: values}
+    users = [(a, y, x) for a in held for y, x in zip_longest(held[a], thin[a])]
+    users = pl.DataFrame(users, schema=["arm", "y", "x"], orient="row")
+    metrics = [mean("y"), mean("x")]
+    stated = [
+        {
+            "metric": name,
+            "arm": a,
+            "n": len(own),
+            "mean": np.mean(own) if own else empty,
+            "sd": np.std(own, ddof=1) if len(own) > 1 else empty,
+        }
+        for name, arms in (("y", held), ("x", thin))
+        for a, own in arms.items()
+    ]
+    for given in (pl.DataFrame(stated), pd.DataFrame(stated)):
+        found = incr.analyze(Summary.from_stats(given, metrics=metrics), control="c").rows
+        skipped = [mean("y"), mean("x", missing="skip")]
+        want = incr.analyze(users, arm="arm", control="c", metrics=skipped).rows
+        assert [row.reason for row in found] == [row.reason for row in want]
+        assert found[1].reason in ("no_values", "too_few_units")
+        assert found[0].diff_se == pytest.approx(want[0].diff_se)
+
+
+def test_a_conversion_of_nobody_reads_as_one_without_values(tmp_path):
+    table = {"metric": ["y", "y", "x", "x"], "arm": ["c", "t"] * 2, "n": [5, 5, 5, 0]}
+    table = pl.DataFrame(table | {"successes": [1, 2, 3, None]})
+    held = Summary.from_stats(table, metrics=[conversion("y"), conversion("x")])
+    held.save(tmp_path / "sums")
+    for one in (held, incr.load(tmp_path / "sums"), held + held):
+        assert [row.reason for row in incr.analyze(one, control="c").rows] == [None, "no_values"]
+
+
+def test_a_mean_without_its_spread_costs_its_own_rows_alone(tmp_path):
+    table = {"metric": ["y"] * 3, "arm": ["c", "t", "u"], "n": [50] * 3, "mean": [1.0, 2.0, 3.0]}
+    held = Summary.from_stats(pl.DataFrame(table | {"sd": [1.0, None, 1.0]}), metrics=[mean("y")])
+    held.save(tmp_path / "sums")
+    for one in (held, incr.load(tmp_path / "sums"), held + held):
+        t, u = incr.analyze(one, control="c").rows
+        assert (t.reason, t.diff_se, u.reason) == ("unknown_spread", None, None)
+
+
+def test_a_metric_without_any_spread_costs_its_own_rows_alone():
+    table = {"metric": ["y", "y", "x", "x"], "arm": ["c", "t"] * 2, "n": [50] * 4}
+    table = pl.DataFrame(table | {"mean": [1.0, 2.0] * 2, "sd": [None, None, 1.0, 1.0]})
+    held = Summary.from_stats(table, metrics=[mean("y"), mean("x")])
+    y, x = incr.analyze(held, control="c").rows
+    assert (y.reason, x.reason) == ("unknown_spread", None) and x.diff_se
+
+
+THIN = {"no_values": (0, None), "too_few_units": (1, None), "unknown_spread": (50, None)}
+
+
+@pytest.mark.parametrize("arm", ["c", "t"])
+@pytest.mark.parametrize("reason", THIN)
+@pytest.mark.parametrize("role", ["primary", "secondary", "guardrail"])
+def test_a_thin_total_counts_in_its_family_and_never_passes(role, reason, arm):
+    """The others are judged as beside a metric that shows nothing, and at no looser a level."""
+    margin = {"margin_diff": 0.5} if role == "guardrail" else {}
+    metrics = [mean(name, role=role, better="higher", **margin) for name in "xyz"]
+    metrics += [mean("main", role="primary", better="higher")]
+    table = {"metric": [m.name for m in metrics for _ in "ct"], "arm": ["c", "t"] * 4}
+    table |= {"n": [50] * 8, "mean": [5.0, 9.0, 5.0, 5.46, 5.0, 5.0, 5.0, 9.0], "sd": [1.0] * 8}
+    (n, sd), at = THIN[reason], 4 + "ct".index(arm)
+    thin = copy.deepcopy(table)
+    thin["n"][at], thin["sd"][at] = n, sd
+    thin["mean"][at] = 5.0 if n else None
+
+    def found(held):
+        counted = {"c": 60, "t": 60}
+        summary = Summary.from_stats(pl.DataFrame(held), metrics=metrics, enrolled=counted)
+        return incr.analyze(summary, control="c", design=SCHEDULED)
+
+    x, y, z, main = found(thin).rows
+    assert (z.reason, z.finding, z.p_value) == (reason, "unavailable", None) and not z.selected
+    usual = found(table).rows
+    for one, other in zip((x, y, main), (*usual[:2], usual[3]), strict=True):
+        assert (one.p_value, one.finding, one.selected) == (
+            other.p_value,
+            other.finding,
+            other.selected,
+        )
+        assert one.confidence == other.confidence
+    verdict = found(thin).decision.verdict
+    assert verdict == ("pass" if role == "secondary" else "not_evaluated")
+
+
+@pytest.mark.parametrize("correction", ["fdr", "bonferroni"])
+@pytest.mark.parametrize(("kept", "reason"), [(0, "no_values"), (1, "too_few_units")])
+def test_a_thin_segment_of_a_summary_leaves_the_others_judged(kept, reason, correction):
+    part = [(s, a, i) for s in ("apac", "eu", "us") for a in "ct" for i in range(60)]
+    users = pl.DataFrame(part, schema=["land", "arm", "i"], orient="row").with_columns(
+        y=pl.when((pl.col("land") == "us") & (pl.col("arm") == "t") & (pl.col("i") >= kept))
+        .then(None)
+        .otherwise(5.0 + pl.col("i") % 7 + 3 * (pl.col("arm") == "t"))
+    )
+    asked = {"metrics": [mean("y", missing="skip")], "arm": "arm", "control": "c"}
+    summary = incr.summarize(users, **asked, by=["land"])
+    asked |= {"by": "land", "segment_correction": correction}
+    apac, eu, us = incr.analyze(summary, **asked).rows
+    assert (us.reason, us.finding) == (reason, "unavailable") and not us.selected
+    assert (apac.finding, eu.finding) == ("higher", "higher")
+
+
+@pytest.mark.parametrize(
+    ("units", "ones", "bound"),
+    [
+        (21_306, (2_262, 3_894), True),
+        (2_000_000, (1_000_000, 1_050_000), True),  # shown below what the exact test itself tells
+        (21_306, (2_262, 2_350), False),
+    ],
+)
+def test_an_exact_p_value_that_is_only_a_bound_is_told_beside_the_table(units, ones, bound):
+    metrics = [conversion(name, role="secondary") for name in "xy"]
+    table = {"metric": ["x", "x", "y", "y"], "arm": ["c", "t"] * 2, "n": [units] * 4}
+    held = Summary.from_stats(pl.DataFrame(table | {"successes": [*ones] * 2}), metrics=metrics)
+    found = incr.analyze(held, control="c")
+    assert (found.rows[0].p_value < 2.1e-9) is bound
+    assert any(line.startswith("p_value:") for line in repr(found).splitlines()) is bound
+
+
+def test_the_work_on_totals_grows_no_faster_than_the_metrics():
+    def lines(count):
+        """How many lines of `incr` run: the same on every machine, unlike the time."""
+        metrics = [mean(f"m{i}", cap=9.0 if i % 2 else None) for i in range(count)]
+        stated = [replace(metric, cap=None) for metric in metrics]
+        table = pl.DataFrame([
+            {"metric": one.name, "arm": arm, "n": 50, "mean": 1.0 + (arm == "t"), "sd": 1.0}
+            for one in metrics
+            for arm in "ct"
+        ])  # fmt: skip
+        users = pl.DataFrame(
+            {"arm": ["c", "t"] * 4, **{m.name: [1.0, 2, 3, 4] * 2 for m in metrics}}
+        )
+        summed = incr.summarize(users, metrics=metrics, arm="arm", control="c")
+        ran = 0
+
+        def trace(frame, event, _):
+            nonlocal ran
+            if not frame.f_globals.get("__name__", "").startswith("incr."):
+                return None
+            ran += event == "line"
+            return trace
+
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            incr.analyze(Summary.from_stats(table, metrics=stated), control="c")
+            incr.analyze(summed, control="c")
+        finally:
+            sys.settrace(before)
+        return ran
+
+    assert lines(160) < 4.4 * lines(40)
 
 
 OWN = STATS | {"n": [500, 520], "mean": [10.0, 12.0], "sd": [4.0, 4.0]}
@@ -649,9 +820,7 @@ def test_an_arm_you_counted_and_gave_no_row_has_no_value():
     held = Summary.from_stats(pl.DataFrame(OWN), metrics=[GOOD], enrolled=enrolled)
     reasons = {row.arm: row.reason for row in incr.analyze(held, control="c").rows}
     assert reasons == {"t": None, "x": "no_values", "z": "no_units"}
-    with pytest.raises(IncrError) as caught:
-        incr.analyze(held, control="x")
-    assert (caught.value.code, caught.value.field) == ("too_few_arms", "control")
+    assert {row.reason for row in incr.analyze(held, control="x").rows} == {"no_values", "no_units"}
 
 
 @pytest.mark.parametrize(

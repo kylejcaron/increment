@@ -20,6 +20,7 @@ from incr.numerics import SKEWED_GAP, gap_skewness
 from incr.spec import Spec
 
 MISSING = "__null__"  # the segment of units without a value; text that reads so joins them (§1.2)
+MANY = 100  # segments beyond which those without numbers are noted
 FEW = 50  # units in an arm below which a segment is noted (§10)
 
 
@@ -87,6 +88,19 @@ def small_groups(rows: Iterable[Row]) -> tuple[Note, ...]:
     }
     notes = [(code, metric, *said[code](dict(held))) for (code, metric), held in found.items()]
     return tuple(Note(code, text, metric, details=details) for code, metric, text, details in notes)
+
+
+def many_segments(rows: Iterable[Row], by: str | None) -> tuple[Note, ...]:
+    """A note on a column with more than MANY values, most of which are no segment to compare."""
+    found: dict[str, bool] = {}
+    for row in rows if by is not None else ():
+        segment = row.key.segment
+        found[segment] = found.get(segment, False) or bool(row.lift or row.diff)
+    told, segments = sum(found.values()), len(found)
+    if segments <= MANY or 2 * told >= segments:
+        return ()
+    text = f"by={by!r} makes {segments:,} segments, and {segments - told:,} of them have no numbers"
+    return (Note("many_segments", text, details={"segments": segments, "with_numbers": told}),)
 
 
 def skewed_segments(

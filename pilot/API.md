@@ -153,7 +153,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one. Picking an arm that passes is honest for the primaries, which share `alpha` over all arms together. A guardrail is tested at `alpha` in each arm, so the more arms there are, the likelier one passes by luck: with four arms that each lose exactly the margin, some arm passed in 15% of experiments. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
+`pass` means that every primary is `better`, every guardrail is `no_worse` than its margin, and the arm sizes fit the plan; otherwise the verdict is `block` or `not_evaluated`, with its reasons and the metrics they are about. A guardrail whose whole interval lies beyond its margin is `worse`. With several treatment arms every arm has to pass; `result.decision.arms["green"]` is the verdict of one, so to ask which of several headlines wins, read `decision.arms` and not `decision.verdict`. Picking an arm that passes is honest for the primaries, which share `alpha` over all arms together. A guardrail is tested at `alpha` in each arm, so the more arms there are, the likelier one passes by luck: with four arms that each lose exactly the margin, some arm passed in 15% of experiments. Secondaries inform and never decide. A `Spec` holds the keywords of `analyze` as one value.
 
 The file of a plan holds when it was saved. A result made with the loaded plan, and nothing beside it, keeps that moment, and prints it once you load the result; without such a file it prints that nothing shows when the plan was made. The files say so; they do not prove it.
 
@@ -202,7 +202,7 @@ Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0
 
 ## 7. What if the events are in a warehouse?
 
-Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent, and only totals come back.
+Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
 
 <details>
 <summary>The same users as two warehouse tables, in DuckDB</summary>
@@ -370,7 +370,7 @@ Every refusal is an `incr.IncrError` with `code`, `field`, `value`, `allowed`, `
 | How likely is it that treatment is better? | `incr.mean("revenue", better="higher", prior=incr.bayes.Normal(0, 0.05))` | [priors](guides/priors.md) |
 | Can I use my own statistic? | `incr.custom("orders", my_function)` | [your own statistic](guides/custom.md) |
 | **About the experiment** | | |
-| Whole stores were assigned, not users | `design=incr.Randomized(cluster="store_id")` | [small samples](guides/small-samples.md) |
+| Whole stores were assigned, not users | `design=incr.Randomized(cluster="store_id")`; nothing in the data tells that it is missing, and without it chance looks like an effect | [small samples](guides/small-samples.md) |
 | Only users who saw the page can react | `incr.Exposures(..., trigger=incr.measure.occurred(views))` | [warehouse](guides/warehouse.md) |
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
@@ -474,7 +474,7 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 | `lift` | treatment over control minus one, so 0.05 is 5% more |
 | `diff` | treatment minus control, in the metric's units |
 | `confidence` | how often an interval made this way covers the truth. A guardrail and a one-sided test show 0.9 at `alpha=0.05` with both ends, each of which fails in 5%, and 0.95 with one end |
-| `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect |
+| `p_value` | how often chance alone would give a result at least this far from no effect, or from the margin of a metric that has one. It is not the chance that there is no effect. In a conversion tested exactly, 2e-09 or less means at most that |
 | `finding` | `better`, `worse`, which with a margin means beyond it; `higher`, `lower` when the metric does not say which way is good; `no_worse`; `inconclusive`; `unavailable`; `monitoring` for a row of one day; `reported` for your own statistic |
 | `reason` | why a number on the row is missing |
 | `decision` | `pass`, `block` or `not_evaluated`, with its `reasons`, the `metrics` of each, and the same for each treatment arm in `arms`. A call with `by=` or `trend=` never decides |

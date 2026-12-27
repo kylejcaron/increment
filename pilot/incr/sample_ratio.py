@@ -9,12 +9,21 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from incr.cells import Arms, Note
 from incr.errors import refuse
 
+if TYPE_CHECKING:
+    import numpy as np
+
 ALPHA = 0.001
+# How sure of the planned shares each part of the bet against them is, in units. The shares it expects
+# lie about sqrt(share (1 - share) / (1 + SURE)) from the plan: 35 points from a half, 12, 3, 0.8, 0.2,
+# 0.05 and 0.01. A finer or a longer row finds no more (§12.1).
+SURE = tuple(16.0**at for at in range(7))
+# The part of the bet that one arm alone is off, by which a broken one of many is seen.
+ONE_ARM = 0.1
 FINDINGS = ("consistent", "mismatch", "unavailable")
 
 # Why the check was not made: the words of `SampleRatio.reason`.
@@ -75,8 +84,9 @@ def check_arms(arms: Arms) -> SampleRatio:
     where the test keeps still; quotas and changing shares move them off it, where it alarms.
 
     Where the arms know the day each unit entered, the evidence is the most there was at the end of
-    any day (`evidence_by_day`). A share that rose from 2% to 18% is 10% in all, and was not in the first days. The chance
-    that sound arms ever fail is the same, as the test holds at every number of units (§12.1).
+    any day (`evidence_by_day`). A share that rose from 2% to 18% is 10% in all, and was not in the
+    first days. The chance that sound arms ever fail is the same, as the test holds at every number
+    of units (§12.1).
     """
     clustered = arms.clusters is not None
     counts = {} if arms.unchecked == "not_counted" else dict(arms.clusters or arms.units)
@@ -86,7 +96,7 @@ def check_arms(arms: Arms) -> SampleRatio:
     reason = _unchecked(arms, counts)
     evidence, finding, then = None, "unavailable", None
     if reason is None:
-        evidence = _log_e_value(counts, expected)
+        evidence = _against(counts, expected)
         if arms.entered:
             evidence, once = _by_day(arms.entered, expected)
             then = once if once != counts else None
@@ -167,14 +177,12 @@ def _by_day(
     days = sorted({day for day, _ in entered})
     new = [[entered.get((day, arm), 0) for day in days] for arm in shares]
     by_day = evidence_by_day(new, shares, days)
-    so_far = zip(*(accumulate(row) for row in new), strict=True)
-    failed = [
-        dict(zip(shares, held, strict=True))
-        for held, evidence in zip(so_far, by_day, strict=True)
-        if found_at(evidence) == "mismatch"
+    failed = [at for at, evidence in enumerate(by_day) if found_at(evidence) == "mismatch"]
+    so_far = [
+        dict(zip(shares, held, strict=True)) for held in zip(*map(accumulate, new), strict=True)
     ]
-    plainest = max(failed, key=lambda held: _log_e_value(held, shares), default={})
-    return max(by_day), plainest
+    plainest = max(failed, key=lambda at: _against(so_far[at], shares), default=None)
+    return max(by_day), {} if plainest is None else so_far[plainest]
 
 
 def evidence_by_day(
@@ -186,24 +194,34 @@ def evidence_by_day(
     A job may write one arm in the morning and the other at night, and on another clock those are two
     days, so that one arm is always ahead. So before the last day an arm counts as anything from what
     it had to what it had on the next date, whatever speaks least against the plan. That is never more
-    than the evidence of the counts as they were, whose bound it keeps.
+    than the evidence of the counts as they were, whose bound it keeps. A day whose evidence is below 0
+    keeps it, as nothing fails there.
     """
-    import numpy as np  # a saved result opens without them
-    from scipy import special
+    import numpy as np  # a saved result opens without it
 
-    share = np.array([*shares.values()])[:, None]
+    share = np.array([*shares.values()])
     held = np.cumsum(np.array(new, dtype=np.int64), axis=1)
-    low = held[:, :-1]
-    high = np.where(np.diff(days) <= 1, held[:, 1:], low)
-    # Units at which an arm begins or ceases to fit; between two of them lies any number that fits all.
-    totals = np.concatenate([low / share, high / share])
-    least = np.full(low.shape[1], np.inf)
-    for counts in (low, *(np.clip(total * share, low, high) for total in totals)):
-        evidence = (special.gammaln(counts + 1.0) - counts * np.log(share)).sum(axis=0)
-        evidence += special.gammaln(len(share)) - special.gammaln(len(share) + counts.sum(axis=0))
-        least = np.minimum(least, evidence)
-    whole = dict(zip(shares, held[:, -1].tolist(), strict=True))
-    return [*least.tolist(), _log_e_value(whole, shares)]
+    found = _evidence(held, share)
+    # The last day has no next one, and one that does not speak against the plan cannot fail.
+    day = np.flatnonzero(found[:-1] > 0.0)
+    if not len(day):
+        return found.tolist()
+    low = held[:, day]
+    high = np.where(np.diff(days)[day] <= 1, held[:, day + 1], low)
+    # The least lies at one total for which every arm has its planned part, or as near as it may. Such
+    # totals fall into stretches in which the same arms are free; there the best is what the others
+    # hold over their planned share, and where all are free the most units.
+    planned = share[:, None]
+    ends = np.sort(np.concatenate([low / planned, high / planned]), axis=0)
+    middle = (ends[:-1, None] + ends[1:, None]) / 2.0  # stretch, arm, day
+    near = np.clip(middle * planned, low, high)
+    bound = near != middle * planned
+    rest = (planned * bound).sum(axis=1)
+    best = np.divide((near * bound).sum(axis=1), rest, where=rest > 0.0, out=ends[1:].copy())
+    ways = np.clip(np.clip(best, ends[:-1], ends[1:])[:, None] * planned, low, high)
+    eased = _evidence(np.moveaxis(ways, 1, 0).reshape(len(share), -1), share)
+    found[day] = np.minimum(found[day], eased.reshape(len(ways), -1).min(axis=0))
+    return found.tolist()
 
 
 def _unchecked(arms: Arms, counts: Mapping[str, int]) -> str | None:
@@ -229,8 +247,61 @@ def _normalized(shares: Mapping[str, float]) -> dict[str, float]:
     return found
 
 
-def _log_e_value(counts: Mapping[str, int], shares: Mapping[str, float]) -> float:
-    """The log of how much better any shares, all equally likely, explain the counts (§12.1)."""
-    k, n = len(counts), sum(counts.values())
-    terms = [math.lgamma(size + 1) - size * math.log(shares[arm]) for arm, size in counts.items()]
-    return math.lgamma(k) - math.lgamma(k + n) + math.fsum(terms)
+def _against(counts: Mapping[str, int], shares: Mapping[str, float]) -> float:
+    """The evidence of one set of counts against the shares."""
+    import numpy as np
+
+    held = np.array([[counts[arm]] for arm in shares], dtype=float)
+    return float(_evidence(held, np.array([*shares.values()]))[0])
+
+
+def _evidence(counts: "np.ndarray", share: "np.ndarray") -> "np.ndarray":
+    """The log of how much better other shares explain each column of counts, a row for each arm, than
+    the planned: on average over a bet on what they are, spread around the plan by each of `SURE`
+    (§12.1). The bet is made before any unit comes, so sound arms ever reach 1 / a with chance a.
+    """
+    import numpy as np
+    from scipy import special
+
+    every = special.logsumexp(_spread_around(counts, share), axis=0) - math.log(len(SURE))
+    if len(share) < 3:  # of two arms neither is off alone
+        return every
+    alone = _spread_around(
+        np.stack([counts, counts.sum(axis=0) - counts]), np.stack([share, 1.0 - share])
+    )
+    single = special.logsumexp(alone, axis=(0, 1)) - math.log(len(SURE) * len(share))
+    return np.logaddexp(math.log1p(-ONE_ARM) + every, math.log(ONE_ARM) + single)
+
+
+def _spread_around(counts: "np.ndarray", share: "np.ndarray") -> "np.ndarray":
+    """The log of the average likelihood under a Dirichlet of each of `SURE` times the shares, over
+    that at the shares. The first axis of both is what the units fall into, the last of `counts` the
+    cases; the result has that of `SURE` first.
+
+    The gammas are written as Stirling has them, whose large parts are gone: what is left is how far
+    the counts lie from the plan, small where they lie near, at any number of units.
+    """
+    import numpy as np
+    from scipy import special
+
+    counts, share, total = np.asarray(counts, float), share[..., None], counts.sum(axis=0)
+    sure = np.reshape(SURE, (-1, *[1] * counts.ndim))
+    before, all_told = sure * share, sure[:, 0] + total
+    planned = share * (sure + total)
+    off = (counts - share * total) / planned
+    found = planned * (special.xlog1py(1.0 + off, off) - off) - np.log1p(counts / before) / 2.0
+    found = (found + _beyond_stirling(before + counts) - _beyond_stirling(before)).sum(axis=1)
+    found += np.log1p(total / sure[:, 0]) / 2.0
+    return found - _beyond_stirling(all_told) + _beyond_stirling(sure[:, 0])
+
+
+def _beyond_stirling(x: "np.ndarray") -> "np.ndarray":
+    """ln gamma(x) - (x - 1/2) ln x + x - ln(2 pi) / 2, for x above 0."""
+    import numpy as np
+    from scipy import special
+
+    large = np.maximum(x, 30.0)  # beyond it these terms leave less than a float shows
+    series = (1.0 - (1.0 / 30.0 - 1.0 / (105.0 * large**2)) / large**2) / (12.0 * large)
+    small = np.minimum(x, 30.0)
+    whole = special.gammaln(small) - (small - 0.5) * np.log(small) + small
+    return np.where(x < 30.0, whole - math.log(2.0 * math.pi) / 2.0, series)

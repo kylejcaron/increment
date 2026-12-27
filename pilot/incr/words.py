@@ -25,7 +25,8 @@ _TABLE = {
     "one-sided test show 0.9 at alpha=0.05 with both ends, each of which fails in 5%, and 0.95 with "
     "one end",
     ("p_value",): "how often chance alone would give a result at least this far from no effect, or "
-    "from the margin of a metric that has one. It is not the chance that there is no effect",
+    "from the margin of a metric that has one. It is not the chance that there is no "
+    "effect. In a conversion tested exactly, 2e-09 or less means at most that",
     (
         "finding",
     ): "better, worse, which with a margin means beyond it; higher, lower when the metric "
@@ -131,7 +132,7 @@ FINDINGS = {
     "unavailable": "it could not be tested, which is not the same as finding no effect",
     "monitoring": "a row of one day is for watching and concludes nothing",
     "reported": "your own statistic, shown as you gave it: nothing is concluded from it",
-    "consistent": "the arm sizes fit the planned shares: a gap like this is ordinary chance",
+    "consistent": "the arm sizes are not shown to differ from the planned shares",
     "mismatch": "the arm sizes do not fit the planned shares: a gap this large is unlikely to be "
     "chance",
 }
@@ -179,6 +180,7 @@ ADVICE = {
     "no_values": "Check the column's missing values, and that the metric's days are over.",
     "no_units": "Wait for units, or leave out this arm, segment or day.",
     "too_few_units": "Wait for more units, or merge small segments.",
+    "unknown_spread": "Give the arm's sd, the sample's standard deviation of its units.",
     "weak_denominator": _NUMERATOR,
     "zero_denominator": _NUMERATOR,
     "nonpositive_denominator": _NUMERATOR,
@@ -219,6 +221,9 @@ ADVICE = {
     "taken from earlier data helps.",
     "small_segments": "Read these segments as rough.",
     "small_days": "Read these days as rough.",
+    "many_segments": "Give by= a column of a few groups. Cut one of numbers into ranges first.",
+    "tied_values": "The interval is right, but less sharp than the data could give: compare the mean "
+    "as well, or the share of units over a limit with incr.conversion.",
     "window_not_over": "Look again when they are.",
     "table_starts_late": "Start the table on the day the first unit entered, or leave out the units "
     "that entered before it.",

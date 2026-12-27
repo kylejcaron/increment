@@ -81,7 +81,8 @@ test-tier:
 # moves `increment/` away first, so a lasting test that imports it fails there.
 PILOT_RUN = uv run --directory pilot --extra demo --extra tables --extra dashboard
 PILOT_PYTEST = $(PILOT_RUN) pytest
-# The files whose warehouse is DuckDB, or the PostgreSQL that INCR_TEST_POSTGRES names.
+# The files whose warehouse is DuckDB, or the PostgreSQL that INCR_TEST_POSTGRES names; every test in
+# them that opens one is marked `integration`.
 PILOT_WAREHOUSE = $(shell cd pilot && grep -l warehouse_support tests/test_*.py)
 # The only tests that may import today's package. They live on the branch `pilot/core`, not on main;
 # where one of them is present, all must be.
@@ -91,7 +92,7 @@ test-pilot:
 	$(SLOT) $(PILOT_PYTEST) $(addprefix --ignore=,$(PILOT_TODAY)) -m '$(TIER_MARKER)' -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
 test-pilot-postgres:
 	@test -n "$(INCR_TEST_POSTGRES)" || { echo 'usage: make test-pilot-postgres INCR_TEST_POSTGRES=<url>'; exit 2; }
-	$(SLOT) $(PILOT_RUN) --group warehouse-backends pytest $(PILOT_WAREHOUSE) -m "" -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
+	$(SLOT) $(PILOT_RUN) --group warehouse-backends pytest $(PILOT_WAREHOUSE) -m integration -q $(PYTEST_XDIST_ARGS) $(PYTEST_ARGS)
 test-pilot-today:
 ifeq ($(wildcard $(addprefix pilot/,$(PILOT_TODAY))),)
 	@echo "No comparisons with today's package here; they are on the branch pilot/core."

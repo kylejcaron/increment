@@ -77,8 +77,11 @@ class Summary:
         """A summary you computed: a table with a row per metric and arm.
 
         A mean's row has `metric`, `arm`, `n`, `mean` and `sd`, the sample's (divided by n - 1);
-        a conversion's has `metric`, `arm`, `n` and `successes`. `enrolled` is how many units each
-        arm was given, also those without a value: with it the arm sizes can be checked.
+        a conversion's has `metric`, `arm`, `n` and `successes`. An arm of nobody, and for a mean
+        one of a single unit or with an empty `sd`, gives a result row without numbers and with
+        the reason. `enrolled` is
+        how many units each arm was given, also those without a value: with it the arm sizes can be
+        checked.
         """
         metrics = Spec(metrics=() if metrics is None else metrics).metrics
         for metric in metrics:
@@ -103,17 +106,20 @@ class Summary:
                 reason = "another row has the same metric and arm"
                 _wrong("duplicate_units", "arm", route, reason, key)
             found[key] = _stated(named[key.metric], key, row)
+        told = {key.metric for key in found}
         for name in named:
-            if not any(key.metric == name for key in found):
+            if name not in told:
                 route = f"stats=<the table with rows of {name!r}> or metrics=<without it>"
                 refuse("unknown_metric", field="metrics", value=name, route=route)
+        if found and all(math.isnan(held.c2[0][0]) for held in found.values()):
+            route = "stats=<the table with the standard deviation of each arm as 'sd'>"
+            _wrong("missing_values", "sd", route, "it is empty in every row", next(iter(found)))
         arms = Arms(_largest(found), unchecked="not_counted")
         if enrolled is not None:
             arms = Arms(_enrolled(enrolled, found))
             for name, arm in product(named, [arm for arm, units in arms.units.items() if units]):
                 # Units were enrolled and no row tells of them: none has a value.
-                none = Moments((named[name].outcome,), 0, (0.0,), (0.0,), ((0.0,),))
-                found.setdefault(Slice(name, arm), none)
+                found.setdefault(Slice(name, arm), _of_mean(named[name].outcome, 0, 0.0, 0.0))
         return cls(metrics, arms, found, backend=str(frame.implementation))
 
     def __add__(self, other: "Summary") -> "Summary":
@@ -432,18 +438,35 @@ def _stated(metric: Metric, key: Slice, row: Mapping[str, object]) -> Moments:
         if name not in used and row[name] is not None:
             route = f"stats=<the table with {name!r} empty in the rows of a {metric.kind}>"
             _wrong("invalid_option", name, route, f"a {metric.kind} does not use it", key)
-    number = {name: _stated_number(name, row[name], key) for name in used}
-    n = _whole("n", number["n"], 1 if counted else 2, math.inf, key)
+    n = _whole("n", _stated_number("n", row["n"], key), 0, math.inf, key)
+    # Nobody has no mean, and fewer than two have no spread: there an empty cell counts as 0.
+    empty = {name for name in used if row[name] is None or row[name] != row[name]}
+    empty &= {"sd"} if n else {"mean", "sd", "successes"}
+    number = {name: 0 if name in empty else _stated_number(name, row[name], key) for name in used}
     if counted:
         ones = _whole("successes", number["successes"], 0, n, key)
-        return bernoulli(metric.outcome, n, ones)
+        return bernoulli(metric.outcome, n, ones) if n else _of_nobody(metric.outcome)
     if number["sd"] < 0:
         _wrong("impossible_moments", "sd", "sd=<a number of at least 0>", "it is below 0", key)
-    square = (n - 1) * number["sd"] * number["sd"]
+    for name, least in (("mean", 1), ("sd", 2)):
+        if n < least and number[name]:
+            reason = f"fewer than {least} units have none"
+            _wrong("impossible_moments", name, f"{name}=None or n=<their number>", reason, key)
+    square = (n - 1) * number["sd"] * number["sd"] if n > 1 else 0.0
     if not math.isfinite(square):
         route = "stats=<the table with the metric divided by a power of ten>"
         _wrong("not_representable", "sd", route, "no float holds its square times n", key)
-    return Moments((metric.outcome,), n, (float(number["mean"]),), (0.0,), ((float(square),),))
+    unknown = n > 1 and "sd" in empty  # NaN, which `compare.fault` gives its reason
+    return _of_mean(metric.outcome, n, number["mean"], math.nan if unknown else square)
+
+
+def _of_mean(column: str, n: int, centre: float, square: float) -> Moments:
+    return Moments((column,), n, (float(centre),), (0.0,), ((float(square),),))
+
+
+def _of_nobody(column: str) -> Moments:
+    """The counts of a conversion that no unit has a value of."""
+    return replace(_of_mean(column, 0, 0.0, 0.0), successes=0)
 
 
 def _stated_number(name: str, value: object, key: Slice) -> float | int:

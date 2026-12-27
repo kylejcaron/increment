@@ -42,6 +42,7 @@ NOTHING = Fraction(1, 2**40)  # a baseline below this part of the totals it was 
 REASONS = {
     "no_values": "the arm has no unit with a value",
     "too_few_units": "an arm has one unit, which has no spread",
+    "unknown_spread": "an arm's standard deviation is not given, so there is no error",
     "uneven_clusters": "its clusters are over 20% larger or smaller than control's, "
     "and may differ in more than their arm",
     "nonpositive_site_denominator": "the site's denominator would be zero or less",
@@ -98,7 +99,7 @@ class Part:
     baseline: float
     shipped: float
     unit_diff: float  # treatment less control, per unit
-    unit_diff_se: float | None  # None: no value differs from another
+    unit_diff_se: float | None  # None: no value differs from another, or an arm's spread is unknown
     share: (
         float | None
     )  # of the site's total, what the enrolled units had; None: it is not positive
@@ -355,9 +356,10 @@ def _arm(reading: Reading, metric: Metric, arm: str, *, clustered: bool) -> _Arm
     if held is None or not held.n:
         return None
     columns = range(len(metric.measured))
-    if held.n < 2:  # no spread to read: `_answer` says so
+    if held.n < 2 or math.isnan(held.c2[0][0]):  # no spread to read: `_untested` says why
         none = ((Fraction(0),) * len(columns),) * len(columns)
-        return _Arm(held.units or 1, 1, 0, tuple(exact_mean(held, j) for j in columns), none)
+        means, repeats = tuple(exact_mean(held, j) for j in columns), int(held.n < 2)
+        return _Arm(held.units or held.n, repeats, 0, means, none)
     if not clustered:
         means = tuple(exact_mean(held, j) for j in columns)
         spread = [[Fraction(covariance(held, j, k)) / held.n for k in columns] for j in columns]
@@ -597,6 +599,7 @@ def _part(
     shipped = _settled([*terms, units * target.means[j], -units * base.means[j]])
     enrolled = sum(one.units * one.means[j] for one in arms.values())
     alone = [Fraction(at == j) for at in range(len(base.means))]
+    told = min(base.repeats, target.repeats) > 1  # else an arm's spread is not known, and reads 0
     part = Part(
         arm=arm,
         column=column,
@@ -604,7 +607,7 @@ def _part(
         baseline=as_float(baseline),
         shipped=as_float(shipped),
         unit_diff=as_float(target.means[j] - base.means[j]),
-        unit_diff_se=root(_variance(base, alone) + _variance(target, alone)),
+        unit_diff_se=root(_variance(base, alone) + _variance(target, alone)) if told else None,
         share=as_float(enrolled / site) if site > 0 else None,
     )
     return baseline, shipped, part
@@ -612,8 +615,9 @@ def _part(
 
 def _untested(arms: Mapping[str, _Arm], control: str, arm: str, *, clustered: bool) -> str | None:
     """Why there is no error, or none to trust (§4)."""
-    if min(one.repeats for one in arms.values()) < 2:
-        return "too_few_units"
+    least = min(one.repeats for one in arms.values())
+    if least < 2:
+        return "too_few_units" if least else "unknown_spread"
     ours, theirs = (Fraction(arms[name].units, arms[name].repeats) for name in (control, arm))
     uneven = clustered and abs(ours - theirs) > UNEVEN * min(ours, theirs)
     return "uneven_clusters" if uneven else None
