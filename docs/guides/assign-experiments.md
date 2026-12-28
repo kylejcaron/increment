@@ -1,43 +1,34 @@
-# Assign units to experiments
+# Assignment in JavaScript
 
-Use a stable unit ID to decide whether to serve baseline behavior or an experiment variant. The optional Python and JavaScript evaluators run locally and make the same decision from the same configuration and ID. If you already have an assignment system, keep it: Increment can analyze the data it produces.
+Choose a user's arm in Node, at the edge or in a browser. The same configuration gives the same user the same arm as in [Python](assignment.md), so one service can choose and another can check. That page is for services in Python and for a bandit's weights; this one is for JavaScript, and for running an experiment from either.
 
-## Try the packaged examples
+Do you already have a system that assigns users? Keep it: `incr.analyze` needs only the arm each user got.
 
-From an Increment checkout with `uv`, Python 3.12 or newer, and Node 22 or newer, build and install the artifacts into a scratch directory:
+## Install
+
+The package is not on npm. Build it from a checkout, with Node 22 or newer, and install the file:
 
 ```bash
-demo=$(mktemp -d)
-uv build --wheel --out-dir "$demo"
-uv venv --python 3.12 "$demo/venv"
-uv pip install --python "$demo/venv/bin/python" "$demo"/increment-*.whl
 npm --prefix sdks/assignment-js ci
 npm --prefix sdks/assignment-js run build
-(cd sdks/assignment-js && npm pack --pack-destination "$demo")
-cp -R examples/assignment "$demo/example"
-cd "$demo"
-npm install ./increment-assignment-0.0.0.tgz
-./venv/bin/python example/server.py
-node example/server.mjs
+(cd sdks/assignment-js && npm pack)
+# in your application:
+npm install <checkout>/sdks/assignment-js/increment-assignment-0.0.0.tgz
 ```
 
-The programs print the same holdout memberships, decisions and example response bodies. They include a treatment assignment, a holdout, a gap, and an enrollment miss. The last pair of decisions uses two archived revisions: only the cart enrollment rate changes, and the previously enrolled unit keeps its holdout group and arm.
+## Choose an arm
 
-Run `node example/server.mjs --serve` and open the two printed localhost URLs. **Server decision** renders the decision from Node without evaluating again. **Browser decision** evaluates locally for a different demo unit. These instructions use a locally packed npm artifact, not a registry release.
-
-## Configure the traffic split
-
-This complete config opts 10% of the `shopping` population out of the `checkout` layer, uses 40% of that layer for `cart`, enrolls 30% of the selected units, and splits enrolled units 25:75. Rates are in basis points: 10,000 means 100%.
+Save the configuration as `config.json`. Shares are basis points: 10,000 is everybody.
 
 ```json
 {
   "protocol": 1,
-  "revision": "checkout-launch",
+  "revision": "2025-03-01",
   "experiments": [{
     "key": "cart",
     "enrollment_bps": 3000,
-    "arms": [{"key": "control", "weight_bps": 2500},
-             {"key": "treatment", "weight_bps": 7500}]
+    "arms": [{"key": "control", "weight_bps": 5000},
+             {"key": "treatment", "weight_bps": 5000}]
   }],
   "layers": [{
     "key": "checkout",
@@ -47,33 +38,74 @@ This complete config opts 10% of the `shopping` population out of the `checkout`
 }
 ```
 
-Request `checkout`, not `cart`. Each layer picks at most one of its experiments for a unit under a common configuration. A standalone experiment (not listed in any layer) can be requested by its own key. Holdouts cover only their explicit layer and standalone targets; different layers can overlap.
+Here 10% of users are held out of `checkout`. Of the rest, 40% fall to `cart`, and 30% of those enter it, half to each arm.
 
-For arm weights that follow each arm's results so far, see [Steer traffic with a bandit](bandit-weights.md).
+```js
+import { readFile } from 'node:fs/promises';
+import { compileAllocation } from '@increment/assignment';
 
-## Decide once, then deliver
+const compiled = compileAllocation(JSON.parse(await readFile('config.json', 'utf8')));
+for (const user of ['user-0', 'user-6', 'user-8', 'user-9']) {
+  const found = await compiled.decide('checkout', user);
+  console.log(user, found.status, found.arm);
+}
+```
+```text
+user-0 unallocated null
+user-6 assigned treatment
+user-8 not_enrolled null
+user-9 held_out null
+```
 
-In Python, import `compile_allocation` from `increment.assignment`. Compile the decoded config once and call `evaluator.decide("checkout", unit_id)`. In JavaScript, import `compileAllocation` from `@increment/assignment` and call `await evaluator.decide("checkout", unitId)`. Use the same identity string on every request. IDs are case-sensitive; `"007"` is not `"7"`.
+Ask for the layer, `checkout`, not for `cart`. An experiment in no layer is asked for by its own key. Compile once and keep the result. Give the user's id as text, and the same text everywhere: `"007"` is not `"7"`.
 
-| Decision | What to serve |
+| `status` | What to serve |
 |---|---|
-| `held_out` | Baseline. Do not serve any covered experiment; this is not a control-arm assignment. |
-| `unallocated` | Baseline. No experiment covers the unit's slot in the layer. |
-| `not_enrolled` | Baseline. An experiment was selected but the unit did not enter it. |
-| `assigned` | Serve the returned arm, including the experiment's control behavior if assigned to control. |
+| `assigned` | The arm in `arm`. For `control` that is the usual product. |
+| `not_enrolled` | The usual product. The user fell to an experiment but did not enter it. |
+| `unallocated` | The usual product. No experiment has the user's place in the layer. |
+| `held_out` | The usual product, in everything the holdout covers. This is not the control arm. |
 
-Prefer deciding on the server or edge if a request already reaches it. Pass the full decision to the UI instead of recalculating it there. A browser-only app can evaluate locally over HTTPS or localhost using Web Crypto; it must not use a client-side decision to grant access or enforce an entitlement.
+A faulty configuration throws at once, with `allocation.invalid_config` in the error's `code`. An unknown target or an unusable id rejects the promise, with `allocation.invalid_target` or `allocation.invalid_unit`.
 
-Persist the decision with your unit ID and timestamp. Record delivery where it actually happens, as a separate event. A variant can be assigned and never displayed. Use the conditional **arm** weights among enrolled units for the arm-ratio check, not the overall traffic share after multiplying by holdout, layer and enrollment rates.
+## On the server or in the browser
 
-## Measure the holdout at common entry
+Choose on the server if a request reaches it anyway, and send the whole decision to the page. A page that chooses by itself needs HTTPS or localhost. Never let a choice made in the browser grant access to anything.
 
-Before anyone encounters a scoped feature, define a population, stable ID, holdout key, scope, rate and observation window. At the same point of entry for both groups, call `evaluator.holdout_membership("shopping", unit_id)` in Python or `await evaluator.holdoutMembership("shopping", unitId)` in JavaScript. Save the first membership per study and unit for **both** `held_out` and `eligible`. A 0% or 100% holdout is a valid traffic setting, but cannot yield a two-group comparison.
+## What to save
 
-Keep held-out units on baseline behavior across all covered surfaces. Compare everyone held out with everyone eligible, including eligible units who never enroll or see a variant. This intent-to-treat comparison measures access to the scoped experiment program, not the effect of treatment among units who saw it. Use the same outcome collection and window for both groups. A new scope, rate or population defines a new comparison; don't silently pool it with an old one.
+- **The decision,** with the user's id and the time. Nothing is saved or sent for you.
+- **What the user saw,** as an event of its own, where it is shown. A user can be assigned and never see the arm.
+- **Every configuration,** by its `revision`. With it, the target and the id, anyone can repeat a decision.
 
-## Ramp without moving existing members
+When you check the arm sizes, expect the weights of the arms among users who entered, not their share of all traffic.
 
-Archive each revision. Increasing only enrollment preserves earlier members' arms. Adding a range in unused capacity leaves existing ranges in place. Changing arm weights, occupied ranges, keys or IDs can move units; in an active layer, use one consistent revision across surfaces. If you must preserve assignments through such changes, serve persisted assignments or end the affected experiments first. A [bandit](bandit-weights.md#update-as-results-arrive) changes arm weights at every update, so serve persisted assignments.
+## Measure a holdout
 
-To reproduce a decision, compile the archived SDK config and pass the original target and unit ID. The SDK uses a different protocol from the legacy `AssignmentSpec` ledger verifier. See the [v1 protocol and vectors](../reference/assignment-protocol-v1.md) and [replay boundary](../reference/artifacts-and-replay.md#assignment-evidence-and-replay).
+A holdout shows what all the experiments it covers do together. Save each user's group once, at the same point for both groups, before the user meets any covered feature:
+
+```js
+const member = await compiled.holdoutMembership('shopping', 'user-9');
+console.log(member.group);
+```
+```text
+held_out
+```
+
+In Python this is `compiled.holdout("shopping", "user-9").group`. Then compare everyone `held_out` with everyone `eligible`, also those who entered no experiment, over the same days. A new share, a new list of targets or a new population starts a new comparison.
+
+## Change a running experiment
+
+| Change | Who moves |
+|---|---|
+| A higher `enrollment_bps` | Nobody who was in; new users enter. |
+| An experiment in a free part of a layer | Nobody in the other experiments. |
+| Other arm weights, another range or another key | Users can change arm, enter or leave. End the experiment first, or go on serving the arm you saved. |
+
+**A bandit** changes the weights again and again. Compute them in Python with [`incr.assignment.bandit_weights`](assignment.md) and write its `arms` into the experiment in `config.json`. Choose once for each user, save the decision, and serve the saved arm from then on.
+
+## Run the examples
+
+[`examples/assignment`](https://github.com/kylejcaron/increment/tree/main/examples/assignment) has a server in each language, and they print the same decisions. Copy the folder into the application that has the package. `node server.mjs` prints the decisions; with `--serve` it prints the addresses of two pages instead: one shows a decision of the server, the other makes its own.
+
+The exact bytes that are hashed, every field and a set of test vectors are in the [protocol](../reference/assignment-protocol-v1.md).

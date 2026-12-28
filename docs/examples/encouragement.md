@@ -1,16 +1,9 @@
-# Encouragement design
+# You can offer it, not make them use it
 
-Analyze a randomized encouragement experiment. The notebook reports assignment,
-uptake, intent-to-treat effect (ITT), compliance, and local average treatment
-effect (LATE).
-
-Its last section monitors LATE over time for a cohort whose exposure is
-staggered over three weeks: each date's as-of LATE counts only users whose
-outcome and uptake windows have closed, so the interval narrows as cohorts
-mature. The per-day view is refused under an encouragement design, because a
-single day's clicks are too small a first stage; the notebook shows that
-refusal and monitors relative uptake with always-valid inference instead.
+You can offer something but not make people use it. What is using it worth?
 
 [Open the notebook in a full browser tab](encouragement.html)
 
-<iframe src="../encouragement.html" title="Encouragement design notebook" style="width:100%; height:80vh; border:1px solid var(--md-default-fg-color--lightest); border-radius:4px;"></iframe>
+<iframe src="../encouragement.html" title="You can offer it, not make them use it" style="width:100%; height:80vh; border:1px solid var(--md-default-fg-color--lightest); border-radius:4px;"></iframe>
+
+The guide to it: [Encouragement](../guides/encouragement.md). The notebook to run and change: [`encouragement.py`](https://github.com/kylejcaron/increment/blob/main/examples/encouragement.py).

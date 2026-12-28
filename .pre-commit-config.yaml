@@ -3,7 +3,7 @@
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.0
+    rev: v0.17.3 # the version in uv.lock
     hooks:
       - id: ruff-check
         types_or: [python, pyi]
@@ -22,8 +22,6 @@ repos:
             |tests/.*
             |scripts/.*
             |integration/.*
-            |calibration/.*
-            |conftest\.py
             |docs/.*\.py
             |examples/.*\.ya?ml
             |\.github/.*\.ya?ml
@@ -31,7 +29,6 @@ repos:
             |pyproject\.toml
             |\.pre-commit-config\.yaml
             |Makefile
-            |vulture_whitelist\.py
           )$
       - id: end-of-file-fixer
         files: *scoped_files
@@ -44,24 +41,17 @@ repos:
       # This hook intentionally has no file scope: every added artifact is
       # subject to the size limit.
       - id: check-added-large-files
-  # Type-checking uses the Nox session so hooks install every optional
-  # integration dependency before checking the complete repository.
   - repo: local
     hooks:
-      - id: ty-check
-        name: ty check
-        entry: uv run --with nox nox -s typecheck
-        language: system
-        pass_filenames: false
-        stages: [pre-commit, pre-push]
       - id: prose-audit
-        name: comment and docstring prose audit
-        entry: uv run python scripts/audit_verbosity.py --gate
+        name: comments and docstrings
+        entry: uv run --no-sync python scripts/audit_verbosity.py
         language: system
         types: [python]
-      - id: prepush-tests
-        name: pre-push unit tests
-        entry: uv run --no-sync --with pytest-testmon==2.2.0 python -m scripts.prepush_tests
+      # Types, warehouses and slow tests are left to `make check` and CI. This runs without extras.
+      - id: unit-tests
+        name: tests that open nothing
+        entry: uv run --no-sync pytest -q -n auto -m "not slow and not integration"
         language: system
         stages: [pre-push]
         pass_filenames: false

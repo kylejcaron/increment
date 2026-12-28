@@ -65,9 +65,7 @@ exposure rules and snapshot windows belong in the consumer, not in this file.
 If your team already has an [Apache Ossie](https://github.com/apache/ossie)
 model, you can use its metrics instead of writing them again. This package
 imports sums, counts and ratios from Ossie 0.3. It reads version `0.3.0.dev0`
-and needs the `increment-metrics[ossie]` extra. Increment does not support
-metrics files with `import` yet: it reads every YAML file in a definitions
-directory as its own, including the Ossie file.
+and needs the `increment-metrics[ossie]` extra.
 
 Suppose `shop.ossie.yaml` holds this model. The shop example has a
 [longer one](examples/shop/shop.ossie.yaml):
@@ -132,6 +130,29 @@ One sum or count, such as `revenue`, becomes a measure. Anything else becomes a
 formula. To report a sum on its own, add a metric such as
 `total_revenue: {formula: revenue}`. A sum over no rows is null in Ossie but
 zero here when the data is complete.
+
+To compare an imported metric in an Increment experiment, keep the Ossie file
+in the definitions folder. An imported ratio has two parts of its own, so bind
+`<metric>_numerator` and `<metric>_denominator`. An experiment cannot take a
+sum or count by itself; take a mean or conversion of it:
+
+```yaml
+metric_definitions:
+  file: shop.metrics.yaml
+  use: [average_order_value, revenue_per_customer]
+  sources: {orders: orders}
+  measures:
+    average_order_value_numerator: ordered
+    average_order_value_denominator: ordered
+    revenue: ordered
+  metrics:
+    average_order_value: {entity: customer, window_days: 7}
+    revenue_per_customer: {entity: customer, window_days: 7}
+```
+
+`ordered` is a fact of your own definitions. The
+[warehouse guide](https://github.com/kylejcaron/increment/blob/main/docs/guides/warehouse.md)
+shows the rest of such a file.
 
 Table and column names keep the case written in the Ossie file. Imported models
 have been checked on DuckDB, which ignores case. Snowflake stores unquoted names
@@ -212,7 +233,7 @@ converter drops these metrics.
 
 | Consumer | Entry point | Scope |
 | --- | --- | --- |
-| Increment | `from_definitions` with `metric_definitions` | Additive ratios, eligible-unit means, and event-presence conversions with matching native bindings |
+| Increment | `increment.warehouse.load`, with a `metric_definitions:` block | Ratios of two sums or row counts, and means and conversions over exactly the enrolled units |
 | Terrine | `Model.from_metric_definitions`, then an ordinary `Design` | Named formulas over aligned window aggregates; readiness and roster binding stay native |
 | Malloy | `increment_metrics.malloy.export_malloy` | Native fields and grouping over compatible fact or roster sources |
 | Ossie | `increment_metrics.ossie.export_ossie` | Sums, counts, filters and formulas; per-unit means and conversions are refused |

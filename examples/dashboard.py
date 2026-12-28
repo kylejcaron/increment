@@ -6,169 +6,99 @@
 import marimo
 
 __generated_with = "0.25.2"
-app = marimo.App(width="full", css_file="dashboard.css")
+app = marimo.App(width="full")
 
 
 @app.cell
 def _():
-    import marimo as mo
-
-    return (mo,)
-
-
-@app.cell
-def _():
+    import tempfile
     from pathlib import Path
-    from tempfile import TemporaryDirectory
 
-    import _dashboard_demo as demo
     import ibis
-    import interaction_discovery as interaction_demo
+    import marimo as mo
+    from realistic_demo.generate import generate
 
-    import increment
-    from increment.dashboard import DashboardConfig, prepare_dashboard, render_dashboard
-    from increment.overlap import prepare_interactions
-    from increment.workflows import experiment_definition
+    import increment as incr
 
-    return (
-        DashboardConfig,
-        Path,
-        TemporaryDirectory,
-        demo,
-        experiment_definition,
-        ibis,
-        increment,
-        interaction_demo,
-        prepare_dashboard,
-        prepare_interactions,
-        render_dashboard,
-    )
+    return Path, generate, ibis, incr, mo, tempfile
 
 
 @app.cell(hide_code=True)
 def _(mo):
-    demo_input = mo.ui.dropdown(
-        options=(
-            "General dashboard",
-            "Automatic interactions",
-            "Automatic interactions: missing archive",
-            "Automatic interactions: restored archive",
-        ),
-        value="General dashboard",
-        label="Input",
-    )
-    demo_input
-    return (demo_input,)
+    mo.md(r"""
+    # One page for an experiment
 
-
-@app.cell(hide_code=True)
-def _(demo, demo_input, interaction_demo, mo):
-    choices = (
-        demo.EXPERIMENTS
-        if demo_input.value == "General dashboard"
-        else interaction_demo.EXPERIMENTS
-    )
-    experiment_name = mo.ui.dropdown(options=choices, value=choices[0], label="Experiment")
-    include_combination = mo.ui.checkbox(value=True, label="Include four-experiment comparison")
-    mo.hstack(
-        [experiment_name]
-        if demo_input.value == "General dashboard"
-        else [experiment_name, include_combination],
-        justify="start",
-        wrap=True,
-    )
-    return experiment_name, include_combination
-
-
-@app.cell(hide_code=True)
-def _(
-    DashboardConfig,
-    Path,
-    demo,
-    experiment_definition,
-    ibis,
-    increment,
-    prepare_dashboard,
-):
-    def prepare_general(name):
-        manifest = demo.ensure_demo_warehouse(Path.cwd())
-        con = ibis.duckdb.connect()
-        try:
-            experiment, reader = increment.from_definitions(
-                demo.DEFINITIONS,
-                con,
-                experiment_name=name,
-                source_snapshot_evidence=demo.snapshot_evidence(manifest),
-            )
-            try:
-                definition = experiment_definition(experiment, reader)
-                config = DashboardConfig(
-                    expected_allocation=definition.allocation,
-                    title=definition.name.replace("_", " ").capitalize(),
-                    source_label="Synthetic snapshot",
-                    metric_units={
-                        "revenue_per_user": "USD",
-                        "average_order_value": "USD",
-                        "checkout_latency_ms": "ms",
-                    },
-                    provenance=demo.demo_provenance(manifest),
-                )
-                snapshot = prepare_dashboard(experiment, reader, config=config)
-            finally:
-                reader.close()
-        finally:
-            con.disconnect()
-        return experiment, snapshot
-
-    return (prepare_general,)
+    `incr.dashboard.show` takes what `incr.analyze` takes and draws the page to share:
+    the answer first, then the effects, the segments, the days and the data checks. Pick
+    one of the two experiments of a shop.
+    """)
+    return
 
 
 @app.cell
-def _(
-    Path,
-    TemporaryDirectory,
-    demo_input,
-    experiment_name,
-    include_combination,
-    interaction_demo,
-    mo,
-    prepare_dashboard,
-    prepare_general,
-    prepare_interactions,
-):
-    if demo_input.value == "General dashboard":
-        experiment, snapshot = prepare_general(experiment_name.value)
-    else:
-        with (
-            TemporaryDirectory() as directory,
-            interaction_demo.open_example(
-                Path(directory),
-                focal=experiment_name.value,
-                combinations=include_combination.value,
-                missing_archive=demo_input.value == "Automatic interactions: missing archive",
-            ) as automatic,
-        ):
-            experiment = automatic.experiment
-            interactions = prepare_interactions(
-                experiment,
-                automatic.reader,
-                history=automatic.history,
-                cutoff=automatic.cutoff,
-                combinations=automatic.combinations,
-            )
-            snapshot = prepare_dashboard(
-                experiment,
-                automatic.reader,
-                config=automatic.config,
-                interactions=interactions,
-            )
-    mo.show_code(position="above")
-    return experiment, snapshot
+def _(Path, generate, ibis, incr):
+    # Simulated Parquet files. The definitions name them from the repository's folder,
+    # so start this notebook there.
+    generate(
+        Path("examples/realistic_demo/warehouse"), partitions=2, users_per_partition=2000, seed=42
+    )
+    definitions = incr.warehouse.load("examples/realistic_demo/definitions", ibis.duckdb.connect())
+    symbols = {"revenue_per_user": "$", "average_order_value": "$", "checkout_latency_ms": "ms"}
+    return definitions, symbols
+
+
+@app.cell
+def _(definitions, mo):
+    experiment = mo.ui.dropdown(
+        definitions.experiments, value="checkout_redesign", label="Experiment"
+    )
+    experiment
+    return (experiment,)
+
+
+@app.cell
+def _(definitions, experiment, incr, symbols):
+    page = incr.dashboard.show(
+        definitions.exposures(experiment.value),
+        definitions.spec(experiment.value),
+        by=["country"] if experiment.value == "checkout_redesign" else [],
+        title=experiment.value.replace("_", " ").capitalize(),
+        symbols=symbols,
+    )
+    page
+    return
 
 
 @app.cell(hide_code=True)
-def _(experiment, render_dashboard, snapshot):
-    render_dashboard(experiment, snapshot=snapshot)
+def _(mo):
+    mo.md(r"""
+    - **`checkout_redesign`** does not pass its plan. More shoppers order, but it is not
+      shown that they come back nearly as often as before, and the plan asks for that.
+    - **`express_checkout`** passes its plan. Its button is on the checkout page, so
+      only shoppers who reached that page count: that is a *trigger*. The arms are then
+      checked twice, among everyone assigned and among those who got there. Had the
+      treatment changed who gets there, the page would not let the plan pass.
+
+    ## Send it to somebody
+
+    The same page as a file. It opens in any browser and loads nothing from the network.
+    `parts` names the sections to keep.
+    """)
+    return
+
+
+@app.cell
+def _(Path, definitions, incr, mo, symbols, tempfile):
+    file = Path(tempfile.mkdtemp()) / "checkout.html"
+    incr.dashboard.html(
+        definitions.exposures("checkout_redesign"),
+        definitions.spec("checkout_redesign"),
+        path=file,
+        parts=["answer", "results"],
+        title="Checkout redesign",
+        symbols=symbols,
+    )
+    mo.download(file.read_bytes(), filename=file.name, label="checkout.html")
     return
 
 

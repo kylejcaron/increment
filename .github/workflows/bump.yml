@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Auto advances prerelease counters, or patch when stable"
+        description: "Auto advances prerelease counters, or patch when stable; from 0.1.0aN to 0.2.0a1 it is minor"
         required: false
         default: auto
         type: choice

@@ -1,19 +1,17 @@
-"""Make decisions at service entry and build the corresponding demo responses."""
-
-from __future__ import annotations
+"""Choose arms when a request arrives, and build the demo's responses."""
 
 import json
 from pathlib import Path
 
-from increment.assignment import compile_allocation
+import increment as incr
 
 
 def main() -> None:
-    """Print demo membership, decisions, responses and the effect of a ramp."""
+    """Print the holdout groups, the decisions, the responses and what a ramp changes."""
     here = Path(__file__).resolve().parent
-    initial = compile_allocation(json.loads((here / "config.json").read_text(encoding="utf-8")))
-    ramped = compile_allocation(
-        json.loads((here / "config-ramped.json").read_text(encoding="utf-8"))
+    initial, ramped = (
+        incr.assignment.compile(json.loads((here / name).read_text(encoding="utf-8")))
+        for name in ("config.json", "config-ramped.json")
     )
     requests = (
         ("acct:1", "checkout"),
@@ -23,18 +21,18 @@ def main() -> None:
         ("acct:1", "e"),
     )
 
-    # Deduplicate by study and unit at common entry, before rendering any feature.
+    # Each unit's group once, before it sees any feature.
     memberships = [
-        {"unit_id": unit_id, "membership": initial.holdout_membership("shopping", unit_id)}
+        {"unit_id": unit_id, "membership": initial.holdout("shopping", unit_id).to_dict()}
         for unit_id in dict.fromkeys(unit_id for unit_id, _ in requests)
     ]
     assignments = []
     responses = []
     for unit_id, target in requests:
-        decision = initial.decide(target, unit_id)
-        assignments.append({"unit_id": unit_id, "decision": decision})
-        # These are response bodies, not proof a browser showed them to someone.
-        content = "New experience" if decision["arm"] == "treatment" else "Baseline experience"
+        decision = initial.assign(target, unit_id)
+        assignments.append({"unit_id": unit_id, "decision": decision.to_dict()})
+        # A response is no proof that anybody saw it.
+        content = "New experience" if decision.arm == "treatment" else "Baseline experience"
         responses.append({"unit_id": unit_id, "target": target, "content": content})
 
     print(
@@ -44,8 +42,8 @@ def main() -> None:
                 "assignments": assignments,
                 "responses": responses,
                 "ramp": {
-                    "before": initial.decide("checkout", "acct:1"),
-                    "after": ramped.decide("checkout", "acct:1"),
+                    "before": initial.assign("checkout", "acct:1").to_dict(),
+                    "after": ramped.assign("checkout", "acct:1").to_dict(),
                 },
             },
             ensure_ascii=False,

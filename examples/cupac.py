@@ -1,330 +1,235 @@
 import marimo
 
-__generated_with = "0.23.15"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
-    import warnings
-
     import altair as alt
     import marimo as mo
     import numpy as np
-    import pandas as pd
+    import polars as pl
 
-    import increment
-    from increment.errors import IncrementWarning
+    import increment as incr
 
-    return IncrementWarning, alt, increment, mo, np, pd, warnings
+    return alt, incr, mo, np, pl
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # CUPAC: CUPED with external predictions
+    # CUPAC: let a model write the covariate
 
-    Train a model on historical units, freeze it, and score experiment units
-    before assignment. Increment treats the stored prediction as one numeric
-    covariate. It estimates the adjustment from experiment data but never
-    refits the prediction model or substitutes its scores for actual outcomes.
+    A covariate is something you knew about a user before the test that predicts the
+    metric. It takes noise out of the answer (see `cuped.py`). If you know many things about
+    a user, a model can turn them into one number: its **prediction** of the metric. That
+    number is then the covariate. This is called CUPAC.
+
+    The steps:
+
+    1. Train a model on *past* users.
+    2. Predict the metric for the users of the test, from what was known *before* they entered.
+    3. Pass the prediction as `covariate=`.
+
+    ## Train on the past
+
+    We made up a shop where revenue depends on two things known beforehand, `visits` and
+    `tenure`, both shown as distances from the average. Revenue bends with visits: it does
+    not follow a straight line. The model here is a small regression with a squared term.
+    Any model will do.
     """)
     return
 
 
 @app.cell
-def _(np, pd):
-    mu = 20.0
-    effect = 0.6
-    known_lift = effect / mu
-    n_history = 5000
-    n_units = 3000
-    training_cutoff = pd.Timestamp("2025-01-31T23:59:59Z")
-    feature_as_of = pd.Timestamp("2025-02-01T08:00:00Z")
-    assignment_at = pd.Timestamp("2025-02-01T09:00:00Z")
-    history_ids = {f"history-{i}" for i in range(n_history)}
-    unit_ids = [f"experiment-{i}" for i in range(n_units)]
-    assert history_ids.isdisjoint(unit_ids)
-    assert training_cutoff < feature_as_of < assignment_at
+def _(np):
+    rng = np.random.default_rng(3)
 
-    def features(values):
-        f1, f2 = values[:, 0], values[:, 1]
-        return np.column_stack((np.ones(len(values)), f1, f2, f1**2, f1 * f2))
+    def true_revenue(visits, tenure):
+        return 20 + 3 * visits + 2 * tenure + 1.5 * (visits**2 - 1)
 
-    def irrelevant_feature(values):
-        return np.column_stack((np.ones(len(values)), values[:, 2]))
+    def features(visits, tenure):
+        return np.column_stack([np.ones_like(visits), visits, tenure, visits**2])
 
-    def signal(values):
-        f1, f2 = values[:, 0], values[:, 1]
-        return 3 * f1 + 2 * f2 + 1.5 * (f1**2 - 1)
+    past_visits, past_tenure = rng.normal(size=(2, 5_000))
+    past_revenue = true_revenue(past_visits, past_tenure) + rng.normal(0, 2, 5_000)
+    weights, *_ = np.linalg.lstsq(features(past_visits, past_tenure), past_revenue)
+    return features, rng, true_revenue, weights
 
-    history_rng = np.random.default_rng(4101)
-    history = history_rng.normal(size=(n_history, 3))
-    historical_revenue = mu + signal(history) + history_rng.normal(0, 2, n_history)
-    frozen = np.linalg.lstsq(features(history), historical_revenue, rcond=None)[0]
-    weak = np.linalg.lstsq(irrelevant_feature(history), historical_revenue, rcond=None)[0]
 
-    holdout_rng = np.random.default_rng(4103)
-    holdout = holdout_rng.normal(size=(2000, 3))
-    holdout_revenue = mu + signal(holdout) + holdout_rng.normal(0, 2, len(holdout))
-    holdout_quality = pd.DataFrame(
-        [
-            {
-                "score": name,
-                "holdout_units": len(holdout),
-                "holdout_correlation": np.corrcoef(score, holdout_revenue)[0, 1],
-            }
-            for name, score in (
-                ("useful", features(holdout) @ frozen),
-                ("irrelevant feature", irrelevant_feature(holdout) @ weak),
-            )
-        ]
-    )
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Predict for the users of the test
 
-    experiment_rng = np.random.default_rng(4102)
-    inputs = experiment_rng.normal(size=(n_units, 3))
-    prediction = features(inputs) @ frozen
-    weak_prediction = irrelevant_feature(inputs) @ weak
-    assert np.array_equal(features(inputs) @ frozen, prediction)
+    3,000 new users, half of them treated. The treatment adds 0.60 to everyone's revenue of
+    about 20, so the true lift is **3%**.
+    """)
+    return
 
-    variant = np.repeat(["control", "treatment"], n_units // 2)
-    noise = experiment_rng.normal(0, 2, n_units)
-    mean = mu + signal(inputs) + effect * (variant == "treatment")
-    sessions = 1 + experiment_rng.poisson(3, n_units)
-    units = pd.DataFrame(
+
+@app.cell
+def _(features, np, pl, rng, true_revenue, weights):
+    n_users = 3_000
+    visits, tenure = rng.normal(size=(2, n_users))
+    treated = rng.random(n_users) < 0.5
+    users = pl.DataFrame(
         {
-            "user_id": unit_ids,
-            "variant": variant,
-            "revenue": mean + noise,
-            "total_revenue": sessions * mean + noise * np.sqrt(sessions),
-            "sessions": sessions,
-            "prediction": prediction,
+            "variant": np.where(treated, "treatment", "control"),
+            "visits": visits,
+            "tenure": tenure,
+            "prediction": features(visits, tenure) @ weights,
+            "revenue": true_revenue(visits, tenure) + 0.60 * treated + rng.normal(0, 2, n_users),
+            "shoe_size": rng.normal(42, 2, n_users),
         }
     )
-    f1, f2 = inputs[:, 0], inputs[:, 1]
-    shifted_signal = 1.5 * f1 + 2 * f2 + 3 * f1 * f2
-    shifted = units.assign(revenue=units["revenue"] - signal(inputs) + shifted_signal)
-    provenance = pd.DataFrame(
-        [
-            {
-                "training_cutoff": training_cutoff.isoformat(),
-                "feature_as_of": feature_as_of.isoformat(),
-                "assignment_at": assignment_at.isoformat(),
-                "model_version": "cupac-demo-1",
-                "trained_on": "simulated historical units, disjoint from experiment",
-                "scoring_check": "the stored prediction reproduced from the same inputs",
-            }
-        ]
-    )
-    return holdout_quality, known_lift, provenance, shifted, units, weak_prediction
+    users.head().with_columns(pl.selectors.float().round(2))
+    return treated, users
 
 
 @app.cell(hide_code=True)
-def _(mo, provenance, units):
-    def score_summary(frame):
-        summary = frame.groupby("variant", as_index=False).agg(
-            units=("user_id", "size"),
-            scored=("prediction", "count"),
-            score_p10=("prediction", lambda score: score.quantile(0.10)),
-            score_median=("prediction", "median"),
-            score_p90=("prediction", lambda score: score.quantile(0.90)),
-        )
-        return summary.assign(missing=summary["units"] - summary["scored"])[
-            ["variant", "units", "scored", "missing", "score_p10", "score_median", "score_p90"]
-        ].round(2)
+def _(mo):
+    mo.md(r"""
+    ## Does the prediction help?
 
-    mo.vstack(
-        [
-            mo.md("## Can you trust how the scores were made?"),
-            mo.ui.table(provenance),
-            mo.md(
-                "Here we apply one frozen model before assigning shoppers to either arm. "
-                "For your data, verify the training cutoff, feature timestamps, model version, "
-                "and that the same scoring code and join apply to both arms."
-            ),
-            mo.ui.table(score_summary(units)),
-            mo.md(
-                "Counts include every assigned shopper. The 10th, 50th, and 90th percentiles "
-                "describe only the scores you have. Similar distributions cannot rule out "
-                "late features or a bad join."
-            ),
-        ]
-    )
-    return (score_summary,)
-
-
-@app.cell
-def _(holdout_quality, mo):
-    mo.vstack(
-        [
-            mo.md("## Does the score predict revenue for shoppers the model hasn’t seen?"),
-            mo.ui.table(holdout_quality.round({"holdout_correlation": 3})),
-            mo.md(
-                "These historical shoppers were used for neither training nor the experiment. "
-                "Correlation measures whether higher scores tend to go with higher revenue. "
-                "A score can be off in dollars and still be useful. This check does not "
-                "establish that an experiment interval covers the true effect."
-            ),
-        ]
-    )
+    Four rows for the same question: no covariate, a useless one, the two raw columns, and
+    the prediction.
+    """)
     return
 
 
 @app.cell
-def _(increment):
-    def analyze(frame, *, missing="refuse", include_ratio=False):
-        covariate = increment.CupedCovariate(name="prediction", kind="continuous", missing=missing)
-        methods = {
-            "decision_method": increment.Method.unadjusted(name="unadjusted"),
-            "sensitivity_methods": (increment.Method.cuped(covariates=covariate),),
-        }
-        metrics = [increment.MetricSpec(name="revenue", preferred_direction="increase", **methods)]
-        if include_ratio:
-            metrics.append(
-                increment.MetricSpec(
-                    name="revenue_per_session",
-                    type="ratio",
-                    numerator="total_revenue",
-                    denominator="sessions",
-                    **methods,
-                )
-            )
-        experiment, reader = increment.from_frame(
-            frame,
-            shape="summary",
-            unit="user_id",
-            group="variant",
-            design=increment.Randomized(
-                control_group="control",
-                allocation={"control": 0.5, "treatment": 0.5},
-            ),
-            metrics=metrics,
-            plan=increment.AnalysisPlan(
-                primary="revenue", secondaries=("revenue_per_session",) if include_ratio else ()
-            ),
-        )
-        return increment.run(experiment, reader).readout()
-
-    def method_record(row):
-        lift = row.require_lift()
-        return {
-            "metric": row.metric,
-            "method": row.method,
-            "role": row.method_role,
-            "lift": lift.value,
-            "lower": lift.lb,
-            "upper": lift.ub,
-        }
-
-    return analyze, method_record
-
-
-@app.cell
-def _(alt, analyze, known_lift, method_record, mo, pd, units):
-    estimates = analyze(units, include_ratio=True)
-    method_table = pd.DataFrame([method_record(row) for row in estimates])
-    mean_rows = method_table.loc[method_table["metric"] == "revenue"]
-    interval_chart = (
-        alt.Chart(mean_rows)
-        .mark_errorbar(ticks=True)
-        .encode(
-            x=alt.X("lower:Q", title="Relative lift (revenue)", axis=alt.Axis(format=".1%")),
-            x2="upper:Q",
-            y=alt.Y("role:N", title=None),
-        )
-        .properties(width="container", height=100)
+def _(incr, users):
+    people = incr.Spec(arm="variant", control="control")
+    result = incr.analyze(
+        users,
+        people,
+        metrics=[
+            incr.mean("revenue", name="no covariate"),
+            incr.mean("revenue", covariate="shoe_size", name="useless covariate"),
+            incr.mean("revenue", covariate=["visits", "tenure"], name="raw columns"),
+            incr.mean("revenue", covariate="prediction", name="prediction"),
+        ],
     )
-    mo.vstack(
-        [
-            mo.md("## Read the decision and sensitivity results"),
-            mo.ui.table(method_table),
-            interval_chart,
-            mo.md(
-                f"The synthetic relative effect is **{known_lift:.1%}** for both metrics. "
-                "Use the unadjusted row for the declared decision even if the CUPED interval "
-                "is narrower. Revenue per session is a ratio of arm means; CUPED adjusts "
-                "the numerator and denominator separately."
-            ),
-        ]
-    )
-    return (estimates,)
+    result
+    return people, result
 
 
 @app.cell(hide_code=True)
-def _(analyze, estimates, mo, pd, shifted, units, weak_prediction):
-    comparison = []
-    for scenario, rows in (
-        ("useful", estimates),
-        ("irrelevant feature", analyze(units.assign(prediction=weak_prediction))),
-        ("shifted population", analyze(shifted)),
-    ):
-        revenue = {row.method: row for row in rows if row.metric == "revenue"}
-        comparison.append(
-            {
-                "scenario": scenario,
-                "unadjusted_abs_se": revenue["unadjusted"].abs_se,
-                "cuped_abs_se": revenue["cuped"].abs_se,
-            }
-        )
-    mo.vstack(
-        [
-            mo.md("## Did CUPED make the revenue comparison more precise?"),
-            mo.ui.table(pd.DataFrame(comparison).round(4)),
-            mo.md(
-                "Both columns give the standard error of the treatment-minus-control difference "
-                "in mean revenue, in the same units as revenue. Compare the columns within each "
-                "row. Lower means less estimated uncertainty in this draw, not a guarantee. "
-                "A weak score may add little. If scores used late data or were made differently "
-                "by arm, do not interpret the adjusted result even if its standard error is smaller."
-            ),
-        ]
-    )
+def _(alt, result):
+    _base = alt.Chart(result.to_frame()).encode(y=alt.Y("metric:N", sort=None, title=None))
+    alt.layer(
+        alt.Chart().mark_rule(color="crimson", strokeDash=[4, 4]).encode(x=alt.datum(0.03)),
+        _base.mark_rule(strokeWidth=3).encode(
+            x=alt.X("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.1%")),
+            x2="effect_upper:Q",
+        ),
+        _base.mark_point(filled=True, size=80, opacity=1).encode(x="effect:Q"),
+    ).properties(width=480, height=130, title="Red line: the true lift")
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo, result):
+    _width = {row.metric: row.lift_upper - row.lift_lower for row in result.rows}
+    _narrower = {name: 1 - width / _width["no covariate"] for name, width in _width.items()}
+    mo.md(f"""
+    - The raw columns make the interval {_narrower["raw columns"]:.0%} narrower.
+    - The prediction makes it **{_narrower["prediction"]:.0%}** narrower. A covariate is
+      used as a straight line, and the model has already done the bending.
+    - The useless covariate changes next to nothing. A bad model costs you the gain, not
+      the answer.
+
+    The prediction does not have to be right in dollars. It only has to rise and fall with
+    revenue.
+
+    ## What can go wrong: a prediction that saw the test
+
+    The model must not see anything the treatment can change. Say it also reads clicks
+    from the first day *of the test*. Treated users click more, so their predictions
+    rise with the effect:
+    """)
     return
 
 
 @app.cell
-def _(analyze, mo, score_summary, units):
-    treated = units["variant"] == "treatment"
-    high = units["prediction"] >= units.loc[treated, "prediction"].quantile(0.55)
-    missing_units = units.assign(prediction=units["prediction"].mask(treated & high))
-    results = {row.method: row for row in analyze(missing_units)}
-    decision, sensitivity = results["unadjusted"], results["cuped"]
-    mo.vstack(
-        [
-            mo.md("## What happens when scores are missing"),
-            mo.ui.table(score_summary(missing_units)),
-            mo.md(
-                f"The unadjusted decision still reports **{decision.require_lift().value:.2%}**. "
-                f"The CUPED sensitivity is unavailable: `{sensitivity.failure_code}`. "
-                "Fix and recheck scoring before interpreting an adjusted result."
-            ),
-        ]
-    )
-    return (missing_units,)
+def _(incr, people, pl, treated, users):
+    leaky = users.with_columns(prediction=pl.col("prediction") + 0.60 * pl.Series(treated))
+    leaked = incr.analyze(leaky, people, metrics=[incr.mean("revenue", covariate="prediction")])
+    leaked
+    return (leaked,)
+
+
+@app.cell(hide_code=True)
+def _(leaked, mo):
+    mo.md(f"""
+    The covariate has taken the effect out together with the noise: {leaked.row().lift:+.1%}
+    is left of the 3%. The note under the table warns you, because a column from before the
+    test should look the same in both arms. A small leak can stay below that alarm, so
+    check the dates of what the model reads.
+
+    ## What can go wrong: missing predictions
+
+    Scoring jobs fail. Here the treated users with high predictions have none:
+    """)
+    return
 
 
 @app.cell
-def _(IncrementWarning, analyze, known_lift, missing_units, mo, pd, warnings):
-    with warnings.catch_warnings(record=True) as diagnostics:
-        warnings.simplefilter("always", IncrementWarning)
-        imputed = analyze(missing_units, missing="impute")
-    imputed_lift = next(row for row in imputed if row.method == "cuped").require_lift().value
-    mo.vstack(
-        [
-            mo.md("## Why filling missing scores can mislead"),
-            mo.ui.table(
-                pd.DataFrame(
-                    [{"imputed_cuped_lift": imputed_lift, "known_relative_lift": known_lift}]
-                )
+def _(incr, mo, people, pl, users):
+    lost = (pl.col("variant") == "treatment") & (pl.col("prediction") > 24)
+    gaps = users.with_columns(prediction=pl.when(~lost).then("prediction"))
+    try:
+        incr.analyze(gaps, people, metrics=[incr.mean("revenue", covariate="prediction")])
+    except incr.IncrementError as error:
+        refusal = str(error)
+    mo.plain_text(refusal)
+    return (gaps,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `incr` does not guess. You have to say what a gap means. Watch what the two ways of
+    filling do when the gaps are *not* random:
+    """)
+    return
+
+
+@app.cell
+def _(gaps, incr, people):
+    filled = incr.analyze(
+        gaps,
+        people,
+        metrics=[
+            incr.mean("revenue", name="no covariate"),
+            incr.mean("revenue", covariate="prediction", covariate_missing="mean", name="mean"),
+            incr.mean(
+                "revenue", covariate="prediction", covariate_missing="indicator", name="indicator"
             ),
-            mo.md(
-                "Filling missing scores with the pooled mean shifts the adjusted result "
-                "in this example because high treatment scores were removed. "
-                "Imputation is not a fallback for failed scoring. "
-                + " ".join(f"`{item.message}`" for item in diagnostics)
-            ),
-        ]
+        ],
     )
+    filled
+    return (filled,)
+
+
+@app.cell(hide_code=True)
+def _(filled, mo):
+    _lift = {row.metric: row.lift for row in filled.rows}
+    mo.md(f"""
+    Filling with the average reports {_lift["mean"]:+.1%} where the truth is +3%: the best
+    treated customers now look like average ones who spent a lot. `"indicator"` also
+    takes into account who had a gap, and lands at {_lift["indicator"]:+.1%}. That is the safer
+    way, and the notes say so. But gaps in one arm alone mean that something broke: repair
+    the scores, or use the row without a covariate.
+
+    ## Before you rely on it
+
+    - Train on users and dates from before the test.
+    - Score both arms with the same model, the same code and the same day's data.
+    - Decide beforehand that the adjusted row is the one that counts.
+    """)
     return
 
 

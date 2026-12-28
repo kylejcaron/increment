@@ -110,6 +110,25 @@ def expected():
     return json.loads((SHOP / "expected.json").read_text())
 
 
+def _parts(units, metric):
+    return {
+        unit: [row[f"{metric}_numerator"], row[f"{metric}_denominator"]]
+        for unit, row in units.items()
+    }
+
+
+def _check_increment(units, expected):
+    totals = expected["totals"]
+    assert _parts(units, "average_order_value") == {
+        unit: [row["revenue"], row["order_count"]] for unit, row in expected["per_customer"].items()
+    }
+    for metric in ("average_order_value", "web_revenue_per_order"):
+        assert _ratio(_parts(units, metric).values()) == pytest.approx(totals[metric])
+    for metric in ("revenue_per_customer", "purchase_conversion"):
+        mean = sum(row[metric] for row in units.values()) / len(units)
+        assert mean == pytest.approx(totals[metric])
+
+
 def _check_terrine(temporal, expected):
     per_customer, totals = expected["per_customer"], expected["totals"]
     eligible = expected["scope"]["eligible_customers"]
@@ -154,17 +173,10 @@ def _check_malloy(descriptive, expected):
 
 def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expected):
     database = tmp_path / "matched.duckdb"
-    incremental = _native("increment", database, "matched")
+    experiment = _native("increment", database, "matched")
     temporal = _native("terrine", database, "matched")
     descriptive = _malloy(tmp_path, database)
-    per_customer = expected["per_customer"]
-    totals = expected["totals"]
-    parts = {unit: [row["revenue"], row["order_count"]] for unit, row in per_customer.items()}
-
-    assert incremental["average_order_value"] == parts
-    assert _ratio(incremental["web_revenue_per_order"].values()) == pytest.approx(
-        totals["web_revenue_per_order"]
-    )
+    _check_increment(experiment, expected)
     _check_terrine(temporal, expected)
     _check_malloy(descriptive, expected)
 
@@ -176,22 +188,23 @@ def test_shared_shop_matches_each_known_answer_before_comparing(tmp_path, expect
     malloy_parts = {
         row["customer"]: [row["revenue"], row["order_count"]] for row in descriptive["by_customer"]
     }
-    assert terrine_parts == malloy_parts == incremental["average_order_value"]
+    assert terrine_parts == malloy_parts == _parts(experiment, "average_order_value")
     assert _ratio(terrine_parts.values()) == fact_totals["average_order_value"]
 
 
 def test_noon_anchor_is_intentionally_not_a_matched_boundary(tmp_path, expected):
     database = tmp_path / "anchor.duckdb"
-    artifact = _native("increment", database, "anchor")
+    experiment = _native("increment", database, "anchor")
     temporal = _native("terrine", database, "anchor")
     oracle = expected["scenarios"]["at_anchor"]
-    assert artifact["average_order_value"]["A"][1] == oracle["increment_order_count_for_a"]
+    orders = experiment["A"]["average_order_value_denominator"]
+    assert orders == oracle["increment_order_count_for_a"]
     assert temporal["A"]["captured_order_count"] == oracle["terrine_order_count_for_a"]
 
 
 def test_incomplete_orders_retain_the_eligible_rows_with_nulls(tmp_path, expected):
     database = tmp_path / "incomplete.duckdb"
-    _native("increment", database, "seed")
+    _native("increment", database, "matched")
     temporal = _native("terrine", database, "incomplete")
     assert set(temporal) == set(expected["scope"]["eligible_customers"])
     for row in temporal.values():
@@ -200,17 +213,10 @@ def test_incomplete_orders_retain_the_eligible_rows_with_nulls(tmp_path, expecte
         assert row["net_revenue__reason"] == "incomplete_coverage"
 
 
-def test_increment_refuses_selected_general_formula_without_partial_results(tmp_path):
-    rejected = _native("increment", tmp_path / "refused.duckdb", "unsupported")
-    assert rejected["code"] == "definition.shared.metric_unsupported"
-    assert rejected["context"]["metric"] == "net_revenue"
-    assert rejected["context"]["target"] == "Increment experiments"
-
-
 def test_imported_shop_gives_the_known_answers(tmp_path, expected):
     shop = _imported_shop(tmp_path / "shop")
     database = tmp_path / "imported.duckdb"
-    _native("increment", database, "seed", shop)
+    _check_increment(_native("increment", database, "matched", shop), expected)
     _check_terrine(_native("terrine", database, "matched", shop), expected)
     descriptive = _malloy(tmp_path, database, shop)
     _check_malloy(descriptive, expected)

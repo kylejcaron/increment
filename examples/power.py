@@ -1,596 +1,254 @@
 import marimo
 
-__generated_with = "0.23.15"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
-    import marimo as mo
-
-    import increment
-    from increment.estimators import (
-        Baseline,
-        FixedInference,
-        ParallelAssignment,
-        PowerDesign,
-        achieved_power,
-        minimum_detectable_effect,
-        power_curve,
-        required_sample_size,
-    )
-    from increment.power import (
-        AnalysisAxes,
-        ArmPlanningProcedure,
-        FamilyPolicy,
-        MetricCapabilities,
-        PlanningFamilyExpansion,
-        RelativeDecisionPolicy,
-    )
-
-    return (
-        AnalysisAxes,
-        ArmPlanningProcedure,
-        Baseline,
-        FamilyPolicy,
-        FixedInference,
-        MetricCapabilities,
-        ParallelAssignment,
-        PlanningFamilyExpansion,
-        PowerDesign,
-        RelativeDecisionPolicy,
-        achieved_power,
-        increment,
-        minimum_detectable_effect,
-        mo,
-        power_curve,
-        required_sample_size,
-    )
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    # Power analysis
-
-    Power analysis is used to size an experiment. It can help answer
-    * how many users does a target lift need?
-    * how much power does a fixed budget buy?
-    * what is the smallest effect a given sample size could even detect?
-
-
-    We additionally support power estimation beyond just the simple case, such as CUPED and multiple variants.
-    """)
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## Assumptions
-
-    `mean` and `var` describe the *control* arm's per-unit outcome. In real life
-    they come from one of two places:
-    * a historical query (`SELECT avg(revenue), var_samp(revenue) FROM ...` over the population you plan
-    to expose)
-    * or `Baseline.from_summary(stats)` where `stats` is a `SummaryStats` produced by a prior increment analysis (a pilot or an earlier readout).
-
-    For a conversion-style metric, `Baseline.from_proportion(p)` fills in the Bernoulli variance `p * (1 - p)` for you.
-
-    Here: average 14-day revenue per exposed user. Heavy right tail, so the variance dwarfs the mean - which is exactly why sample sizes get large. CUPED can be used to help with this later
-    """)
-    return
-
-
-@app.cell
-def _():
-    MEAN_REVENUE = 12.40  # dollars per user
-    VAR_REVENUE = 430.0  # dollars^2 per user (sd ~ $20.7)
-
-    TARGET_LIFT = 0.03  # +3% revenue per user
-    BUDGET_N = 20_000
-    BIGGER_N = 80_000
-
-    # `cuped_rho` is the assumed correlation between the outcome and a pre-period covariate
-    CUPED_RHO = 0.5
-    N_VARIANTS = 4
-    return (
-        BIGGER_N,
-        BUDGET_N,
-        CUPED_RHO,
-        MEAN_REVENUE,
-        N_VARIANTS,
-        TARGET_LIFT,
-        VAR_REVENUE,
-    )
-
-
-@app.cell
-def _(Baseline, MEAN_REVENUE, PowerDesign, VAR_REVENUE, mo):
-    baseline = Baseline(mean=MEAN_REVENUE, var=VAR_REVENUE)
-    design = PowerDesign(power=0.80)
-    mo.show_code(position="above")
-    return baseline, design
-
-
-@app.cell(hide_code=True)
-def _(
-    AnalysisAxes,
-    ArmPlanningProcedure,
-    FamilyPolicy,
-    FixedInference,
-    MetricCapabilities,
-    ParallelAssignment,
-    PlanningFamilyExpansion,
-    RelativeDecisionPolicy,
-    increment,
-):
-    procedure = ArmPlanningProcedure(
-        assignment=ParallelAssignment(),
-        analysis=AnalysisAxes(
-            identification="randomized",
-            view="total",
-            segmented=False,
-            completed_windows_only=True,
-            population="assigned",
-            variance_adjustment="none",
-        ),
-        dependence="iid",
-        inference=FixedInference(),
-        estimand="mean",
-        metric=MetricCapabilities(
-            metric_type="mean",
-            value_scale="relative",
-            winsorization="none",
-            outcome_window="bounded",
-            uptake_window="not_applicable",
-        ),
-        decision=RelativeDecisionPolicy(
-            alternative="two-sided",
-            null_lift=0.0,
-            family=FamilyPolicy(kind="none", axes=(), nominal_alpha=0.05),
-        ),
-        family_expansion=PlanningFamilyExpansion(family_size=1),
-        # The decision method is the estimator the ship decision will use;
-        # sensitivity methods only add reporting-only comparison rows.
-        decision_method=increment.MethodSpec(name="unadjusted"),
-        sensitivity_methods=(),
-        prior_present=False,
-    )
-    return (procedure,)
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ## 1. How many users do I need to detect a target lift?
-    """)
-    return
-
-
-@app.cell
-def _(TARGET_LIFT, baseline, design, procedure, required_sample_size, mo):
-    rss = required_sample_size(TARGET_LIFT, baseline, procedure, design)
-    mo.show_code(position="above")
-    return (rss,)
-
-
-@app.cell(hide_code=True)
-def _(TARGET_LIFT, mo, rss):
-    mde_display = (
-        f"{rss.mde_relative:+.2%} relative to the null"
-        if rss.mde_relative is not None
-        else f"unavailable ({rss.mde_unavailable_reason})"
-    )
-    mo.md(
-        f"""
-    **Required sample size for a {TARGET_LIFT:+.0%} relative lift**
-
-    - Treatment arm: {rss.n_per_arm:,} assigned users
-    - Total planned sample: {rss.n_total:,} assigned users
-    - Planned power: {rss.power:.1%} ({rss.power_basis};
-      `{rss.numerical_qualification}`)
-    - Minimum detectable effect: {mde_display}
-    - Effective variance used for asymptotic planning: {rss.effective_var:.4g}
-    """
-    )
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ## 2. I can only get a fixed budget of users per arm - what power is that?
-    """)
-    return
-
-
-@app.cell
-def _(BIGGER_N, BUDGET_N, TARGET_LIFT, achieved_power, baseline, design, mo, procedure):
-    ap = achieved_power(BUDGET_N, TARGET_LIFT, baseline, procedure, design)
-    ap_bigger = achieved_power(BIGGER_N, TARGET_LIFT, baseline, procedure, design)
-    mo.show_code(position="above")
-    return ap, ap_bigger
-
-
-@app.cell(hide_code=True)
-def _(BIGGER_N, BUDGET_N, TARGET_LIFT, ap, ap_bigger, mo):
-    mo.md(f"""
-    | | |
-    |--|--:|
-    | Power, {BUDGET_N:,}/arm | {ap.power:.1%} |
-    | Power, {BIGGER_N:,}/arm | {ap_bigger.power:.1%} (more N -> more power) |
-
-    A real {TARGET_LIFT:+.0%} effect at {BUDGET_N:,} users/arm would be missed
-    {1 - ap.power:.0%} of the time.
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md("""
-    ## 3. What is the smallest lift I could detect?
-    """)
-    return
-
-
-@app.cell
-def _(BIGGER_N, BUDGET_N, baseline, design, minimum_detectable_effect, mo, procedure):
-    mde_small = minimum_detectable_effect(BUDGET_N, baseline, procedure, design)
-    mde_big = minimum_detectable_effect(BIGGER_N, baseline, procedure, design)
-    mo.show_code(position="above")
-    return mde_big, mde_small
-
-
-@app.cell(hide_code=True)
-def _(BIGGER_N, BUDGET_N, MEAN_REVENUE, mde_big, mde_small, mo):
-    def _mde_row(label, result):
-        if result.mde_relative is None:
-            return f"| {label} | not available ({result.mde_unavailable_reason}) | - |"
-        return (
-            f"| {label} | {result.mde_relative:+.2%} | {MEAN_REVENUE * result.mde_relative:+.3f} |"
-        )
-
-    small_row = _mde_row(f"{BUDGET_N:,} users/arm", mde_small)
-    big_row = _mde_row(f"{BIGGER_N:,} users/arm", mde_big)
-    mo.md(f"""
-    | Budget | MDE (relative) | MDE (dollars/user) |
-    |--|--:|--:|
-    {small_row}
-    {big_row}
-
-    The MDE shrinks as N grows: bigger tests resolve finer effects. A row
-    reads "not available" when no effect reaches the target power at that
-    budget.
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    # Extended features
-
-    ## Estimating a Power Curve
-    """)
-    return
-
-
-@app.cell
-def _(baseline, design, mo, power_curve, procedure):
-    sample_sizes = range(5_000, 55_001, 5_000)
-    effect_sizes = [0.01, 0.02, 0.03, 0.05]
-    alphas = [0.01, 0.05, 0.10]
-    procedures = [
-        procedure.model_copy(
-            update={
-                "decision": procedure.decision.model_copy(
-                    update={
-                        "family": procedure.decision.family.model_copy(
-                            update={"nominal_alpha": nominal_alpha}
-                        )
-                    }
-                )
-            }
-        )
-        for nominal_alpha in alphas
-    ]
-
-    curve = power_curve(
-        n_per_arm=sample_sizes,
-        relative_lift=effect_sizes,
-        baseline=baseline,
-        procedure=procedures,
-        design=design,
-        units_per_week=30000,
-    )
-    mo.show_code(position="above")
-    return (curve,)
-
-
-@app.cell
-def _(curve):
     import altair as alt
+    import marimo as mo
+    import polars as pl
 
-    curve_df = curve.to_frame(backend="pandas")
-    alt.Chart(curve_df).mark_line().encode(
-        x=alt.X("duration_days:Q", title="Duration (Days)"),
-        y=alt.Y("power:Q", scale=alt.Scale(domain=[0, 1])),
-        color=alt.Color("relative_lift:N", title="Relative lift"),
-        strokeDash=alt.StrokeDash("alpha:N", title="Alpha"),
-    )
-    return
+    import increment as incr
+
+    return alt, incr, mo, pl
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Multiple variants + Bonferroni - more users for the same power
+    # How many users do I need?
+
+    Plan the size of a test before you start it. With too few users you will probably miss
+    the effect you hope for. There are three questions, and each is one call:
+
+    | You know | You ask | Call |
+    |:--|:--|:--|
+    | the lift you care about | how many users? | `incr.sample_size` |
+    | the lift and the users | how likely am I to find it? | `incr.power` |
+    | the users you can get | what is the smallest lift I can find? | `incr.mde` |
+
+    ## Start from today's numbers
+
+    A **baseline** says what the metric looks like without the change. Our example is
+    revenue per user in 14 days: 12.40 on average, with a standard deviation of 20.70.
+    The spread is larger than the average because most users spend little and a few spend
+    a lot. That is common for revenue, and it is why such tests need many users.
     """)
     return
 
 
 @app.cell
-def _(
-    N_VARIANTS,
-    PlanningFamilyExpansion,
-    TARGET_LIFT,
-    baseline,
-    design,
-    mo,
-    procedure,
-    required_sample_size,
-    rss,
-):
-    procedure_mc = procedure.model_copy(
-        update={
-            "decision": procedure.decision.model_copy(
-                update={
-                    "family": procedure.decision.family.model_copy(
-                        update={"kind": "bonferroni", "axes": ("arm",)}
-                    )
-                }
-            ),
-            "family_expansion": PlanningFamilyExpansion(family_size=N_VARIANTS),
-        }
-    )
-    rss_mc = required_sample_size(TARGET_LIFT, baseline, procedure_mc, design)
-
-    extra = rss_mc.n_per_arm - rss.n_per_arm
-    mo.show_code(position="above")
-    return procedure_mc, extra, rss_mc
-
-
-@app.cell(hide_code=True)
-def _(N_VARIANTS, design, extra, mo, procedure, procedure_mc, rss, rss_mc):
-    mo.md(f"""
-    | | | |
-    |--|--:|--:|
-    | 1 variant, no correction | {rss.n_per_arm:,} users/arm | alpha {procedure.compiled_alpha:.4f} |
-    | {N_VARIANTS} variants, bonferroni | {rss_mc.n_per_arm:,} users/arm | alpha {procedure_mc.compiled_alpha:.4f} |
-
-    {extra:,} more users/arm, a {extra / rss.n_per_arm:.1%} increase - and that is
-    per arm, across {N_VARIANTS + 1} arms.
-    """)
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ## CUPED variance reduction - fewer users for the same power
-
-    Planning with a nonzero `cuped_rho` requires a procedure that declares
-    CUPED; make it the *decision* method, since the savings are only real
-    if the ship decision itself uses the adjusted estimator.
-    """)
-    return
-
-
-@app.cell
-def _(
-    Baseline,
-    CUPED_RHO,
-    MEAN_REVENUE,
-    TARGET_LIFT,
-    VAR_REVENUE,
-    design,
-    increment,
-    mo,
-    procedure,
-    required_sample_size,
-    rss,
-):
-    baseline_cuped = Baseline(mean=MEAN_REVENUE, var=VAR_REVENUE, cuped_rho=CUPED_RHO)
-    procedure_cuped = procedure.model_copy(
-        update={"decision_method": increment.MethodSpec(name="cuped", variance_reduction="cuped")}
-    )
-    rss_cuped = required_sample_size(TARGET_LIFT, baseline_cuped, procedure_cuped, design)
-
-    saved = rss.n_per_arm - rss_cuped.n_per_arm
-    mo.show_code(position="above")
-    return procedure_cuped, rss_cuped, saved
-
-
-@app.cell(hide_code=True)
-def _(CUPED_RHO, mo, rss, rss_cuped, saved):
-    mo.md(f"""
-    | | |
-    |--|--:|
-    | rho = 0.0 (no adjustment) | {rss.n_per_arm:,} users/arm |
-    | rho = {CUPED_RHO:.1f} (pre-period cov.) | {rss_cuped.n_per_arm:,} users/arm |
-    | Effective variance | {rss.effective_var:,.1f} -> {rss_cuped.effective_var:,.1f} |
-
-    {saved:,} fewer users/arm, a {saved / rss.n_per_arm:.1%} reduction - theory says
-    required N scales by `1 - rho^2` = {1 - CUPED_RHO**2:.2f}.
-    """)
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ## Non-inferiority sizing - how many users to CONFIRM no loss
-
-    A non-inferiority design asks a different question than a headline metric: not "how many
-    users to detect a lift," but "how many users to CONFIRM we didn't lose more
-    than a tolerance, if the true effect is actually zero." That's
-    `relative_lift=0.0` against a one-sided design shifted to a nonzero
-    `null_lift`.
-    """)
-    return
-
-
-@app.cell
-def _(
-    Baseline,
-    CUPED_RHO,
-    MEAN_REVENUE,
-    RelativeDecisionPolicy,
-    VAR_REVENUE,
-    design,
-    procedure_cuped,
-    required_sample_size,
-):
-    non_inferiority_procedure = procedure_cuped.model_copy(
-        update={
-            "decision": RelativeDecisionPolicy(
-                alternative="greater",
-                null_lift=-0.025,
-                family=procedure_cuped.decision.family,
-            )
-        }
-    )
-    non_inferiority_baseline = Baseline(mean=MEAN_REVENUE, var=VAR_REVENUE, cuped_rho=CUPED_RHO)
-    non_inferiority_plan = required_sample_size(
-        relative_lift=0.0,
-        baseline=non_inferiority_baseline,
-        procedure=non_inferiority_procedure,
-        design=design,
-    )
-
-    non_inferiority_mde = non_inferiority_plan.mde_relative
-    true_lift_at_boundary = (
-        None
-        if non_inferiority_mde is None
-        else (1 + non_inferiority_procedure.decision.null_lift) * (1 + non_inferiority_mde) - 1
-    )
-    return (
-        non_inferiority_mde,
-        non_inferiority_plan,
-        non_inferiority_procedure,
-        true_lift_at_boundary,
-    )
-
-
-@app.cell(hide_code=True)
-def _(
-    mo,
-    non_inferiority_mde,
-    non_inferiority_plan,
-    non_inferiority_procedure,
-    true_lift_at_boundary,
-):
-    margin = -non_inferiority_procedure.decision.null_lift
-    if non_inferiority_mde is None or true_lift_at_boundary is None:
-        mde_line = f"| MDE beyond the margin | not available ({non_inferiority_plan.mde_unavailable_reason}) |"
-        mde_note = "No effect beyond the margin reaches the target power at this N."
-    else:
-        mde_line = f"| MDE beyond the margin | {non_inferiority_mde:+.2%} |"
-        mde_note = (
-            "`mde_relative` here is the distance DETECTABLE BEYOND the margin, not an "
-            f"absolute effect size: {non_inferiority_mde:+.2%} beyond a {margin:.0%} margin "
-            f"is a true lift of about {true_lift_at_boundary:+.2%}."
-        )
-    mo.md(f"""
-    | | |
-    |--|--:|
-    | Margin (tolerated loss) | {margin:.0%} |
-    | Treatment arm | {non_inferiority_plan.n_per_arm:,} users |
-    | Total (both arms) | {non_inferiority_plan.n_total:,} users |
-    | Power at that N | {non_inferiority_plan.power:.1%} |
-    {mde_line}
-
-    {mde_note}
-    """)
-    return
+def _(incr):
+    revenue = incr.Baseline.mean(12.40, 20.70)
+    revenue
+    return (revenue,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Sequential planning with asymptotic_mean inference
+    With a table of past users you need not type it:
+    `incr.Baseline.from_data(users, incr.mean("revenue"))`. For a rate, such as 10% who
+    buy, write `incr.Baseline.conversion(0.10)`.
 
-    Declaring `InferenceSpec(kind="asymptotic_mean")` on the procedure plans the
-    boundary the runtime monitors with under that same declaration, at 14
-    equally spaced looks. `kind="always_valid"` has no planning construction:
-    plan such a test at a fixed horizon and monitor it at runtime.
+    ## How many users for a lift of 3%?
     """)
     return
 
 
 @app.cell
-def _(
-    ArmPlanningProcedure,
-    TARGET_LIFT,
-    achieved_power,
-    baseline,
-    increment,
-    minimum_detectable_effect,
-    mo,
-    required_sample_size,
-):
-    sequential_procedure = ArmPlanningProcedure.standard(
-        "mean", inference=increment.InferenceSpec(kind="asymptotic_mean")
-    )
+def _(incr, revenue):
+    needed = incr.sample_size(revenue, lift=0.03)
+    needed
+    return (needed,)
 
-    sample_size = required_sample_size(
-        relative_lift=TARGET_LIFT,
-        baseline=baseline,
-        procedure=sequential_procedure,
-        planned_looks=14,
-    )
-    power = achieved_power(
-        n_per_arm=25_000,
-        relative_lift=TARGET_LIFT,
-        baseline=baseline,
-        procedure=sequential_procedure,
-        planned_looks=14,
-    )
-    mde = minimum_detectable_effect(
-        n_per_arm=25_000,
-        baseline=baseline,
-        procedure=sequential_procedure,
-        planned_looks=14,
-    )
 
-    def _sample_size(result):
-        return f"{result.n_per_arm:,}/arm; {result.n_total:,} planned"
+@app.cell(hide_code=True)
+def _(mo, needed):
+    mo.md(f"""
+    **{needed.n_control:,} users in each arm**, {needed.n_total:,} in all. Two settings are
+    behind this number, and both are usual choices:
 
-    def _expected_size(result):
-        return (
-            "not sequential"
-            if result.expected_n_total is None
-            else f"{result.expected_n_total:,} expected"
+    - `power=0.8`: if the lift really is 3%, you will find it in 80 of 100 such tests.
+    - `alpha=0.05`: if there is no lift, you will still see one in 5 of 100. That is a
+      false alarm.
+
+    ## What if I only get 20,000 per arm?
+    """)
+    return
+
+
+@app.cell
+def _(incr, revenue):
+    small = incr.power(revenue, lift=0.03, n_control=20_000)
+    small
+    return (small,)
+
+
+@app.cell
+def _(incr, revenue):
+    smallest = incr.mde(revenue, n_control=20_000)
+    smallest
+    return (smallest,)
+
+
+@app.cell(hide_code=True)
+def _(mo, small, smallest):
+    mo.md(f"""
+    You would find a real 3% lift only {small.power:.0%} of the time. What 20,000 per arm can
+    find reliably is a lift of **{smallest.lift:.1%}** or more. This is called the minimum
+    detectable effect. If nobody expects a lift that large, do not run the test this way.
+
+    ## The whole picture
+
+    The curves show the chance to find a lift for every size of test. The dashed line
+    is 80%.
+    """)
+    return
+
+
+@app.cell
+def _(alt, incr, pl, revenue):
+    curve = pl.DataFrame(
+        [
+            {"lift": f"+{lift:.0%}", "users per arm": n, "power": plan.power}
+            for lift in (0.01, 0.02, 0.03, 0.05)
+            for n in range(2_000, 100_001, 2_000)
+            for plan in [incr.power(revenue, lift=lift, n_control=n)]
+        ]
+    )
+    lines = (
+        alt.Chart(curve)
+        .mark_line()
+        .encode(
+            x=alt.X("users per arm:Q", axis=alt.Axis(format="~s")),
+            y=alt.Y("power:Q", title="Chance to find it", axis=alt.Axis(format="%")),
+            color=alt.Color("lift:N", title="True lift", sort="descending"),
+            tooltip=["lift", "users per arm", alt.Tooltip("power:Q", format=".0%")],
         )
-
-    def _effect(result):
-        if result.mde_relative is None:
-            return f"unavailable ({result.mde_unavailable_reason})"
-        return f"{result.mde_relative:+.2%} relative to null"
-
-    mo.md(
-        f"""
-    **Sequential planning uses the 14-look asymptotic mean procedure.**
-
-    | Result | Planned size | Expected total size | Power | MDE | Basis / numerical qualification |
-    |---|---:|---:|---:|---:|---|
-    | Required size for {TARGET_LIFT:+.0%} | {_sample_size(sample_size)} | {_expected_size(sample_size)} | {sample_size.power:.1%} | {_effect(sample_size)} | {sample_size.power_basis} / `{sample_size.numerical_qualification}` |
-    | Power at 25,000/arm | {_sample_size(power)} | {_expected_size(power)} | {power.power:.1%} | {_effect(power)} | {power.power_basis} / `{power.numerical_qualification}` |
-    | MDE at 25,000/arm | {_sample_size(mde)} | {_expected_size(mde)} | {mde.power:.1%} | {_effect(mde)} | {mde.power_basis} / `{mde.numerical_qualification}` |
-    """
     )
+    goal = alt.Chart().mark_rule(strokeDash=[4, 4], color="#666").encode(y=alt.datum(0.8))
+    (lines + goal).properties(width=520, height=280)
+    return
+
+
+@app.cell(hide_code=True)
+def _(incr, mo, revenue):
+    _full, _half = (incr.sample_size(revenue, lift=lift).n_control for lift in (0.02, 0.01))
+    mo.md(f"""
+    Small lifts are expensive. Half the lift takes about four times the users: +2% needs
+    {_full:,} per arm and +1% needs {_half:,}.
+
+    ## Fewer users: add a covariate
+
+    If last month's spending predicts this month's, `covariate=` takes that part of the
+    noise out (see `cuped.py`). For planning, give the correlation between the two as `rho=`:
+    """)
+    return
+
+
+@app.cell
+def _(incr):
+    adjusted = incr.sample_size(incr.Baseline.mean(12.40, 20.70, rho=0.5), lift=0.03)
+    adjusted
+    return (adjusted,)
+
+
+@app.cell(hide_code=True)
+def _(adjusted, mo, needed):
+    mo.md(f"""
+    That is {1 - adjusted.n_control / needed.n_control:.0%} fewer users for the same power.
+    It holds only if the test is then analyzed with that covariate.
+
+    ## More users: several new versions
+
+    With four new versions there are four chances for a false alarm. `incr` shares `alpha`
+    among them, so each one needs stronger evidence. Pass the plan of the test as a `Spec`
+    and the size follows from it:
+    """)
+    return
+
+
+@app.cell
+def _(incr, revenue):
+    five_arms = incr.Spec(
+        arm="variant",
+        control="control",
+        design=incr.Randomized(allocation=dict.fromkeys(["control", "a", "b", "c", "d"], 0.2)),
+        metrics=[incr.mean("revenue", role="primary", better="higher")],
+    )
+    several = incr.sample_size(revenue, five_arms, metric="revenue", lift=0.03)
+    several
+    return five_arms, several
+
+
+@app.cell(hide_code=True)
+def _(mo, needed, several):
+    mo.md(f"""
+    Each arm needs {several.n_control / needed.n_control - 1:.0%} more users than before,
+    and there are five arms: {several.n_total:,} users instead of {needed.n_total:,}.
+
+    ## To show that nothing got worse
+
+    Sometimes a change need not help, it only must not hurt. Say you accept a loss of up to
+    2.5%. That limit is the **margin**, and the metric is a **guardrail**. Leave
+    out `lift=`, and the plan is for a change that has no effect:
+    """)
+    return
+
+
+@app.cell
+def _(five_arms, incr, revenue):
+    two_arms = five_arms.replace(
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5})
+    )
+    guardrail = two_arms.replace(
+        metrics=[incr.mean("revenue", role="guardrail", better="higher", margin_lift=0.025)]
+    )
+    harmless = incr.sample_size(revenue, guardrail, metric="revenue")
+    harmless
+    return harmless, two_arms
+
+
+@app.cell(hide_code=True)
+def _(harmless, mo):
+    mo.md(f"""
+    {harmless.n_control:,} per arm. Showing "no harm" is not cheaper than finding a gain.
+    The narrower the margin, the more users it takes.
+
+    ## If you want to stop early
+
+    Looking at an ordinary test every day and stopping when it looks good gives many false
+    alarms. If you want to look, plan it with `Sequential`. Then you may stop at any look:
+    """)
+    return
+
+
+@app.cell
+def _(incr, revenue, two_arms):
+    looking = two_arms.replace(
+        unit="user_id",
+        exposed="entered",
+        sequential=incr.Sequential(method="asymptotic", looks=14),
+    )
+    monitored = incr.sample_size(revenue, looking, metric="revenue", lift=0.03)
+    monitored
+    return (monitored,)
+
+
+@app.cell(hide_code=True)
+def _(mo, monitored, needed):
+    mo.md(f"""
+    There are two sizes now. In the worst case you need {monitored.n_total:,} users. If the
+    lift really is 3%, you stop after about {monitored.n_expected:,} on average, against
+    {needed.n_total:,} without looks. So on average this test takes
+    {monitored.n_expected / needed.n_total - 1:.0%} more users, and in return you may stop as
+    soon as the answer is clear.
+
+    `monitored.sequential` is the setting to put into the plan of the test itself.
+    """)
     return
 
 

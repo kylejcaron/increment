@@ -1,0 +1,273 @@
+"""The same bad table as a dataframe, as a table in a warehouse and as a log with its events gives the
+same refusal, or the same numbers.
+
+A fault is a change to a sound table. A log has two rules of its own, which a fault names as the
+table to compare with: a user may be seen twice, and a row without a user is nobody's.
+"""
+
+import math
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from functools import cache
+from itertools import product
+from typing import NamedTuple
+
+import ibis
+import numpy as np
+import polars as pl
+import pytest
+
+import increment as incr
+
+from .warehouse_support import connect
+
+N = 160
+DAY = date(2025, 1, 1)
+
+
+def _sound() -> pl.DataFrame:
+    rng, at = np.random.default_rng(3), np.arange(N)
+    treated = at % 2 == 1
+    past = np.round(rng.gamma(4.0, 2.0, N), 2)
+    return pl.DataFrame(
+        {
+            "user": at,
+            "arm": np.where(treated, "t", "c"),
+            "store": at // 8 * 2 + treated,
+            "since": [datetime(2025, 1, 1, 9) + timedelta(minutes=int(k)) for k in at],
+            "past": past,
+            "took": (rng.random(N) < 0.1 + 0.6 * treated).astype(int),
+            "y": np.round(past + rng.gamma(4.0, 1.0, N) + treated, 2),
+            "w": np.round(rng.uniform(1.0, 3.0, N), 2),
+            "hit": (rng.random(N) < 0.3 + 0.2 * treated).astype(int),
+        }
+    )
+
+
+SOUND = _sound()
+MEASURED = ("y", "w", "hit")
+
+
+class Fault(NamedTuple):
+    """A bad table, and where its log is read otherwise the table whose answer that is."""
+
+    table: pl.DataFrame
+    as_log: pl.DataFrame | None = None
+    log_code: str | None = None  # what a log says of it instead, as a user may be seen twice there
+    skip: bool = False  # whether the metric of a dataframe says missing="skip", as a log's does
+
+
+def _with(column: str, value: object, rows: object = range(40, 43)) -> pl.DataFrame:
+    """The sound table with another value in some rows of a column."""
+    here = pl.col("user").is_in([*rows])
+    kind = pl.String if isinstance(value, str) else None
+    old = pl.col(column) if kind is None else pl.col(column).cast(kind)
+    return SOUND.with_columns(pl.when(here).then(pl.lit(value)).otherwise(old).alias(column))
+
+
+FAULTS = {
+    "none": Fault(SOUND),
+    "rows twice": Fault(pl.concat([SOUND, SOUND[:5]]), as_log=SOUND),
+    "two arms": Fault(
+        pl.concat([SOUND, SOUND[:2].with_columns(arm=pl.lit("t"))]), log_code="varying_unit"
+    ),
+    "no arm": Fault(_with("arm", None)),
+    "no unit": Fault(_with("user", None), as_log=SOUND.filter(~pl.col("user").is_in([40, 41, 42]))),
+    "no store": Fault(_with("store", None)),
+    "no value": Fault(SOUND.with_columns(_with(one, None)[one] for one in MEASURED)),
+    "NaN for a value": Fault(SOUND.with_columns(_with(one, math.nan)[one] for one in ("y", "w"))),
+    "no value at all": Fault(
+        SOUND.with_columns(pl.lit(None, pl.Float64).alias(one) for one in MEASURED), skip=True
+    ),
+    "an infinite value": Fault(_with("y", math.inf)),
+    "words for a value": Fault(SOUND.with_columns(_with(one, "many")[one] for one in MEASURED)),
+    "two for a conversion": Fault(_with("hit", 2)),
+    "no covariate": Fault(_with("past", None)),
+    "NaN for a covariate": Fault(_with("past", math.nan)),
+    "words for a covariate": Fault(_with("past", "much")),
+    "no uptake": Fault(_with("took", None)),
+    "two for uptake": Fault(_with("took", 2)),
+    "words for uptake": Fault(_with("took", "yes")),
+    "no rows": Fault(SOUND[:0]),
+    # Not faults, but tables that a rule for a common one can get wrong.
+    "two units": Fault(SOUND[:2]),
+    "two units in each arm": Fault(SOUND[:4]),
+    "one arm": Fault(SOUND.filter(arm="c")),
+    "every value the same": Fault(SOUND.with_columns(y=pl.lit(3.0), w=pl.lit(1.0), hit=pl.lit(1))),
+    "nobody took it up": Fault(SOUND.with_columns(took=pl.lit(0))),
+    "one covariate for all": Fault(SOUND.with_columns(past=pl.lit(3.0))),
+    "truth values": Fault(
+        SOUND.with_columns(pl.col("hit", "took").cast(pl.Boolean), y=pl.col("y") > 14.0)
+    ),
+    "decimals": Fault(SOUND.with_columns(pl.col("y", "w", "past").cast(pl.Decimal(12, 2)))),
+    "values without a type": Fault(
+        SOUND.with_columns(pl.lit(None).alias(one) for one in MEASURED), skip=True
+    ),
+    "a covariate without a type": Fault(SOUND.with_columns(past=pl.lit(None))),
+}
+
+
+def _gap(treatment: np.ndarray, control: np.ndarray) -> dict:
+    return {"estimate": treatment.mean() - control.mean()}
+
+
+HALVES = {"allocation": {"c": 1, "t": 1}, "scheme": "independent"}
+DESIGNS = {
+    "randomized": {},
+    "clusters": {"design": incr.Randomized(cluster="store")},
+    "encouragement": {"design": incr.Encouragement(uptake="took", exclusion="nothing else")},
+    "matched": {"design": incr.Observational(method="unadjusted")},
+    "observational": {"design": incr.Observational(method="aipw", adjust=["past"])},
+    "looks": {
+        "design": incr.Randomized(**HALVES),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=200),
+    },
+    "exact looks": {
+        "design": incr.Randomized(**HALVES),
+        "sequential": incr.Sequential(method="exact"),
+    },
+}
+METRICS = {
+    "mean": lambda **given: incr.mean("y", **given),
+    "adjusted": lambda **given: incr.mean("y", covariate="past", **given),
+    "covariates": lambda **given: incr.mean("y", covariate=["past", "store"], **given),
+    "ratio": lambda **given: incr.ratio("y", "w", **given),
+    "conversion": lambda **given: incr.conversion("hit", **given),
+    "quantile": lambda **given: incr.quantile("y", 0.5, **given),
+    "custom": lambda **given: incr.custom("y", _gap, name="gap", **given),
+}
+CALL = {"arm": "arm", "control": "c", "unit": "user", "exposed": "since"}
+
+
+@pytest.fixture(scope="module")
+def con():
+    con = connect()
+    yield con
+    con.disconnect()
+
+
+def _stored(con: object, name: str, table: pl.DataFrame) -> object:
+    """The table in the warehouse; a column without a type is one of its query, as no table has it."""
+    untyped = [one.name for one in table if one.dtype == pl.Null]
+    con.create_table(name, table.drop(untyped).to_arrow(), overwrite=True)
+    return con.table(name).mutate(**{one: ibis.null() for one in untyped})
+
+
+def _log(con: object, name: str, table: pl.DataFrame) -> incr.Exposures:
+    """The table as a log of who entered when, and an event of each user an hour later."""
+    later = pl.col("since") + timedelta(hours=1)
+    events = table.unique(maintain_order=True).select("user", *MEASURED, at=later)
+    # The table goes on after the last day that counts, so every day of it is over.
+    after = pl.DataFrame({"user": [-1], "at": [datetime(2025, 1, 9)]})
+    events = pl.concat([events, after], how="diagonal")
+    if FAULTS[name].skip:  # nobody has a value where the events have not been loaded
+        events = events[:0]
+    source = incr.measure.Events(_stored(con, "events", events), time="at")
+    return incr.Exposures(
+        _stored(con, "log", table.drop(MEASURED)),
+        unit="user",
+        arm="arm",
+        exposed="since",
+        start=DAY,
+        end=DAY,
+        observed_through=DAY + timedelta(days=3),
+        measures={one: incr.measure.total(source, one, days=2) for one in MEASURED},
+    )
+
+
+def answered(data: Callable[[], object], call: dict) -> str | dict:
+    """The refusal's code, or the numbers of every row."""
+    try:
+        rows = incr.analyze(data(), **call).rows
+    except incr.IncrementError as refused:
+        return refused.code
+    names = ("n_control", "n_treatment", "control", "effect", "effect_lower", "p_value", "reason")
+    return {(row.arm, row.estimand): [getattr(row, name) for name in names] for row in rows}
+
+
+def same(one: str | dict, other: str | dict) -> bool:
+    if isinstance(one, str) or isinstance(other, str):
+        return one == other
+    return one.keys() == other.keys() and all(
+        a == pytest.approx(b, rel=1e-6, abs=1e-9)
+        if isinstance(a, float) and b is not None
+        else a == b
+        for key in one
+        for a, b in zip(one[key], other[key], strict=True)
+    )
+
+
+@cache
+def of_frame(name: str, metric: str, design: str, *, log: bool = False) -> str | dict:
+    fault = FAULTS[name]
+    table = fault.table if not log or fault.as_log is None else fault.as_log
+    more = {"missing": "skip"} if fault.skip else {}
+    return answered(lambda: table, CALL | DESIGNS[design] | {"metrics": [METRICS[metric](**more)]})
+
+
+def differences(con: object, name: str, pairs: list[tuple[str, str]]) -> list[str]:
+    """Where the two sources in a warehouse do not answer as the dataframe does."""
+    fault, found = FAULTS[name], []
+    more = {"missing": "skip"} if fault.skip else {}
+    units = _stored(con, "units", fault.table)
+    try:
+        log, broken = _log(con, name, fault.table), None
+    except incr.IncrementError as refused:  # a measure is checked when it is made
+        log, broken = None, refused.code
+    for metric, design in pairs:
+        call = CALL | DESIGNS[design] | {"metrics": [METRICS[metric](**more)]}
+        stored = answered(lambda: units, call)
+        of_log = of_frame(name, metric, design, log=True)
+        if of_log == "unsupported" and broken:
+            continue
+        logged = broken or answered(lambda: log, call)
+        if of_log != "unsupported":
+            of_log = fault.log_code or of_log
+        for source, got, want in (
+            ("table", stored, of_frame(name, metric, design)),
+            ("log", logged, of_log),
+        ):
+            if not same(want, got):
+                found.append(f"{metric}, {design}, {source}: {got} and not {want}")
+    return found
+
+
+# Every metric and every design once, in pairs of which some show each fault; and the other pairs.
+EACH = [(metric, [*DESIGNS][(at + 5) % len(DESIGNS)]) for at, metric in enumerate(METRICS)]
+OTHERS = [pair for pair in product(METRICS, DESIGNS) if pair not in EACH]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", FAULTS)
+def test_a_bad_table_has_one_answer_wherever_it_is(name, con):
+    assert not differences(con, name, EACH)
+
+
+@pytest.mark.integration
+def test_a_ratio_of_a_column_to_itself_has_one_answer_wherever_it_is(con):
+    metrics = [incr.ratio("y", "y")]
+    call, seen = {"arm": "arm", "control": "c", "metrics": metrics}, set()
+    held = con.create_table("itself", SOUND.to_arrow(), overwrite=True)
+    events = incr.measure.Events(held.mutate(at=held.since), time="at")
+    log = incr.Exposures(
+        held.select("user", "arm", "since"),
+        unit="user",
+        arm="arm",
+        exposed="since",
+        start="2025-01-01",
+        observed_through="2025-01-08",
+        measures={"y": incr.measure.total(events, "y")},
+    )
+    for data, given in ((SOUND, call), (held, call), (log, {"control": "c", "metrics": metrics})):
+        for ask in (incr.analyze, incr.summarize):
+            with pytest.raises(incr.IncrementError) as caught:
+                ask(data, **given)
+            seen.add((caught.value.code, caught.value.field, str(caught.value)))
+    assert len(seen) == 1 and "conflicting_option" in next(iter(seen))
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.parametrize("name", FAULTS)
+def test_a_bad_table_has_one_answer_under_every_design(name, con):
+    assert not differences(con, name, OTHERS)

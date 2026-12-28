@@ -19,16 +19,10 @@ venv/
 env/
 ENV/
 .nox/
-.tox/
 
 # Test, lint, type-check, and coverage outputs
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
-/.complexipy_cache/
-.dmypy.json
-.pyre/
-.pytype/
 .cache/
 .coverage
 .coverage.*
@@ -36,13 +30,6 @@ coverage.xml
 htmlcov/
 *.cover
 .hypothesis/
-/.test-evidence/
-/mutation-results/
-.testmondata*
-/.test_durations
-/.selection-fixtures/
-/.affected-report*.json
-/.selection-misses.txt
 
 # Documentation and notebook outputs
 /site/
@@ -50,10 +37,7 @@ htmlcov/
 **/__marimo__/
 
 # Generated example data
-/increment_moments.parquet
 /examples/realistic_demo/warehouse/
-.increment-kernel-catalog.json
-.increment-kernel-catalog.json.lock
 
 # Local project tooling
 .kata.local.toml

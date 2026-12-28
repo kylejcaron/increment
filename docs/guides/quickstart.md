@@ -1,175 +1,167 @@
-# A/B testing in Python: quickstart
+# Quickstart: from a table to a decision
 
-Compare treatment with control from a dataframe. You need one row per analysis
-unit, its assigned group, and the metric you want to compare. No YAML or
-warehouse connection is needed.
+Five minutes, one table, no warehouse. You will see what changed, say what has to be true to ship, and get a verdict.
 
 ```bash
-pip install --pre increment polars
+pip install increment polars
 ```
 
-This example uses Polars. Eager pandas and PyArrow frames work too.
+You need Python 3.12 or newer. This page uses Polars; pandas and PyArrow tables work the same way.
 
-## Build and run an experiment
+## 1. One row per user
 
-These eight illustrative observations come from a two-group experiment.
-Declare the assignment procedure that was actually used; here each unit had
-an independent 50% chance of treatment. Revenue is the primary metric, and
-increasing it is favorable.
+A shop showed a new checkout to half of 20,000 users. The table says which version each user saw and what they did. The data is made up, so we know the truth: the new checkout makes 10% more users buy.
 
 ```python
-import increment
+import numpy as np
 import polars as pl
 
-df = pl.DataFrame(
+import increment as incr
+
+rng = np.random.default_rng(1)
+n = 20_000
+treated = rng.random(n) < 0.5
+keen = rng.gamma(2, 1, n)  # some users always spend more than others
+bought = rng.random(n) < np.where(treated, 0.33, 0.30)
+users = pl.DataFrame(
     {
-        "user_id": ["u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8"],
-        "variant": ["control", "treatment"] * 4,
-        "revenue": [12.0, 14.5, 9.0, 13.0, 11.5, 15.0, 10.0, 12.5],
+        "user_id": np.arange(n),
+        "variant": np.where(treated, "treatment", "control"),
+        "spent_before": 15 * keen,  # the month before the test
+        "revenue": bought * keen * rng.gamma(4, 5, n),
+        "purchased": bought,
+        "refunded": bought & (rng.random(n) < 0.06),
     }
 )
-experiment, reader = increment.from_frame(
-    df,
-    shape="summary",
-    unit="user_id",
-    group="variant",
-    design=increment.Randomized(
-        control_group="control",
-        allocation={"control": 0.5, "treatment": 0.5},
-        allocation_scheme="independent",
-    ),
-    metrics=[increment.MetricSpec(name="revenue", type="mean", preferred_direction="increase")],
-    plan=increment.AnalysisPlan(primary="revenue"),
-)
-result = increment.run(experiment, reader)
-print(increment.render(result, "brief"))
+users.head(3)
 ```
-
-The report starts with this result, wrapped here for readability:
-
 ```text
-revenue / arm=treatment,
-comparison=treatment vs control:
-effect=29.4118% [6.20238%, 57.6933%]
-(relative, 95% confidence);
-status=available; 95% confidence;
-1-member family
+shape: (3, 6)
+┌─────────┬───────────┬──────────────┬──────────┬───────────┬──────────┐
+│ user_id ┆ variant   ┆ spent_before ┆ revenue  ┆ purchased ┆ refunded │
+│ ---     ┆ ---       ┆ ---          ┆ ---      ┆ ---       ┆ ---      │
+│ i64     ┆ str       ┆ f64          ┆ f64      ┆ bool      ┆ bool     │
+╞═════════╪═══════════╪══════════════╪══════════╪═══════════╪══════════╡
+│ 0       ┆ control   ┆ 37.409709    ┆ 0.0      ┆ false     ┆ false    │
+│ 1       ┆ control   ┆ 12.098299    ┆ 3.932707 ┆ true      ┆ false    │
+│ 2       ┆ treatment ┆ 64.831794    ┆ 0.0      ┆ false     ┆ false    │
+└─────────┴───────────┴──────────────┴──────────┴───────────┴──────────┘
 ```
 
-Treatment's average revenue is 29.4% higher. The 95% confidence interval runs
-from 6.2% to 57.7% higher: the estimate is positive but imprecise. The report
-also shows assignment checks and whether every required result is available.
-Keep those qualifications when sharing it; this tiny example demonstrates
-the API, not a real launch decision.
+Users who did nothing need a row too, with 0. A table of buyers alone answers another question.
 
-Keep `experiment` with the `reader` returned alongside it. The dataframe
-reader captures the frame at construction; rebuild after correcting data.
-An Arrow table is copied into immutable memory at that point, so later changes to NumPy
-arrays that back the table do not change results.
-See [experiment specifications](experiment-specifications.md) for saving
-declarations, reader identity, offline checks and multiple views.
+## 2. What changed?
 
-If units share a randomization cluster, pass `cluster=` naming that column.
-
-## Missing data
-
-Missing group labels and metric values are errors by default. Choose their
-meaning explicitly.
-
-### Missing group labels
-
-`on_unassigned="exclude"` excludes unassigned rows.
-`increment.workflows.unit_counts(experiment, reader)` and the sample-ratio
-mismatch check account for them separately as `"(unassigned)"`, never as a
-treatment group.
-
-### Missing metric values
-
-| Policy | Meaning |
-|---|---|
-| `MetricSpec(missing="zero")` | Missing means no events. |
-| `MetricSpec(missing="skip")` | Missing means unobserved; omit it for this metric only. |
-
-Skipping is unbiased only when missingness is unrelated to values. A
-whole-window row's `population` records observed group counts; breakout
-rows state that segment counts were not recorded.
-`frame.validation.metric_missing_differs_by_arm` warns when missing shares
-differ. Clustered designs do not run this check: compare missingness across
-clusters yourself.
-
-`increment.estimators.impute.zeros` and `drop_null` return
-`(frame, affected_count)`. The former assumes no events; the latter drops
-whole rows and needs the same missingness assumption.
-
-!!! warning "Do not mean-fill outcomes"
-    Mean-filling shrinks variance and can bias estimates. `pooled_mean` is
-    for appropriate pre-period covariates, not outcomes.
-
-Declare each column's role:
+Name the column of versions, the version to compare with, and what you measure.
 
 ```python
-import pyarrow as pa
-from increment.estimators import impute
-
-units = pa.table({"baseline": [4.0, None, 8.0]})
-units, n_filled = impute.pooled_mean(units, "baseline", roles={"baseline": "covariate"})
-print(n_filled, units["baseline"].to_pylist())
+incr.analyze(
+    users,
+    arm="variant",
+    control="control",
+    unit="user_id",
+    metrics=[incr.mean("revenue"), incr.conversion("purchased")],
+)
+```
+```text
+metric     arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue    treatment  11.7224  13.4890    0.1507  0.0822        0.2236        7.46e-06  higher
+purchased  treatment  0.2947   0.3334     0.1312  0.0856        0.1786        4.2e-09   higher
+effects are lifts, relative to control; 95% intervals
 ```
 
-An `"outcome"` role raises `impute.pooled_mean_outcome`; no role emits
-`impute.pooled_mean_role_undeclared` with per-column counts.
-`MetricSpec(missing="impute")` raises `frame.metric.missing_impute`.
-For a CUPED covariate, use its method-owned declaration:
-`Method.cuped(covariates=CupedCovariate(name="baseline", kind="continuous", missing="impute"))`.
+Revenue per user went from 11.72 to 13.49, a lift of 15%. The interval is the honest part: anything from 8% to 22% fits this data, the true 10% among it. `higher` means that chance alone hardly explains it; `inconclusive` would mean not settled yet, never "no effect".
 
-## Group identities
+## 3. Say what has to be true to ship
 
-Labels become strings: integer `0` accepts `control=0` or `"0"`.
-Boolean labels become `"true"`/`"false"`; Boolean columns also accept
-`True`/`False` and `"True"`/`"False"` as controls. String columns preserve
-their exact spelling. Boolean `from_moments` reloads accept Python Booleans
-or canonical lowercase labels, not `"True"`/`"False"`.
+Do this before the first user enters. A result you pick afterwards from many looks better than it is.
 
-Colliding labels such as `1` and `"1"` raise
-`frame.validation.group_label_collision`; rename them.
-`"(unassigned)"` and `"(mixed assignment)"` raise
-`frame.validation.group_label_reserved`. Missing labels remain missing;
-the literal `"nan"` is valid.
+- **Primary:** what the change is for. It has to get better.
+- **Guardrail:** what must not break. It may get worse by no more than a margin you name.
+- **Secondary:** what helps you understand. It never decides.
 
-Old sequential checkpoints keyed by `"True"`/`"False"` are replay-only:
-register a new protocol, rather than relabeling them.
+```python
+plan = incr.Spec(
+    arm="variant",
+    control="control",
+    unit="user_id",
+    design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+    metrics=[
+        incr.mean("revenue", role="primary", better="higher", covariate="spent_before"),
+        incr.conversion("refunded", role="guardrail", better="lower", margin_diff=0.01),
+        incr.conversion("purchased", role="secondary", better="higher"),
+    ],
+)
+plan.save("checkout.spec")
+```
 
-## One row per unit per day
+`allocation` is the split you planned; it lets Increment check that both versions got their share of users. `covariate` is something you knew about each user before the test. It takes out differences that were there already, so the interval gets shorter from the same users. `margin_diff=0.01` accepts up to one percentage point more users with a refund.
 
-Use `shape="panel"` with `date=`; see the complete
-[panel example](data-model.md#one-row-per-unit-per-day).
-Daily/as-of views require `exposure_date=`. Units' values are combined across
-days, so daily 0/1 indicators become counts, not “ever occurred” flags:
-prepare the intended aggregation first.
+## 4. The verdict
 
-Daily fixed-horizon summaries do **not** permit repeated decisions.
-Configure [sequential inference](sequential-inference.md) before reading
-outcomes.
+```python
+result = incr.analyze(users, plan)
+result
+```
+```text
+metric     arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding
+revenue    treatment  11.7224  13.4890    0.1489  0.0839        0.2177        lift   0.95        2.97e-06  better
+refunded   treatment  0.0168   0.0229     0.0062  0.0029        0.0095        diff   0.9         0.0274    no_worse
+purchased  treatment  0.2947   0.3334     0.1312  0.0856        0.1786        lift   0.95        5.89e-09  better
+decision: pass
+arm sizes: consistent with each unit drawn on its own at these shares
+```
 
-## Report a guardrail that cannot be checked
+`pass`: revenue is better, and refunds stay within the margin. Read the refunds, though. They did go up, by 0.6 points. More buyers explain about 0.2 of that; the rest is chance here, as in this made-up data the new checkout does not make a buyer ask for a refund. `no_worse` says "within what you accepted", not "unchanged".
 
-A missing guardrail is not evidence of safety. See the runnable
-[unavailable-guardrail example](../reference/result-fields.md#report-a-guardrail-that-cannot-be-checked).
+## 5. When it does not pass
 
-## Recover the unavailable guardrail
+With the first 1,500 users alone:
 
-Correct the source, rebuild and rerun:
-[guardrail recovery](../reference/result-fields.md#recover-the-unavailable-guardrail).
+```python
+early = incr.analyze(users.head(1_500), plan)
+early
+```
+```text
+metric     arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value  finding
+revenue    treatment  13.8409  14.2523    0.0990  -0.1052       0.3499        lift   0.95        0.368    inconclusive
+refunded   treatment  0.0160   0.0293     0.0132  0.000396      0.0266        diff   0.9         0.676    inconclusive
+purchased  treatment  0.3115   0.3404     0.0929  -0.0563       0.2656        lift   0.95        0.236    inconclusive
+decision: block (primary_inconclusive: revenue)
+arm sizes: consistent with each unit drawn on its own at these shares
+primary_inconclusive: a primary is not shown to differ, or to stay within its margin
+```
 
-## Read experiment definitions
+`block` means that what you asked for is not shown. It does not mean that the change failed. Do not look again tomorrow and stop once it passes: that finds effects that are not there. Plan for [several looks](looks.md), or fix the number of users beforehand:
 
-For warehouse data, install `increment[demo]` for the DuckDB example and
-follow [warehouse setup](data-model.md).
+```python
+past = users.filter(pl.col("variant") == "control")  # use last month's users
+revenue = incr.mean("revenue", covariate="spent_before")
+incr.sample_size(incr.Baseline.from_data(past, revenue), plan, metric="revenue", lift=0.10)
+```
+```text
+Plan(n_total=16614, n_control=8307, n_treatment=8307, lift=0.1 (+10%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=9969)
+```
 
-## Next step
+To find a lift of 10% in four of five experiments, this shop needs 16,614 users.
 
-- Interpret the report: [Reading results](reading-results.md).
-- Reduce variance: [CUPED](cuped.md#on-the-dataframe-path).
-- Plan repeated monitoring: [sequential inference](sequential-inference.md).
-- Choose switchback, observational or another design:
-  [Which method should I use?](choose-a-method.md).
+## 6. Keep it, send it
+
+```python
+result.save("checkout.result")  # incr.load("checkout.result") gives it back
+incr.dashboard.html(users, plan, path="checkout.html", title="New checkout")
+```
+
+The page opens in any browser and needs no network: the answer first, then every number behind it.
+
+## Next
+
+| You want to | Read |
+|---|---|
+| read the tables where they are, in a warehouse | [From a warehouse](warehouse.md) |
+| know how many users you need | [Planning](planning.md) |
+| see where it works, and where not | [Segments](segments.md) |
+| look while the test runs | [Looks](looks.md) |
+| find any other question, option or word | [the API page](../api.md) |
+| know what to be careful with | [Limitations](../limitations.md) |

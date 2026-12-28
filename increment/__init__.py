@@ -1,187 +1,143 @@
-"""increment - A/B testing querying and stats engine."""
-# The TYPE_CHECKING imports below provide signatures for the lazy root exports.
+"""incr: compare the arms of an experiment, from a dataframe or a summary of one."""
 
-import importlib
-from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Any
+import json
+import os
+import sys
+from importlib import import_module
+from importlib.metadata import distributions
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
-if TYPE_CHECKING:
-    from increment._binding import ExperimentReader
-    from increment._frame_switchback_observations import SwitchbackObservationSchedule
-    from increment._frame_switchback_schedule import draw_switchback_schedule
-    from increment._run import RunResult, run
-    from increment.builders import (
-        from_definitions,
-        from_frame,
-        from_moments,
-        from_switchback_frame,
-        from_unit_day_artifact,
-    )
-    from increment.declarations import Method
-    from increment.errors import UnverifiedWarehouseWarning
-    from increment.evidence import EvidenceProvider
-    from increment.frame import MetricSpec
-    from increment.kernel.contracts import View
-    from increment.kernel.experiment import Experiment, SourceReference
-    from increment.kernel.resolver import Runnable, runnable
-    from increment.result_envelope import render
-    from increment.semantics.design import (
-        AdjustmentSet,
-        Design,
-        Encouragement,
-        ExclusionRestriction,
-        IdentificationGate,
-        Observational,
-        Randomized,
-        UptakeSpec,
-    )
-    from increment.semantics.loader import load as load_definitions
-    from increment.semantics.models import (
-        AnalysisPlan,
-        CupedCovariate,
-        CupedCovariateBinding,
-        Definitions,
-        ExperimentMetric,
-        InferenceSpec,
-        MethodSpec,
-        Metric,
-        MultiplicitySpec,
-        Winsorization,
-    )
-    from increment.semantics.models import Experiment as ExperimentDefinition
-
-try:
-    __version__ = version("increment")
-except PackageNotFoundError:  # pragma: no cover - source tree without an install
-    __version__ = "0.0.0.dev0"
-
-__all__ = [
-    "Experiment",
-    "ExperimentDefinition",
-    "ExperimentReader",
-    "SourceReference",
-    "View",
-    "RunResult",
-    "run",
-    "render",
-    "from_frame",
-    "from_definitions",
-    "load_definitions",
-    "from_unit_day_artifact",
-    "from_switchback_frame",
-    "draw_switchback_schedule",
-    "SwitchbackObservationSchedule",
-    "from_moments",
-    "Runnable",
-    "runnable",
-    "Definitions",
-    "Metric",
-    "MetricSpec",
-    "CupedCovariate",
-    "CupedCovariateBinding",
-    "Winsorization",
-    "Design",
-    "Randomized",
-    "Observational",
-    "Encouragement",
-    "UptakeSpec",
-    "ExclusionRestriction",
-    "AdjustmentSet",
-    "IdentificationGate",
-    "AnalysisPlan",
-    "MultiplicitySpec",
-    "ExperimentMetric",
-    "InferenceSpec",
-    "Method",
-    "MethodSpec",
-    "__version__",
-    "EvidenceProvider",
-    "UnverifiedWarehouseWarning",
-]
-
-_LAZY_IMPORTS = {
-    "RunResult": ("increment._run", "RunResult"),
-    "run": ("increment._run", "run"),
-    "Experiment": ("increment.kernel.experiment", "Experiment"),
-    "SourceReference": ("increment.kernel.experiment", "SourceReference"),
-    "ExperimentReader": ("increment._binding", "ExperimentReader"),
-    "View": ("increment.kernel.contracts", "View"),
-    "from_frame": ("increment.builders", "from_frame"),
-    "render": ("increment.result_envelope", "render"),
-    "from_definitions": ("increment.builders", "from_definitions"),
-    "load_definitions": ("increment.semantics.loader", "load"),
-    "from_unit_day_artifact": ("increment.builders", "from_unit_day_artifact"),
-    "from_switchback_frame": ("increment.builders", "from_switchback_frame"),
-    "draw_switchback_schedule": (
-        "increment._frame_switchback_schedule",
-        "draw_switchback_schedule",
-    ),
-    "SwitchbackObservationSchedule": (
-        "increment._frame_switchback_observations",
-        "SwitchbackObservationSchedule",
-    ),
-    "from_moments": ("increment.builders", "from_moments"),
-    "Runnable": ("increment.kernel.resolver", "Runnable"),
-    "runnable": ("increment.kernel.resolver", "runnable"),
-    "MetricSpec": ("increment.frame", "MetricSpec"),
-    "CupedCovariate": ("increment.semantics.models", "CupedCovariate"),
-    "CupedCovariateBinding": ("increment.semantics.models", "CupedCovariateBinding"),
-    "MethodSpec": ("increment.semantics.models", "MethodSpec"),
-    "Design": ("increment.semantics.design", "Design"),
-    "Randomized": ("increment.semantics.design", "Randomized"),
-    "Observational": ("increment.semantics.design", "Observational"),
-    "Encouragement": ("increment.semantics.design", "Encouragement"),
-    "UptakeSpec": ("increment.semantics.design", "UptakeSpec"),
-    "ExclusionRestriction": ("increment.semantics.design", "ExclusionRestriction"),
-    "AdjustmentSet": ("increment.semantics.design", "AdjustmentSet"),
-    "IdentificationGate": ("increment.semantics.design", "IdentificationGate"),
-    "Method": ("increment.estimation.engine", "Method"),
-    "Definitions": ("increment.semantics.models", "Definitions"),
-    "ExperimentDefinition": ("increment.semantics.models", "Experiment"),
-    "ExperimentMetric": ("increment.semantics.models", "ExperimentMetric"),
-    "Metric": ("increment.semantics.models", "Metric"),
-    "Winsorization": ("increment.semantics.models", "Winsorization"),
-    "AnalysisPlan": ("increment.semantics.models", "AnalysisPlan"),
-    "MultiplicitySpec": ("increment.semantics.models", "MultiplicitySpec"),
-    "InferenceSpec": ("increment.semantics.models", "InferenceSpec"),
-    "EvidenceProvider": ("increment.evidence", "EvidenceProvider"),
-    "UnverifiedWarehouseWarning": ("increment.errors", "UnverifiedWarehouseWarning"),
-}
-
-# Public submodules load only when imported; attribute access before that names the import.
-_SUBMODULES = frozenset(
-    {
-        "artifacts",
-        "assignment",
-        "dashboard",
-        "digest",
-        "errors",
-        "estimators",
-        "evidence",
-        "overlap",
-        "power",
-        "query",
-        "results",
-        "simulate",
-        "store",
-        "tables",
-        "workflows",
-    }
-)
+from increment import _units
 
 
-def __getattr__(name: str) -> Any:
-    try:
-        module_name, attr_name = _LAZY_IMPORTS[name]
-    except KeyError:
-        message = f"module {__name__!r} has no attribute {name!r}"
-        if name in _SUBMODULES:
-            message += f"; import the submodule first: from {__name__}.{name} import ..."
-        raise AttributeError(message) from None
-    value = getattr(importlib.import_module(module_name), attr_name)
-    globals()[name] = value
-    return value
+def _installed() -> str:
+    """The version of the install that this very file lies in, a wheel or an editable one;
+    "unreleased" from a checkout, whatever is installed beside it.
+    """
+    here, own = Path(__file__).resolve(), Path(__name__, "__init__.py")
+    for found in distributions(name="increment"):
+        places = [Path(str(found.locate_file(own)))]
+        try:
+            origin = json.loads(found.read_text("direct_url.json") or "{}")
+            if origin.get("dir_info", {}).get("editable"):  # then it names the folder it runs from
+                root = unquote(origin["url"].removeprefix("file://"))
+                places.append(Path(root.lstrip("/") if os.name == "nt" else root) / own)
+            if here in (place.resolve() for place in places):
+                return (found.metadata or {}).get("Version") or "unreleased"
+        except (OSError, LookupError, ValueError):  # damaged: no reason not to load the package
+            continue
+    return "unreleased"
+
+
+__version__ = _installed()  # also what a saved file says wrote it
+
+if TYPE_CHECKING:  # every public name and namespace once more, for type checkers and editors
+    from increment import assignment as assignment
+    from increment import bayes as bayes
+    from increment import dashboard as dashboard
+    from increment import health as health
+    from increment import heterogeneity as heterogeneity
+    from increment import logged_policy as logged_policy
+    from increment import observational as observational
+    from increment import overlap as overlap
+    from increment import sitewide as sitewide
+    from increment import switchback as switchback
+    from increment import warehouse as warehouse
+    from increment.analysis import analyze as analyze
+    from increment.analysis import summarize as summarize
+    from increment.cells import Decision as Decision
+    from increment.design import Encouragement as Encouragement
+    from increment.design import Observational as Observational
+    from increment.design import Randomized as Randomized
+    from increment.design import Sequential as Sequential
+    from increment.errors import IncrementError as IncrementError
+    from increment.errors import InvalidArgument as InvalidArgument
+    from increment.errors import InvalidData as InvalidData
+    from increment.errors import InvalidDefinition as InvalidDefinition
+    from increment.errors import OutOfRange as OutOfRange
+    from increment.errors import StaleArtifact as StaleArtifact
+    from increment.errors import Unsupported as Unsupported
+    from increment.metrics import Metric as Metric
+    from increment.metrics import conversion as conversion
+    from increment.metrics import custom as custom
+    from increment.metrics import mean as mean
+    from increment.metrics import quantile as quantile
+    from increment.metrics import ratio as ratio
+    from increment.metrics import retention as retention
+    from increment.observational import targeting as targeting
+    from increment.planning import Baseline as Baseline
+    from increment.planning import Plan as Plan
+    from increment.planning import mde as mde
+    from increment.planning import power as power
+    from increment.planning import sample_size as sample_size
+    from increment.result import Result as Result
+    from increment.result import load as load
+    from increment.spec import Spec as Spec
+    from increment.store import Store as Store
+    from increment.summary import Summary as Summary
+    from increment.warehouse import measure as measure
+    from increment.warehouse.exposures import Exposures as Exposures
+    from increment.words import explain as explain
+
+# Every public name -> its module, loaded at first use: NumPy and SciPy take most of a second.
+_HOMES = {
+    name: f"increment.{module}"
+    for module, names in {
+        "analysis": ("analyze", "summarize"),
+        "cells": ("Decision",),
+        "design": ("Encouragement", "Observational", "Randomized", "Sequential"),
+        "errors": ("IncrementError", "InvalidArgument", "InvalidData", "InvalidDefinition")
+        + ("OutOfRange", "StaleArtifact", "Unsupported"),
+        "metrics": ("Metric", "conversion", "custom", "mean", "quantile", "ratio", "retention"),
+        "planning": ("Baseline", "Plan", "mde", "power", "sample_size"),
+        "result": ("Result", "load"),
+        "spec": ("Spec",),
+        "summary": ("Summary",),
+        "words": ("explain",),
+    }.items()
+    for name in names
+} | _units.NAMES
+
+__all__ = list(_HOMES)
+
+
+if not TYPE_CHECKING:  # a type checker that saw this would accept every misspelt name
+
+    def __getattr__(name: str) -> object:
+        """A public name, or a unit's namespace such as `incr.switchback`, loaded at first use."""
+        if name in _HOMES:
+            globals()[name] = found = getattr(import_module(_HOMES[name]), name)
+            return found
+        if name in _units.NAMESPACES:
+            return import_module(_units.NAMESPACES[name])
+        raise AttributeError(_told(name) or f"module 'increment' has no attribute {name!r}")
+
+
+def _told(name: str) -> str | None:
+    """What to write in place of a name of 0.1; None for any other."""
+    if name.startswith("_"):  # Python asks for the package's own files before it loads them
+        return None
+    from increment._moved import told
+
+    return told(f"increment.{name}")
+
+
+class _Removed:
+    """Python asks this last, when no file has the name. `from increment import from_frame` and
+    `import increment.estimators` end here, and a name of 0.1 is answered with what to write now.
+    """
+
+    @staticmethod
+    def find_spec(name: str, path: object = None, target: object = None) -> None:
+        package, _, rest = name.partition(".")
+        if package == "increment" and rest and (text := _told(rest)):
+            raise ImportError(text, name=name)
+
+
+sys.meta_path.append(_Removed)
 
 
 def __dir__() -> list[str]:
-    return sorted(__all__)
+    return sorted([*_HOMES, *_units.NAMESPACES, "__version__"])

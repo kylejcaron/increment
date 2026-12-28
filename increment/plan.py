@@ -1,752 +1,397 @@
-"""Compile declaration-layer plans into immutable decision procedures.
+"""The plan: which test each cell gets, what is selected together, and the one decision.
 
-Compilation is pure Python over validated semantic models and runs before a
-source is queried.  Warehouse paths leave undeclared catalog metrics
-unassigned; frame paths make metrics left after primaries and guardrails
-secondary by default.
+It alone sets levels (`cells.Test` says what one means), and it never sees data. Section numbers are those of
+docs/development/methods/decisions.md.
 """
 
-from __future__ import annotations
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
+from fractions import Fraction
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal, cast
-
-from increment._literals import Alternative
-from increment._multiplicity import guarantee_for_correction
-from increment._plan_compatibility import Role
-from increment.decision import _PlanResolution, _resolve_declaration, margin_less_guardrail_route
-from increment.errors import (
-    InvalidRequestError,
-    RefusalSpec,
-    UnsupportedRequestError,
-    raiser,
-    refusals,
+from increment import _units
+from increment.cells import (
+    NEVER_MEMBER,
+    NEVER_SELECTED,
+    REASONS,
+    Cell,
+    Decision,
+    Key,
+    Row,
+    Test,
+    Verdict,
 )
-from increment.estimation.adjust import REFUSALS as _ADJUST_REFUSALS
-from increment.estimation.sequential import SEQUENTIAL_POLICIES, AlwaysValid, AsymptoticMean
-from increment.semantics.design import Encouragement, Observational, Randomized
-from increment.semantics.models import (
-    AnalysisPlan,
-    ExperimentMetric,
-    Metric,
-    MultiplicitySpec,
-)
-from increment.sequential_state import fixed_horizon_alternative, sequential_refuse
+from increment.errors import refuse
+from increment.metrics import Metric, written
+from increment.numerics import down, p_value
+from increment.sample_ratio import SampleRatio
+from increment.spec import GOOD, Spec
 
-if TYPE_CHECKING:
-    from increment._analysis_config import ResolvedMetricConfig
-    from increment._readout_request import ReadoutRequest
-    from increment.decision import ArmDecisionProcedure, CompiledDecisionPlan
-    from increment.declarations import Method
-    from increment.estimation.inference import Prior
+FAMILY = ("family_size", "family_threshold")  # what a row says of the rows it was judged with
 
 
-__all__ = [
-    "Alternative",
-    "Role",
-    "compile_decision_plan",
-    "refuse_observational_relative_margin",
-    "validate_compiled_encouragement_plan",
-    "validate_readout_plan",
-    "with_unassigned_procedures",
-]
+# Levels and sides (§2.3, §3.1, §3.2)
 
 
-@dataclass(frozen=True, slots=True)
-class _CompilationState:
-    """Immutable intermediate produced by the plan compiler stages."""
+def first_test(metric: Metric, spec: Spec, arms: int = 1, cells: int = 1) -> Test:
+    """The test of a metric in one treatment arm, before anything is selected.
 
-    resolved: Any
-    configs: tuple[ResolvedMetricConfig, ...]
-    inference: Any
-    procedures: Mapping[str, ArmDecisionProcedure]
-    policies: Any
-
-
-_REFUSALS = refusals(
-    UnsupportedRequestError,
-    {
-        "plan.observational.relative_margin": "relative shifted nulls are not built for the observational path: metric(s) {metrics} declare a relative margin (Metric.margin, or a plan-bound ExperimentMetric.margin); an absolute-unit margin (Metric.margin_abs) is supported",
-        "plan.encouragement.margin": "metric {metric!r}: margins are not supported for sequential encouragement; the sequential encouragement estimator builds no shifted null; a fixed-horizon plan applies the margin to the ITT row (valid for one planned analysis, not repeated looks)",
-        "plan.encouragement.sequential_cuped": "metric {metric!r}: CUPED methods are not supported with {inference} inference for encouragement except compliance-only requests",
-        "plan.configs_keys_match": RefusalSpec(
-            "plan.configs_keys_match",
-            InvalidRequestError,
-            template="configs keys must match the declared metric names exactly",
-        ),
-        "plan.compile_configs_wrong_type": RefusalSpec(
-            "plan.compile_configs_wrong_type",
-            InvalidRequestError,
-            template="configs must contain ResolvedMetricConfig values",
-        ),
-        "plan.compile_configs_template_mismatch": RefusalSpec(
-            "plan.compile_configs_template_mismatch",
-            InvalidRequestError,
-            template="resolved config for {metric!r} does not match metric template",
-        ),
-        "plan.metric_frame_contrast": RefusalSpec(
-            "plan.metric_frame_contrast",
-            InvalidRequestError,
-            template="metric {metric!r}: frame/contrast does not support method or prior configuration overrides",
-        ),
-        "plan.configs_contain_one": RefusalSpec(
-            "plan.configs_contain_one",
-            InvalidRequestError,
-            template="configs must contain one entry per metric",
-        ),
-        "plan.metric_priors_relative": "metric {metric!r}: {prior} priors require the relative decision scale",
-        "plan.corrected_encouragement_breakout": "corrected encouragement breakout is not supported",
-        "plan.unsupported_decision_plan": RefusalSpec(
-            "plan.unsupported_decision_plan",
-            InvalidRequestError,
-            template="unsupported decision-plan path {path!r}",
-        ),
-        "plan.duplicate_metric_name": RefusalSpec(
-            "plan.duplicate_metric_name",
-            InvalidRequestError,
-            template="duplicate metric name(s) {duplicate_names!r} in metrics",
-        ),
-        "plan.frame_contrast_does": "frame/contrast does not support method or prior overrides",
-        "plan.metric_cuped_methods": "metric {metric!r}: CUPED is unavailable under {inference} inference, including predeclared coefficients. Use raw Bernoulli outcomes without CUPED, or monitor under InferenceSpec(kind='asymptotic_mean') (an asymptotic confidence sequence, not the exact e-process guarantee), whose adjusted_mean and adjusted_ratio_mean laws retain the joint (Y, X) moments that construction reads (Lindon, Ham, Tingley and Bojinov 2022, arXiv:2210.08589). Pre-period coefficients are supported by its scalar_mean law through InferenceSpec.adjustments or ScalarMeanModel.adjustment",
-        "readout.correction.invalid": RefusalSpec(
-            "readout.correction.invalid",
-            InvalidRequestError,
-            template="unknown correction={correction!r}; supported: 'bh', 'bonferroni', 'none'",
-        ),
-        "readout.inference.observational_run": "sequential inference is not supported under an observational design; {route}",
-        "readout.encouragement.correction": "multiplicity correction is not supported under an encouragement design",
-    },
-)
-_raise = raiser(_REFUSALS)
-_REFUSALS["readout.view.observational"] = _ADJUST_REFUSALS["readout.view.observational"]
-
-
-def validate_readout_plan(request: ReadoutRequest) -> None:
-    """Validate view policy before the source is queried."""
-    from increment.decision import FixedInference
-
-    view = request.view
-    design = request.design
-    mechanism = getattr(design, "mechanism", None)
-    plan = request.plan
-    correction = request.correction
-
-    if correction is not None and correction not in {"bh", "bonferroni", "none"}:
-        _raise("readout.correction.invalid", correction=correction)
-    if view == "asof" and mechanism == "observational":
-        _raise("readout.view.observational", view=view)
-    if view == "breakout" and mechanism == "observational":
-        _raise("readout.view.observational", view=view)
-    if (
-        view == "run"
-        and mechanism == "observational"
-        and not isinstance(plan.inference, FixedInference)
-    ):
-        _raise(
-            "readout.inference.observational_run",
-            route=fixed_horizon_alternative(
-                request.metrics, "an observational design", "observational"
-            ),
-        )
-    if view == "breakout" and mechanism == "encouragement" and correction not in (None, "none"):
-        _raise("readout.encouragement.correction")
-
-
-def _validate_contrast_configs(
-    metrics: Sequence[Metric],
-    configs: Mapping[str, ResolvedMetricConfig] | Sequence[ResolvedMetricConfig],
-) -> None:
-    from increment._analysis_config import ResolvedMetricConfig
-
-    if isinstance(configs, Mapping):
-        by_name = cast("Mapping[str, ResolvedMetricConfig]", configs)
-        expected = {metric.name for metric in metrics}
-        if set(by_name) != expected:
-            _raise("plan.configs_keys_match")
-        supplied = tuple(by_name[metric.name] for metric in metrics)
-    else:
-        supplied = tuple(configs)
-    if len(supplied) != len(metrics) or not all(
-        isinstance(config, ResolvedMetricConfig) for config in supplied
-    ):
-        _raise("plan.compile_configs_wrong_type")
-    for metric, config in zip(metrics, supplied, strict=True):
-        if config.metric != metric:
-            _raise("plan.compile_configs_template_mismatch", metric=metric.name)
-        if (
-            config.prior is not None
-            or config.sensitivity_methods
-            or config.methods_explicitly_empty
-            or not config.uses_design_default
-        ):
-            _raise("plan.metric_frame_contrast", metric=metric.name)
-
-
-def _resolve_compile_configs(
-    state: _CompilationState,
-    plan: AnalysisPlan | None,
-    metrics: Sequence[Metric],
-    *,
-    path: Literal["warehouse", "frame", "frame/contrast"],
-    configs: Mapping[str, ResolvedMetricConfig] | Sequence[ResolvedMetricConfig] | None,
-    methods: Sequence[Method] | None,
-    prior: Prior | None,
-) -> _CompilationState:
-    from increment._analysis_config import ResolvedMetricConfig, resolve_configs
-
-    if configs is None:
-        bindings: Mapping[str, ExperimentMetric] | None = None
-        if plan is not None:
-            bindings = {
-                entry.metric: entry
-                for entry in plan.entries()
-                if isinstance(entry, ExperimentMetric)
-            }
-        resolved = resolve_configs(metrics, bindings, None, methods=methods, prior=prior)
-    elif isinstance(configs, Mapping):
-        config_map = cast("Mapping[str, ResolvedMetricConfig]", configs)
-        resolved = tuple(config_map[metric.name] for metric in metrics)
-        if methods is not None or prior is not None:
-            from increment._analysis_config import overlay_configs
-
-            resolved = overlay_configs(metrics, resolved, methods=methods, prior=prior)
-    else:
-        resolved = tuple(configs)
-        if len(resolved) != len(metrics):
-            _raise("plan.configs_contain_one")
-        if methods is not None or prior is not None:
-            from increment._analysis_config import overlay_configs
-
-            resolved = overlay_configs(metrics, resolved, methods=methods, prior=prior)
-    if len(resolved) != len(metrics) or not all(
-        isinstance(config, ResolvedMetricConfig) for config in resolved
-    ):
-        _raise("plan.compile_configs_wrong_type")
-    for metric, config in zip(metrics, resolved, strict=True):
-        if config.metric != metric:
-            _raise("plan.compile_configs_template_mismatch", metric=metric.name)
-    return replace(state, configs=tuple(resolved))
-
-
-def _compile_one_procedure(
-    metric: Metric,
-    config: ResolvedMetricConfig,
-    *,
-    test: Any,
-    resolved: Any,
-    inference: Any,
-    design: Randomized | Encouragement | Observational | None,
-    path: str,
-) -> Any:
-    from increment._analysis_config import effective_methods
-    from increment.decision import (
-        AbsoluteArmDecisionProcedure,
-        FamilyMembership,
-        MultiplicityFamily,
-        RelativeArmDecisionProcedure,
-    )
-    from increment.estimation.priors import MixturePrior, RelativeLiftPrior, StudentTPrior
-    from increment.estimation.sequential import ASYMPTOTIC_PROCEDURE_POLICIES, SEQUENTIAL_POLICIES
-
-    methods = effective_methods(config, design=design)
-    if methods:
-        decision_method, *sensitivity_methods = methods
-    else:
-        decision_method, sensitivity_methods = config.decision_method, []
-    resolved_prior = config.prior
-    if resolved_prior is not None and resolved.inference is not None:
-        sequential_refuse(
-            "route.unsupported",
-            f"metric {metric.name!r}: a declared prior does not combine with sequential "
-            "inference, whose coverage is a frequentist guarantee a prior would void; drop "
-            "the metric's prior or use fixed-horizon inference",
-            metric=metric.name,
-            inference=type(resolved.inference).__name__,
-        )
-    is_absolute = test.null_abs is not None
-    if is_absolute and isinstance(resolved_prior, (StudentTPrior, MixturePrior, RelativeLiftPrior)):
-        _raise(
-            "plan.metric_priors_relative",
-            metric=metric.name,
-            prior=type(resolved_prior).__name__,
-        )
-    if test.role == "secondary":
-        sequential = isinstance(resolved.inference, SEQUENTIAL_POLICIES)
-        asymptotic = isinstance(resolved.inference, ASYMPTOTIC_PROCEDURE_POLICIES)
-        correction = "e_bh" if sequential else "bh"
-        family = MultiplicityFamily(
-            name="secondary",
-            correction=correction,
-            q=resolved.q,
-            axes=("metric", "arm"),
-            guarantee=guarantee_for_correction(correction),
-            validity_regime="asymptotic_sequential" if asymptotic else "finite_sample",
-        )
-        membership = FamilyMembership(
-            family=family,
-            member=test.in_family,
-        )
-    else:
-        membership = FamilyMembership()
-    common: dict[str, Any] = {
-        "metric": metric.name,
-        "role": test.role,
-        "decision_method": decision_method,
-        "sensitivity_methods": tuple(sensitivity_methods),
-        "methods_explicitly_empty": config.methods_explicitly_empty,
-        "alternative": test.alternative,
-        "prior": resolved_prior,
-        "prior_is_global": config.prior_is_global,
-        "alpha": test.alpha,
-        "family": membership,
-        "inference": inference,
-        "favorable_side": test.favorable_side,
-    }
-    if is_absolute:
-        return AbsoluteArmDecisionProcedure(
-            **common,
-            null_abs=test.null_abs if test.null_abs is not None else 0.0,
-        )
-    return RelativeArmDecisionProcedure(**common, null_lift=test.null_lift)
-
-
-def _compile_procedures(
-    state: _CompilationState,
-    metrics: Sequence[Metric],
-    *,
-    design: Randomized | Encouragement | Observational | None,
-    path: str,
-) -> _CompilationState:
-    from increment.decision import FixedInference
-
-    inference = state.resolved.inference or FixedInference()
-
-    procedures = {
-        metric.name: _compile_one_procedure(
-            metric,
-            config,
-            test=state.resolved.procedures[metric.name],
-            resolved=state.resolved,
-            inference=inference,
-            design=design,
-            path=path,
-        )
-        for metric, config in zip(metrics, state.configs, strict=True)
-    }
-    return replace(state, inference=inference, procedures=procedures)
-
-
-def _compile_view_policy(
-    name: Literal["asof", "breakout"],
-    spec: MultiplicitySpec | None,
-    *,
-    default_correction: Literal["none", "bh", "e_bh"],
-    axes: tuple[str, ...],
-    resolved: Any,
-    inference: Any,
-) -> Any:
-    from increment.decision import MultiplicityFamily
-
-    correction = default_correction if spec is None else spec.correction
-    if isinstance(inference, AsymptoticMean) and correction == "bh":
-        from increment.sequential_state import sequential_refuse
-
-        if spec is not None:
-            sequential_refuse(
-                "route.unsupported", "asymptotic views require explicit Bonferroni, not BH"
-            )
-        correction = "bonferroni"
-    if correction == "bh" and isinstance(inference, AlwaysValid):
-        correction = "e_bh"
-    q = (resolved.q if spec is None else spec.q) if correction in ("bh", "e_bh") else None
-    if isinstance(inference, AsymptoticMean) and correction == "bonferroni":
-        q = resolved.q
-    guarantee = guarantee_for_correction(correction)
-    return MultiplicityFamily(
-        name=name,
-        correction=correction,
-        q=q,
-        axes=axes,
-        guarantee=guarantee,
-        validity_regime="asymptotic_sequential"
-        if isinstance(inference, AsymptoticMean)
-        else "finite_sample",
-    )
-
-
-def _compile_view_policies(
-    state: _CompilationState, plan: AnalysisPlan | None, mechanism: str | None
-) -> _CompilationState:
-    from increment.decision import CompiledViewPolicies
-
-    view_spec = plan.view_multiplicity if plan is not None else None
-    if mechanism == "encouragement" and view_spec is not None:
-        if view_spec.correction != "none":
-            _raise("plan.corrected_encouragement_breakout")
-    policies = CompiledViewPolicies(
-        asof=_compile_view_policy(
-            "asof",
-            view_spec,
-            default_correction="none",
-            axes=("metric", "arm"),
-            resolved=state.resolved,
-            inference=state.inference,
-        ),
-        randomized_breakout=_compile_view_policy(
-            "breakout",
-            view_spec,
-            default_correction="bh",
-            axes=("metric", "arm", "segment"),
-            resolved=state.resolved,
-            inference=state.inference,
-        ),
-        encouragement_breakout=_compile_view_policy(
-            "breakout",
-            None,
-            default_correction="none",
-            axes=("metric", "arm", "segment"),
-            resolved=state.resolved,
-            inference=state.inference,
-        ),
-    )
-    return replace(state, policies=policies)
-
-
-def _compile_contrast_plan(
-    state: _CompilationState,
-    plan: AnalysisPlan | None,
-    metrics: Sequence[Metric],
-    path: Literal["frame/contrast"],
-    treatment_arms: tuple[str, ...],
-) -> Any:
-    from increment.decision import (
-        CompiledDecisionPlan,
-        CompiledViewPolicies,
-        FixedInference,
-        MultiplicityFamily,
-        compile_contrast_procedures,
-    )
-
-    return CompiledDecisionPlan(
-        declared=state.resolved.declared,
-        alpha=state.resolved.alpha,
-        q=state.resolved.q,
-        q_explicit=plan is not None and "q" in plan.model_fields_set,
-        path=path,
-        arm_count=max(len(treatment_arms), 1),
-        inference=FixedInference(),
-        procedures=compile_contrast_procedures(
-            plan, metrics, path=path, treatment_arms=treatment_arms
-        ),
-        view_policies=CompiledViewPolicies(
-            asof=MultiplicityFamily(name="asof", axes=("metric", "arm")),
-            randomized_breakout=MultiplicityFamily(
-                name="breakout",
-                correction="bh",
-                q=state.resolved.q,
-                axes=("metric", "arm", "segment"),
-                guarantee=guarantee_for_correction("bh"),
-            ),
-            encouragement_breakout=MultiplicityFamily(
-                name="breakout",
-                axes=("metric", "arm", "segment"),
-            ),
-        ),
-    )
-
-
-def bind_automatic_sequential_plan(
-    plan: AnalysisPlan | None,
-    metrics: Sequence[Metric],
-    *,
-    design: Randomized | Encouragement | Observational | None,
-    source_id: str,
-    source_mapping: Mapping[str, object],
-    transformations: Sequence[Any] = (),
-    path: Literal["warehouse", "frame", "frame/contrast"] = "warehouse",
-    pre_period_covariate: bool = False,
-    trigger: str | None = None,
-) -> AnalysisPlan | None:
-    """Bind automatic declarations from metadata before any observations are read.
-
-    An ``always_valid`` plan without a registration registers the exact
-    Bernoulli law for conversion and retention metrics; an ``asymptotic_mean``
-    plan registers the scalar laws. ``pre_period_covariate`` declares that the
-    source derives a per-unit pre-period covariate for every metric
-    (``Experiment.n_pre_periods > 0``), which lets a plan binding's CUPED
-    method register an adjusted law. The plan's predeclared ``segments`` and
-    ``view_multiplicity`` fix the retained segment family; the automatic-only
-    metadata is cleared once the immutable roster carries it.
+    Primaries share the level among themselves and over `arms`, the treatment arms with units;
+    `cells` is what a Bonferroni correction over segments divides any level by.
     """
-    if plan is None or plan.inference is None:
-        return plan
-    spec = plan.inference
-    if spec.registration is not None:
-        return _bind_triggered_plan(
-            plan,
-            metrics,
-            design=design,
-            source_mapping=source_mapping,
-            transformations=transformations,
-            trigger=trigger,
-        )
-    from increment.sequential_source import auto_register_bernoulli, auto_register_scalar_mean
-
-    resolved = _resolve_declaration(
-        plan.model_copy(update={"inference": None}),
-        metrics,
-        path=path,
-        margin_route=margin_less_guardrail_route(
-            sequential=True,
-            encouragement=getattr(design, "mechanism", None) == "encouragement",
-        ),
-    )
-    bindings = {
-        entry.metric: entry for entry in plan.entries() if isinstance(entry, ExperimentMetric)
-    }
-    if spec.kind == "always_valid":
-        registration = auto_register_bernoulli(
-            source_id=source_id,
-            metrics=metrics,
-            design=design,
-            source_mapping=source_mapping,
-            resolved=resolved,
-            transformations=transformations,
-            bindings=bindings,
-            baseline_rate=spec.baseline_rate,
-            compliance=plan.compliance,
-            segments=spec.segments,
-            view_multiplicity=plan.view_multiplicity,
-            allocation_owner="experiment" if path == "warehouse" else "design",
-        )
+    # Days and looks by segment keep the roles' own levels.
+    by_segment = spec.by is not None and spec.trend is None and spec.sequential is None
+    if metric.role == "primary" and not by_segment:
+        cells *= arms * sum(one.role == "primary" for one in spec.metrics)
+    level = _part("alpha", spec.alpha, 1, cells)
+    if by_segment:
+        together = spec.segment_rule[0] == "fdr"
     else:
-        registration = auto_register_scalar_mean(
-            source_id=source_id,
-            metrics=metrics,
-            design=design,
-            source_mapping=source_mapping,
-            resolved=resolved,
-            transformations=transformations,
-            bindings=bindings,
-            pre_period_covariate=pre_period_covariate,
-            expected_decision_sample_size=spec.expected_decision_sample_size or 5000,
-            adjustments=spec.adjustments,
-            compliance=plan.compliance,
-            segments=spec.segments,
-            view_multiplicity=plan.view_multiplicity,
-            allocation_owner="experiment" if path == "warehouse" else "design",
-        )
-    inference = spec.model_copy(
-        update={
-            "registration": registration,
-            "expected_decision_sample_size": None,
-            "baseline_rate": None,
-            "adjustments": {},
-            "segments": {},
-        }
-    )
-    bound = plan.model_copy(update={"inference": inference})
-    return _bind_triggered_plan(
-        AnalysisPlan.model_validate(bound),
-        metrics,
-        design=design,
-        source_mapping=source_mapping,
-        transformations=transformations,
-        trigger=trigger,
-    )
+        together = metric.role == "secondary" and spec.trend is None
+    use = "member" if together else "alone"
+    scale = "diff" if metric.margin_lift is None else "lift"
+    margin = metric.margin_diff if metric.margin_lift is None else metric.margin_lift
+    if margin is None:
+        return Test(level, spec.alternative, use=use)
+    # A margin asks for "not worse than this", on the good side whatever the call's (§2.3).
+    if metric.better == "higher":
+        return Test(level, "greater", -margin, scale, use)
+    return Test(level, "less", margin, scale, use)
 
 
-def _bind_triggered_plan(plan, metrics, *, design, source_mapping, transformations, trigger):
-    from increment.semantics.sequential import derive_triggered_registration
-    from increment.sequential_source import sequential_definition_id
+def planned_test(metric: Metric, spec: Spec, arms: int = 1) -> Test:
+    """The test a metric is sized for, before there is data: `first_test`, but for a secondary.
 
-    spec = plan.inference
-    if trigger is None or spec.triggered_registration is not None:
-        return plan
-    triggered = derive_triggered_registration(
-        spec.registration,
-        definitions_id=sequential_definition_id(
-            metrics,
-            design,
-            source_mapping=source_mapping,
-            transformations=transformations,
-            population="triggered",
-        ),
-    )
-    return AnalysisPlan.model_validate(
-        plan.model_copy(
-            update={"inference": spec.model_copy(update={"triggered_registration": triggered})}
-        )
-    )
-
-
-def compile_decision_plan(
-    plan: AnalysisPlan | None,
-    metrics: Sequence[Metric],
-    *,
-    path: Literal["warehouse", "frame", "frame/contrast"] = "warehouse",
-    design: Randomized | Encouragement | Observational | None = None,
-    configs: Mapping[str, ResolvedMetricConfig] | Sequence[ResolvedMetricConfig] | None = None,
-    methods: Sequence[Method] | None = None,
-    prior: Prior | None = None,
-    estimands: Sequence[str] | None = None,
-    treatment_arms: Sequence[str] = (),
-) -> CompiledDecisionPlan:
-    """Compile pure, immutable arm procedures before a source is queried."""
-    from increment.decision import CompiledDecisionPlan
-
-    if path not in ("warehouse", "frame", "frame/contrast"):
-        _raise("plan.unsupported_decision_plan", path=path)
-    metric_names = [metric.name for metric in metrics]
-    duplicate_names = sorted({name for name in metric_names if metric_names.count(name) > 1})
-    if duplicate_names:
-        _raise("plan.duplicate_metric_name", duplicate_names=duplicate_names)
-    if plan is not None and plan.inference is not None:
-        if plan.inference.registration is None:
-            from increment.semantics.sequential import invalid_registration
-
-            invalid_registration("automatic sequential inference needs source metadata binding")
-        modeled = {
-            model.metric
-            for model in plan.inference.registration.models
-            if model.observable == "outcome"
-        }
-        from increment.sequential_state import validate_sequential_transform
-
-        for metric in metrics:
-            if metric.name in modeled:
-                validate_sequential_transform(metric)
-    resolved = _resolve_declaration(
-        plan,
-        metrics,
-        path=path,
-        margin_route=margin_less_guardrail_route(
-            sequential=plan is not None and plan.inference is not None,
-            encouragement=getattr(design, "mechanism", None) == "encouragement",
-        ),
-    )
-    state = _CompilationState(resolved, (), None, {}, None)
-    refuse_observational_relative_margin(design, resolved)
-    if path == "frame/contrast" and configs is not None:
-        _validate_contrast_configs(metrics, configs)
-    if path == "frame/contrast" and (methods is not None or prior is not None):
-        _raise("plan.frame_contrast_does")
-    if path == "frame/contrast":
-        return _compile_contrast_plan(state, plan, metrics, path, tuple(treatment_arms))
-    state = _resolve_compile_configs(
-        state, plan, metrics, path=path, configs=configs, methods=methods, prior=prior
-    )
-    state = _compile_procedures(state, metrics, design=design, path=path)
-    mechanism = getattr(design, "mechanism", None)
-    state = _compile_view_policies(state, plan, mechanism)
-    compiled = CompiledDecisionPlan(
-        declared=state.resolved.declared,
-        alpha=state.resolved.alpha,
-        q=state.resolved.q,
-        q_explicit=plan is not None and "q" in plan.model_fields_set,
-        path=path,
-        inference=state.inference,
-        compliance=plan.compliance if plan is not None else None,
-        procedures=state.procedures,
-        view_policies=state.policies,
-    )
-    validate_compiled_encouragement_plan(compiled, design, estimands=estimands)
-    from increment.sequential_source import validate_sequential_plan
-
-    validate_sequential_plan(compiled, metrics, design)
-    return compiled
-
-
-def with_unassigned_procedures(
-    plan: CompiledDecisionPlan,
-    metrics: Sequence[Metric],
-    *,
-    design: Randomized | Encouragement | Observational | None,
-) -> CompiledDecisionPlan:
-    """*plan* plus default unassigned procedures for *metrics* it does not compile.
-
-    The one place a metric outside the declared plan receives a procedure: the
-    undeclared-plan default (``role="unassigned"``, two-sided) is tested at *plan*'s own
-    ``alpha``, the level a declared plan gives its unassigned metrics, so every view reads
-    it at one level. It joins no family and leaves every declared procedure untouched.
+    That one is sized to be selected even if it is the only one to be (planning §4.1), a level at
+    which no row is cut first.
     """
-    from types import MappingProxyType
-
-    missing = [metric for metric in metrics if metric.name not in plan.procedures]
-    if not missing:
-        return plan
-    defaults = compile_decision_plan(None, missing, path=plan.path, design=design)
-    leveled = {
-        name: type(procedure).model_validate({**dict(procedure), "alpha": plan.alpha})
-        for name, procedure in defaults.procedures.items()
-    }
-    procedures = MappingProxyType({**plan.procedures, **leveled})
-    return plan.model_copy(update={"procedures": procedures})
+    test = first_test(metric, spec, arms)
+    if metric.role != "secondary":
+        return test
+    members = arms * sum(one.role == "secondary" for one in spec.metrics)
+    level = min(_part("fdr", spec.fdr, 1, members), spec.alpha)
+    return replace(test, level=level, use="alone")
 
 
-def validate_compiled_encouragement_plan(
-    plan: CompiledDecisionPlan,
-    design: Encouragement | Observational | Randomized | None,
-    *,
-    estimands: Sequence[str] | None = None,
-) -> None:
-    """Revalidate supplied compiled procedures at source-construction seams."""
-    mechanism = getattr(design, "mechanism", None)
-    for metric, procedure in plan.procedures.items():
-        if (
-            mechanism == "encouragement"
-            and isinstance(plan.inference, SEQUENTIAL_POLICIES)
-            and (
-                getattr(procedure, "null_lift", 0.0) != 0.0
-                or getattr(procedure, "null_abs", None) is not None
-            )
-        ):
-            _raise("plan.encouragement.margin", metric=metric)
-        if not isinstance(plan.inference, SEQUENTIAL_POLICIES):
+def _part(field: str, level: float, times: int, over: int) -> float:
+    """The largest float not above level * times / over, refused when that is zero."""
+    found = down(Fraction(level) * times / over)
+    if not found:
+        reason = f"divided over {over} tests it is below the smallest number"
+        route = f"{field}=<a larger level>"
+        refuse("out_of_range", field=field, value=level, route=route, reason=reason)
+    return found
+
+
+def _first_tests(spec: Spec, metrics: Mapping[str, Metric], cells: Sequence[Cell]) -> dict:
+    """The first test of every cell, by key."""
+    tests: dict[Key, Test] = {}
+    own = defaultdict(list)
+    for cell in cells:
+        if cell.family == "member":
+            own[cell.key.metric].append(cell)
+        elif cell.family == "apart":
+            tests[cell.key] = Test(spec.alpha)
+    for name, members in own.items():
+        parts = max(_bonferroni_parts(spec, members), 1)
+        # An arm counts where it has units, though none of them has a value of the metric.
+        arms = Counter(_place(cell.key) for cell in members if cell.reason != "no_units")
+        for cell in members:
+            seen = max(arms[_place(cell.key)], 1)
+            tests[cell.key] = first_test(metrics[name], spec, seen, parts)
+    for cell in cells:
+        if cell.family == "follows":
+            tests[cell.key] = replace(tests[_leader(cell)], null=0.0, scale="lift")
+    return tests
+
+
+def _bonferroni_parts(spec: Spec, members: Sequence[Cell]) -> int:
+    """How many tests of one metric share each level over segments (§3.2, segments §4.1)."""
+    if spec.by is None or spec.segment_rule[0] != "bonferroni":
+        return 1
+    if spec.trend is not None:
+        return len({cell.key.segment for cell in members})
+    return sum(cell.reason not in NEVER_MEMBER for cell in members)
+
+
+def _place(key: Key) -> tuple:
+    return key.segment, key.date
+
+
+def _leader(cell: Cell) -> Key:
+    return cell.key._replace(estimand=cell.leader)
+
+
+# Selection (§3.3, §3.4)
+
+
+def select(
+    p_values: Sequence[float | None], rate: float, field: str = "fdr"
+) -> tuple[list[bool], float | None]:
+    """Benjamini and Hochberg's step up: which are selected, and the largest p-value that would be.
+
+    A p-value of None counts and is never selected. `field` is the option that set the rate.
+    """
+    known = sorted(p for p in p_values if p is not None)
+    for k in range(len(known), 0, -1):
+        cut = _part(field, rate, k, len(p_values))
+        if known[k - 1] <= cut:
+            return [p is not None and p <= cut for p in p_values], cut
+    return [False] * len(p_values), None
+
+
+def _families(
+    spec: Spec, metrics: Mapping[str, Metric], cells: Iterable[Cell]
+) -> list[tuple[list[Cell], float, str]]:
+    """The cells selected together, with the rate and the option that set it."""
+    if spec.trend is not None:
+        return []
+    members = [cell for cell in cells if cell.family == "member"]
+    if spec.by is None:
+        seconds = [cell for cell in members if metrics[cell.key.metric].role == "secondary"]
+        return [([cell for cell in seconds if cell.reason != "no_units"], spec.fdr, "fdr")]
+    correction, rate = spec.segment_rule
+    if correction != "fdr":
+        return []
+    # Counts alone leave a cell out; a metric with no role is never selected beside a declared one.
+    declared, others = [], []
+    for cell in members:
+        if cell.reason not in NEVER_MEMBER:
+            (others if metrics[cell.key.metric].role is None else declared).append(cell)
+    return [(declared, rate, "segment_fdr"), (others, rate, "segment_fdr")]
+
+
+def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:
+    """The p-value a member is selected by; None when it is surely not selected."""
+    if row.p_value is not None:
+        return row.p_value
+    # Over clusters a margin in the metric's units is selected by a p-value that its row
+    # does not show; without an error there is none, whatever else the reason would allow (§3.3).
+    hidden = test.scale == "diff" and row.clusters is not None
+    if hidden and row.diff.se:
+        return p_value((row.diff.point - test.null) / row.diff.se, row.diff.df, test.side)
+    if spec.by is None and (hidden or row.reason not in NEVER_SELECTED):
+        reason = f"it is selected with others and has no p-value: {REASONS.get(row.reason)}"
+        route = f"{written(metric)} without role= or metrics=<the list without it>"
+        value = metric.name
+        refuse("incomplete_family", field="metrics", value=value, route=route, reason=reason)
+    return None
+
+
+def _cut_again(cell: Cell, first: Row, test: Test) -> Row:
+    """The selected cell's row. Its p-value stays the one it was selected by, unless the exact test
+    gives this row, whose p-value belongs to its own interval (§3.3). A row this level leaves without
+    an effect, as it can a quantile's, has none.
+    """
+    row = cell.cut(test)
+    if row.method == "exact" or not (row.lift or row.diff):
+        return row
+    return replace(row, p_value=first.p_value, method=first.method)
+
+
+def beyond_margin(
+    cut: Callable[[Test], Row], row: Row, test: Test, level: float
+) -> tuple[Row, Test]:
+    """The row and its test, turned round when the metric is shown to lose more than its margin.
+
+    A test against a margin asks only for "no worse". Each end of its interval is a bound of its own,
+    so the far one is tested, too, at `level`; if it lies beyond the margin the row is of that test.
+    """
+    if not test.null or row.rejected or row.rejected is None:
+        return row, test
+    found = row.lift if test.scale == "lift" else row.diff
+    if found and found.point is not None and (found.point < test.null) == (test.side == "less"):
+        return row, test  # the estimate itself is within the margin
+    other = replace(test, side="less" if test.side == "greater" else "greater", level=level)
+    other = replace(other, use="alone")
+    turned = cut(other)
+    if not turned.rejected or turned.direction is None:
+        return row, test
+    family = {name: row.extra[name] for name in FAMILY if name in row.extra}
+    return replace(turned, selected=row.selected, extra={**turned.extra, **family}), other
+
+
+def settle(spec: Spec, cells: Sequence[Cell]) -> list[Row]:
+    """Every cell's finished row, in the order given: cut, selected, the selected cut again."""
+    metrics = {metric.name: metric for metric in spec.metrics}
+    tests = _first_tests(spec, metrics, cells)
+    rows = {cell.key: cell.cut(tests[cell.key]) for cell in cells}
+    followers = defaultdict(list)
+    for cell in cells:
+        if cell.family == "follows":
+            followers[_leader(cell)].append(cell)
+    # Members, and what follows them, that were not selected; a loss beyond a margin is then claimed
+    # at the level of the first to be selected, so that all the family's claims keep to its rate.
+    lost = {}
+    for family, rate, field in _families(spec, metrics, cells):
+        p_values = [
+            _compared(spec, metrics[cell.key.metric], rows[cell.key], tests[cell.key])
+            for cell in family
+        ]
+        chosen, cut = select(p_values, rate, field)
+        numbers = dict(zip(FAMILY, (len(family), cut), strict=True))
+        for cell, won in zip(family, chosen, strict=True):
+            both = [cell, *followers[cell.key]]
+            for one in both if won else ():
+                test = replace(tests[one.key], level=min(cut, spec.alpha), use="selected")
+                rows[one.key], tests[one.key] = _cut_again(one, rows[one.key], test), test
+            if not won:
+                level = min(spec.alpha, down(Fraction(rate) / len(family)))
+                lost |= dict.fromkeys((one.key for one in both), level)
+            row = rows[cell.key]
+            # Today a secondary with no estimate counts, and its row does not say so (defect 5).
+            if spec.by is not None or row.lift or row.diff:
+                rows[cell.key] = replace(row, selected=won, extra={**row.extra, **numbers})
+    done = []
+    for cell in cells:
+        # A cell apart is about the arm, or a statistic of your own: no role, no good side.
+        metric = None if cell.family == "apart" else metrics[cell.key.metric]
+        row, test, out = rows[cell.key], tests[cell.key], cell.key in lost
+        if spec.trend is None:
+            row, last = beyond_margin(cell.cut, row, test, lost.get(cell.key, test.level))
+            test, out = last, out and last is test
+        if metric is not None and metric.prior is not None:
+            # Once per row, under the test it is finally shown at.
+            columns = _units.require(metric.prior.kind, "add")(row, metric, test)
+            row = replace(row, extra={**row.extra, **columns})
+        done.append(finished(spec, metric, row, test, lost=out))
+    return done
+
+
+def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: bool) -> Row:
+    """The row with the plan's own fields: role, side, finding, and why it is not selected.
+
+    `metric` is None for a row that is about none; `lost`: it was up for selection and not selected.
+    """
+    better = metric and metric.better
+    if spec.trend is not None:
+        finding = "monitoring"
+    elif row.own:
+        finding = "reported"  # nothing is concluded from it, whatever its p-value
+    elif row.rejected is None:
+        finding = "unavailable"
+    elif not row.rejected or row.direction is None or lost:
+        finding = "inconclusive"
+    elif test.null:
+        finding = "no_worse" if row.direction == better else "worse"
+    elif better is None:
+        finding = row.direction
+    else:
+        finding = "better" if row.direction == better else "worse"
+    # A statistic of your own chose its test itself.
+    side = None if row.scale == "own" else test.side
+    # Its own interval says otherwise, so the row must say why it is inconclusive.
+    reason = row.reason or ("not_selected" if lost and row.rejected else None)
+    role = metric and metric.role
+    return replace(row, role=role, alternative=side, finding=finding, reason=reason)
+
+
+# The decision (§4.3)
+
+
+# The verdict is that of the first line with a code that was found, and names that line's codes.
+LINES = (
+    ("not_evaluated", {"incomplete_scope"}),
+    ("not_evaluated", {"primary_unavailable"}),
+    (
+        "block",
+        {"primary_inconclusive", "primary_worse", "direction_not_established", "guardrail_worse"},
+    ),
+    ("not_evaluated", {"direction_unspecified"}),
+    ("not_evaluated", {"guardrail_unavailable"}),
+    ("block", {"guardrail_inconclusive", "allocation_mismatch", "trigger_mismatch"}),
+    ("not_evaluated", {"allocation_not_checked", "allocation_not_declared"}),
+)
+# These are named whatever the line.
+ALWAYS = {
+    *("guardrail_worse", "allocation_mismatch", "trigger_mismatch"),
+    *("allocation_not_checked", "allocation_not_declared"),
+}
+
+
+def decide(spec: Spec, rows: Sequence[Row], sizes: SampleRatio) -> Decision:
+    """The verdict of finished rows over every treatment arm, and of each arm by its own rows.
+
+    The primaries' chance of a false alarm holds over all arms together, a guardrail's in each arm:
+    of k arms at their margin, one or more passes its guardrail in up to k times `alpha` of cases.
+    The whole verdict needs every arm, and so has no such surplus.
+    """
+    sized = dict.fromkeys(_arm_reasons(sizes), ())
+    if spec.by is not None or spec.trend is not None:
+        whole, arms = _verdict({"incomplete_scope": (), **sized}), {}
+    else:
+        by_arm = defaultdict(list)
+        for row in rows:
+            if row.role in ("primary", "guardrail"):
+                by_arm[row.key.arm].append(row)
+        whole = _verdict(_faults(spec, rows) | sized)
+        arms = {arm: _verdict(_faults(spec, own) | sized) for arm, own in by_arm.items()}
+    return Decision(whole.verdict, whole.reasons, whole.metrics, arms)
+
+
+def _verdict(found: Mapping[str, tuple[str, ...]]) -> Verdict:
+    """The verdict of what was found: codes, each with the metrics it is about, if any."""
+    verdict, line = next(
+        ((word, line) for word, line in LINES if line & found.keys()), ("pass", ())
+    )
+    named = tuple(sorted(code for code in found if code in line or code in ALWAYS))
+    return Verdict(verdict, named, {code: found[code] for code in named if found[code]})
+
+
+def _faults(spec: Spec, rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
+    """What keeps the primaries and the guardrails from passing, with the metrics it is true of."""
+    metrics = {metric.name: metric for metric in spec.metrics}
+    found, declared = defaultdict(dict), False
+    for row in rows:
+        fault, name = None, row.key.metric
+        declared = declared or row.role == "primary"
+        if name is None or not _decides(row, metrics[name]):
             continue
-        compliance_only = (
-            mechanism == "encouragement"
-            and estimands is not None
-            and set(estimands) == {"compliance"}
-        )
-        if compliance_only:
-            from increment.sequential_source import validate_compliance_policy
-
-            validate_compliance_policy(plan, design, required=True)
-            continue
-        methods = (
-            getattr(procedure, "decision_method", None),
-            *getattr(procedure, "sensitivity_methods", ()),
-        )
-        if any(getattr(method, "variance_reduction", "none") == "cuped" for method in methods):
-            if mechanism == "encouragement":
-                _raise(
-                    "plan.encouragement.sequential_cuped",
-                    metric=metric,
-                    inference=type(plan.inference).__name__,
-                )
-            from increment.sequential_state import adjustment_kind
-
-            if adjustment_kind(plan.inference.registration, metric) is None:
-                _raise(
-                    "plan.metric_cuped_methods",
-                    metric=metric,
-                    inference=type(plan.inference).__name__,
-                )
+        if row.role == "primary":
+            fault = _primary_fault(row, metrics[name].better or GOOD.get(spec.alternative))
+        elif row.role == "guardrail":
+            fault = _guardrail_fault(row, metrics[name].better)
+        if fault:
+            found[fault][name] = None
+    faults = {fault: tuple(names) for fault, names in found.items()}
+    return faults if declared else faults | {"primary_unavailable": ()}
 
 
-def refuse_observational_relative_margin(
-    design: Randomized | Encouragement | Observational | None,
-    compiled_plan: CompiledDecisionPlan | _PlanResolution,
-) -> None:
-    """Refuse relative margins under an observational design."""
-    if not isinstance(design, Observational):
-        return
-    shifted_relative = [
-        procedure.metric
-        for procedure in compiled_plan.procedures.values()
-        if getattr(procedure, "null_lift", 0.0) != 0.0
-    ]
-    if shifted_relative:
-        _raise("plan.observational.relative_margin", metrics=shifted_relative)
+def _decides(row: Row, metric: Metric) -> bool:
+    """Whether a row counts for its metric's role. A margin is about the effect of assignment, so
+    beside one the effect on takers, which is tested for a change, does not (§4.3).
+    """
+    margin = metric.margin_lift is not None or metric.margin_diff is not None
+    return not (margin and row.key.estimand == "late")
+
+
+def _primary_fault(row: Row, good: str | None) -> str | None:
+    """What keeps a primary's row from passing; None when nothing does."""
+    if row.rejected is None:
+        return "primary_unavailable"
+    if not row.rejected:
+        return "primary_inconclusive"
+    if good is None:
+        return "direction_unspecified"
+    if row.direction is None:
+        return "direction_not_established"
+    return None if row.direction == good else "primary_worse"
+
+
+def _guardrail_fault(row: Row, good: str) -> str | None:
+    """What keeps a guardrail's row from passing; None when nothing does."""
+    if row.rejected is None:
+        return "guardrail_unavailable"
+    if not row.rejected or row.direction is None:
+        return "guardrail_inconclusive"
+    return None if row.direction == good else "guardrail_worse"
+
+
+def _arm_reasons(sizes: SampleRatio) -> set[str]:
+    """The arm-size code, listed whatever the verdict."""
+    if sizes.finding == "consistent":
+        return set()
+    if sizes.finding == "mismatch":
+        return {"trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"}
+    declared = sizes.reason != "allocation_not_declared"
+    return {"allocation_not_checked" if declared else "allocation_not_declared"}

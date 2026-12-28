@@ -1,66 +1,55 @@
 # Repository-specific review criteria. Agent, model, reasoning, timeouts, and
 # credentials inherit from each contributor's global Roborev configuration.
 review_guidelines = """
-Architecture:
-- Flag only coupling introduced or worsened by this base-to-head diff. Name the
-  concrete dependency or caller and the future change that would now require
-  edits in additional module owners.
-- Flag facade code that prepares source data, manages source cache/query
-  lifecycle, or branches on a concrete adapter. A facade should validate, call
-  one complete typed operation or handler, and return.
-- Flag a decision rule duplicated across module owners, or a family-specific
-  branch outside the owning family or dispatch seam.
-- Review the exact branch tip and full range; do not report a defect already
-  fixed by a descendant commit in that range.
+Scope:
+- Review the exact tip and the full range. Do not report what a later commit in
+  the range already fixed, or a fault the range neither adds nor worsens.
+- Every finding names a caller, an equation, a call that shows it, or a test. For
+  a wrong number give the input, the number and the right one.
 
-Change quality:
-- Usability: flag a new or changed public input that requires niche statistical
-  knowledge, exposes an internal quantity, or lacks a defensible default.
-- Statistics: flag weakened guarantees, changed estimands or nulls, loosened
-  tolerances, sample estimates presented as certificates, or replacement of a
-  calibrated method with a less defensible one.
-- Engineering: flag duplicated quantities without equivalence tests, message
-  assertions on coded errors, silent fallbacks, and private cross-module
-  reach-ins.
-- Multiplicity: check that new inference routes join the error-rate family
-  across primary, secondary, guardrail, and breakout roles. Family metadata
-  must come from the effective runtime selector and correction, not a separate
-  display predicate; an adjusted result must not be labeled unadjusted.
-- New and rewritten code: review against
-  docs/development/engineering-standard.md; rule 5 decides the evidence a
-  method needs and rule 9 which saved files a release reads.
-- Identity: derived sources and request snapshots must preserve every
-  result-changing coordinate, such as trigger identity and estimand selection,
-  through ingress and replay rather than relying on field defaults.
-- Replay tests must run claimed consumers on the restored object, not the
-  original.
-- Consumer outcomes: use the affected journey contracts in docs/validation.md
-  and tests/readout_journeys.py. Constructor presence and row counts are not
-  evidence that an analyst can reach and correctly interpret the result.
-- Practical scale: check how work and interval width change as independent
-  units or strata grow. Mathematical coverage alone does not establish a
-  useful analysis. Identify a concrete supported case where discarded data,
-  small strata, or unequal group sizes defeats the feature's claimed use.
-- Warehouse identity: trace unqualified and quoted names through the backend's
-  actual resolution rules, including search paths, views and future tables.
-- Evidence scope: check that new methods and planners have their own evidence
-  record; an older unadjusted or single-stratum example cannot certify them.
-  Distinguish a derivation, an executed bounded check and an untested claim.
-- Scoped collections: verify every requested cell is present as a result or an
-  identity-preserving unavailable row with its reason, including valid siblings.
-- Sampling and posterior evidence stay distinct; a prior must not change
-  sampling inference, and posterior-dependent decisions need a real posterior
-  or an explicit unavailable reason.
-- Assignment integrity must use the assigned population and declared grain.
-  NotApplicable is not a pass; triggered counts do not validate assignment.
-- Retain multiplicity family scope through filtering. exploratory_unadjusted
-  means no family adjustment. Assigned and triggered are separate populations;
-  conditioning on a trigger does not establish causal validity.
-- Do not block on unshipped design artifacts under docs/superpowers/ already
-  accepted by explicit user adjudication. Review the shipped implementation
-  against their obligations instead.
-- Every finding cites a concrete caller, signature, equation, or regression
-  test.
+Layers (docs/development/core.md, tests/test_boundaries.py):
+- The core imports no unit, a unit imports no other unit, and only
+  increment/_units.py names units. Flag a way around that, such as an import
+  inside a function or a branch on a unit's name in the core.
+- A way in (table, saved totals, warehouse) makes a Reading. Flag arithmetic of
+  its own, and an estimator that asks where its data came from.
+- Flag one rule written in two places, and a value passed through layers that
+  do not use it.
+
+Results:
+- Flag a changed number, interval or verdict without a line in
+  docs/reference/release-history.md, the method note and a test.
+- Flag a weaker guarantee, another estimand or null, a looser tolerance, or a
+  simulation of one friendly case given as proof. Rule 5 of
+  docs/development/engineering-standard.md says what evidence a method needs.
+- Levels: a new test joins the plan's split over metrics, arms and segments, and
+  a selected row keeps the level it was selected at. A row that is not adjusted
+  says so.
+- With looks, a threshold, weight or coefficient is fixed before the users it is
+  applied to arrive, or its estimation is accounted for.
+- A prior changes the posterior alone, never the interval or the verdict.
+- Every row that was asked for is there, as an estimate or with its reason. One
+  arm, metric or segment does not cost the others theirs. A check that could
+  not be made is not a pass.
+- The same data by table, totals and warehouse give the same answer; planning
+  promises the power the analysis has.
+
+Warehouse:
+- An analysis reads and never writes. Flag SQL that depends on one warehouse
+  without a way for the others, on the clock of the session, or on names whose
+  meaning a search path or a view can change.
+
+Users:
+- Flag an option that asks for statistical knowledge a user does not have, or
+  lacks a default that can be defended.
+- A refusal has a code of errors.CODES, a route that works, and comes before the
+  data are read where it can. Flag a silent fallback.
+- Pages, messages and docstrings are plain, and name no other A/B-testing package.
+
+Tests and size:
+- Flag a test of wording, private structure or exact bits, an expected value
+  taken from running the code, and a slow test without its mark.
+- Flag code, options and tests that nothing needs.
 """
 
 # Combine repository policy with each contributor's global review guidance.

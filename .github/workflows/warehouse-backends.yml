@@ -1,108 +1,34 @@
 name: warehouse-backends
 
+# The tests marked `cloud` on Snowflake and BigQuery; `nightly.yml` runs this too. Every run makes
+# schemas of its own and drops them when pytest ends, also when `timeout` interrupts it before the
+# job's limit would kill it. A failed test shows the statements it sent.
 on:
   workflow_dispatch:
-    inputs:
-      backend_mode:
-        description: Backend gates to run
-        type: choice
-        options: [all, postgres, cloud, compile]
-        default: all
-      postgres_shards:
-        description: Number of duration-balanced PostgreSQL shards
-        type: number
-        default: 3
   workflow_call:
-    inputs:
-      backend_mode:
-        description: "Backend gates to run: all, postgres, cloud (Snowflake and BigQuery), or compile (SQL compilation only)."
-        required: false
-        type: string
-        default: all
-      postgres_shards:
-        description: Number of duration-balanced PostgreSQL shards.
-        required: false
-        type: number
-        default: 3
 
-permissions:
-  contents: read
+permissions: {}
 
 env:
-  UV_LOCKED: "1"
+  UV_NO_SYNC: "1"
 
 jobs:
-  # Invalid reusable-workflow inputs must fail, not skip every backend.
-  reject-unknown-backend-mode:
-    if: ${{ inputs.backend_mode != 'all' && inputs.backend_mode != 'postgres' && inputs.backend_mode != 'cloud' && inputs.backend_mode != 'compile' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          echo "::error::backend_mode must be all, postgres, cloud or compile; got '$MODE'"
-          exit 1
-        env: {MODE: "${{ inputs.backend_mode }}"}
-
-  # The shard matrix is enumerated for 1 or 3 shards only.
-  reject-unsupported-postgres-shards:
-    if: ${{ inputs.postgres_shards != 1 && inputs.postgres_shards != 3 }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          echo "::error::postgres_shards must be 1 or 3; got '$SHARDS'"
-          exit 1
-        env: {SHARDS: "${{ inputs.postgres_shards }}"}
-
-  postgres:
-    name: postgres shard ${{ matrix.group }}/${{ inputs.postgres_shards }}
-    if: ${{ inputs.backend_mode == 'all' || inputs.backend_mode == 'postgres' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        group: ${{ fromJSON(inputs.postgres_shards == 1 && '[1]' || '[1,2,3]') }}
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_PASSWORD: increment, POSTGRES_DB: increment_test}
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with: {enable-cache: true, python-version: "3.12"}
-      # Weights from run36941053401; new tests remain selected with average weight.
-      - run: >-
-          uv run --with nox nox -s tests_warehouse_postgres --
-          --splits ${{ inputs.postgres_shards }} --group ${{ matrix.group }} --splitting-algorithm least_duration
-          --durations-path .github/postgres-test-durations.json
-        env:
-          INCREMENT_TEST_POSTGRES_HOST: localhost
-          INCREMENT_TEST_POSTGRES_PORT: "5432"
-          INCREMENT_TEST_POSTGRES_USER: postgres
-          INCREMENT_TEST_POSTGRES_PASSWORD: increment
-          INCREMENT_TEST_POSTGRES_DB: increment_test
-
-  # Cloud gates share scratch resources: serialize each backend across runs.
-  # Required credentials fail rather than silently skipping live probes.
   snowflake:
-    if: ${{ inputs.backend_mode == 'all' || inputs.backend_mode == 'cloud' }}
-    concurrency:
-      group: live-snowflake-backend
-      cancel-in-progress: false
+    name: Snowflake
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with: {enable-cache: true, python-version: "3.12"}
-      - run: uv run --with nox nox -s tests_warehouse_snowflake
+      - run: uv sync --locked --extra demo --group warehouse-backends
+      # A driver's own warnings fail nothing.
+      - run: timeout --foreground --signal=INT 18m .venv/bin/pytest -m cloud -vv -W default --durations=10
         env:
+          INCR_TEST_CLOUD: snowflake
           INCREMENT_TEST_SNOWFLAKE_ACCOUNT: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_ACCOUNT }}
           INCREMENT_TEST_SNOWFLAKE_USER: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_USER }}
           INCREMENT_TEST_SNOWFLAKE_PRIVATE_KEY: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_PRIVATE_KEY }}
@@ -110,79 +36,24 @@ jobs:
           INCREMENT_TEST_SNOWFLAKE_DATABASE: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_DATABASE }}
           INCREMENT_TEST_SNOWFLAKE_SCHEMA: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_SCHEMA }}
 
-  # Shards take turns on the scratch dataset, one at a time; the queue keeps
-  # every pending shard instead of cancelling the older one.
   bigquery:
-    name: bigquery shard ${{ matrix.group }}/3
-    if: ${{ inputs.backend_mode == 'all' || inputs.backend_mode == 'cloud' }}
-    concurrency:
-      group: live-bigquery-backend
-      cancel-in-progress: false
-      queue: max
+    name: BigQuery
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        group: [1, 2, 3]
+    timeout-minutes: 25
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with: {enable-cache: true, python-version: "3.12"}
+      - run: uv sync --locked --extra demo --group warehouse-backends
       - name: Write service-account key
         run: printf '%s' "$SA_KEY" > "$RUNNER_TEMP/gcp-sa.json"
         env: {SA_KEY: "${{ secrets.INCREMENT_TEST_BIGQUERY_SA_KEY }}"}
-      # Weights from run 41775920521; the mixed CUPED probe fills a shard alone.
-      - run: >-
-          uv run --with nox nox -s tests_warehouse_bigquery --
-          --splits 3 --group ${{ matrix.group }} --splitting-algorithm least_duration
-          --durations-path .github/bigquery-test-durations.json
+      - run: timeout --foreground --signal=INT 18m .venv/bin/pytest -m cloud -vv -W default --durations=10
         env:
-          INCREMENT_TEST_BIGQUERY_PROJECT: ${{ secrets.INCREMENT_TEST_BIGQUERY_PROJECT }}
-          INCREMENT_TEST_BIGQUERY_DATASET: ${{ secrets.INCREMENT_TEST_BIGQUERY_DATASET }}
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/gcp-sa.json
-
-  snowflake-compile:
-    if: ${{ inputs.backend_mode == 'compile' }}
-    concurrency:
-      group: compile-snowflake-backend
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with: {enable-cache: true, python-version: "3.12"}
-      # Compile statements in parallel; each pytest worker opens its own connection.
-      - run: uv run --with nox nox -s tests_warehouse_compile_snowflake -- -n 4 --dist loadgroup
-        env:
-          INCREMENT_TEST_SNOWFLAKE_ACCOUNT: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_ACCOUNT }}
-          INCREMENT_TEST_SNOWFLAKE_USER: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_USER }}
-          INCREMENT_TEST_SNOWFLAKE_PRIVATE_KEY: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_PRIVATE_KEY }}
-          INCREMENT_TEST_SNOWFLAKE_WAREHOUSE: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_WAREHOUSE }}
-          INCREMENT_TEST_SNOWFLAKE_DATABASE: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_DATABASE }}
-          INCREMENT_TEST_SNOWFLAKE_SCHEMA: ${{ secrets.INCREMENT_TEST_SNOWFLAKE_SCHEMA }}
-
-  bigquery-compile:
-    if: ${{ inputs.backend_mode == 'compile' }}
-    concurrency:
-      group: compile-bigquery-backend
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with: {enable-cache: true, python-version: "3.12"}
-      - name: Write service-account key
-        run: printf '%s' "$SA_KEY" > "$RUNNER_TEMP/gcp-sa.json"
-        env: {SA_KEY: "${{ secrets.INCREMENT_TEST_BIGQUERY_SA_KEY }}"}
-      - run: uv run --with nox nox -s tests_warehouse_compile_bigquery -- -n 4 --dist loadgroup
-        env:
+          INCR_TEST_CLOUD: bigquery
           INCREMENT_TEST_BIGQUERY_PROJECT: ${{ secrets.INCREMENT_TEST_BIGQUERY_PROJECT }}
           INCREMENT_TEST_BIGQUERY_DATASET: ${{ secrets.INCREMENT_TEST_BIGQUERY_DATASET }}
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/gcp-sa.json

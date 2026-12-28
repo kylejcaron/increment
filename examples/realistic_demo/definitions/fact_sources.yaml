@@ -1,8 +1,7 @@
 # ── Fact Sources ──────────────────────────────────────────────────────────
 #
 # Binds increment's semantic layer to 4 of the normalized realistic_demo
-# warehouse's 7 tables; the two user dimensions live in dim_sources.yaml,
-# and dim_experiment (tiny, unpartitioned experiment metadata) is unused.
+# warehouse's 6 tables; the two user dimensions live in dim_sources.yaml.
 # Every table in use is Hive-partitioned Parquet under
 # examples/realistic_demo/warehouse/. Every source projects a literal
 # `event` column - the query layer filters `WHERE event = '<fact name>'`

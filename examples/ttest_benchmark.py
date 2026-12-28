@@ -1,258 +1,225 @@
 import marimo
 
-__generated_with = "0.23.15"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
-    import coeftable as ct
+    import altair as alt
     import marimo as mo
     import numpy as np
-    import pandas as pd
-    from scipy.stats import norm, t, ttest_ind
+    import polars as pl
+    from scipy import stats
 
-    import increment
+    import increment as incr
 
-    return ct, increment, mo, norm, np, pd, t, ttest_ind
+    return alt, incr, mo, np, pl, stats
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # A simple sanity check: Increment vs. a t-test
+    # Are these the numbers of a t-test?
 
-    This is Increment's simplest case: independent units, one mean metric, and
-    fixed-horizon inference. The same simulated experiment is analyzed three ways:
-    Increment, an explicit log-scale z-test, and Welch's two-sample t-test.
+    Yes. For an average per user, `incr` gives the interval of Welch's t-test, the common
+    test for two averages. Here you can check it against SciPy.
 
-    The red line is the data-generating effect. Increment and the explicit z-test
-    should agree; Welch's interval converges to them as the sample grows.
+    ## One experiment
+
+    400 users in each arm spend about 20 on average. We made the data up, and the treatment
+    raises spending by 5%.
     """)
     return
 
 
-@app.cell(hide_code=True)
-def simulate(np):
-    max_units_per_arm = 4_000
-    sample_sizes = range(100, max_units_per_arm + 1, 100)
-    true_effects = np.arange(-0.10, 0.1001, 0.005).round(3)
-    return max_units_per_arm, sample_sizes, true_effects
-
-
 @app.cell
-def effect_selection():
-    def selected_true_effect(percent: float) -> float:
-        return round(percent / 100, 3)
-
-    def format_true_effect(effect: float) -> str:
-        return f"{effect:+.1%}"
-
-    return format_true_effect, selected_true_effect
-
-
-@app.cell
-def _(increment, mo):
-    def analyze_with_increment(data):
-        experiment, reader = increment.from_frame(
-            data,
-            shape="summary",
-            unit="user_id",
-            group="variant",
-            control="control",
-            metrics={"revenue": "mean"},
+def _(np, pl):
+    def simulate(rng, n_per_arm, lift):
+        spending = rng.normal(20, 8, (2, n_per_arm)).clip(0)
+        control, treatment = spending[0], spending[1] * (1 + lift)
+        table = pl.DataFrame(
+            {
+                "variant": np.repeat(["control", "treatment"], n_per_arm),
+                "revenue": np.concatenate([control, treatment]),
+            }
         )
-        (estimate,) = increment.run(experiment, reader).readout()
-        return estimate.lift
+        return control, treatment, table
 
-    mo.show_code(position="above")
-    return (analyze_with_increment,)
+    control, treatment, table = simulate(np.random.default_rng(5), n_per_arm=400, lift=0.05)
+    return control, simulate, table, treatment
 
 
 @app.cell
-def _(mo, ttest_ind):
-    def welch_reference_test(treatment, control):
-        return ttest_ind(treatment, control, equal_var=False)
+def _(incr, table):
+    result = incr.analyze(table, arm="variant", control="control", metrics=[incr.mean("revenue")])
+    result
+    return (result,)
 
-    mo.show_code(position="above")
-    return (welch_reference_test,)
+
+@app.cell
+def _(control, stats, treatment):
+    welch = stats.ttest_ind(treatment, control, equal_var=False)
+    welch
+    return (welch,)
 
 
 @app.cell(hide_code=True)
-def _(
-    analyze_with_increment,
-    mo,
-    norm,
-    np,
-    pd,
-    sample_sizes,
-    t,
-    true_effects,
-    welch_reference_test,
-):
-    rows = []
-    total_calculations = len(sample_sizes) * len(true_effects)
+def _(mo):
+    mo.md(r"""
+    ## The same interval
 
-    with mo.status.progress_bar(
-        total=total_calculations,
-        title="Calculating benchmark estimates",
-        subtitle="Starting...",
-    ) as progress:
-        for _n_per_arm in sample_sizes:
-            for _effect_index, _true_effect in enumerate(true_effects):
-                # Fresh experiment for each sample-size/effect combination.
-                rng = np.random.default_rng(11_000_000 + _n_per_arm * 100 + _effect_index)
-                control_baseline = np.clip(rng.normal(20.0, 8.0, size=_n_per_arm), 0, None)
-                treatment_baseline = np.clip(rng.normal(20.0, 8.0, size=_n_per_arm), 0, None)
-
-                # simulate dataframe
-                control = control_baseline
-                treatment = treatment_baseline * (1.0 + _true_effect)
-                data = pd.DataFrame(
-                    {
-                        "user_id": np.arange(2 * _n_per_arm),
-                        "variant": ["control"] * _n_per_arm + ["treatment"] * _n_per_arm,
-                        "revenue": np.concatenate([control, treatment]),
-                    }
-                )
-
-                increment_lift = analyze_with_increment(data)
-                rows.append(
-                    {
-                        "n_per_arm": _n_per_arm,
-                        "true_effect": _true_effect,
-                        "method": "Increment",
-                        "estimate": increment_lift.value,
-                        "lb": increment_lift.lb,
-                        "ub": increment_lift.ub,
-                    }
-                )
-
-                control_mean = float(control.mean())
-                treatment_mean = float(treatment.mean())
-                relative_point = treatment_mean / control_mean - 1.0
-                log_ratio = float(np.log(treatment_mean / control_mean))
-                se_log_ratio = float(
-                    np.sqrt(
-                        control.var(ddof=1) / (_n_per_arm * control_mean**2)
-                        + treatment.var(ddof=1) / (_n_per_arm * treatment_mean**2)
-                    )
-                )
-                z_critical = float(norm.ppf(0.975))
-                rows.append(
-                    {
-                        "n_per_arm": _n_per_arm,
-                        "true_effect": _true_effect,
-                        "method": "Frequentist z-test",
-                        "estimate": relative_point,
-                        "lb": float(np.expm1(log_ratio - z_critical * se_log_ratio)),
-                        "ub": float(np.expm1(log_ratio + z_critical * se_log_ratio)),
-                    }
-                )
-
-                test = welch_reference_test(treatment, control)
-                difference = treatment_mean - control_mean
-                se_difference = float(
-                    np.sqrt(treatment.var(ddof=1) / _n_per_arm + control.var(ddof=1) / _n_per_arm)
-                )
-                t_critical = float(t.ppf(0.975, float(test.df)))
-                rows.append(
-                    {
-                        "n_per_arm": _n_per_arm,
-                        "true_effect": _true_effect,
-                        "method": "Welch t-test",
-                        "estimate": relative_point,
-                        "lb": (difference - t_critical * se_difference) / control_mean,
-                        "ub": (difference + t_critical * se_difference) / control_mean,
-                    }
-                )
-                progress.update(
-                    subtitle=f"Effect {_true_effect:+.0%}; {_n_per_arm:,} units per arm"
-                )
-
-    benchmark_results = pd.DataFrame(rows)
-    return (benchmark_results,)
-
-
-@app.cell
-def _(max_units_per_arm, mo):
-    sample_size_slider = mo.ui.slider(
-        start=100,
-        stop=max_units_per_arm,
-        step=100,
-        value=1_000,
-        label="Units per arm",
-        show_value=True,
-    )
-    true_effect_slider = mo.ui.slider(
-        start=-10,
-        stop=10,
-        step=0.5,
-        value=5,
-        label="True effect (%)",
-        show_value=True,
-    )
-    mo.vstack(
-        [
-            mo.md("## Explore the benchmark"),
-            sample_size_slider,
-            true_effect_slider,
-        ]
-    )
-    return sample_size_slider, true_effect_slider
-
-
-@app.cell
-def _(
-    benchmark_results,
-    ct,
-    format_true_effect,
-    mo,
-    sample_size_slider,
-    selected_true_effect,
-    true_effect_slider,
-):
-    _n_per_arm = sample_size_slider.value
-    _true_effect = selected_true_effect(true_effect_slider.value)
-    _selected = benchmark_results[
-        (benchmark_results["n_per_arm"] == _n_per_arm)
-        & (benchmark_results["true_effect"] == _true_effect)
-    ]
-    comparison_table = (
-        ct.CoefTable(_selected, rows="method")
-        .estimate(
-            "Relative lift",
-            "estimate",
-            ci=("lb", "ub"),
-            fmt=ct.Percent(scale=100.0, decimals=2),
-        )
-        .forest(
-            "Relative lift comparison",
-            of="Relative lift",
-            width=260,
-            symmetric=True,
-            annotations=(ct.Rule("true_effect", axis="x", color="red"),),
-            ylim=(-0.3, 0.3),
-        )
-        .header(
-            "Benchmark",
-            f"95% intervals — {_n_per_arm:,} units/arm; true effect {format_true_effect(_true_effect)}",
-        )
-    )
-    mo.vstack([comparison_table])
+    The t-test looks at the **difference** in money. The table above shows the **lift**, in
+    percent. `incr` computes both, and the difference is one step away in `result.row()`:
+    """)
     return
 
 
 @app.cell
-def _(mo, sample_size_slider):
-    _n_per_arm = sample_size_slider.value
+def _(control, pl, result, treatment, welch):
+    row = result.row(metric="revenue")
+    interval = welch.confidence_interval()
+    side_by_side = pl.DataFrame(
+        {
+            "difference": ["estimate", "lower end", "upper end"],
+            "incr": [row.diff, row.diff_lower, row.diff_upper],
+            "SciPy": [treatment.mean() - control.mean(), interval.low, interval.high],
+        }
+    )
+    side_by_side
+    return row, side_by_side
+
+
+@app.cell(hide_code=True)
+def _(mo, row, side_by_side, welch):
+    _gap = (side_by_side["incr"] - side_by_side["SciPy"]).abs().max()
     mo.md(f"""
-    The red line marks the **true effect** used to generate this experiment.
-    Increment and the explicit z-test are the direct sanity-check pair; Welch's
-    t-test is the familiar additive-scale reference. At **{_n_per_arm:,} units per
-    arm**, their point estimates and intervals should be close, with the t/z
-    difference shrinking as the sample grows.
+    The largest gap between the two columns is {_gap:.0e}, which is rounding.
+
+    ## Almost the same p-value
+
+    `incr` reports p = {row.p_value:.5f}, and SciPy p = {welch.pvalue:.5f}. They differ a
+    little because they test different things: `incr` tests the lift, the ratio of the
+    averages, and SciPy tests their difference. The ratio is tested on the log scale. By
+    hand:
     """)
+    return
+
+
+@app.cell
+def _(control, np, pl, row, stats, treatment):
+    # The squared relative error of each average, and Welch's degrees of freedom for their sum.
+    errors = np.array(
+        [arm.var(ddof=1) / arm.size / arm.mean() ** 2 for arm in (control, treatment)]
+    )
+    freedom = errors.sum() ** 2 / (errors**2 / (control.size - 1)).sum()
+    log_ratio, error = np.log(treatment.mean() / control.mean()), np.sqrt(errors.sum())
+    lower, upper = np.expm1(log_ratio + stats.t.ppf([0.025, 0.975], freedom) * error)
+
+    by_hand = pl.DataFrame(
+        {
+            "lift": ["estimate", "lower end", "upper end", "p-value"],
+            "incr": [row.lift, row.lift_lower, row.lift_upper, row.p_value],
+            "by hand": [
+                np.expm1(log_ratio),
+                lower,
+                upper,
+                2 * stats.t.sf(abs(log_ratio) / error, freedom),
+            ],
+        }
+    )
+    by_hand
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Does the difference ever matter?
+
+    Hardly. Here are 900 more experiments, all without any effect: 300 with 20 users per
+    arm, 300 with 100, and 300 with 1,000. Each dot is one experiment, with SciPy's p-value
+    across and that of `incr` upwards.
+    """)
+    return
+
+
+@app.cell
+def _(incr, np, pl, simulate, stats):
+    def both(rng, n_per_arm):
+        control, treatment, table = simulate(rng, n_per_arm, lift=0)
+        found = incr.analyze(
+            table, arm="variant", control="control", metrics=[incr.mean("revenue")]
+        )
+        return {
+            "users per arm": n_per_arm,
+            "incr": found.row().p_value,
+            "SciPy": stats.ttest_ind(treatment, control, equal_var=False).pvalue,
+        }
+
+    many = np.random.default_rng(11)
+    p_values = pl.DataFrame([both(many, n) for n in (20, 100, 1_000) for _ in range(300)])
+    return (p_values,)
+
+
+@app.cell(hide_code=True)
+def _(alt, p_values):
+    _axis = alt.Axis(values=[0, 0.5, 1])
+    alt.Chart(p_values).mark_circle(size=14, opacity=0.6).encode(
+        x=alt.X("SciPy:Q", title="p-value, SciPy", axis=_axis),
+        y=alt.Y("incr:Q", title="p-value, incr", axis=_axis),
+        column=alt.Column("users per arm:O", title="Users per arm"),
+    ).properties(width=190, height=190)
+    return
+
+
+@app.cell
+def _(p_values, pl):
+    agreement = p_values.group_by("users per arm", maintain_order=True).agg(
+        largest_gap=(pl.col("incr") - pl.col("SciPy")).abs().max().round(4),
+        false_alarms_incr=(pl.col("incr") < 0.05).mean().round(3),
+        false_alarms_scipy=(pl.col("SciPy") < 0.05).mean().round(3),
+        same_conclusion=((pl.col("incr") < 0.05) == (pl.col("SciPy") < 0.05)).mean().round(3),
+    )
+    agreement
+    return (agreement,)
+
+
+@app.cell(hide_code=True)
+def _(agreement, mo):
+    _gaps = agreement["largest_gap"]
+    mo.md(f"""
+    With 20 users per arm the p-values are at most {_gaps[0]} apart, with 1,000 at most
+    {_gaps[2]}. A false alarm is a p-value below 0.05 where nothing changed. It should
+    happen in about 5% of experiments, and `same_conclusion` shows how often both tests
+    agree on it.
+
+    ## When the numbers do differ
+
+    A **conversion** is a share of users. Where few users convert, `incr.conversion` uses an
+    exact test, which is made for small counts and is no t-test. `incr.mean` on the same
+    0/1 column stays with the t-test. Say 40 and 60 of 400 users bought something:
+    """)
+    return
+
+
+@app.cell
+def _(incr, np, pl):
+    bought = pl.DataFrame(
+        {
+            "variant": np.repeat(["control", "treatment"], 400),
+            "bought": np.repeat([1, 0, 1, 0], [40, 360, 60, 340]),
+        }
+    )
+    incr.analyze(
+        bought,
+        arm="variant",
+        control="control",
+        metrics=[
+            incr.mean("bought", name="as an average"),
+            incr.conversion("bought", name="as a conversion"),
+        ],
+    )
     return
 
 

@@ -31,7 +31,7 @@ export MALLOY_NODE
 uv run --project "$core" --locked --python "$python_version" --extra ossie pytest -q "$core/conformance/test_three_consumers.py"
 ```
 
-Each consumer runs in its own process, as does Ossie's `ost` engine. The suite fails rather than skipping a missing runtime. The Malloy runner checks keys and runs the report on the same read-only database connection. Increment compares exposures and measure rows from a verified artifact, not a second query on the raw events. A zero for an enrolled unit without events is only inferred after both operands are certified complete.
+Each consumer runs in its own process, as does Ossie's `ost` engine. The suite fails rather than skipping a missing runtime. The Malloy runner checks keys and runs the report on the same read-only database connection. Increment loads the shared file through a `metric_definitions:` block and answers with `Exposures.units()`: one row per customer, with both parts of each ratio and the value of each mean and conversion. Customer C counts as zero because the orders are said to be complete for the whole window.
 
 ## What must agree
 
@@ -44,15 +44,15 @@ Each consumer runs in its own process, as does Ossie's `ost` engine. The suite f
 | Customer C without orders, with complete coverage | Undefined AOV; not zero |
 | Revenue less store refunds when no refund matches the filter | The full revenue, 120; not undefined |
 
-An event exactly at the noon anchor is a separate **unmatched** case. Terrine's `[start, end)` window counts three A orders; Increment's ordinary post-exposure window counts two. When coverage ends before the requested window, Terrine retains all three customers and reports null with `incomplete_coverage`. When an experiment selects general `net_revenue` arithmetic, Increment refuses; descriptive consumers can still calculate it.
+An event exactly at the noon anchor is a separate **unmatched** case. Terrine's `[start, end)` window counts three A orders; Increment counts only what follows the exposure, so two. The windows also end at different times: Terrine's after 24 hours, Increment's with the calendar day. No order lies between the two. When coverage ends before the requested window, Terrine retains all three customers and reports null with `incomplete_coverage`. An Increment experiment refuses `net_revenue`, which is no ratio of two sums; the other two still calculate it.
 
-The shop is also written as an [Ossie model](../examples/shop/shop.ossie.yaml) in the form that Ossie's dbt converter produces. Terrine and Malloy must give the same answers from the [metrics file that imports it](../examples/shop/imported.metrics.yaml). In the other direction, `ost` must give them from the exported shop, and Ossie's `validate.py` must accept that file.
+The shop is also written as an [Ossie model](../examples/shop/shop.ossie.yaml) in the form that Ossie's dbt converter produces. Increment, Terrine and Malloy must give the same answers from the [metrics file that imports it](../examples/shop/imported.metrics.yaml). In the other direction, `ost` must give them from the exported shop, and Ossie's `validate.py` must accept that file.
 
-The three-customer fixture does not validate statistical inference. The Increment parity case `shared-completed-order-value` separately compares native and shared definitions on a populated experiment, including intervals and retained monitoring state. Terrine's pinned bridge check runs separately against released Increment `0.1.0a2`.
+The three-customer fixture does not validate statistical inference. Increment's own `tests/test_shared_metrics.py` compares shared metrics with the same ones written natively, on 90 customers and with the intervals. Terrine's pinned bridge check runs separately against released Increment `0.1.0a2`.
 
 | Consumer path | Compared in the shop fixture | Refused or kept native |
 |---|---|---|
-| Increment `from_definitions` → `publish_unit_day_artifact` | Order-value and web-only revenue ratios: eligible units, numerator and denominator | General formula experiment inference refuses; assignments and analysis settings stay native |
+| Increment `incr.warehouse.load` → `Exposures.units()` | Order-value and web-only revenue ratios with their parts, revenue per customer, purchase conversion | Any other formula is refused; arms, days and the plan stay native |
 | Terrine `Model.from_metric_definitions` → `Design.build` | Named formulas, ratios, means, conversion, empty and incomplete outcomes | Snapshot and readiness rules stay native |
 | Malloy `export_malloy` → handwritten report | Customer grouping, ratios, arithmetic, eligible and buyer conversion | Only groupings defined for every operand; no import of Malloy definitions |
 | `export_ossie` → Ossie's `ost` engine and validator | Named formulas over all rows, a filter without matches, no orders at all | Per-unit means and conversions refuse; other Ossie converters are not tested |
@@ -63,11 +63,11 @@ The three-customer fixture does not validate statistical inference. The Incremen
 |---|---|
 | Table, row identifier, entity columns, event time, typed dimension, simple filter, sum/count, or arithmetic | Shared YAML when the consumer can represent it |
 | Eligible denominator for a mean or conversion | Explicit shared roster; the native binding must identify that roster |
-| Assignment, trigger, analysis plan, inference method and exposure-relative window | Existing Increment definitions; use `metric_definitions` to bind selected measures and metrics |
+| Arms, trigger, plan, method and the days after exposure | Increment's own definitions, with a `metric_definitions:` block for the shared metrics |
 | Native source SQL, historical dimensions, unit roster bounds, window and snapshot design, readiness | Existing Terrine bindings and Design; use `Model.from_metric_definitions` for portable definitions |
-| Legacy Increment YAML or SDK objects used by Terrine | Keep `Model.from_increment`; no migration required for existing users |
+| Increment 0.1 YAML or SDK objects used by Terrine | Keep `Model.from_increment` and Increment 0.1; it does not work with 0.2 |
 | Browser/report grouping and custom query layout | Handwritten Malloy report importing generated fields; generation does not overwrite the report |
 
-For AOV, move the formula and its revenue/count operands into the shared file. Keep the experiment plan and completed-order source in [Increment's existing definitions](../../../examples/realistic_demo/definitions/metrics.yaml); the opt-in binds the shared operands to the native `order` event. In Terrine, change the model constructor, not the existing `Design` or window. For a Malloy report, export `generated.malloy` beside the [handwritten report](../examples/shop/report.malloy) and import it. Keep other native definitions in place when their semantics don't fit the shared format.
+For AOV, move the formula and its revenue/count operands into the shared file. Keep the experiment's plan and the source of its orders in [Increment's own definitions](../../../examples/realistic_demo/definitions/metrics.yaml); the block there binds the shared revenue and count to the fact `order`. In Terrine, change the model constructor, not the existing `Design` or window. For a Malloy report, export `generated.malloy` beside the [handwritten report](../examples/shop/report.malloy) and import it. Keep other native definitions in place when their semantics don't fit the shared format.
 
-`versions.json` records the tested runtime revisions, dependency versions and wheel hash. CI builds the wheel from the checkout under test and logs its hash; the recorded hash identifies the candidate used for these results. A registry install and a new report against the released artifacts are separate checks.
+`versions.json` records the tested revisions of Terrine and Ossie, dependency versions and the wheel hash. Increment comes from the checkout, with the versions in its `uv.lock`. CI builds the wheel from the checkout under test and logs its hash; the recorded hash identifies the candidate used for these results. A registry install and a new report against the released artifacts are separate checks.

@@ -1,247 +1,82 @@
-# External validation coverage
+# How the results were checked
 
-Increment has frozen comparisons with external tools, in-repository derivations,
-and bounded calibration measurements. These check named methods at named inputs;
-they do not establish that every supported analysis is calibrated.
+In four ways: against the results of other code on real experiments, against sums over every table that can occur, against simulated experiments with a known answer, and against the same data through another route. This page says what was found, and what nobody has checked.
 
-A mathematical guarantee follows from a construction **and its assumptions**.
-A measured check can find a failure or support the tested cases, but cannot make
-an approximate method exact. Full sequential and mixed-covariate CUPED campaigns
-remain unrun; independent real-world cases have not been recorded.
+A check finds faults and supports the cases it tried. It proves nothing about yours. What each method assumes is in [limitations](limitations.md).
 
-## How to read this page
+## Real experiments
 
-| Your question | Start here |
-|---|---|
-| Does this method fit my data and decision? | [Assumptions by method](limitations.md#at-a-glance) |
-| What was compared, at what tolerance? | [Evidence records](reference/validation-evidence.md#find-an-evidence-record) |
-| Do equivalent input paths agree? | [Entry-point capabilities](reference/capabilities-by-entry-point.md#what-runs-where) |
-| What is not established? | [Unvalidated regimes](#unvalidated-regimes) |
+Seven public data sets, analyzed on 27 December 2026 with the code that became 0.2.0a1.
 
-Selectors are checked for repository paths and directly declared functions or
-methods. From a source checkout, `python scripts/check_doc_references.py --check`
-reports identities still pending collection; adding `--collect` checks dynamic
-identities by collection only, without running tests or campaigns. A resolved
-selector is not evidence of a passing test. Recorded generator runs are dated in
-[Reproduce](#reproduce); no later run is claimed.
+| Data | Size | What it tests |
+|---|---|---|
+| [Hillstrom](https://blog.minethatdata.com/2008/03/minethatdata-e-mail-analytics-and-data.html), e-mail campaigns | 64,000 customers, 3 arms | several arms, skewed spending, segments |
+| Cookie Cats, a mobile game | 90,189 players | retention, medians with ties |
+| [Turnout](https://doi.org/10.60600/YU/CGMWNW), letters to voters | 344,084 voters in 180,002 households, 5 arms | whole households assigned |
+| LaLonde, job training | an experiment, and two groups that are not one | adjustment where nobody was randomized |
+| [ASOS](https://osf.io/64jsb), an online shop | 78 experiments, 24,153 rows of totals | summaries, looks while a test runs |
+| [Upworthy](https://osf.io/jd64p), headlines | 32,487 tests | few conversions, many arms, arm sizes |
+| [Criteo](https://huggingface.co/datasets/criteo/criteo-uplift), advertising | 13,979,592 users | size, unequal arms, encouragement |
 
-## Evidence status
+**Against 0.1.** Where both use the same method they give the same numbers: all 147,988 rows, 1.17 million numbers, with a largest relative gap of 3e-10. Where the method changed, the numbers change. [What gives other answers](differences.md) lists every case.
 
-Software compatibility, statistical guarantees, and empirical evidence answer
-different questions:
+**Against SciPy.** Where SciPy has the method, estimates, errors and intervals agree:
 
-- **Compatibility:** the current alpha release is not 1.0.0; the
-  [compatibility policy](api.md#compatibility-policy) applies starting with
-  1.0.0. Individual methods have no maturity tier.
-- **Guarantee:** `exact` means finite-sample under a stated model or dependence
-  condition; `asymptotic` means valid in the limit under stated assumptions;
-  `planning approximation` is for planning, not inference; `experimental`
-  withholds decision evidence. No stated guarantee means none is documented.
-- **Evidence:** what was checked in the [reference inventory](#reference-inventory),
-  or `unknown` when the inventory records nothing. This differs from the
-  `unknown` status in the [compatibility reference](guides/compatibility.md).
+| Data | Comparisons | Agree | Largest relative gap |
+|---|---|---|---|
+| Hillstrom | 192 | 192 | 3e-12 |
+| Turnout, differences and lifts over households | 72 | 72 | 4e-13 |
+| ASOS | 58,782 | 58,782 | 1e-11 |
+| ASOS, looks | 128 | 128 | 1e-6, where our search for an end stops |
+| Upworthy, a rate as a mean | 233,503 | 233,476 | 5e-13 |
+| Upworthy, arm sizes looked at once | 32,485 | 32,485 | 6e-14 |
 
-Records marked `exact` also list open deployed-numerics items by tracker id; an
-open item is not a demonstrated coverage failure or a repair.
+The 27 that do not agree are pairs of headlines without a single click: SciPy gives 0, Increment says that nothing varies.
 
-Parity is separate. Supported matched-arm entry points
-(`from_definitions`, `from_unit_day_artifact`, `from_frame(shape="summary")`,
-`from_frame(shape="panel")`, `from_moments`) agree at the documented tolerance.
-`from_switchback_frame` has a different estimand: `supported` means it runs
-and is exercised, not that it matches those constructors. `source_limited`
-means the source cannot supply required input; `not_expressible` means
-declaration fails by coded refusal or signature/schema validation. See the
-[capability matrix](reference/capabilities-by-entry-point.md#what-runs-where)
-and `helper:tests/parity_harness/matrix.py`; counts and unfinished trackers
-are in `helper:tests/parity_harness/COVERAGE.md`.
+**Between routes.** The same data from pandas, PyArrow, DuckDB tables, DuckDB events and saved totals gave the same 348 results, within 3e-12.
 
-| Status | Meaning in the parity matrix |
-|---|---|
-| `supported` | Runs and agrees with other running matched-arm entry points within `1e-9` relative tolerance; switchback is not compared with them. |
-| `source_limited` | The entry point cannot supply the input and refuses with a code. |
-| `construction_limited` | The estimator or readout is undefined for the combination; not `unsound` or `unfinished`. |
-| `not_expressible` | The value cannot be declared; coded refusal or uncoded signature/schema failure. |
-| `unfinished` | Supportable or unifiable, but not implemented; names its tracker. |
-| `unsound` | Mathematically invalid; includes a derivation. |
+## Conversions: every table that can occur
 
-A cell id such as `mean-run-cuped-utc-error` names metric, view, option, day
-boundary, and missing-data policy. Guarantees follow derivations and
-assumptions, not evidence; route labels are mechanisms, not guarantee classes.
-Finite evidence grids are not universal, and completing a campaign changes
-evidence, not the guarantee.
+Below about 2,100 conversions in an arm Increment uses an exact test of its own, so there is nothing to compare it with. Its false alarms can be computed instead of simulated: give it every table that can occur, and add up the chance of those it calls a finding.
 
-??? info "How a record states its evidence"
-    Each record states the guarantee from its linked limitation and the evidence's
-    cells, seeds and tolerance, or the evidence ID that supplies them. A record
-    cites an existing source for each claim or says `unknown`; completing a
-    campaign changes its evidence, not its guarantee.
+- For 24 real pairs of headlines, at five rates each, that chance was at most 4.95% at a level of 5%.
+- On 118,325 real pairs it has 29,718 findings where Fisher's exact test has 28,512. It gives the same verdict in 117,095.
+- 0.1 had 14,706 findings on these pairs. None of them is lost.
 
-    A `not_expressible` request fails during declaration, either with a coded
-    refusal or through signature/schema validation (`TypeError` or Pydantic
-    `ValidationError` without a refusal code).
+## Arm sizes: a fault whose dates are known
 
-## Ordinary-user journey contracts and current evidence
+The authors of the Upworthy archive [report](https://www.nature.com/articles/s41597-024-03600-w) that headlines were assigned wrongly from 25 June 2013 to 10 January 2014.
 
-The [journey records](reference/validation-evidence.md#ordinary-user-journey-contracts-and-current-evidence)
-separate each user-facing contract from the assertions that actually exercise it.
-A basic mean test is not proof of plan disclosure; component checks are not proof
-of automatic `run(experiment, reader)` behavior. Trigger-declared producer behavior
-and a complete dashboard journey are not established by matched-arm parity.
-Missing feed certificates remain unavailable, and failed cells keep their reasons.
+| Tests started | Tests | Called a mismatch | Chi-square, p below 0.001 |
+|---|---|---|---|
+| in that period | 7,014 | 3,661 (52%) | 4,893 (70%) |
+| outside it | 25,471 | 12 (0.05%) | 119 (0.5%) |
 
-### Numerical qualification reconciliation
+It misses faults that a single look would catch. That is the price for looking every day. `incr.health.arm_sizes(..., once=True)` is the test for a single look.
 
-Exact-binomial statistical validity is distinct from its numerical enclosure,
-which is conditional on the deployed SciPy/Boost error model. The cited decimal
-oracle measurements used arm64 with fused multiply-subtract; they do not identify
-the currently locked SciPy 1.18.0 build, and x86 has not been executed. This is a
-verification gap, not a reproduced bound failure. See the
-[numerical record](reference/validation-evidence.md#numerical-qualification-reconciliation)
-for completed changes and remaining investigations (`1tce`, `xeth`, `0p4v`, `4xwx`).
+## Simulated experiments
 
-## Reference inventory
+Where the truth has to be known, experiments are drawn from it: false alarms of looks and segments, coverage of intervals with few users or stores, the power that a plan promises. The results are where you need them, good or bad:
 
-The [evidence index](reference/validation-evidence.md#find-an-evidence-record) leads
-to the named evidence records. Each record keeps the method, guarantee, assumptions,
-reference version, tolerance, source files, direct and transitive input-path
-coverage, and regimes not covered.
+- [small samples](guides/small-samples.md) and clusters
+- [segments](guides/segments.md) with skewed values
+- [looks](guides/looks.md), and [plans](guides/planning.md) for them
+- [switchbacks](guides/switchbacks.md) with few stores
+- [not randomized](guides/not-randomized.md), [targeting](guides/targeting.md), [logged policies](guides/logged-policies.md), [priors](guides/priors.md)
 
-### Reference classes
+## With every change
 
-A frozen third-party tool output is independent evidence of a matched comparison.
-An independent primitive checks only that primitive; a derivation or calibration
-written in this repository is not independent review. See the exact
-[reference classes](reference/validation-evidence.md#reference-classes).
+The fast tests run on every change to the code. They hold results to SciPy, to formulas written a second time in the test, and to the same data through another route. The code examples in the README, on the API page and in the guides are run, and what they print has to be what the page shows. The warehouse queries run in DuckDB and in a real PostgreSQL. Before a release, the tests that reach each part of the SQL also run on Snowflake and BigQuery, where they have to give what a dataframe or plain Python gives. Other warehouses that Ibis reaches are not tested.
 
-### Frozen comparisons against a third-party tool or independent primitive
+## What nobody has checked
 
-| Method | Evidence record |
-|---|---|
-| Welch mean difference | [EV-WELCH-T](reference/validation-evidence.md#ev-welch-t) |
-| Clopper–Pearson single-arm interval | [EV-CP-BINOM-TEST](reference/validation-evidence.md#ev-cp-binom-test) |
-| Benjamini–Hochberg selection | [EV-BH-P-ADJUST](reference/validation-evidence.md#ev-bh-p-adjust) |
-| Meta-analysis: DL, HKSJ and HT | [EV-META-DL-HKSJ-HT](reference/validation-evidence.md#ev-meta-dl-hksj-ht) |
-| Eight contrasts for two independent experiments | [EV-OVERLAP-WELCH](reference/validation-evidence.md#ev-overlap-welch) |
-| Quantile order-statistic bracket | [EV-QUANTILE-QBINOM](reference/validation-evidence.md#ev-quantile-qbinom) |
-| DML, AIPW and IPTW aggregation | [EV-ADJ-DML-AIPW-IPTW](reference/validation-evidence.md#ev-adj-dml-aipw-iptw) |
+- **Switchbacks and overlapping experiments on real data.** We found no public set with a drawn schedule, or with two experiments on the same users. They rest on formulas and simulations.
+- **Looks as they happen.** No public set has users with their day of entry and final outcomes. For ASOS the arithmetic was checked, not what stopping early would have done.
+- **Days.** No public log by user and day. The dates in our tests of windows and retention are made up.
+- **A strong covariate from before.** In the public sets the best one takes little off the error, or is not balanced.
+- **Percentiles, cross-fitted adjustment, shrunken segments and priors** have only 0.1, a bootstrap or simulations beside them. Agreement with 0.1 is weak evidence, as 0.2 was written to give its numbers.
+- **Coverage everywhere.** Simulations cover the cases they name. No method is certified for all sizes and all shapes of data.
 
-### In-repo derivations and calibration evidence
+## Tell us about a number that is wrong
 
-[Derivation and calibration records](reference/validation-evidence.md#in-repo-derivations-and-calibration-evidence)
-cover arithmetic, confounding bounds, binomial sets, cluster covariance, CUPED,
-meta-analysis and targeting. Their finite grids and regression bands are not
-universal coverage guarantees.
-
-### Scalar CUPED with a frozen external prediction
-
-The [CUPAC recipe](guides/cupac.md) uses scalar CUPED for a fixed horizon.
-The interval [treats the CUPED adjustment coefficient as fixed](limitations.md#cuped-treats-its-adjustment-coefficient-as-known),
-even though Increment estimates it from the experiment.
-
-`tests/test_cupac.py::test_cupac_coverage_and_bias` checks mean and ratio results
-with useful, irrelevant-feature and shifted predictors. It compares nominal
-95% coverage and signed lift error with prespecified bands over 1,500 draws
-per metric and scenario, with 1,000 units per arm.
-`tests/test_cupac.py::test_cupac_precision_tracks_prediction_quality` separately
-compares interval widths with 20,000 units per arm. Neither check establishes
-a new finite-sample guarantee.
-
-The `cuped_external_prediction_fixed_horizon` case in
-`helper:tests/parity_harness/cases.py` checks that the same units and frozen
-scores produce matching decision and sensitivity results on five supported
-inputs and a CUPED refusal on switchback input. That comparison checks agreement
-across sources, not interval coverage.
-
-## Methods without an independent reference
-
-Use the [method evidence index](reference/validation-evidence.md#methods-without-an-independent-reference)
-for the exact status, guarantee and input-path coverage of all 26 methods and
-planning routes. No matching external comparison is recorded for the complete
-binomial risk-ratio set, sequential selection, CUPED or the planning solvers.
-Only the single-arm Clopper–Pearson primitive has a frozen binomial comparison.
-`none_found` does not mean a method is wrong; `campaign_pending` does not mean its
-registered thresholds were met.
-
-## Mixed-covariate linear CUPED
-
-`Method.cuped_multicovariate` uses fixed-horizon HC2 uncertainty with a
-Bell–McCaffrey Student-t approximation. It is distinct from scalar CUPED; neither
-inherits the other's evidence. **Neither the full nor the reduced preregistered
-profile has run. Coverage is not established.** Runtime support, an example's
-interval and passing the M1 support checks are not calibration evidence.
-
-The [campaign record](reference/validation-evidence.md#mixed-covariate-linear-cuped-campaign)
-contains the predeclared thresholds, unimplemented extensions and complete
-prerequisite, cost-projection and execution commands. Thresholds are prospective
-gates, not observed results.
-
-## Unvalidated regimes
-
-- **Sequential and cluster inference:** the full registered sequential manifest
-  has not run; clustered and unit-cycle research matrices remain uncertified.
-  Bounded checks cannot establish universal calibration
-  ([scope](reference/validation-evidence.md#sequential-campaign-scope)).
-- **Mixed-covariate CUPED:** neither registered campaign has run
-  ([details](#mixed-covariate-linear-cuped)).
-- **Winsorization:** inference remains experimental; 12 alternative stress-grid
-  rows remain unresolved ([metric types](guides/metric-types.md#winsorization)).
-- **Small-K meta-analysis:** the plug-in random-effects interval is
-  anticonservative; HKSJ evidence is bounded by one design
-  ([limitation](limitations.md#meta-analysis-can-be-anticonservative-at-small-k)).
-- **Switchbacks:** carryover is assumed away, not tested, and the default t
-  reference is approximate ([carryover](limitations.md#switchback-carryover-is-assumed-away-not-tested),
-  [reference](limitations.md#the-switchback-t-reference-is-itself-an-approximation)).
-  [Measured coverage with few units or blocks](reference/switchback-inference.md#coverage-with-few-units-or-blocks)
-  separates returned intervals from all attempted experiments.
-  [Ratio and forecast-adjustment checks](reference/validation-evidence.md#switchback-unit-cycle-t)
-  verify their calculations separately; they do not inherit the unadjusted
-  mean's measured coverage. [Pilot-profile planning checks](reference/validation-evidence.md#switchback-planning)
-  verify simulated power under the chosen model, not the model's fit to a future experiment.
-- **Two-stage offers, rejected method:** With 40 groups per offer level,
-  one influential untreated outcome per group, and 99% versus 1% treated,
-  a proposed 5% Normal test called a change on **22.15%** of assignments
-  when the average effect was zero. That test is not used for decisions
-  or sizing. Reproduce it with `python -m calibration.randomized_saturation`.
-- **Adaptive logged policies:** refused. Historical coverage figures predate the
-  gate and cannot be reproduced from the retained estimator
-  ([measurements](reference/validation-evidence.md#adaptive-logger-measurements),
-  [provenance](reference/validation-evidence.md#adaptive-logger-measurement-provenance)).
-- **Very large binomial arms:** the certificate margin's earlier SciPy primitive-error
-  assumption was falsified above about $2^{26}$ trials per arm; the investigation
-  remains open (`1tce`). Public undercoverage has not been demonstrated
-  ([numerical qualification](#numerical-qualification-reconciliation)).
-- **Independent causal-feature calibration:** open (`ryyg`); no result is claimed.
-
-## Reproduce
-
-Ordinary comparison tests read frozen JSON: no R, network or external tool is
-needed at test time. [Reproduction instructions](reference/validation-evidence.md#reproduce)
-list the test commands; each frozen record lists its generator, tool versions,
-fixture digest and one-time regeneration result (2026-10-03, macOS arm64).
-Regeneration is deliberate: record a numeric discrepancy; never widen a tolerance
-to make a regenerated fixture agree.
-
-## Report a discrepancy
-
-1. Open a [GitHub issue](https://github.com/kylejcaron/increment/issues/new) naming the increment version or commit, the entry point, and the reference tool and version.
-2. Give the two numbers (increment's and the reference's) and the tolerance at which you consider them to disagree.
-3. Attach per-arm aggregate moments or the reference tool's output; never identifiers, credentials, or raw private data.
-
-A reported discrepancy is listed in the [Discrepancy log](#discrepancy-log) until it is fixed or
-explained with evidence. It is not closed as dismissed.
-
-## Case ledger
-
-No independently sourced case has been recorded. Maintainer-, automated-agent-
-and synthetic-only comparisons do not count. The
-[case criteria](reference/validation-evidence.md#case-ledger) require permission,
-a stated version and enough information to rerun the independent result.
-
-## Discrepancy log
-
-Two discrepancies were recorded on 2026-10-03: a BH selection boundary explained
-by conservative rounding, and a regenerated DML fixture differing only in its
-trailing newline. Neither is dismissed; the
-[full records](reference/validation-evidence.md#discrepancy-log) retain the inputs,
-observations and dispositions. No other discrepancy was found against the listed
-references.
+[Open an issue](https://github.com/kylejcaron/increment/issues/new) with the version, the call, the two numbers and where the other comes from. Totals for each arm are enough. Never send ids, credentials or raw data.
