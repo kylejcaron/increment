@@ -462,6 +462,14 @@ def test_a_file_of_another_format_names_the_release_to_use(tmp_path):
     assert "7.0" in raised.value.route
 
 
+def test_a_folder_is_not_loaded_and_the_store_that_reads_it_is_named(tmp_path):
+    incr.Store(tmp_path).save(decided(), "checkout")
+    with pytest.raises(incr.InvalidData) as raised:
+        incr.load(tmp_path)
+    assert (raised.value.code, raised.value.field) == ("unreadable", "path")
+    assert f"incr.Store({str(tmp_path)!r})" in raised.value.route
+
+
 def test_a_result_opens_without_the_libraries_that_made_it(tmp_path):
     decided().save(tmp_path / "saved")
     code = (

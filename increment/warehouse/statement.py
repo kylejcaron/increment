@@ -16,7 +16,7 @@ import sqlglot as sg
 from ibis.common.exceptions import IbisError
 
 from increment.errors import refuse
-from increment.stored import as_utc
+from increment.stored import as_utc, fitting
 
 PREFIX = "incr_"  # of every step's name, so that none hides a table the user's own SQL reads
 
@@ -61,7 +61,8 @@ class Statement:
         return self.con.sql(self.sql(), schema=self.schema, dialect=self.con.dialect)
 
     def run(self) -> pa.Table:
-        return self.table().to_pyarrow()
+        with fitting(self.con):
+            return self.table().to_pyarrow()
 
     @property
     def careful(self) -> bool:

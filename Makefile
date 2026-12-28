@@ -19,7 +19,7 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run tach check
-	uv run --directory packages/metric-definitions tach check
+	uv run --project "$(CURDIR)" --directory packages/metric-definitions tach check
 	uv run vulture
 	uv run python scripts/audit_verbosity.py
 

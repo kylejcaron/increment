@@ -33,8 +33,22 @@ def _check(name="ci-ok", *, status="completed", conclusion="success", **fields):
     }
 
 
-def _nightly(*, head_sha=SHA, conclusion="success"):
-    return {"head_sha": head_sha, "status": "completed", "conclusion": conclusion}
+def _nightly(*, head_sha=SHA, conclusion="success", event="workflow_dispatch"):
+    return {
+        "id": 789,
+        "event": event,
+        "head_sha": head_sha,
+        "status": "completed",
+        "conclusion": conclusion,
+    }
+
+
+def _warehouse(name, run=789, **fields):
+    address = f"https://github.com/example/repo/actions/runs/{run}/job/2"
+    return _check(f"warehouses / {name}", details_url=address, **fields)
+
+
+WAREHOUSES = [_warehouse("Snowflake"), _warehouse("BigQuery")]
 
 
 def _gate(
@@ -46,9 +60,10 @@ def _gate(
     version=PRERELEASE,
     force=False,
     run_url: str | None = RUN_URL,
+    warehouses=WAREHOUSES,
 ):
     checks_file = tmp_path / "checks.json"
-    checks_file.write_text(json.dumps([{"check_runs": page} for page in checks]))
+    checks_file.write_text(json.dumps([{"check_runs": page} for page in [*checks, warehouses]]))
     statuses_file = tmp_path / "statuses.json"
     statuses_file.write_text(json.dumps(statuses or [{"state": "pending", "statuses": []}]))
     nightlies_file = tmp_path / "nightlies.json"
@@ -125,13 +140,45 @@ def test_successful_ci_and_optional_skips_allow_release(tmp_path):
 @pytest.mark.parametrize("version", [PRERELEASE, STABLE])
 @pytest.mark.parametrize(
     "runs",
-    [[], [_nightly(head_sha="b" * 40)], [_nightly(conclusion="failure")]],
-    ids=["none", "different-commit", "failed"],
+    [
+        [],
+        [_nightly(head_sha="b" * 40)],
+        [_nightly(conclusion="failure")],
+        [_nightly(event="schedule")],
+    ],
+    ids=["none", "different-commit", "failed", "scheduled"],
 )
 def test_release_requires_a_successful_nightly_on_this_commit(tmp_path, runs, version):
     result = _gate(tmp_path, [[_check()]], nightlies=[{"workflow_runs": runs}], version=version)
     assert result.returncode != 0
-    assert f"run `gh workflow run nightly.yml --ref main` while main is at {SHA}" in result.stdout
+    assert "gh workflow run nightly.yml --ref main" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "warehouses",
+    [
+        [_warehouse("Snowflake")],
+        [_warehouse("Snowflake"), _warehouse("BigQuery", conclusion="skipped")],
+        [_warehouse("Snowflake"), _warehouse("BigQuery", run=790)],
+    ],
+    ids=["absent", "skipped", "of-another-run"],
+)
+def test_the_nightly_run_has_to_include_both_warehouses(tmp_path, warehouses):
+    result = _gate(tmp_path, [[_check()]], warehouses=warehouses)
+    assert result.returncode != 0
+    assert "gh workflow run nightly.yml --ref main" in result.stdout
+
+
+def test_the_warehouse_jobs_have_the_names_that_the_gate_asks_for():
+    jobs = _jobs("warehouse-backends.yml").values()
+    assert "name" not in _jobs("nightly.yml")["warehouses"]
+    assert {f"warehouses / {job['name']}" for job in jobs} == {one["name"] for one in WAREHOUSES}
+
+
+def test_a_failed_run_of_dependabot_blocks_nothing(tmp_path):
+    """Its runs look for new versions; that one failed says nothing about the commit."""
+    result = _gate(tmp_path, [[_check(), _check("Dependabot", conclusion="failure")]])
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_a_job_that_failed_the_nightly_run_is_named(tmp_path):

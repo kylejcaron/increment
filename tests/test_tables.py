@@ -1,6 +1,7 @@
 """How an answer is shown: the same words as text at a prompt and as a table in a notebook."""
 
 import re
+import sys
 from html import unescape
 
 import numpy as np
@@ -70,3 +71,27 @@ def test_a_posterior_is_a_table_in_a_notebook():
     found = incr.bayes.posterior(result, metric="y")
     page = found._repr_html_()
     assert "<table>" in page and f"{found.quantile(0.5):.4g}" in page
+
+
+@pytest.mark.parametrize("there", [(), ("pandas",)], ids=["none", "another"])
+@pytest.mark.parametrize("named", [None, "polars"])
+def test_without_the_library_a_frame_is_refused_with_what_to_install(monkeypatch, there, named):
+    """A result made with polars is opened where that is not installed, or no such library is."""
+    result = incr.analyze(UNITS, SPEC)
+    drawn = incr.switchback.draw(
+        incr.switchback.Coin(probability=0.5, shared=False, washout=0, observe=1),
+        units=[1, 2],
+        cycles=9,
+        seed=1,
+        control="old",
+    )
+    for library in {"polars", "pandas", "pyarrow"} - {*there}:
+        monkeypatch.setitem(sys.modules, library, None)  # as good as not installed
+    for made in (result.to_frame, *([drawn.to_frame] if named or not there else [])):
+        with pytest.raises(incr.InvalidArgument) as refused:
+            made(backend=named)
+        assert (refused.value.code, refused.value.field) == ("invalid_option", "backend")
+        assert "pip install polars" in refused.value.route
+        assert ("backend='pandas'" in refused.value.route) == bool(there)
+    if there:
+        assert list(result.to_frame(backend="pandas")["metric"]) == ["y"]

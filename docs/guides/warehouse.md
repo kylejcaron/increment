@@ -2,11 +2,20 @@
 
 You name the table that says who saw what, and the events that say what followed. Increment sends one query and writes nothing. For most metrics only totals come back; [some fetch a row per user](#what-is-fetched).
 
+```bash
+pip install "increment[warehouse]" "ibis-framework[duckdb]" "duckdb<2" polars
+```
+
+For another warehouse take its backend in place of DuckDB's, such as `"ibis-framework[postgres]"`. With DuckDB 2 the YAML definitions and the store fail, as Ibis does not know it yet.
+
 <details>
 <summary>The example: an <code>exposures</code> and a <code>payments</code> table in DuckDB</summary>
 
 ```python
 import ibis
+import polars as pl
+
+import increment as incr
 
 con = ibis.duckdb.connect()
 _ = con.raw_sql("""

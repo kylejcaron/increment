@@ -5,7 +5,7 @@ Ibis is imported where it is used: a switchback in memory loads this file and ne
 """
 
 import contextlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
 
 from narwhals.dependencies import is_ibis_table
@@ -55,6 +55,37 @@ def connection(tables: Iterable[object]) -> object:
         route = "every table from the same connection, such as con.table('<name>')"
         refuse("unsupported", field="data", value=len(found), route=route, reason=reason)
     return next(iter(found.values()))
+
+
+@contextlib.contextmanager
+def fitting(con: object) -> Iterator[None]:
+    """Refuse, in place of the driver's error, a DuckDB too new for the Ibis installed: Ibis 12 calls
+    what DuckDB 2 no longer has, and leaves the connection in use. Any other error stays as it is.
+    """
+    try:
+        yield
+    except Exception as fault:  # the second class is DuckDB's, which nobody needs here
+        spent = type(fault).__name__ == "ResourceInUseException"
+        if getattr(con, "name", None) != "duckdb" or not (
+            spent or "fetch_arrow_table" in str(fault)
+        ):
+            raise
+        import ibis
+
+        reason = f"Ibis {ibis.__version__} does not work with it: {said_by(fault)}"
+        route = 'pip install "duckdb<2", then a new session'
+        value = f"DuckDB {con.version}"
+        refuse("unsupported", field="con", value=value, route=route, reason=reason)
+
+
+def said_by(fault: Exception) -> str:
+    """What a warehouse's driver said, without the query it repeats."""
+    lines = []
+    for line in map(str.strip, str(fault).splitlines()):
+        if line.startswith("LINE "):
+            break
+        lines.append(line)
+    return " ".join(filter(None, lines))[:400] or type(fault).__name__
 
 
 def name_of(table: object) -> str:

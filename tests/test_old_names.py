@@ -13,6 +13,7 @@ STAY = 'pip install "increment<0.2"'
 LINES = {  # what people wrote -> the call they are told
     "increment.from_frame(df)": "incr.analyze(",
     "increment.run": "incr.analyze(",
+    "increment.power.required_sample_size(baseline=None, relative_mde=0.1)": "incr.sample_size",
     "from increment import from_frame, run, MetricSpec": "incr.analyze(",
     "from increment import MetricSpec": "incr.mean(",
     "from increment import estimators": "incr.Baseline",
@@ -32,6 +33,38 @@ def test_a_line_of_0_1_is_told_the_new_call(line):
     with pytest.raises((ImportError, AttributeError)) as told:
         exec(f"import increment\n{line}", {})
     assert LINES[line] in str(told.value) and STAY in str(told.value)
+
+
+KEPT = {  # a class that kept its name, with keywords of 0.1 -> what it is told, and what works
+    "Randomized": (
+        {"control_group": "c", "allocation": {"c": 1, "t": 1}, "allocation_scheme": "blocked"},
+        "incr.analyze(",
+        {"allocation": {"c": 1, "t": 1}, "scheme": "blocked"},
+    ),
+    "Encouragement": (
+        {"control_group": "c", "uptake": "took", "exclusion_restriction": "it is only seen there"},
+        "exclusion=",
+        {"uptake": "took", "exclusion": "it is only seen there"},
+    ),
+    "Observational": (
+        {"control_group": "c", "adjustment": ["age"], "gate": None},
+        "adjust=",
+        {"adjust": ["age"]},
+    ),
+    "Metric": ({"name": "spend", "type": "mean", "fact": "spend"}, "incr.mean(", None),
+}
+
+
+@pytest.mark.parametrize("name", KEPT)
+def test_a_keyword_of_0_1_is_told_what_took_its_place(name):
+    old, said, new = KEPT[name]
+    with pytest.raises(incr.InvalidArgument) as told:
+        getattr(incr, name)(**old)
+    assert (told.value.code, told.value.value) == ("invalid_option", old[told.value.field])
+    assert said in str(told.value) and STAY in str(told.value) and "moving.md" in str(told.value)
+    assert new is None or getattr(incr, name)(**new)
+    with pytest.raises(TypeError, match="colour"):  # nobody ever had it: an ordinary mistake
+        getattr(incr, name)(colour=1)
 
 
 def test_a_name_nobody_ever_had_is_an_ordinary_mistake():

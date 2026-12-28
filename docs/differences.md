@@ -373,6 +373,7 @@ Both answers can be defended; the new one was chosen for the reason given.
 
 | You | 0.1 | 0.2 | Why |
 |---|---|---|---|
+| read an experiment whose definitions have `trigger:` | everybody assigned is counted, unless you ask for `population="triggered"` | the users whose trigger fired, each from that moment on, and the note `only_triggered` says how many of how many; take the line out of the file for everybody assigned. Our example `express_checkout` goes from +13.5% (all 4,000) to +19.8% (1,533 of them) | the word means what `trigger=` means in Python, and one call gives one answer |
 | fill a gap in a covariate under a trigger | with the average of all triggered units | of the units analyzed | as a dataframe does |
 | have dates without a time in the events or the exposures | refused | compared by day, with the note `exposure_day_whole` | many tables hold dates only |
 | name an obvious way to secrets, settings or raw files in the SQL of a definitions file (`duckdb_secrets`, `read_text`) | allowed | refused; the SQL can still read whatever its connection may read, so a file from someone you do not trust needs a connection that may read little | |

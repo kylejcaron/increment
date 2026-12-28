@@ -12,13 +12,14 @@ from operator import and_
 from os import PathLike
 
 import ibis
+import sqlglot
 
 from increment import metrics as kinds
 from increment.design import Encouragement, Observational, Randomized, Sequential
-from increment.errors import refuse
+from increment.errors import IncrementError, refuse
 from increment.metrics import Metric
 from increment.spec import Spec, load_value
-from increment.stored import like, spelled, table_named
+from increment.stored import fitting, like, said_by, spelled, table_named
 from increment.warehouse import shared
 from increment.warehouse.exposures import LATEST, Exposures, read_day
 from increment.warehouse.files import Faults, faulty, files_at, read_files, shaped, unsafe
@@ -94,9 +95,9 @@ def load(path: str | PathLike, con: object = None) -> "Definitions":
             faults.add(None, name, "there is no such section")
     dialect, boundary = alone.get("dialect"), alone.get("day_boundary", "UTC")
     if dialect is not None and not isinstance(dialect, str):
-        faults.add(None, "dialect", "it is the name of an SQL dialect")
+        faults.add(None, "dialect", "it must be the name of an SQL dialect, such as duckdb")
     if alone.get("week_start", "monday") not in ("monday", "sunday"):
-        faults.add(None, "week_start", "it is monday or sunday")
+        faults.add(None, "week_start", "it must be monday or sunday")
     held = {section: shaped(found, faults) for section, found in items.items()}
     _check_sql(held, dialect, con, faults)
     faults.check()
@@ -312,9 +313,12 @@ class _Reader:
         capitals what the query writes without quotes.
         """
         try:
-            table = self.con.sql(item["sql"], dialect=self.dialect)
+            with fitting(self.con):
+                table = self.con.sql(item["sql"], dialect=self.dialect)
+        except IncrementError:
+            raise
         except Exception as fault:  # each warehouse has errors of its own
-            reason = f"{self.con.name} cannot run its sql: {type(fault).__name__}"
+            reason = f"{self.con.name} cannot run its sql: {said_by(fault)}"
             faulty(item["item"].file, item["item"].place, reason)
         names = dict.fromkeys(names)
         found = {spelled(name, table.columns): name for name in names}
@@ -357,7 +361,9 @@ class _Reader:
         taken = {*names, *(VALIDITY if validity else ())} & {*table.columns}
         if taken:
             faulty(
-                dim["item"].file, dim["item"].place, f"{source['name']!r} has {sorted(taken)} too"
+                dim["item"].file,
+                dim["item"].place,
+                f"{source['name']!r} has columns of its own named {sorted(taken)}",
             )
         columns = {one["name"]: held[one["column"]] for one in dim["properties"]}
         if validity is None:
@@ -531,7 +537,7 @@ class _Reader:
         try:
             units = table_named(self.con, name)
         except Exception as fault:  # each warehouse has errors of its own
-            reason = f"{self.con.name} cannot read its population {name!r}: {type(fault).__name__}"
+            reason = f"{self.con.name} cannot read its population {name!r}: {said_by(fault)}"
             faulty(item.file, item.place, reason)
         key = spelled(column, units.columns)
         if key is None:
@@ -595,6 +601,9 @@ def _check_sql(
 ) -> None:
     """Refuse SQL that could do more than read, in the dialect that will run it."""
     if dialect is not None and not isinstance(dialect, str):
+        return
+    if dialect is not None and dialect not in sqlglot.Dialect.classes:
+        faults.add(None, "dialect", f"{dialect!r} is no SQL dialect, such as duckdb or postgres")
         return
     if dialect is None and con is not None:
         dialect = getattr(con, "dialect", None) or con.name

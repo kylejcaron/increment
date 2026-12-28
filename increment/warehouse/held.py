@@ -69,7 +69,7 @@ class Held:
                 if names.count(one["name"]) > 1:
                     blame(faults, one, "another entry has this name")
         if offset(self.boundary) is None:
-            faults.add(None, "day_boundary", "it is UTC or a fixed offset such as UTC-05:00")
+            faults.add(None, "day_boundary", "it must be UTC or a fixed offset such as UTC-05:00")
         for one in self.found["dim_sources"]:
             self._check_dim(one, faults)
         for one in self.found["fact_sources"]:
@@ -102,7 +102,7 @@ class Held:
             blame(faults, dim, "with validity no property is as_of: static")
         given = {name for name in (*VALIDITY, "changed_at") if validity[name] is not None}
         if given not in ({*VALIDITY}, {"changed_at"}):
-            blame(faults, dim, "validity is valid_from with valid_to, or changed_at")
+            blame(faults, dim, "validity must have valid_from and valid_to, or changed_at alone")
         elif validity["valid_from"] is not None and validity["valid_from"] == validity["valid_to"]:
             blame(faults, dim, "valid_from and valid_to are the same column")
 
@@ -127,9 +127,13 @@ class Held:
             if one["name"] in RESERVED:
                 blame(faults, source, f"the property name {one['name']!r} is reserved")
             if renamed and {one["name"], one["column"]} & values:
-                blame(faults, source, f"the property {one['name']!r} hides a fact's value")
+                blame(
+                    faults,
+                    source,
+                    f"the property {one['name']!r} takes a column that a fact measures: its name and its column must be the same",
+                )
             if one["column"] == source["timestamp_column"]:
-                blame(faults, source, f"the property {one['name']!r} reads the time column")
+                blame(faults, source, f"the property {one['name']!r} cannot be the time column")
         for name in (*(one["name"] for one in source["facts"]), *names):
             if name in self.sources and name != source["name"]:
                 blame(faults, source, f"{name!r} is also the name of a source")
@@ -173,7 +177,7 @@ class Held:
         parts = facts_of(metric)
         daily = any(one.get("aggregation") == "avg_calendar_day" for one in parts)
         if daily and kind != "mean":
-            blame(faults, metric, f"avg_calendar_day is for a mean, not for a {kind}")
+            blame(faults, metric, f"avg_calendar_day is for type: mean, not for type: {kind}")
         if kind == "ratio":
             top, bottom = (same(one) for one in parts)
             if top == bottom:
@@ -181,12 +185,16 @@ class Held:
             if top["window_days"] != bottom["window_days"]:
                 blame(faults, metric, "its numerator and denominator need the same window_days")
         elif kind in (*REPORTS, "retention") and metric["window_days"] is not None:
-            blame(faults, metric, f"window_days does not go with a {kind} metric")
+            blame(faults, metric, f"window_days does not go with type: {kind}")
         if kind == "retention":
             band = metric["threshold_days"]
             days = band if isinstance(band, tuple) else (band, math.inf)
             if len(days) != 2 or not 0 <= days[0] < days[1]:
-                blame(faults, metric, "threshold_days is a day, or a day and a later one")
+                blame(
+                    faults,
+                    metric,
+                    "threshold_days must be a day, such as 7, or a day and a later one, such as [7, 14]",
+                )
         if kind not in REPORTS:
             self._check_margin(metric, metric, faults)
             if metric["rollout_cost"] is not None and better(metric) != "higher":
@@ -260,10 +268,10 @@ class Held:
         offset = self.clock(one)
         if offset is None:
             if "day_boundary" in one["given"]:
-                fault("day_boundary is UTC or a fixed offset such as UTC-05:00")
+                fault("day_boundary must be UTC or a fixed offset such as UTC-05:00")
             return
         if len(zoned) > 1:
-            fault("start, end and observation_end all have an offset, or none has")
+            fault("start, end and observation_end must all have an offset, or none of them")
             return
         for name, value in edges.items():
             if value is None:
@@ -271,7 +279,7 @@ class Held:
             clock = value if value.tzinfo is None else value.astimezone(timezone(offset))
             last = name != "start" and (clock.hour, clock.minute) == (23, 59)
             if (clock.hour, clock.minute, clock.second) != (0, 0, 0) and not last:
-                fault(f"{name} is a whole day, and has a time of day")
+                fault(f"{name} must be a whole day, without a time of day")
         days = {name: local(value, offset) for name, value in edges.items() if value is not None}
         if "observation_end" in days and "end" not in days:
             fault("observation_end needs an end")
@@ -290,10 +298,18 @@ class Held:
                 blame(faults, one, f"there is no metric {name!r}")
                 continue
             if metric["type"] in REPORTS:
-                blame(faults, one, f"{name!r} is a {metric['type']}, without a value per unit")
+                blame(
+                    faults,
+                    one,
+                    f"{name!r} has type: {metric['type']}, which gives no value per unit",
+                )
                 continue
             if metric["entity"] != one["unit"]:
-                blame(faults, one, f"{name!r} is per {metric['entity']!r}, not per its unit")
+                blame(
+                    faults,
+                    one,
+                    f"{name!r} is per {metric['entity']!r}, not per its unit {one['unit']!r}",
+                )
             for ref in facts_of(metric):
                 if ref["fact"] in self.facts:
                     self._check_unit(one, self.facts[ref["fact"]][0], faults)
@@ -308,9 +324,12 @@ class Held:
         looks = plan["inference"]
         if looks is not None:
             exact = looks["kind"] == "always_valid"
-            wrong = looks["expected_decision_sample_size"] if exact else looks["baseline_rate"]
-            if wrong is not None or (exact and looks["adjustments"]):
-                blame(faults, one, f"an option of inference does not go with {looks['kind']}")
+            others = (
+                ("expected_decision_sample_size", "adjustments") if exact else ("baseline_rate",)
+            )
+            for name in others:
+                if looks[name]:
+                    blame(faults, one, f"inference: {name} does not go with kind: {looks['kind']}")
             if not exact and looks["expected_decision_sample_size"] is None:
                 reason = "inference: asymptotic_mean needs expected_decision_sample_size, about how"
                 blame(faults, one, f"{reason} many units there will be in all arms together")
@@ -362,16 +381,16 @@ class Held:
         if measure is None and covariate["property"] is None and covariate["source"] is None:
             return  # named only; it is a property of that name
         if (measure is None) == (covariate["property"] is None):
-            fault("a covariate is a property or a measure")
+            fault(f"the covariate {covariate['name']!r} needs either property or measure")
         elif measure is None:
             source = self.place(one, covariate, fault)
             if source is not None:
                 self._check_trait(source, covariate["property"], covariate["kind"], fault)
         elif covariate["source"] is not None:
-            fault("source goes with property")
+            fault(f"the covariate {covariate['name']!r} has a source, which goes with property")
         else:
             if covariate["kind"] != "continuous":
-                fault("a measure is continuous")
+                fault(f"the covariate {covariate['name']!r} is measured, so it is kind: continuous")
             self._check_ref(one, measure, faults)
             if measure["fact"] in self.facts:
                 self._check_unit(one, self.facts[measure["fact"]][0], faults)

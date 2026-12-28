@@ -59,7 +59,7 @@ Dates, datetimes and numbers order themselves. Text is ordered only if **one** r
 | Rule | Example | Place |
 |---|---|---|
 | all ISO dates | `2025-03-03` | the date |
-| all ISO timestamps at exactly midnight, no zone | `2025-03-03T00:00:00` | the date |
+| all ISO timestamps at exactly midnight, no zone or `Z` | `2025-03-03T00:00:00`, `2025-03-03T00:00:00Z` | the date |
 | all one prefix and a whole number with an optional minus | `d1`, `d-1`, `day_10` | the number |
 
 Anything else refuses `frame.asof.day_axis_unorderable`: other shapes, a mixture, binary values, and two labels with one place (`d1` beside `d01`). The rule is applied to the panel's days and the exposures together (`fm:1113`, `fp:98-107`).

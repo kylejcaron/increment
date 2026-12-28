@@ -112,7 +112,7 @@ decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
 
-`pass`: revenue is better, and refunds stay within the margin. Read the refunds, though. They did go up, by 0.6 points, because more people bought. `no_worse` says "within what you accepted", not "unchanged".
+`pass`: revenue is better, and refunds stay within the margin. Read the refunds, though. They did go up, by 0.6 points. More buyers explain about 0.2 of that; the rest is chance here, as in this made-up data the new checkout does not make a buyer ask for a refund. `no_worse` says "within what you accepted", not "unchanged".
 
 ## 5. When it does not pass
 

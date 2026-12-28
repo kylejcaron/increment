@@ -41,8 +41,9 @@ def main() -> None:
                 case other:
                     raise AssertionError(f"Unexpected successful operation {other!r}: {case['id']}")
         except incr.IncrementError as refused:
+            assert "error" in case, (case["id"], refused)
             code = protocol_code(refused)
-            assert code == case.get("error"), (case["id"], code, refused)
+            assert code == case["error"], (case["id"], code, refused)
         else:
             assert "expected" in case, (case["id"], case["error"], result)
             actual = json.dumps(result.to_dict(), sort_keys=True)

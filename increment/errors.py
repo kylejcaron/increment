@@ -4,7 +4,7 @@ import math
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, timedelta
-from functools import partial
+from functools import partial, wraps
 from numbers import Integral, Number, Rational, Real
 from typing import TYPE_CHECKING, NoReturn
 
@@ -287,6 +287,22 @@ def check_count(field: str, value: object, least: int = 1) -> int:
 def check_alpha(alpha: object) -> float:
     """The level as a float; anything but a number strictly between 0 and 1 is refused."""
     return check_fraction("alpha", alpha, 0.05)
+
+
+def renamed[C: type](kept: C) -> C:
+    """A dataclass whose name 0.1 had too: a keyword that 0.1 alone took is told the one of now."""
+    made = kept.__init__
+
+    @wraps(made)
+    def init(self: object, *args: object, **given: object) -> None:
+        if not given.keys() <= kept.__dataclass_fields__.keys():
+            from increment._moved import refuse_keywords
+
+            refuse_keywords(kept.__name__, given)
+        made(self, *args, **given)
+
+    kept.__init__ = init
+    return kept
 
 
 def removed(module: str) -> Callable[[str], NoReturn]:

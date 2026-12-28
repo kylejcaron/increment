@@ -18,7 +18,7 @@ Increment is a Python library that tells you whether an A/B test worked: what ch
 pip install increment polars
 ```
 
-Python 3.12 or newer. Polars, pandas and PyArrow tables all work; the example uses Polars.
+Python 3.12 or newer. Polars, pandas and PyArrow tables all work; the example uses Polars. DuckDB has no wheel for Python 3.15 yet, so take 3.12 to 3.14 for `increment[demo]`.
 
 ## Did it work?
 
@@ -67,8 +67,10 @@ Revenue per user rose by 9%, and any lift from 3% to 15% fits the data. `finding
 Say which table holds who saw what, and which holds the events. Increment sends one query that only reads, through [Ibis](https://ibis-project.org/), and for most metrics only totals come back.
 
 ```bash
-pip install "increment[warehouse]" "ibis-framework[duckdb]"  # or [postgres], ...
+pip install "increment[warehouse]" "ibis-framework[duckdb]" "duckdb<2"
 ```
+
+For another warehouse take its backend in place of the last two, such as `"ibis-framework[postgres]"`. DuckDB 2 does not work with Ibis yet.
 
 <details>
 <summary>Two tables to try it on, in DuckDB</summary>

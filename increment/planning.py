@@ -7,7 +7,7 @@ Section numbers are those of docs/development/methods/planning.md.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, NoReturn, TypedDict, Unpack
 
@@ -34,6 +34,7 @@ from increment.errors import (
     one_of,
     percent,
     refuse,
+    removed,
 )
 from increment.metrics import Kinded, Metric, has_kind, written
 from increment.numerics import UNIT
@@ -453,6 +454,15 @@ def power(  # noqa: PLR0913
     sizes = sizes or _sizes(asked, allocation, **arms)
     effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     return _answer(Request(question="power", **asked, **sizes, **effect))
+
+
+def _of_the_module(name: str) -> Callable[..., NoReturn]:
+    """A function of 0.1's module `increment.power`, whose name is now the function above."""
+    return lambda *_, **__: removed("increment.power")(name)
+
+
+for _name in ("required_sample_size", "achieved_power", "minimum_detectable_effect"):
+    setattr(power, _name, _of_the_module(_name))
 
 
 def mde(

@@ -2,6 +2,10 @@
 first name does that is not there, or the first file. docs/moving.md has every name.
 """
 
+from collections.abc import Mapping
+
+from increment.errors import refuse
+
 PAGE = "https://github.com/kylejcaron/increment/blob/main/docs/moving.md"
 STAY = 'pip install "increment<0.2"'
 
@@ -39,6 +43,9 @@ _INSTEAD = {
     "incr.Spec(...), which refuses what cannot run": "Runnable runnable",
     "nothing: there is no such warning": "UnverifiedWarehouseWarning errors.UnverifiedWarehouseWarning",
     "the functions incr.sample_size, incr.power and incr.mde, with an incr.Baseline": "power",
+    "incr.sample_size(<an incr.Baseline>, lift=)": "power.required_sample_size",
+    "incr.power(<an incr.Baseline>, lift=, n_total=)": "power.achieved_power",
+    "incr.mde(<an incr.Baseline>, n_total=)": "power.minimum_detectable_effect",
     "incr.Baseline to plan with, incr.bayes for priors, incr.switchback, incr.targeting, "
     "incr.heterogeneity, incr.sitewide, incr.logged_policy, incr.custom": "estimators",
     "incr.health.check, incr.Baseline.from_data, or incr.summarize(...).save(path)": "workflows",
@@ -83,6 +90,42 @@ _INSTEAD = {
 }
 NOW = {f"increment.{name}": now for now, names in _INSTEAD.items() for name in names.split()}
 
+# The keywords that a class of 0.1 took and the one of the same name does not -> why, and what to
+# write in the same call, "" where nothing is.
+_CONTROL = ("the control is named in incr.analyze(..., control='<arm>')", "")
+_SCHEME = ("it is scheme= now", "scheme={!r}")
+_CLASS = ("the class says it", "")
+KEYWORDS: dict[str, dict[str, tuple[str, str]]] = {
+    "Randomized": {
+        "control_group": _CONTROL,
+        "allocation_scheme": _SCHEME,
+        "mechanism": _CLASS,
+    },
+    "Encouragement": {
+        "control_group": _CONTROL,
+        "allocation_scheme": _SCHEME,
+        "exclusion_restriction": (
+            "it is exclusion= now",
+            "exclusion='<why it works only through uptake>'",
+        ),
+        "mechanism": _CLASS,
+    },
+    "Observational": {
+        "control_group": _CONTROL,
+        "adjustment": ("it is adjust= and missing= now", "adjust=['<column>']"),
+        "gate": ("it is min_overlap=, trim= and max_imbalance= now", ""),
+        "mechanism": _CLASS,
+    },
+    "Metric": dict.fromkeys(
+        (
+            "type fact filters aggregation window_days winsorization threshold_days quantile "
+            "numerator denominator entity description preferred_direction margin margin_abs "
+            "rollout_cost"
+        ).split(),
+        ("a metric is made by the function of its kind", ""),
+    ),
+}
+
 # What a file of 0.1 holds and no other: a run, totals, the rows of a result, a look, an experiment.
 _MARKS = (
     b"increment.run_manifest",
@@ -105,6 +148,32 @@ def told(name: str) -> str | None:
         f"  stay:  {STAY}",
     )
     return "\n".join(lines)
+
+
+def refuse_keywords(name: str, given: Mapping[str, object]) -> None:
+    """Refuse the keywords of 0.1 given to a class that kept its name, if there are any."""
+    old = {word: KEYWORDS[name][word] for word in given if word in KEYWORDS[name]}
+    if not old:
+        return
+    first, change = next(iter(old)), [new.format(given[word]) for word, (_, new) in old.items()]
+    route = f"{', '.join(filter(None, change))} without {' and '.join(f'{word}=' for word in old)}"
+    if name == "Metric":
+        route = (
+            "incr.mean('<column>'), or incr.conversion, incr.ratio, incr.quantile, incr.retention"
+        )
+    reasons = dict.fromkeys(reason for reason, _ in old.values())
+    why = "; ".join(
+        f"{', '.join(word for word, (own, _) in old.items() if own == reason)}: {reason}"
+        for reason in reasons
+    )
+    refuse(
+        "invalid_option",
+        field=first,
+        value=given[first],
+        route=route.strip(),
+        reason=f"increment 0.1 took it in {name}, and this release does not",
+        details={"now": why, "all": PAGE, "stay": STAY},
+    )
 
 
 def is_old(written: str | bytes) -> bool:

@@ -11,8 +11,8 @@ Without write access, fork the repository, make a branch in your fork and open a
 pull request into `main`. For a new method or a new option, open an issue first:
 whether the package takes it on is a decision of the code owners.
 
-A pull request merges when `ci-ok` and `cla` pass and a code owner has approved
-it. It is squashed into one commit, and its title becomes a line of the release
+GitHub lets a pull request merge once `ci-ok` and `cla` pass; it asks a code owner
+for a review, but does not wait for one. A maintainer reads and merges it. It is squashed into one commit, and its title becomes a line of the release
 notes. Give it one label:
 
 | Label | For |
@@ -95,8 +95,9 @@ CI runs all of it on every pull request, without labels or exceptions: the check
 the tests on each Python, the slow tests, PostgreSQL, the wheel on Linux, macOS and
 Windows, the pages with every notebook, and the assignment SDKs. Each night the
 whole suite runs in random order with the newest and with the lowest dependencies
-that `pyproject.toml` allows, and the `cloud` tests run on Snowflake and BigQuery; a
-failure opens an issue. For a change of the warehouse's SQL, run those before you merge:
+that `pyproject.toml` allows; a failure opens an issue. The `cloud` tests on Snowflake
+and BigQuery run only when somebody starts them: with a nightly run started by hand, as
+before a release, or alone. For a change of the warehouse's SQL, do that before you merge:
 `gh workflow run warehouse-backends.yml --ref <your branch>`.
 
 ## Tests
@@ -186,8 +187,8 @@ caller needs. History and derivations belong in git and in the method notes.
 The tag is the version. `bump` works it out, checks the commit and makes the tag;
 `release.yml` builds, tests and publishes.
 
-1. CI is green on the commit, and so is a nightly run. Start one by hand: only then does it
-   run the warehouse tests on Snowflake and BigQuery too, which cost money:
+1. CI is green on the commit, and so is a nightly run started by hand. `bump` does not
+   take the scheduled run, which leaves out the tests on Snowflake and BigQuery:
 
    ```bash
    gh workflow run nightly.yml --ref main
@@ -196,13 +197,14 @@ The tag is the version. `bump` works it out, checks the commit and makes the tag
    An outage of Snowflake or BigQuery makes that run red too, and `bump` names the job.
    Once it is over, `gh run rerun <run id> --failed` runs that job alone.
 
-2. Preview, and read the version in the summary of the run:
+2. Preview, and read the version in the summary of the run. The first release of 0.2
+   needs `bump=minor`; for the ones after it, leave that out or see the table:
 
    ```bash
-   gh workflow run bump.yml --ref main -f dry_run=true
+   gh workflow run bump.yml --ref main -f bump=minor -f dry_run=true
    ```
 
-3. Run it again without `dry_run`. This tags the commit and starts `release.yml`.
+3. Run it again without `dry_run`, with the same `bump`. This tags the commit and starts `release.yml`.
 4. `release.yml` builds the wheel and the source file, checks that both hold the
    package, uses the installed wheel without and with extras, and builds the pages.
    Then it waits for approval of the `pypi` environment. Read the summary of the run,
@@ -211,12 +213,13 @@ The tag is the version. `bump` works it out, checks the commit and makes the tag
 5. It installs the version from PyPI and tries it. A failure here comes after
    publication and takes nothing back.
 
-| `bump` | `stage` | From `0.2.0a1` to |
-|---|---|---|
-| `auto` | `keep-current` | `0.2.0a2` |
-| `auto` | `beta` | `0.2.0b1` |
-| `auto` | `stable` | `0.2.0` |
-| `minor` | `keep-current` | `0.3.0a1` |
+| From | `bump` | `stage` | To |
+|---|---|---|---|
+| `0.1.0aN` | `minor` | `keep-current` | `0.2.0a1` |
+| `0.2.0a1` | `auto` | `keep-current` | `0.2.0a2` |
+| `0.2.0a1` | `auto` | `beta` | `0.2.0b1` |
+| `0.2.0a1` | `auto` | `stable` | `0.2.0` |
+| `0.2.0a1` | `minor` | `keep-current` | `0.3.0a1` |
 
 `version=` gives an exact version instead, as for a fix of an older line. A tagged
 version stays taken, even when publishing failed. `force=true` skips the check of CI
@@ -231,6 +234,11 @@ If the start of `release.yml` failed, start it on the tag that exists:
 
 A stable version promises stable calls, not that every method is certified. Its notes
 say what was validated and what was not, from [validation.md](docs/validation.md).
+
+**A fix of 0.1** comes from the branch `release/0.1`, which holds the package that 0.2 replaced.
+Make it at the last commit of `main` before the switch, and tag 0.1.0a7 there before the merge.
+Start `ci.yml` and `nightly.yml` with `--ref release/0.1`, then `bump.yml` with the same `--ref`.
+On `main` a number below 0.2 is refused: `increment<0.2` would install the new package.
 
 **The website.** After publication `release.yml` tells
 [getincrement.io](https://getincrement.io/), which opens a pull request with the new

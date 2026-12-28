@@ -59,6 +59,9 @@ def arms(result) -> list[tuple]:
     return [(r.n_control, r.control, r.n_treatment, r.treatment) for r in result.rows]
 
 
+ROW = pl.int_range(pl.len())
+SECOND = ROW == 1  # the second row of the first unit, on its second day
+
 DAY_BY_DAY = [
     ("daily", None, [(2, 1, 2, 2), (4, 3.5, 2, 4), (4, 4.5, 4, 7), (4, 5.5, 4, 5)]),
     ("daily", 2, [(2, 1, 2, 2), (4, 3.5, 2, 4), (2, 6, 2, 8), (0, None, 2, 10)]),
@@ -279,6 +282,58 @@ def test_days_may_be_numbers_or_labels(write, shown, tmp_path):
     assert refused.value.field == "date"
 
 
+TEXTS = {  # a day as people write it -> whether that could be another day too
+    "%Y-%m-%dT%H:%M:%SZ": None,  # it is read as it stands
+    "%m/%d/%Y": False,
+    "%d.%m.%Y": False,
+    "%Y/%m/%d": False,
+    "%d/%m/%y": False,
+    "%b %d, %Y": False,
+    "%m/%d/%Y %I:%M %p": False,
+    "%Y%m%d": False,
+    "%Y-%m-%dT06:30:00Z": False,
+    "%Y-%m-%d 06:30:00": False,
+    "%d-%m-%Y": True,
+}
+
+
+@pytest.mark.parametrize("form", TEXTS)
+def test_a_day_as_text_is_read_or_quoted_with_the_line_that_parses_it(library, form):
+    """A line that could mean another day says which other form fits."""
+    data = random_table()
+    if TEXTS[form] is False:  # days past the twelfth, which are no months
+        data = data.with_columns(pl.col("day", "seen") + pl.duration(days=11))
+    given = {"metrics": [incr.mean("y", days=3)], "trend": "daily", **KEYS}
+    wanted = incr.analyze(data, **given).rows
+    written = library(data.with_columns(pl.col("day", "seen").cast(pl.Datetime).dt.strftime(form)))
+    for column in ("date", "exposed") if TEXTS[form] is not None else ():
+        with pytest.raises(incr.InvalidArgument) as refused:
+            incr.analyze(written, **given)
+        error = refused.value
+        assert (error.code, error.field) == ("invalid_option", column)
+        texts = data[error.value].cast(pl.Datetime).dt.strftime(form)
+        assert error.details["value"] in texts.to_list() and error.details["value"] in str(error)
+        assert (
+            "'%m-%d-%Y'" in error.details["mend"] and "'%d-%m-%Y'" in error.details["mend"]
+        ) == (TEXTS[form])
+        line = error.details["mend"]
+        if TEXTS[form]:
+            line = line.replace("format='%m-%d-%Y'", "format='%d-%m-%Y'")
+        exec(line, names := {"data": written})
+        written = names["data"]
+    assert incr.analyze(written, **given).rows == wanted
+
+
+@pytest.mark.parametrize("text", ["soon", "13/13/2025", ""])
+def test_text_that_is_no_day_is_quoted_and_not_parsed(text):
+    data = random_table().with_columns(
+        day=pl.when(SECOND).then(pl.lit(text)).otherwise(pl.col("day").cast(pl.String))
+    )
+    with pytest.raises(incr.InvalidArgument) as refused:
+        incr.analyze(data, metrics=[incr.mean("y")], **KEYS)
+    assert (refused.value.field, refused.value.details) == ("date", {"value": text or "''"})
+
+
 def test_a_missing_row_is_a_zero_and_a_large_offset_loses_nothing():
     data = random_table().with_columns(y=pl.when(pl.col("w") > 3).then(pl.col("y")).otherwise(0.0))
     sparse = data.filter((pl.col("y") != 0) | (pl.col("unit") < 2))
@@ -429,8 +484,6 @@ def in_utc(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(day=pl.col("day").cast(pl.Datetime("us", "UTC")))
 
 
-ROW = pl.int_range(pl.len())
-SECOND = ROW == 1  # the second row of the first unit, on its second day
 REFUSED = [
     ("duplicate_units", "unit", changed(day=pl.lit(FIRST)), {}),
     (  # two rows a day, at two times of it

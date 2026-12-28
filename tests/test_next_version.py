@@ -160,6 +160,22 @@ def test_first_release_requires_an_explicit_version(repo):
     assert json.loads(result.stdout) == {"baseline": None, "version": "0.1.0a1"}
 
 
+def test_the_rebuilt_package_gets_no_number_that_users_of_the_old_one_would_install(repo):
+    """`increment<0.2` is how they stay; the old package is still released from its own branch."""
+    _git(repo, "tag", "v0.1.0a7")
+    old = _git(repo, "rev-parse", "HEAD")
+    (repo / "increment").mkdir()
+    (repo / "increment/_moved.py").write_text("")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "Replace the package")
+    for selection in ((), ("--version", "0.1.0a8")):
+        refused = _resolve(repo, *selection)
+        assert refused.returncode != 0
+        assert "--bump minor" in refused.stderr
+    assert json.loads(_resolve(repo, "--bump", "minor").stdout)["version"] == "0.2.0a1"
+    assert json.loads(_resolve(repo, "--ref", old).stdout)["version"] == "0.1.0a8"
+
+
 def test_invalid_commit_ref_is_refused_before_any_version_is_emitted(repo):
     _git(repo, "tag", "v0.1.0a2")
     result = _resolve(repo, "--ref", "missing-ref")

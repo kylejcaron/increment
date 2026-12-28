@@ -29,6 +29,7 @@ from increment.warehouse.files import (
     shaped,
     text,
     whole,
+    within,
 )
 
 KEY = "metric_definitions"
@@ -68,7 +69,7 @@ def find(files: Iterable[Path], path: str | PathLike) -> Block | None:
     try:
         held = BLOCK(read[file][KEY])
     except Faulty as fault:
-        faulty(str(file), ".".join([KEY, *fault.where]), fault.reason)
+        faulty(str(file), within(KEY, fault), fault.reason)
     if len({*held["use"]}) < len(held["use"]):
         faulty(str(file), f"{KEY}.use", "it names a metric twice")
     root = Path(path) if Path(path).is_dir() else Path(path).parent
@@ -132,7 +133,7 @@ def entries(block: Block, sources: Iterable[dict], faults: Faults) -> list[dict[
         try:
             values, promised = one.entry()
         except Faulty as fault:
-            faults.add(block.file, ".".join([one.place, *fault.where]), fault.reason)
+            faults.add(block.file, within(one.place, fault), fault.reason)
             continue
         item = Item("metrics", values, block.file, 0, own=one.place)
         found += [{**entry, "promised": promised} for entry in shaped([item], faults)]

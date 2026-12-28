@@ -35,3 +35,9 @@ def test_a_file_that_is_no_python_is_not_passed_over(tmp_path):
     (tmp_path / "a.py").write_text("def broken(:\n")
     with pytest.raises(SyntaxError):
         main([str(tmp_path)])
+
+
+def test_a_missing_path_is_not_taken_for_a_clean_one(tmp_path, capsys):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    assert main([str(tmp_path / "a.py"), str(tmp_path / "gone")])
+    assert "gone" in capsys.readouterr().out

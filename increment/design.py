@@ -15,6 +15,7 @@ from increment.errors import (
     check_text,
     keep,
     refuse,
+    renamed,
 )
 
 SCHEMES = ("independent", "blocked", "fixed_counts", "quota", "adaptive")
@@ -59,6 +60,7 @@ def _as_given(design: object) -> str:
     return f"incr.{type(design).__name__}({given})"
 
 
+@renamed
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Randomized:
     """Units, or whole clusters, were assigned to arms at random."""
@@ -77,6 +79,7 @@ class Randomized:
         _check_assignment(self)
 
 
+@renamed
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Encouragement:
     """Units were encouraged at random, and chose for themselves whether to take it up."""
@@ -107,6 +110,7 @@ class Encouragement:
         _check_assignment(self)
 
 
+@renamed
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Observational:
     """Units chose their arm; the covariates in `adjust` are declared to explain the choice."""

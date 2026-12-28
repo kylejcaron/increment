@@ -49,6 +49,12 @@ def test_every_column_is_known_and_the_page_says_the_same_of_it():
         assert words.COLUMNS[word.strip("`")] == text
 
 
+def test_the_advice_on_uneven_gaps_opens_with_what_every_call_takes():
+    """`covariate_missing='indicator'` is refused for looks, by day and where units chose."""
+    said = incr.explain("covariate_gaps_differ_by_arm")
+    assert said.index("eave out covariate=") < said.index("'indicator'")
+
+
 @pytest.mark.parametrize("option", ["missing=", "covariate_missing="])
 def test_a_gap_is_explained_with_the_options_that_give_it_a_meaning(option):
     assert f" {option}" in incr.explain("missing_values")

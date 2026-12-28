@@ -24,7 +24,9 @@ def _sync(session: nox.Session, *groups: str) -> None:
 
 def _lowest(session: nox.Session, *extras: str) -> str:
     """A file with the lowest versions that `pyproject.toml` allows for this Python."""
-    file = str(Path(session.create_tmp()).resolve() / "lowest.txt")
+    # Not in `create_tmp()`: that moves the temporary folders of the tests into the checkout, whose
+    # settings `ty` would then read.
+    file = str(Path(session.virtualenv.location).resolve() / "lowest.txt")
     session.run_install(
         *("uv", "pip", "compile", "--quiet", "--no-sources", "pyproject.toml"),
         "--resolution=lowest-direct",

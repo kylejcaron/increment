@@ -4,7 +4,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 
 ## 0.2.0a1: a new package under the old name
 
-**Every call is new.** Code written for 0.1 stops at its first call, and says so. One call analyzes a table, `incr.analyze(df, arm=, control=, metrics=)`, and the same words serve a warehouse, a switchback and a plan. [Moving from 0.1](../moving.md) has every old name with what you write now. To stay, install `"increment<0.2"`.
+**Every call is new.** Code written for 0.1 stops at the first old name or keyword, and the message says what to write now. One call analyzes a table, `incr.analyze(df, arm=, control=, metrics=)`, and the same words serve a warehouse, a switchback and a plan. [Moving from 0.1](../moving.md) has every old name with what you write now. To stay, install `"increment<0.2"`.
 
 **What changes for you**
 
@@ -20,6 +20,7 @@ The newest release comes first. [GitHub releases](https://github.com/kylejcaron/
 - Plans made with looks, unequal arms and skewed values; for a secondary; or for a conversion with few events. Their sizes change, some by a lot.
 - Looks with the large-sample method on skewed values in unequal arms: 0.1 raised up to 45% false alarms there. Do not continue such a series; plan a new one.
 - Daily rows of exposures that have a time of day: 0.1 dropped each user's first day.
+- Experiments whose YAML has `trigger:`. 0.1 counted everybody assigned; 0.2 counts the users whose trigger fired, so effects and verdicts can change. The result says how many. Take the line out to count everybody.
 - Whatever else applies to you in [the list of defects](../differences.md#1-defects-fixed).
 
 **What to rewrite**

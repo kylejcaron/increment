@@ -57,6 +57,9 @@ def audit(path: Path) -> Iterator[tuple[int, str]]:
 
 def main(arguments: list[str]) -> int:
     roots = [Path(root) for root in arguments or FOLDERS]
+    if missing := [str(root) for root in roots if not root.exists()]:
+        print("not found, so not read:", *missing)
+        return 1
     files = [file for root in roots for file in ([root] if root.is_file() else root.rglob("*.py"))]
     found = [f"{file}:{line}: {rule}" for file in sorted(files) for line, rule in audit(file)]
     print(*found, sep="\n", end="\n" if found else "")

@@ -548,6 +548,17 @@ def test_the_segment_without_a_value_is_explained():
     assert "segment_without_value" not in codes
 
 
+def test_an_arm_with_a_space_at_its_end_or_without_a_name_is_named_in_a_note():
+    """As a CSV written by hand holds them: each stays an arm of its own."""
+    table = changed(arm=["t", "c", " t", "c", "", "c"])
+    for data in (table, summary_of(table, spec(Y))):
+        found = read(data, spec(Y))
+        assert found.arms.units == {"": 1, " t": 1, "c": 3, "t": 1}
+        (note,) = (note for note in found.notes if note.code == "untidy_arms")
+        assert note.details == {"arms": ("", " t")} and "' t'" in note.message
+    assert "untidy_arms" not in {note.code for note in read(USERS, spec(Y)).notes}
+
+
 def test_a_covariate_without_a_value_costs_the_sums_of_its_metric_alone():
     empty = mean("store", covariate="past", covariate_missing="mean", name="empty")
     found = read(changed(past=[None] * 6), spec(empty, mean("store")))

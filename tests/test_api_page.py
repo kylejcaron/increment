@@ -23,18 +23,25 @@ API = DOCS / "api.md"
 MOVING = DOCS / "moving.md"
 README = DOCS.parent / "README.md"
 QUICKSTART = DOCS / "guides/quickstart.md"
-ALONE = [README, QUICKSTART, API]  # their examples run as they stand, and need nothing before
+WAREHOUSE = DOCS / "guides/warehouse.md"
+ALONE = [
+    README,
+    QUICKSTART,
+    WAREHOUSE,
+    API,
+]  # their examples run as they stand, and need nothing before
 PAGES = [README, API, *sorted((DOCS / "guides").glob("*.md")), MOVING]
-READ = [*PAGES, *(DOCS / f"{name}.md" for name in ("index", "limitations", "validation"))]
-READ += [DOCS / "differences.md", DOCS / "reference/release-history.md"]
-READ += sorted((DOCS / "examples").glob("*.md"))
+READ = [
+    README,
+    *(page for page in sorted(DOCS.rglob("*.md")) if DOCS / "development" not in page.parents),
+]
 SITE = "https://getincrement.io/docs/"  # the website has the pages of `docs/` under this address
 FENCED = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 CODE = re.compile(r"`([^`\n]+)`")
 
 every_page = pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
 every_text = pytest.mark.parametrize(
-    "page", READ, ids=lambda page: page.parent.name + "/" + page.stem
+    "page", READ, ids=lambda page: str(page.relative_to(DOCS.parent).with_suffix(""))
 )
 
 
@@ -92,6 +99,8 @@ def test_a_type_checker_accepts_the_examples_and_finds_mistakes(tmp_path):
         (tmp_path / f"page_{page.stem.replace('-', '_')}.py").write_text(written)
     (tmp_path / "accepted.py").write_text("\n".join([tables, *ACCEPTED]))
     (tmp_path / "mistakes.py").write_text("\n".join([tables, *MISTAKES]))
+    # Inside a checkout, as under nox, `ty` would take its settings and files instead of these.
+    (tmp_path / "ty.toml").write_text("[src]\nrespect-ignore-files = false\n")
     ty = [sys.executable, "-m", "ty", "check", "--output-format=concise", "--no-progress"]
     places = [
         f"--project={tmp_path}",

@@ -8,7 +8,7 @@ The owner approved this scope on 2026-12-22.
 
 | What would an analyst try? | What works today? | What will this do? | Why, or how will we check? |
 |---|---|---|---|
-| Use an Ossie ratio in an experiment. Differences and scaled formulas stay refused, as today | [Hand-written shared metrics](../guides/data-model.md#metrics) only | Add | Proof 1, 5 |
+| Use an Ossie ratio in an experiment. Differences and scaled formulas stay refused, as today | [Hand-written shared metrics](../guides/warehouse.md#metrics-shared-with-other-tools) only | Add | Proof 1, 5 |
 | Measure an imported metric per eligible user, or as a conversion | Hand-written only | Add, through the user's metrics file | Proof 2 |
 | Report an imported metric in Malloy or Terrine, grouped by a column | Hand-written only | Add; the user lists extra grouping columns | Proof 4 |
 | Import a row count that names no table | Not possible | Add; the user names the table | dbt writes counts this way; Proof 1 |

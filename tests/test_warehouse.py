@@ -28,7 +28,7 @@ from increment.warehouse.api import pilot as sum_pilot
 from increment.warehouse.api import units as fetch_units
 from increment.warehouse.statement import Statement
 
-from .warehouse_support import connect
+from .warehouse_support import POSTGRES, connect
 
 RNG = np.random.default_rng(5)
 N = 480
@@ -1702,6 +1702,148 @@ def test_definitions_that_cannot_be_meant_are_refused(old, new, tmp_path, con):
     assert con.table("users").count().execute() == N
 
 
+MISSHAPEN = """
+metrics:
+  - {name: a, entity: user, fact: seen}
+  - {name: b, type: mean, entity: user, fact: seen, filters: [{property: kind, op: like, values: [x]}]}
+  - {name: c, type: mean, entity: user, fact: seen, window_days: 0}
+fact_sources:
+  - {name: d, sql: " ", timestamp_column: ts, entities: user, facts: []}
+  - {name: e, sql: SELECT 1, timestamp_column: ts, entities: user, facts: []}
+experiments:
+  - &ok {name: f, exposure: log, unit: user, start: soon, control_group: a, plan: {}}
+  - {<<: *ok, name: g, start: 2025-03-03, allocation: [a, b]}
+  - {<<: *ok, name: h, start: 2025-03-03, allocation: {a: 1, b: 0}}
+  - {<<: *ok, name: i, start: 2025-03-03, design: {mechanism: [x]}}
+"""
+OF_SHAPE = {
+    "metrics[0] (a).type": "'type' is missing",
+    "metrics[1] (b).filters[0].op": "none of equals",
+    "metrics[2] (c).window_days": "below 1",
+    "fact_sources[0] (d).sql": "empty",
+    "fact_sources[1] (e).entities": "not a list",
+    "experiments[0] (f).start": "not a day",
+    "experiments[1] (g).allocation": "a value each",
+    "experiments[2] (h).allocation.b": "above 0",
+    "experiments[3] (i).design.mechanism": "none of encouragement",
+}
+MEANINGLESS = """
+fact_sources:
+  - name: events
+    sql: SELECT 1
+    timestamp_column: ts
+    entities: [user]
+    facts: [{name: paid, column: amount}, {name: seen, column: null}]
+    properties: [{name: kind, column: kind}, {name: plan, column: plan, as_of: static}]
+  - {name: t0, sql: SELECT 1, timestamp_column: ts, entities: [user], facts: [], properties: [{name: p0, column: ts}]}
+dim_sources:
+  - {name: d0, sql: SELECT 1, entity: user, properties: [{name: p, column: p}]}
+exposures:
+  - {name: log, sql: SELECT 1}
+  - {name: x0}
+metrics:
+  - &m {name: m, type: mean, entity: user, fact: paid, aggregation: sum}
+  - {<<: *m, name: m0, margin: 0.1}
+  - {<<: *m, name: m1, winsorization: {lower_value: 5, upper_value: 3}}
+  - {<<: *m, name: m2, filters: [{property: kind, op: between, values: [b, a]}]}
+  - {<<: *m, name: m3, filters: [{property: kind, op: equals, values: [3]}]}
+  - {<<: *m, name: m4, filters: [{property: age, op: equals, values: [x]}]}
+  - {name: m5, type: retention, entity: user, fact: seen, threshold_days: [4, 2]}
+  - {name: m6, type: active, entity: user, fact: seen, window_days: 3}
+  - {name: m7, type: total, fact: seen}
+experiments:
+  - &e {name: e, exposure: log, unit: user, start: 2025-03-03, control_group: a, plan: {primary: m}}
+  - {<<: *e, name: e0, trigger: nope}
+  - {<<: *e, name: e1, end: 2025-03-01}
+  - {<<: *e, name: e2, observation_end: 2025-03-09}
+  - {<<: *e, name: e3, allocation: {b: 1, c: 1}}
+  - {<<: *e, name: e4, intervention_grain: cluster}
+  - {<<: *e, name: e5, breakouts: [{property: kind}]}
+  - {<<: *e, name: e6, plan: {primary: m7}}
+  - {<<: *e, name: e7, plan: {primary: m, inference: {kind: always_valid, expected_decision_sample_size: 9}}}
+  - {<<: *e, name: e8, plan: {primary: {metric: m, decision_method: {name: cuped, variance_reduction: cuped}}}}
+  - {<<: *e, name: e9, plan: {primary: {metric: m, decision_method: {name: n, conversion_inference: finite_sample}}}}
+  - {<<: *e, name: f0, plan: {primary: {metric: m, decision_method: {name: n, variance_reduction: cuped,
+      covariates: [{name: c, kind: continuous, property: plan}]}}}}
+  - {<<: *e, name: f1, plan: {primary: {metric: m, decision_method: {name: n, variance_reduction: cuped,
+      covariates: [{name: c, kind: continuous, source: events}]}}}}
+  - {<<: *e, name: f2, unit: shop}
+"""
+OF_MEANING = {
+    "(t0)": "'p0' cannot be the time column",
+    "(d0)": "without validity",
+    "(x0)": "either sql or fact",
+    "(m0)": "needs preferred_direction",
+    "(m1)": "lower limit",
+    "(m2)": "not in order",
+    "(m3)": "does not fit the property 'kind'",
+    "(m4)": "no property 'age'",
+    "(m5)": "such as [7, 14]",
+    "(m6)": "does not go with type: active",
+    "(e0)": "no exposure 'nope'",
+    "(e1)": "ends before it starts",
+    "(e2)": "needs an end",
+    "(e3)": "control included",
+    "(e4)": "needs a cluster",
+    "(e5)": "can change after exposure",
+    "(e6)": "no value per unit",
+    "(e7)": "expected_decision_sample_size does not go with kind: always_valid",
+    "(e8)": "n_pre_periods is 0",
+    "(e9)": "for a conversion or a retention",
+    "(f0)": "is not continuous",
+    "(f1)": "'c' needs either property or measure",
+    "(f2)": "not per its unit 'shop'",
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "faults"), [(MISSHAPEN, OF_SHAPE), (MEANINGLESS, OF_MEANING)], ids=["shape", "meaning"]
+)
+def test_each_fault_is_told_once_beside_its_place(text, faults, tmp_path):
+    with pytest.raises(IncrementError) as caught:
+        incr.warehouse.load(written(tmp_path, text))
+    refused = caught.value
+    told = [f"{refused.value}: {refused.reason}", *refused.details["more"]]
+    assert len({*told}) == len(told)
+    for place, words in faults.items():
+        assert any(place in one and words in one for one in told), (place, words, told)
+    rest = [one for one in told if not any(place in one for place in faults)]
+    assert not rest
+
+
+def test_a_definition_that_the_warehouse_refuses_has_the_words_of_its_driver(tmp_path, con):
+    held = incr.warehouse.load(written(tmp_path, FILES.replace("FROM users", "FROM userz")), con)
+    with pytest.raises(IncrementError, match="userz") as caught:
+        held.exposures()
+    assert caught.value.value == "dim_sources[0] (people)"
+
+
+@pytest.mark.skipif(POSTGRES, reason="it is about DuckDB")
+@pytest.mark.parametrize("asked", ["definitions", "store", "table"])
+def test_a_duckdb_that_ibis_does_not_know_yet_is_named(asked, tmp_path, monkeypatch):
+    """DuckDB 2 lacks a method that Ibis 12 calls; the file, the store and the table are right."""
+    con = connect()
+    for name, table in (("users", USERS), ("log", LOG), ("events", EVENTS)):
+        con.create_table(name, table.to_arrow())
+    held, users = incr.warehouse.load(written(tmp_path), con), con.table("users")
+
+    def lacking(*_, **__):
+        raise AttributeError("the connection has no attribute 'fetch_arrow_table'")
+
+    for name in ("sql", "list_tables", "to_pyarrow"):
+        monkeypatch.setattr(con, name, lacking)
+    given = {"arm": "arm", "control": "a", "metrics": [MEAN]}
+    calls = {
+        "definitions": held.exposures,
+        "store": incr.Store(con).runs,
+        "table": lambda: incr.analyze(users, **given),
+    }
+    with pytest.raises(IncrementError) as caught:
+        calls[asked]()
+    assert (caught.value.code, caught.value.field) == ("unsupported", "con")
+    assert "duckdb<2" in caught.value.route
+
+
 WORDS = """
 fact_sources:
   - name: events
@@ -2088,6 +2230,8 @@ def test_a_trigger_that_fires_alike_in_the_arms_gets_a_verdict_and_another_block
         assert (found.decision.verdict, found.decision.reasons) == (verdict, reasons)
         assert found.sample_ratio.counts == {"a": 2000, "b": 2000}
         assert found.sample_ratio.picked == {"a": 2000, "b": 200 * fires}
+        (counted,) = (note for note in found.notes if note.code == "only_triggered")
+        assert f"{2000 + 200 * fires:,} of 4,000 assigned" in counted.message
         told = {note.code for note in found.notes} & {"trigger_off_plan", "arms_off_plan"}
         assert told == ({"trigger_off_plan"} if reasons else set())
     site = incr.sitewide.impact(log, spec)
@@ -2096,6 +2240,7 @@ def test_a_trigger_that_fires_alike_in_the_arms_gets_a_verdict_and_another_block
     looks = spec.replace(sequential=incr.Sequential(method="asymptotic", expected_units=4000))
     log = replace(log, measures={"n": measure.total(seen, "n", days=3)})
     look = incr.analyze(log, looks)
+    assert "only_triggered" in {note.code for note in look.notes}
     assert ("trigger_mismatch" in look.decision.reasons) == bool(reasons)
 
 

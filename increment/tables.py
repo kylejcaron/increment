@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, get_args
 
 import narwhals as nw
 
-from increment.errors import check_choice, removed
+from increment.errors import check_choice, refuse, removed
 
 BACKENDS = ("polars", "pandas", "pyarrow")
 KINDS = {str: nw.String, float: nw.Float64, int: nw.Int64, bool: nw.Boolean, Date: nw.Date}
@@ -31,14 +31,26 @@ Table = list[list[str]]  # cells by line, the names of the columns first
 Piece = str | Table  # of what is shown: a line of text, or a table
 
 
+def library(backend: str | None) -> str:
+    """The library to make a table in: `backend`, or else the first there is."""
+    if backend is not None:
+        check_choice("backend", backend, BACKENDS)
+    there = [name for name in BACKENDS if find_spec(name)]
+    if backend in there or (backend is None and there):
+        return backend or there[0]
+    route = f"pip install {backend or BACKENDS[0]}"
+    route += "".join(f" or backend={name!r}" for name in there)
+    reason = "it is not installed" if backend else f"none of {', '.join(BACKENDS)} is installed"
+    refuse("invalid_option", field="backend", value=backend, route=route, reason=reason)
+
+
 def as_frame(
     rows: Sequence[object], names: Sequence[str], backend: str | None, of: type | None = None
 ) -> object:
     """Attributes of rows, each a dataclass, as the columns of a dataframe; in the first library
     there is when `backend` is None. `of` is that dataclass, for when there may be no row.
     """
-    backend = backend or next(filter(find_spec, BACKENDS))
-    check_choice("backend", backend, BACKENDS)
+    backend = library(backend)
     columns = {name: [getattr(row, name, None) for row in rows] for name in names}
     of = of or (type(rows[0]) if rows else None)
     declared = {one.name: one.type for one in fields(of)} if of else {}

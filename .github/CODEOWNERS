@@ -1,6 +1,5 @@
-# Every path is owned by the maintainer, so "Require review from Code Owners"
-# in the main-review ruleset makes every pull request need an explicit approval
-# from @kylejcaron before it can merge.
+# GitHub asks the owner of a path for a review. It does not wait for one: the rules
+# of `main` require `ci-ok` and `cla`, no approval.
 #
 # Later, narrow ownership per area rather than loosening this catch-all, e.g.
 #   /increment/inference/  @kylejcaron @some-stats-reviewer

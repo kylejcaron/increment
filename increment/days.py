@@ -10,18 +10,18 @@ import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, time
 from datetime import date as Date
-from datetime import datetime, time
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import NamedTuple, NoReturn
 
 import narwhals as nw
 import numpy as np
 
 from increment.cells import NUMBERED, Day, Note, Reading, Row, Slice
-from increment.columns import missing
+from increment.columns import mending, missing
 from increment.compare import mean_of, ratio_of
-from increment.errors import IncrementError, OutOfRange, refuse
+from increment.errors import SHOWN, IncrementError, OutOfRange, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments, exact_sum, mean
 from increment.numerics import LOG_LARGEST, critical
@@ -34,6 +34,13 @@ LONGEST = 2**62  # days beyond which a window has no end, so that no sum passes 
 EXACT = 2.0**53  # below it every whole number is a float, and so is a sum of them
 ONE_IN = 10  # above one unit in so many left out for a window not over, a note says so (§10)
 DAY_COLUMN = "'<a column of dates, whole numbers or labels such as d1, d2>'"
+# How people write a day, and a time after it. The month first where the day could be: a line that
+# parses such text names every form that fits.
+NUMBERS = ("%Y %m %d", "%m %d %Y", "%d %m %Y", "%m %d %y", "%d %m %y", "%y %m %d")
+WRITTEN = [form.replace(" ", mark) for form, mark in product(NUMBERS, "/-.")]
+WRITTEN += ["%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y"]
+CLOCKS = ("", " %H:%M", " %H:%M:%S", "T%H:%M", "T%H:%M:%S", " %I:%M %p", " %I:%M:%S %p")
+TRIED = 1000  # texts of a column that a form is tried on: enough to have a day past the twelfth
 
 
 # The days of a table
@@ -91,7 +98,7 @@ def entry_line(column: nw.Series) -> DayLine:
         column = column.str.slice(0, 10)
     line = read_line(column, "exposed")
     # Within a time in seconds, say, an arm may be written at once.
-    _check_counted(line, "exposed", column.name)
+    _check_counted(line, "exposed", column)
     return line._replace(number=np.floor(line.number)) if line.number.dtype.kind == "f" else line
 
 
@@ -113,7 +120,7 @@ def _read_text(values: list[str], role: str, column: nw.Series) -> tuple[str, li
             return "dates", places
     parts = [NUMBERED.fullmatch(value) for value in values]
     if None in parts or len({part[1] for part in parts}) > 1:
-        _refuse_days(role, column, "its text is neither ISO dates nor one word with a number each")
+        _refuse_text(role, column, values)
     places = [int(part[2]) for part in parts]
     if len({*places}) < len(places):
         _refuse_days(role, column, "two of its labels are the same day")
@@ -128,11 +135,12 @@ def _iso_day(text: str) -> int | None:
 
 
 def _midnight(text: str) -> int | None:
+    """The day of an ISO time at its first instant, in UTC if it names a zone."""
     try:
         stamp = datetime.fromisoformat(text)
     except ValueError:
         return None
-    whole = stamp.tzinfo is None and stamp.time() == time() and ("T" in text or " " in text)
+    whole = stamp.tzinfo in (None, UTC) and stamp.time() == time() and ("T" in text or " " in text)
     return stamp.toordinal() - EPOCH if whole else None
 
 
@@ -141,13 +149,56 @@ def _refuse_days(role: str, column: nw.Series, reason: str) -> NoReturn:
     refuse("invalid_option", field=role, value=column.name, route=route, reason=reason)
 
 
+def _refuse_text(role: str, column: nw.Series, values: Sequence[str]) -> NoReturn:
+    """Refuse text that is no day as it stands, with one value and the line that parses them all."""
+    name, change = column.name, _parsing(column.name, values)
+    wrong = [text for text in values if _iso_day(text) is None and _midnight(text) is None]
+    found = min(wrong or values)
+    reason = "its text is neither ISO dates, such as 2025-03-01, nor one word with a number each"
+    if all(map(_is_iso, values)):
+        reason = "some of its text has a time of day, and what is asked for is a day"
+    details = {"value": found if found.strip() else repr(found)} if len(found) <= SHOWN else {}
+    route = f"{role}={DAY_COLUMN}"
+    if change is not None:
+        details |= {"value": found, "mend": change}
+        route = f"data=<the table with {name!r} parsed into dates>"
+    refuse("invalid_option", field=role, value=name, route=route, reason=reason, details=details)
+
+
+def _parsing(name: str, values: Sequence[str]) -> str | None:
+    """The code that makes days of a column of text; None where no one form fits it."""
+    if all(map(_is_iso, values)):  # the day on the clock that wrote it
+        return mending(f"nw.col({name!r}).str.slice(0, 10)")
+    some = sorted(values)[:: -(-len(values) // TRIED)]
+    forms = ["%Y%m%d"] if {*map(len, some)} == {8} else []
+    forms += [form + clock for form, clock in product(WRITTEN, CLOCKS)]
+    fits: dict[tuple[datetime, ...], str] = {}  # the first form of those that say the same
+    for form in forms:
+        try:
+            fits.setdefault(tuple(datetime.strptime(text, form) for text in some), form)
+        except ValueError:
+            continue
+    if not fits:
+        return None
+    first, *others = map(repr, fits.values())
+    line = mending(f"nw.col({name!r}).str.to_datetime(format={first})")
+    return f"{line}  # or {', '.join(others)}: only you know which" if others else line
+
+
+def _is_iso(text: str) -> bool:
+    try:
+        return ISO.match(text) is not None and bool(datetime.fromisoformat(text))
+    except ValueError:
+        return False
+
+
 def _refuse_zone(role: str, column: str) -> NoReturn:
     route = f"data=<the table with {column!r} as dates, in the time zone your days are in>"
     reason = "it has a time zone, and which day a moment belongs to depends on it"
     refuse("invalid_option", field=role, value=column, route=route, reason=reason)
 
 
-def _check_counted(line: DayLine, role: str, column: str) -> None:
+def _check_counted(line: DayLine, role: str, column: nw.Series) -> None:
     """Refuse numbers that count no days, such as 20250301 or seconds since 1970: between two of
     them lie more days than between the dates, and a window would silently lose some.
     """
@@ -156,11 +207,12 @@ def _check_counted(line: DayLine, role: str, column: str) -> None:
         return
     if -MOST_DAYS <= number.min() and number.max() <= MOST_DAYS:
         return
-    route = (
-        f"data=<the table with {column!r} parsed into dates, or as days counted from a first one>"
-    )
+    name, texts = column.name, [*line.text.values()]
+    route = f"data=<the table with {name!r} parsed into dates, or as days counted from a first one>"
     reason = f"a number is read as a count of days, and one is beyond {MOST_DAYS:,}"
-    refuse("invalid_option", field=role, value=column, route=route, reason=reason)
+    change = _parsing(name, texts) if texts else None
+    details = {"value": min(texts), "mend": change} if change else None
+    refuse("invalid_option", field=role, value=name, route=route, reason=reason, details=details)
 
 
 def day_labels(line: DayLine, number: np.ndarray) -> tuple[Day, ...]:
@@ -309,7 +361,7 @@ def read_panel(
     `unit` numbers the units and `first` has a row of each.
     """
     line, enters = read_line(date, "date"), None
-    _check_counted(line, "date", date.name)
+    _check_counted(line, "date", date)
     number = line.number
     if trend == "daily" and line.kind != "dates":
         route = "date='<a column of dates>' or trend='cumulative'"
@@ -317,10 +369,10 @@ def read_panel(
         refuse("invalid_option", field="date", value=date.name, route=route, reason=reason)
     if exposed is not None:
         start = read_line(exposed, "exposed")
+        _check_counted(start, "exposed", exposed)
         if start.kind != line.kind:
             reason = "it and the date column must both hold dates, numbers or the same labels"
             _refuse_days("exposed", exposed, reason)
-        _check_counted(start, "exposed", exposed.name)
         enters = start.number
     if (number == np.floor(number)).all():
         # An exposure within a day counts from the start of that day, as one with a time of day.

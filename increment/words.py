@@ -210,8 +210,9 @@ ADVICE = {
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,
     "covariate_imbalance": "Check the assignment, and that the covariate was measured before it.",
-    "covariate_gaps_differ_by_arm": "Use covariate_missing='indicator', which needs a row per unit, or leave out covariate=, and "
-    "find out why: the treatment may decide who is measured.",
+    "covariate_gaps_differ_by_arm": "Find out why: the treatment may decide who is measured. Leave "
+    "out covariate=. With a row per unit, assigned at random and read once at the end, "
+    "covariate_missing='indicator' serves as well.",
     "near_weak_first_stage": "Decide on the effect of the encouragement itself, the row 'itt'.",
     "covariate_widens": "Leave the covariate out next time, not after seeing this result.",
     "adjusted_small_arm": "Read a result near the edge as inconclusive.",
@@ -242,6 +243,8 @@ ADVICE = {
     "unplanned_segments": "Name every segment in the plan before the first look.",
     "skewed_for_looks": "Nothing to do: in simulations such verdicts kept to alpha. For an earlier one, plan equal arms, or add "
     "incr.conversion(..., method='exact') before the first look.",
+    "untidy_arms": "If it is another arm, written differently, mend the column first: "
+    "nw.col('<arm>').str.strip_chars() of narwhals takes the spaces off.",
     "no_spread": "Check that the column is still filled: a broken log looks like this too.",
     "arms_off_plan": "Find out why. If the share was raised on the way, leave out the users from before it "
     "was reached, or give each share a plan of its own.",

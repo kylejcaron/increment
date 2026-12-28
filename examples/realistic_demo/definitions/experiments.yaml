@@ -37,8 +37,8 @@ experiments:
         source: web_events
 
   # Assigned on the first visit; only users who later reach checkout can see
-  # the button. Declaring the trigger reports the assigned population and the
-  # triggered one separately.
+  # the button. With the trigger, only they are counted, each from then on;
+  # without the line, everyone assigned is.
   - name: express_checkout
     description: "One-tap express pay on the checkout page increases purchase conversion among users who reach checkout."
     exposure: assignment

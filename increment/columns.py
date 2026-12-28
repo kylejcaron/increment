@@ -26,7 +26,7 @@ MONEY = re.compile(r"[-+]?[$£€¥]?\s?[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?\
 def behind(data: object) -> nw.DataFrame:
     """The table behind narwhals. It takes a pandas column in a zone of dateutil, such as tzlocal(),
     for no type at all; so that column is handed to it in Arrow's type, in the same zone, or in UTC
-    where Arrow does not know that either.
+    where Arrow does not know that either, or is not installed.
     """
     frame = nw.from_native(data, eager_only=True)
     if not frame.implementation.is_pandas():
@@ -37,12 +37,13 @@ def behind(data: object) -> nw.DataFrame:
     if not unread:
         return frame
     import pandas as pd
-    import pyarrow as pa
 
     readable = {}
     for name in unread:
         times = native[name]
         try:
+            import pyarrow as pa  # which pandas does without
+
             readable[name] = times.astype(pd.ArrowDtype(pa.array(times[:0]).type))
         except Exception:  # each kind of zone without a known name fails in a way of its own
             readable[name] = times.dt.tz_convert("UTC")
@@ -118,10 +119,15 @@ def read_numbers(column: nw.Series, role: str = "metrics", *, shown: bool = Fals
             if shown and len(str(cell)) <= SHOWN:
                 details["value"] = cell if isinstance(cell, str) else str(cell)
             if change := _mended(column.name, column.filter(~absent(column)).to_list()):
-                line = f"data = nw.from_native(data).with_columns({change}).to_native()"
-                details["mend"] = f"import narwhals as nw; {line}"
+                details["mend"] = mending(change)
         refuse("not_numeric", field=role, value=column.name, route=route, details=details)
     return values
+
+
+def mending(change: str) -> str:
+    """The line that changes a column of a table of any library, for a user to paste."""
+    line = f"data = nw.from_native(data).with_columns({change}).to_native()"
+    return f"import narwhals as nw; {line}"
 
 
 def _mended(name: str, cells: Iterable[object]) -> str | None:

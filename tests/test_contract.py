@@ -135,6 +135,7 @@ REFUSALS = [
         *(mean, {"column": "y", "role": "guardrail", "margin_diff": 1}),
     ),
     ("missing_option", "better", None, mean, {"column": "y", "margin_diff": 0.1}),
+    ("missing_option", "margin_lift", None, mean, {"column": "y", "role": "guardrail"}),
     (
         *("unsupported", "margin_lift", 0.1),
         *(custom, {"column": "y", "fn": max, "margin_lift": 0.1}),

@@ -3,6 +3,7 @@
 import dataclasses
 import datetime as dt
 import math
+import sys
 from fractions import Fraction
 
 import narwhals as nw
@@ -499,6 +500,13 @@ def test_a_pandas_time_in_a_zone_without_a_known_name_stops_nothing(zone):
     )  # it is not asked for
     used = incr.analyze(there, STAGED.replace(exposed="seen"))
     assert used.sample_ratio == incr.analyze(RAMP, STAGED).sample_ratio
+
+
+def test_such_a_time_is_read_where_only_pandas_is_installed(monkeypatch):
+    there = RAMP.to_pandas()
+    there["day"] = pd.to_datetime(there["day"], utc=True).dt.tz_convert(tz.tzlocal())
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+    assert incr.analyze(there, STAGED).sample_ratio == incr.analyze(RAMP, STAGED).sample_ratio
 
 
 @pytest.mark.parametrize("ahead", range(-11, 15))

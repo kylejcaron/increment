@@ -20,6 +20,7 @@ from increment.cells import Day
 from increment.errors import SHOWN, check_choice, check_text, hidden, refuse, removed
 from increment.result import Result, made_of, rows_with, text_of
 from increment.spec import parse_file
+from increment.stored import fitting
 from increment.tables import as_frame
 
 # The default history: the keys, then the visitors and means beside the effect. With metric and arm
@@ -400,25 +401,29 @@ class _Warehouse:
         row = pa.table({"experiment": [experiment], "run": [run], "file": [text]})
         name = self._name(experiment, run)
         made, place = self._new(name)
-        try:
-            self.con.create_table(made, obj=row, database=place, overwrite=False)
-        except Exception:
-            catalog = {"catalog": self.catalog} if self.catalog else {}
-            if self.schema and self.schema not in self.con.list_databases(**catalog):
-                route = f"con.create_database({self.schema!r}) first, or without schema="
-                reason = "the warehouse lists no such schema"
-                place = self.place
-                refuse("invalid_option", field="schema", value=place, route=route, reason=reason)
-            if name in self.con.list_tables(database=self.place):
-                _refuse_taken(experiment, run)
-            raise
+        with fitting(self.con):
+            try:
+                self.con.create_table(made, obj=row, database=place, overwrite=False)
+            except Exception:
+                catalog = {"catalog": self.catalog} if self.catalog else {}
+                if self.schema and self.schema not in self.con.list_databases(**catalog):
+                    route = f"con.create_database({self.schema!r}) first, or without schema="
+                    reason = "the warehouse lists no such schema"
+                    place = self.place
+                    refuse(
+                        "invalid_option", field="schema", value=place, route=route, reason=reason
+                    )
+                if name in self.con.list_tables(database=self.place):
+                    _refuse_taken(experiment, run)
+                raise
 
     def read(self, experiment: str | None, run: str | None) -> Iterator[Kept]:
         import ibis
 
         names = [name for name in (experiment, run) if name is not None]
         begins = self._name(*names)
-        tables = self.con.list_tables(database=self.place)
+        with fitting(self.con):
+            tables = self.con.list_tables(database=self.place)
         found = [name for name in tables if name.startswith(begins)]
         if not any(name.startswith(self.PREFIX) for name in tables):
             if any(name.startswith("increment_run_") for name in tables):

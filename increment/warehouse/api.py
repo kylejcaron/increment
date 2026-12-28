@@ -607,6 +607,7 @@ class _Exposed(_UnitStatement):
     """An `Exposures`: the units it enrols, each with its measures."""
 
     reader = UnitSteps  # what makes a row per unit; warehouse/site.py has one of its own
+    counted_from = "from their first trigger on"  # a trigger's units
 
     def __init__(self, *given: object) -> None:
         super().__init__(*given)
@@ -796,6 +797,12 @@ class _Exposed(_UnitStatement):
     def notes(self) -> tuple[Note, ...]:
         """Who was left out, and tables without a row (§5)."""
         fact, found = self.fact, []
+        if self.data.trigger is not None:
+            assigned, picked = (self.by_arm(word) for word in ("assigned", "used"))
+            message = f"counted: {sum(picked.values()):,} of {sum(assigned.values()):,} assigned, "
+            message += f"{self.counted_from}; without the trigger everyone assigned is counted"
+            details = {"units": picked, "assigned": assigned}
+            found.append(Note("only_triggered", message, details=details))
         apart = {name: int(fact[name] or 0) for name in ("mixed", "unassigned")}
         if any(apart.values()):
             message = f"units left out: {apart['mixed']:,} with rows of two arms, "

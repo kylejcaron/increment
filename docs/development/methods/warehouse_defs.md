@@ -159,7 +159,7 @@ Nothing here produces a number. What a definition cannot serve is refused before
 |---|---|---|
 | no connection | an "offline" copy of the definitions is used, or `kernel.definitions.catalog_missing` | `spec()` works, `exposures()` refuses |
 | several experiments and no name | `kernel.request.invalid` | `invalid_option`, with the names |
-| the warehouse rejects a query | the driver's error | `invalid_definition` with the file and the place; the driver's text is not repeated, since it can hold data |
+| the warehouse rejects a query | the driver's error | `invalid_definition` with the file and the place; with what the driver said of it. Only the columns of the query are asked for then, not its rows |
 | a dimension that would repeat rows | at the run, rows without an entity too | when the exposures are built; rows without an entity match nobody and are dropped |
 | a mean or ratio of a fact with a column, without `aggregation` | counts its rows | `invalid_definition` |
 | `measure:` of a covariate with `window_days` | the key is ignored | `invalid_definition` |

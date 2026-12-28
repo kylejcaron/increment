@@ -12,6 +12,7 @@ from increment.errors import (
     check_number,
     check_text,
     refuse,
+    renamed,
 )
 
 ROLES = ("primary", "guardrail", "secondary")
@@ -31,6 +32,7 @@ class Kinded(Protocol):
     def kind(self) -> str: ...
 
 
+@renamed
 @dataclass(frozen=True, slots=True)
 class Metric:
     """One declared metric, as `mean`, `ratio`, `conversion`, `retention`, `quantile` and `custom`
@@ -454,14 +456,17 @@ def _check_role(metric: Metric) -> dict[str, object]:
         if getattr(metric, name) is not None
     }
     guards = metric.role == "guardrail"
-    if metric.better is None and (guards or margins):
+    if guards and not margins:
+        side = "" if metric.better else ", better=<one of 'higher', 'lower'>"
+        route = f"margin_lift=<a fraction of control's value>{side}"
+        route += f" or margin_diff=<a loss in its units>{side}"
+        reason = "a guardrail needs the loss you accept"
+        refuse("missing_option", field="margin_lift", value=None, route=route, reason=reason)
+    if metric.better is None and margins:
         route, reason = "better='higher' or better='lower'", "a margin needs its good side"
         if not guards:
             route += "".join(f" or without {name}=" for name in margins)
         refuse("missing_option", field="better", value=None, route=route, reason=reason)
-    if guards and not margins:
-        route = "margin_lift=<a fraction of control's value> or margin_diff=<a loss in its units>"
-        refuse("missing_option", field="margin_lift", value=None, route=route)
     if len(margins) == 2:
         conflict("margin_lift", metric.margin_lift, "without margin_lift= or without margin_diff=")
     if metric.better == "higher" and (metric.margin_lift or 0.0) >= 1.0:

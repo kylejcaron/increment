@@ -285,6 +285,11 @@ def rows_with(rows: Sequence[ResultRow], call: str, **keys: object) -> Sequence[
 
 def load(path: str | PathLike) -> Any:
     """The spec, the result, the summary or the targeting rule saved at a path."""
+    if Path(path).is_dir():
+        route = f"incr.Store({str(path)!r}).load('<experiment>') for a result a store keeps there, "
+        route += "or incr.load('<one file>')"
+        reason = "it is a folder, and one file is loaded"
+        refuse("unreadable", field="path", value=str(path), route=route, reason=reason)
     saved = parse_file(Path(path).read_bytes(), str(path))
     if saved["holds"] == "summary":
         from increment.summary import summary_in  # here, so that a result opens without NumPy

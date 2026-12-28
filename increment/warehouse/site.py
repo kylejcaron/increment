@@ -67,6 +67,7 @@ class _Site(_Exposed):
     """An `Exposures`, with the totals of the whole site beside its units."""
 
     reader = _Days
+    counted_from = "from their exposure on"
 
     def __init__(self, *given: object) -> None:
         said, spec = given[:2]

@@ -18,7 +18,7 @@ from increment import _units
 from increment.cells import Arms, Needs, Note, Reading, Slice, Trigger
 from increment.columns import holds, open_table, spelling_route
 from increment.design import in_order
-from increment.errors import refuse
+from increment.errors import SHOWN, listed, refuse
 from increment.metrics import Metric, written
 from increment.moments import Moments
 from increment.segments import MISSING, Split, split_by
@@ -370,7 +370,7 @@ def _notes(
     """What the reader should know of missing and limited values; `left` has the units a metric
     leaves out, of the `whole` number it could have counted, and `way` is `_way`'s.
     """
-    notes = []
+    notes = _untidy(arms.units)
     limited: dict[str, list[tuple[Slice, Moments]]] = {}
     for key, one in sums.items():
         if one.clipped is not None:
@@ -388,6 +388,20 @@ def _notes(
                 clustered = arms.clusters is not None
                 notes.append(_gaps(metric, name, filled, whole, way, clustered=clustered))
     return tuple(notes)
+
+
+def _untidy(arms: Iterable[str]) -> list[Note]:
+    """A note on labels that a reader may take for another arm's; none is changed or merged."""
+    found = [arm for arm in arms if not arm or arm != arm.strip()]
+    if not found:
+        return []
+    named = listed(map(repr, found))
+    message = (
+        f"each of these is an arm of its own, empty or with a space at an end: {named}. If one "
+    )
+    message += "is another arm, written differently, mend the column first"
+    details = {"arms": tuple(found)} if len(found) <= SHOWN else {"labels": len(found)}
+    return [Note("untidy_arms", message, details=details)]
 
 
 def _way(spec: Spec, *, units: bool = True) -> str:

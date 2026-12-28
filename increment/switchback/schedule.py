@@ -7,7 +7,6 @@ import struct
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from fractions import Fraction
-from importlib.util import find_spec
 from typing import Any, ClassVar
 
 import narwhals as nw
@@ -16,13 +15,13 @@ from narwhals.dependencies import is_ibis_table
 
 from increment.columns import open_table
 from increment.design import label
-from increment.errors import check_choice, check_count, check_text, keep, refuse
+from increment.errors import check_count, check_text, keep, refuse
 from increment.switchback import declare
 from increment.switchback.declare import Declared, arm_label, check_law, chosen, named
 from increment.switchback.numeric import SPLIT_FLOOR, split_p
 from increment.switchback.panel import check_quotas, coded, labels, need, numbered, on_roster
 from increment.switchback.types import Law, Panel
-from increment.tables import BACKENDS
+from increment.tables import library
 
 COLUMNS = ("unit", "cycle", "period", "arm", "step", "time")
 ATTEMPTS = 100
@@ -194,8 +193,7 @@ class Schedule:
         if self.arms is None:
             route = "a schedule that was drawn, or whose log is a table in memory"
             refuse("unsupported", field="log", value=None, route=route)
-        backend = backend or next(filter(find_spec, BACKENDS))
-        check_choice("backend", backend, BACKENDS)
+        backend = library(backend)
         shape = self.arms.shape
         unit, cycle, period = (place.ravel() for place in np.indices(shape))
         arms = np.array([self.named.control, *self.named.treatments], object)

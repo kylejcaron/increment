@@ -27,6 +27,11 @@ class Faulty(Exception):
         self.reason, self.where = reason, where
 
 
+def within(place: str, fault: Faulty) -> str:
+    """The place of a fault inside an item: `metrics[0] (spend).filters[1].op`."""
+    return ".".join([place, *fault.where]).replace(".[", "[")
+
+
 @dataclass
 class Faults:
     """What is wrong in a set of files, all of it reported at once."""
@@ -34,7 +39,8 @@ class Faults:
     found: list[tuple[str | None, str, str]] = field(default_factory=list)  # file, place, reason
 
     def add(self, file: str | None, place: str, reason: str) -> None:
-        self.found.append((file, place, reason))
+        if (file, place, reason) not in self.found:
+            self.found.append((file, place, reason))
 
     def check(self) -> None:
         """Refuse the files when there is any fault."""
@@ -123,7 +129,7 @@ def read_files(files: Iterable[Path]) -> tuple[dict[str, object], dict[str, list
                     faulty(str(file), str(key), "another file declares it too")
                 alone[key] = value
             elif not isinstance(value, list) or not all(isinstance(one, dict) for one in value):
-                faulty(str(file), key, "it is a list of entries with names and values")
+                faulty(str(file), key, "it must be a list of entries with names and values")
             else:
                 held[key] += [Item(key, one, str(file), at) for at, one in enumerate(value)]
     return alone, held
@@ -182,7 +188,8 @@ def number(above: float = -math.inf, below: float = math.inf) -> Shape:
         if held is None or not math.isfinite(held):
             raise Faulty("it is not a finite number")
         if not above < held < below:
-            raise Faulty(f"it is not between {above:g} and {below:g}")
+            limits = f"between {above:g} and {below:g}" if below < math.inf else f"above {above:g}"
+            raise Faulty(f"it is not {limits}")
         return held
 
     return shape
@@ -209,7 +216,7 @@ def one_of(*words: str) -> Shape:
 def many(shape: Shape, least: int = 0) -> Shape:
     def shaped(value: object) -> tuple:
         if not isinstance(value, list | tuple) or len(value) < least:
-            raise Faulty("it is not a list" + (f" of at least {least}" if least else ""))
+            raise Faulty("it is not a list" + (f" with at least {least} in it" if least else ""))
         found = []
         for at, one in enumerate(value):
             try:
@@ -224,7 +231,7 @@ def many(shape: Shape, least: int = 0) -> Shape:
 def pairs(shape: Shape) -> Shape:
     def shaped(value: object) -> dict:
         if not isinstance(value, dict) or not all(isinstance(name, str) for name in value):
-            raise Faulty("it is not a list of names with values")
+            raise Faulty("it is not names with a value each, such as {a: 1, b: 1}")
         found = {}
         for name, one in value.items():
             try:
@@ -374,11 +381,7 @@ METRICS = {
 
 def metric(value: Mapping[str, object]) -> dict[str, object]:
     """A metric, whose `type` says which names it has."""
-    kind = value.get("type")
-    if not isinstance(kind, str) or kind not in METRICS:
-        raise Faulty(f"it is none of {', '.join(METRICS)}", "type")
-    given = {name: one for name, one in value.items() if name != "type"}
-    return {"type": kind, **METRICS[kind](given)}
+    return tagged(value, "type", METRICS)
 
 
 COVARIATE = Record(
@@ -405,7 +408,10 @@ def tagged(value: object, tag: str, shapes: Mapping[str, Record]) -> dict[str, o
     """An entry in which the word under `tag` says which other names it has."""
     if not isinstance(value, dict):
         raise Faulty("it is not an entry with names and values")
-    if (kind := value.get(tag)) not in shapes:
+    if tag not in value:
+        raise Faulty(f"{tag!r} is missing: one of {', '.join(shapes)}", tag)
+    kind = value[tag]
+    if not isinstance(kind, str) or kind not in shapes:
         raise Faulty(f"it is none of {', '.join(shapes)}", tag)
     return {tag: kind, **shapes[kind]({name: one for name, one in value.items() if name != tag})}
 
@@ -642,7 +648,7 @@ def shaped(items: Iterable[Item], faults: Faults) -> list[dict[str, object]]:
         try:
             held = SHAPES[item.section](item.values)
         except Faulty as fault:
-            faults.add(item.file, ".".join([item.place, *fault.where]), fault.reason)
+            faults.add(item.file, within(item.place, fault), fault.reason)
         else:
             found.append({**held, "item": item})
     return found

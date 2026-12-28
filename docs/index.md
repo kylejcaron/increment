@@ -55,8 +55,9 @@ Every question with its call, every option and every word in a result are on [th
 |---|---|
 | a dataframe: Polars, pandas or PyArrow | `increment` |
 | a warehouse | `"increment[warehouse]"` and the Ibis backend for yours, such as `"ibis-framework[postgres]"` |
+| DuckDB | `"increment[warehouse]" "ibis-framework[duckdb]" "duckdb<2"`: DuckDB 2 does not work with Ibis yet |
 | a warehouse, with [metrics shared with other tools](guides/warehouse.md#metrics-shared-with-other-tools) | also `"increment[metric-definitions]"` |
-| the [example notebooks](examples/analysis_from_a_dataframe.md), with DuckDB | `"increment[demo]"` |
+| the [example notebooks](examples/analysis_from_a_dataframe.md), with DuckDB | `"increment[demo]"`, on Python 3.12 to 3.14: DuckDB has no wheel for 3.15 yet |
 
 ## Before you rely on it
 

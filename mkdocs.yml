@@ -7,10 +7,6 @@ repo_name: kylejcaron/increment
 exclude_docs: |
   development/
 
-# Leads on to `api.md`. In the navigation it would make the website's script ask for a style sheet.
-not_in_nav: |
-  guides/compatibility.md
-
 theme:
   name: material
   features:
@@ -105,22 +101,31 @@ nav:
   - Pages of 0.1:
       - Steer traffic with a bandit: guides/bandit-weights.md
       - "Which method should I use?": guides/choose-a-method.md
+      - Method compatibility: guides/compatibility/index.md
       - CUPED: guides/cuped.md
       - Dashboard: guides/dashboard.md
       - Warehouse analysis: guides/data-model.md
       - Experiment specifications: guides/experiment-specifications.md
       - Heterogeneity and rollout: guides/heterogeneity-and-rollout.md
+      - Logged-policy evaluation: guides/logged-policy.md
+      - Metric types: guides/metric-types.md
       - Multiplicity: guides/multiplicity.md
       - Observational comparisons: guides/observational.md
       - Power analysis: guides/power-analysis.md
       - Priors and Bayesian decisions: guides/priors-and-decisions.md
+      - Quantile metrics: guides/quantile-metrics.md
       - Reading results: guides/reading-results.md
+      - Refusal navigation: guides/refusals.md
       - Sequential inference: guides/sequential-inference.md
+      - Sitewide impact: guides/sitewide-impact.md
       - SRM diagnostics: guides/srm-diagnostics.md
+      - Switchback contrasts: guides/switchback.md
       - Saved data and replay: reference/artifacts-and-replay.md
       - Bayesian results: reference/bayesian-results.md
+      - Capabilities by entry point: reference/capabilities-by-entry-point.md
       - Causal methods: reference/causal-methods.md
       - Dashboard output: reference/dashboard-output.md
+      - Error codes: reference/error-codes.md
       - Family inference: reference/family-inference.md
       - Planning methods: reference/planning-methods.md
       - Result fields: reference/result-fields.md

@@ -33,6 +33,15 @@ def _tags(repo: Path, *options: str) -> list[str]:
     return result.stdout.splitlines()
 
 
+def _has_the_rebuilt_package(repo: Path, ref: str) -> bool:
+    """Whether the package at `ref` is the one that replaced 0.1; only that one has this file."""
+    file = ["ls-tree", "--name-only", ref, "increment/_moved.py"]
+    found = subprocess.run(
+        ["git", "-C", str(repo), *file], check=True, capture_output=True, text=True
+    )
+    return bool(found.stdout)
+
+
 def _next_version(baseline: Version, bump: str, stage: str) -> Version:
     if (
         baseline.epoch
@@ -93,6 +102,11 @@ def resolve_version(
         if baseline is None:
             raise ValueError("No reachable release tag; set the first release with --version")
         version = _next_version(baseline, bump, stage)
+    if version.release < (0, 2) and _has_the_rebuilt_package(repo, ref):
+        raise ValueError(
+            f"Version {version} would reach those who stay on the old package with increment<0.2; "
+            "choose --bump minor for 0.2, or release the old package from the branch release/0.1"
+        )
     reserved = next((tag for tag, used in versions.items() if used == version), None)
     if reserved is not None:
         route = (
