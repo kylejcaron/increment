@@ -64,7 +64,35 @@ What follows was written while 0.1 was developed. It describes that package as i
 - `planning_baseline` refuses a quantile of a clustered pilot (`arm.metric.quantile_cluster`), as
   its readout does. The plan it gave before ignored the clusters.
 - `increment[demo]` requires DuckDB below 2: with DuckDB 2 and Ibis 12, SQL definitions fail with
-  an `AttributeError`.
+  a `DefinitionError` that says the connection could not resolve a fact source's SQL.
+- The verdict of a clustered metric whose control average is below zero was reversed: with higher
+  profit better, a change from -10 to -12 per user passed and one from -12 to -10 was blocked.
+  Effects and intervals were right. Read such verdicts again.
+- In 0.1.0a6 and before, `aggregation: count_distinct` on a mean, a quantile or a ratio part of a
+  warehouse experiment counted a user's different daily sums, not the different values: five items
+  a day against two, on the same days, read 0% where the effect is +150%. It now counts the raw
+  values in each user's window; a daily view counts the day's values and an as-of view those seen
+  so far. Such a metric's own CUPED covariate was the sum of its values before exposure and is now
+  their distinct count. Run every experiment with such a metric again.
+    - Saved runs, moments files, planning baselines and decision logs keep the old numbers and
+      still open, and the experiment's hash is unchanged. Save them again from a new run.
+    - A results store's `history()` lists old and new runs of such a metric together, because the
+      metric's hash is unchanged. Its new `package_version` column names the release that made each
+      run: leave out those of 0.1.0a6 and before.
+    - A look at a running experiment saved by 0.1.0a6 cannot be continued from warehouse data
+      (`sequential.continuation.legacy`). That message says to continue on the release that wrote
+      it; do not do so for such a metric, because that release counts wrongly. Register a new
+      protocol for users who enroll from now on.
+    - Unit-day artifacts keep only daily sums. Publishing or opening one for an experiment with
+      such a metric is refused with `artifact.evidence.unavailable`. Use `from_definitions`.
+    - A CUPED covariate declared with `measure: {aggregation: count_distinct}` was right, except
+      that integers above 2^53 could merge. An artifact published by 0.1.0a6 still opens with that
+      covariate, and nothing in it shows the difference: publish it again if the column holds such
+      integers.
+    - `missing: zero` with `count_distinct`, totals included, is refused with
+      `query.builders.missing_zero_type` when the column holds text, dates or UUIDs.
+    - `panel_sql` adds two columns for such a metric: `n_values`, the day's different values, and
+      `n_new_values`, those not seen on an earlier day.
 
 ## Bandit arm weights
 
@@ -283,7 +311,7 @@ reading data:
   on the session time zone or Snowflake `WEEK_START`; pinned capture starts at
   the local midnight that opens the preperiod; freshness survives pruning of
   old outcome rows; NULL dimension segments stay separate from the label
-  `'<missing>'`; `count_distinct` compares exact raw values.
+  `'<missing>'`; a total's `count_distinct` compares exact raw values.
 - Dataframe readers copy Arrow inputs, so later edits to the backing arrays do
   not change results.
 
