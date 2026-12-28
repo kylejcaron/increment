@@ -1,5 +1,5 @@
 """What took the place of the names and the files of 0.1. `import increment` does not load it: the
-first name does that is not there, or the first file. docs/moving.md has every name.
+first name does that is not there, or the first file. docs/moving.md has every public name.
 """
 
 from collections.abc import Mapping
@@ -29,7 +29,7 @@ _INSTEAD = {
     "covariate= on the metric, such as incr.mean('y', covariate='x')": (
         "Method MethodSpec CupedCovariate CupedCovariateBinding"
     ),
-    "cap= and floor= on the metric, such as incr.mean('y', cap=500)": "Winsorization",
+    "cap= and floor= on the metric, such as incr.mean('y', cap=500)": "Winsorization winsor",
     "role=, margin_lift= and margin_diff= on the metric; fdr= in incr.analyze": (
         "AnalysisPlan ExperimentMetric MultiplicitySpec"
     ),
@@ -38,7 +38,7 @@ _INSTEAD = {
         "UptakeSpec ExclusionRestriction"
     ),
     "incr.Observational(adjust=, min_overlap=, max_imbalance=)": "AdjustmentSet IdentificationGate",
-    "sequential=incr.Sequential(method='exact') or method='asymptotic'": "InferenceSpec",
+    "sequential=incr.Sequential(method='exact') or method='asymptotic'": "InferenceSpec sequential_source sequential_state",
     "incr.Result, what incr.analyze gives; print(result)": "RunResult render",
     "incr.Spec(...), which refuses what cannot run": "Runnable runnable",
     "nothing: there is no such warning": "UnverifiedWarehouseWarning errors.UnverifiedWarehouseWarning",
@@ -55,10 +55,12 @@ _INSTEAD = {
     "incr.warehouse.sql(exposures, spec), exposures.units(spec)": "query",
     "nothing: no call takes a digest": "digest",
     "nothing: the generators are not in the package": "simulate",
+    "incr.targeting.fit(...)": "cate",
+    "missing= and covariate_missing= on the metric": "impute",
     "incr.analyze and the calls beside it; this file was never public": (
-        "absorption breakout builders cate comparisons compatibility decide decision decision_wire "
-        "declarations estimation experimental impute kernel readouts reporting result_envelope "
-        "sequential_source sequential_state sources summaries winsor"
+        "absorption breakout builders comparisons compatibility decide decision decision_wire "
+        "declarations estimation experimental kernel readouts reporting result_envelope sources "
+        "summaries"
     ),
     "print(result), result.to_frame()": (
         "tables.readout_table tables.estimates_to_readout tables.contrast_results_to_readout"
