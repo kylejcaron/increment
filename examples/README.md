@@ -34,6 +34,5 @@ To read them with their results and run nothing, see the examples on [the websit
 - `hte.py`: whom it helps, and whom to treat.
 - `overlapping_experiments.py`: two experiments on the same users, and whether they disturb each other.
 
-The folders: `realistic_demo/` makes the shop's tables and holds its definitions,
-`definitions/` has more definitions to copy from, and `assignment/` shows how a web
-page and a server give each user an arm. `_seed.py` makes a table of events.
+The folders: `realistic_demo/` makes the shop's tables and holds its definitions, and
+`assignment/` shows how a web page and a server give each user an arm. `_seed.py` makes a table of events.
