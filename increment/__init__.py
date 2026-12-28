@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from importlib import import_module
 from importlib.metadata import distributions
 from pathlib import Path
@@ -111,7 +112,31 @@ if not TYPE_CHECKING:  # a type checker that saw this would accept every misspel
             return found
         if name in _units.NAMESPACES:
             return import_module(_units.NAMESPACES[name])
-        raise AttributeError(f"module 'increment' has no attribute {name!r}")
+        raise AttributeError(_told(name) or f"module 'increment' has no attribute {name!r}")
+
+
+def _told(name: str) -> str | None:
+    """What to write in place of a name of 0.1; None for any other."""
+    if name.startswith("_"):  # Python asks for the package's own files before it loads them
+        return None
+    from increment._moved import told
+
+    return told(f"increment.{name}")
+
+
+class _Removed:
+    """Python asks this last, when no file has the name. `from increment import from_frame` and
+    `import increment.estimators` end here, and a name of 0.1 is answered with what to write now.
+    """
+
+    @staticmethod
+    def find_spec(name: str, path: object = None, target: object = None) -> None:
+        package, _, rest = name.partition(".")
+        if package == "increment" and rest and (text := _told(rest)):
+            raise ImportError(text, name=name)
+
+
+sys.meta_path.append(_Removed)
 
 
 def __dir__() -> list[str]:

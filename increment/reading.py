@@ -2,7 +2,7 @@
 
 `read` serves one analysis; `summary_of` keeps the same sums without the rows. What the design or a
 warehouse reads itself goes to its unit. Section numbers are those of
-pilot/features/plain/method.md.
+docs/development/methods/plain.md.
 """
 
 from collections import Counter

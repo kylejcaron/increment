@@ -1,7 +1,7 @@
 """Estimates of one effect in several segments, taken together: arrays in, numbers out.
 
 Every function takes the segments' estimates and their variances. Section numbers are those of
-pilot/features/heterogeneity/method.md.
+docs/development/methods/heterogeneity.md.
 """
 
 import math

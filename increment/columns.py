@@ -1,6 +1,6 @@
 """One column of a table in memory, whichever library holds it: what it holds and its values.
 
-Section numbers are those of pilot/features/plain/method.md.
+Section numbers are those of docs/development/methods/plain.md.
 """
 
 import math
@@ -24,9 +24,9 @@ MONEY = re.compile(r"[-+]?[$£€¥]?\s?[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?\
 
 
 def behind(data: object) -> nw.DataFrame:
-    """The table behind narwhals. It reads the names of some zones only, and takes a pandas column in
-    another, such as America/New_York or Etc/GMT+5, for no type at all; so that column is handed to it
-    in Arrow's type, in the same zone, or in UTC where Arrow does not know that either. From narwhals 2.30 it reads them all and this can go.
+    """The table behind narwhals. It takes a pandas column in a zone of dateutil, such as tzlocal(),
+    for no type at all; so that column is handed to it in Arrow's type, in the same zone, or in UTC
+    where Arrow does not know that either.
     """
     frame = nw.from_native(data, eager_only=True)
     if not frame.implementation.is_pandas():

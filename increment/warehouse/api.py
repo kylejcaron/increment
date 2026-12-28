@@ -605,7 +605,7 @@ class _LazyTable(_UnitStatement):
 class _Exposed(_UnitStatement):
     """An `Exposures`: the units it enrols, each with its measures."""
 
-    reader = UnitSteps  # what makes a row per unit; incr/warehouse/site.py has one of its own
+    reader = UnitSteps  # what makes a row per unit; warehouse/site.py has one of its own
 
     def __init__(self, *given: object) -> None:
         super().__init__(*given)

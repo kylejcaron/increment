@@ -305,6 +305,19 @@ def test_a_file_of_a_store_is_a_saved_result_and_other_files_are_let_be(tmp_path
     assert len(store.runs()) == 1 and store.load("checkout") == kept
 
 
+def test_runs_of_0_1_in_a_warehouse_are_told_until_there_is_one_of_this_release():
+    con = ibis.sqlite.connect()
+    con.create_table("increment_run_" + "7de9fbc" * 7, pl.DataFrame({"payload": [b""]}).to_arrow())
+    store = incr.Store(con)
+    for read in (store.runs, lambda: store.load("checkout")):
+        with pytest.raises(incr.StaleArtifact) as raised:
+            read()
+        assert 'pip install "increment<0.2"' in raised.value.route
+    store.save(result(), "checkout")
+    assert len(store.runs()) == 1
+    con.disconnect()
+
+
 def test_a_look_continues_from_the_last_one_kept(tmp_path):
     n = 400
     users = pl.DataFrame({"id": range(n), "arm": [*"ab"] * (n // 2), "at": range(n)})

@@ -3,7 +3,7 @@
 A `Baseline` says what a metric looks like before the experiment, typed or read from past units, and
 a `Spec` which test it will get. `pilot.py` reads past units, `closed_form.py` has the formulas and `exact_power.py` the
 conversions decided from counts; a design or a metric with its own arithmetic is served by its unit.
-Section numbers are those of pilot/features/planning/method.md.
+Section numbers are those of docs/development/methods/planning.md.
 """
 
 import math

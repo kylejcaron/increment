@@ -3,7 +3,7 @@
 
 The looks come after equal numbers of units. From one to the next the estimate moves by independent
 Normal steps, so the chance to have crossed the boundary by each look follows from the look before.
-Section numbers are those of pilot/features/sequential_sizing/method.md.
+Section numbers are those of docs/development/methods/sequential_sizing.md.
 """
 
 import math

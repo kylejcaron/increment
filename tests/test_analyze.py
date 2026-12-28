@@ -568,5 +568,6 @@ EXPERIMENTAL = "summarize Summary quantile retention custom Encouragement Observ
 
 
 def test_the_package_has_the_names_of_the_page_and_no_others():
+    pytest.importorskip("ibis")  # `Exposures` and `measure` need it
     assert sorted(incr.__all__) == sorted(f"{PROMISED} {EXPERIMENTAL}".split())
     assert all(hasattr(incr, name) for name in incr.__all__)

@@ -1,7 +1,7 @@
 """What `incr.sitewide` asks of a warehouse: each arm's sums, and the same totals over the whole site,
 in one statement, so that both see the same rows.
 
-Section numbers are those of pilot/features/sitewide/method.md.
+Section numbers are those of docs/development/methods/sitewide.md.
 """
 
 import math

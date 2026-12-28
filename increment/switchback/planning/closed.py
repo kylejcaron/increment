@@ -1,6 +1,6 @@
 """Power by formula: what one unit, cycle or window adds to an effect, and the searches from it.
 
-Section numbers in this folder's formulas are those of pilot/features/sbplan/method.md.
+Section numbers in this folder's formulas are those of docs/development/methods/sbplan.md.
 """
 
 import math
@@ -203,7 +203,7 @@ class Windows:
         se = largest * math.sqrt((one + other) / series)
         df = series * (one + other) ** 2 / (one**2 / (treated - 1) + other**2 / (control - 1))
         gap = diff - test.null
-        # As today, a two-sided test counts the tail on the effect's own side alone.
+        # A two-sided test counts the tail on the effect's own side alone.
         gap = abs(gap) if test.side == "two-sided" else -gap if test.side == "less" else gap
         power = usable * float(special.ndtr(gap / se - critical(test.tail, df)))
         return Point(power, unusable, se, df, min(treated, control))

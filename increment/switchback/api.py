@@ -19,7 +19,7 @@ from increment.switchback.panel import read_panel, with_forecasts
 from increment.switchback.schedule import Schedule, admit, counts, windows
 from increment.switchback.types import Panel, SwitchbackEstimate
 
-# Columns of a default frame that no switchback ever fills (API.md journey 6).
+# Columns of a default frame that no switchback ever fills (docs/api.md journey 6).
 unfilled = ("treatment",)
 
 # Keywords of `analyze` that ask for an analysis no switchback has.

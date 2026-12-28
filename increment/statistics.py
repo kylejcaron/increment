@@ -2,7 +2,7 @@
 
 incr picks the units and their values, asks `fn`, and shows its answer beside the other rows. It
 concludes nothing from it: an answer at one level can be neither selected with others nor decided on.
-Section numbers are those of pilot/features/custom_comparisons/method.md.
+Section numbers are those of docs/development/methods/custom_comparisons.md.
 """
 
 import math

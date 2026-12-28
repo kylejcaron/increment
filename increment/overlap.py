@@ -1,7 +1,7 @@
 """Experiments that ran on the same units: do their effects add up, or does one change the other?
 
 Units that are in every experiment fall into groups by their arms, and each answer is a weighted sum
-of the groups' averages. Section numbers are those of pilot/features/overlap/method.md.
+of the groups' averages. Section numbers are those of docs/development/methods/overlap.md.
 """
 
 import math
@@ -12,7 +12,7 @@ from fractions import Fraction
 from functools import cache, reduce
 from itertools import permutations, product
 from operator import add
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import narwhals as nw
 import numpy as np
@@ -22,7 +22,15 @@ from scipy import special
 from increment.cells import Arms, Decision, Key, Needs, Note, Row, Slice, Verdict
 from increment.columns import open_table, read_labels
 from increment.design import Randomized, label
-from increment.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
+from increment.errors import (
+    SHOWN,
+    OutOfRange,
+    check_choice,
+    check_count,
+    check_text,
+    refuse,
+    removed,
+)
 from increment.metrics import Metric, written
 from increment.moments import Moments
 from increment.numerics import ALIKE, critical, down, p_value
@@ -1283,3 +1291,7 @@ def _delivered(
             for group, held in sorted(by_group.items())
         ]
     return tuple(found)
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

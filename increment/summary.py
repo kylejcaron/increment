@@ -1,6 +1,6 @@
 """The sums per arm of a table whose rows are gone, or that you computed yourself.
 
-Section numbers are those of pilot/features/plain/method.md.
+Section numbers are those of docs/development/methods/plain.md.
 """
 
 import math

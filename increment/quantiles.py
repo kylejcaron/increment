@@ -2,7 +2,7 @@
 
 The quantile of an arm lies between two of its values in order, whose ranks follow from the binomial
 distribution whatever the outcome's own is. The lift takes both arms' brackets on the log scale.
-Section numbers are those of pilot/features/quantile/method.md, or planning/method.md where it says so.
+Section numbers are those of docs/development/methods/quantile.md, or planning.md where it says so.
 """
 
 import math
@@ -287,7 +287,7 @@ def _p_value(control: SortedValues, treatment: SortedValues) -> float:
     """The smallest level at which the interval leaves out no change (§4.3).
 
     Halving the logarithm of the level ends at twice a binomial tail or just above it. So a
-    p-value that ties exactly with a family's cut is not selected, as today.
+    p-value that ties exactly with a family's cut is not selected.
     """
     away = abs(log_ratio(Fraction(treatment.point) / Fraction(control.point)))
 
@@ -529,7 +529,7 @@ def _smallest(
 
     The power of a quantile is not monotone in the size: ranks are whole numbers. So sizes are tried
     on a grid, four to a doubling, and the first that will do is refined. Another grid can give
-    another answer: this one is today's.
+    another answer: this one is that of 0.1.
     """
     lift, q, m = request.lift, pilot.sample.q, pilot.sample.n
     if not lift:

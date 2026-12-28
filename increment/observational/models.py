@@ -1,7 +1,7 @@
 """The models behind an adjusted comparison: the default ones, a user's own, and the folds that keep
 a unit out of the models it is judged by.
 
-Section numbers are those of pilot/features/observational/method.md.
+Section numbers are those of docs/development/methods/observational.md.
 """
 
 from collections.abc import Callable, Sequence
@@ -55,7 +55,7 @@ class Logistic(_Linear):
     """The chance of a one, by logistic regression."""
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> None:
-        """The coefficients today's solver stops at, about 1e-6 short of the best (§11)."""
+        """The coefficients the solver of 0.1 stops at, about 1e-6 short of the best (§11)."""
         z = self._start(x)
 
         def loss(b: np.ndarray) -> tuple[float, np.ndarray]:

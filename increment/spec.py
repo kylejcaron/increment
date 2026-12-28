@@ -257,6 +257,12 @@ def parse_file(written: str | bytes, source: str) -> dict[str, object]:
         saved = json.loads(written.decode() if isinstance(written, bytes) else written)
         stamp, _, _ = (saved[name] for name in ("format", "holds", "body"))
     except (ValueError, KeyError, TypeError):
+        from increment._moved import STAY, is_old
+
+        if is_old(written):
+            reason = "increment 0.1 saved it, and this release does not read it"
+            route = f"{STAY} in another environment, or the same analysis again and .save(path)"
+            refuse("stale_artifact", field="path", value=source, route=route, reason=reason)
         unreadable(source, "it is not a file incr saved")
     if type(stamp) is not int or stamp != FORMAT:
         writer = f"incr {saved.get('release', 'of the release that wrote it')}"
@@ -344,7 +350,7 @@ def _check_design(spec: Spec) -> None:
     """The control, and what the design says of it."""
     if spec.control is not None:
         control = label(spec.control)
-        if control is None or isinstance(spec.control, date):  # today takes a day as text only
+        if control is None or isinstance(spec.control, date):  # a day is taken as text only
             route = f"control={control or '<the control arm>'!r}"
             refuse("invalid_option", field="control", value=spec.control, route=route)
         keep(spec, control=control)

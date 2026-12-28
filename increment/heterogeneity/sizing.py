@@ -1,7 +1,7 @@
 """Before an experiment: the size that tells two segments apart, and the power of `test`.
 
 `Pair` is a baseline that `incr.sample_size`, `incr.power` and `incr.mde` take like any other; they
-call `solve` for it. Section numbers are those of pilot/features/heterogeneity/method.md.
+call `solve` for it. Section numbers are those of docs/development/methods/heterogeneity.md.
 """
 
 import math

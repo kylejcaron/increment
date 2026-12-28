@@ -3,7 +3,7 @@ them: `sequential=`, `previous=` and `freeze=`.
 
 The plan fixes each test before the first look; a look tests the units whose outcomes are final, and
 a family of rows is selected by evidence that holds at every look. Section numbers are those of
-pilot/features/sequential/method.md.
+docs/development/methods/sequential.md.
 """
 
 import math

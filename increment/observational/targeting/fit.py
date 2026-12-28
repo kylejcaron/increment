@@ -1,6 +1,6 @@
 """How the effect varies, on all units. Nothing here is checked on units the model did not see.
 
-Section numbers are those of pilot/features/cate_targeting/method.md.
+Section numbers are those of docs/development/methods/cate_targeting.md.
 """
 
 from collections.abc import Mapping, Sequence

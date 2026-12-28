@@ -3,7 +3,7 @@ each day.
 
 Days are counted from a unit's exposure, whose day is day 0. A day's rows are the plain comparison of
 the units that count on it, so no estimator knows of days. Section numbers are those of
-pilot/features/days/method.md.
+docs/development/methods/days.md.
 """
 
 import math

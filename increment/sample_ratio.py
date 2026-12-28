@@ -2,7 +2,7 @@
 
 One test for every call, looked at once or daily: the chance that units drawn one by one at the
 planned shares ever fail it is at most `ALPHA`. Section numbers are those of
-pilot/features/srm_health/method.md.
+docs/development/methods/srm_health.md.
 """
 
 import math

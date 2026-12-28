@@ -1,6 +1,6 @@
 """The sums an estimate is made of: one arm's count and centred sums of one metric's columns.
 
-Section numbers are those of pilot/features/plain/method.md.
+Section numbers are those of docs/development/methods/plain.md.
 """
 
 import math

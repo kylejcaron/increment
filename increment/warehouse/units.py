@@ -1,6 +1,6 @@
 """From a log of exposures and tables of events to one row per unit, or per unit and day.
 
-Section numbers are those of pilot/features/warehouse_reader/method.md.
+Section numbers are those of docs/development/methods/warehouse_reader.md.
 """
 
 from collections.abc import Iterable, Mapping

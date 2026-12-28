@@ -2,7 +2,7 @@
 
 One number is the core's (`compare.py`): sums per arm serve it. Several, a category, and gaps that
 are marked are fitted here, all arms in one regression of the units. Section numbers are those of
-pilot/features/cuped/method.md.
+docs/development/methods/cuped.md.
 """
 
 from collections.abc import Mapping, Sequence

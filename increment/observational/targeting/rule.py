@@ -1,6 +1,6 @@
 """Whom to treat: a cut of the predicted effect, and what it gains on units kept from the model.
 
-Section numbers are those of pilot/features/cate_targeting/method.md.
+Section numbers are those of docs/development/methods/cate_targeting.md.
 """
 
 from collections.abc import Sequence

@@ -1,7 +1,7 @@
 """The plan: which test each cell gets, what is selected together, and the one decision.
 
 It alone sets levels (`cells.Test` says what one means), and it never sees data. Section numbers are those of
-pilot/features/decisions/method.md.
+docs/development/methods/decisions.md.
 """
 
 from collections import Counter, defaultdict
@@ -165,7 +165,7 @@ def _compared(spec: Spec, metric: Metric, row: Row, test: Test) -> float | None:
     """The p-value a member is selected by; None when it is surely not selected."""
     if row.p_value is not None:
         return row.p_value
-    # Over clusters a margin in the metric's units is selected by a p-value that its row, as today,
+    # Over clusters a margin in the metric's units is selected by a p-value that its row
     # does not show; without an error there is none, whatever else the reason would allow (§3.3).
     hidden = test.scale == "diff" and row.clusters is not None
     if hidden and row.diff.se:
@@ -267,7 +267,7 @@ def finished(spec: Spec, metric: Metric | None, row: Row, test: Test, *, lost: b
     if spec.trend is not None:
         finding = "monitoring"
     elif row.own:
-        finding = "reported"  # as today, nothing is concluded from it, whatever its p-value
+        finding = "reported"  # nothing is concluded from it, whatever its p-value
     elif row.rejected is None:
         finding = "unavailable"
     elif not row.rejected or row.direction is None or lost:

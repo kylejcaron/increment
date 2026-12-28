@@ -1,6 +1,6 @@
 """Two arms side by side, unadjusted, when some clusters hold units of both (§2.8).
 
-Section numbers are those of pilot/features/observational/method.md.
+Section numbers are those of docs/development/methods/observational.md.
 """
 
 import math

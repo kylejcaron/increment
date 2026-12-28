@@ -12,12 +12,12 @@ from datetime import UTC, date, datetime, time
 from hashlib import sha256
 from os import PathLike, link
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from increment.cells import Day
-from increment.errors import SHOWN, check_choice, check_text, hidden, refuse
+from increment.errors import SHOWN, check_choice, check_text, hidden, refuse, removed
 from increment.result import Result, made_of, rows_with, text_of
 from increment.spec import parse_file
 from increment.tables import as_frame
@@ -226,6 +226,15 @@ def _refuse_taken(experiment: str, run: str, empty: Path | None = None) -> NoRet
     refuse("duplicate_run", field="run", value=run, route=route, reason=reason)
 
 
+def _refuse_old(place: str, new: str) -> NoReturn:
+    """Runs of 0.1 are not read, and must not pass for no runs at all."""
+    from increment._moved import STAY
+
+    reason = "it holds runs that increment 0.1 saved, which this release does not read"
+    route = f"{new} for new runs, or {STAY} in another environment to read these"
+    refuse("stale_artifact", field="place", value=place, route=route, reason=reason)
+
+
 def _is_empty(path: Path) -> bool:
     try:
         return path.stat().st_size == 0
@@ -291,6 +300,8 @@ class _Folder:
     """A file per run, `<experiment>@<run>.json`, with what a file's name cannot hold escaped."""
 
     def __init__(self, path: Path) -> None:
+        if any(path.glob("[0-9a-f]" * 64 + ".parquet")):
+            _refuse_old(str(path), "incr.Store('<another folder>')")
         self.path = path
 
     def add(self, experiment: str, run: str, text: str) -> None:
@@ -392,7 +403,11 @@ class _Warehouse:
 
         names = [name for name in (experiment, run) if name is not None]
         begins = self._name(*names)
-        found = [n for n in self.con.list_tables(database=self.place) if n.startswith(begins)]
+        tables = self.con.list_tables(database=self.place)
+        found = [name for name in tables if name.startswith(begins)]
+        if not any(name.startswith(self.PREFIX) for name in tables):
+            if any(name.startswith("increment_run_") for name in tables):
+                _refuse_old(self.place or "the connection's own schema", "a first store.save(...)")
         place = {"catalog": self.catalog, "database": self.schema}
         kinds = dict.fromkeys(("experiment", "run", "file"), "string")
         for at in range(0, len(found), self.TOGETHER):
@@ -401,3 +416,7 @@ class _Warehouse:
             for one in self.con.to_pyarrow(together).to_pylist():
                 source = self._name(one["experiment"], one["run"])
                 yield Kept(one["experiment"], one["run"], one["file"], source)
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

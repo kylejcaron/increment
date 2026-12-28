@@ -2,11 +2,11 @@
 
 import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from functools import partial
 from numbers import Integral, Number, Rational, Real
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 LARGEST = sys.float_info.max
 ALTERNATIVES = ("two-sided", "greater", "less")
@@ -287,3 +287,21 @@ def check_count(field: str, value: object, least: int = 1) -> int:
 def check_alpha(alpha: object) -> float:
     """The level as a float; anything but a number strictly between 0 and 1 is refused."""
     return check_fraction("alpha", alpha, 0.05)
+
+
+def removed(module: str) -> Callable[[str], NoReturn]:
+    """The `__getattr__` of a module that 0.1 had too: it says what took the place of a name."""
+
+    def missing(name: str) -> NoReturn:
+        if not name.startswith("_"):  # Python itself asks for such names, at every import
+            from increment._moved import told
+
+            if text := told(f"{module}.{name}"):
+                raise ImportError(text)  # `from ... import` hides the text of an AttributeError
+        raise AttributeError(f"module {module!r} has no attribute {name!r}")
+
+    return missing
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

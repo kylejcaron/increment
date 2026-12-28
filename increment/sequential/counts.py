@@ -2,7 +2,7 @@
 
 The chance a Beta prior gave the counts, over the best chance any rates within the null give them, is
 on average at most 1 at every look when the null holds, so it ever reaches 1 / level with chance at
-most the level. Section numbers are those of pilot/features/sequential/method.md.
+most the level. Section numbers are those of docs/development/methods/sequential.md.
 """
 
 import math

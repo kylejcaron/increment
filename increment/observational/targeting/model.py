@@ -1,7 +1,7 @@
 """How the effect of a treatment varies with what is known of a unit: one regression.
 
 The outcome on the arm, the covariates and their products with the arm. Section numbers are those of
-pilot/features/cate_targeting/method.md.
+docs/development/methods/cate_targeting.md.
 """
 
 import math

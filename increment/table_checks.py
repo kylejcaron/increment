@@ -1,6 +1,6 @@
 """The checks of a table in memory, each fault refused with the way to mend it.
 
-A table is checked whole before anything is summed, in the order of pilot/features/plain/method.md
+A table is checked whole before anything is summed, in the order of docs/development/methods/plain.md
 §7.1, whose section numbers these are.
 """
 

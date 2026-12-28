@@ -549,7 +549,7 @@ def test_a_schedule_is_counted_as_its_table_is(name):
 
 
 def test_the_published_draw_gives_these_schedules():
-    """The draw is a published procedure: these arms were drawn by today's package."""
+    """The draw is a published procedure: these arms were drawn by increment 0.1."""
     drawn = {
         name: "".join(scheduled(LAWS[name], cycles=12).to_frame("polars")["arm"])[:24]
         for name in ("paired", "fixed shared", "fixed, two arms", "coin", "coin, two arms")
@@ -989,7 +989,7 @@ def test_a_log_of_another_warehouse_is_read_and_a_table_in_memory_is_not_one(con
 
 
 def test_a_column_of_the_user_is_never_replaced(con):
-    """A value column named like the numbers a calendar computes (a defect of today's)."""
+    """A value column named like the numbers a calendar computes."""
     schedule = timed()
     table = events(schedule).with_columns(pl.col("y").cast(pl.Decimal(12, 1)), Cycle=Decimal(7))
     stored = con.create_table("clash", table, overwrite=True)

@@ -10,11 +10,11 @@ from html import escape
 from importlib.util import find_spec
 from itertools import chain
 from textwrap import wrap
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 import narwhals as nw
 
-from increment.errors import check_choice
+from increment.errors import check_choice, removed
 
 BACKENDS = ("polars", "pandas", "pyarrow")
 KINDS = {str: nw.String, float: nw.Float64, int: nw.Int64, bool: nw.Boolean, Date: nw.Date}
@@ -163,3 +163,7 @@ def _text(name: str, value: object) -> str:
     if name == "p_value" or 0 < size < 0.0005 or size >= 1e15:
         return f"{value:.3g}"
     return f"{value:.{4 if size < 1e4 else 1 if size < 1e6 else 0}f}"
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

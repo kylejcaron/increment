@@ -606,7 +606,7 @@ ZONES = ["America/New_York", "America/Port-au-Prince", "Etc/GMT+5", "Europe/Berl
 
 @pytest.mark.parametrize("zone", ZONES)
 def test_pandas_times_in_any_zone_are_times(zone):
-    """narwhals reads the names of some zones only, and called a column in another nothing."""
+    """Also in one that older releases of narwhals took for no type at all."""
     stamp = pl.col("day").cast(pl.Datetime("us", "UTC")) + pl.duration(hours=pl.col("unit") % 20)
     here = RAMP.with_columns(day=stamp.dt.convert_time_zone(zone))
     there = here.to_pandas()

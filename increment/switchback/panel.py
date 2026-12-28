@@ -353,7 +353,7 @@ def _judged(column: nw.Series, gone: np.ndarray, use: str) -> None:
 
     `use` is "mean", "conversion", "event" for a conversion of timed events, or "joint" for a
     ratio's columns, an adjusted outcome and a forecast. A plain mean alone takes flags and text
-    that spells a number, as today.
+    that spells a number.
     """
     kind, name = column.dtype, column.name
     flags = kind == nw.Boolean
@@ -523,7 +523,7 @@ def read_panel(
 
 def with_forecasts(panel: Panel, frame: object, schedule: "Schedule") -> Panel:
     """The panel with the forecast of every period, from the table or, where that lacks the
-    column, from the log. They are read last, as today (§3.2).
+    column, from the log. They are read last (§3.2).
     """
     wanted = dict.fromkeys(m.covariate for m in panel.measures if m.covariate)
     if not wanted:

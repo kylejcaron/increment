@@ -1,7 +1,7 @@
 """What units kept from a model say of it: an effect with its interval, and whether a ranking holds.
 
 A unit that no cluster holds is a cluster of its own, so one arithmetic serves both. Section numbers
-are those of pilot/features/cate_targeting/method.md.
+are those of docs/development/methods/cate_targeting.md.
 """
 
 import math

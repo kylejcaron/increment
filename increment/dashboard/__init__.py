@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from html import escape
 from os import PathLike
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import increment as incr
 from increment.dashboard import views
@@ -17,6 +18,7 @@ from increment.dashboard.layout import Page, straddled
 from increment.dashboard.markup import Html, h
 from increment.dashboard.sections import SECTIONS, alarms
 from increment.dashboard.text import Words
+from increment.errors import removed
 
 __all__ = ["Shown", "html", "show"]
 
@@ -176,3 +178,7 @@ def _subtitle(page: Page) -> str:
     if shares is not None and shares.rows:
         held.append(f"entered {shares.rows[0].date} to {shares.rows[-1].date}")
     return " · ".join(held)
+
+
+if not TYPE_CHECKING:
+    __getattr__ = removed(__name__)

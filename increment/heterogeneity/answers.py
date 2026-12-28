@@ -1,6 +1,6 @@
 """What a result by segment says about its segments: do they differ, which two, which to pick.
 
-Section numbers are those of pilot/features/heterogeneity/method.md.
+Section numbers are those of docs/development/methods/heterogeneity.md.
 """
 
 import math

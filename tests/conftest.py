@@ -2,6 +2,11 @@
 
 import os
 import subprocess
+from importlib.util import find_spec
+from pathlib import Path
+
+for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_WORK_TREE"):
+    os.environ.pop(name, None)  # a git hook sets them, and a test's own repository is another one
 
 for limit in (
     "OPENBLAS_NUM_THREADS",
@@ -12,13 +17,23 @@ for limit in (
 ):  # set before NumPy or Polars loads: pytest-xdist supplies the parallelism
     os.environ.setdefault(limit, "1")
 
-import duckdb  # noqa: E402
 import polars as pl  # noqa: E402
 import pytest  # noqa: E402
 
 from increment.cells import Test  # noqa: E402
 
 Test.__test__ = False  # a level and a side, and no test of pytest's
+
+# After an install without extras what runs are the tests of dataframes. That is so where DuckDB has no
+# wheel yet, and it shows that no such analysis needs a package that a bare install does not bring.
+HAS_WAREHOUSE = find_spec("ibis") is not None
+NEEDS_EXTRAS = ("import ibis", "import yaml", "warehouse_support", "mark.tooling")
+EVERY_UNIT = ("test_boundaries.py", "test_old_names.py")  # they also load `incr.warehouse`
+collect_ignore = [
+    file.name
+    for file in ([] if HAS_WAREHOUSE else Path(__file__).parent.glob("test_*.py"))
+    if file.name in EVERY_UNIT or any(word in file.read_text("utf-8") for word in NEEDS_EXTRAS)
+]
 
 # A test that is given a folder, a warehouse or its tables is an integration test, without a mark.
 OUTSIDE = {"tmp_path", "tmp_path_factory", "con", "logs", "pilot", "stored", "store"}
@@ -39,7 +54,8 @@ def tier(request, monkeypatch):
         def refuse(*_, **__):
             pytest.fail("this test opens a warehouse or a process: mark it `integration`")
 
-        monkeypatch.setattr(duckdb, "connect", refuse)
+        if HAS_WAREHOUSE:
+            monkeypatch.setattr("duckdb.connect", refuse)
         monkeypatch.setattr(subprocess.Popen, "__init__", refuse)
 
 

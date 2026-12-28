@@ -2,7 +2,7 @@
 
 What comes back is read as a table in memory is (`panel.read_panel`), so both are checked by the
 same rules and in the same words. Section numbers are those of
-pilot/features/sb_warehouse/method.md.
+docs/development/methods/sb_warehouse.md.
 """
 
 from collections.abc import Sequence

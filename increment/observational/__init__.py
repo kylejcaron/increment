@@ -1,5 +1,5 @@
 """Comparisons that were not randomized: units chose their arm, and declared covariates are to
-explain the choice. Section numbers are those of pilot/features/observational/method.md.
+explain the choice. Section numbers are those of docs/development/methods/observational.md.
 """
 
 from collections.abc import Callable

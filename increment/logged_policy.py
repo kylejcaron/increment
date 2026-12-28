@@ -1,7 +1,7 @@
 """Which of two policies would have earned more, from decisions logged under a third, fixed one.
 
 Every decision is weighted by how much likelier a policy makes the unit's actions so far than the
-logging policy did. Section numbers are those of pilot/features/logged_policy/method.md.
+logging policy did. Section numbers are those of docs/development/methods/logged_policy.md.
 """
 
 import math

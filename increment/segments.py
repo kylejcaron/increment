@@ -2,7 +2,7 @@
 
 A segment is one value of one column. Its rows are the plain comparison of its own units, so no
 estimator knows of segments, and their family is the plan's. Section numbers are those of
-pilot/features/segments/method.md.
+docs/development/methods/segments.md.
 """
 
 from collections import defaultdict

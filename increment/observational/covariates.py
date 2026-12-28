@@ -1,6 +1,6 @@
 """The covariates that are to explain who chose which arm, as the columns a model is fitted on.
 
-Section numbers are those of pilot/features/observational/method.md.
+Section numbers are those of docs/development/methods/observational.md.
 """
 
 from collections.abc import Mapping, Sequence

@@ -3,7 +3,7 @@
 The gap between treatment's value and (1 + lift) times control's is compared with a boundary that a
 running mean of independent units crosses, at any number of units, with chance at most the level; so
 the lifts whose gap stays inside it are a confidence set at every look. It is an approximation that
-improves with units. Section numbers are those of pilot/features/sequential/method.md.
+improves with units. Section numbers are those of docs/development/methods/sequential.md.
 """
 
 import math

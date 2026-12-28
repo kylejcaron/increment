@@ -1,7 +1,7 @@
 """What the whole site would have gained had an arm gone to every enrolled unit.
 
 The gain is the effect per unit times the enrolled units, and its share is of what the site would
-have had with nobody treated. Section numbers are those of pilot/features/sitewide/method.md.
+have had with nobody treated. Section numbers are those of docs/development/methods/sitewide.md.
 """
 
 import math

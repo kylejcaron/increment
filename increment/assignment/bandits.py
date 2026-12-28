@@ -1,6 +1,6 @@
 """Traffic weights from results so far (§2.3, §2.4, §3).
 
-Section numbers are those of pilot/features/assignment/method.md.
+Section numbers are those of docs/development/methods/assignment.md.
 """
 
 import json

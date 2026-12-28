@@ -1,6 +1,6 @@
 """The units a question is about, read from the user's table, and how they are split.
 
-Section numbers are those of pilot/features/cate_targeting/method.md.
+Section numbers are those of docs/development/methods/cate_targeting.md.
 """
 
 import warnings

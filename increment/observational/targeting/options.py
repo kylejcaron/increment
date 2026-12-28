@@ -1,6 +1,6 @@
 """The options of a call, checked before any data is read.
 
-Section numbers are those of pilot/features/cate_targeting/method.md.
+Section numbers are those of docs/development/methods/cate_targeting.md.
 """
 
 from collections.abc import Mapping, Sequence

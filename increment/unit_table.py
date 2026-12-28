@@ -1,6 +1,6 @@
 """A table that was read and found fit, one row per unit, and the sums of its groups of units.
 
-Section numbers are those of pilot/features/plain/method.md.
+Section numbers are those of docs/development/methods/plain.md.
 """
 
 import math

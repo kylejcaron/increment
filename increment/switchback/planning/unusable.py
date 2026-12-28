@@ -1,6 +1,6 @@
 """The chance that a schedule, once drawn, could not be analysed.
 
-Only the design enters, never an outcome. Section numbers are those of pilot/features/sbplan/method.md.
+Only the design enters, never an outcome. Section numbers are those of docs/development/methods/sbplan.md.
 """
 
 import math

@@ -2,7 +2,7 @@
 
 A weight stands for all units like the one that has it, whichever arm those chose; a model of the
 outcome takes off what the covariates predict. Section numbers are those of
-pilot/features/observational/method.md.
+docs/development/methods/observational.md.
 """
 
 import math
@@ -154,7 +154,7 @@ def _compared(
         told.left_out(cohort, inside, whose)
         cohort, gated, p = cohort.rows(inside), gated.rows(inside), p[inside]
         outcome = {a: one[inside] for a, one in outcome.items()}
-        # The correction for having fitted the chances is for all units only, as today (§2.1).
+        # The correction for having fitted the chances is for all units only (§2.1).
         q, models = q[inside], []
     weights = [(cohort.arm == a) / p[:, a] for a in range(len(cohort.arms))]
     treatments = range(1, len(cohort.arms))

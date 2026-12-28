@@ -2,7 +2,7 @@
 
 The row's estimate is taken as Normal around the true effect, with its error as known. Updated by
 that, every prior here is a mixture of Normal distributions, so one class answers every question.
-Section numbers are those of pilot/features/bayes/method.md.
+Section numbers are those of docs/development/methods/bayes.md.
 """
 
 import math

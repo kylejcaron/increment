@@ -2,7 +2,7 @@
 
 Each arm has its own intercept and all share the slopes. Errors are HC2 and count the fitted slopes
 and the fitted common mean of the covariates; degrees of freedom are Bell and McCaffrey's. Section
-numbers are those of pilot/features/cuped/method.md.
+numbers are those of docs/development/methods/cuped.md.
 """
 
 import math

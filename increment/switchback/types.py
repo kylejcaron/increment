@@ -1,7 +1,7 @@
 """What the switchback modules pass to each other.
 
 A table becomes a Panel, one metric and arm of it a SwitchbackEstimate, a test of that a row.
-Section numbers in this folder are those of pilot/switchback-method.md.
+Section numbers in this folder are those of docs/development/methods/switchback.md.
 """
 
 from collections.abc import Mapping

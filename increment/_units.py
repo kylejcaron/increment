@@ -71,7 +71,7 @@ VOCABULARIES = (
 # Names at the top level of `incr` that a unit defines -> their module, loaded at first use.
 NAMES = {"Exposures": "increment.warehouse.exposures", "Store": "increment.store"}
 
-# What such a module may define, with the parameters it is called with. Each returns what CORE.md
+# What such a module may define, with the parameters it is called with. Each returns what core.md
 # says; the types are in cells.py, and those of sizing in planning.py.
 # Beside these, `unfilled`: the names of the default columns that a leading unit never fills.
 FUNCTIONS: dict[str, tuple[str, ...]] = {

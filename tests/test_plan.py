@@ -279,7 +279,7 @@ def test_a_secondary_that_cannot_be_judged_refuses_the_selection_and_the_route_w
 
 
 def test_constant_clusters_are_refused_with_a_margin_in_units_and_never_selected_without():
-    """Nothing gives such a margin a p-value, as today; without one the member only counts."""
+    """Nothing gives such a margin a p-value; without one the member only counts."""
     key, constant = Key("a", "t"), {"clusters": (9, 9), "reason": "zero_relative_variance"}
     cells = [Cell(key, lambda _: Row(key=key, method="z", diff=Effect(1.0), **constant))]
     cells += [cell("b", 9.0)]

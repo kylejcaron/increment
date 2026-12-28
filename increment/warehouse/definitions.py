@@ -1,7 +1,7 @@
 """Experiments defined in YAML: their files checked as a whole, then an `Exposures` and a `Spec`.
 
 The files name facts (events of one kind in a source, with their value), exposures, metrics and
-experiments. Section numbers are those of pilot/features/warehouse_defs/method.md.
+experiments. Section numbers are those of docs/development/methods/warehouse_defs.md.
 """
 
 from collections.abc import Iterable, Mapping

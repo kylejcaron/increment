@@ -1,9 +1,9 @@
-"""Import boundaries of the rebuilt package, read from the source without importing it.
+"""Import boundaries of the package, read from the source without importing it.
 
-Nothing under ``incr/`` imports today's package. A unit is a folder of ``incr/`` or a file that
-``_units.py`` names; every other file is the core. A unit imports, of ``incr``, only the core and
-itself; the core imports no unit but through the tables of ``_units.py``, which are loaded here. The
-package loads its own public names when they are first used.
+A unit is a folder of ``increment/`` or a file that ``_units.py`` names; every other file is the
+core. A unit imports, of ``increment``, only the core and itself; the core imports no unit
+but through the tables of ``_units.py``, which are loaded here. The package loads its own
+public names when they are first used.
 """
 
 import ast
@@ -50,7 +50,7 @@ def imported(path: Path) -> set[str]:
 
 @cache
 def imports() -> list[tuple[str, str, list[str]]]:
-    """Every import under ``incr/``: the file, the unit or core module it is in, and the path."""
+    """Every import under ``increment/``: the file, the unit or core module it is in, and the path."""
     return [
         (str(path.relative_to(INCR)), path.relative_to(INCR).parts[0].removesuffix(".py"), parts)
         for path in sorted(INCR.rglob("*.py"))
@@ -117,7 +117,7 @@ def test_importing_the_package_is_light_and_loads_no_unit():
         [sys.executable, "-c", code], cwd=INCR.parent, capture_output=True, text=True, check=True
     )
     loaded = ran.stdout.split()
-    units = tuple(f"increment.{unit}" for unit in UNITS)
+    units = ("increment._moved", *(f"increment.{unit}" for unit in UNITS))
     unwanted = [m for m in loaded if m.split(".")[0] in HEAVY or m in units]
     assert "increment" in loaded and not unwanted, unwanted
 

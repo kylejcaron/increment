@@ -1,6 +1,6 @@
 """Who is compared: the units of a comparison, and what must hold of them for an answer.
 
-Section numbers are those of pilot/features/observational/method.md.
+Section numbers are those of docs/development/methods/observational.md.
 """
 
 from collections.abc import Sequence

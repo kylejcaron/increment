@@ -1,8 +1,8 @@
 """The plain comparison: from two arms' moments to a cell whose cut gives a mean's, a ratio's or a
-conversion's row. Section numbers are those of pilot/features/plain/method.md.
+conversion's row. Section numbers are those of docs/development/methods/plain.md.
 
 `cells` serves a whole reading, `compare` any two arms, both with or without one numeric covariate;
-"cuped" before a section means pilot/features/cuped/method.md. The pieces other units call on their
+"cuped" before a section means docs/development/methods/cuped.md. The pieces other units call on their
 own moments are `mean_of`, `ratio_of`, `per_unit`, `slope`, `error_of` and `balance_note`; one
 with an estimate of its own makes the same rows by `fault`, `apart`, `unavailable`, `unit_row` and,
 where the arms' values share an error, `joint_row`.
@@ -148,7 +148,7 @@ def fault(key: Key, kind: str, control: Moments | None, treatment: Moments | Non
         return "no_units"
     least, most = sorted((control.n, treatment.n))
     if not least:
-        # By segment, today reads the single value first: that cell leaves the family (segments 3.2).
+        # By segment, a single value is read first: that cell leaves the family (segments 3.2).
         lone = key.segment is not None and kind != "conversion" and most == 1
         return "too_few_units" if lone else "no_values"
     if least < 2:
@@ -315,7 +315,7 @@ def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Ro
         lift = Effect(point, log.se, log.df, *ends, test.confidence(*ends, spent))
     known = replace(known, lift=lift, diff=difference, reason=reason)
     if log is None and not on_diff:
-        # There is no lift to hold a relative margin against: today's p-value of 1, no verdict.
+        # There is no lift to hold a relative margin against: a p-value of 1, no verdict.
         return replace(known, scale="diff", p_value=1.0)
     if on_diff:
         scale, shown, tested, null = "diff", difference, diff, test.null
@@ -417,7 +417,9 @@ def joint_row(
     clustered = known.clusters is not None
     spent = test.spent(clustered=clustered)
     lift, reason, pieces = None, "nonpositive_mean", None
-    if base > 0:  # else a lift's sign would contradict the arms' values: a ruling of CORE.md
+    if (
+        base > 0
+    ):  # else a lift's sign would contradict the arms' values: see docs/development/core.md
         at = change / base
         size = root(var_change) or 0.0, root(at * at * var_base) or 0.0
         if var_change - 2 * at * cov + at * at * var_base > leftover(sum(map(Fraction, size)), 0):
@@ -425,7 +427,7 @@ def joint_row(
         lift, reason = _joint_lift(as_float(at), df, pieces, spent, test)
     if lift is None or test.scale == "diff":
         row = unit_row(replace(known, method=on_diff, reason=reason), None, diff, test)
-        if clustered and test.scale == "diff":  # today such a row has no p-value (defect 17)
+        if clustered and test.scale == "diff":  # such a row shows no p-value
             return replace(row, lift=lift, p_value=None, reason=reason or "interval_only")
         return replace(row, lift=lift, reason=row.reason or known.reason if lift else reason)
     row = replace(known, lift=lift, diff=_effect(diff, spent), reason=reason or known.reason)
@@ -563,7 +565,7 @@ def _denominator_fault(control: Moments, treatment: Moments) -> str | None:
 def denominator_error(moments: Moments) -> float:
     """The relative standard error of the mean denominator."""
     n = moments.n
-    # Root by root, as today: at exactly the limit of IMPRECISE the last digit decides.
+    # Root by root: at exactly the limit of IMPRECISE the last digit decides.
     root_sum = math.sqrt(covariance(moments, 1, 1) * (n - 1))
     return root_sum / math.sqrt(n) / math.sqrt(n - 1) / mean(moments, 1)
 

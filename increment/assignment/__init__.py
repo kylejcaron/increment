@@ -3,7 +3,7 @@ a service that hands out arms starts at once; `bandit_weights` loads them when i
 
 The configuration and the records are the published format the JavaScript SDK reads: shares are
 whole basis points, 10,000 to the whole. Section numbers are those of
-pilot/features/assignment/method.md.
+docs/development/methods/assignment.md.
 """
 
 import re
@@ -14,7 +14,7 @@ from hashlib import sha256
 from itertools import count
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from increment.errors import hidden, refuse
+from increment.errors import hidden, refuse, removed
 
 if TYPE_CHECKING:
     from increment.assignment.bandits import BanditWeights as BanditWeights
@@ -349,7 +349,7 @@ if not TYPE_CHECKING:
     def __getattr__(name: str) -> object:
         """`bandit_weights` and what it returns, loaded at first use."""
         if name not in ("BanditWeights", "bandit_weights"):
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+            removed(__name__)(name)
         from increment.assignment import bandits
 
         return getattr(bandits, name)

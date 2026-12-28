@@ -1,0 +1,86 @@
+"""Code and files of 0.1: what they are told, as the package has kept its name and not its calls."""
+
+import re
+from importlib import import_module
+from operator import attrgetter
+from pathlib import Path
+
+import pytest
+
+import increment as incr
+
+STAY = 'pip install "increment<0.2"'
+LINES = {  # what people wrote -> the call they are told
+    "increment.from_frame(df)": "incr.analyze(",
+    "increment.run": "incr.analyze(",
+    "from increment import from_frame, run, MetricSpec": "incr.analyze(",
+    "from increment import MetricSpec": "incr.mean(",
+    "from increment import estimators": "incr.Baseline",
+    "from increment.power import required_sample_size": "incr.sample_size",
+    "from increment.estimators import Baseline": "incr.Baseline",
+    "import increment.workflows": "incr.health.check",
+    "import increment.tables; increment.tables.readout_table": "print(result)",
+    "from increment.store import ParquetResultsStore": "incr.Store(",
+    "from increment.errors import InvalidRequestError": "incr.InvalidArgument",
+    "from increment.assignment import compile_allocation": "incr.assignment.compile(",
+    "from increment.dashboard import dashboard_html": "incr.dashboard.html(",
+}
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_a_line_of_0_1_is_told_the_new_call(line):
+    with pytest.raises((ImportError, AttributeError)) as told:
+        exec(f"import increment\n{line}", {})
+    assert LINES[line] in str(told.value) and STAY in str(told.value)
+
+
+def test_a_name_nobody_ever_had_is_an_ordinary_mistake():
+    for name in ("from_frme", "power_curve"):
+        with pytest.raises(AttributeError) as told:
+            getattr(incr, name)
+        assert STAY not in str(told.value)
+    with pytest.raises(ModuleNotFoundError):
+        import_module("increment.estimator")
+
+
+def test_asking_whether_a_name_is_there_gets_an_answer():
+    assert callable(incr.power) and not hasattr(incr, "from_frame")
+    assert "power" in dir(incr) and "from_frame" not in dir(incr)
+
+
+def test_every_call_that_is_named_exists():
+    from increment import _moved
+
+    named = {
+        call for text in _moved.NOW.values() for call in re.findall(r"\bincr\.([\w.]+\w)", text)
+    }
+    assert named and all(attrgetter(call)(incr) for call in named)
+    assert (Path(__file__).parents[1] / "docs" / "moving.md").exists()
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        b"PAR1 increment.run_manifest.v2 \xff PAR1",
+        b"PAR1 increment.moments_format \xff PAR1",
+        b'{"kind":"increment.readout","schema_version":2}',
+        b'{"version":2,"registration_id":"a","parent_id":null,"prefix_id":"b"}',
+        b'{"schema_version":1,"experiment_id":"a","source_refs":[]}',
+    ],
+    ids=["run", "totals", "rows", "look", "experiment"],
+)
+def test_a_file_of_0_1_is_told_from_any_other(written, tmp_path):
+    path = tmp_path / "saved"
+    path.write_bytes(written)
+    with pytest.raises(incr.StaleArtifact) as told:
+        incr.load(path)
+    assert STAY in str(told.value)
+
+
+def test_a_folder_of_runs_of_0_1_is_not_an_empty_store(tmp_path):
+    (tmp_path / "notes.parquet").touch()
+    assert incr.Store(tmp_path).runs().shape[0] == 0
+    (tmp_path / f"{'7de9fbc8' * 8}.parquet").touch()
+    with pytest.raises(incr.StaleArtifact) as told:
+        incr.Store(tmp_path)
+    assert told.value.field == "place" and STAY in str(told.value)

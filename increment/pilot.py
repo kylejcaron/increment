@@ -1,7 +1,7 @@
 """A baseline read from past units, or from the control arm of an earlier experiment.
 
 `fields_of` gives what `planning.Baseline.from_data` is made of, and `Pilot` what it rests on.
-Section numbers are those of pilot/features/planning/method.md.
+Section numbers are those of docs/development/methods/planning.md.
 """
 
 import math

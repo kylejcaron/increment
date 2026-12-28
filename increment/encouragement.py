@@ -4,7 +4,7 @@ Three effects per treatment arm: of assignment on each metric, which is the plai
 (`itt`); of assignment on uptake; and of taking up, on the people the encouragement moved to do so
 (`late`), the first divided by the second. That last one holds if encouragement works through uptake
 alone, which `exclusion=` states, and discourages nobody. Section numbers are those of
-pilot/features/encouragement/method.md.
+docs/development/methods/encouragement.md.
 """
 
 import math

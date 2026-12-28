@@ -1,6 +1,6 @@
 """What a set of definition files holds, by name, and whether it fits together.
 
-Section numbers are those of pilot/features/warehouse_defs/method.md.
+Section numbers are those of docs/development/methods/warehouse_defs.md.
 """
 
 import math

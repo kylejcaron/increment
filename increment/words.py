@@ -5,7 +5,7 @@ from difflib import get_close_matches
 from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
 
-# The words a result is printed and read with. The table in `API.md` has the same sentences.
+# The words a result is printed and read with. The table in docs/api.md has the same sentences.
 _TABLE = {
     ("metric",): "what was measured, by the name the metric has in the call",
     ("segment",): "the units the row is about: those with this value in the column of by=",

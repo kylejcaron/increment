@@ -1,7 +1,7 @@
 """Is the data behind an experiment in order: the arms' sizes, day by day too, and a trigger's.
 
 The test that holds however often it is looked at is `sample_ratio.py`'s; here are the places it is
-asked from besides an analysis. Section numbers are those of pilot/features/srm_health/method.md.
+asked from besides an analysis. Section numbers are those of docs/development/methods/srm_health.md.
 """
 
 import math

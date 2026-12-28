@@ -3,7 +3,8 @@ that is likely enough.
 
 A plan compares the logarithms of two arms' means. The estimate is Normal around the true log ratio,
 or Student over clusters. An increase multiplies the spread of a mean too, and a decrease leaves it,
-whichever needs more units; a rate has the variance of its own value. Section numbers are those of pilot/features/planning/method.md.
+whichever needs more units; a rate has the variance of its own value. Section numbers are those of
+docs/development/methods/planning.md.
 """
 
 import math
