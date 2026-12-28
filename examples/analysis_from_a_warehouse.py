@@ -5,516 +5,362 @@ app = marimo.App(width="medium")
 
 
 @app.cell
-def imports():
+def _():
+    import tempfile
     from pathlib import Path
 
+    import altair as alt
     import ibis
+    import incr
     import marimo as mo
-    import pyarrow.parquet as pq
+    import polars as pl
+    from realistic_demo.generate import generate
 
-    import increment
-    from increment.query import summary_sql
-    from increment.tables import estimates_to_readout, readout_table
-    from increment.workflows import experiment_definition, export_moments, srm
-
-    DEFINITIONS = "examples/realistic_demo/definitions/"
-    EXPERIMENT = "checkout_redesign"
-    MOMENTS_PARQUET = Path.cwd() / "increment_moments.parquet"
-    WAREHOUSE = Path("examples/realistic_demo/warehouse")
-    return (
-        DEFINITIONS,
-        EXPERIMENT,
-        MOMENTS_PARQUET,
-        Path,
-        WAREHOUSE,
-        estimates_to_readout,
-        experiment_definition,
-        export_moments,
-        ibis,
-        increment,
-        mo,
-        pq,
-        readout_table,
-        srm,
-        summary_sql,
-    )
-
-
-@app.cell(hide_code=True)
-def _():
-    # Register Markdown list preprocessors below superfences so fenced YAML is
-    # protected before marimo's indentation passes inspect list-like lines.
-    # Re-registering by name replaces the existing entries and is idempotent.
-    import marimo._output.md as _md_internals
-
-    _md, _md_lock = _md_internals._get_markdown()
-    _md.preprocessors.register(_md.preprocessors["flexible_indent"], "flexible_indent", 24)
-    _md.preprocessors.register(
-        _md.preprocessors["breakless_lists_preproc"], "breakless_lists_preproc", 23
-    )
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    # Analyzing an Experiment From a Warehouse
-
-    In this example, we look at a realistic checkout redesign A/B test and walk through measuring it.
-
-    The experiment has one primary metric, two secondary metrics, and two
-    guardrails. The data lives in a normalized warehouse, so this starts in
-    the same place a production analysis would: with definitions for the
-    experiment, metrics, exposures, facts, and dimensions.
-    """)
-    return
+    return Path, alt, generate, ibis, incr, mo, pl, tempfile
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Looking at the semantic layer
+    # Analyze an experiment where the data is: in the warehouse
 
-    We use YAML as the source of truth for where data comes from and how the
-    experiment should be analyzed. The full set of definitions is below:
+    A shop tested a one-page checkout against its old one. Its warehouse has a table
+    of who saw which checkout, and tables of what shoppers did afterwards. You say
+    which table is which and what to measure; `incr` sends one query, and only totals
+    come back.
+
+    DuckDB plays the warehouse here. The tables are [Ibis](https://ibis-project.org)
+    tables, so for PostgreSQL only the connection is another.
     """)
     return
 
 
 @app.cell
-def _(DEFINITIONS, Path, mo):
-    def _preview(fname):
-        _yaml_text = (Path(DEFINITIONS) / fname).read_text()
-        return mo.md(f"```yaml\n{_yaml_text}\n```")
+def _(Path, generate, ibis, tempfile):
+    # Simulated: four tables as Parquet files. Yours are already there.
+    folder = Path(tempfile.mkdtemp())
+    generate(folder, partitions=2, users_per_partition=2000, seed=42)
 
-    mo.accordion(
-        {
-            "Experiments": _preview("experiments.yaml"),
-            "Exposures": _preview("exposures.yaml"),
-            "Fact Sources": _preview("fact_sources.yaml"),
-            "Dim Sources": _preview("dim_sources.yaml"),
-            "Metrics": _preview("metrics.yaml"),
-        }
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Connecting to a warehouse
-
-    DuckDB stands in for a production warehouse here. The semantic layer emits
-    SQL through ibis, so the analysis code stays the same when the connection
-    points at another supported backend.
-    """)
-    return
-
-
-@app.cell
-def _(ibis, mo):
-    # Instantiate a local warehouse connection.
     con = ibis.duckdb.connect()
-
-    mo.show_code(position="above")
+    for _name in ("dim_user", "fact_assignment", "fact_exposure", "fact_orders", "events"):
+        con.read_parquet(folder / _name / "**/*.parquet", table_name=_name)
     return (con,)
 
 
 @app.cell(hide_code=True)
-def _(WAREHOUSE):
-    # The warehouse is generated, never committed. Regenerate it when it is
-    # missing or was produced by older generator semantics.
-    import importlib.util as _importlib_util
-    import json as _json
-
-    _spec = _importlib_util.spec_from_file_location(
-        "_demo_generate", "examples/realistic_demo/generate.py"
-    )
-    _generate_mod = _importlib_util.module_from_spec(_spec)
-    _spec.loader.exec_module(_generate_mod)
-
-    _manifest_path = WAREHOUSE / "manifest.json"
-    warehouse_manifest = (
-        _json.loads(_manifest_path.read_text()) if _manifest_path.is_file() else None
-    )
-    if (
-        warehouse_manifest is None
-        or warehouse_manifest.get("generator_version") != _generate_mod.GENERATOR_VERSION
-    ):
-        WAREHOUSE.mkdir(parents=True, exist_ok=True)
-        _row_counts = _generate_mod.generate(
-            WAREHOUSE, partitions=2, users_per_partition=2000, seed=42
-        )
-        warehouse_manifest = _generate_mod.warehouse_manifest(
-            partitions=2,
-            users_per_partition=2000,
-            seed=42,
-            row_counts=_row_counts,
-        )
-        _manifest_path.write_text(_json.dumps(warehouse_manifest, indent=2) + "\n")
-
-    # This sentinel makes the file dependency explicit in marimo's DAG.
-    warehouse_ready = WAREHOUSE
-    return warehouse_manifest, warehouse_ready
-
-
-@app.cell(hide_code=True)
-def _(mo, warehouse_manifest):
-    warehouse_summary = (
-        f"The fixture contains {warehouse_manifest['partitions']} parquet "
-        f"partitions with {warehouse_manifest['users_per_partition']:,} "
-        "assigned users each.\n\n"
-        "| Warehouse relation | Rows |\n"
-        "|---|---:|\n"
-        + "\n".join(
-            f"| `{table}` | {count:,} |"
-            for table, count in warehouse_manifest["row_counts"].items()
-        )
-    )
-    mo.md(warehouse_summary)
-    return
-
-
-@app.cell
-def _(
-    DEFINITIONS,
-    EXPERIMENT,
-    con,
-    experiment_definition,
-    increment,
-    mo,
-    warehouse_ready,
-):
-    assert (warehouse_ready / "manifest.json").exists(), (
-        "warehouse missing; run the generation cell above first"
-    )
-    experiment, reader = increment.from_definitions(
-        DEFINITIONS, con, experiment_name=EXPERIMENT, store="always"
-    )
-    definition = experiment_definition(experiment, reader)
-
-    mo.show_code(position="above")
-    return definition, experiment, reader
-
-
-@app.cell(hide_code=True)
-def _(definition, mo):
-    roles = definition.plan.role_names()
-    primary = next(name for name, role in roles.items() if role == "primary")
-    secondaries = [name for name, role in roles.items() if role == "secondary"]
-    guardrails = [name for name, role in roles.items() if role == "guardrail"]
-    breakouts = [breakout.property for breakout in definition.breakouts]
-    _inference = (
-        definition.plan.inference.kind
-        if definition.plan.inference is not None
-        else "method-selected fixed"
-    )
-
-    mo.md(
-        f"""
-        ## Experiment: {definition.name.replace("_", " ").title()}
-
-        {definition.description}
-
-        | | |
-        |---|---|
-        | Window | {definition.start:%b %d, %Y} to {definition.end:%b %d, %Y} |
-        | Unit | `{definition.unit}` |
-        | Control | `{definition.control_group}` |
-        | Primary | `{primary}` |
-        | Secondaries | {", ".join(f"`{name}`" for name in secondaries)} |
-        | Guardrails | {", ".join(f"`{name}`" for name in guardrails)} |
-        | Breakouts | {", ".join(f"`{name}`" for name in breakouts)} |
-        | Inference | `{_inference}` |
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Inspecting the SQL
+    ## The tables
 
-    The public SQL preview shows the warehouse reduction before it
-    runs. Each metric produces the same small per-arm moments shape
-    consumed by the estimator.
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(experiment, mo, reader, summary_sql):
-    conversion_sql = summary_sql(experiment, reader)["conversion_rate"]
-    mo.show_code(position="above")
-    return (conversion_sql,)
-
-
-@app.cell(hide_code=True)
-def _(conversion_sql, mo):
-    mo.accordion({"SQL for the conversion_rate summary": mo.md(f"```sql\n{conversion_sql}\n```")})
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Checking the allocation
-
-    The generator assigns users 50/50. Reaching checkout is independent of
-    treatment in this fixture, so the enrolled population remains valid
-    for a sample-ratio check.
-    """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(experiment, mo, reader, srm):
-    # The realistic generator uses independent 50/50 assignment; declare the anytime-valid check.
-    srm_result = srm(
-        experiment, reader, expected={"control": 0.5, "treatment": 0.5}, inference="always_valid"
-    )
-
-    mo.show_code(position="above")
-    return (srm_result,)
-
-
-@app.cell(hide_code=True)
-def _(mo, srm_result):
-    srm_status = "SRM detected" if srm_result.is_srm else "No SRM detected"
-    mo.md(
-        f"""
-        **{srm_status}.**
-
-        | Arm | Enrolled units |
-        |---|---:|
-        | control | {srm_result.observed["control"]:,} |
-        | treatment | {srm_result.observed["treatment"]:,} |
-        """
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Running the analysis
-
-    One call runs every metric named in the experiment plan. The plan also
-    supplies metric roles, fixed-horizon inference, and the multiplicity policy
-    used by downstream views.
-
-    With `store="always"`, each readout builds fresh materialized tables.
-    Metrics share those tables within the call; later headline, breakout,
-    and monitoring calls rebuild them to pick up warehouse corrections.
+    **Who saw which checkout, and when.** One row per shopper, with the country to
+    split by later:
     """)
     return
 
 
 @app.cell
-def _(experiment, increment, mo, reader):
-    # This readout materializes once for all declared metrics.
-    estimates = increment.run(experiment, reader).readout()
+def _(con):
+    assigned = con.table("fact_assignment").filter(lambda t: t.experiment_id == "checkout_redesign")
+    seen = (
+        con.table("fact_exposure")
+        .join(assigned, ["user_id", "experiment_id"])
+        .join(con.table("dim_user"), "user_id")
+        .select("user_id", "variant", "country", "exposed_at")
+    )
+    seen.order_by("exposed_at").head(3).to_polars()
+    return (seen,)
 
-    mo.show_code(position="above")
-    return (estimates,)
 
-
-@app.cell
-def _(estimates, mo):
-    mo.show_code(estimates.to_frame(columns="summary", backend="pandas"), position="above")
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **What shoppers did.** One row per event, each with a time. Refunded orders are
+    filtered out before they are counted:
+    """)
     return
 
 
 @app.cell
-def _(estimates, estimates_to_readout, readout_table):
-    headline_table = readout_table(
-        estimates_to_readout(estimates),
-        title="Checkout Redesign: Headline Readout",
-        subtitle="All 5 declared metrics, assigned population, fixed-horizon intervals",
+def _(con, incr):
+    completed = con.table("fact_orders").filter(lambda t: t.status == "completed")
+    web = con.table("events")
+
+    orders = incr.measure.Events(completed, time="ordered_at")
+    visits = incr.measure.Events(web.filter(web.event_name == "page_view"), time="event_ts")
+    loads = incr.measure.Events(
+        web.filter(web.event_name == "page_load", web.page == "/checkout"), time="event_ts"
     )
-    headline_table
+    completed.select("order_id", "user_id", "ordered_at", "total_amount").head(3).to_polars()
+    return loads, orders, visits
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## From events to one value per shopper
+
+    Each measure turns events into one number per shopper. `days=14` counts the day
+    the shopper first saw the checkout and the 13 after it, so everybody gets the same
+    time, whenever they came. `band=(7, 14)` asks whether they came back on any of
+    days 7 to 13.
+    """)
+    return
+
+
+@app.cell
+def _(incr, loads, orders, seen, visits):
+    shoppers = incr.Exposures(
+        seen,
+        unit="user_id",
+        arm="variant",
+        exposed="exposed_at",
+        start="2025-01-15",  # shoppers who came on these days
+        end="2025-01-21",
+        observed_through="2025-02-14",  # the last day the events are complete
+        measures={
+            "ordered": incr.measure.occurred(orders, days=14),
+            "revenue": incr.measure.total(orders, "total_amount", days=14),
+            "orders": incr.measure.count(orders, days=14),
+            "came_back": incr.measure.occurred(visits, band=(7, 14)),
+            "load_ms": incr.measure.total(loads, "load_time_ms", days=14),
+            "loads": incr.measure.count(loads, days=14),
+        },
+    )
+    return (shoppers,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## What has to be true to ship it
+
+    Write this down before the test starts.
+
+    - The **primary** metric has to improve: more shoppers place an order.
+    - A **guardrail** must not get worse by more than its margin: at most 2% fewer
+      shoppers come back, and the page loads at most 5% slower.
+    - A **secondary** metric informs and decides nothing.
+    """)
+    return
+
+
+@app.cell
+def _(incr):
+    plan = incr.Spec(
+        control="control",
+        design=incr.Randomized(allocation={"control": 0.5, "treatment": 0.5}),
+        metrics=[
+            incr.conversion("ordered", role="primary", better="higher"),
+            incr.conversion("came_back", role="guardrail", better="higher", margin_lift=0.02),
+            incr.ratio(
+                "load_ms",
+                "loads",
+                name="load_time",
+                role="guardrail",
+                better="lower",
+                margin_lift=0.05,
+            ),
+            incr.mean("revenue", role="secondary", better="higher"),
+            incr.ratio("revenue", "orders", name="order_value", role="secondary", better="higher"),
+        ],
+    )
+    return (plan,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Is the data in order?
+
+    Look before you read any outcome. `consistent` means that nothing is shown to be
+    wrong: the arms have the sizes that were planned, and nobody is in both.
+    """)
+    return
+
+
+@app.cell
+def _(incr, plan, shoppers):
+    incr.health.check(shoppers, plan)
     return
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Exploring the data with breakouts
-
-    We can break the result out by segment or follow it over time. Both views
-    are useful, but they also create more chances to read noise as signal. The
-    experiment plan supplies the correction for the declared breakout views.
+    ## The result
     """)
     return
 
 
 @app.cell
-def _(estimates_to_readout, experiment, increment, mo, reader, readout_table):
-    # A breakout cannot test a guardrail's margin, so the view reads the metric it shows.
-    breakout_scope = increment.View.breakout(())
-    breakout_estimates = increment.run(
-        experiment.with_views(breakout_scope),
-        reader,
-        views=(breakout_scope,),
-        metrics=["conversion_rate"],
-    ).readout(breakout_scope)
-    country_breakout_estimates = [
-        estimate
-        for estimate in breakout_estimates
-        if estimate.metric == "conversion_rate" and estimate.dimension == "country"
-    ]
-
-    breakout_table = readout_table(
-        estimates_to_readout(country_breakout_estimates),
-        title="Checkout Redesign: Breakouts",
-        subtitle="conversion_rate, by country",
-        nest_by="segment",
-    )
-    mo.show_code(breakout_table, position="above")
-    return
-
-
-@app.cell
-def _(
-    estimates,
-    estimates_to_readout,
-    experiment,
-    increment,
-    mo,
-    reader,
-    readout_table,
-):
-    asof_lift_scope = increment.View.asof()
-    daily_estimates = increment.run(
-        experiment.with_views(asof_lift_scope),
-        reader,
-        views=(asof_lift_scope,),
-        metrics=["conversion_rate"],
-    ).readout(asof_lift_scope)
-
-    trend_table = readout_table(
-        estimates_to_readout([e for e in estimates if e.metric == "conversion_rate"]),
-        title="Checkout Redesign: conversion_rate over time",
-        subtitle="Daily lift trajectory",
-        trend=list(daily_estimates),
-    )
-    mo.show_code(trend_table, position="above")
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## Exporting moments for reuse
-
-    `workflows.export_moments()` writes additive moments, not event rows. Each row
-    carries a `moments_format=7` version stamp and the complete compiled
-    decision plan - methods, roles, inference, and view policies travel
-    with the evidence. A second experiment can load that compact cube and
-    reproduce the headline estimates without a warehouse connection;
-    `from_moments` validates the embedded plan and refuses legacy or
-    partial exports, so a rehydrated readout cannot silently decide under
-    a different procedure.
-    """)
-    return
-
-
-@app.cell
-def _(MOMENTS_PARQUET, experiment, export_moments, mo, pq, reader):
-    export_moments(experiment, reader, MOMENTS_PARQUET)
-    exported_moments = pq.read_table(MOMENTS_PARQUET).to_pylist()
-
-    mo.show_code(position="above")
-    return (exported_moments,)
-
-
-@app.cell
-def _(increment):
-    moment_metrics = [
-        increment.MetricSpec(
-            name="conversion_rate",
-            type="conversion",
-            window_days=14,
-            preferred_direction="increase",
-        ),
-        increment.MetricSpec(
-            name="revenue_per_user",
-            window_days=14,
-            preferred_direction="increase",
-        ),
-        increment.MetricSpec(
-            name="average_order_value",
-            type="ratio",
-            numerator="revenue",
-            denominator="orders",
-            window_days=14,
-            preferred_direction="increase",
-        ),
-        increment.MetricSpec(
-            name="d7_retention",
-            type="retention",
-            threshold_days=(7, 14),
-            preferred_direction="increase",
-        ),
-        increment.MetricSpec(
-            name="checkout_latency_ms",
-            type="ratio",
-            numerator="load_time",
-            denominator="events",
-            window_days=14,
-            preferred_direction="decrease",
-        ),
-    ]
-    return (moment_metrics,)
+def _(incr, plan, shoppers):
+    result = incr.analyze(shoppers, plan)
+    result
+    return (result,)
 
 
 @app.cell(hide_code=True)
-def _(definition, exported_moments, increment, mo, moment_metrics):
-    rehydrated_experiment, rehydrated_reader = increment.from_moments(
-        exported_moments,
-        metrics=moment_metrics,
-        control=definition.control_group,
-        experiment_id=definition.name,
-    )
-    rehydrated_estimates = increment.run(rehydrated_experiment, rehydrated_reader).readout()
-    mo.show_code(position="above")
-    return (rehydrated_estimates,)
+def _(mo, result):
+    _ordered = result.row(metric="ordered")
+    _back = result.row(metric="came_back")
+    _load = result.row(metric="load_time")
+    mo.md(f"""
+    - **More shoppers order:** {_ordered.control:.1%} with the old checkout and
+      {_ordered.treatment:.1%} with the new one, a lift of {_ordered.lift:.0%}. The
+      interval says how sure that is: any lift from {_ordered.lift_lower:.0%} to
+      {_ordered.lift_upper:.0%} fits the data.
+    - **Loading is not much slower, if at all:** `no_worse` means that a slowdown of 5%
+      is ruled out; the data allows at most {_load.lift_upper:.1%}.
+    - **Coming back is open.** The estimate is a small gain, but a loss of up to
+      {-_back.lift_lower:.1%} still fits the data, more than the 2% allowed.
+
+    So the decision is `{result.decision.verdict}`. It does not say that the new
+    checkout does harm. It says that one thing you asked for has not been shown.
+    """)
+    return
 
 
-@app.cell
-def _(estimates, estimates_to_readout, readout_table, rehydrated_estimates):
-    warehouse_lifts = {
-        (estimate.metric, estimate.group_id): estimate.lift.value for estimate in estimates
-    }
-    rehydrated_lifts = {
-        (estimate.metric, estimate.group_id): estimate.lift.value
-        for estimate in rehydrated_estimates
-    }
-    assert rehydrated_lifts.keys() == warehouse_lifts.keys()
-    max_lift_difference = max(
-        abs(rehydrated_lifts[key] - value) for key, value in warehouse_lifts.items()
-    )
-    assert max_lift_difference < 1e-12
-
-    rehydrated_table = readout_table(
-        estimates_to_readout(rehydrated_estimates),
-        title="Checkout Redesign: Rehydrated Readout",
-        subtitle="The same five metrics, loaded from additive moments",
-    )
-    rehydrated_table
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **How many shoppers would settle it?** Size the guardrail for the case that nothing
+    changes, `lift=0`, starting from the share that came back in this test:
+    """)
     return
 
 
 @app.cell
+def _(incr, plan, result):
+    came_back = incr.Baseline.conversion(result.row(metric="came_back").control)
+    size = incr.sample_size(came_back, plan, metric="came_back", lift=0.0)
+    size
+    return (size,)
+
+
+@app.cell(hide_code=True)
+def _(mo, result, size):
+    _row = result.row(metric="came_back")
+    _had = _row.n_control + _row.n_treatment
+    mo.md(f"""
+    About {size.n_total:,} shoppers, {size.n_total / _had:.0f} times the {_had:,} of this
+    test. A margin of 2% is a strict one; settle it with the size in mind.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Where to go next
+    ## One query, several views
 
-    The [data model guide](../guides/data-model/) opens up the warehouse and
-    query pipeline. The [dataframe tutorial](analysis_from_a_dataframe.html)
-    shows the same builders and `run` when the input is already one row per unit
-    or a unit-day panel.
+    `summarize` keeps the totals, also by country. What follows reads them and does not
+    go back to the warehouse. The totals can be saved: a small file without a single
+    shopper in it.
+    """)
+    return
+
+
+@app.cell
+def _(Path, incr, plan, shoppers, tempfile):
+    totals = Path(tempfile.mkdtemp()) / "checkout.summary"
+    incr.summarize(shoppers, plan, by=["country"]).save(totals)
+
+    by_country = incr.analyze(
+        incr.load(totals),
+        control="control",
+        by="country",
+        metrics=[incr.conversion("ordered", better="higher")],
+    )
+    by_country
+    return (by_country,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Only one country reads `better`. That does not show that the countries differ; ask
+    for the difference itself:
+    """)
+    return
+
+
+@app.cell
+def _(by_country, incr):
+    differs = incr.heterogeneity.test(by_country)
+    differs.to_frame().filter(scale="lift")[["metric", "segments", "finding", "p_value"]]
+    return (differs,)
+
+
+@app.cell(hide_code=True)
+def _(differs, mo):
+    _p = differs.to_frame().filter(scale="lift")["p_value"][0]
+    mo.md(f"""
+    The test says that they differ (p = {_p:.2f}). Here we know better: the simulation
+    gives every country the same effect, so this is a false alarm. At this threshold one
+    test in twenty raises one. Before you build something for one country, test it again
+    there.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## How it developed
+
+    `trend="cumulative"` gives a row per day, each with everything up to that day. The
+    rows read `monitoring`: they are for watching, not for stopping early.
+    """)
+    return
+
+
+@app.cell
+def _(alt, incr, pl, shoppers):
+    watched = incr.analyze(
+        shoppers, control="control", metrics=[incr.conversion("ordered")], trend="cumulative"
+    ).to_frame()
+
+    _base = alt.Chart(watched.filter(pl.col("date") >= pl.date(2025, 1, 22))).encode(
+        x=alt.X("date:T", title=None, axis=alt.Axis(format="%b %d"))
+    )
+    _band = _base.mark_area(opacity=0.2).encode(
+        y=alt.Y("effect_lower:Q", title="lift in shoppers who order", axis=alt.Axis(format="+%")),
+        y2="effect_upper:Q",
+    )
+    _zero = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(y=alt.datum(0))
+    (_band + _base.mark_line().encode(y="effect:Q") + _zero).properties(width=640, height=260)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The band is the 95% interval; it narrows while shoppers and orders come in, and
+    stands still once everyone's 14 days are over. The first week is left out, because
+    its intervals are too wide to draw.
+
+    ## The query
+
+    `incr.warehouse.sql` returns it as text, without running it.
+    """)
+    return
+
+
+@app.cell
+def _(incr, mo, plan, shoppers):
+    query = incr.warehouse.sql(shoppers, plan)
+    mo.ui.code_editor(query, language="sql", disabled=True, max_height=260)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Next
+
+    - The same experiment with its tables and metrics in YAML files, for a team that
+      shares them: `data_model.py`.
+    - The same result as one page for others to read: `dashboard.py`.
     """)
     return
 

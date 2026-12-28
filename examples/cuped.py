@@ -6,161 +6,156 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import altair as alt
     import ibis
+    import incr
     import marimo as mo
+    import polars as pl
     from _seed import seed_event_log
 
-    import increment
-    from increment.results import LiftEstimate
-    from increment.tables import estimates_to_readout, readout_table
-
-    return (
-        LiftEstimate,
-        estimates_to_readout,
-        ibis,
-        increment,
-        mo,
-        readout_table,
-        seed_event_log,
-    )
+    return alt, ibis, incr, mo, pl, seed_event_log
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # CUPED variance reduction
+    # CUPED: a sharper answer from what you knew before
 
-    CUPED uses pre-exposure activity as a covariate to reduce outcome variance.
-    This notebook runs the same experiment unadjusted and CUPED-adjusted, then
-    compares their estimated variance for each metric and treatment arm.
-    The gain depends on how well each metric's pre-period activity predicts
-    its outcome, not on the displayed interval's width.
+    Heavy users stay heavy users, whichever arm they land in. That makes a metric noisy,
+    and the noise hides the effect. If you know how active each user was *before* the
+    test, you can take that part out. The method is called CUPED, and the column from
+    before is the **covariate**.
 
-    The method is derived in [`docs/guides/cuped.md`](../docs/guides/cuped.md).
+    How much it helps depends on how well the past predicts the metric. Here it helps one
+    metric a lot and another hardly at all.
+
+    ## The data
+
+    4,000 users saw an old or a new onboarding flow, and one table of events holds what they
+    did. The data is made up, and what a user did before and after is linked on purpose.
+
+    - `seconds` is the time spent in the first 7 days, `purchased` is whether the user
+      bought within 14 days.
+    - Each has a partner from the 14 days before the user entered (`pre_days=14`).
     """)
     return
 
 
 @app.cell
-def _(increment, mo):
-    UNADJUSTED = increment.Method(name="unadjusted")
-    CUPED = increment.Method(name="cuped", variance_reduction="cuped")
-    mo.show_code(position="above")
-    return CUPED, UNADJUSTED
-
-
-@app.cell(hide_code=True)
-def _():
-    DEFINITIONS = "examples/definitions/"
-    EXPERIMENT = "new_onboarding_v2"
-    # Put the continuous metric first: it shows the clearest variance reduction.
-    METRIC_ORDER = ("avg_session_duration", "purchase_rate", "d7_retention")
-    return DEFINITIONS, EXPERIMENT, METRIC_ORDER
-
-
-@app.cell(hide_code=True)
-def _(LiftEstimate):
-    def variance_gain(plain: LiftEstimate, adjusted: LiftEstimate) -> float | None:
-        """Estimated variance reduction for the absolute treatment-control difference."""
-        plain_se, adjusted_se = plain.abs_se, adjusted.abs_se
-        if plain_se is None or adjusted_se is None or plain_se <= 0 or adjusted_se < 0:
-            return None
-        return 1 - (adjusted_se / plain_se) ** 2
-
-    return (variance_gain,)
-
-
-@app.cell
-def _(DEFINITIONS, EXPERIMENT, ibis, increment, seed_event_log):
+def _(ibis, incr, seed_event_log):
     con = ibis.duckdb.connect()
-
-    # generate events
     seed_event_log(con, with_pre_period=True)
+    log = con.table("event_log", database="analytics")
 
-    experiment, reader = increment.from_definitions(DEFINITIONS, con, experiment_name=EXPERIMENT)
-    return experiment, reader
-
-
-@app.cell
-def _(CUPED, UNADJUSTED, experiment, increment, mo, reader):
-    # One run computes both methods from the same queried moments.
-    estimates = increment.run(
-        experiment, reader, decision_method=UNADJUSTED, sensitivity_methods=(CUPED,)
-    ).readout()
-    mo.show_code(position="above")
-    return (estimates,)
+    events = incr.measure.Events(log, time="event_at")
+    session, purchase = log.event == "session_end", log.event == "purchase"
+    data = incr.Exposures(
+        log.filter(log.experiment_id == "new_onboarding_v2"),
+        unit="user_id",
+        arm="group_id",
+        exposed="event_at",
+        start="2025-01-15",
+        end="2025-01-31",
+        observed_through="2025-02-13",
+        measures={
+            "seconds": incr.measure.total(events, "duration_s", days=7, where=session),
+            "seconds_before": incr.measure.total(events, "duration_s", pre_days=14, where=session),
+            "purchased": incr.measure.occurred(events, days=14, where=purchase),
+            "purchases_before": incr.measure.count(events, pre_days=14, where=purchase),
+        },
+    )
+    return (data,)
 
 
 @app.cell(hide_code=True)
-def _(estimates):
-    by_method = {(est.metric, est.group_id, est.method): est for est in estimates}
-    arms = sorted({est.group_id for est in estimates})
-    return arms, by_method
-
-
-@app.cell(hide_code=True)
-def _(CUPED, METRIC_ORDER, UNADJUSTED, arms, by_method, mo, variance_gain):
-    precision_comparisons = [
-        (
-            metric,
-            arm,
-            variance_gain(
-                by_method[metric, arm, UNADJUSTED.name],
-                by_method[metric, arm, CUPED.name],
-            ),
-        )
-        for metric in METRIC_ORDER
-        for arm in arms
-    ]
-    comparison_text = "\n".join(
-        f"- `{metric}` / `{arm}`: **{gain:.1%} variance reduction**."
-        if gain is not None
-        else f"- `{metric}` / `{arm}`: variance reduction unavailable."
-        for metric, arm, gain in precision_comparisons
-    )
-
-    mo.md(
-        "## Readout\n\n"
-        "Compare the same absolute treatment-control difference under both methods:\n"
-        "variance reduction = **1 − (CUPED absolute SE / unadjusted absolute SE)²**.\n\n"
-        f"{comparison_text}\n\n"
-        "A negative gain means CUPED increased the estimated variance. A missing "
-        "absolute SE or a zero unadjusted SE makes this comparison unavailable, "
-        "not a zero gain. Relative-lift interval widths are not this variance "
-        "comparison: they also depend on the inference method, confidence level, "
-        "and whether the interval is one-sided."
-    )
-    return
-
-
-@app.cell
-def _(estimates, estimates_to_readout, readout_table):
-    readout_table(
-        estimates_to_readout(estimates),
-        title="Unadjusted vs CUPED",
-        subtitle="Relative lift vs control; sampling confidence intervals, one-sided for guardrails",
-        nest_by="method",
-        show_interval_level=True,
-    )
-    return
-
-
-@app.cell
 def _(mo):
     mo.md(r"""
-    ## Takeaway
+    ## With and without the covariate
 
-    - **Session duration:** pre-period activity strongly predicts this continuous
-      outcome, so CUPED removes a large share of its estimated variance.
-    - **Purchase rate:** the binary purchase outcome retains more unpredictable
-      variation, so its gain is smaller.
-    - **D7 retention:** pre-period page views predict only a little of this
-      binary outcome's variation; its modest variance gain is not a dramatic
-      narrowing of the one-sided guardrail interval.
+    Each metric is asked for twice, the second time with `covariate=`.
+    """)
+    return
 
-    The pre-history signal is synthetic: the seed drives pre- and post-exposure
-    activity with a shared per-user propensity. These gains illustrate
-    metric-specific predictability, not a promise about real experiment data.
+
+@app.cell
+def _(data, incr):
+    plan = incr.Spec(
+        control="control",
+        metrics=[
+            incr.mean("seconds"),
+            incr.mean("seconds", covariate="seconds_before", name="seconds_adjusted"),
+            incr.conversion("purchased"),
+            incr.conversion("purchased", covariate="purchases_before", name="purchased_adjusted"),
+        ],
+    )
+    result = incr.analyze(data, plan)
+    result
+    return plan, result
+
+
+@app.cell(hide_code=True)
+def _(alt, result):
+    _base = alt.Chart(result.to_frame()).encode(y=alt.Y("metric:N", sort=None, title=None))
+    alt.layer(
+        _base.mark_rule(strokeWidth=3).encode(
+            x=alt.X("effect_lower:Q", title="Lift over control", axis=alt.Axis(format="+.0%")),
+            x2="effect_upper:Q",
+        ),
+        _base.mark_point(filled=True, size=80, opacity=1).encode(x="effect:Q"),
+    ).properties(width=480, height=130)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The averages of the arms stay as they are. What changes is the effect and its interval:
+    much narrower for `seconds`, about the same for `purchased`. The note says that a
+    conversion with a covariate gets the usual test for large samples, where a plain one is
+    tested exactly.
+
+    ## Why it helps one metric and not the other
+
+    The variance, a measure of noise, falls by about the **square of the correlation**
+    between the metric and its partner. `data.units(plan)` gives the table with one row per
+    user, so we can compare this rule (`expected_cut`) with what happened (`measured_cut`).
+    """)
+    return
+
+
+@app.cell
+def _(data, pl, plan, result):
+    users = data.units(plan).to_polars()
+    error = {row.metric: row.diff_se for row in result.rows}
+    pairs = {"seconds": "seconds_before", "purchased": "purchases_before"}
+    gains = pl.DataFrame(
+        {
+            "metric": metric,
+            "correlation": users.select(pl.corr(metric, before)).item(),
+            "measured_cut": 1 - (error[f"{metric}_adjusted"] / error[metric]) ** 2,
+        }
+        for metric, before in pairs.items()
+    ).with_columns(expected_cut=pl.col("correlation") ** 2)
+    gains.with_columns(pl.selectors.float().round(3))
+    return (gains,)
+
+
+@app.cell(hide_code=True)
+def _(gains, mo):
+    _seconds, _purchased = gains["measured_cut"]
+    mo.md(f"""
+    - **Time spent:** {_seconds:.0%} of the variance is gone. Without the covariate you
+      would need about {1 / (1 - _seconds):.1f} times as many users for an interval this narrow.
+    - **Purchases:** {_purchased:.0%}. A single yes or no is hard to predict.
+
+    ## Rules to keep
+
+    - **Only columns from before.** If the treatment can change the covariate, part of the
+      effect is taken out with the noise.
+    - **Choose first.** Say before the test which row counts. Picking the better one of two
+      afterwards is a second chance at a false alarm.
+    - **A weak covariate does little harm.** For several at once, or a model's prediction,
+      see `cupac.py`.
     """)
     return
 

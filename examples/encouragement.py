@@ -4,667 +4,266 @@ __generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _():
+    import altair as alt
+    import incr
     import marimo as mo
     import numpy as np
-    import pandas as pd
+    import polars as pl
 
-    import increment
-    from increment.errors import InvalidRequestError
-    from increment.tables import estimates_to_readout, readout_table
-    from increment.workflows import capture_sequential
-
-    return (
-        InvalidRequestError,
-        capture_sequential,
-        estimates_to_readout,
-        increment,
-        mo,
-        np,
-        pd,
-        readout_table,
-    )
+    return alt, incr, mo, np, pl
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # Encouragement design
+    # You can offer it, not make them use it
 
-    Randomize a **prompt**, then estimate the effect of the behavior it changes.
-    Everyone has the help button; only the encouragement is assigned.
+    Every user of an app has a help button. Does clicking it raise what they spend? You
+    cannot draw lots for who clicks. You can draw lots for who gets a **prompt** to click,
+    and let everybody choose. That is enough to measure what a click is worth.
+
+    The users are simulated, so the answer is known: a click adds **4** to a user's revenue. 12% click
+    without a prompt, and they are big spenders who bring 8 more than others in any case.
+    Another 43% click only when prompted.
     """)
     return
 
 
 @app.cell(hide_code=True)
-def _(mo):
+def _(np, pl):
+    WORTH = 4.0  # what a click adds
+
+    def simulate(seed, per_arm, needs_prompt=0.43):
+        """One row per user: the prompt drawn by lot, the click chosen, the revenue."""
+        rng = np.random.default_rng(seed)
+        prompted = np.repeat([False, True], per_arm)
+        kind = rng.random(2 * per_arm)
+        eager = kind < 0.12
+        clicked = eager | (prompted & (kind < 0.12 + needs_prompt))
+        return pl.DataFrame(
+            {
+                "user_id": np.arange(2 * per_arm),
+                "variant": np.where(prompted, "prompted", "control"),
+                "clicked": clicked,
+                "revenue": 20 + 8 * eager + WORTH * clicked + rng.normal(0, 6, 2 * per_arm),
+            }
+        )
+
+    return WORTH, simulate
+
+
+@app.cell
+def _(simulate):
+    users = simulate(seed=42, per_arm=1500)
+    users.head(3)
+    return (users,)
+
+
+@app.cell(hide_code=True)
+def _(mo, pl, users):
+    _by_click = dict(users.group_by("clicked").agg(pl.col("revenue").mean()).iter_rows())
+    naive = _by_click[True] - _by_click[False]
+    mo.md(f"""
+    ## The comparison that misleads
+
+    Users who clicked spent {naive:.1f} more than users who did not. That is far more than
+    the 4 a click is worth, because those who click by themselves spend more anyway.
+
+    ## The comparison that works
+
+    The prompt was drawn by lot, so the two arms hold the same kinds of people. `uptake`
+    names the column of who clicked. `exclusion` is a reason in your own words, and it is
+    kept with the result.
+    """)
+    return (naive,)
+
+
+@app.cell
+def _(incr, users):
+    design = incr.Encouragement(
+        uptake="clicked", exclusion="the prompt changes spending only through the click"
+    )
+    result = incr.analyze(
+        users,
+        arm="variant",
+        control="control",
+        unit="user_id",
+        metrics=[incr.mean("revenue", better="higher")],
+        design=design,
+    )
+    result
+    return design, result
+
+
+@app.cell(hide_code=True)
+def _(mo, result):
+    _uptake = result.row(estimand="uptake")
+    _itt = result.row(estimand="itt")
+    _late = result.row(estimand="late")
+    mo.md(f"""
+    Three questions, three rows. The column `estimand` says which effect it is.
+
+    - **`uptake`: does the prompt make people click?** Yes: {_uptake.treatment:.0%} click
+      with it and {_uptake.control:.0%} without.
+    - **`itt`: what does the prompt do to revenue?** It adds {_itt.lift:.1%} over
+      everyone who got it, whether they clicked or not. Read this row to decide about the
+      prompt.
+    - **`late`: what is a click worth?** {_late.effect:.1f}, and anything from
+      {_late.effect_lower:.1f} to {_late.effect_upper:.1f} fits the data. It holds for
+      those who click *because* of the prompt; the big spenders who click anyway, and those
+      who never do, tell nothing about it.
+
+    In short, `late` is the effect of the prompt on revenue, {_itt.diff:.2f}, divided by
+    its effect on clicking, {_uptake.effect:.2f}.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(WORTH, alt, mo, naive, pl, result):
+    _late = result.row(estimand="late")
+    _shown = pl.DataFrame(
+        {
+            "comparison": ["clickers minus the rest", "late, from the prompt"],
+            "effect": [naive, _late.effect],
+            "lower": [None, _late.effect_lower],
+            "upper": [None, _late.effect_upper],
+        }
+    )
+    _base = alt.Chart(_shown).encode(y=alt.Y("comparison:N", title=None, sort=None))
+    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(WORTH))
     mo.vstack(
         [
-            mo.Html(r"""
-    <style>
-    .enc-diagram { max-width: 920px; margin: 0 auto 1.5rem; }
-    .enc-legend { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center; margin: .5rem 0 1.25rem; font-size: .85rem; }
-    .enc-key { display: flex; align-items: center; gap: .4rem; }
-    .enc-dot { width: .75rem; height: .75rem; border-radius: .2rem; display: inline-block; }
-    .enc-stage { display: grid; grid-template-columns: 9rem minmax(0, 1fr) 9rem; gap: 1rem; align-items: center; margin: .8rem 0; }
-    .enc-stage-label { text-align: right; font-weight: 650; color: var(--slate-11); }
-    .enc-stage-content { grid-column: 2; display: flex; gap: 1rem; justify-content: center; align-items: stretch; }
-    .enc-box { flex: 1; max-width: 19rem; border: 1.5px solid var(--slate-7); border-radius: .8rem; padding: 1rem; text-align: center; background: var(--slate-1); }
-    .enc-box strong { display: block; margin-bottom: .25rem; }
-    .enc-instrument { border-color: #6c5ce7; background: #f4f1ff; }
-    .enc-treatment { border-color: #00a884; background: #edfbf7; }
-    .enc-outcome { border-color: #e67e22; background: #fff5eb; }
-    .enc-arrow { text-align: center; color: var(--slate-9); font-size: 1.3rem; line-height: 1; }
-    .enc-phone { width: 5.5rem; margin: .6rem auto 0; border: 2px solid #34495e; border-radius: .7rem; padding: .55rem .45rem .45rem; background: white; }
-    .enc-line { height: .35rem; background: #dfe6e9; border-radius: .25rem; margin: .3rem 0; }
-    .enc-button { background: #00a884; color: white; border-radius: .35rem; padding: .35rem .2rem; margin-top: .55rem; font-size: .7rem; }
-    .enc-prompt { background: #6c5ce7; color: white; border-radius: .4rem; padding: .35rem; font-size: .65rem; margin-bottom: .4rem; transform: rotate(-2deg); }
-    .enc-results { display: grid; grid-template-columns: repeat(3, 1fr); gap: .65rem; margin: 1.25rem auto .8rem; max-width: 47rem; }
-    .enc-result { border-top: 4px solid #6c5ce7; border-radius: .55rem; padding: .8rem; background: var(--slate-1); }
-    .enc-assumption { max-width: 47rem; margin: 1rem auto 0; padding: .75rem 1rem; border-left: 4px solid #e67e22; background: #fff5eb; border-radius: .4rem; }
-    @media (max-width: 700px) {
-      .enc-stage { grid-template-columns: 1fr; }
-      .enc-stage-label { text-align: center; }
-      .enc-stage-content { grid-column: 1; flex-direction: column; align-items: center; }
-      .enc-box { width: 100%; box-sizing: border-box; }
-      .enc-results { grid-template-columns: 1fr; }
-    }
-    </style>
-    <div class="enc-diagram">
-      <div class="enc-legend">
-        <span class="enc-key"><i class="enc-dot" style="background:#6c5ce7"></i> Randomized encouragement</span>
-        <span class="enc-key"><i class="enc-dot" style="background:#00a884"></i> Chosen treatment</span>
-        <span class="enc-key"><i class="enc-dot" style="background:#e67e22"></i> Outcome</span>
-      </div>
-      <div class="enc-stage">
-        <div class="enc-stage-label">Available to everyone</div>
-        <div class="enc-stage-content"><div class="enc-box"><strong>Help button</strong>Every user can click it.</div></div>
-      </div>
-      <div class="enc-arrow">↓ randomize</div>
-      <div class="enc-stage">
-        <div class="enc-stage-label">Encouragement</div>
-        <div class="enc-stage-content">
-          <div class="enc-box enc-instrument"><strong>Control</strong>No prompt<div class="enc-phone"><div class="enc-line"></div><div class="enc-line"></div><div class="enc-button">Help</div></div></div>
-          <div class="enc-box enc-instrument"><strong>Encouraged</strong>Strong prompt<div class="enc-phone"><div class="enc-prompt">Need help? Try this</div><div class="enc-line"></div><div class="enc-button">Help</div></div></div>
-        </div>
-      </div>
-      <div class="enc-arrow">↓ users choose</div>
-      <div class="enc-stage">
-        <div class="enc-stage-label">Uptake</div>
-        <div class="enc-stage-content">
-          <div class="enc-box enc-treatment"><strong>12% click</strong>Baseline uptake</div>
-          <div class="enc-box enc-treatment"><strong>55% click</strong>Encouraged uptake</div>
-        </div>
-      </div>
-      <div class="enc-arrow">↓</div>
-      <div class="enc-stage">
-        <div class="enc-stage-label">Outcome</div>
-        <div class="enc-stage-content"><div class="enc-box enc-outcome"><strong>Revenue</strong>Measured for every user</div></div>
-      </div>
-      <div class="enc-results">
-        <div class="enc-result"><strong>ITT</strong><br>Effect of the prompt</div>
-        <div class="enc-result" style="border-color:#00a884"><strong>Uptake</strong><br>55% − 12% = 43 pp</div>
-        <div class="enc-result" style="border-color:#e67e22"><strong>LATE</strong><br>Effect of clicking for compliers</div>
-      </div>
-      <div class="enc-assumption"><strong>Required assumptions:</strong> the prompt affects revenue only through clicking, and no user would click without the prompt but refuse when prompted.</div>
-    </div>
-    """),
-            mo.md(r"""
-    ## Simulate user-level data
-
-    One row per user: assigned prompt, click, and revenue. A shared latent uptake threshold makes the simulated click response monotone: the prompt can create clicks, not deter them.
-    """),
+            (
+                _base.mark_rule(strokeWidth=2).encode(x="lower:Q", x2="upper:Q")
+                + _base.mark_point(filled=True, size=90).encode(
+                    x=alt.X(
+                        "effect:Q",
+                        title="revenue added by a click",
+                        scale=alt.Scale(domain=[0, 8]),
+                    )
+                )
+                + _truth
+            ).properties(width=520, height=90),
+            mo.md("Dashed: the true worth of a click."),
         ]
     )
     return
 
 
 @app.cell(hide_code=True)
-def _(pd):
-    def simulate_encouragement(
-        rng,
-        n_per_arm,
-        control_uptake,
-        encouraged_uptake,
-        tau,
-        base=20.0,
-        noise_sd=6.0,
-    ):
-        """Two-sided encouragement with monotone latent uptake thresholds."""
-        rows = []
-        for group, uptake_rate in (
-            ("control", control_uptake),
-            ("encouraged", encouraged_uptake),
-        ):
-            uptake_rank = rng.uniform(size=n_per_arm)
-            clicked = (uptake_rank < uptake_rate).astype(int)
-            revenue = base + tau * clicked + rng.normal(0, noise_sd, size=n_per_arm)
-            rows.extend(
-                (f"{group[0]}{i:04d}", group, float(revenue[i]), int(clicked[i]))
-                for i in range(n_per_arm)
-            )
-        return pd.DataFrame(rows, columns=["user_id", "variant", "revenue", "clicked"])
-
-    return (simulate_encouragement,)
-
-
-@app.cell(hide_code=True)
-def _(np, simulate_encouragement):
-    encouragement_df = simulate_encouragement(
-        np.random.default_rng(42),
-        n_per_arm=1500,
-        control_uptake=0.12,
-        encouraged_uptake=0.55,
-        tau=18.0,
-    )
-    encouragement_df.head()
-    return (encouragement_df,)
-
-
-@app.cell
-def _(increment, mo):
-    encouragement_design = increment.Encouragement(
-        control_group="control",
-        uptake=increment.UptakeSpec(fact="clicked"),
-        exclusion_restriction=increment.ExclusionRestriction(
-            justification="the randomized prompt affects revenue only through help-button clicks",
-        ),
-        one_sided=False,
-    )
-    mo.show_code(position="above")
-    return (encouragement_design,)
-
-
-@app.cell
-def _(encouragement_design, encouragement_df, increment, mo):
-    encouragement_experiment, encouragement_reader = increment.from_frame(
-        encouragement_df,
-        shape="summary",
-        unit="user_id",
-        group="variant",
-        metrics={"revenue": "mean"},
-        design=encouragement_design,
-    )
-    encouragement_results = increment.run(encouragement_experiment, encouragement_reader).readout()
-    mo.show_code(position="above")
-    return (encouragement_results,)
-
-
-@app.cell(hide_code=True)
-def _(encouragement_df, encouragement_results, mo):
-    _itt = next(r for r in encouragement_results if r.estimand == "itt")
-    _uptake = encouragement_df.groupby("variant")["clicked"].mean()
-    _control_uptake = float(_uptake["control"])
-    _encouraged_uptake = float(_uptake["encouraged"])
-    _uptake_difference = _encouraged_uptake - _control_uptake
-    _late = next(
-        r for r in encouragement_results if r.estimand == "late" and r.value_scale == "relative"
-    )
-
-    mo.md(
-        f"""
-    ## Results
-
-    - **ITT — prompt:** {_itt.lift.value:+.1%} revenue lift
-    - **Uptake — clicking:** {_uptake_difference * 100:+.1f} percentage points ({_encouraged_uptake:.1%} vs {_control_uptake:.1%})
-    - **LATE — clicking for compliers:** {_late.lift.value:+.1%} revenue lift
-    """
-    )
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    ### Intervals and assumptions
-    """)
-    return
-
-
-@app.cell
-def _(encouragement_results, estimates_to_readout, readout_table):
-    readout_table(
-        estimates_to_readout([r for r in encouragement_results if r.estimand == "itt"]),
-        title="ITT — effect of the prompt",
-    )
-    return
-
-
-@app.cell
-def _(encouragement_results, estimates_to_readout, readout_table):
-    readout_table(
-        estimates_to_readout([r for r in encouragement_results if r.estimand == "compliance"]),
-        title="Uptake — relative lift in clicking",
-    )
-    return
-
-
-@app.cell
-def _(encouragement_results, estimates_to_readout, readout_table):
-    readout_table(
-        estimates_to_readout(
-            [
-                r
-                for r in encouragement_results
-                if r.estimand == "late" and r.value_scale == "relative"
-            ]
-        ),
-        title="LATE — effect of clicking for compliers",
-    )
-    return
-
-
-@app.cell
 def _(mo):
     mo.md(r"""
-    ## Weak encouragement
+    ## What you have to believe
 
-    LATE divides ITT by the change in uptake. If that change is too uncertain,
-    increment omits LATE but still reports the randomized ITT.
+    The numbers cannot check either of these for you.
+
+    - **The prompt works through the click alone.** If it also reminds people to buy,
+      that gain is counted as if clicks had made it, and `late` is too large. Without a
+      reason in `exclusion=` you get the first two rows and no `late`.
+    - **The prompt puts nobody off.** Nobody who would have clicked stays away because of
+      it.
+
+    ## When the prompt hardly works
+
+    Now 40 users in each arm, and a prompt that wins over only 4%:
     """)
+    return
+
+
+@app.cell
+def _(design, incr, simulate):
+    incr.analyze(
+        simulate(seed=7, per_arm=40, needs_prompt=0.04),
+        arm="variant",
+        control="control",
+        unit="user_id",
+        metrics=[incr.mean("revenue", better="higher")],
+        design=design,
+    )
     return
 
 
 @app.cell(hide_code=True)
-def _(encouragement_design, increment, np, simulate_encouragement):
-    weak_df = simulate_encouragement(
-        np.random.default_rng(7),
-        n_per_arm=40,
-        control_uptake=0.12,
-        encouraged_uptake=0.16,
-        tau=18.0,
-    )
-    _experiment, _reader = increment.from_frame(
-        weak_df,
-        shape="summary",
-        unit="user_id",
-        group="variant",
-        metrics={"revenue": "mean"},
-        design=encouragement_design,
-    )
-    weak_results = increment.run(_experiment, _reader).readout()
-    return (weak_results,)
-
-
-@app.cell
-def _(mo, weak_results):
-    _estimands = sorted({r.estimand for r in weak_results if r.lift is not None})
-    _late = next(r for r in weak_results if r.estimand == "late")
-    _first_stage = _late.failure_context
-
-    mo.md(f"""
-    Reported: **{", ".join(_estimands)}**. LATE is omitted (`{_late.failure_code}`):
-    the first-stage z={_first_stage["first_stage_z"]:.2f} < {_first_stage["min_first_stage_z"]:g}.
-    """)
-    return
-
-
-@app.cell
-def _(estimates_to_readout, readout_table, weak_results):
-    readout_table(
-        estimates_to_readout([r for r in weak_results if r.estimand == "itt"]),
-        title="Weak encouragement — ITT remains valid",
-    )
-    return
-
-
-@app.cell
-def _(estimates_to_readout, readout_table, weak_results):
-    readout_table(
-        estimates_to_readout([r for r in weak_results if r.estimand == "compliance"]),
-        title="Weak encouragement — uncertain uptake change",
-    )
-    return
-
-
-@app.cell
 def _(mo):
     mo.md(r"""
-    ## Monitor LATE over time
+    `late` has no number: to divide by a change in clicking that may well be zero gives
+    anything. The effect of the prompt itself, `itt`, stands as ever.
 
-    The prompt is randomized once, but users reach it on different days: here
-    enrollment staggers over three weeks, and each user's click and revenue
-    land on their own days inside a 7-day window that starts at that user's
-    exposure. The LATE therefore matures as windows close, and a monitoring
-    view has to say which users it counts on each date.
+    ## Watch it while users come in
+
+    Users meet the prompt on different days, and each gets 7 days to click and to spend.
+    The table then has a row per user and day. `trend="completed"` counts a user once
+    those 7 days are over, so that no one is judged halfway.
     """)
     return
 
 
 @app.cell(hide_code=True)
-def _(increment, np, pd, simulate_encouragement):
-    window_days = 7
+def _(np, pl, simulate):
     _rng = np.random.default_rng(3)
-    _users = simulate_encouragement(
-        _rng,
-        n_per_arm=250,
-        control_uptake=0.12,
-        encouraged_uptake=0.55,
-        tau=18.0,
-    ).reset_index(drop=True)
-    _users["user_id"] = "u" + _users.index.astype(str)
-    _enrollment = pd.date_range("2026-03-01", periods=21, freq="D")
-    _users["exposed_on"] = _enrollment[_users.index % len(_enrollment)]
-    _click_day = _users["exposed_on"] + pd.to_timedelta(
-        _rng.integers(0, window_days, size=len(_users)), unit="D"
+    _users = simulate(seed=3, per_arm=1500)
+    _count = len(_users)
+    _users = _users.with_columns(
+        entered=pl.date(2026, 3, 1) + pl.duration(days=pl.Series(_rng.permutation(_count) % 21)),
+        click_after=pl.Series(_rng.integers(0, 7, _count)),
+        spend_after=pl.Series(_rng.integers(0, 7, _count)),
     )
-    _revenue_day = _users["exposed_on"] + pd.to_timedelta(
-        _rng.integers(0, window_days, size=len(_users)), unit="D"
+    # A row for each of a user's 8 days: the 7 that count, and one that shows they are over.
+    days = _users.join(pl.DataFrame({"after": range(8)}), how="cross").select(
+        "user_id",
+        "variant",
+        "entered",
+        day=pl.col("entered") + pl.duration(days="after"),
+        clicked=pl.col("clicked") & (pl.col("after") == pl.col("click_after")),
+        revenue=pl.when(pl.col("after") == pl.col("spend_after")).then("revenue").otherwise(0.0),
     )
-    _columns = ["user_id", "variant", "ds", "exposed_on", "revenue", "clicked"]
-    _rows = pd.concat(
-        [
-            # The exposure day, then the click and the revenue on their own days.
-            _users.assign(ds=_users["exposed_on"], revenue=0.0, clicked=0.0),
-            _users.assign(ds=_click_day, revenue=0.0),
-            _users.assign(ds=_revenue_day, clicked=0.0),
-            # The first day after the window: the source has observed it whole.
-            _users.assign(
-                ds=_users["exposed_on"] + pd.Timedelta(days=window_days), revenue=0.0, clicked=0.0
-            ),
-        ],
-        ignore_index=True,
-    )[_columns]
-    _rows["ds"] = _rows["ds"].dt.date
-    _rows["exposed_on"] = _rows["exposed_on"].dt.date
-    # A panel frame holds at most one row per user and day.
-    monitor_panel = _rows.groupby(["user_id", "variant", "ds", "exposed_on"], as_index=False)[
-        ["revenue", "clicked"]
-    ].sum()
-    completion_days = sorted(
-        {exposed + pd.Timedelta(days=window_days) for exposed in _users["exposed_on"].dt.date}
-    )
-
-    monitor_design = increment.Encouragement(
-        control_group="control",
-        uptake=increment.UptakeSpec(fact="clicked", window_days=window_days),
-        exclusion_restriction=increment.ExclusionRestriction(
-            justification="the randomized prompt affects revenue only through help-button clicks",
-        ),
-        one_sided=False,
-    )
-    monitor_metrics = [increment.MetricSpec(name="revenue", type="mean", window_days=window_days)]
-    monitor_experiment, monitor_reader = increment.from_frame(
-        monitor_panel,
-        shape="panel",
-        unit="user_id",
-        group="variant",
-        date="ds",
-        metrics=monitor_metrics,
-        design=monitor_design,
-        exposure_date="exposed_on",
-        experiment_id="help_button_prompt",
-    )
-    return (
-        completion_days,
-        monitor_design,
-        monitor_experiment,
-        monitor_metrics,
-        monitor_panel,
-        monitor_reader,
-        window_days,
-    )
+    return (days,)
 
 
 @app.cell
+def _(days, incr):
+    watched = incr.analyze(
+        days,
+        arm="variant",
+        control="control",
+        unit="user_id",
+        date="day",
+        exposed="entered",
+        metrics=[incr.mean("revenue", days=7, better="higher")],
+        design=incr.Encouragement(
+            uptake="clicked",
+            uptake_days=7,
+            exclusion="the prompt changes spending only through the click",
+        ),
+        trend="completed",
+    ).to_frame()
+    return (watched,)
+
+
+@app.cell(hide_code=True)
+def _(WORTH, alt, pl, watched):
+    _late = watched.filter(pl.col("estimand") == "late", pl.col("effect").is_not_null())
+    _base = alt.Chart(_late).encode(x=alt.X("date:T", title=None, axis=alt.Axis(format="%b %d")))
+    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(y=alt.datum(WORTH))
+    (
+        _base.mark_area(opacity=0.2).encode(
+            y=alt.Y("effect_lower:Q", title="revenue added by a click"), y2="effect_upper:Q"
+        )
+        + _base.mark_line().encode(y="effect:Q")
+        + _truth
+    ).properties(width=640, height=260)
+    return
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### The per-day view is refused
-
-    Elsewhere Increment can report one lift per calendar day. Under an
-    encouragement design a single day's clicks are too small a first stage to
-    divide by, so the per-day LATE would be noise. The daily view is refused by
-    code instead of returning that number; the as-of trend below is the
-    supported way to watch LATE over time.
-    """)
-    return
-
-
-@app.cell
-def _(InvalidRequestError, increment, mo, monitor_experiment, monitor_reader):
-    daily_view = increment.View.daily()
-    daily_view_refusal = None
-    try:
-        increment.run(
-            monitor_experiment.with_views(daily_view), monitor_reader, views=(daily_view,)
-        )
-    except InvalidRequestError as daily_view_error:
-        daily_view_refusal = daily_view_error
-    daily_view_message = mo.md(
-        f"Daily view refused: `{daily_view_refusal.code}`"
-        if daily_view_refusal
-        else "Daily view ran."
-    )
-    mo.show_code(daily_view_message, position="above")
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ### LATE as windows close
-
-    The completed-window as-of view (`View.asof(completion_policy=True)`)
-    admits a user on a date only once that user's outcome and uptake windows
-    have both closed. Each date's LATE covers the users mature by then, so the
-    interval narrows as staggered cohorts finish.
-
-    Fixed-horizon LATE trends carry a repeated-look warning. Binary uptake
-    makes the joint LATE score non-Gaussian, so it cannot use the registered
-    Gaussian likelihood. The certified series further down instead monitors
-    relative uptake with an Always valid Bernoulli/Beta model, declared as
-    `InferenceSpec(kind="always_valid", registration=...)` on the source's
-    `AnalysisPlan` before the simulation runs; `always_valid` inference is
-    read from that declaration, never passed at call time. Both series read
-    the completed-window view, so every displayed date admits a unit only once
-    its finalized outcome and uptake windows have closed.
-    """)
-    return
-
-
-@app.cell
-def _(increment, mo, monitor_experiment, monitor_reader):
-    completed_windows = increment.View.asof(completion_policy=True)
-    fixed_late_trend = [
-        row
-        for row in increment.run(
-            monitor_experiment.with_views(completed_windows),
-            monitor_reader,
-            views=(completed_windows,),
-        ).readout(completed_windows)
-        if row.estimand == "late" and row.value_scale == "relative"
-    ]
-    mo.show_code(position="above")
-    return completed_windows, fixed_late_trend
-
-
-@app.cell(hide_code=True)
-def _(fixed_late_trend, pd):
-    pd.DataFrame(
-        {
-            "ds": row.ds,
-            "late_lift": f"{row.lift.value:+.2%}",
-            "lb": f"{row.lift.lb:+.2%}",
-            "ub": f"{row.lift.ub:+.2%}",
-            "inference": row.inference,
-        }
-        for row in fixed_late_trend
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(increment, monitor_design, monitor_metrics, window_days):
-    from increment.estimators import (
-        JointReveal,
-        PredictivePrior,
-        SequentialCell,
-        SequentialCompliancePolicy,
-        SequentialModel,
-        SequentialRegistration,
-        frame_observation_mapping,
-        sequential_definition_id,
-        synthesise_metric,
-    )
-
-    _prior = PredictivePrior(kind="beta", a=1, b=1)
-    _registration = SequentialRegistration(
-        source_id="help_button_prompt",
-        control_group="control",
-        committed_before_data=True,
-        definitions_id=sequential_definition_id(
-            [synthesise_metric(spec) for spec in monitor_metrics],
-            monitor_design,
-            transformations=monitor_metrics,
-            source_mapping=frame_observation_mapping(
-                unit="user_id",
-                group="variant",
-                date="ds",
-                exposure_date="exposed_on",
-                uptake="clicked",
-            ),
-        ),
-        reveal=JointReveal(
-            filtration_id="help-button-finalized-units",
-            independent_unit_vectors=True,
-            simultaneous_metrics=True,
-            outcome_independent_order=True,
-            immutable_finalized_outcomes=True,
-            longest_window_days=window_days,
-        ),
-        models=(
-            SequentialModel(
-                metric="uptake",
-                observable="uptake",
-                law="bernoulli",
-                control_prior=_prior,
-                treatment_prior=_prior,
-                positive_population_control=True,
-            ),
-        ),
-        roster=(SequentialCell(metric="uptake", group_id="encouraged", estimand="compliance"),),
-    )
-    registered_plan = increment.AnalysisPlan(
-        inference=increment.InferenceSpec(kind="always_valid", registration=_registration),
-        compliance=SequentialCompliancePolicy(alpha=_registration.roster[0].alpha),
-    )
-    return (registered_plan,)
-
-
-@app.cell
-def _(
-    increment,
-    mo,
-    monitor_design,
-    monitor_metrics,
-    monitor_panel,
-    registered_plan,
-):
-    registered_experiment, registered_reader = increment.from_frame(
-        monitor_panel,
-        shape="panel",
-        unit="user_id",
-        group="variant",
-        date="ds",
-        metrics=monitor_metrics,
-        design=monitor_design,
-        plan=registered_plan,
-        exposure_date="exposed_on",
-        experiment_id="help_button_prompt",
-    )
-    mo.show_code(position="above")
-    return registered_experiment, registered_reader
-
-
-@app.cell
-def _(
-    capture_sequential,
-    completed_windows,
-    completion_days,
-    increment,
-    mo,
-    registered_experiment,
-    registered_reader,
-):
-    uptake_trend = []
-    for capture_date in completion_days:
-        capture_sequential(
-            registered_experiment, registered_reader, finalized=True, as_of=capture_date
-        )
-        uptake_trend.extend(
-            increment.run(
-                registered_experiment.with_views(completed_windows),
-                registered_reader,
-                views=(completed_windows,),
-                estimands=("compliance",),
-            ).readout(completed_windows)
-        )
-    mo.show_code(position="above")
-    return (uptake_trend,)
-
-
-@app.cell(hide_code=True)
-def _(pd, uptake_trend):
-    def format_ratio_set(bounds):
-        if bounds.empty:
-            return "∅"
-
-        def endpoint(value, certificate, *, lower):
-            if certificate.status in ("unresolved", "abstained"):
-                return certificate.status
-            if value is None:
-                return "−∞" if lower else "∞"
-            return f"{value:.6g}"
-
-        lower = endpoint(bounds.lower, bounds.lower_certificate, lower=True)
-        upper = endpoint(bounds.upper, bounds.upper_certificate, lower=False)
-        if bounds.status in ("unresolved", "abstained"):
-            return f"Lower: {lower}; upper: {upper}"
-        return (
-            f"{'(' if bounds.lower is None else '['}{lower}, "
-            f"{upper}{')' if bounds.upper is None else ']'}"
-        )
-
-    uptake_table = pd.DataFrame(
-        {
-            "ds": r.ds,
-            "uptake_lift": None if r.lift is None else f"{r.lift.value:.4g}",
-            "ratio_set_rounded": format_ratio_set(r.sequential_result.bounds),
-            "status": r.sequential_result.bounds.status,
-            "confidence": f"{1 - r.sequential_result.bounds.alpha:.3%}",
-            "alpha": str(r.sequential_result.bounds.alpha),
-            "inference": r.inference,
-            "reason": "; ".join(
-                dict.fromkeys(
-                    certificate.reason
-                    for certificate in (
-                        r.sequential_result.bounds.lower_certificate,
-                        r.sequential_result.bounds.upper_certificate,
-                    )
-                    if certificate.status in ("unresolved", "abstained") and certificate.reason
-                )
-            ),
-        }
-        for r in uptake_trend
-    )
-    uptake_table
-    return (format_ratio_set,)
-
-
-@app.cell(hide_code=True)
-def _(fixed_late_trend, format_ratio_set, mo, uptake_trend):
-    _fixed_first = fixed_late_trend[0]
-    _fixed_last = fixed_late_trend[-1]
-    _av_last = uptake_trend[-1]
-    _av_bounds = _av_last.sequential_result.bounds
-
-    mo.md(f"""
-    - **Fixed alpha, {len(fixed_late_trend)} dates:** [{_fixed_first.lift.lb:+.1%}, {_fixed_first.lift.ub:+.1%}] on {_fixed_first.ds}, [{_fixed_last.lift.lb:+.1%}, {_fixed_last.lift.ub:+.1%}] on {_fixed_last.ds} — repeated-look warning
-    - **Registered uptake:** {format_ratio_set(_av_bounds)} — rounded ratio-coordinate confidence sequence as of {_av_last.ds} ({1 - _av_bounds.alpha:.3%} confidence; α={_av_bounds.alpha}; {_av_bounds.status}; {_av_last.inference})
-
-    The rows answer different questions: the causal effect among compliers and the randomized uptake contrast.
+    The band is the 95% interval of each day alone. It narrows as more users finish their
+    7 days. These rows read `monitoring`: watch them, and decide when the planned number of
+    users is in. Whoever looks every day and stops at a good one is often fooled.
     """)
     return
 

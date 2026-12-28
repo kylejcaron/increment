@@ -6,237 +6,186 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import coeftable as ct
+    import altair as alt
+    import incr
     import marimo as mo
     import numpy as np
-    import pandas as pd
-    from scipy.special import expit
+    import polars as pl
 
-    import increment
-    from increment.tables import estimates_to_readout, readout_table
-
-    return (
-        ct,
-        estimates_to_readout,
-        expit,
-        increment,
-        mo,
-        np,
-        pd,
-        readout_table,
-    )
+    return alt, incr, mo, np, pl
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # Observational inference: IPTW and DML
+    # When people chose for themselves
 
-    Treatment was chosen, not randomized. Here, `x1` and `x2` affect both treatment
-    and revenue, so raw group means are confounded.
+    A shop has a loyalty program. Members spend more than others. Is that the program, or
+    the kind of people who join? Nobody drew lots, so a plain comparison cannot tell. What
+    you can do is take out the differences you know of.
 
-    IPTW and DML adjust for those measured differences. Both assume the adjustment
-    set contains every confounder; overlap checks can diagnose poor comparisons but
-    cannot prove that assumption.
+    The customers are simulated, so the answer is known: joining adds **4** to what a
+    customer spends. Long-standing and frequent customers join more often, *and* spend
+    more anyway.
     """)
     return
 
 
 @app.cell(hide_code=True)
-def _(expit, np, pd):
+def _(np, pl):
+    WORTH = 4.0  # what joining adds
+
     _rng = np.random.default_rng(42)
     _n = 3000
-    _effect = 0.2
-
-    _x1 = _rng.normal(size=_n)
-    _x2 = _rng.normal(size=_n)
-    _propensity = expit(-0.3 + 1.2 * _x1 - 0.8 * _x2)
-    _d = _rng.binomial(1, _propensity)
-    _y = 1.0 + 0.9 * _x1 + 0.6 * _x2 + _effect * _d + _rng.normal(scale=0.5, size=_n)
-
-    df = pd.DataFrame(
+    _tenure = _rng.gamma(4, 6, _n)
+    _visits = _rng.poisson(6, _n)
+    _loyal, _frequent = (_tenure - 24) / 12, (_visits - 6) / 2.4
+    _joined = _rng.random(_n) < 1 / (1 + np.exp(0.4 - 0.7 * _loyal - 0.4 * _frequent))
+    customers = pl.DataFrame(
         {
-            "user_id": [f"u{i}" for i in range(_n)],
-            "variant": np.where(_d == 1, "treatment", "control"),
-            "revenue": _y,
-            "x1": _x1,
-            "x2": _x2,
+            "user_id": np.arange(_n),
+            "program": np.where(_joined, "joined", "not joined"),
+            "tenure_months": _tenure,
+            "visits_before": _visits,
+            "spend": 40 + 6 * _loyal + 3 * _frequent + WORTH * _joined + _rng.normal(0, 8, _n),
         }
     )
-    df.head()
-    return (df,)
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## Simulate confounded data
-
-    The true effect is **+0.2**, or **+20%** relative to the untreated mean.
-    `x1` and `x2` drive both treatment and revenue.
-    """)
-    return
+    customers.group_by("program").agg(
+        pl.len().alias("customers"), pl.exclude("user_id").mean().round(1)
+    ).sort("program", descending=True)
+    return WORTH, customers
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1. Naive comparison
+    The two groups were different before anybody joined: look at the averages of
+    `tenure_months` and `visits_before`.
+
+    ## The plain difference
     """)
     return
 
 
 @app.cell
-def _(df, increment, mo):
-    naive_experiment, naive_reader = increment.from_frame(
-        df,
-        shape="summary",
+def _(customers, incr):
+    question = incr.Spec(
+        arm="program",
+        control="not joined",
         unit="user_id",
-        group="variant",
-        control="control",
-        metrics={"revenue": "mean"},
+        metrics=[incr.mean("spend", better="higher")],
     )
-    naive_results = increment.run(naive_experiment, naive_reader).readout()
-    mo.show_code(position="above")
-    return (naive_results,)
+    plain = incr.analyze(
+        customers, question.replace(design=incr.Observational(method="unadjusted"))
+    )
+    plain
+    return plain, question
 
 
-@app.cell
-def _(estimates_to_readout, naive_results, readout_table):
-    readout_table(estimates_to_readout(naive_results), title="Naive comparison (confounded)")
-    return
-
-
-@app.cell
-def _(mo, naive_results):
-    _naive_lift = naive_results[0].lift.value
-
+@app.cell(hide_code=True)
+def _(mo, plain):
     mo.md(f"""
-    The naive estimate is **{_naive_lift:+.2%}**, not the true +20%. Treated users
-    already had higher expected revenue because of `x1` and `x2`.
+    Members spend {plain.row().diff:.1f} more. The interval is narrow, and wrong: it says
+    how much chance is in the number, and nothing about who joined.
+
+    ## Compare like with like
+
+    `adjust` names every column that explains both the choice and the spending, all known
+    before the choice. The default method first asks how likely each customer was to join.
+    Then it gives more weight to those whose choice was a surprise, until both groups look
+    alike in these columns.
     """)
     return
 
 
 @app.cell
-def _(mo):
-    mo.md(r"""
-    ## 2. IPTW: reweight comparable users
+def _(customers, incr, question):
+    known = ["tenure_months", "visits_before"]
+    weighted = incr.analyze(customers, question.replace(design=incr.Observational(adjust=known)))
+    weighted
+    return known, weighted
 
-    IPTW weights users by their treatment propensity. The default overlap gate
-    refuses extreme weights; `overlap="trim"` instead drops poorly overlapping users
-    and names the resulting overlap population on the estimate.
+
+@app.cell(hide_code=True)
+def _(mo, weighted):
+    _row = weighted.row()
+    mo.md(f"""
+    Now `control` and `treatment` are the averages after the weighting, and they lie
+    {_row.diff:.1f} apart ({_row.diff_lower:.1f} to {_row.diff_upper:.1f}). The first note
+    is the price: this is the effect of joining *only if* these two columns explain every
+    reason to join that also moves spending.
+
+    ## Three ways to adjust, and one column too few
+
+    `"iptw"` weights people, as above. `"aipw"` also predicts what each would have spent,
+    and is right if either of its two models is. `"dml"` takes the predictable part out of
+    both the choice and the spending, and compares what is left.
+
+    The last line leaves `tenure_months` out, as if nobody had thought of it.
     """)
     return
 
 
 @app.cell
-def _(df, increment, mo):
-    iptw_experiment, iptw_reader = increment.from_frame(
-        df,
-        shape="summary",
-        unit="user_id",
-        group="variant",
-        metrics={"revenue": "mean"},
-        design=increment.Observational(
-            control_group="control",
-            adjustment=increment.AdjustmentSet(covariates=("x1", "x2")),
-            gate=increment.IdentificationGate(overlap="trim"),
-        ),
+def _(customers, incr, known, pl, plain, question, weighted):
+    def adjusted(columns, method="iptw"):
+        design = incr.Observational(adjust=columns, method=method)
+        return incr.analyze(customers, question.replace(design=design))
+
+    answers = {
+        "not adjusted": plain,
+        "iptw": weighted,
+        "aipw": adjusted(known, "aipw"),
+        "dml": adjusted(known, "dml"),
+        "iptw without tenure": adjusted(["visits_before"]),
+    }
+    compared = pl.DataFrame(
+        [
+            {
+                "method": name,
+                "diff": answer.row().diff,
+                "lower": answer.row().diff_lower,
+                "upper": answer.row().diff_upper,
+            }
+            for name, answer in answers.items()
+        ]
     )
-    iptw_results = increment.run(iptw_experiment, iptw_reader).readout()
-    mo.show_code(position="above")
-    return iptw_experiment, iptw_reader, iptw_results
+    return (compared,)
 
 
-@app.cell
-def _(estimates_to_readout, iptw_results, readout_table):
-    readout_table(estimates_to_readout(iptw_results), title="IPTW-adjusted")
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    ## 3. DML: adjust treatment and outcome
-
-    DML cross-fits both a propensity model and an outcome model: every user's
-    prediction comes from folds that excluded that user. It uses the same declared
-    adjustment set; only the method changes.
-    """)
-    return
-
-
-@app.cell
-def _(increment, iptw_experiment, iptw_reader, mo):
-    dml_results = increment.run(
-        iptw_experiment, iptw_reader, decision_method=increment.Method(name="dml")
-    ).readout()
-    mo.show_code(position="above")
-    return (dml_results,)
-
-
-@app.cell
-def _(dml_results, estimates_to_readout, readout_table):
-    readout_table(estimates_to_readout(dml_results), title="DML-adjusted")
-    return
-
-
-@app.cell
-def final_comparison(ct, dml_results, iptw_results, mo, naive_results, np, pd):
-    _comparison = pd.DataFrame(
-        {
-            "estimator": ["Naive", "IPTW", "DML"],
-            "estimate": [
-                naive_results[0].lift.value,
-                iptw_results[0].lift.value,
-                dml_results[0].lift.value,
-            ],
-            "lb": [
-                np.nan,
-                iptw_results[0].lift.lb,
-                dml_results[0].lift.lb,
-            ],
-            "ub": [
-                np.nan,
-                iptw_results[0].lift.ub,
-                dml_results[0].lift.ub,
-            ],
-            "truth": 0.2,
-        }
-    )
-    _comparison_table = (
-        ct.CoefTable(_comparison, rows="estimator")
-        .estimate(
-            "Lift",
-            "estimate",
-            ci=("lb", "ub"),
-            fmt=ct.Percent(scale=100.0, decimals=2),
-        )
-        .forest(
-            "Lift comparison",
-            of="Lift",
-            annotations=(ct.Rule("truth", axis="x", color="red"),),
-            width=240,
-            symmetric=True,
-        )
-        .header("Compare with truth", "Known truth: +20% in red")
-    )
-
+@app.cell(hide_code=True)
+def _(WORTH, alt, compared, mo):
+    _base = alt.Chart(compared).encode(y=alt.Y("method:N", title=None, sort=None))
+    _truth = alt.Chart().mark_rule(strokeDash=[4, 4]).encode(x=alt.datum(WORTH))
     mo.vstack(
         [
-            _comparison_table,
-            mo.md("""
-            Both adjusted estimates recover the known effect. DML can be more precise
-            when its outcome model explains variation that weighting alone cannot.
-            """),
+            (
+                _base.mark_rule(strokeWidth=2).encode(x="lower:Q", x2="upper:Q")
+                + _base.mark_point(filled=True, size=90, opacity=1).encode(
+                    x=alt.X("diff:Q", title="spending added by joining", scale=alt.Scale(zero=True))
+                )
+                + _truth
+            ).properties(width=560, height=170),
+            mo.md("Dashed: the true worth of joining. Lines: 95% intervals."),
         ]
     )
     return
 
 
-@app.cell
-def _():
+@app.cell(hide_code=True)
+def _(compared, mo):
+    _by = {row["method"]: row for row in compared.iter_rows(named=True)}
+    _with, _without = _by["iptw"]["diff"], _by["iptw without tenure"]["diff"]
+    mo.md(f"""
+    With both columns the three methods agree and hold the truth. Without tenure the answer
+    is {_without:.1f}, about twice as large, and its interval looks just as sure of itself.
+    No output can warn you of a column you do not have.
+
+    What you can do is use a column you *do* have as a yardstick. Leaving out tenure moved
+    the answer by {_without - _with:.1f}. So a cause that nobody recorded could explain all
+    of the {_with:.1f} if it mattered as much as tenure does. If you can think of one, do
+    not trust the number; draw lots.
+    """)
     return
 
 
