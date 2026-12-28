@@ -511,7 +511,7 @@ class _Reader:
             faulty(item.file, item.place, reason)
         if column not in units.columns:
             faulty(item.file, item.place, f"its population {name!r} has no column {column!r}")
-        return shared.Roster(name, units.select(unit=units[column]))
+        return shared.Roster(name, units, column)
 
     def before(self, ref: Mapping, days: int) -> Measure:
         """The covariate a metric brings itself: the sum of its rows before exposure (§4.3)."""

@@ -614,7 +614,8 @@ class _Exposed(_UnitStatement):
             cluster=self.cluster,
             uptake=self.uptake and (self.uptake, getattr(spec.design, "uptake_days", None)),
         )
-        self.tables = [said.table, *(events.table for events in self.found.sources)]
+        read = (*self.found.sources, *self.found.promises)
+        self.tables = [said.table, *(one.table for one in read)]
         own = {*self.found.names} - {*said.measures, DAY}
         self.check_types(said.table, own)
         self.told = self.uptake in own  # by a column of the log, at exposure

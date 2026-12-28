@@ -149,6 +149,16 @@ def test_a_shared_metric_is_the_same_as_one_written_natively(tmp_path, con):
     assert_frame_equal(mine.drop("metric"), theirs.drop("metric"), rel_tol=1e-12, abs_tol=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("name", "read"), [("shop", ["<a query>", "customers"]), ("own", ["<a query>"])]
+)
+def test_the_tables_read_are_named_with_the_population(name, read, tmp_path, con):
+    definitions = incr.warehouse.load(written(tmp_path), con)
+    data, spec = definitions.exposures(name, observed_through=SEEN), definitions.spec(name)
+    for call in (incr.analyze, lambda *given: incr.analyze(incr.summarize(*given), spec)):
+        assert call(data, spec).provenance["source"] == ", ".join(read)
+
+
 def swap(old: str, new: str) -> dict[str, str]:
     """The definitions with one text in place of another, which is in just one of the two files."""
     assert (old in FILES) != (old in METRICS)

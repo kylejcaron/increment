@@ -275,8 +275,12 @@ class RowKey:
     events: object  # `incr.measure.Events` of one fact
     key: str
 
+    @property
+    def table(self) -> object:
+        return self.events.table
+
     def counts(self, steps: object) -> object:
-        table = self.events.table
+        table = self.table
         return table.aggregate(
             no_key=table[self.key].isnull().sum(),
             repeated=table[self.key].count() - table[self.key].nunique(),
@@ -307,32 +311,34 @@ class RowKey:
 class Roster:
     """The units that count are exactly those of the experiment, each once."""
 
-    table: str
-    units: object  # its column of them, as a table with the column `unit`
+    name: str  # as the shared file writes it
+    table: object
+    key: str
 
     def counts(self, steps: object) -> object:
         if steps.said.trigger is not None:
-            reason = f"{self.table!r} says which units count, and a trigger picks others"
+            reason = f"{self.name!r} says which units count, and a trigger picks others"
             route = "the experiment without trigger:, or the metric under metrics:"
-            refuse("unsupported", field="trigger", value=self.table, route=route, reason=reason)
-        mine, theirs = steps.enrolled.unit.type(), self.units.unit.type()
+            refuse("unsupported", field="trigger", value=self.name, route=route, reason=reason)
+        listed = self.table[self.key]
+        mine, theirs = steps.enrolled.unit.type(), listed.type()
         if mine.copy(nullable=True) != theirs.copy(nullable=True):
             route, reason = (
-                f"{self.table!r} with its units cast to {mine}",
+                f"{self.name!r} with its units cast to {mine}",
                 "units are matched by it",
             )
             details = {"exposures": str(mine), "population": str(theirs)}
             refuse(
                 "invalid_option",
                 field="population",
-                value=self.table,
+                value=self.name,
                 route=route,
                 reason=reason,
                 details=details,
             )
         zero, one = ibis.literal(0), ibis.literal(1)
         rows = ibis.union(
-            self.units.select(unit=self.units.unit.cast(mine), listed=one, enrolled=zero),
+            self.table.select(unit=listed.cast(mine), listed=one, enrolled=zero),
             steps.enrolled.select("unit", listed=zero, enrolled=one),
             distinct=False,
         )
@@ -358,5 +364,5 @@ class Roster:
         route = "a table with one row for each unit enrolled and no other, or the metric under "
         route += "metrics:, which counts every unit enrolled"
         refuse(
-            code, field="population", value=self.table, route=route, reason=reason, details=counts
+            code, field="population", value=self.name, route=route, reason=reason, details=counts
         )
