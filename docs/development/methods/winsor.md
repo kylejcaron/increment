@@ -1,8 +1,8 @@
 # Fixed caps and floors: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does with a mean metric whose values are limited, `MetricSpec(winsorization={"upper_value": u, "lower_value": l})`; in the new package `incr.mean(column, cap=u, floor=l)`. A cap taken as a percentile of the analysed table is retired: §7 says what that loses. A limit changes one column before anything is estimated and has no estimator of its own, so this note is short.
+What 0.1 (tag `answer-key-2026-12-25`) does with a mean metric whose values are limited, `MetricSpec(winsorization={"upper_value": u, "lower_value": l})`; in 0.2 `incr.mean(column, cap=u, floor=l)`. A cap taken as a percentile of the analysed table is retired: §7 says what that loses. A limit changes one column before anything is estimated and has no estimator of its own, so this note is short.
 
-**File keys**, under `increment/`: `mod` semantics/models.py · `ms` _metric_specs.py · `fm` _frame_moments.py · `fs` _frame_sequential.py · `bld` query/builders.py · `eng` estimation/engine.py · `enc` estimation/encouragement.py · `arm` estimation/armstats.py · `res` estimation/results.py · `ref` _evidence_refusals.py · `src` sources.py · `sbm` _switchback_metric_admission.py. "Ran" names a saved call of `pilot/cases/winsor_old.json.xz`.
+**File keys**, in 0.1 under `increment/`: `mod` semantics/models.py · `ms` _metric_specs.py · `fm` _frame_moments.py · `fs` _frame_sequential.py · `bld` query/builders.py · `eng` estimation/engine.py · `enc` estimation/encouragement.py · `arm` estimation/armstats.py · `res` estimation/results.py · `ref` _evidence_refusals.py · `src` sources.py · `sbm` _switchback_metric_admission.py. "Ran" names a saved call.
 
 **Notation.** `y` a unit's value of the metric; `l`, `u` the floor and the cap, minus or plus infinity when not given.
 
@@ -55,7 +55,7 @@ Everything after that is the estimator of the call with `y'` in place of `y`. Th
 | a prior, roles, margins, sides | Nothing added. A margin is on the limited mean |
 | moments saved and added | Counts add; the limits have to be equal (`src:1308-1331`) |
 | a trigger | The triggered units are limited and counted |
-| sizing | The user's mean and variance have to be those of `y'`; today's solvers do not check (`combo.other_surfaces`) |
+| sizing | The user's mean and variance have to be those of `y'`; 0.1's solvers do not check (`combo.other_surfaces`) |
 
 ## 4. What a row shows
 
@@ -73,7 +73,7 @@ No rule of its own; the estimator's rules read `y'`, which makes three of them l
 
 ## 6. Refusals
 
-| Condition | Today | Protects | |
+| Condition | 0.1 | Protects | |
 |---|---|---|---|
 | a limit that is not finite | `definition.winsorization.finite` | input | ran |
 | `l >= u` | `definition.winsorization.lower_value_below` | input | ran |
@@ -90,7 +90,7 @@ The declaration's refusals come before the data is looked at.
 
 ## 7. Percentile caps: retired
 
-**Today.** `{"upper_percentile": q}` limits every unit at the type-7 `q` quantile of all arms' values pooled, zeros included, and allows for that cutoff being estimated: a kernel bootstrap-t of 1,999 draws, or an analytic interval from 20,000 units with 100 expected above the cutoff; a rank method on request. All three are "experimental": a confidence set is shown, `stat_sig` is null, and no role, side, covariate, cluster, segment, prior or look is served.
+**In 0.1.** `{"upper_percentile": q}` limits every unit at the type-7 `q` quantile of all arms' values pooled, zeros included, and allows for that cutoff being estimated: a kernel bootstrap-t of 1,999 draws, or an analytic interval from 20,000 units with 100 expected above the cutoff; a rank method on request. All three are "experimental": a confidence set is shown, `stat_sig` is null, and no role, side, covariate, cluster, segment, prior or look is served.
 
 **The calls that hold them.** Whole calls: `route.*`, `state.*`, `direct.*`, `option.percentile_*`, `option.seed_and_stream`, `option.support`, `option.inference_literals`, `option.alpha`, `missing.*` but `fixed_cap_no_relative`, `refuse.percentile_*`, `refuse.columns_and_domains`, `edge.percentile_numeric`, `edge.cutoff_interpolation`, `path.percentile_*`, three `guide.*` and the `directed.*` on roots, routes and ranks. The others have a percentile case beside a fixed one.
 
@@ -100,13 +100,13 @@ On the guide's example (400 units, `guide.metric_types_yaml_percentile`), with `
 
 | | cap | cut (control, treatment) | lift | 95% interval |
 |---|---|---|---|---|
-| today, `upper_percentile=0.99` | 68.17 | 2, 2 | 0.3311 | 0.0975 to 0.6268 |
-| `cap=` today's own cutoff | 68.17 | 2, 2 | 0.3311 | 0.0935 to 0.6203 |
+| 0.1, `upper_percentile=0.99` | 68.17 | 2, 2 | 0.3311 | 0.0975 to 0.6268 |
+| `cap=` 0.1's own cutoff | 68.17 | 2, 2 | 0.3311 | 0.0935 to 0.6203 |
 | the route: 0.99 quantile of `pre_revenue` | 47.76 | 4, 8 | 0.3231 | 0.1090 to 0.5786 |
 
-The point moves by 0.008, under a tenth of its standard error, because the cap is another number. The interval at today's cutoff differs by the bootstrap; the route's is narrower because its cap is lower.
+The point moves by 0.008, under a tenth of its standard error, because the cap is another number. The interval at 0.1's cutoff differs by the bootstrap; the route's is narrower because its cap is lower.
 
-**What a user loses.** A cap without earlier data, that adapts to the table, with an interval that allows for it. Passing the quantile of the analysed table as `cap=` gives the same point and an interval that takes the cutoff as given. In one simulated design (lognormal, 1,000 units per arm, lift 10%) that interval covered 95.3% at the 0.99 quantile and 95.5% at the 0.9 one, against a nominal 95% (`pilot/evidence/core/reports/caps.md`); that is no proof for other designs, and looks need a cap fixed beforehand in any case.
+**What a user loses.** A cap without earlier data, that adapts to the table, with an interval that allows for it. Passing the quantile of the analysed table as `cap=` gives the same point and an interval that takes the cutoff as given. In one simulated design (lognormal, 1,000 units per arm, lift 10%) that interval covered 95.3% at the 0.99 quantile and 95.5% at the 0.9 one, against a nominal 95%; that is no proof for other designs, and looks need a cap fixed beforehand in any case.
 
 ## 8. What the core has to save
 

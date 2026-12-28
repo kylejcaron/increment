@@ -1,8 +1,8 @@
 # Comparisons by segment: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when an arm comparison is read once per value of a segment column, and how it corrects for reading many segments; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/segments_old.json.xz` from raw inputs with a script that follows this note (`pilot/evidence/segments/method/recompute.py` with `notebased.py` and `units.py`; report `pilot/evidence/segments/reports/method.md`). "Ran" means today's package was run and its result is saved; "read" means the code was read. Shared rules are in `docs/development/methods/plain.md`, cited as "plain §n"; uptake rules in `docs/development/methods/encouragement.md`, cited as "encouragement §n".
+What 0.1 (tag `answer-key-2026-12-25`) computes when an arm comparison is read once per value of a segment column, and how it corrects for reading many segments; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note. "Ran" means 0.1 was run and its result is saved; "read" means the code was read. Shared rules are in `docs/development/methods/plain.md`, cited as "plain §n"; uptake rules in `docs/development/methods/encouragement.md`, cited as "encouragement §n".
 
-**File keys.** Under `increment/`: `be` breakout/estimates.py · `brk` readouts/_breakout.py · `nbr` _breakout_readouts.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `msc` readouts/_multiplicity_scope.py · `plan` plan.py · `mod` semantics/models.py · `fv` _frame_validation.py · `fr` frame.py · `eng` estimation/engine.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `run` readouts/_run.py · `swf` _source_workflows.py · `sqs` sequential_source.py · `nat` query/native_source.py · `bnd` _binding.py · `exk` kernel/experiment.py · `exp` _exploratory.py · `rty` estimation/readout_types.py. Under `docs/`: `dfi` reference/family-inference.md · `dcap` reference/capabilities-by-entry-point.md. Under `tests/`: `thet` breakout/test_heterogeneity.py · `tfam` estimation/test_exploratory_family.py · `tone` estimation/test_fcr_one_sided.py · `tasy` estimation/test_asymptotic_e_value_calibration.py · `tabs` breakout/test_estimates.py.
+**File keys.** In 0.1, under `increment/`: `be` breakout/estimates.py · `brk` readouts/_breakout.py · `nbr` _breakout_readouts.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `msc` readouts/_multiplicity_scope.py · `plan` plan.py · `mod` semantics/models.py · `fv` _frame_validation.py · `fr` frame.py · `eng` estimation/engine.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `run` readouts/_run.py · `swf` _source_workflows.py · `sqs` sequential_source.py · `nat` query/native_source.py · `bnd` _binding.py · `exk` kernel/experiment.py · `exp` _exploratory.py · `rty` estimation/readout_types.py. Under `docs/`: `dfi` reference/family-inference.md · `dcap` reference/capabilities-by-entry-point.md. Under `tests/`: `thet` breakout/test_heterogeneity.py · `tfam` estimation/test_exploratory_family.py · `tone` estimation/test_fcr_one_sided.py · `tasy` estimation/test_asymptotic_e_value_calibration.py · `tabs` breakout/test_estimates.py.
 
 **Where the line is drawn.** In scope: the segment label, which units form a segment, the gate that decides whether a segment can be estimated, the level and the family of the segments, the second cut of selected rows, the rows of segments without an estimate, their order, the allocation of a registered plan with predeclared segments, and the two summary tables. A segment's estimate **is** the plain comparison on that segment's units (plain §3, §4), called unchanged. Belonging to other units and stated only as far as segments change them: the finite-sample conversion test (`conversion-exact`), adjustment by several covariates and CUPED on a ratio (`cuped`), the posterior columns (`bayes`), the three encouragement rows (encouragement §2), the confidence sequences and the state of a registered plan (`sequential`), triggers and event windows in the warehouse (`warehouse_defs`), per-day rows (`days`), comparing segments with each other (`heterogeneity`). Not carried over: `run_breakout`, the function on tables of moments (`be:4639-4801`), which applies §3 to §6 to rows the caller supplies (`directed.estimator_function`).
 
@@ -18,7 +18,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 | Boolean labels are `true` and `false` on both frame routes, "so summary and panel sources label the same units identically" (`dcap:11541-11549`) | True of a Boolean column. A pandas `object` column of Booleans gives `True` and `False` (defect 8) | ran: `directed.segment_labels` |
 | `family_size` counts "every eligible treatment-arm/segment pair" (`dfi:286-288`) | The count decides the level, but under Bonferroni no row shows it: `family_size` is null (`be:4296-4297`) | ran: every `*.bonferroni` call |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package). 1 to 14 were found while proving this note; 15 to 24 are the reference lane's.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1). 1 to 14 were found while proving this note; 15 to 24 when the calls were saved.
 
 1. **One arm with one unit can refuse the whole view.** With CUPED as the decision method and an arm of one unit in one segment, `"bh"` refuses every segment with `family.evidence.incomplete`; without CUPED the cell is left out (`few_units`). The estimator reads the arm the gate had dropped (`be:3096-3119`, `be:3770-3818`). When an unadjusted sensitivity method is requested as well, `"bonferroni"` and `"none"` refuse too, with `readout.serialization.identity_mismatch`: the unadjusted cell inherits a failure that names the CUPED method (`be:3586-3601`, `rty:573`) (`directed.cuped_lost_arms`: `one_unit_arms`, `one_unit_beside_a_live_arm`).
 2. **A treatment mean at or below zero crashes a CUPED decision under `"bh"`**: uncoded `AssertionError`, "decision evidence and failures must not overlap" (`negative_treatment_mean`, `no_conversions`). Under the other corrections the row is shown with an additive difference and `n_treat` null, where the unadjusted method shows `nonpositive_mean`.
@@ -328,7 +328,7 @@ If a sensitivity method has a row or its own failure, that stands. Otherwise it 
 
 ## 7. Refusals
 
-`V` protects validity, `I` is input hygiene. All rows ran unless marked "read". Classes are today's.
+`V` protects validity, `I` is input hygiene. All rows ran unless marked "read". Classes are 0.1's.
 
 ### 7.1 Declaring and binding
 
@@ -451,7 +451,7 @@ The last digits depend on the same library routines as plain §11 lists (`scipy.
 
 ## 12. Published procedures
 
-Benjamini and Hochberg (1995), the step-up of §4.2; Benjamini and Yekutieli (2005), intervals of selected parameters at `R·q/m`, §4.3, with today's cap at `alpha` so a selected interval is never narrower than an ordinary one; both step by step in plain §12.4. Wang and Ramdas (2022), e-BH, §2.4: BH applied to `1/e`, valid under any dependence. Bonferroni over the counted cells of a metric. No constants beyond `q` and `alpha`.
+Benjamini and Hochberg (1995), the step-up of §4.2; Benjamini and Yekutieli (2005), intervals of selected parameters at `R·q/m`, §4.3, with 0.1's cap at `alpha` so a selected interval is never narrower than an ordinary one; both step by step in plain §12.4. Wang and Ramdas (2022), e-BH, §2.4: BH applied to `1/e`, valid under any dependence. Bonferroni over the counted cells of a metric. No constants beyond `q` and `alpha`.
 
 ## 13. Result fields
 
@@ -494,7 +494,7 @@ plan.py       reason(cell) -> None | count | outcome from the arms' moments, bef
 | in `result.py` | unavailable rows, order, the 50-unit note | 60 |
 | **Total** | | **about 340** |
 
-Anchored on the proof: the gate, the levels and the selection take 130 lines in `notebased.py`; labels, split and rosters about 100 in `units.py`.
+Anchored on the proof: the gate, the levels and the selection take 130 lines in the script of the proof; labels, split and rosters about 100.
 
 **Already in the core's draft**: `Moments` per metric, segment, date and arm; `Units` with the segment beside each value; one `Reading` per column; `Cell.cut(test)` with `use` = `member` and `selected`, which is exactly §4.2 and §4.3; the exact-test rule applied at every cut.
 
@@ -508,16 +508,16 @@ Anchored on the proof: the gate, the levels and the selection take 130 lines in 
 
 **Where `docs/development/core.md` is wrong or silent for this unit.**
 
-- "The segments form one family of their own, as today" holds for `"bh"` only. Today's Bonferroni forms one per metric, and metrics without a role form a further one (§1.1, §4.4).
-- "`by=` splits the level over neither primaries nor arms, as today" is true of fixed horizons. A registered plan divides a primary's level over both (§2.4). Either is defensible; the page must say which.
+- "The segments form one family of their own, as in 0.1" holds for `"bh"` only. 0.1's Bonferroni forms one per metric, and metrics without a role form a further one (§1.1, §4.4).
+- "`by=` splits the level over neither primaries nor arms, as in 0.1" is true of fixed horizons. A registered plan divides a primary's level over both (§2.4). Either is defensible; the page must say which.
 - `Reading`'s key needs no date or trend here, but the triggered population is a second `Reading`.
 - Encouragement and sequential plans own their segment rules (§2.3, §2.4): both loop over segments themselves. `segments.py` must offer them the split, and the sequential unit the declared levels.
 
 **Rulings to ask for**: labels by one rule (`true`/`false`, whole floats without `.0`); rows by segment, metric and arm label, decision method first (defects 7, 11); a CUPED cell passes the same gate as the unadjusted one (defects 1 to 3, 5); a lost sensitivity row is always shown (defect 4); the additive difference is kept for nonpositive means (defect 6); segments of numbers in numeric order; whether `sensitivity` rows should be cut at the family's level (defect 13).
 
-**Where today's lines go** (estimated; 8,519 in `be`, `brk`, `nbr` and `msc`; the last serves other views too, and about 2,300 lines of `be` are the daily view's): estimates and gates about 900 become the 340 above · one failure passed through five tables per metric, arm and method, about 700, becomes one `reason` · warnings and refusal texts 600 · signatures, re-wrapping and row copying 1,500, gone · request checks 700, to `spec.py` · `run_breakout` 250, not carried.
+**Where 0.1's lines go** (estimated; 8,519 in `be`, `brk`, `nbr` and `msc`; the last serves other views too, and about 2,300 lines of `be` are the daily view's): estimates and gates about 900 become the 340 above · one failure passed through five tables per metric, arm and method, about 700, becomes one `reason` · warnings and refusal texts 600 · signatures, re-wrapping and row copying 1,500, gone · request checks 700, to `spec.py` · `run_breakout` 250, not carried.
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Test | Truth | Check |
 |---|---|---|

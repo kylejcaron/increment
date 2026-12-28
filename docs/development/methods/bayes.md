@@ -1,8 +1,8 @@
 # Priors and posteriors beside a row: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a user gives a prior on the effect: the posterior it stores beside the row and the probabilities read from it; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/bayes_old.json.xz` with a script that follows this note (`pilot/evidence/bayes/method/recompute.py` with `bayes_math.py`, `declare.py`; report `pilot/evidence/bayes/reports/method.md`). "Ran" means today's package was run on that exact case and the saved call is named; "read" means the code was read only.
+What 0.1 (tag `answer-key-2026-12-25`) computes when a user gives a prior on the effect: the posterior it stores beside the row and the probabilities read from it; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls with a script that follows this note. "Ran" means 0.1 was run on that exact case and the saved call is named; "read" means the code was read only.
 
-**File keys.** Under `increment/`: `pri` estimation/priors.py · `conj` estimation/_relative_conjugate.py · `rst` estimation/_relative_posterior.py · `proj` _posterior_projection.py · `inf` estimation/inference.py · `res` estimation/results.py · `eng` estimation/engine.py · `tails` estimation/_tails.py · `fh` estimation/_fixed_horizon.py · `tab` tables.py · `interp` _interpretation.py · `sm` semantics/models.py · `ms` _metric_specs.py · `cfg` _analysis_config.py · `exe` _execute.py · `pln` plan.py · `dec` decision.py · `ac` estimation/arm_contract.py · `route` estimation/conversion_route.py · `rsc` readouts/_randomized_scope.py · `dsc` readouts/_design_scope.py · `rrun` readouts/_run.py · `rwh` readouts/_whole_window.py · `renc` readouts/_encouragement.py · `sst` sequential_state.py · `bre` breakout/estimates.py · `day` _day_axis.py · `enc` estimation/encouragement.py · `adj` estimation/adjust.py · `acm` estimation/_adjust/common.py · `vs` estimation/_adjust/value_scale.py. Elsewhere: `dpg` docs/guides/priors-and-decisions.md · `drb` docs/reference/bayesian-results.md · `tmp` tests/estimation/test_mixture_prior.py · `trc` tests/estimation/test_relative_conjugate.py · `trp` tests/estimation/test_relative_posterior.py · `tsp` tests/estimation/test_sampling_posterior.py · `crv` calibration/relative_prior_validation.py. "Plain §" is `docs/development/methods/plain.md`, "Decisions §" is `docs/development/methods/decisions.md`.
+**File keys.** In 0.1, under `increment/`: `pri` estimation/priors.py · `conj` estimation/_relative_conjugate.py · `rst` estimation/_relative_posterior.py · `proj` _posterior_projection.py · `inf` estimation/inference.py · `res` estimation/results.py · `eng` estimation/engine.py · `tails` estimation/_tails.py · `fh` estimation/_fixed_horizon.py · `tab` tables.py · `interp` _interpretation.py · `sm` semantics/models.py · `ms` _metric_specs.py · `cfg` _analysis_config.py · `exe` _execute.py · `pln` plan.py · `dec` decision.py · `ac` estimation/arm_contract.py · `route` estimation/conversion_route.py · `rsc` readouts/_randomized_scope.py · `dsc` readouts/_design_scope.py · `rrun` readouts/_run.py · `rwh` readouts/_whole_window.py · `renc` readouts/_encouragement.py · `sst` sequential_state.py · `bre` breakout/estimates.py · `day` _day_axis.py · `enc` estimation/encouragement.py · `adj` estimation/adjust.py · `acm` estimation/_adjust/common.py · `vs` estimation/_adjust/value_scale.py. Elsewhere: `dpg` docs/guides/priors-and-decisions.md · `drb` docs/reference/bayesian-results.md · `tmp` tests/estimation/test_mixture_prior.py · `trc` tests/estimation/test_relative_conjugate.py · `trp` tests/estimation/test_relative_posterior.py · `tsp` tests/estimation/test_sampling_posterior.py · `crv` calibration/relative_prior_validation.py. "Plain §" is `docs/development/methods/plain.md`, "Decisions §" is `docs/development/methods/decisions.md`.
 
 **Where the line is drawn.** In scope: the four prior declarations, which of them a row gets, the update, the stored summary, the queries, what is saved and read back, and every refusal a prior causes. The sampling row (its estimate, standard error, level, side, null) belongs to the unit that made it: plain, conversion-exact, CUPED, quantile, segments, days, observational, encouragement. This note starts where that row ends. The predictive priors inside a sequential plan and the Beta priors of a bandit are other things with the same word.
 
@@ -23,7 +23,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 | "Observational requests refuse with `readout.observational.prior`" (`drb:243-246`) | An unwrapped Student-t or mixture does; a wrapped prior refuses with `estimation.adjust.prior.type` | ran: `combo.observational` |
 | A percentile cap is not mentioned | It runs without a prior and refuses with one | ran: `combo.winsorized_mean` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first eleven were found by the reference lane.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first eleven were found when the calls were saved, the others while proving this note.
 
 1. `run(prior=...)` given text, a number, a mapping or a tuple raises an uncoded `AttributeError` (`refusal.run_argument`).
 2. 28 declaration errors are plain `ValidationError` without a code (§7.1).
@@ -102,7 +102,7 @@ The documents state (`drb:47-66`, `drb:110-123`): the estimate is Normal around 
 - given `v`, `r ~ N(x·g, s_r²·g)`;
 - `v` has log density `ν·v/2 - ln(1+e^-v)/2 - Q·e^v/2 - t²·(1-g)/2`, up to a constant.
 
-Every query is the average over `v` of the Normal's own answer. `k` is kept and changes nothing (ran: `directed.construction_guards.student_t_k_ignored`). §12.2 gives today's integration, §14 a shorter one that gives the same numbers.
+Every query is the average over `v` of the Normal's own answer. `k` is kept and changes nothing (ran: `directed.construction_guards.student_t_k_ignored`). §12.2 gives 0.1's integration, §14 a shorter one that gives the same numbers.
 
 ## 3. Each kind of row: which numbers are updated
 
@@ -295,11 +295,11 @@ Each step was replaced by plain float64, one at a time, over every recomputed ro
 | Losses as logarithms (§4.4) | the textbook formulas | 30 | 1e-12 to 1e-8 in ordinary losses, 5e-4 in one of 2e-14, all of one below 1e-16 |
 | Direct upper tails | `1 - cdf` | 18 | probabilities below 1e-16 become 0 or 1e-16; 8e-6 in a limit at `α* = 1e-12`; 2e-11 in a chance of 1e-5 |
 | Relative Normal's quantile from an exact sum with checks | `m' + a'·Φ^-1(p)` | 2: `directed.construction_guards`, `directed.inversion_guards` | last bits; a refusal becomes a number |
-| Relative mixture's bisection (§12.1) | `brentq` on the cdf | 26 | up to 5e-8; 3e-3 on limits near 1e-12, inside the absolute 1e-9 it promises. **Today's value is a bisection midpoint, not the root** |
+| Relative mixture's bisection (§12.1) | `brentq` on the cdf | 26 | up to 5e-8; 3e-3 on limits near 1e-12, inside the absolute 1e-9 it promises. **0.1's value is a bisection midpoint, not the root** |
 | `L` itself in §2.1 | `log1p` of the published lift | none | |
-| Relative Student-t (§12.2) | one trapezoid sum (§14) | 4: `missing.query_unavailable`, `query.thresholds`, `directed.student_t_fallback_search`, `missing.relative_construction` | every number agrees to 1e-10 or 1e-6 relative; the four calls get numbers where today gives up |
+| Relative Student-t (§12.2) | one trapezoid sum (§14) | 4: `missing.query_unavailable`, `query.thresholds`, `directed.student_t_fallback_search`, `missing.relative_construction` | every number agrees to 1e-10 or 1e-6 relative; the four calls get numbers where 0.1 gives up |
 
-**Compare new code with** `1e-10` on probabilities, `1e-9 + 1e-6·|value|` on quantiles of relative mixtures and Student-t laws, `1e-9` component deviations on quantiles of log mixtures, 1e-12 relative elsewhere. These are today's own solver tolerances (`conj:308`, `rst:877`, `pri:424`).
+**Compare new code with** `1e-10` on probabilities, `1e-9 + 1e-6·|value|` on quantiles of relative mixtures and Student-t laws, `1e-9` component deviations on quantiles of log mixtures, 1e-12 relative elsewhere. These are 0.1's own solver tolerances (`conj:308`, `rst:877`, `pri:424`).
 
 **Rounding noise about zero** in the saved output, whose true value is 0: `posterior_estimate` in `edge.law_extremes.no_effect.relative_student_t` (5.6e-18), `edge.law_extreme_priors.mixture_scales_apart.relative` (2.0e-210) and `.relative_wide_se` (-1.1e-210), `directed.inversion_guards.mixture_scales_400_decades_apart` (2.7e-210). Compare these with an absolute tolerance. Four accessors saved NaN for a loss of 0 (defect 14).
 
@@ -321,7 +321,7 @@ The updates are textbook conjugacy (for the mixture, the weights are each compon
 
 **Relative mixture** (`conj:317-370`): `p > 1/2` as above. Bracket from the smallest `m'_j - a'_j·z` to the largest `m'_j + a'_j·z`, `z = -Φ^-1(p/2)`, ends rounded outward and kept finite. If even the lean toward success has the wrong sign: `result_unrepresentable`; if only the lean against it: `accuracy_unresolved`. Then halve, at most 2,200 times: **return the first midpoint** within `tol` of both ends that is accepted; if the two leans disagree there, step out by `tol/4` on each side, go on if both signs are then sure, else `accuracy_unresolved`; else keep the half with the root. A law flat at `p`, such as two far modes of equal weight, has no resolvable median and says so.
 
-### 12.2 The relative Student-t today (`rst:319-593`)
+### 12.2 The relative Student-t in 0.1 (`rst:319-593`)
 
 1. **Set-up.** All in logarithms: `ln A = 2·ln|t| - ln 2`, `ln B = ln ν + 2(ln scale - ln s_r) - ln 2`. An infinite `t` is `standardized_likelihood_unrepresentable`.
 2. **Modes.** With `u = e^v`, the density's slope is 0 where `-Q·u³ + (ν - 2Q)u² + (2ν + 1 - Q - t²)u + (ν + 1) = 0`. Isolate its positive roots and turning points by exact rational signs, bisect to `2^-75` relative (powers of two while the ends are more than 4 apart), and bracket their logarithms at 80 digits. More digits (160, 320, 640) are tried when brackets overlap, and an exact double root is handled apart; no saved call and none of 325 random laws needed either. The reference point is the highest mode.
@@ -355,45 +355,45 @@ Step 8's second search was in no saved call. It runs when the standard error is 
 
 *The proposal from before the unit was built. The unit stands in `increment/bayes.py`. File names and line counts below are the proposal's.*
 
-**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query, and today's 1,355 lines of solvers become one sum. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, today's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
+**One law.** All three families are finite mixtures of Normals once updated: one component, `K` components, or the nodes of a sum over `v` (§2.6). So one small type answers every query, and 0.1's 1,355 lines of solvers become one sum. Checked: with `v` on an even grid of step 1/16 over where the density is within `e^-700` of its peak, weights the density divided by their sum, components `N(x·g, s_r²·g)` and `brentq` for quantiles, every saved relative Student-t number is reproduced to 1e-10 or 1e-6 relative, 0.1's reference integrals (§15) to 5e-15, about 25 to 60 times faster. The sum converges that fast because the density is smooth and falls exponentially on both sides. It fails only where `s_r·√g` underflows (a scale of 1e-260).
 
-| Module in `increment/bayes/` | Holds | Lines (est.) | Today |
+| Module in `increment/bayes/` | Holds | Lines (est.) | 0.1 |
 |---|---|---|---|
 | `__init__.py` | names; `check`, `add`, `load` | 40 | `cfg`, `exe`, the refusals |
 | `priors.py` | `Normal`, `StudentT`, `Mixture`: checks, `kind`, `to_dict` | 170 | `pri` 1-391, `sm:2301-2461` |
 | `laws.py` | the updates (§2.2 to §2.4, §2.6) and `Law(weights, means, sds)`: tails, band, quantile, loss | 260 | `pri` rest, `conj`, `rst` |
 | `columns.py` | which point and error a row gives (§3), the columns, the reasons, reading a law back | 150 | `inf`, `eng`, `res`, `proj`, `tab` |
 
-About 620 lines, for 2,060 of its own today and 243 shared; the one finished unit came to 1.8 times its estimate.
+About 620 lines, for 2,060 of its own in 0.1 and 243 shared; the one finished unit came to 1.8 times its estimate.
 
 **The structure passed on:** `Likelihood(point, se, scale)`, `scale` in `log`, `lift`, `diff`, made from `(row, test)`; then `Law`.
 
-**Columns** (`Row.extra`): `posterior`, `posterior_lower`, `posterior_upper`, `chance_better` as the API page says; and `expected_loss`, `chance_past_margin`, `posterior_reason`, `posterior_law` (JSON of the law or, for a Student-t, its four numbers). `incr.bayes.law(row)` returns the `Law` for any other question (`prob_beyond`, `prob_within`, quantiles), also from a loaded result. Without them a user loses today's risk, margin probability and thresholds.
+**Columns** (`Row.extra`): `posterior`, `posterior_lower`, `posterior_upper`, `chance_better` as the API page says; and `expected_loss`, `chance_past_margin`, `posterior_reason`, `posterior_law` (JSON of the law or, for a Student-t, its four numbers). `incr.bayes.law(row)` returns the `Law` for any other question (`prob_beyond`, `prob_within`, quantiles), also from a loaded result. Without them a user loses 0.1's risk, margin probability and thresholds.
 
 **Is `add(row, metric, test)` enough?** Checked on every saved row.
 
 | Row | Enough? |
 |---|---|
-| mean, ratio, dense conversion, quantile, CUPED on one number, segments, days, both sides, margins, several arms | yes: `lift.point`, `lift.se`, `test.spent()`, `test.null`, `metric.better`. `log1p(lift.point)` gives today's numbers |
+| mean, ratio, dense conversion, quantile, CUPED on one number, segments, days, both sides, margins, several arms | yes: `lift.point`, `lift.se`, `test.spent()`, `test.null`, `metric.better`. `log1p(lift.point)` gives 0.1's numbers |
 | exact conversion | yes, but not from its effect (`Effect.se` is None): from `Row.successes` and `n_control`, `n_treatment`, by `compare.py`'s arm estimator. Its guard reasons come from there too, since `Row.reason` is about the exact row |
 | a lift withheld | yes, from `Row.reason` |
 | one-sided and selected | yes, given the **last** test: `spent()` is then the family's level |
 | observational, relative | **no.** `Effect.se` is by contract the error of the log ratio; here it must be the delta-method error of the lift itself (§3) and a Fieller row has none |
 | additive LATE | yes, with a prior stated `on="diff"`; a prior on the lift gives such a row no posterior and a reason (settled; defect 12) |
-| several covariates or a category | **not from the metric**: `covariate="country"` is one name. Today declines; `add` needs to see it on the row |
+| several covariates or a category | **not from the metric**: `covariate="country"` is one name. 0.1 declines; `add` needs to see it on the row |
 
 **What the core lacks**, exactly:
 
-1. Nobody calls `add`. `plan.settle` is the place, after the second cut, and it must keep the test it cut with: `again` is dropped today, and `_finished` gets the first one.
+1. Nobody calls `add`. `plan.settle` is the place, after the second cut, and it must keep the test it cut with: `again` is dropped in 0.1, and `_finished` gets the first one.
 2. `Effect` needs a word for its error's scale (`se_scale`: `"log"` or `"lift"`), filled by the observational unit, or `add` cannot tell §3's first line from its third.
 3. `Row.method` (or a field) must tell a multicovariate CUPED row from a one-number one.
 4. `Row.reason` holds one reason; the posterior's own goes to `extra["posterior_reason"]`, which `result.py` must accept beside a row whose `reason` is None.
 5. `_units.py` needs `"prior": "incr.bayes"` in `UNITS` and `"bayes"` in `NAMESPACES`; each prior carries `kind = "prior"` and its family inside `to_dict()`.
 6. `Test.spent()` exists and is the right number. `check(spec)` suffices for refusals 3, 5 to 8, 12 and 14.
 
-**Settled:** a prior is on the lift; `on="log_ratio"` and `on="diff"` on the prior keep today's two other scales. What led to it: (a) The API page had priors on the lift only. Today's unwrapped family on the log ratio (59 of the 117 saved calls use it, and it is what the guide calls existing declarations) then has no spelling; `incr.bayes.Normal(mean, sd, on="log_ratio")` keeps it, at about 60 lines (the `log` losses and the `k` nodes of §2.4). (b) Where today says `numerical_unavailable` and the sum has a number, the new answer is better but differs; the calls are in §11's last row. (c) A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
+**Settled:** a prior is on the lift; `on="log_ratio"` and `on="diff"` on the prior keep 0.1's two other scales. What led to it: (a) The API page had priors on the lift only. 0.1's unwrapped family on the log ratio (59 of the 117 saved calls use it, and it is what the guide calls existing declarations) then has no spelling; `incr.bayes.Normal(mean, sd, on="log_ratio")` keeps it, at about 60 lines (the `log` losses and the `k` nodes of §2.4). (b) Where 0.1 says `numerical_unavailable` and the sum has a number, the new answer is better but differs; the calls are in §11's last row. (c) A flat law (two far equal modes) should still give no median: give a quantile only when moving `p` by 1e-10 moves it by less than `1e-9 + 1e-6·|value|`.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
 | Check | What it knows | Where |
 |---|---|---|

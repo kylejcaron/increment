@@ -1,8 +1,8 @@
-# The declared analysis: where today's checks went
+# The declared analysis: where 0.1's checks went
 
-Today an `Experiment` holds the design, metrics, plan, views and source of an analysis; `runnable(experiment, metric)` says before any data is read what cannot run; `to_json` and `from_json` save it. In the new package this is `incr.Spec`: the keywords of `analyze` as one value. Making it refuses whatever can be refused without data, so there is no second call to ask. The unit computes nothing, so this note is a table of checks.
+In 0.1 an `Experiment` holds the design, metrics, plan, views and source of an analysis; `runnable(experiment, metric)` says before any data is read what cannot run; `to_json` and `from_json` save it. In 0.2 this is `incr.Spec`: the keywords of `analyze` as one value. Making it refuses whatever can be refused without data, so there is no second call to ask. The unit computes nothing, so this note is a table of checks.
 
-**File keys**, under `increment/`: `exp` kernel/experiment.py · `res` kernel/resolver.py · `chk` _runnability.py · `sch` kernel/schema.py. Counts are of `pilot/cases/specification_old.json.xz`: 76 calls, 1,494 refusals inside `runnable` results and 454 raised, by code.
+**File keys**, in 0.1 under `increment/`: `exp` kernel/experiment.py · `res` kernel/resolver.py · `chk` _runnability.py · `sch` kernel/schema.py. Counts are of the saved calls: 76 calls, 1,494 refusals inside `runnable` results and 454 raised, by code.
 
 ## 1. When a check runs, new
 
@@ -13,11 +13,11 @@ Today an `Experiment` holds the design, metrics, plan, views and source of an an
 | named | first in `analyze`, before the table is opened (`spec.names()`) | which columns are named; what the data says of itself |
 | data | `analyze` | the table |
 
-One fault is raised at a time, as an error whose `route` is the change to make. Today all known refusals are returned in one list, for each of six estimators.
+One fault is raised at a time, as an error whose `route` is the change to make. In 0.1 all known refusals are returned in one list, for each of six estimators.
 
 ## 2. The declared part and its form
 
-| Today | Where | New |
+| 0.1 | Where | New |
 |---|---|---|
 | ids, views or sources missing or repeated | `exp:377-406`, `exp:495-499` | nothing of the kind to declare; `metrics=[]` and repeated names are refused |
 | options of a run saved with it: metrics, prior, methods, scale, estimands, population | `exp:396-398`, `chk:359-420` | keywords of the metric or of the spec; an unknown one in a file is refused |
@@ -26,19 +26,19 @@ One fault is raised at a time, as an error whose `route` is the change to make. 
 | metrics reopen in alphabetical order, and the run's identity changes | ran: `directed.metric_order_after_saving` | the order is kept |
 | a function (a learner) cannot be saved: 44 | `exp:152-154` | refused by `save`, with the option to leave out |
 | `source_refs` with digest, columns and capabilities; experiment and reader must match: 9 | `exp:69-145`, `res:77-90` | data and spec meet in one call; there is no pair to match. Another table is noticed by a missing column, not by a digest |
-| `compile()`, `provides`, the two identity hashes | `exp:527-611` | internal to today's reader; not carried |
+| `compile()`, `provides`, the two identity hashes | `exp:527-611` | internal to 0.1's reader; not carried |
 
 ## 3. The checks of `runnable` and of `run`, by code
 
-The counts add up to 1,494 and 454. "Refused at" is the stage in section 1. Every line was run on the new package (`pilot/evidence/core/code/specification/{checks,codes}.py`), except those marked "nothing to ask".
+The counts add up to 1,494 and 454. "Refused at" is the stage in section 1. Every line was run on 0.2, except those marked "nothing to ask".
 
-| Today's code | Runnable + raised | Refused at | New code, or why there is none |
+| 0.1's code | Runnable + raised | Refused at | New code, or why there is none |
 |---|---|---|---|
 | `evidence.grain_unavailable`: rows by day without days | 621 + 14 | named; a summary: data | `missing_option` `date`; `unsupported` `trend` |
 | `facade.analysis.trigger_unsupported` | 137 + 20 | nothing to ask | a trigger is `incr.Exposures(trigger=)`; a table has no word for it |
 | `evidence.breakout_unavailable`, `facade.analysis.undeclared_breakout` | 124 + 6 | data | a segment need not be declared: any column serves. `unknown_column` `by`; a summary not split by it: `unsupported` `by` |
 | `estimation.engine.method_name_observational` | 116 | nothing to ask | a method of adjustment is an option of `Observational` only; an unknown one: `invalid_option` `method` |
-| `kernel.run.execution_unavailable`: `through_day`, `day_domain`, cohort time, completion on a view without it | 112 + 51 | nothing to ask | words that no reader of today serves either. Whole windows by day are `trend="completed"` |
+| `kernel.run.execution_unavailable`: `through_day`, `day_domain`, cohort time, completion on a view without it | 112 + 51 | nothing to ask | words that no reader of 0.1 serves either. Whole windows by day are `trend="completed"` |
 | `readout.contrast.override`: a prior or a method on a switchback | 90 | declared | `unsupported` `prior`, `covariate` |
 | `facade.analysis.contrast_unavailable`: days or segments of a switchback | 52 + 17 | declared | `unsupported` `trend` |
 | `estimation.engine.method_covariates`, `...cuped_linear_covariates` | 53 | metric | the covariate is the option; an empty list: `invalid_option` |
@@ -71,7 +71,7 @@ The counts add up to 1,494 and 454. "Refused at" is the stage in section 1. Ever
 | `kernel.run.invalid_input`, `sequential.registration.invalid`, `source.native.trigger_evidence_required` | 0 + 3 | nothing to ask | a saved `store` option; a plan passed beside replayed moments; evidence of a snapshot for a trigger, which one statement does not need |
 | `results.readout.*`, `store.*` | 0 + 10 | | a result has one reading; the store's note |
 
-**Declarations, whole.** The 32 frame declarations of `runnable.declarations*`, alone and with five views, are 172 cases. Today refuses 135 of them; the new package refuses 118, all but one before it opens the table (a cluster in two arms). The 17 it runs: 14 ask for a segment that was not declared beforehand, 2 lacked a capture, 1 lacked the exclusion statement and now gives the effect of assignment. Of the 37 that today lets pass, 11 are refused at declaration: section 4, lines 1 and 2.
+**Declarations, whole.** The 32 frame declarations of `runnable.declarations*`, alone and with five views, are 172 cases. 0.1 refuses 135 of them; 0.2 refuses 118, all but one before it opens the table (a cluster in two arms). The 17 it runs: 14 ask for a segment that was not declared beforehand, 2 lacked a capture, 1 lacked the exclusion statement and now gives the effect of assignment. Of the 37 that 0.1 lets pass, 11 are refused at declaration: section 4, lines 1 and 2.
 
 ## 4. What a user loses
 
@@ -84,6 +84,6 @@ The counts add up to 1,494 and 454. "Refused at" is the stage in section 1. Ever
 | Checking against the saved columns of a warehouse offline | the definitions are checked without a connection; column names and types when the call is made |
 | `with_views`: several readings in one run | a call per reading, or `incr.summarize` once |
 | A digest that ties a saved declaration to its data | `result.provenance["source"]`, where the source has an identifier |
-| `increment.kernel.schema` | a catalog of column types that nothing in today's package reads and no page documents (`sch:17-123`): nothing |
+| `increment.kernel.schema` | a catalog of column types that nothing in 0.1 reads and no page documents (`sch:17-123`): nothing |
 
 `resolve`, `kernel.contracts` and `kernel.schema` are used by the calls `runnable.resolve`, `experiment.*`, `schema.*` and `directed.stale_schema_catalog`, and are under no promised name (`tests/public_exports.txt`): described here, not carried.

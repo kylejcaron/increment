@@ -1,8 +1,8 @@
 # One experiment on one page: the method
 
-What today's `increment.dashboard` (tag `answer-key-2026-12-25`) puts in front of a reader, and what the new `incr.dashboard` puts there in its place. A dashboard has no estimator and draws nothing at random: every number on it belongs to the unit that made it (plain comparison, segments, days, sample ratio, heterogeneity). So this note has the views, the rules that choose words and drawings, the refusals, and what is not carried.
+What `increment.dashboard` of 0.1 (tag `answer-key-2026-12-25`) puts in front of a reader, and what `incr.dashboard` in 0.2 puts there in its place. A dashboard has no estimator and draws nothing at random: every number on it belongs to the unit that made it (plain comparison, segments, days, sample ratio, heterogeneity). So this note has the views, the rules that choose words and drawings, the refusals, and what is not carried.
 
-**File keys**, under `increment/`: `dat` dashboard/_data.py · `htm` dashboard/_html.py · `fmt` dashboard/_format.py · `app` dashboard/_app.py · `nat` query/_native_dashboard.py · `tab` tables.py · `dis` _display.py · `fam` estimation/exploratory_family.py. "Ran" names a saved call of `pilot/cases/dashboard_old.json.xz`.
+**File keys**, in 0.1 under `increment/`: `dat` dashboard/_data.py · `htm` dashboard/_html.py · `fmt` dashboard/_format.py · `app` dashboard/_app.py · `nat` query/_native_dashboard.py · `tab` tables.py · `dis` _display.py · `fam` estimation/exploratory_family.py. "Ran" names a saved call.
 
 **Words.** ends: the lower and upper number of an interval. null: the effect a row is tested against, 0 or a margin with its sign. A day's row: one metric, one treatment arm, one day.
 
@@ -25,7 +25,7 @@ What today's `increment.dashboard` (tag `answer-key-2026-12-25`) puts in front o
 
 ## 1. What goes in
 
-| | Today | New |
+| | 0.1 | New |
 |---|---|---|
 | Data | an experiment and reader from definitions, two arms, randomized, one primary (`dat:1001`, `dat:1031`, `dat:1110`) | whatever `incr.analyze` takes, and its `Spec`; any number of arms and primaries, any design; in place of data one `Result` or several |
 | Settings | `DashboardConfig`: allocation, title, source label, provenance, metric units, theme, added metrics | `by=`, `trend=`, `title=`, `symbols=`, `about=`, `css=` |
@@ -44,17 +44,17 @@ Results given together must agree on arm, control and on each metric they share,
 | Data checks | arm sizes and their test; shares by day; other checks | `result.sample_ratio`, `incr.health.by_day`, `incr.health.check` |
 | About | declarations, where the result came from, and views the page lacks, each with its reason and route | the spec, `result.provenance`, the refusals |
 
-- The first call must succeed; its refusal is the page's. Any other view that is refused is listed under About with the refusal's own reason and route, and the rest stand. Today a refused view shows its code in place (`app:128`).
-- When some metrics have no rows by segment or by day (a quantile; a return within a band, on a single day), each metric is asked alone, those refused are named, and the others are asked together again, so that their levels and family are those of one call. Today asks each alone, with the same aim (`dat:1469`).
+- The first call must succeed; its refusal is the page's. Any other view that is refused is listed under About with the refusal's own reason and route, and the rest stand. In 0.1 a refused view shows its code in place (`app:128`).
+- When some metrics have no rows by segment or by day (a quantile; a return within a band, on a single day), each metric is asked alone, those refused are named, and the others are asked together again, so that their levels and family are those of one call. 0.1 asks each alone, with the same aim (`dat:1469`).
 - How segments are corrected is left out of the call for days: it says nothing of rows for all units, and `"fdr"` is refused by day.
 - A spec that holds a quantile cannot name `by` or `trend`. The page's own `by=` and `trend=` can: it asks metric by metric and lists those without rows.
 - Segments of all metrics of one column are one family under the plan's rule for segments. There is no family over several columns, and none over added metrics.
 
 ## 3. The words for a row
 
-Today `tab:1401`; new from `row.finding`, which the plan gives (decisions note).
+0.1 `tab:1401`; new from `row.finding`, which the plan gives (decisions note).
 
-| Today's label | Tone | New label | `finding` |
+| 0.1's label | Tone | New label | `finding` |
 |---|---|---|---|
 | Improvement detected | favorable | Better | `better` |
 | Decline detected | unfavorable | Worse | `worse` |
@@ -64,7 +64,7 @@ Today `tab:1401`; new from `row.finding`, which the plan gives (decisions note).
 | Inconclusive | grey | Inconclusive | `inconclusive` |
 | Unavailable | grey | Unavailable | `unavailable` |
 
-**The whole interval on the bad side** (`htm:2273`). Said whatever the test concluded, because a one-sided test for no loss cannot say it. With `better="higher"`: upper end < null; with `"lower"`: lower end > null. The null is the margin on the row's scale for a metric that has one, else 0. An end that is missing says nothing. Such a row is coloured as harm and, unless its finding is already `worse`, told in words. Today says nothing for a ratio with a negative control; the new row has no lift there and is judged on the difference.
+**The whole interval on the bad side** (`htm:2273`). Said whatever the test concluded, because a one-sided test for no loss cannot say it. With `better="higher"`: upper end < null; with `"lower"`: lower end > null. The null is the margin on the row's scale for a metric that has one, else 0. An end that is missing says nothing. Such a row is coloured as harm and, unless its finding is already `worse`, told in words. 0.1 says nothing for a ratio with a negative control; the new row has no lift there and is judged on the difference.
 
 **An inconclusive row** reads, in this order of tests: "beyond the margin" or "on the bad side"; with a margin, "not shown to stay within its margin"; not selected although its own ends leave out 0, "a difference on its own, but not among the *m* results judged together" (*m* = `family_size`); selected although they do not, "selected, but it could be no change"; else "could be no change, or anything in the interval".
 
@@ -85,7 +85,7 @@ Beneath each line one sentence for each of its `reasons`. Every sentence behind 
 
 With *x* the number and |x| its size:
 
-| Number | Written | Today |
+| Number | Written | 0.1 |
 |---|---|---|
 | Lift | 100·x to one decimal and `%`, with its sign | the same (`fmt` `headline_number`) |
 | Rate of an arm | 100·x to one decimal and `%` | the same |
@@ -99,7 +99,7 @@ With *x* the number and |x| its size:
 
 An interval with one end is "at least *a*" or "at most *b*"; an end is never drawn or written as a number when it is open.
 
-A confidence is the one of the row's own interval. Today shows for a one-sided guardrail the single end it was tested on, at 1 − α (95%); the new row shows both ends at 1 − 2α (90%), as `incr.analyze` does everywhere, and the page says that the end on the tested side is what the test rests on.
+A confidence is the one of the row's own interval. 0.1 shows for a one-sided guardrail the single end it was tested on, at 1 − α (95%); the new row shows both ends at 1 − 2α (90%), as `incr.analyze` does everywhere, and the page says that the end on the tested side is what the test rests on.
 
 ## 5. The drawings
 
@@ -111,7 +111,7 @@ A confidence is the one of the row's own interval. Today shows for a one-sided g
 
 **Its ticks** are the multiples, inside the axis, of the smallest step 1, 2, 2.5, 5 or 10 times a power of ten that gives at most four steps.
 
-**Shares by day** (`htm:1427`). Units so far of an arm over units so far of all, planned share dashed. Band today: Wilson's 95% interval of that day's share, with z = 1.96, n the units so far and p the share: centre (p + z²/2n)/(1 + z²/n), half width z·√(p(1−p)/n + z²/4n²)/(1 + z²/n). Band here: the Beta(1 + n_arm, 1 + the others) interval of `incr.health.by_day`, at the plan's `alpha`. Neither is corrected for many looks, and both pages say so.
+**Shares by day** (`htm:1427`). Units so far of an arm over units so far of all, planned share dashed. Band in 0.1: Wilson's 95% interval of that day's share, with z = 1.96, n the units so far and p the share: centre (p + z²/2n)/(1 + z²/n), half width z·√(p(1−p)/n + z²/4n²)/(1 + z²/n). Band here: the Beta(1 + n_arm, 1 + the others) interval of `incr.health.by_day`, at the plan's `alpha`. Neither is corrected for many looks, and both pages say so.
 
 ## 6. Cautions and what a reader must be told
 
@@ -138,7 +138,7 @@ A number that is missing is a dash with the row's reason in words. It is empty i
 
 All input hygiene; validity is guarded by the calls behind the views.
 
-| Condition | Class and code here | Today | Ran |
+| Condition | Class and code here | 0.1 | Ran |
 |---|---|---|---|
 | whatever `incr.analyze` refuses of the whole | its own | its own, or `dashboard.unsupported_experiment` | ran |
 | a result together with `spec=`, `by=` or `trend=` | `InvalidArgument` `conflicting_option` | no such call | ran |
@@ -154,7 +154,7 @@ What becomes of the defects: 1 and 3 are gone, with one correction for the segme
 
 ## 8. Not carried
 
-| Today | Route | What a user loses |
+| 0.1 | Route | What a user loses |
 |---|---|---|
 | Theme classes: palettes, type, layout, chart and print sizes | `css=`: the page's colours are the variables at the top of its style | checked colours and sizes; a floor for the size of print |
 | Adding saved metrics in a live widget | name them in `metrics` without a role, and make the page again | the picker; one false-discovery family over all breakouts and added metrics |

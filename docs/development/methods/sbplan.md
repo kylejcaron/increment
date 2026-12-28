@@ -1,8 +1,8 @@
 # Switchback planning by closed form: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it sizes a switchback without simulating it: power, smallest effect and size for paired orders and for a coin per window; the chance that a schedule cannot be analysed; and the certified bounds for the unit-cycle envelope test. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/sbplan_old.json.xz` with code that follows this note only (`pilot/evidence/sbplan/method/`: `recompute.py` with `notebased.py`; report `../reports/method.md`). Two parts are not proved that way: the checks a declaration or an edited saved result goes through (§1.1, §1.2, §1.5, the invariants of §5) ran on today's classes and were read from them, not predicted; and the binding and reduction of a pilot frame belongs to `switchback`.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it sizes a switchback without simulating it: power, smallest effect and size for paired orders and for a coin per window; the chance that a schedule cannot be analysed; and the certified bounds for the unit-cycle envelope test. Every rule cites `file:line`. The rules were checked by recomputing the saved calls with code that follows this note only. Two parts are not proved that way: the checks a declaration or an edited saved result goes through (§1.1, §1.2, §1.5, the invariants of §5) ran on 0.1's classes and were read from them, not predicted; and the binding and reduction of a pilot frame belongs to `switchback`.
 
-**File keys.** Under `increment/`: `sbp` power/switchback.py · `pln` power/switchback_planning.py · `rul` power/_planning_rule.py · `grd` power/_switchback_guards.py · `win` power/switchback_windows.py · `sch` power/switchback_schedule.py · `ucp` power/unit_cycle.py · `uc` _unit_cycle.py · `suc` semantics/unit_cycle.py · `sb` switchback.py · `dec` decision.py · `comp` compatibility.py · `cor` power/core.py · `nct` power/_noncentral_t.py · `st` estimation/_student_t.py. Documents: `pm` docs/reference/planning-methods.md · `si` docs/reference/switchback-inference.md. Tests (§15): `t1` tests/power/test_switchback.py · `t2` tests/power/test_switchback_planning_calibration.py · `t3` tests/power/test_switchback_schedule.py · `t4` tests/power/test_switchback_windows.py · `t5` tests/power/test_unit_cycle_power.py · `t6` tests/simulate/test_unit_cycle_calibration.py · `t7` tests/test_window_admission_rule.py.
+**File keys.** In 0.1, under `increment/`: `sbp` power/switchback.py · `pln` power/switchback_planning.py · `rul` power/_planning_rule.py · `grd` power/_switchback_guards.py · `win` power/switchback_windows.py · `sch` power/switchback_schedule.py · `ucp` power/unit_cycle.py · `uc` _unit_cycle.py · `suc` semantics/unit_cycle.py · `sb` switchback.py · `dec` decision.py · `comp` compatibility.py · `cor` power/core.py · `nct` power/_noncentral_t.py · `st` estimation/_student_t.py. Documents: `pm` docs/reference/planning-methods.md · `si` docs/reference/switchback-inference.md. Tests (§15): `t1` tests/power/test_switchback.py · `t2` tests/power/test_switchback_planning_calibration.py · `t3` tests/power/test_switchback_schedule.py · `t4` tests/power/test_switchback_windows.py · `t5` tests/power/test_unit_cycle_power.py · `t6` tests/simulate/test_unit_cycle_calibration.py · `t7` tests/test_window_admission_rule.py.
 
 **Where the line is drawn.** In scope: `sbp`, `pln`, `rul`, `grd`, `win`, `sch`, `ucp`, the bounds in `uc`, and the two baselines a pilot of one of these laws gives. Left to others: how a pilot frame is bound, reduced and refused (`switchback`, `docs/development/methods/switchback.md`); how a plan becomes a rule (`decisions`, §4); every answer that simulates from a pilot (`sbplan_sim`): `switchback_profile_plan`, and the size and effect searches given a trajectory or conversion pilot.
 
@@ -35,7 +35,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 10. **A several-arm coin pilot whose arm holds 3 of 64 windows still gives a baseline**, without a warning (saved `directed.thin_window_arms`).
 11. **A conversion declaration is accepted over a baseline of totals**; a two-arm window pilot does not record whether it measured a ratio, so either declaration passes (`rul:108-112`).
 12. **Edited saved results load** when only the rule's alpha of a unit-cycle power result changes, or a closed-form result gains search fields and a wrong `df` (`sbp:371-375`; saved `refuse.edited_results`).
-13. **Two branches of today's noncentral-t differ from each other by up to 5.6e-12** at more than 10^5 degrees of freedom; the rule of §12.1 agrees with the integral branch to 2e-15 (`nct:603-752`; probe `kernel.py`, `k2.py`). For `planning`, not this unit.
+13. **Two branches of 0.1's noncentral-t differ from each other by up to 5.6e-12** at more than 10^5 degrees of freedom; the rule of §12.1 agrees with the integral branch to 2e-15 (`nct:603-752`). For `planning`, not this unit.
 
 ## 1. The data
 
@@ -120,11 +120,11 @@ An independent schedule's own refusal chance (§2.5) is **not** in the power.
 
 Shared: power is `cond(n) A(n)` and `A` is not monotone. Let `both(n) = 1 - p^n - q^n`. Start at the first `n` with `cond·both ≥ target - 1e-9`, then try up to 4,096 sizes in order; none → `search_budget_exhausted` (`sbp:1319-1358`, `sbp:1413-1420`).
 
-**The scan is not needed as today runs it.** The split check refuses with chance below 1e-6, so `both - 1e-6 ≤ A ≤ both`. The answer therefore lies between the first `n` with `cond·both ≥ target - 1e-9` and the first with `cond·(both - 1e-6) ≥ target`. Two bisections give that bracket; the sizes in it must be tried in order, because a bisection could step over the first crossing. On 1,500 random requests with targets 0.5 to 0.999 the bracket held one size 1,406 times and never more than eight; on 400 more, 100 of them within 5e-6 of one, the bracketed search gave today's answer every time (`scan.py`, `scan2.py`, `bracket.py`). Only a target above `1 - 1e-6` can have no upper end. There the 4,096 sizes must still be walked to report `search_budget_exhausted`, but with a float admission (§11) instead of the exact one: that reproduced both saved full scans. So a two-second budget does not depend on the exact enclosure.
+**The scan is not needed as in 0.1 runs it.** The split check refuses with chance below 1e-6, so `both - 1e-6 ≤ A ≤ both`. The answer therefore lies between the first `n` with `cond·both ≥ target - 1e-9` and the first with `cond·(both - 1e-6) ≥ target`. Two bisections give that bracket; the sizes in it must be tried in order, because a bisection could step over the first crossing. On 1,500 random requests with targets 0.5 to 0.999 the bracket held one size 1,406 times and never more than eight; on 400 more, 100 of them within 5e-6 of one, the bracketed search gave 0.1's answer every time. Only a target above `1 - 1e-6` can have no upper end. There the 4,096 sizes must still be walked to report `search_budget_exhausted`, but with a float admission (§11) instead of the exact one: that reproduced both saved full scans. So a two-second budget does not depend on the exact enclosure.
 
 ### 2.2 Admission of a paired schedule (`uc:260-309`, `sbp:655-755`)
 
-A split of `k` control-first orders in `n` is usable when the exact two-sided binomial p-value (sum of the masses not above that of `k`) is at least 1e-6. The usable `k` form one run around the mode `floor((n+1)p)`; find both ends by bisection. For a shared schedule both orders must also occur: `k` in [1, n-1]. `A(n)` is the binomial mass of the run. Today it is enclosed to 2^-60 by summing outwards from the mode in 80 digits, and unavailable when 65,536 counts do not settle it (`numerical_resolution`).
+A split of `k` control-first orders in `n` is usable when the exact two-sided binomial p-value (sum of the masses not above that of `k`) is at least 1e-6. The usable `k` form one run around the mode `floor((n+1)p)`; find both ends by bisection. For a shared schedule both orders must also occur: `k` in [1, n-1]. `A(n)` is the binomial mass of the run. In 0.1 it is enclosed to 2^-60 by summing outwards from the mode in 80 digits, and unavailable when 65,536 counts do not settle it (`numerical_resolution`).
 
 ### 2.3 Chance that percent-of-control bounds are finite
 
@@ -158,7 +158,7 @@ Paired, when the summary has a control level (`sbp:758-792`): `A(n) P(T(n-1, mea
 | coin, one arm or `arm=` | no series is kept | `(1-A)^N` (`win:1192`) |
 | coin, several, whole design | some arm has no kept series | inclusion and exclusion over sets `S` of arms: each term is `P(a series is lost for every arm of S)^N`, from `P(control ≤ 1) + P(every arm of S ≤ 1) - P(both)` (`uc:467-508`) |
 
-Limits (`sch:196-198`, `sch:201-256`): 3 ≤ K ≤ 512; the pair and design sums are priced before they run and refuse above 1e8 and 8e6 (`pair_refusal_too_costly`, `design_refusal_too_costly`), a design of more than five labels at once. The price is a formula of `K`, the counts and `D`; `notebased.py` has it (`pair_work`, `design_work`), and a rewrite may set its own. A refused design carries bounds (`sch:259-290`): below, the largest pair chance among the arms whose price fits one shared budget of 1e8; above, `min(1, K Σ_labels (1 - n_l/K)^D)`. Eleven coin arms or more refuse with `max_j R_j^N` and `min(1, Σ_j R_j^N)` (`win:1116-1133`). A mapping with one arm is the one-arm case (`sch:347-371`). For independent paired orders `cycles_per_unit` multiplies `n`; on a shared schedule it must be 1.
+Limits (`sch:196-198`, `sch:201-256`): 3 ≤ K ≤ 512; the pair and design sums are priced before they run and refuse above 1e8 and 8e6 (`pair_refusal_too_costly`, `design_refusal_too_costly`), a design of more than five labels at once. The price is a formula of `K`, the counts and `D`; a rewrite may set its own. A refused design carries bounds (`sch:259-290`): below, the largest pair chance among the arms whose price fits one shared budget of 1e8; above, `min(1, K Σ_labels (1 - n_l/K)^D)`. Eleven coin arms or more refuse with `max_j R_j^N` and `min(1, Σ_j R_j^N)` (`win:1116-1133`). A mapping with one arm is the one-arm case (`sch:347-371`). For independent paired orders `cycles_per_unit` multiplies `n`; on a shared schedule it must be 1.
 
 ### 2.6 Unit-cycle envelope
 
@@ -174,7 +174,7 @@ Research functions, documented as such. All exact in rationals; every published 
 
 **2.6.5 What the analysis can state** (`uc:140-176`). Point `U + δG`, bounds `(point ∓ c)/G`, slope `G` must round to finite floats, outward for the bounds. First failure names the reason, in that order: `point_unrepresentable`, `finite_float_unrepresentable`, `outward_float_unrepresentable`, `slope_unrepresentable` (the last unreachable in a simulation, read).
 
-**2.6.6 Certified descriptive moments** (`ucp:2269-2346`). One unit, or no spread in `U` and `G`: the point is finite. Otherwise, with centred sums `Quu, Qug, Qgg`, `z` the float of the mean at the effect of least spread (`-Qug/Qgg` or the null, clipped to floats), `h = 2^{(1023 - bits(n) - 8) div 2}/2` and `[l, u]` the floats in `z ± h` widened to their rounding cells, `d = min(z - l, u - z)`: certified when `2[(U + δG - z)² + Quu + 2δQug + δ²Qgg] < d²`. Today finds the interval of accepted effects by a search over floats; the inequality at `δ` is the same test and needs no search.
+**2.6.6 Certified descriptive moments** (`ucp:2269-2346`). One unit, or no spread in `U` and `G`: the point is finite. Otherwise, with centred sums `Quu, Qug, Qgg`, `z` the float of the mean at the effect of least spread (`-Qug/Qgg` or the null, clipped to floats), `h = 2^{(1023 - bits(n) - 8) div 2}/2` and `[l, u]` the floats in `z ± h` widened to their rounding cells, `d = min(z - l, u - z)`: certified when `2[(U + δG - z)² + Quu + 2δQug + δ²Qgg] < d²`. 0.1 finds the interval of accepted effects by a search over floats; the inequality at `δ` is the same test and needs no search.
 
 **2.6.7 Lower bound without a law** (`ucp:1580-1641`). `Δ = s(δ - δ0)`, `Gmin = 1/(2 max(p,q))`, `b` the rejection root rounded up, `g = Δ Gmin - b`. `Δ ≤ 0` → 0, `non_favorable_effect`; `g ≤ 0` → 0, `insufficient_separation`; else `max(0, g²/(v0/n + g²) - R) - L`, rounded down, not below 0 (Cantelli). `L` bounds the chance the estimate cannot be stated (`ucp:2231-2266`): Chebyshev on the mean against the room left by every float limit of §2.6.5 at `G` = its two extremes, plus Chebyshev on each unit against a quarter of the width of §2.6.6; 0 when `v0 = 0` (and for the second term at `p = 1/2`, or `n = 1`). A bound removed by `L` says `runtime_availability_not_certified`.
 
@@ -307,7 +307,7 @@ No warning is raised by any saved call. Diagnostics are fields: `admission_proba
 
 ## 11. Numerical care that changes outputs
 
-Each exact step was replaced by plain float64, one at a time, over the saved calls that use it (`plain.py`, `plain.log`; numbers beyond 1e-12):
+Each exact step was replaced by plain float64, one at a time, over the saved calls that use it (numbers beyond 1e-12):
 
 | Step | What moves in floats |
 |---|---|
@@ -327,7 +327,7 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 | schedule sums | alternating terms cancel: NaN at 512 positions, values above 1. Needs decimals or integers |
 | kept-series chance of a coin | last bits |
 
-**Library routines behind the last digits:** SciPy `betaincinv`, `betainccinv`, `ndtri`, `log_ndtr`, `gammainc` and today's own noncentral-t kernel; `scipy.stats.nct` for §2.3 and `norm`, `t` for §2.4; `binomtest`, `binom`; `chi2.isf`; `brentq`; NumPy's PCG64 and its normal and gamma samplers.
+**Library routines behind the last digits:** SciPy `betaincinv`, `betainccinv`, `ndtri`, `log_ndtr`, `gammainc` and 0.1's own noncentral-t kernel; `scipy.stats.nct` for §2.3 and `norm`, `t` for §2.4; `binomtest`, `binom`; `chi2.isf`; `brentq`; NumPy's PCG64 and its normal and gamma samplers.
 
 **Flat powers.** 21 recomputed effects differ by more than 1e-12 (at most 3.7e-6) although the power at both floats agrees to the last bits: the power curve is flat there, and any kernel picks its own first float (3 in `moment.target_power`, 18 in `directed.mde_corners`).
 
@@ -337,7 +337,7 @@ Each exact step was replaced by plain float64, one at a time, over the saved cal
 
 ### 12.1 Noncentral-t tail
 
-`T = (Z + c)/sqrt(χ²_ν/ν)`. With `u = ln(sqrt(χ²_ν/ν))`, `P(T > t) = ∫ f(u) Φ(c - t eᵘ) du`, `ln f = k - (ν/2)(e^{2u} - 1 - 2u)`, `k = ½ ln(ν/π) - [lnΓ(ν/2) - (ν/2 - ½) ln(ν/2) + ν/2 - ½ ln 2π]`. The integrand is smooth and log-concave: find its mode, go out to where it is below `e^-50` of it, and sum with equal steps no wider than a fifth of its fastest scale, `t eᵘ + sqrt(2ν) + 1`. When `c > t` compute the chance of missing and subtract. About 60 lines; it matches today's 752-line kernel to 1e-12 on every saved call and over 4,000 random requests to 5.6e-12, where today's two branches disagree by as much (defect 13). Quantile: invert the incomplete beta for `ν/(ν+t²)` on the side that keeps digits; a normal quantile when `ν` is so large that they agree to a rounding; a series in `ν/(ν+t²)` when `2·tail` is subnormal (`st:19-64`).
+`T = (Z + c)/sqrt(χ²_ν/ν)`. With `u = ln(sqrt(χ²_ν/ν))`, `P(T > t) = ∫ f(u) Φ(c - t eᵘ) du`, `ln f = k - (ν/2)(e^{2u} - 1 - 2u)`, `k = ½ ln(ν/π) - [lnΓ(ν/2) - (ν/2 - ½) ln(ν/2) + ν/2 - ½ ln 2π]`. The integrand is smooth and log-concave: find its mode, go out to where it is below `e^-50` of it, and sum with equal steps no wider than a fifth of its fastest scale, `t eᵘ + sqrt(2ν) + 1`. When `c > t` compute the chance of missing and subtract. About 60 lines; it matches 0.1's 752-line kernel to 1e-12 on every saved call and over 4,000 random requests to 5.6e-12, where 0.1's two branches disagree by as much (defect 13). Quantile: invert the incomplete beta for `ν/(ν+t²)` on the side that keeps digits; a normal quantile when `ν` is so large that they agree to a rounding; a series in `ν/(ν+t²)` when `2·tail` is subnormal (`st:19-64`).
 
 ### 12.2 The rest
 
@@ -385,7 +385,7 @@ Spread                    frozen; one per arm against control
 | `unusable.py` | the schedule checks (§2.5) | 110 | 150 |
 | `envelope.py` | the declared law, its draws and bounds (§2.6), if kept | 295 | 380 |
 
-About 600 lines without the envelope and 980 with it, against today's 6,784. Statement counts are rounded from `notebased.py`; lines are a judgement. With the engineering standard's range (1e-30 to 1e30, targets to 0.9999) the exact variance, the exact admission, the ordinal search for a first float and the 4,096-size walk all go: a root by `brentq` and the bracket of §2.1.4 are enough. The decimals in `unusable.py` and centring stay.
+About 600 lines without the envelope and 980 with it, against 0.1's 6,784. Statement counts are rounded from the script of the proof; lines are a judgement. With the engineering standard's range (1e-30 to 1e30, targets to 0.9999) the exact variance, the exact admission, the ordinal search for a first float and the 4,096-size walk all go: a root by `brentq` and the bracket of §2.1.4 are enough. The decimals in `unusable.py` and centring stay.
 
 **Reused from `increment/switchback/`:** `types.Law`, `refuse` · `numeric.exact`, `down`, `up`, `nearest`, `root`, `root_up`, `share` (the level split), `t_quantile`, `split_p`, `accepted_counts`, `split_refusal_bound`, `envelope_level`, `SPLIT_FLOOR` · `row.procedures` (level, side, null) · `panel.panel` and `estimate`'s per-arm levels, control level and window spreads, which are private there and need a public reducer returning `x_i, g_i, c_i` and `(n_u, s_u²)` · `declare`'s laws and envelope. `t_quantile` has no answer for a subnormal tail; the levels 1e-320 and 5e-324 saved here need one, or a ruling that they go.
 
@@ -397,11 +397,11 @@ A unit may not import another, so this must live inside `increment/switchback/`,
 
 **Asks of the core** (`increment/planning.py` plans a log ratio with a normal reference): (1) `Baseline.from_data` and the three solvers dispatch on a design; (2) `diff=` beside `lift=`; (3) a noncentral-t power function (§12.1) and the t quantile by its upper tail; (4) a `Plan` that can hold units, blocks or windows, an admission chance, an arm, and a missing number with its reason; (5) a first-true search over integers; (6) one level split shared by plan and analysis, floored.
 
-**Open for a ruling:** how a size is spelled for a switchback (`units=`, `blocks=`; `n_control` has no meaning); where a summary typed by hand, or untreated history, enters the API; `cycles=` and `arm=` on `unusable_chance`; whether power means "given a usable schedule" or includes admission (today: includes it on shared schedules only); whether the unit-cycle research functions are kept at all; the levels and targets outside the core's range; whether the coin's two-sided power gains its second tail (changes saved numbers below power 0.1 or so).
+**Open for a ruling:** how a size is spelled for a switchback (`units=`, `blocks=`; `n_control` has no meaning); where a summary typed by hand, or untreated history, enters the API; `cycles=` and `arm=` on `unusable_chance`; whether power means "given a usable schedule" or includes admission (0.1: includes it on shared schedules only); whether the unit-cycle research functions are kept at all; the levels and targets outside the core's range; whether the coin's two-sided power gains its second tail (changes saved numbers below power 0.1 or so).
 
-**Today's 6,784 lines** (by line ranges, rounded): result types that check themselves 1,470 (1,100 of them in `ucp`); the rest of the envelope, with its SQLite store, 1,940; the paired solver 900, much of it certifying the last float; the coin solver 500; schedule checks 510; summaries and history 660; public functions, plan-to-rule and guards 660; headers 150.
+**0.1's 6,784 lines** (by line ranges, rounded): result types that check themselves 1,470 (1,100 of them in `ucp`); the rest of the envelope, with its SQLite store, 1,940; the paired solver 900, much of it certifying the last float; the coin solver 500; schedule checks 510; summaries and history 660; public functions, plan-to-rule and guards 660; headers 150.
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |
 |---|---|

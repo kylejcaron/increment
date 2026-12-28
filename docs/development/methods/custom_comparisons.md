@@ -1,22 +1,22 @@
 # A statistic of your own: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does with a comparison a user writes: `run(experiment, reader, comparisons={metric: [comparison, ...]})`. The package picks units, values and arms, asks the user's code once per slice, checks the answer and shows it. It computes no statistic itself, so this note has few formulas and many rules.
+What 0.1 (tag `answer-key-2026-12-25`) does with a comparison a user writes: `run(experiment, reader, comparisons={metric: [comparison, ...]})`. The package picks units, values and arms, asks the user's code once per slice, checks the answer and shows it. It computes no statistic itself, so this note has few formulas and many rules.
 
-**File keys**, under `increment/`: `cmp` comparisons.py · `rc` readouts/_comparisons.py · `load` _evidence_loaders.py · `ref` _evidence_refusals.py · `fr` frame.py · `run` _run.py. `gc` is `docs/guides/custom-comparisons.md`. "Ran" names a saved call of `pilot/cases/custom_comparisons_old.json.xz` that shows the rule; "read, not run" says none does.
+**File keys**, in 0.1 under `increment/`: `cmp` comparisons.py · `rc` readouts/_comparisons.py · `load` _evidence_loaders.py · `ref` _evidence_refusals.py · `fr` frame.py · `run` _run.py. `gc` is `docs/guides/custom-comparisons.md`. "Ran" names a saved call that shows the rule; "read, not run" says none does.
 
 **Notation.** `fn` the user's function; `t`, `c` the values of a treatment arm and of control in one slice; a *slice* is the whole table, or one day of a daily or cumulative reading.
 
 **Where the line is drawn.** Reading a table and missing values: `docs/development/methods/plain.md` ("plain"). Which units count on a day and their values there: `docs/development/methods/days.md` ("days"). What a warehouse collects: the warehouse notes. A learner of one's own belongs to the observational unit.
 
-## 1. What a user can bring today, and the one way kept for each
+## 1. What a user can bring in 0.1, and the one way kept for each
 
-| Today | Who needs it | Kept as |
+| 0.1 | Who needs it | Kept as |
 |---|---|---|
 | `PairwiseComparison.compare(treatment, control)` | a test of two samples: Mann-Whitney, Welch, a permutation test | `incr.custom(column, fn)`, `fn(treatment, control)` |
 | `UnitComparison.evaluate(units, control=, treatments=)` | a statistic that needs all arms at once, or unit ids | `incr.custom(column, fn, takes="units")`, `fn(units, control)` |
-| `ComparisonResult(estimate=, p_value=, lower=, upper=, level=)` | the answer | a dict with `estimate`, `p_value`, `lower`, `upper`, `confidence` (today's `level`) |
+| `ComparisonResult(estimate=, p_value=, lower=, upper=, level=)` | the answer | a dict with `estimate`, `p_value`, `lower`, `upper`, `confidence` (0.1's `level`) |
 | `ComparisonUnavailable(reason)` | "I have no answer here" | a dict with `reason` |
-| `name` on the class or the instance; the class name by default | telling two apart | `name=` on the metric; the column by default. Two metrics of one name are refused, as two comparisons of one name are today |
+| `name` on the class or the instance; the class name by default | telling two apart | `name=` on the metric; the column by default. Two metrics of one name are refused, as two comparisons of one name are in 0.1 |
 | `grains`, a subset of total, daily, as-of | leaving out slices | none. A call has one kind of rows, `trend=`; leave the metric out of the calls where it is not wanted |
 | the request beside a built-in metric | a statistic beside the usual row | the metric beside `incr.mean(column)` in one call |
 | comparing two arms of which neither is control | arm against arm | `control="<the other arm>"`; or `takes="units"` |
@@ -70,7 +70,7 @@ One number per unit, 64-bit floats, for the units of the slice.
 
 ## 3. How often `fn` is asked
 
-Once per metric, slice and treatment arm; with all arms at once, once per metric and slice. Never for an arm without units, never in a slice without control, never in one where control stands alone (`rc:399-441`; ran: `directed.only_control_present`). Never a second time because of a level: the answer is the same whatever the plan. Today's order of calls is view, metric, day, statistic (ran: `state.call_order`); no result should rest on it.
+Once per metric, slice and treatment arm; with all arms at once, once per metric and slice. Never for an arm without units, never in a slice without control, never in one where control stands alone (`rc:399-441`; ran: `directed.only_control_present`). Never a second time because of a level: the answer is the same whatever the plan. 0.1's order of calls is view, metric, day, statistic (ran: `state.call_order`); no result should rest on it.
 
 **Randomness and state** are the function's own. The package draws nothing and seeds nothing. A generator made inside `fn` from a fixed seed gives the same answer for the same rows; one made outside goes on from call to call, so a second run differs (ran: `random.seeded_statistic`, `state.reused_instance`).
 
@@ -84,7 +84,7 @@ An answer holds any of `estimate`, `p_value`, `lower`, `upper`, `confidence`, an
 | 2 | `reason` is given and is not text, or is empty | refused |
 | 3 | a number has the wrong type | refused |
 | 4 | any number is NaN or infinite, whichever it is | the row has no number at all, reason `non_finite_result` |
-| 5 | neither `estimate` nor `p_value`, and no reason (today: any answer that is not "unavailable") | refused |
+| 5 | neither `estimate` nor `p_value`, and no reason (0.1: any answer that is not "unavailable") | refused |
 | 6 | `p_value` outside `[0, 1]`; both ends are allowed | refused |
 | 7 | some of `lower`, `upper`, `confidence` without the others | refused |
 | 8 | `lower > upper` | refused |
@@ -95,11 +95,11 @@ All comparisons are plain float comparisons without a tolerance (ran at, inside 
 
 With all arms at once, the answer is a mapping from arm label to such an answer, for exactly the treatment arms given; control among them, a missing or an unknown one is refused (`cmp:442`; ran: `refusals.evaluate_output`).
 
-**The row:** metric, treatment arm, day; `n_control`, `n_treatment`, the units whose values were given; the five numbers as stated; the reason. In the new package it is on `scale="own"`, no lift or difference being claimed; `control` and `treatment` hold what the answer states for the arms, else nothing, as today: an average of the column beside a difference in shares misleads; `finding` is `reported`.
+**The row:** metric, treatment arm, day; `n_control`, `n_treatment`, the units whose values were given; the five numbers as stated; the reason. In 0.2 it is on `scale="own"`, no lift or difference being claimed; `control` and `treatment` hold what the answer states for the arms, else nothing, as in 0.1: an average of the column beside a difference in shares misleads; `finding` is `reported`.
 
 ## 5. Rows without an answer
 
-| Condition | Today | Here | Numbers left |
+| Condition | 0.1 | Here | Numbers left |
 |---|---|---|---|
 | control has no unit in the slice | `empty_control` on every treatment | `no_units`, or `no_values` when it has units and none a value | both counts |
 | the treatment has no unit there | `empty_arm` | the same two words | both counts |
@@ -114,7 +114,7 @@ The other rows of a call stand.
 
 "Validity" protects a statistical claim, "input" a readable request.
 
-| Condition | Today's code | Kind | Ran in |
+| Condition | 0.1's code | Kind | Ran in |
 |---|---|---|---|
 | the request is no mapping, names no metric, or holds something that is no comparison | `comparison.request_invalid` | input | `refusals.request_shape`, `refusals.metric_selection` |
 | a design that is not randomized by unit: switchback, clusters, observational, encouragement (`rc:105-121`) | `comparison.design_unsupported` | validity: independent units assigned at random are what a two-sample function assumes | `refusals.design`, `directed.panel_nonrandomized` |
@@ -127,11 +127,11 @@ The other rows of a call stand.
 
 With two faults the order is: request, design, metric kind, sequential plan, source, view (ran: `refusals.precedence`); all come before data is read, the last two rows after. One refusal ends the call, also for the metrics that were fine.
 
-In the new package a metric kind cannot be asked for (`incr.custom` names a column), so four codes are left: `unsupported` for designs, looks and summaries, `invalid_option` for a `fn` that is no function, `duplicate_metric_name`, and `unusable_statistic` for the last two rows. The refusal says which arm, segment and day; it carries the class of the user's error, never its message, which may quote data.
+In 0.2 a metric kind cannot be asked for (`incr.custom` names a column), so four codes are left: `unsupported` for designs, looks and summaries, `invalid_option` for a `fn` that is no function, `duplicate_metric_name`, and `unusable_statistic` for the last two rows. The refusal says which arm, segment and day; it carries the class of the user's error, never its message, which may quote data.
 
 ## 7. Family and decision
 
-Today a statistic of one's own never enters a family, never moves a level and never changes a decision; its rows say `exploratory_unadjusted`, whatever they hold (ran: `combo.decisions`, `directed.warehouse_decisions`, `guide.adjust_total_rows`). No flag, side or status is drawn from its p-value. That is kept: it takes no `role`, `better` or margin.
+In 0.1 a statistic of one's own never enters a family, never moves a level and never changes a decision; its rows say `exploratory_unadjusted`, whatever they hold (ran: `combo.decisions`, `directed.warehouse_decisions`, `guide.adjust_total_rows`). No flag, side or status is drawn from its p-value. That is kept: it takes no `role`, `better` or margin.
 
 **What it would have to state to be selected or decide.** The plan asks of every cell more than one answer can give:
 
@@ -143,7 +143,7 @@ Today a statistic of one's own never enters a family, never moves a level and ne
 | the test against a margin, one-sided | a guardrail is tested for being no worse | no |
 | which side of the null it lies on, and which side is good | a verdict needs a direction. 0.5 is "no effect" for Mann-Whitney, 0 for a difference | no: the null is not stated |
 
-So it would have to be a function of level, side and null; or an estimate with its standard error and reference distribution on `lift` or `diff`, which the package turns into all of these. The second is a metric kind, not a statistic of one's own. Neither exists today, and neither is built.
+So it would have to be a function of level, side and null; or an estimate with its standard error and reference distribution on `lift` or `diff`, which the package turns into all of these. The second is a metric kind, not a statistic of one's own. Neither exists in 0.1, and neither is built.
 
 **By hand.** p-values of one call can be corrected by the user, over a family fixed in advance: Benjamini and Hochberg (1995), JRSS B 57:289, step up over the sorted p-values, `p_(k) <= k q / m` (guide: `scipy.stats.false_discovery_control`). Rows of days are not valid under repeated looks, corrected or not.
 
@@ -155,7 +155,7 @@ So it would have to be a function of level, side and null; or an estimate with i
 
 ## 9. Result fields
 
-| Today's column | Here |
+| 0.1's column | Here |
 |---|---|
 | `metric`, `comparison` | `metric`: one name for both |
 | `ds`, `view` | `date`; the call's `trend` |
@@ -167,9 +167,9 @@ So it would have to be a function of level, side and null; or an estimate with i
 | `population`, `view_hash` | none: a call has one population and one reading |
 | `multiplicity_status`, `notes` (constants) | `finding`: `reported`, or `monitoring` on a day |
 
-## 10. Not as today
+## 10. Not as in 0.1
 
-| Here | Today |
+| Here | 0.1 |
 |---|---|
 | **by segment** the function is asked for each segment's own units | rows without numbers, or a refusal; the capability page calls it unfinished |
 | days that are numbers or labels, and a window of days on a dataframe, are served | refused |

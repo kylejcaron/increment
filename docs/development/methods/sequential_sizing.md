@@ -2,7 +2,7 @@
 
 How many units an experiment needs when it may stop at any of its looks, what power given arms have, and the smallest lift they find. The looks themselves, their boundary and their evidence are in `docs/development/methods/sequential.md` ("the looks note"); one test at the end, the baselines and the search are in `docs/development/methods/planning.md` ("the planning note"). This note adds what sizing needs on top of the two. The code is `increment/sequential/sizing.py`.
 
-**File keys**, under `increment/`: `ps` power/sequential.py · `pc` power/core.py · `pi` power/_sequential_inverse.py · `ce` power/_sequential_certificate.py · `sh` power/_shared.py · `ac` estimation/arm_contract.py · `am` estimation/asymptotic_mean.py. Documents: `g` docs/guides/power-analysis.md · `r` docs/reference/planning-methods.md. **ran**: seen on today's package; **read**: only read.
+**File keys**, in 0.1 under `increment/`: `ps` power/sequential.py · `pc` power/core.py · `pi` power/_sequential_inverse.py · `ce` power/_sequential_certificate.py · `sh` power/_shared.py · `ac` estimation/arm_contract.py · `am` estimation/asymptotic_mean.py. Documents: `g` docs/guides/power-analysis.md · `r` docs/reference/planning-methods.md. **ran**: seen on 0.1; **read**: only read.
 
 **Notation.** `K` looks planned; `t_k` the share of the planned units that have come at look `k`; `n_c`, `n_t` units of each arm at the last look, `N` their sum; `m`, `v` control's mean and the variance of a unit; `x0` the null lift, `r0 = 1 + x0`; `r = 1 + lift · uptake` treatment's mean over control's; `α` the level of the metric's test; `Φ`, `φ` the Normal distribution and density.
 
@@ -13,7 +13,7 @@ How many units an experiment needs when it may stop at any of its looks, what po
 | Document says | Code does | Evidence |
 |---|---|---|
 | `maximum_power` is what "the most detectable admissible alternative reaches" (message of `unattainable`) | it is the largest upper bound the search met, and moves with the target | ran: 0.44 and 0.55 where the peak is 0.021 |
-| planned and runtime boundaries differ at intermediate looks of unequal arms (`r:619-624`) | true of today; here they do not (§2.1) | derived |
+| planned and runtime boundaries differ at intermediate looks of unequal arms (`r:619-624`) | true of 0.1; here they do not (§2.1) | derived |
 | nothing says that a plan's power is off when arms are unequal | it is, by up to 17 points (§8, 1) | simulated |
 
 ## 1. Inputs
@@ -27,7 +27,7 @@ How many units an experiment needs when it may stop at any of its looks, what po
 | `α`, side, `x0`, whether the test is a member of a family | the spec, for the metric's role | the boundary |
 | shares of the arms | the spec's design | `n_c` beside `n_t` |
 
-`expected_units` of the spec is **not** an input: it is what sizing answers (§5). Today refuses a declared one (`ac:415`); here it has a default that cannot be told from a choice, so it is replaced and the plan shows by what.
+`expected_units` of the spec is **not** an input: it is what sizing answers (§5). 0.1 refuses a declared one (`ac:415`); here it has a default that cannot be told from a choice, so it is replaced and the plan shows by what.
 
 **Levels**, all from the planning note §4.1 with one difference: under looks a secondary is planned at `min(α, q / secondaries)`, not `q / secondaries` (`ac:438-443`; ran `option.secondary_level`).
 
@@ -43,9 +43,9 @@ The looks note §2.2, read at look `k` with the tuning made for the last look: w
 
 **The schedule.** `t_k = k / K`: looks after equal numbers of units. Both arms grow in proportion, so where a look compares all units (§2.4 has the other case) the share of the units and the share of the information are one number, and the boundary is the one a look will really use. Then `c_k` depends on `α`, `K` and the side alone.
 
-Today rounds each look up to whole units, `max(2, ⌈k n_t / K⌉)` for treatment and the same rule for control (`ps:136-147`, `sh:44`), merges looks with equal counts, and puts look `j` at `V_K / V_j`, the ratio of the variances (`ps:150-164`). Over 600 random plans the rounding moved the planned size of an arm by one unit in 45 and never by more. Without it power rises with every unit, which §5 needs.
+0.1 rounds each look up to whole units, `max(2, ⌈k n_t / K⌉)` for treatment and the same rule for control (`ps:136-147`, `sh:44`), merges looks with equal counts, and puts look `j` at `V_K / V_j`, the ratio of the variances (`ps:150-164`). Over 600 random plans the rounding moved the planned size of an arm by one unit in 45 and never by more. Without it power rises with every unit, which §5 needs.
 
-**The floor.** A look with fewer than 20 units in the smaller arm gives no verdict (ruled; the looks report §4), twice as many for each tenth of the level: 40 at 0.005 (`boundary.least`). So it is left out: the first look is the smallest `k` with `min(n_c, n_t) · k / K` at that floor, and smaller arms are refused. Today counts looks from 2 units (`pc:1748`).
+**The floor.** A look with fewer than 20 units in the smaller arm gives no verdict (ruled; the looks report §4), twice as many for each tenth of the level: 40 at 0.005 (`boundary.least`). So it is left out: the first look is the smallest `k` with `min(n_c, n_t) · k / K` at that floor, and smaller arms are refused. 0.1 counts looks from 2 units (`pc:1748`).
 
 ### 2.2 The drift
 
@@ -55,13 +55,13 @@ A look tests the gap between treatment and `r0` times control. At the last look 
 
 from 0, with `v_t = v · max(1, r)²` for a mean or a ratio, and `v_t = v · p_t (1 - p_t) / (p (1 - p))` for a rate `p = m`, `p_t = p r`. `m (r - r0)` is computed as `m r0 · expm1(d)`, `d = ln r - ln r0`, so that a lift beside the null keeps its digits.
 
-**Not as today, ruled.** Today plans on the log ratio (`pc:1426-1480`, `pc:2081-2087`), as one test at the end is analysed:
+**Not as in 0.1, ruled.** 0.1 plans on the log ratio (`pc:1426-1480`, `pc:2081-2087`), as one test at the end is analysed:
 
 `z = d / √(v_t / (n_t m² r²) + v / (n_c m²))`
 
 The look tests the gap, not the logarithm. The two agree to first order at equal arms only. §8 has what follows.
 
-**Not as today, ruled** (review of sizing, finding 5): today's `v_t = v` says that a lift adds the same amount to every value. An increase that multiplies the values, as most lifts of revenue do, multiplies their standard deviation too; `max(1, r)` takes for each direction the case that needs more units. So `|z|` cannot pass `√(n_t v) m / v`, however large the lift: with few units and a noisy metric no lift is found often enough.
+**Not as in 0.1, ruled** (review of sizing, finding 5): 0.1's `v_t = v` says that a lift adds the same amount to every value. An increase that multiplies the values, as most lifts of revenue do, multiplies their standard deviation too; `max(1, r)` takes for each direction the case that needs more units. So `|z|` cannot pass `√(n_t v) m / v`, however large the lift: with few units and a noisy metric no lift is found often enough.
 
 ### 2.3 Metric kinds
 
@@ -87,7 +87,7 @@ Not planned for: the skewness a look measures varies about the true one and is t
 
 ## 3. The exact method: new
 
-Today refuses it (`ac:392-399`). The evidence of the looks note §2.4 is `ln e = ln Q - ln L(r0)`. Write `ln L^` for the largest likelihood without a null; then
+0.1 refuses it (`ac:392-399`). The evidence of the looks note §2.4 is `ln e = ln Q - ln L(r0)`. Write `ln L^` for the largest likelihood without a null; then
 
 `ln e = G - C`, `G = ln L^ - ln L(r0)`, `C = ln L^ - ln Q`
 
@@ -117,7 +117,7 @@ This is an approximation, checked by simulating counts: §7. It errs to the safe
 
 **Quadrature.** Gauss-Legendre on each `[-b_k, b_k]`, about 3.2 nodes for each standard deviation of the shortest step in the longest half-interval, plus 16. Against three times as many nodes, over levels 1e-12 to 0.4, 1 to 256 looks and drifts -3 to 40: relative error below 1e-11 in any chance above 1e-14.
 
-Today's own numbers carry certificates (interval bounds on the quadrature, `ps:464-575`; boxes of sizes and effects, `ce`, `pi`). They prove that no smaller size was passed over. §5 replaces them by an argument.
+0.1's own numbers carry certificates (interval bounds on the quadrature, `ps:464-575`; boxes of sizes and effects, `ce`, `pi`). They prove that no smaller size was passed over. §5 replaces them by an argument.
 
 ## 5. The three answers
 
@@ -126,7 +126,7 @@ Today's own numbers carry certificates (interval bounds on the quadrature, `ps:4
 - Two-sided: the paths that never stop fill a set that is convex and symmetric, whose chance falls as the drift grows (Anderson, Proc. AMS 6, 1955, 170-176).
 - One-sided: raising the drift raises every path, so one that first left above still does.
 - The floor only adds looks as arms grow.
-- Where units are held back (§2.4) the larger arm's part rises with the units, but a larger increase also raises the skewness of both arms together and so lowers it. No argument covers that; it was computed: 67,200 powers over skewness -2 to 33, rates 0.01 to 0.9, shares 0.02 to 0.98, 1, 5 and 14 looks and each side, and none falls by more than 3e-12 from one size or lift to the next (`held/rises.py`).
+- Where units are held back (§2.4) the larger arm's part rises with the units, but a larger increase also raises the skewness of both arms together and so lowers it. No argument covers that; it was computed: 67,200 powers over skewness -2 to 33, rates 0.01 to 0.9, shares 0.02 to 0.98, 1, 5 and 14 looks and each side, and none falls by more than 3e-12 from one size or lift to the next.
 
 So bisection finds the first size and the smallest lift, by the planning note's search. For the exact method the cost of the prior moves too; there it was checked on each size from 20 to 499 of three plans, where power fell only below 0.0022, less than any level a plan asks for.
 
@@ -156,7 +156,7 @@ From 256 to 1,000 looks the size falls by another 1.2%, which is why 256 is the 
 
 The spec's own rules (clusters, a prior, a quantile, several arms under the asymptotic method, several covariates, `margin_diff` under the exact method or with an encouragement, one-sided uptake) are the looks note §7 and come first, when the spec is made. Then the planning note's, then:
 
-| Condition | Here | Today | |
+| Condition | Here | 0.1 | |
 |---|---|---|---|
 | `margin_diff` under the asymptotic method: a look tests it, but it cannot be sized yet, with or without looks | `unsupported`, `margin_diff` | the spec is refused | read |
 | `looks` above 256 | `out_of_range`, `looks` | `power.boundary_crossing_quadrature`; answered when the counts merge into fewer looks | ran |
@@ -167,15 +167,15 @@ The spec's own rules (clusters, a prior, a quantile, several arms under the asym
 | no lift reaches the target | `out_of_range`, `power` | `...unattainable`, `...unrepresentable`, `...decrease_unrepresentable`, `...compliance_unrepresentable` | ran |
 | the lift is the null, or on the side not tested | `conflicting_option`, `lift` | `power.size_design_relative`, `power.relative_lift_lies`, `..._above_null` | ran |
 
-**Answered here, refused today**, because a certificate could not be given (ran): a size whose power straddles the target, a target equal to a power, sizes beyond 1,024 times the closed form, unequal arms whose looks nearly coincide, 32 or more looks of lopsided arms. Also units of which only a share is analysed (`trigger_rate`, today `sequential.route.unsupported`): the looks count analysed units.
+**Answered here, refused in 0.1**, because a certificate could not be given (ran): a size whose power straddles the target, a target equal to a power, sizes beyond 1,024 times the closed form, unequal arms whose looks nearly coincide, 32 or more looks of lopsided arms. Also units of which only a share is analysed (`trigger_rate`, in 0.1 `sequential.route.unsupported`): the looks count analysed units.
 
 **Missing data**: none; sizing reads a baseline. **Random procedures**: none.
 
 ## 7. Does it hold
 
-Units drawn, and read at every look by the unit's own test: the report has the table. Known-variance paths, 100,000 each, 56 plans (a mean and a 10% rate; 50%, 20%, 10%, 80% treated; lifts ±2% to ±50%): planned at 0.80, simulated 0.798 to 0.808.
+Units drawn, and read at every look by the unit's own test. Known-variance paths, 100,000 each, 56 plans (a mean and a 10% rate; 50%, 20%, 10%, 80% treated; lifts ±2% to ±50%): planned at 0.80, simulated 0.798 to 0.808.
 
-**Skewed values in unequal arms** (§2.4; `split/planned_came.py`, 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.790 to 0.992, with the larger arm cut by the units that came; by the planned shares it was within 0.009 of that. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
+**Skewed values in unequal arms** (§2.4; 2,000 runs a plan, standard error 0.009, 50 looks). Seventy-seven plans for 0.80: normal, exponential, lognormal, a revenue with 90% zeros and a 10% rate; 5, 10, 20, 50 and 90% treated; changes of -50% to +50%. Simulated power 0.790 to 0.992, with the larger arm cut by the units that came; by the planned shares it was within 0.009 of that. The same with the skewness left out, for the 42 skewed means at unequal shares: 0.254 to 0.928.
 
 | Values, treated, change | Units planned | Power | Planned without the skewness | Power |
 |---|---|---|---|---|
@@ -185,7 +185,7 @@ Units drawn, and read at every look by the unit's own test: the report has the t
 | revenue, 10%, +50% | 42,170 | 0.820 | 32,950 | 0.531 |
 | 10% rate, 10%, -20% | 29,280 | 0.805 | | |
 
-**False alarms of that cut**, a look after every user to 3,000, the worst of two-sided and both one-sided tests. Units that come as planned, 5 to 90% treated (`split/plain.py`, 10,000 runs a case, standard error 0.22%): at most 4.7% at 0.05 and 1.0% at 0.01. Segments and experiments that lie otherwise than planned, 2 to 90% treated where 10 to 90% was planned, and 60/40 and 55/45 with their crossings (`split/split.py`, 72 cases, 4,000 runs each, standard error 0.34%): at most 5.5% and 1.1%.
+**False alarms of that cut**, a look after every user to 3,000, the worst of two-sided and both one-sided tests. Units that come as planned, 5 to 90% treated (10,000 runs a case, standard error 0.22%): at most 4.7% at 0.05 and 1.0% at 0.01. Segments and experiments that lie otherwise than planned, 2 to 90% treated where 10 to 90% was planned, and 60/40 and 55/45 with their crossings (72 cases, 4,000 runs each, standard error 0.34%): at most 5.5% and 1.1%.
 
 What the plan does not know, and which way it errs:
 - A decrease that multiplies every value shrinks the spread, which the plan does not count on (§2.2): 0.84 to 0.99 for 0.80, with skewed values and without.
@@ -193,11 +193,11 @@ What the plan does not know, and which way it errs:
 - Exact method, small arms or few conversions: 0.81 to 0.93 for 0.80.
 - Below about ten units an arm the exact method's number is no guide: at one unit it says 0.05 where no verdict is possible.
 
-## 8. Today's behaviour that looks like a defect
+## 8. Behaviour of 0.1 that looks like a defect
 
-Numbers 1 to 9 of `sequential_sizing/reports/reference.md` stand. New:
+Found while writing this note:
 
-1. **The power promised is not the power given when arms are unequal or lifts large** (§2.2). At today's size for 80%, simulated:
+1. **The power promised is not the power given when arms are unequal or lifts large** (§2.2). At 0.1's size for 80%, simulated:
 
    | Share treated | mean, sd = mean: +10% | +30% | +50% | -30% | rate 10%: +10% | +30% | +50% | -30% |
    |---|---|---|---|---|---|---|---|---|
@@ -206,7 +206,7 @@ Numbers 1 to 9 of `sequential_sizing/reports/reference.md` stand. New:
    | 10% | 0.762 | 0.696 | 0.650 | 0.928 | 0.761 | 0.692 | 0.630 | 0.922 |
    | 80% | 0.830 | 0.884 | 0.925 | 0.718 | 0.830 | 0.875 | 0.912 | 0.692 |
 
-   Fixed here, as ruled: a listed difference. The means of this table have the same amount added to each value. Where the lift multiplies them, today's size gives less still, equal arms included:
+   Fixed here, as ruled: a listed difference. The means of this table have the same amount added to each value. Where the lift multiplies them, 0.1's size gives less still, equal arms included:
 
    | Share treated | +2% | +10% | +30% | +50% |
    |---|---|---|---|---|
@@ -219,7 +219,7 @@ Numbers 1 to 9 of `sequential_sizing/reports/reference.md` stand. New:
 
 ## 9. Not carried, with the route
 
-| Today | Route | Lost |
+| 0.1 | Route | Lost |
 |---|---|---|
 | `mde_relative` beside a size or a power | `incr.mde` (ruled, planning) | |
 | `power_curve`, durations | a loop over `incr.power`; a division | |
@@ -230,7 +230,7 @@ Numbers 1 to 9 of `sequential_sizing/reports/reference.md` stand. New:
 
 ## 10. Numbers that decide
 
-Today's exact statement of a size (first size whose certified power reaches the target) and §5's agree on every saved and random request with today's looks and drift put back: 314 saved and 548 of a first random batch, sizes equal, powers within 2e-11, lifts within 5e-10. No exact arithmetic is needed. `Boundary` rounds its square up by a part in 2^50, which moves no shown digit.
+0.1's exact statement of a size (first size whose certified power reaches the target) and §5's agree on every saved and random request with 0.1's looks and drift put back: 314 saved and 548 of a first random batch, sizes equal, powers within 2e-11, lifts within 5e-10. No exact arithmetic is needed. `Boundary` rounds its square up by a part in 2^50, which moves no shown digit.
 
 ## 11. Result fields
 

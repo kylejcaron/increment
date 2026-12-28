@@ -1,8 +1,8 @@
 # Do effects differ between segments: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes from the rows of a comparison by segment, and in planning such a comparison; written so that it can be implemented without reading that code. "Ran" means today's package was run and its result is saved in `pilot/cases/heterogeneity_old.json.xz`; "read" means the code was read. How the rows by segment come about is `segments/method.md`; the plain comparison is `plain/method.md`.
+What 0.1 (tag `answer-key-2026-12-25`) computes from the rows of a comparison by segment, and in planning such a comparison; written so that it can be implemented without reading that code. "Ran" means 0.1 was run and its result is saved; "read" means the code was read. How the rows by segment come about is `docs/development/methods/segments.md`; the plain comparison is `docs/development/methods/plain.md`.
 
-**File keys**, under `increment/`: `het` breakout/heterogeneity.py · `meta` estimation/meta.py · `rol` breakout/rollout.py · `est` estimation/rollout.py · `be` breakout/estimates.py · `pw` power/pairwise.py · `pc` power/core.py · `ps` power/_shared.py · `cr` estimation/conversion_route.py · `rr` estimation/_readout_refusals.py. `guide` is docs/guides/heterogeneity-and-rollout.md.
+**File keys**, in 0.1 under `increment/`: `het` breakout/heterogeneity.py · `meta` estimation/meta.py · `rol` breakout/rollout.py · `est` estimation/rollout.py · `be` breakout/estimates.py · `pw` power/pairwise.py · `pc` power/core.py · `ps` power/_shared.py · `cr` estimation/conversion_route.py · `rr` estimation/_readout_refusals.py. `guide` is docs/guides/heterogeneity-and-rollout.md.
 
 **Notation.** `K` segments; segment `k` has an estimate `y_k` with standard error `s_k` and variance `v_k = s_k²`; its true effect is `θ_k`. `w_k = 1/v_k`. `τ` is the standard deviation of the true effects between segments. `z(a)`, `t(a, f)` are the values with upper tail `a`. On the relative scale `y` is the logarithm of the ratio of the arms.
 
@@ -30,11 +30,11 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes from t
 9. Fewer than two usable segments give no row and no message (`missing.too_few_live_segments`).
 10. The size of a pairwise plan depends on where its search starts: dividing whole units over segments makes the power wobble with the size (§7.3).
 
-## Where the new package differs on purpose
+## Where 0.2 differs on purpose
 
-Ruled after an independent review. Sections 1 to 7 give today's rules, and the comparison with today runs with them switched on; these replace them for a user.
+Ruled after an independent review. Sections 1 to 7 give 0.1's rules, and the comparison with 0.1 ran with them switched on; these replace them for a user.
 
-| Today | New | Why |
+| 0.1 | New | Why |
 |---|---|---|
 | the prior scale `S = 0.30` is read in the unit of each scale (§4) | a share of control's mean on both. On the additive scale `S = 0.30·|m|`, `m` the mean of the segments' control values weighted by their units (equal weights if any count is missing). `prior_spread={"diff": s}` gives `s` in the metric's units | the shrunken differences changed with the unit; 95% intervals covered 24% (four segments, spread 10, error 2.5, control 200), now 95.0% |
 | | no shrunken differences, reason `no_scale`, when a control value is unknown; or `√(Σn²v)/Σn ≥ |m|/2`; or `|m| < ½ Σn|m_k|/Σn`, where segments above and below zero cancel | a mean at or near zero is no scale |
@@ -62,7 +62,7 @@ What is read of a row (`be:2196-2221`, `het:985-998`):
 | relative | a conversion decided by the exact test, `x_t` of `n_t` and `x_c` of `n_c` | `y = ln x_t − ln n_t − ln x_c + ln n_c`, `v = 1/x_t − 1/n_t + 1/x_c − 1/n_c`, both summed exactly. No `y` if `x_t = 0`, `x_c = 0` or `v ≤ 0` |
 | additive | any | the difference and its standard error; for a conversion decided by the exact test `s² = r_t(1−r_t)/(n_t−1) + r_c(1−r_c)/(n_c−1)` |
 
-Under an encouragement the effect on takers (`late`) and uptake are read the same way. Today keeps the two scales of `late` as two families; the numbers are the same.
+Under an encouragement the effect on takers (`late`) and uptake are read the same way. 0.1 keeps the two scales of `late` as two families; the numbers are the same.
 
 **A segment takes part** on a scale if `y` is finite and `0 < v < ∞`. The others are counted in two ways (`het:943-1021`):
 
@@ -109,15 +109,15 @@ A segment's own estimate is pulled toward the others by as much as the data say 
 
 `S` is 0.30 by default, on the scale of the estimates: right for a log ratio, and far too narrow for most additive effects, which it shrinks hard. One `S` serves both scales of a call.
 
-**The integral** must be right to about 1e-9; how is free. Today refines a quadrature until two levels agree to 1e-6, so its values are in fact good to about 1e-12. What works: units of the smallest `s`; `τ = c·sinh(t)` with `c = min(S, 1)` in those units; everything as logarithms; find the stretch of `t` where the density is within `e^{−45}` of its top; then the trapezoid rule, halving the step until all averages agree to 1e-9. The integrand is an even function of `t` that dies at both ends, for which the trapezoid rule converges faster than any power: 128 steps suffice in nearly every case.
+**The integral** must be right to about 1e-9; how is free. 0.1 refines a quadrature until two levels agree to 1e-6, so its values are in fact good to about 1e-12. What works: units of the smallest `s`; `τ = c·sinh(t)` with `c = min(S, 1)` in those units; everything as logarithms; find the stretch of `t` where the density is within `e^{−45}` of its top; then the trapezoid rule, halving the step until all averages agree to 1e-9. The integrand is an even function of `t` that dies at both ends, for which the trapezoid rule converges faster than any power: 128 steps suffice in nearly every case.
 
-**When it fails:** the spread of the estimates or the ratio of the errors is beyond about 1e150, or the density's own rounding (its logarithm is a sum of terms as large as `Σu(y−μ)²`) spoils the averages. Then this scale has no shrunken effects; everything else stands. Today's method also fails on narrower inputs (defect 8).
+**When it fails:** the spread of the estimates or the ratio of the errors is beyond about 1e150, or the density's own rounding (its logarithm is a sum of terms as large as `Σu(y−μ)²`) spoils the averages. Then this scale has no shrunken effects; everything else stands. 0.1's method also fails on narrower inputs (defect 8).
 
 A segment that does not take part has neither its own effect here nor a shrunken one, only the reason.
 
 ## 5. Two segments against each other
 
-`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: today `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
+`y_a − y_b ± z(alpha/2) √(v_a + v_b)` (`meta:208-232`, `het:287-437`): segments share no units, so the errors add up. On the relative scale the three numbers are shown as `e^x − 1`: the ratio of the two ratios, `(1+lift_a)/(1+lift_b) − 1`. The scale is that of the rows chosen: in 0.1 `late` and uptake have a family on each scale, everything else a relative one. A Normal value also where the rows used Student's t.
 
 It is refused where the exact test decided a row: its set of lifts comes with no error, and counts that small are not Normal. The test of §2 does use the approximate error of §1 there, because it is an approximation throughout.
 
@@ -188,7 +188,7 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 
 `V` protects validity, `I` is hygiene. All ran.
 
-| Condition | Today's code | Kind |
+| Condition | 0.1's code | Kind |
 |---|---|---|
 | rows of a sequential plan, for the test and the contrast | `sequential.route.unsupported`, `breakout.segment_contrast_reference_fixed_horizon` | V |
 | `alpha` not in (0, 1), or `alpha/2` is zero | `estimation.meta.alpha_strictly_between`, `.alpha_too_small` | I |
@@ -220,9 +220,9 @@ Every cell needs 2 units; 2 clusters (`ceil(n/size)`) when clusters were assigne
 
 ## 11. Not carried
 
-| Today | Instead, or what is lost |
+| 0.1 | Instead, or what is lost |
 |---|---|
-| the unshrunken interval rebuilt at another `alpha` (`het:775-873`), or withheld | the interval of the analysis is shown as it is; for another level, the analysis at that `alpha` |
+| the unshrunken interval made again at another `alpha` (`het:775-873`), or withheld | the interval of the analysis is shown as it is; for another level, the analysis at that `alpha` |
 | `baseline`, role, selection, family columns copied onto each segment | they are on the analysis's own rows |
 | errors solved back from an interval for rows saved without their moments | a saved result keeps the errors |
 | costs and directions declared in definitions | `cost=`, and `better=` on the metric |

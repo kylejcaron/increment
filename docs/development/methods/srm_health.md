@@ -1,8 +1,8 @@
 # Sample-ratio and health checks: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it checks arm counts against a planned split and reports whether the data feeding an experiment look healthy, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call of `pilot/cases/srm_health_old.json.xz` from raw inputs with a script that follows this note only (`pilot/evidence/srm_health/method/recompute.py`; report `pilot/evidence/srm_health/reports/method.md`). "Ran" means today's package was run on that exact case and names the saved call; "read" means the code was read and no saved call reaches it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it checks arm counts against a planned split and reports whether the data feeding an experiment look healthy, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call from raw inputs with a script that follows this note only. "Ran" means 0.1 was run on that exact case and names the saved call; "read" means the code was read and no saved call reaches it.
 
-**File keys.** Under `increment/`, this unit's own files: `dg` estimation/diagnostics.py · `hc` _health.py · `ai` estimation/assignment_integrity.py · `sd` _source_diagnostics.py · `hm` estimation/health.py · `rs` readouts/_srm.py · `ti` _trigger_integrity.py. Shared or other units' files: `ev` readouts/_evidence.py · `load` _evidence_loaders.py · `adm` _source_admission.py · `bind` _binding.py · `src` sources.py · `sid` _source_identity.py · `can` _canonical.py · `lab` _labels.py · `frm` frame.py · `fv` _frame_validation.py · `nat` query/native_source.py · `bld` query/builders.py · `qint` query/integrity.py · `asrc` query/source.py · `art` query/artifact_reader.py · `pub` query/artifact_publish.py · `mod` semantics/models.py · `dsc` readouts/_design_scope.py · `csc` readouts/_contrast_scope.py · `swb` switchback.py · `eng` estimation/engine.py · `enc` estimation/encouragement.py · `cupt` estimation/cuped/types.py · `cups` estimation/cuped/scalar.py · `seq` estimation/sequential_runtime.py · `regs` sequential_source.py · `am` estimation/asymptotic_mean.py · `cert` estimation/_certified.py · `best` breakout/estimates.py · `arm` estimation/armstats.py · `fam` estimation/family.py · `decl` declarations.py. Documents: `guide` docs/guides/srm-diagnostics.md · `vr` docs/reference/variance-reduction.md · `cap` docs/reference/capabilities-by-entry-point.md. Today's tests, cited in §15 only: `tdg` tests/estimation/test_diagnostics.py · `te2e` tests/simulate/test_end_to_end.py.
+**File keys.** In 0.1, under `increment/`, this unit's own files: `dg` estimation/diagnostics.py · `hc` _health.py · `ai` estimation/assignment_integrity.py · `sd` _source_diagnostics.py · `hm` estimation/health.py · `rs` readouts/_srm.py · `ti` _trigger_integrity.py. Shared or other units' files: `ev` readouts/_evidence.py · `load` _evidence_loaders.py · `adm` _source_admission.py · `bind` _binding.py · `src` sources.py · `sid` _source_identity.py · `can` _canonical.py · `lab` _labels.py · `frm` frame.py · `fv` _frame_validation.py · `nat` query/native_source.py · `bld` query/builders.py · `qint` query/integrity.py · `asrc` query/source.py · `art` query/artifact_reader.py · `pub` query/artifact_publish.py · `mod` semantics/models.py · `dsc` readouts/_design_scope.py · `csc` readouts/_contrast_scope.py · `swb` switchback.py · `eng` estimation/engine.py · `enc` estimation/encouragement.py · `cupt` estimation/cuped/types.py · `cups` estimation/cuped/scalar.py · `seq` estimation/sequential_runtime.py · `regs` sequential_source.py · `am` estimation/asymptotic_mean.py · `cert` estimation/_certified.py · `best` breakout/estimates.py · `arm` estimation/armstats.py · `fam` estimation/family.py · `decl` declarations.py. Documents: `guide` docs/guides/srm-diagnostics.md · `vr` docs/reference/variance-reduction.md · `cap` docs/reference/capabilities-by-entry-point.md. 0.1's tests, cited in §15 only: `tdg` tests/estimation/test_diagnostics.py · `te2e` tests/simulate/test_end_to_end.py.
 
 **Where the line is drawn.** In scope: the seven files above (2,600 lines), CUPED covariate balance and missing values by arm (their tests live in `dg`), and what a user of these calls sees. Described only as far as results here depend on them, because they belong to other units: how each reader finds its units, triggers and feeds (§1.2 to §1.6: plain, the warehouse readers, artifacts, switchbacks), the CUPED coefficient and fills (§2.5), the sequential boundary and its tuning (§2.7), canonical JSON (§5.2). Out: the dashboard's capture route through `check_health(observations=)` (`hc:94-106`, `hc:142-149`, `hc:303-321`), `planning_baseline` except its trigger refusal (`sd:335-359`), and `run`'s own table.
 
@@ -18,7 +18,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 | `health_check()` retains "an unavailable status, such as `not_checked_missing_declaration`" (`guide:89-90`) | The check's `code` is `integrity.allocation_scheme_missing`; the status word appears only inside the prose reason (`hc:281-302`). `run` does record the status | ran: `doc.run_status_without_declaration` |
 | Automatic `run()` checks "use cumulative assigned counts at randomization grain" (`guide:87-88`) | True, but on a clustered dataframe those counts leave out the unassigned units that `srm` reports on the same data (§2.8) | ran: `directed.frame_enrollment`, `clusters_and_unassigned` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package):
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
 1. **`health_check` fails with a bare `AssertionError`** on a switchback with one coin per window among several arms; `run` on the same data gives one integrity result per treated arm (`ai:218`; `directed.window_law_several_arms`).
 2. **`health_check` fails with `CanonicalNumberError`** when a count reaches 2^53, where the snapshot id has no encoding for it; `srm` answers (`can:41-44`; `directed.moments_counts_edges`, `past_2_53_even`).
@@ -408,7 +408,7 @@ Repeating the recomputation of all 109 calls with plain float64 in place of one 
 | the boundary's logarithms, §12.3 | `math.log` | nothing |
 | `fsum` in §2.3 | a running sum | nothing |
 
-**The e-value is already plain floats** and loses digits as a difference of large `lnΓ` values. Against 80-digit arithmetic the absolute error is 5e-12 at 10⁴ units, 7e-10 at 10⁶, 2e-8 at 10⁸, 2e-6 at 2·10⁹, 0.007 at 2·10¹² and 6.6 at 2·10¹⁵. To match today's digits, keep the formula and the order of §2.1 step 6.
+**The e-value is already plain floats** and loses digits as a difference of large `lnΓ` values. Against 80-digit arithmetic the absolute error is 5e-12 at 10⁴ units, 7e-10 at 10⁶, 2e-8 at 10⁸, 2e-6 at 2·10⁹, 0.007 at 2·10¹² and 6.6 at 2·10¹⁵. To match 0.1's digits, keep the formula and the order of §2.1 step 6.
 
 Last digits depend on: `math.lgamma` and `math.log` of the C library; SciPy's `chi2.sf`, `t.sf`, `f.sf`, `beta.ppf`, `beta.isf`; for §2.6 also the BLAS Cholesky, so another choice of columns moves `F` by 1e-14 and its p by 2e-13. The CUPED unit's `θ` and its move differ in the last digit (4e-16) in the recomputation. Every other number reproduces bit for bit (SciPy 1.18.1, NumPy 2.5.4, Python 3.15.2).
 
@@ -420,7 +420,7 @@ The Bayes factor of a uniform Dirichlet prior on the arm probabilities against t
 
 `E = Γ(k) Π Γ(n_a + 1) / Γ(k + n) ÷ Π π_a^{n_a}`.
 
-Under the null `E` is a non-negative martingale from 1 over cumulative prefixes of independent draws with constant `π`, so by Ville's inequality `P(E ever reaches 1/α) <= α`. Steps: §2.1, 6 and 7. The bound is on the largest `E` so far, so wherever the day of each unit is known the check takes that and not the last (`Arms.entered`; today takes the last), read at the end of whole days. A job may write one arm before the other, and on another clock those are two dates; so before the last day each arm counts as any number from what it had to what it had at the end of the next date, where that is one day later, whichever speaks least against `π`. That is never more than the `E` of the counts as they were, so the bound holds. The price is power: a share of 8% and then 12% is seen less often (`guides/looks.md`). It sees a share that moved and came back. Constants: `Γ(k)` normalises the uniform prior; the `+1` is its weight of 1 per arm. The threshold is compared on the log scale so that `1/α` cannot overflow. Check: counts 2, 1, 0 at equal shares give `E = 0.9`. The package names no source; the attribution is mine.
+Under the null `E` is a non-negative martingale from 1 over cumulative prefixes of independent draws with constant `π`, so by Ville's inequality `P(E ever reaches 1/α) <= α`. Steps: §2.1, 6 and 7. The bound is on the largest `E` so far, so wherever the day of each unit is known the check takes that and not the last (`Arms.entered`; 0.1 takes the last), read at the end of whole days. A job may write one arm before the other, and on another clock those are two dates; so before the last day each arm counts as any number from what it had to what it had at the end of the next date, where that is one day later, whichever speaks least against `π`. That is never more than the `E` of the counts as they were, so the bound holds. The price is power: a share of 8% and then 12% is seen less often (`guides/looks.md`). It sees a share that moved and came back. Constants: `Γ(k)` normalises the uniform prior; the `+1` is its weight of 1 per arm. The threshold is compared on the log scale so that `1/α` cannot overflow. Check: counts 2, 1, 0 at equal shares give `E = 0.9`. The package names no source; the attribution is mine.
 
 **The core bets otherwise** (`increment/sample_ratio.py`, `_evidence`). A flat prior spreads its bet over every possible split, so the more arms, the less of it lies near the plan: `E` starts from a deep loss, and four arms at chi-square p = 1.3e-8 stay below 1,000. Any prior that is fixed before the first unit gives a martingale from 1, and so does any average of them. The core takes
 
@@ -488,7 +488,7 @@ Trigger                   counts per arm, metric -> (observed day, finalized day
 | `increment/health/types.py`, `__init__.py` | rows and public names | 60 |
 | **Total** | | **about 540** |
 
-The estimates are judged from the recomputation script, where the rules measure: §2.1 113 lines, §2.2 109, §2.3 to §2.6 103, §2.8 116, §4.1 78, §4.2 214, and 116 for today's two report models, which the rows replace.
+The estimates are judged from the recomputation script, where the rules measure: §2.1 113 lines, §2.2 109, §2.3 to §2.6 103, §2.8 116, §4.1 78, §4.2 214, and 116 for 0.1's two report models, which the rows replace.
 
 **What the core offers and what to ask of it.**
 
@@ -498,9 +498,9 @@ The estimates are judged from the recomputation script, where the rules measure:
 - Balance (§2.5, §2.6) is asked by the CUPED unit and missing-by-arm by `analyze`; both only return a note for `result.notes`. *Ask:* a place in the core for functions that several units call, or let those units own them. §2.7 belongs beside the sequential boundary.
 - The warehouse part of `increment/warehouse.py` would supply `Trigger`, feeds and mixed units; nothing of it exists there yet.
 
-**What the proposed surface has no place for.** Bands, `allocation_history`, the fixed-look mode and its alpha, `expected` at call time, the snapshot id, and the three-way availability. If they are not carried a user loses the picture of shares over time, a p-value for one planned look, checking a split that was not declared, and telling "not asked" from "cannot be answered". `Randomized(allocation=)` must sum to 1 there; today any weights do. `finding` would read `consistent` or `mismatch`: a warning for sparse arms or unassigned units needs its own word. These are the owner's to decide.
+**What the proposed surface has no place for.** Bands, `allocation_history`, the fixed-look mode and its alpha, `expected` at call time, the snapshot id, and the three-way availability. If they are not carried a user loses the picture of shares over time, a p-value for one planned look, checking a split that was not declared, and telling "not asked" from "cannot be answered". `Randomized(allocation=)` must sum to 1 there; in 0.1 any weights do. `finding` would read `consistent` or `mismatch`: a warning for sparse arms or unassigned units needs its own word. These are the owner's to decide.
 
-**Where today's 2,600 lines go** (rounded):
+**Where 0.1's 2,600 lines go** (rounded):
 
 | Lines | What | Essential? |
 |---|---|---|
@@ -512,7 +512,7 @@ The estimates are judged from the recomputation script, where the rules measure:
 | ~530 | source-bound calls and orchestration (`sd`, `rs`) | §4.1; the rest is docstring and the planning call |
 | ~30 | the trigger rule (`ti`) | yes |
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Test | Truth | Check |
 |---|---|---|

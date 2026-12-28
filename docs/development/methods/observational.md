@@ -1,8 +1,8 @@
 # Observational comparisons: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when units chose their arm (`design=Observational(...)`): IPTW, AIPW and partially linear DML with a declared adjustment set, the confounded comparison beside them, and the omitted-confounder reading of a finished row. It is written so that it can be implemented without reading that code. The rules were checked by recomputing the saved calls of `pilot/cases/observational_old.json.xz` from raw inputs with scripts that follow this note only (`pilot/evidence/observational/method/`: `recompute.py` with `obs.py`, `rows.py`, `units.py`, `special.py`; report `../reports/method.md`). "Ran" means today's package was run and the result compared; "read" means the code says so and no call shows it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when units chose their arm (`design=Observational(...)`): IPTW, AIPW and partially linear DML with a declared adjustment set, the confounded comparison beside them, and the omitted-confounder reading of a finished row. It is written so that it can be implemented without reading that code. The rules were checked by recomputing the saved calls from raw inputs with scripts that follow this note only. "Ran" means 0.1 was run and the result compared; "read" means the code says so and no call shows it.
 
-**File keys.** Under `increment/`: `com` estimation/_adjust/common.py · `ovl` estimation/_adjust/overlap.py · `enc` estimation/_adjust/encoding.py · `ipw` estimation/_adjust/iptw.py · `aip` estimation/_adjust/aipw.py · `dml` estimation/_adjust/dml.py · `lrn` estimation/_adjust/learners.py · `vs` estimation/_adjust/value_scale.py · `wd` estimation/_adjust/weight_diagnostics.py · `cu` estimation/_adjust/clustered_unadjusted.py · `adj` estimation/adjust.py · `cf` estimation/crossfit.py · `sens` estimation/confounding.py · `obsr` readouts/_observational.py · `dsc` readouts/_design_scope.py · `req` _readout_request.py · `cfg` _analysis_config.py · `des` semantics/design.py · `inf` estimation/inference.py · `res` estimation/results.py · `arm` estimation/armstats.py · `fr` frame.py. Documents: `gobs` docs/guides/observational.md · `cm` docs/reference/causal-methods.md. Tests: `tadj` tests/estimation/test_adjust.py · `tacl` tests/estimation/test_adjust_cluster.py · `tcov` tests/estimation/test_adjust_cluster_coverage.py · `taip` tests/estimation/test_aipw.py · `tdml` tests/estimation/test_dml.py · `tabs` tests/estimation/test_abs_scale.py · `tlrn` tests/estimation/test_learner.py · `tora` tests/oracles/test_dml_oracle.py · `tsen` tests/test_confounding_sensitivity_public.py.
+**File keys.** In 0.1, under `increment/`: `com` estimation/_adjust/common.py · `ovl` estimation/_adjust/overlap.py · `enc` estimation/_adjust/encoding.py · `ipw` estimation/_adjust/iptw.py · `aip` estimation/_adjust/aipw.py · `dml` estimation/_adjust/dml.py · `lrn` estimation/_adjust/learners.py · `vs` estimation/_adjust/value_scale.py · `wd` estimation/_adjust/weight_diagnostics.py · `cu` estimation/_adjust/clustered_unadjusted.py · `adj` estimation/adjust.py · `cf` estimation/crossfit.py · `sens` estimation/confounding.py · `obsr` readouts/_observational.py · `dsc` readouts/_design_scope.py · `req` _readout_request.py · `cfg` _analysis_config.py · `des` semantics/design.py · `inf` estimation/inference.py · `res` estimation/results.py · `arm` estimation/armstats.py · `fr` frame.py. Documents: `gobs` docs/guides/observational.md · `cm` docs/reference/causal-methods.md. Tests: `tadj` tests/estimation/test_adjust.py · `tacl` tests/estimation/test_adjust_cluster.py · `tcov` tests/estimation/test_adjust_cluster_coverage.py · `taip` tests/estimation/test_aipw.py · `tdml` tests/estimation/test_dml.py · `tabs` tests/estimation/test_abs_scale.py · `tlrn` tests/estimation/test_learner.py · `tora` tests/oracles/test_dml_oracle.py · `tsen` tests/test_confounding_sensitivity_public.py.
 
 "Plain §x" and "Decisions §x" are sections of `docs/development/methods/plain.md` and `docs/development/methods/decisions.md`.
 
@@ -48,8 +48,8 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when u
 | Way in | Unit rows | Checked |
 |---|---|---|
 | `from_frame(shape="summary")` | the frame's rows, in its order (`fr:692-833`) | recomputed from the raw columns |
-| `from_frame(shape="panel")` | per unit: exact sum of the outcome over days; covariates must not vary within a unit (`fr:2316-2381`); windowed and retention metrics refuse adjusted methods | rebuilt from the raw panel: 32,660 rows equal (`served.py`) |
-| definitions, artifact | per unit: outcome after first exposure; each covariate by its `as_of` rule | rebuilt from the raw events: 45,840 rows equal |
+| `from_frame(shape="panel")` | per unit: exact sum of the outcome over days; covariates must not vary within a unit (`fr:2316-2381`); windowed and retention metrics refuse adjusted methods | made again from the raw panel: 32,660 rows equal |
+| definitions, artifact | per unit: outcome after first exposure; each covariate by its `as_of` rule | made again from the raw events: 45,840 rows equal |
 | saved moments | none, so only the unadjusted comparison exists | plain §5.2 |
 
 **A warehouse covariate.** Under `pre_exposure` look at the unit's rows of that source strictly before its first exposure, under `static` at all of them. Keep the rows at the latest instant; the value is the non-null one among them, and null when all of them are null. An older value is never used.
@@ -261,7 +261,7 @@ Binding refusals of frames (ids, arms, outcome values) are plain §7.1.
 
 ### 7.2 Asking for a run, before unit rows are read, in this order
 
-The order was found by asking for every pair of single faults that fits in one request (`order.py`, 316 pairs, today's package): the earlier row won 307 times, and in the other nine the second fault changes which row applies (clusters turn 6 into its cluster code, a decision that is no adjustment skips 11). Twenty-four of the pairs are saved in `directed.order_of_refusals`.
+The order was found by asking for every pair of single faults that fits in one request (316 pairs, run on 0.1): the earlier row won 307 times, and in the other nine the second fault changes which row applies (clusters turn 6 into its cluster code, a decision that is no adjustment skips 11). Twenty-four of the pairs are saved in `directed.order_of_refusals`.
 
 | # | Condition | Class and code |
 |---|---|---|
@@ -359,7 +359,7 @@ None. The probe above is seeded with 0 and only checks the learner. Results do n
 
 Every estimate, influence and refusal number of the adjusted methods was reproduced to the last bit, because the scripts call the same SciPy, NumPy and BLAS routines in the same order. Over both parts of the proof 270,241 values were compared, 270,190 equal bit for bit, the largest relative difference 1.8e-13 (a clustered unadjusted ratio where one cluster holds nine tenths of both arms).
 
-**The solver.** The propensity model is the one iterative step. Its tolerance is SciPy's default: relative decrease of the objective below 2.2e-9, or largest gradient entry below 1e-5. On the first saved cohort the coefficients stop 1e-6 from the optimum and probabilities 5e-7. Solving the same problem to 1e-13 by Newton's method moves 30,565 values in 133 calls: half of the calls by less than 2e-5 at their worst value, `method.iptw.mean` by 2e-5 in its p-value and `guide.adjustment_set` by 2e-4. It also changes outcomes at exact bounds: `gate.min_propensity.threshold` trims one more unit, `prior.threshold` no longer refuses, `edge.integers_above_2_53` warns. **So a rebuild that wants today's numbers must call the same solver with the same objective**; one that wants the method's exact answer must accept these moves. The comparison tolerance for anything downstream of a propensity is therefore 1e-12 with the same routine and about 1e-3 with another.
+**The solver.** The propensity model is the one iterative step. Its tolerance is SciPy's default: relative decrease of the objective below 2.2e-9, or largest gradient entry below 1e-5. On the first saved cohort the coefficients stop 1e-6 from the optimum and probabilities 5e-7. Solving the same problem to 1e-13 by Newton's method moves 30,565 values in 133 calls: half of the calls by less than 2e-5 at their worst value, `method.iptw.mean` by 2e-5 in its p-value and `guide.adjustment_set` by 2e-4. It also changes outcomes at exact bounds: `gate.min_propensity.threshold` trims one more unit, `prior.threshold` no longer refuses, `edge.integers_above_2_53` warns. **So whoever wants 0.1's numbers must call the same solver with the same objective**; one that wants the method's exact answer must accept these moves. The comparison tolerance for anything downstream of a propensity is therefore 1e-12 with the same routine and about 1e-3 with another.
 
 Each exact step was replaced by plain float64, one at a time, over every saved call. "Moves" means a relative difference above 1e-12 or a changed label.
 
@@ -420,7 +420,7 @@ Filled beyond the plain row (plain §13). Every field was compared on every reco
 
 One unit, `increment/observational/`, also serving `incr.targeting`. The design leads, so `cells` is called once per metric.
 
-**The smallest set of words**, with today's defaults:
+**The smallest set of words**, with 0.1's defaults:
 
 ```python
 incr.Observational(
@@ -437,7 +437,7 @@ incr.Observational(
 )
 ```
 
-One method per call: today's sensitivity methods are a second call with `design=replace(...)`, so no row needs a method key and no row stands outside its family. `seed` leaves the design: nothing draws, and a seed without effect misleads. `incr.targeting.fit(..., seed=)` keeps its own.
+One method per call: 0.1's sensitivity methods are a second call with `design=replace(...)`, so no row needs a method key and no row stands outside its family. `seed` leaves the design: nothing draws, and a seed without effect misleads. `incr.targeting.fit(..., seed=)` keeps its own.
 
 | File | Holds | Lines (est.) |
 |---|---|---|
@@ -448,11 +448,11 @@ One method per call: today's sensitivity methods are a second call with `design=
 | `clusters.py` | §2.8 | 130 |
 | `targeting/` | its own note | its own |
 
-About 1,340 lines against 7,613 today for the files named above; the scripts of this proof are 1,934 lines of method including the float variants.
+About 1,340 lines against 7,613 in 0.1 for the files named above; the scripts of this proof are 1,934 lines of method including the float variants.
 
 **What targeting needs** (`cate.py`, `estimation/targeting.py`): from `encode.py` the column layout, `Encoding.fit/design`, the object-column rule, the null rule, and the record of unseen levels with its text; from `models.py` both default learners, the learner wrapper that encodes inside each fit, and the learner contract. Its splits are another rule: seeded shuffles within arms (`cf:225-330`), one outer split and `k` folds, and choice among candidates out of fold. Only the placing of clusters with several arms (`cf:192-222`) is shared. So `folds(ids, arms, k, clusters, seed=None)`: `None` ranks by hash as §9, a number shuffles.
 
-**What the core lacks for this unit** (`core/pilot/incr`, as it stands):
+**What the core lacked for this unit** when this was written:
 
 1. `design.Observational` has `adjust` and `seed` only; it needs the words above. `spec.to_dict` cannot write a learner: store `"module:name"` and import it in the unit's `load`, or refuse to save such a spec.
 2. `Needs.columns` exists but `reading._check_supported` refuses it. `Reading.values` must return the asked columns: numbers with NaN where missing **or infinite**, categories as text. `needs` returns `Needs(columns=adjust, values=True, moments=method == "unadjusted")`.
@@ -463,11 +463,11 @@ About 1,340 lines against 7,613 today for the files named above; the scripts of 
 7. `_units.UNITS` needs `"observational"`; `_units.NAMESPACES` needs `"observational"` and `"targeting"`.
 8. `ResultRow` keeps no metric kind; `sensitivity(result)` takes it from `result.spec.metrics` and the estimand from `extra`.
 
-By the ruling that one metric never refuses the others (`docs/development/core.md`), rows 17 to 19 of §7.4 and an outcome beyond the floats become reasons on their own rows; overlap, balance, missing covariates and learners concern who is compared, so they refuse the call. Today all of them stop the run, so these calls are listed differences.
+By the ruling that one metric never refuses the others (`docs/development/core.md`), rows 17 to 19 of §7.4 and an outcome beyond the floats become reasons on their own rows; overlap, balance, missing covariates and learners concern who is compared, so they refuse the call. In 0.1 all of them stop the run, so these calls are listed differences.
 
-`Arms.unchecked = "observational"`, `Row.extra` (estimand, population, weights), `Note` and `Cell.cut` fit as they are; `plan.decide` blocks on `allocation_not_checked`, which is defect 13 kept. The unadjusted, unclustered method is `compare.cells` with one note added, exact conversion test included. The row's plain averages `control` and `treatment` should be filled for every method; today adjusted rows leave them null, so that is a listed difference.
+`Arms.unchecked = "observational"`, `Row.extra` (estimand, population, weights), `Note` and `Cell.cut` fit as they are; `plan.decide` blocks on `allocation_not_checked`, which is defect 13 kept. The unadjusted, unclustered method is `compare.cells` with one note added, exact conversion test included. The row's plain averages `control` and `treatment` should be filled for every method; in 0.1 adjusted rows leave them null, so that is a listed difference.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
 Read, not run.
 

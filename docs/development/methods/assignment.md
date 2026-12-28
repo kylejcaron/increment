@@ -1,8 +1,8 @@
 # Assignment and bandit weights: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does when it decides which arm a unit gets from its ID and a configuration, and when it turns results so far into bandit traffic weights, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call of `pilot/cases/assignment_old.json.xz` from raw inputs with code that follows this note only and never loads today's package (`pilot/evidence/assignment/method/recompute.py` with `notebased.py`; report `pilot/evidence/assignment/reports/method.md`). "Ran" means today's package was run on that exact case; "read" means only its code was read. Saved calls are named in backticks.
+What 0.1 (tag `answer-key-2026-12-25`) does when it decides which arm a unit gets from its ID and a configuration, and when it turns results so far into bandit traffic weights, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call from raw inputs with code that follows this note only. "Ran" means 0.1 was run on that exact case; "read" means only its code was read. Saved calls are named in backticks.
 
-**File keys.** `init` assignment/__init__.py · `hash` assignment/_hash.py · `cfg` assignment/_config.py · `ev` assignment/_evaluate.py · `ty` assignment/_types.py · `ban` assignment/_bandit.py · `bw` estimation/_bandit_weights.py · `canon` _canonical.py · `err` errors.py · `osdk` _overlap_sdk.py · `ih` query/interaction_history.py · `proto` docs/reference/assignment-protocol-v1.md · `aguide` docs/guides/assign-experiments.md · `bguide` docs/guides/bandit-weights.md · `tban` tests/test_bandit_weights.py · `tsdk` tests/test_allocation_sdk.py · `vec` scripts/check_assignment_vectors.py
+**File keys**, files of 0.1; the first eleven under `increment/`. `init` assignment/__init__.py · `hash` assignment/_hash.py · `cfg` assignment/_config.py · `ev` assignment/_evaluate.py · `ty` assignment/_types.py · `ban` assignment/_bandit.py · `bw` estimation/_bandit_weights.py · `canon` _canonical.py · `err` errors.py · `osdk` _overlap_sdk.py · `ih` query/interaction_history.py · `proto` docs/reference/assignment-protocol-v1.md · `aguide` docs/guides/assign-experiments.md · `bguide` docs/guides/bandit-weights.md · `tban` tests/test_bandit_weights.py · `tsdk` tests/test_allocation_sdk.py · `vec` scripts/check_assignment_vectors.py
 
 **Where the line is drawn.** In scope: the seven files of the unit (1,058 lines). Described only as far as results depend on them: the canonical JSON behind the bandit revision (`canon`; §5.2) and the error class (`err`; §7.4). Not described: `assignment/_archive.py` and the replay of decisions against a log (unit `overlap`), the persistent holdout comparison, the `AssignmentSpec` ledger, the JavaScript SDK, and what `run()` and the health checks do with bandit-assigned units (`combination.adaptive_run`).
 
@@ -19,7 +19,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) does when it de
 | "Different weights give a different" revision (`bguide:78`) | The revision is 64 bits of a hash, so this holds only up to a collision (`ban:294`) | read |
 | "A value may be a `Decimal`" (`bguide:108`) | Also a `Fraction`, a NumPy scalar and any other registered real number, and for counts too (`ban:49-67`) | ran: `bandit.inputs.types` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package):
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
 1. **A real difference can be read as rounding.** The allowance grows with the total count up to `1e-6` of the largest mean, and it is compared with the *pooled* spread, so one odd result beside very many equal ones disappears: 10^12 results at 1.0 beside a single 0.5 give 5000/5000, a thousand give 1318/8682 (`directed.flat_beside_one_result`, `directed.allowance_size`).
 2. **An offset of 1e15 changes the weights** from 6112/1020/2868 to 3693/3693/2614 (`bandit.results.scale`).
@@ -179,7 +179,7 @@ Nothing is registered or stored by the package. The caller archives configuratio
 
 ### 5.1 The compiled configuration
 
-`compile_allocation` copies every value it needs (`cfg:258-276`), so later edits to the configuration or to a returned record change nothing (`evaluator.snapshot`). Each decision returns a new plain `dict`. Today's object is a frozen dataclass around read-only mappings; its `repr` is `AllocationEvaluator()` and it equals another compiled from an equal configuration (`ev:25-29`, `evaluator.object`). Replaying means compiling the archived configuration and passing the same target and unit ID (`sequence.archive_replay`); a changed archive is not detected.
+`compile_allocation` copies every value it needs (`cfg:258-276`), so later edits to the configuration or to a returned record change nothing (`evaluator.snapshot`). Each decision returns a new plain `dict`. 0.1's object is a frozen dataclass around read-only mappings; its `repr` is `AllocationEvaluator()` and it equals another compiled from an equal configuration (`ev:25-29`, `evaluator.object`). Replaying means compiling the archived configuration and passing the same target and unit ID (`sequence.archive_replay`); a changed archive is not detected.
 
 ### 5.2 The bandit revision (`ban:294`, `canon:129-165`)
 
@@ -201,7 +201,7 @@ in key order, no spaces, weights in decimal, keys as JSON strings that escape on
 
 ## 7. Refusals
 
-Every refusal is `InvalidRequestError` with a code and the context `field`, `reason` (`cfg:13-21`, `ban:17-24`). Each row ran in the saved call named, except the four marked **read**. Kind: A wrong argument, D bad data. "Valid" protects the meaning of the traffic split or of a chance; "input" is hygiene. None is of kind unsupported or out of range today; the rewrite may file the size and count limits (A1, A7, A9, A11, G7) under out of range.
+Every refusal is `InvalidRequestError` with a code and the context `field`, `reason` (`cfg:13-21`, `ban:17-24`). Each row ran in the saved call named, except the four marked **read**. Kind: A wrong argument, D bad data. "Valid" protects the meaning of the traffic split or of a chance; "input" is hygiene. None is of kind unsupported or out of range in 0.1; the rewrite may file the size and count limits (A1, A7, A9, A11, G7) under out of range.
 
 ### 7.1 Configuration: `allocation.invalid_config`, kind A
 
@@ -294,7 +294,7 @@ A direct request for a layered experiment is T2 because serving it would bypass 
 
 ### 7.4 Two faults, and the error itself
 
-The first test in reading order wins; nothing is collected. The protocol page says this order is not part of the protocol (`proto:72`); today's results have it, and `config.first_refusal`, `refusal.order`, `bandit.refuse.order`, `directed.config_fault_order` and `directed.bandit_fault_order` pin it.
+The first test in reading order wins; nothing is collected. The protocol page says this order is not part of the protocol (`proto:72`); 0.1's results have it, and `config.first_refusal`, `refusal.order`, `bandit.refuse.order`, `directed.config_fault_order` and `directed.bandit_fault_order` pin it.
 
 - **Configuration:** the root's shape, `protocol`, `revision`, then every experiment, every layer, every holdout in full before the next. Table order within each; the whole of an experiment's arms after its rate; a layer's overlap before the next layer; a holdout's targets array and its emptiness before its rate, its target names after it.
 - **Decision:** the target before the unit ID.
@@ -354,11 +354,11 @@ The grid is part of the result, not an approximation to be improved: its error r
 
 ### 11.5 How closely the quantiles invert the tails
 
-The largest `|F(Q(u))/u - 1|` over the 4000 points, measured (`solver.py` beside the recomputation): t, `df` 2 to 10^12, 4e-15; beta, up to 100 results, 2e-12; 1000 successes in 1000, 2e-10; 0.7 of a billion, 5e-8; 10 failures in 10^12, 3e-5. The last two are the spacing of floats in `x`, not the solver (inferred).
+The largest `|F(Q(u))/u - 1|` over the 4000 points, measured: t, `df` 2 to 10^12, 4e-15; beta, up to 100 results, 2e-12; 1000 successes in 1000, 2e-10; 0.7 of a billion, 5e-8; 10 failures in 10^12, 3e-5. The last two are the spacing of floats in `x`, not the solver (inferred).
 
 ## 12. Published procedures
 
-Today's code cites no source. The names below were supplied by this lane, except the protocol page.
+0.1's code cites no source. The names below were supplied for this note, except the protocol page.
 
 1. **The draw** (§9): the package's own `proto:24-41`. SHA-256 is FIPS 180-4. The domain text keeps these hashes apart from any other use; the length prefixes stop `("ab", "c")` and `("a", "bc")` colliding; the stage makes the gates independent. `4294960000 = 429496 · 10000` is the largest multiple of 10,000 up to `2^32`, so rejecting above it leaves exactly 429,496 words per bucket. Four bytes and a counter keep the arithmetic exact in JavaScript (inferred).
 2. **Yes or no:** the conjugate Beta update. Start `Beta(1/2, 1/2)` is Jeffreys' prior; at the bar, `Beta(B, 1 - B)` has mean `B` and the weight of one result, so the start does not argue for either side.
@@ -371,7 +371,7 @@ Today's code cites no source. The names below were supplied by this lane, except
 
 Limits: 50 arms because time grows with the square of the count (`bguide:358-360`); sizes `1e±100` so that squares neither overflow nor vanish (`ban:27-28`); 10^12 results, no stated reason.
 
-**Known-truth checks today** (read, not run; one is to be kept): chances against adaptive quadrature cross-checked with 8,000,000 random draws, within 0.002 (`tban:37-178`, `tban:318-344`, `tban:347-352`); a billion results against the normal tail 0.6726 (`tban:573-582`); even splits by symmetry (`tban:131-185`); answers unchanged by units and offsets (`tban:547-570`); weights total 10,000 and keep the floor for generated inputs (`tban:623-635`). For decisions: the 104 published vectors (`tsdk:38`) and a separate implementation that checks the vectors themselves (`vec:1-28`).
+**Known-truth checks in 0.1** (read, not run; one is to be kept): chances against adaptive quadrature cross-checked with 8,000,000 random draws, within 0.002 (`tban:37-178`, `tban:318-344`, `tban:347-352`); a billion results against the normal tail 0.6726 (`tban:573-582`); even splits by symmetry (`tban:131-185`); answers unchanged by units and offsets (`tban:547-570`); weights total 10,000 and keep the floor for generated inputs (`tban:623-635`). For decisions: the 104 published vectors (`tsdk:38`) and a separate implementation that checks the vectors themselves (`vec:1-28`).
 
 ## 13. Result fields
 
@@ -396,7 +396,7 @@ incr.assignment.bandit_weights(
 )  # a BanditWeights
 ```
 
-`Assignment`, `Membership` and `BanditWeights` are frozen dataclasses with the fields of §13; `.to_dict()` gives today's record exactly, since the JavaScript SDK and saved logs hold that form.
+`Assignment`, `Membership` and `BanditWeights` are frozen dataclasses with the fields of §13; `.to_dict()` gives 0.1's record exactly, since the JavaScript SDK and saved logs hold that form.
 
 | Module | Holds | Lines (estimate) |
 |---|---|---|
@@ -409,13 +409,13 @@ incr.assignment.bandit_weights(
 | `__init__.py` | names | 10 |
 | **Total** | | **about 650** |
 
-Anchored on the note-based code: 661 statements with every refusal, its rule markers and its plain-form switches, against 581 statements today. This unit is already small; the gain is in shape, not size.
+Anchored on the note-based code: 661 statements with every refusal, its rule markers and its plain-form switches, against 581 statements in 0.1. This unit is already small; the gain is in shape, not size.
 
-**The one structure passed on.** Bandit: `(keys, goal, main, bar)`, where `main` and `bar` are tuples of `Rate` or of `Number` in key order; nothing after `results.py` sees a mapping. Decisions: `Compiled(revision, targets, holdouts, covered)` with prefixes hashed once, as today.
+**The one structure passed on.** Bandit: `(keys, goal, main, bar)`, where `main` and `bar` are tuples of `Rate` or of `Number` in key order; nothing after `results.py` sees a mapping. Decisions: `Compiled(revision, targets, holdouts, covered)` with prefixes hashed once, as in 0.1.
 
 **What the core offers:** `IncrementError` and its classes (`field`, `value`, `reason`, `route`; pickling). **What it would have to give:** nothing. Two cautions: the core's error prints `value`, so a refused unit ID must be passed as its type name, never itself (§7.2); and `incr.errors.SMALLEST, LARGEST` are `1e±30`, not this unit's `1e±100`.
 
-**Where today's 1,058 lines go**
+**Where 0.1's 1,058 lines go**
 
 | Lines | File | Goes to |
 |---|---|---|

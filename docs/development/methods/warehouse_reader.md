@@ -1,8 +1,8 @@
 # The warehouse reader: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when an experiment is read from an exposure log and tables of events in a warehouse: from raw rows to one value per unit and to the sums the estimators take. How files name those tables is the note `warehouse_defs`. What an estimator does with the sums is in the notes of its feature.
+What 0.1 (tag `answer-key-2026-12-25`) computes when an experiment is read from an exposure log and tables of events in a warehouse: from raw rows to one value per unit and to the sums the estimators take. How files name those tables is the note `warehouse_defs`. What an estimator does with the sums is in the notes of its feature.
 
-**File keys**, under `increment/`: `bld` query/builders.py · `nat` query/native_source.py · `fac` query/fact_resolution.py · `itg` query/integrity.py · `ts` query/_timestamps.py · `cs` query/cuped.py · `ses` query/session.py · `mod` semantics/models.py. "Ran" names a saved call of `pilot/cases/warehouse_reader_old.json.xz`; every rule of §2 to §5 without that word was read, and is confirmed by the comparison in §9, which runs the new code beside today's on the inputs of the saved calls and on random ones.
+**File keys**, in 0.1 under `increment/`: `bld` query/builders.py · `nat` query/native_source.py · `fac` query/fact_resolution.py · `itg` query/integrity.py · `ts` query/_timestamps.py · `cs` query/cuped.py · `ses` query/session.py · `mod` semantics/models.py. "Ran" names a saved call; every rule of §2 to §5 without that word was read, and is confirmed by the comparison in §9, which runs the new code beside 0.1's on the inputs of the saved calls and on random ones.
 
 **Notation.** `e` a unit's first exposure (an instant), `E` its local day, `s` and `S` the instant and day its outcomes start (`e` and `E` without a trigger), `t` the instant of an event and `T` its local day, `k = T - S` in days, `H` the horizon (§2.2), `L_f` the last day on which fact `f` has a row, `w` a window in days, `[a, b)` a retention band, `v` an event's value.
 
@@ -20,7 +20,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 1. The horizon of an experiment without `end` is the latest event of *any* declared metric, so adding a metric can move another's result (`bld:1226-1245`, `nat:2185-2235`).
 2. A table that stops being loaded on a quiet day looks loaded until its last row only; a fact without any row counts as loaded for ever, with a warning (`nat:3284-3311`, `nat:3357-3373`).
 3. Whole numbers above 2**53 lose digits without a word (reference report, 1).
-4. DuckDB adds floats in the order its threads deliver them: today's last digits change from run to run (the reference scripts run it on one thread), and two units with one total can differ in the last bit, which moves a quantile's interval (§3.5).
+4. DuckDB adds floats in the order its threads deliver them: 0.1's last digits change from run to run (the reference scripts run it on one thread), and two units with one total can differ in the last bit, which moves a quantile's interval (§3.5).
 5. A baseline of a trigger whose units all have open windows fails with `StopIteration` (ran: the same case arises in 1 of 1,000 random inputs).
 6. `AssertionError`, `family.evidence.incomplete` and `IbisTypeError` reach the user for ordinary inputs (§9).
 7. With no unit of control enrolled some runs refuse in the estimator, with a code about groups (`estimation.engine.control_group_found`), not in the reader.
@@ -47,7 +47,7 @@ Rows of the log that name another experiment are left out; when no row names one
 2. Group by unit. A unit with rows of two arms is *mixed*, one with a null arm *unassigned*. Either: refuse (`error`), or leave out with a warning (`warn`), or leave out (`exclude`) (`itg:112-156`).
 3. `e` is the earliest kept row, `E` its local day. A cluster's label is that row's (`bld:417-421`).
 
-A unit first seen before `start` and again after it is enrolled by today's package at the later row. The new package takes a unit's first row of all, up to `end`, and enrols the unit if that row's day is `start` or later: whoever saw an arm earlier has been affected before the comparison began. Note `exposed_before_start` counts those left out.
+A unit first seen before `start` and again after it is enrolled by 0.1 at the later row. 0.2 takes a unit's first row of all, up to `end`, and enrols the unit if that row's day is `start` or later: whoever saw an arm earlier has been affected before the comparison began. Note `exposed_before_start` counts those left out.
 
 ### 2.2 The horizon
 
@@ -58,11 +58,11 @@ A unit first seen before `start` and again after it is enrolled by today's packa
 `L_f` is the latest local day of any row of fact `f`, whatever its unit and filters; for a ratio the earlier of its two facts (`nat:3284-3311`, `nat:3054-3066`). No row at all means no limit, and a warning.
 
 A unit is **complete** for a metric when `S + m <= min(H, L_f)`, with `m` the last day the outcome depends on: `w - 1` for a window, `b - 1` for a band, `a` for a band without an end, and 0 without a window (`bld:1843-1877`). An incomplete unit is left out of that metric, not counted as zero. 
-**In the new package** each table `g` has its own last whole day `Q_g`, which replaces `H` and `L_f`. With `l_g` the day of its last row, of any unit and any filter:
+**In 0.2** each table `g` has its own last whole day `Q_g`, which replaces `H` and `L_f`. With `l_g` the day of its last row, of any unit and any filter:
 
 - `observed_through=O`, a day: `Q_g = O` if `l_g >= O`, else `l_g - 1`. The day a table stops on may be a part of one; a day the user names is whole if the table reaches it. Note `events_end_early` when a table stops short.
 - `observed_through="latest_event"`: `Q_g = min(l_g - 1, observation_end)`.
-- No row at all: no `Q_g`, so no window is over and nobody has a value. Today gives zeros and a warning.
+- No row at all: no `Q_g`, so no window is over and nobody has a value. 0.1 gives zeros and a warning.
 - Rows of a day later than tomorrow on the user's clock, and than `O`, are mistakes: they are left out before `l_g` is read, with their number in the note `events_in_future`.
 
 A measure reads rows with `T <= Q_g` of its own table, and its window is over when `S + m <= Q_g`. A ratio needs both.
@@ -79,13 +79,13 @@ A row belongs to an outcome when `t > s`, strictly, and `T <= H` and `k` is insi
 | `avg_event` | `Σ v / rows` | none: the unit is left out |
 | `avg_calendar_day` | `Σ v / D`, `D = min(H - S + 1, w)` days | 0 |
 | `min`, `max` | of `v` | 0 |
-| `count_distinct` | today: number of different daily totals `Σ_{T=d} v`; new: number of different values `v` in the window | 0 |
+| `count_distinct` | 0.1: number of different daily totals `Σ_{T=d} v`; new: number of different values `v` in the window | 0 |
 
 (`bld:1057-1105`.) A conversion of a fact with a column has no occurrence in a row whose value is null under `skip`.
 
 A row at the instant of exposure itself is neither before nor after it: not an outcome, not a covariate.
 
-**Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. Today refuses a column of dates.
+**Times that are dates.** Without an hour no row says whether it came before or after an exposure of the same day. If the events, the exposures or the trigger are by date, the two are compared by day: the day of exposure counts whole as after it, and only earlier days are before it (note `exposure_day_whole`). A date is a day already, so `utc_offset` does not move it. 0.1 refuses a column of dates.
 
 ### 2.5 What came before
 
@@ -103,7 +103,7 @@ All are anchored at `e`, also with a trigger (`nat:2953-2966`).
 
 With an encouragement, `d = 1` if a row of the uptake fact has `t >= e` and `t < e + 24h·u` for an uptake window of `u` days, else 0 (`bld:2066-2104`). Hours, not local days, and the instant of exposure counts. A null value does not matter. Uptake is not limited by `H` unless a snapshot certifies a day.
 
-In the new package a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
+In 0.2 a row counts up to the table's last whole day, and a unit whose time to take up is not over (`E + u > Q_g`) is in no estimate: that it has not taken up yet says nothing. It is counted like other open windows. By date, the time is days `0 <= T - E < u`.
 
 ### 2.8 By day
 
@@ -111,11 +111,11 @@ For each unit and each local day `d` from `S` to `H` (`bld:1261-1344`), with `i 
 
 | Series | Units on day `d` | Value |
 |---|---|---|
-| daily | `0 <= i < w` | the measure over the rows of day `d` alone; `count_distinct` is 0 or 1 today, the values of that day in the new package |
+| daily | `0 <= i < w` | the measure over the rows of day `d` alone; `count_distinct` is 0 or 1 in 0.1, the values of that day in 0.2 |
 | as of a day | `i >= 0`, retention `i >= a` | over all rows of the window up to `d`; `avg_calendar_day` divides by `min(i + 1, w)` |
 | as of, completed | complete units with `i >= w`, retention `i >= b` | the same |
 
-(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in the new package a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
+(`bld:2573-2884`, `bld:2994-3192`.) A daily retention is served by exposure day instead (`bld:2886-2964`): in 0.2 a segment, `by="exposed_day"`. Uptake by day is whether it had happened by the end of `d`; completed also asks `d - E >= u`.
 
 Numbers of different values by day do not add up. As of a day, `count_distinct` is the sum over days of the rows that are the first of their value in the unit's window (`row_number() = 1` by unit and value, in order of days).
 
@@ -137,7 +137,7 @@ For the size of a coming experiment (`pilot` in `api.py`) the statement also add
 
 ### 3.2 Limits and gaps
 
-A cap or floor is applied to the unit's total, after §2.4, and the units it touched are counted (note `winsor`). A gap in a covariate becomes 0, or the mean over *all* analysed units with a value, both arms together (`bld:1408-1412`; with a trigger today averages over every unit whose trigger fires before the certified cutoff, also after `H`, when it is not analysed), or withholds the metric.
+A cap or floor is applied to the unit's total, after §2.4, and the units it touched are counted (note `winsor`). A gap in a covariate becomes 0, or the mean over *all* analysed units with a value, both arms together (`bld:1408-1412`; with a trigger 0.1 averages over every unit whose trigger fires before the certified cutoff, also after `H`, when it is not analysed), or withholds the metric.
 
 ### 3.3 Segments
 
@@ -155,7 +155,7 @@ DuckDB splits a table over threads, and a plain float sum depends on the split. 
 
 A null value in a row that is read (inside the window, of an enrolled unit) is, by the fact's rule, a refusal (`error`, the default), a 0, or no row (`skip`) (`fac:210-318`, `nat:3109-3195`). Rows outside every window may hold nulls.
 
-| Refused when | Kind | Today's code | Run |
+| Refused when | Kind | 0.1's code | Run |
 |---|---|---|---|
 | units with rows of two arms, or of none, under `error` | data | `query.integrity.mixed_assignment_units` | ran: `assign.mixed_units`, `assign.null_arm` |
 | the log names experiments and none is this one | data | `nat:_NATIVE_EXPERIMENT_KEY_UNMATCHED` | ran: `assign.experiment_key` |
@@ -166,13 +166,13 @@ A null value in a row that is read (inside the window, of an enrolled unit) is, 
 | clusters with breakouts or by day; a trigger without a certified cutoff | not built | `facade.analysis.clustered_day_axis`, `source.native.trigger_evidence_required` | ran: `cluster.unsupported`, `trigger.without_evidence` |
 | infinite or NaN values | data | in the estimator, by method | ran: `edges.near_overflow`, `directed.cuped_property_nan` |
 
-In the new package NaN is a null everywhere, in events and in columns of the exposures, as a dataframe has it. Under `zero` a null in `distinct` is the value 0, and a column of words, which has no 0, refuses it. A column of the exposures that says who took up holds 0 or 1 in every row, or is refused; it is known at exposure, on every day of a series. A measure that says it is `occurred`, without days of its own: no other says when.
+In 0.2 NaN is a null everywhere, in events and in columns of the exposures, as a dataframe has it. Under `zero` a null in `distinct` is the value 0, and a column of words, which has no 0, refuses it. A column of the exposures that says who took up holds 0 or 1 in every row, or is refused; it is known at exposure, on every day of a series. A measure that says it is `occurred`, without days of its own: no other says when.
 
 With two faults: assignment first, then nulls, then arms.
 
 ## 5. Notes on a result
 
-| Note | Condition | Today's code |
+| Note | Condition | 0.1's code |
 |---|---|---|
 | units left out as conflicting | any, under `warn` | `itg:112-156` |
 | units whose window is not over | more than 10% of a metric's enrolled units (`CENSOR_WARN_FRACTION`) | `frame.censoring.dropped_units`, `bld:1945-1993` |
@@ -188,11 +188,11 @@ With two faults: assignment first, then nulls, then arms.
 
 When a table has rows and none belongs to an enrolled unit, `no_events` says so for the table, with the number of its events: a wrong id column, a filter, or an experiment too young to have events. It is no refusal, since a daily job on the first day must not fail. Ids of types that cannot be compared are refused.
 
-The new package gives the first also under `exclude`.
+0.2 gives the first also under `exclude`.
 
-## 6. What the new package does otherwise, on purpose
+## 6. What 0.2 does otherwise, on purpose
 
-| Here | Today |
+| Here | 0.1 |
 |---|---|
 | a trigger with `observed_through` as a plain day | needs a snapshot certificate |
 | whole days only: a cutoff inside a day is not offered | rows up to the instant (ran: `directed.sitewide_incomplete`) |
@@ -217,7 +217,7 @@ The new package gives the first also under `exclude`.
 
 ## 8. Other warehouses
 
-The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with the session on New York time (`tests/warehouse_support.py`). For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. They were **not run**.
+The tests run on DuckDB, and with `INCR_TEST_POSTGRES=<url>` on PostgreSQL, with the session on New York time (`tests/warehouse_support.py`). For Snowflake and BigQuery the statements were written out by Ibis and parsed by SQLGlot in the dialect, and read for the faults an independent review had found: steps quoted in every place, times moved as timestamps, no null in `GREATEST`. <!-- cloud -->
 
 The package sends one query that reads. For SQL in definition files Ibis asks PostgreSQL for the columns through a temporary view, which it drops.
 
@@ -225,4 +225,4 @@ What would differ, all in `statement.py` or the types Ibis picks: sums that lose
 
 ## 9. The comparison
 
-The scripts under `pilot/evidence/core/code/warehouse/` run each saved call through both packages on the same connection, then random definitions and events. Counts of agreement and of every kind of difference are in `pilot/evidence/core/reports/warehouse_reader.md`.
+Each saved call was run through both packages on the same connection (633 rows, 7,770 values), then 1,500 random definitions and events (5,930 rows, 68,091 values). They differ only on purpose, as §6 and `docs/differences.md` say; values that should agree do so to 4e-13 on the saved calls and to 6e-9 on the random ones.

@@ -27,11 +27,11 @@ Outside it nothing is computed, under one code, `out_of_range`, naming field, va
 
 **5. Supported or experimental.**
 
-- A textbook method (Welch t, delta method for ratios and relative lift, two-proportion intervals, regression adjustment, Benjamini-Hochberg) is supported once its numbers match an independent implementation (R, SciPy, statsmodels or a peer library) on a few frozen cases at 1e-9. The pilot's test tables are those cases.
+- A textbook method (Welch t, delta method for ratios and relative lift, two-proportion intervals, regression adjustment, Benjamini-Hochberg) is supported once its numbers match an independent implementation (R, SciPy or statsmodels) on a few frozen cases at 1e-9. The tables in `tests/` are those cases.
 - A construction with no outside reference (the package's own sequential boundaries, the exact risk-ratio set, mixed-covariate CUPED, switchback inference) is labelled experimental until one simulation check of its error rate has been run and published.
 - Known small-sample limits are documented in the method's guide. Simulation is one on-demand file that publishes a coverage table in the docs; it gates nothing.
 
-**6. Defaults.** The default is the peer convention (Statsig, GrowthBook, Eppo, R) wherever its simulation study passes. A stricter guarantee is a named option (`finite_sample`, `exact`) documented with its measured cost in width, power or seconds.
+**6. Defaults.** The default is the usual convention of the field wherever its simulation study passes. A stricter guarantee is a named option (`finite_sample`, `exact`) documented with its measured cost in width, power or seconds.
 
 **7. Errors.** `IncrementError` has six public subclasses: `InvalidArgument`, `InvalidDefinition`, `InvalidData`, `Unsupported`, `OutOfRange`, `StaleArtifact`. At most 50 stable codes, one per hazard on every entry point. A refusal carries `code`, `field`, `value`, `allowed`, `route` (the call that works) and `reason` (a short token); wording is unpromised. A broken internal invariant raises `InternalError`: no code, no catalogue entry, no test.
 
@@ -39,8 +39,8 @@ Outside it nothing is computed, under one code, `out_of_range`, naming field, va
 
 **9. Persistence.** Before 1.0 a release reads only the format it writes; any other file raises `StaleArtifact` naming the release to pin or the call to re-run. From 1.0: semantic versioning; files and in-flight sequential checkpoints written by 1.x open in every later 1.x.
 
-**10. Public surface.** Promised: the builders, `run`, result types, the three planning solvers and the error classes, about 30 names. The rest is experimental. `to_frame()` returns at most 12 columns; the rest is `to_frame(detail="full")`.
+**10. Public surface.** Promised: `analyze` and what it takes, the result types, the three planning solvers and the error classes, about 30 names. The rest is experimental. `to_frame()` returns at most 12 columns; the rest is `to_frame(detail="full")`.
 
-**11. Felt properties.** On a laptop: `run` on 1,000,000 rows and 10 metrics, and any planning call, 2 seconds; any documented example 10 seconds; a rendered report 2 MB. A documented call over budget is a defect of the same standing as a wrong number.
+**11. Felt properties.** On a laptop: `analyze` on 1,000,000 rows and 10 metrics, and any planning call, 2 seconds; any documented example 10 seconds; a rendered report 2 MB. A documented call over budget is a defect of the same standing as a wrong number.
 
 **12. Tests.** Tier 1: one fast table per method against its frozen reference; simulation studies run on demand. Tier 2: one row per code, saved file and entry point. Tier 3: rows through public calls where a realistic regression would reach a user. Never test private structure, wording, exact bits or `InternalError`. Fast lane two minutes; removing a test needs one line on what it missed.

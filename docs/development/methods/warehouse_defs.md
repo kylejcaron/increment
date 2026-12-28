@@ -1,8 +1,8 @@
 # Warehouse definitions: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) accepts as experiments written in YAML, what it makes of them, and what it refuses. From tables of events to a value per unit is the note `warehouse_reader`; this one ends where each metric is a fact, a window and an aggregation.
+What 0.1 (tag `answer-key-2026-12-25`) accepts as experiments written in YAML, what it makes of them, and what it refuses. From tables of events to a value per unit is the note `warehouse_reader`; this one ends where each metric is a fact, a window and an aggregation.
 
-**File keys**, under `increment/`: `load` semantics/loader.py · `mod` semantics/models.py · `fac` query/fact_resolution.py · `dims` query/dims.py · `nat` query/native_source.py · `bld` query/builders.py · `ses` query/session.py. "Ran" names a saved call of `pilot/cases/warehouse_defs_old.json.xz`. Every file those calls load was also loaded by the new package and the two answers compared: 905 loads, 401 of them refused by both (§7).
+**File keys**, in 0.1 under `increment/`: `load` semantics/loader.py · `mod` semantics/models.py · `fac` query/fact_resolution.py · `dims` query/dims.py · `nat` query/native_source.py · `bld` query/builders.py · `ses` query/session.py. "Ran" names a saved call. Every file those calls load was also loaded by 0.2 and the two answers compared: 905 loads, 401 of them refused by both (§7).
 
 **Notation.** "Name" is any non-empty text. "Day" is a local day (§3.2). `n` is `n_pre_periods`.
 
@@ -23,8 +23,8 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) accepts as expe
 4. Unmistakable nonsense in SQL (`SELEC * FRM events`) is refused as "not read-only" (ran: `load.sql_admission`).
 5. `window_days: "7"` and `skip_missing: "yes"` are read as 7 and true; a Boolean as a number is refused. Kept.
 6. An allocation of `{a: 1, b: 1}` is read as shares after division; nothing says that the sum was not 1. Kept.
-7. An unknown fact is told twice. The new package tells it once.
-8. A numeric `experiment_id` fails inside Ibis. The new package refuses with a route.
+7. An unknown fact is told twice. 0.2 tells it once.
+8. A numeric `experiment_id` fails inside Ibis. 0.2 refuses with a route.
 9. An empty text as unit id is a unit.
 
 ## 1. The files
@@ -42,11 +42,11 @@ A path is one file or a directory, searched below for `*.yaml` and `*.yml` in th
 
 A key written twice in one mapping is refused, not overwritten; an unknown key is refused with its place; a merge (`<<`) is allowed once per mapping (`load:47-130`, `load:523-575`). Every fault of all files is reported in one refusal.
 
-**SQL** is parsed in the declared dialect, else the connection's. Admitted: one statement whose top is a query and in which no part writes, defines, locks (`FOR UPDATE`), selects into a table, calls a function that acts on the session or the file system (`load:835-958`), or, in the new package, is one of the obvious ways to secrets, settings, raw files and queries in text (`duckdb_secrets`, `current_setting`, `read_text`, `query`). This keeps a file from changing anything, and no more: its SQL can read whatever the connection may read, `read_csv` any file, so a file from someone you do not trust needs a connection that may read little. A connection whose dialect SQLGlot does not know is refused, as nobody could check its SQL. It is never edited: every other step reads from it by name.
+**SQL** is parsed in the declared dialect, else the connection's. Admitted: one statement whose top is a query and in which no part writes, defines, locks (`FOR UPDATE`), selects into a table, calls a function that acts on the session or the file system (`load:835-958`), or, in 0.2, is one of the obvious ways to secrets, settings, raw files and queries in text (`duckdb_secrets`, `current_setting`, `read_text`, `query`). This keeps a file from changing anything, and no more: its SQL can read whatever the connection may read, `read_csv` any file, so a file from someone you do not trust needs a connection that may read little. A connection whose dialect SQLGlot does not know is refused, as nobody could check its SQL. It is never edited: every other step reads from it by name.
 
 ## 2. What the files say of each other
 
-| Rule | Today's code |
+| Rule | 0.1's code |
 |---|---|
 | Names are unique in their section, over all files; facts over all sources; a property over its source and the dimensions it joins | `definition.duplicates`, `definition.dim.duplicate_property_name` |
 | A property is not called `ts`, `unit_id`, `event`, `experiment_id`; of a joined dimension also not `valid_from`, `valid_to` | `definition.fact.source_declares_propert` |
@@ -82,7 +82,7 @@ By `sql`: the columns `unit_id`, `ts`, `group_id` and, optionally, `experiment_i
 
 ### 3.2 Days
 
-`day_boundary` is `UTC` or `UTC±HH:MM` with quarter hours and at most 14 hours (`mod:2193-2220`); an experiment's own wins over the file's. A local day is the date of the instant plus the offset. `start`, `end` and `observation_end` without a zone are read as days of that clock; with one they are moved to it (`mod:2902-3070`). They are whole days: a time of day that is not midnight is refused, and 23:59 is allowed for the two ends. Today reads rows up to such an instant. `week_start` matters for calendar reports only.
+`day_boundary` is `UTC` or `UTC±HH:MM` with quarter hours and at most 14 hours (`mod:2193-2220`); an experiment's own wins over the file's. A local day is the date of the instant plus the offset. `start`, `end` and `observation_end` without a zone are read as days of that clock; with one they are moved to it (`mod:2902-3070`). They are whole days: a time of day that is not midnight is refused, and 23:59 is allowed for the two ends. 0.1 reads rows up to such an instant. `week_start` matters for calendar reports only.
 
 ### 3.3 A fact
 
@@ -112,7 +112,7 @@ A `metric_definitions:` block, one over all files, names a file of the package `
 | `per_unit_mean` | `mean`, with `sum` or `count` |
 | `conversion` | `conversion` |
 
-Other formulas and filters through a join or on a date are refused (`unsupported`), as today. A sum needs the fact with the same column and `missing: error`; a count, one without `missing: skip`; a filter, one property with the same column and type.
+Other formulas and filters through a join or on a date are refused (`unsupported`), as in 0.1. A sum needs the fact with the same column and `missing: error`; a count, one without `missing: skip`; a filter, one property with the same column and type.
 
 What the shared file says of its tables is counted in the statement of the analysis, for the metrics it reads:
 
@@ -122,7 +122,7 @@ What the shared file says of its tables is counted in the statement of the analy
 | the population is who counts | its rows are not exactly the enrolled units, each once | `unmatched_rows`, `duplicate_units`, `missing_values` |
 | | its key has another type than the exposures' unit; the experiment has a `trigger` | `invalid_option`, `unsupported` |
 
-Today's checks are the same. They are stricter than a wrong number needs in two places, and are kept: rows of people outside the experiment count too, and so do rows outside a metric's filter and days.
+0.1's checks are the same. They are stricter than a wrong number needs in two places, and are kept: rows of people outside the experiment count too, and so do rows outside a metric's filter and days.
 
 ## 4. What a plan is as an analysis
 
@@ -164,7 +164,7 @@ Nothing here produces a number. What a definition cannot serve is refused before
 
 ## 6. Refusals of binding
 
-| Refused when | Today | Here |
+| Refused when | 0.1 | Here |
 |---|---|---|
 | no connection | an "offline" copy of the definitions is used, or `kernel.definitions.catalog_missing` | `spec()` works, `exposures()` refuses |
 | several experiments and no name | `kernel.request.invalid` | `invalid_option`, with the names |
@@ -176,7 +176,7 @@ Nothing here produces a number. What a definition cannot serve is refused before
 
 **Not carried**
 
-| Today | Route | What is lost |
+| 0.1 | Route | What is lost |
 |---|---|---|
 | The definitions catalog, offline binding, `catalog_path` (`ses`) | `spec.save(<file>)` and `incr.load`; the YAML files themselves | a copy that notices the files have changed since |
 | `materialize`, `store=`, temporary tables | none: nothing is created in the warehouse | a second read of the same tables is a second query |
@@ -191,4 +191,4 @@ Nothing here produces a number. What a definition cannot serve is refused before
 
 ## 7. The comparison
 
-Of 905 loads and bindings, 401 are refused by both and 504 accepted by both, and the others are counted by kind in `pilot/evidence/core/reports/warehouse_defs.md`. The refusal words are not compared: today has about 60 codes for a file, here there is one, `invalid_definition`, that names the file, the place and the reason.
+Of 905 loads and bindings, 401 are refused by both and 504 accepted by both. The refusal words are not compared: 0.1 has about 60 codes for a file, here there is one, `invalid_definition`, that names the file, the place and the reason.

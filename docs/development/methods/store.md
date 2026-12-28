@@ -1,8 +1,8 @@
 # Keeping many runs: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does when results are saved in a store, `run(..., results_store=ParquetResultsStore(dir))` or `WarehouseResultsStore(con, schema=)`, and what the new package does in its place: `incr.Store`. A store computes nothing. Every number in it belongs to the unit that made the result, so this note has no estimator, no random draw and no numerical care beyond "a number comes back as the same float".
+What 0.1 (tag `answer-key-2026-12-25`) does when results are saved in a store, `run(..., results_store=ParquetResultsStore(dir))` or `WarehouseResultsStore(con, schema=)`, and what 0.2 does in its place: `incr.Store`. A store computes nothing. Every number in it belongs to the unit that made the result, so this note has no estimator, no random draw and no numerical care beyond "a number comes back as the same float".
 
-**File keys**, under `increment/`: `typ` store/types.py · `pq` store/parquet.py · `wh` store/warehouse.py · `log` store/decision_log.py · `ns` _warehouse_namespace.py · `run` _run.py · `env` result_envelope.py. "Ran" names a saved call of `pilot/cases/store_old.json.xz`.
+**File keys**, in 0.1 under `increment/`: `typ` store/types.py · `pq` store/parquet.py · `wh` store/warehouse.py · `log` store/decision_log.py · `ns` _warehouse_namespace.py · `run` _run.py · `env` result_envelope.py. "Ran" names a saved call.
 
 **Where the documents and the code disagree**
 
@@ -25,7 +25,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) does when resul
 
 From the guide, `docs/api.md` and the 120 saved calls:
 
-| Question | Today | New |
+| Question | 0.1 | New |
 |---|---|---|
 | Keep this result | `run(experiment, reader, results_store=store, run_id=)` | `store.save(result, "checkout", run=)` |
 | Give me that result again | `store.open_run(experiment_id, analysis_spec_hash, run_id)`, then `RunResult.from_handle(handle, registration=)` | `store.load("checkout", run=)` |
@@ -36,7 +36,7 @@ From the guide, `docs/api.md` and the 120 saved calls:
 | The cells of a run as a table | `store.query(...)`, an Arrow table | `store.load(...).to_frame(detail="full")` |
 | What was decided? | `run(..., decision_log=DecisionLog(path=))`, `log.events`, `log.replay(...)` | `verdict` and `reasons` in `store.runs()`; `decided=` and `decided_by=` for what a person made of it |
 
-## 2. What today keeps
+## 2. What 0.1 keeps
 
 | Part | Rule | Where |
 |---|---|---|
@@ -49,9 +49,9 @@ From the guide, `docs/api.md` and the 120 saved calls:
 
 ## 3. Saving
 
-| Rule | Today | New |
+| Rule | 0.1 | New |
 |---|---|---|
-| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. On a disk without hard links (exFAT, some mounts; today a bare `OSError`) an empty file takes the name first, created only if it is not there, and the written one then replaces it; a list of the runs passes over it in that moment. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
+| A name that is taken is refused, and what is kept never changes | file: written under a temporary name, then hard-linked to its own, which fails when that exists (`pq:163-176`). Table: `CREATE TABLE` without replacing, after a look at the list; when it fails and the table is there, the name is taken (`wh:108-160`) | the same two ways. On a disk without hard links (exFAT, some mounts; in 0.1 a bare `OSError`) an empty file takes the name first, created only if it is not there, and the written one then replaces it; a list of the runs passes over it in that moment. A shared table with a row per run would not do: Snowflake and BigQuery enforce no unique key, so two writers at one moment would both succeed. No warehouse creates a table twice |
 | A name is unique within | experiment and digest of the plan | experiment |
 | What cannot be kept | a method held as a Python object, a live raw-outcome set, an empty selection of metrics, a changed plan | a result that holds a function (`Result.save` refuses it); an empty list of metrics is no analysis |
 | Nothing is left after a refusal | the temporary file is removed | the same; the text is made before anything is written |
@@ -74,7 +74,7 @@ From the guide, `docs/api.md` and the 120 saved calls:
 
 ## 4. Reading back
 
-| Rule | Today | New |
+| Rule | 0.1 | New |
 |---|---|---|
 | The last run | greatest commit time among the runs of an experiment and a plan (`pq:284`) | greatest `saved` of the experiment; equal moments by the run's name |
 | Before | not there | the last with `saved < before`, strictly. A day begins at 00:00 UTC; a moment without a zone is in UTC |
@@ -82,15 +82,15 @@ From the guide, `docs/api.md` and the 120 saved calls:
 | What comes back | the cells; the decision is computed again under a registration that must match; the readout is gone | the `Result`, equal to the one saved, with its spec, decision, notes, provenance and the state of a look |
 | A look continues | the state is a file of its own (`capture_sequential`) | `incr.analyze(data, previous=store.load("checkout"))` |
 
-**History.** Today: for every run of the experiment, the one cell whose five digests (metric, estimator, method, instance, scope) match, and whose ordered pair of control and treatment is the one asked for (`typ:354-448`); more than one match in a run is refused. Columns: run, digest, the cell as JSON, `point`, `lower`, `upper`, `se`, `df`, reason (`typ:451-485`). `point` is the lift, or the difference where the row has no lift; `se` is the lift's, on the log scale, wherever there is one (`env:1419`); `df` is the lift's.
+**History.** 0.1: for every run of the experiment, the one cell whose five digests (metric, estimator, method, instance, scope) match, and whose ordered pair of control and treatment is the one asked for (`typ:354-448`); more than one match in a run is refused. Columns: run, digest, the cell as JSON, `point`, `lower`, `upper`, `se`, `df`, reason (`typ:451-485`). `point` is the lift, or the difference where the row has no lift; `se` is the lift's, on the log scale, wherever there is one (`env:1419`); `df` is the lift's.
 
-New: the rows of every run that have the keys given (`metric`, `arm`, `segment`, `date`, `estimand`; labels compared as text, as `Result.row` does). All matching rows are shown, so nothing is ambiguous. A run without such a row is left out; a key that no row of any run has is refused. Order: `saved`, then the result's own order. A column whose values are of more than one kind that is not number (say calendar dates in one run and day numbers in another) is shown as text, in every frame; numbers of two kinds are floats. Columns of the default: `run`, `saved`, the keys the rows have, then `control`, `n_control`, `n_treatment`, `effect`, `effect_lower`, `effect_upper`, `scale`, `finding`. With `metric` and `arm` that is twelve columns, so the visitors per run show beside the effect. `treatment`, `p_value`, `confidence` and `reason` are in full detail (API page, rule 7). A `segment`, `date` or `estimand` key adds one column beyond twelve, as today.
+New: the rows of every run that have the keys given (`metric`, `arm`, `segment`, `date`, `estimand`; labels compared as text, as `Result.row` does). All matching rows are shown, so nothing is ambiguous. A run without such a row is left out; a key that no row of any run has is refused. Order: `saved`, then the result's own order. A column whose values are of more than one kind that is not number (say calendar dates in one run and day numbers in another) is shown as text, in every frame; numbers of two kinds are floats. Columns of the default: `run`, `saved`, the keys the rows have, then `control`, `n_control`, `n_treatment`, `effect`, `effect_lower`, `effect_upper`, `scale`, `finding`. With `metric` and `arm` that is twelve columns, so the visitors per run show beside the effect. `treatment`, `p_value`, `confidence` and `reason` are in full detail (API page, rule 7). A `segment`, `date` or `estimand` key adds one column beyond twelve, as in 0.1.
 
 **Runs.** A row per run, by `saved`: `experiment`, `run`, `saved`, `verdict`, `reasons` (joined by a comma), `decided`, `decided_by`. An empty store gives the same columns and types.
 
 ## 5. A run that cannot be read
 
-| Case | Today | New |
+| Case | 0.1 | New |
 |---|---|---|
 | The file is not a run, lacks a part, or holds another run than its name says | `store.run.corrupt` | `unreadable`, naming the file or table |
 | Another format | `store.run.manifest_unsupported` | `stale_artifact`, naming the release that wrote it |
@@ -100,7 +100,7 @@ New: the rows of every run that have the keys given (`metric`, `arm`, `segment`,
 
 ## 6. The decision log
 
-Today `decision_log=` appends one JSON line per family of tests: rule, threshold, alpha spent, status, reasons, the run and its digest (`log:285-296`, `run:1086-1111`). `replay` opens each run, checks eleven agreements and decides again (`log:108-283`). No person is named anywhere.
+In 0.1 `decision_log=` appends one JSON line per family of tests: rule, threshold, alpha spent, status, reasons, the run and its digest (`log:285-296`, `run:1086-1111`). `replay` opens each run, checks eleven agreements and decides again (`log:108-283`). No person is named anywhere.
 
 New: `verdict` and `reasons` are part of every kept result, and so appear per run without a second record. What a person decided is `decided=` and `decided_by=`, in their words, when the result is kept. A decision made later is a run of its own: the same result under another name. Replaying a decision has no counterpart: a kept result is not decided again, it says what was decided.
 
@@ -123,13 +123,13 @@ New: `verdict` and `reasons` are part of every kept result, and so appear per ru
 | `unknown_metric`, `invalid_option` | the key | no row has it |
 | `unreadable`, `stale_artifact` | `path`, `format` | section 5 |
 
-Any other error of the warehouse passes through as it is, as today.
+Any other error of the warehouse passes through as it is, as in 0.1.
 
-Today's further refusals (20 codes of `store.run.*`, `store.history.*`, `store.cell.*`, `results.cell.*`) guard the agreement of a run's digests, rosters, scopes, records and times with each other. A run is no longer assembled from such parts, so there is nothing to disagree.
+0.1's further refusals (20 codes of `store.run.*`, `store.history.*`, `store.cell.*`, `results.cell.*`) guard the agreement of a run's digests, rosters, scopes, records and times with each other. A run is no longer assembled from such parts, so there is nothing to disagree.
 
 ## 8. Not carried
 
-| Today | What a user loses, and the route |
+| 0.1 | What a user loses, and the route |
 |---|---|
 | `results_store=` on `run` | The refusal, before any data is read, of a result that could not be kept. Now the analysis runs and `save` refuses; the result is still in hand |
 | Runs apart by plan | Two plans of one experiment share "the last". Name them apart: `"checkout"`, `"checkout strict"`. The same for a reading by segment or by day, which is a result of its own |
@@ -137,7 +137,7 @@ Today's further refusals (20 codes of `store.run.*`, `store.history.*`, `store.c
 | Digests of cells, source and artifact, and the refusal of an edited file | Proof that a file is as written. Keep the folder where others cannot write, or under version control |
 | `replay`, `DecisionLog`, alpha spent per event | Checking a logged decision again; the kept result has the decision, and its spec runs again on the data |
 | `RunHandle`, `ResultsStore`, `HistorySelector`, `Run` | A store of one's own as an argument of `run`; `Result.save` and `incr.load` are its building blocks |
-| Runs saved by today's package | They are not read (nor are any of its files). Keep that release to open them |
+| Runs saved by 0.1 | They are not read (nor are any of its files). Keep that release to open them |
 | Reading a schema that BigQuery or Snowflake says is not there as "no runs" | The warehouse's own error is shown |
 
 Defects 1, 2, 3, 4 and 5 cannot occur; 6 has no hash to concern; 7 is settled by the run's name.

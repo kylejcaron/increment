@@ -1,10 +1,10 @@
 # Decisions from several metrics: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does between "every metric has an estimate" and "ship or not": the role of each metric, the level each test gets, margins, families and selection, the reissued intervals, and the verdict with its reasons. Written so that it can be implemented without reading that code. **It rests on two notes and does not restate them**: `docs/development/methods/plain.md` ("plain": the row at a given level, its §4.3 to §4.5, `down`, the t quantile) and `docs/development/methods/segments.md` ("segments": which cells exist by segment and their family, its §4). Where those are incomplete, §2 to §4 here say so and win.
+What 0.1 (tag `answer-key-2026-12-25`) does between "every metric has an estimate" and "ship or not": the role of each metric, the level each test gets, margins, families and selection, the reissued intervals, and the verdict with its reasons. Written so that it can be implemented without reading that code. **It rests on two notes and does not restate them**: `docs/development/methods/plain.md` ("plain": the row at a given level, its §4.3 to §4.5, `down`, the t quantile) and `docs/development/methods/segments.md` ("segments": which cells exist by segment and their family, its §4). Where those are incomplete, §2 to §4 here say so and win.
 
-Checked by recomputing the saved calls of `pilot/cases/decisions_old.json.xz` with a script that follows this note (`pilot/evidence/decisions/method/recompute.py`, with `rules.py`, `extra.py`; report `pilot/evidence/decisions/reports/method.md`). **ran** names a saved call on today's package that shows the rule; **read** means only the code was read.
+Checked by recomputing the saved calls with a script that follows this note. **ran** names a saved call on 0.1 that shows the rule; **read** means only the code was read.
 
-**File keys.** Under `increment/`: `evl` decide/evaluator.py · `dec` decision.py · `pln` plan.py · `pa` _policy_alpha.py · `comp` compatibility.py · `sm` semantics/models.py · `msc` readouts/_multiplicity_scope.py · `rnd` readouts/_randomized.py · `be` breakout/estimates.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `xf` estimation/exploratory_family.py · `fcr` estimation/_fcr_reinterval.py · `res` estimation/results.py · `eng` estimation/engine.py · `env` result_envelope.py · `run` _run.py · `exm` _exploratory.py · `wire` decision_wire.py · `dlog` store/decision_log.py · `kc` kernel/contracts.py · `can` _canonical.py · `bld` builders.py. Documents: `gmul` docs/guides/multiplicity.md · `gmt` docs/guides/metric-types.md · `rfam` docs/reference/family-inference.md · `rrf` docs/reference/result-fields.md. Tests: `tfam` tests/estimation/test_family_coverage.py · `txf` tests/estimation/test_exploratory_family.py · `tone` tests/estimation/test_fcr_one_sided.py · `tpow` tests/power/test_calibration.py · `tasy` tests/estimation/test_asymptotic_e_value_calibration.py.
+**File keys.** In 0.1, under `increment/`: `evl` decide/evaluator.py · `dec` decision.py · `pln` plan.py · `pa` _policy_alpha.py · `comp` compatibility.py · `sm` semantics/models.py · `msc` readouts/_multiplicity_scope.py · `rnd` readouts/_randomized.py · `be` breakout/estimates.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `xf` estimation/exploratory_family.py · `fcr` estimation/_fcr_reinterval.py · `res` estimation/results.py · `eng` estimation/engine.py · `env` result_envelope.py · `run` _run.py · `exm` _exploratory.py · `wire` decision_wire.py · `dlog` store/decision_log.py · `kc` kernel/contracts.py · `can` _canonical.py · `bld` builders.py. Documents: `gmul` docs/guides/multiplicity.md · `gmt` docs/guides/metric-types.md · `rfam` docs/reference/family-inference.md · `rrf` docs/reference/result-fields.md. Tests: `tfam` tests/estimation/test_family_coverage.py · `txf` tests/estimation/test_exploratory_family.py · `tone` tests/estimation/test_fcr_one_sided.py · `tpow` tests/power/test_calibration.py · `tasy` tests/estimation/test_asymptotic_e_value_calibration.py.
 
 **Where the line is drawn.** In scope: the plan as declared and as compiled, levels, families, selection, reissue at the selected level, `select_exploratory_family`, verdicts, the plan's saved form, the decision log. A row's own numbers at a given level belong to its unit; so do the check of arm sizes (`srm-health`: this unit reads its status word), e-values (`sequential`: this unit gives e-BH), what a run saves beyond its plan (`store`).
 
@@ -24,7 +24,7 @@ Checked by recomputing the saved calls of `pilot/cases/decisions_old.json.xz` wi
 | "In-family" absolute margins are tested on the additive scale (`rfam:267-271`) | also clustered secondaries, but their row then refuses to give its p-value, so the family's verdict is `not_evaluated` though the row says selected | ran: `directed.clustered_signs_and_families.secondary_in_units` |
 | A bad line in a log has its own code (`store.decision.schema_unsupported`, `.timestamp_invalid`) | every one reads `store.decision.log_corrupt` | ran: `state.refused_log_files` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran unless marked). Numbers 1 to 19 of the reference lane's report are not repeated; they are rows of the table above and of §7, or named in the text as "ref n". Found while proving this note:
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran unless marked). Nineteen more were found when the calls were saved. They are rows of the table above and of §7, or named in the text as "ref n"; their list is not kept. Found while proving this note:
 
 1. **`from_moments` ignores a plan entry's own method.** The same 12,000 units and plan give the exact test from a frame (p = 0.0276) and the large-sample one from moments (p = 0.0260) (`bld:616-625`; `directed.entry_method_on_moments`). A method on the metric itself is honoured.
 2. **A primary with a sensitivity method never has a family verdict.** The sensitivity row is a member of the primary family, is not evaluated, and holds the family back (`family.sensitivity_rows`). The program is not affected.
@@ -125,7 +125,7 @@ A one-sided level of 1/2 or more is refused (§7.2). A declared arm without unit
 |---|---|
 | has a p-value | the p-value of its first cut, at its own side and null; a conversion in a family reads the composite one (plain §3.3, unit `conversion-exact`) |
 | clustered, margin in units | the additive t tail at the clustered Welch df, which its row does not show (`eng:1789-1851`) |
-| the same, and the difference has no error (constant clusters in both arms) | the run refuses: `family.evidence.incomplete`; without a margin, or with a relative one, the same clusters are a sure non-rejection (ran: `check.constant_clusters` of `decisions/method/corrections.sh`) |
+| the same, and the difference has no error (constant clusters in both arms) | the run refuses: `family.evidence.incomplete`; without a margin, or with a relative one, the same clusters are a sure non-rejection (ran, in a check that is not saved) |
 | failed with a "sure non-rejection" code | never selected, even at `q = 1`; counts in `m` |
 | failed otherwise | the run refuses: `family.evidence.incomplete` |
 
@@ -194,7 +194,7 @@ In no family: rows without a role; an arm without enrolled units; under a correc
 
 The test is the row's own at the level it was finally cut at, not its selection. `discovery` is copied from the row. A selected row can read `retain`.
 
-**Direction**, only for `reject` (`evl:36-41`, `res:2780-2824`): the side of the null the interval lies on. For a clustered relative row that side is turned round when the control ratio is negative, and is open unless the control's sign is resolved: `c² > T²·var_c`, `T` the critical value of the row's level (`res:4077-4092`). Plain §4.5 lacks that condition. A set on both sides of the null is open too. Then, in this order: no favourable side `unspecified`, whatever the side; open side `not_established`; else `favorable` or `adverse` (ran: `directed.direction_not_established`; the same data without a direction: `check.open_side` of `decisions/method/corrections.sh`). A row judged on the additive scale is never turned round.
+**Direction**, only for `reject` (`evl:36-41`, `res:2780-2824`): the side of the null the interval lies on. For a clustered relative row that side is turned round when the control ratio is negative, and is open unless the control's sign is resolved: `c² > T²·var_c`, `T` the critical value of the row's level (`res:4077-4092`). Plain §4.5 lacks that condition. A set on both sides of the null is open too. Then, in this order: no favourable side `unspecified`, whatever the side; open side `not_established`; else `favorable` or `adverse` (ran: `directed.direction_not_established`; the same data without a direction, in a check that is not saved). A row judged on the additive scale is never turned round.
 
 ### 4.2 One family
 
@@ -400,7 +400,7 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 
 *The proposal from before the unit was built. The unit stands in `increment/plan.py`. File names and line counts below are the proposal's.*
 
-**One core file, `plan.py`, about 330 lines** (estimate; my script's rules for §2 to §4 with their refusals, without finished rows, saved plan and log, measure 513 lines, comments and e-BH included). Pure functions over `Spec` and `Cell`; it reads no data and imports `cells`, `errors`, `numerics`, `spec`. Today: `dec` 1,053, `pln` 752, `pa` 93, `fam` 646, `msc` 785, `evl` 822, parts of `rnd`, `be`, `xf`, `fcr`.
+**One core file, `plan.py`, about 330 lines** (estimate; my script's rules for §2 to §4 with their refusals, without finished rows, saved plan and log, measure 513 lines, comments and e-BH included). Pure functions over `Spec` and `Cell`; it reads no data and imports `cells`, `errors`, `numerics`, `spec`. 0.1: `dec` 1,053, `pln` 752, `pa` 93, `fam` 646, `msc` 785, `evl` 822, parts of `rnd`, `be`, `xf`, `fcr`.
 
 | Function | Does | Lines |
 |---|---|---|
@@ -415,21 +415,21 @@ The step-up counts sure non-rejections in `m`, so it is never more liberal than 
 **What the contract files lack**
 
 1. **Side of a clustered rejection with an unresolved or negative control**: `Row.direction` ("higher", "lower", none) carries it. The cell must apply §4.1's test, since the plan never sees `c` and `var_c`. The docstring should say so: "on the metric's own scale, turned round for a negative control".
-2. **A clustered cell with a margin in units** (`interval_only`): the API refuses margins on secondaries, so no family needs its p-value; a guardrail has `rejected` without one. Nothing to add. **Settled since:** margins stay on any metric, so a family can hold such a member: it is selected by the p-value its row does not show, as today, and the row's reason is `interval_only`.
+2. **A clustered cell with a margin in units** (`interval_only`): the API refuses margins on secondaries, so no family needs its p-value; a guardrail has `rejected` without one. Nothing to add. **Settled since:** margins stay on any metric, so a family can hold such a member: it is selected by the p-value its row does not show, as in 0.1, and the row's reason is `interval_only`.
 3. **`NEVER_SELECTED`** (`cells.py`) matches §3.3 for whole-window rows. Under `by=` the count reasons `too_few_units` and `no_units` must drop out **before** `m` is counted; whole-window `too_few_units` must refuse (**settled since:** it stays in the family as surely not selected, as does `unknown_spread`). The rule belongs in `plan.py`; the set needs a sibling `NOT_A_MEMBER = {"no_units", "too_few_units"}` with that difference in its comment. The reasons of several covariates (§3.3) are missing from `REASONS`.
 4. **The numbers behind a selection** (`m`, `c`, `q`) have no field on `Row`. Offer them in `extra` (`family_size`, `family_threshold`) or once on the result; `Effect.confidence` already shows `f`.
-5. **`Test.level` with `use="selected"`** is the level of both sides together, "the cell halves it". For clustered cells today does not halve as a secondary (§3.3). Say in `Test` that a clustered cell cuts its set at `level` itself.
+5. **`Test.level` with `use="selected"`** is the level of both sides together, "the cell halves it". For clustered cells 0.1 does not halve as a secondary (§3.3). Say in `Test` that a clustered cell cuts its set at `level` itself.
 6. **`share(alpha, parts)`** (`numerics.py`) covers `down(alpha/n)`; the cut needs `down(k·q/m)`: call `down(Fraction(q) * k / m)`. A result of 0 must refuse; `share` does not.
-7. **`Spec.segment_rule`** returns 0.10 when `segment_fdr` is unset. Today a plan's own `q` applies there when no view correction was named (§2.4). To reproduce a call with `q` changed, the comparison passes `segment_fdr=q`; the API's rule stays.
-8. **`_check_plan`** refuses `alpha >= 0.5` for every one-sided call; today two one-sided primaries at 0.8 bind and only the run refuses. Same outcome, earlier.
-9. **Narrower than today, by the API page**: margins only on guardrails (defect 3 disappears); no per-metric sensitivity rows (defect 2); one population per call; `metrics=` per call is another spec (first row of the disagreements). CORE's ruling "accept what today accepts" and the page disagree on margins: the page should win, and the comparison leaves those calls out. **Settled since:** the page now allows a margin on any metric, and the comparison keeps those calls, except where a one-sided plan makes today test for harm (a listed difference).
+7. **`Spec.segment_rule`** returns 0.10 when `segment_fdr` is unset. In 0.1 a plan's own `q` applies there when no view correction was named (§2.4). To reproduce a call with `q` changed, the comparison passes `segment_fdr=q`; the API's rule stays.
+8. **`_check_plan`** refuses `alpha >= 0.5` for every one-sided call; in 0.1 two one-sided primaries at 0.8 bind and only the run refuses. Same outcome, earlier.
+9. **Narrower than 0.1, by the API page**: margins only on guardrails (defect 3 disappears); no per-metric sensitivity rows (defect 2); one population per call; `metrics=` per call is another spec (first row of the disagreements). The core's ruling "accept what 0.1 accepts" and the page disagree on margins: the page should win, and the comparison leaves those calls out. **Settled since:** the page now allows a margin on any metric, and the comparison keeps those calls, except where a one-sided plan makes 0.1 test for harm (a listed difference).
 10. **Verdict words**: `Row.finding` for a guardrail that rejects is `no_worse`. `Decision.reasons` needs one word for "several populations", which no longer exists, and none for `integrity.unknown`.
 
 **Not in the core.** Families of finished rows across calls (§3.6) have no word in the API; if wanted, `plan.select` and `use="selected"` serve them. The decision log and replay (§5.3) stay with `store`: a line needs the spec, the rule, `q` or `alpha`, the members and the outcome; replay is "load the result, call `decide` again, compare".
 
 **Order of checks**, because a call has several faults: metric's own fields, the spec's words, roles against sides, then units' `check`. §7.2's order is not worth keeping.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
 Read, not run.
 
@@ -443,4 +443,4 @@ Read, not run.
 | A guardrail is certified at most at `alpha` when the loss equals its margin | simulated arms | `tpow:321-340` |
 | The step-up against hand-computed selections; e-BH equals BH on `1/e` | arithmetic | `tests/estimation/test_family.py` |
 
-Nothing today checks the program verdict against a known truth: no test says how often it passes when a guardrail is harmful, or when several primaries are null.
+Nothing in 0.1 checks the program verdict against a known truth: no test says how often it passes when a guardrail is harmful, or when several primaries are null.

@@ -1,10 +1,10 @@
 # Looking while an experiment runs: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does so that results may be read at any time: the plan fixed before the data, the order in which units are revealed, the two confidence sets that hold at every look, the family of secondaries, and what one look hands to the next. Written so that it can be implemented without reading that code. It cites `docs/development/methods/plain.md` ("plain") and `docs/development/methods/decisions.md` ("decisions") instead of repeating them.
+What 0.1 (tag `answer-key-2026-12-25`) does so that results may be read at any time: the plan fixed before the data, the order in which units are revealed, the two confidence sets that hold at every look, the family of secondaries, and what one look hands to the next. Written so that it can be implemented without reading that code. It cites `docs/development/methods/plain.md` ("plain") and `docs/development/methods/decisions.md` ("decisions") instead of repeating them.
 
-Checked by recomputing the saved calls of `pilot/cases/sequential_old.json.xz` with scripts that follow this note and never import `increment` for a number: `pilot/evidence/sequential/method/recompute.py`, with `core.py` (sets and evidence), `declare.py` (registration), `reading.py` (records), `chain.py` (state), `rows.py` (family and rows), `verify.py` (reading a saved state). Report: `pilot/evidence/sequential/reports/method.md`. **ran** names a saved call that shows the rule; **read** means only the code was read.
+Checked by recomputing the saved calls with scripts that follow this note and never import `increment` for a number. **ran** names a saved call that shows the rule; **read** means only the code was read.
 
-**File keys.** Under `increment/`: `am` estimation/asymptotic_mean.py · `aj` estimation/asymptotic_joint.py · `ce` estimation/_certified.py · `sl` estimation/_sequential_likelihood.py · `si` estimation/_sequential_inversion.py · `sr` estimation/sequential_result.py · `rt` estimation/sequential_runtime.py · `pol` estimation/sequential.py · `fam` estimation/family.py · `res` estimation/results.py · `dia` estimation/diagnostics.py · `ss` semantics/sequential.py · `ra` semantics/rational.py · `sm` semantics/models.py · `st` sequential_state.py · `so` sequential_source.py · `fr` _frame_sequential.py · `cap` _source_sequential.py · `pa` _predeclared_adjustment.py · `qc` query/sequential_capture.py · `nat` query/native_source.py · `art` query/artifact_reader.py · `sc` readouts/_sequential_scope.py · `msc` readouts/_multiplicity_scope.py · `com` readouts/_common.py · `int` _interpretation.py · `evl` decide/evaluator.py · `pln` plan.py · `src` sources.py · `dw` decision_wire.py · `fp` _frame_panel.py · `cfg` _analysis_config.py · `fra` frame.py. Under `docs/`: `g` guides/sequential-inference.md · `r` reference/sequential-contracts.md · `rf` reference/result-fields.md · `fi` reference/family-inference.md.
+**File keys.** In 0.1, under `increment/`: `am` estimation/asymptotic_mean.py · `aj` estimation/asymptotic_joint.py · `ce` estimation/_certified.py · `sl` estimation/_sequential_likelihood.py · `si` estimation/_sequential_inversion.py · `sr` estimation/sequential_result.py · `rt` estimation/sequential_runtime.py · `pol` estimation/sequential.py · `fam` estimation/family.py · `res` estimation/results.py · `dia` estimation/diagnostics.py · `ss` semantics/sequential.py · `ra` semantics/rational.py · `sm` semantics/models.py · `st` sequential_state.py · `so` sequential_source.py · `fr` _frame_sequential.py · `cap` _source_sequential.py · `pa` _predeclared_adjustment.py · `qc` query/sequential_capture.py · `nat` query/native_source.py · `art` query/artifact_reader.py · `sc` readouts/_sequential_scope.py · `msc` readouts/_multiplicity_scope.py · `com` readouts/_common.py · `int` _interpretation.py · `evl` decide/evaluator.py · `pln` plan.py · `src` sources.py · `dw` decision_wire.py · `fp` _frame_panel.py · `cfg` _analysis_config.py · `fra` frame.py. Under `docs/`: `g` guides/sequential-inference.md · `r` reference/sequential-contracts.md · `rf` reference/result-fields.md · `fi` reference/family-inference.md.
 
 **Where the line is drawn.** In scope: everything from a declared sequential plan and one finalized value per unit to the rows and the saved state. From other units, taken as given: the per-unit value (window, cap, missing policy: plain §1, the `days`, `winsor` and `cuped` notes), the per-unit table a warehouse or an artifact produces (its columns are listed in §1.3; how it is built is the warehouse's), roles, sides, margins and the program's verdict (decisions §2-§4), the arm-size check (`srm-health`), sizing (`sequential_sizing`). `estimation/_sequential_likelihood.py` and `_sequential_inversion.py` also hold exact Gaussian laws; every public route refuses them (`st:112-124`), so they are not described.
 
@@ -24,7 +24,7 @@ Checked by recomputing the saved calls of `pilot/cases/sequential_old.json.xz` w
 | Floats bind their binary value, except `baseline_rate` and the uptake policy, which bind the typed decimal (`r:290-293`) | one more exception: the level a selected row may not pass is the typed decimal (`fam:554`), so a cell registered at the binary 0.05 is reissued at 1/20, a hair lower | ran: `auto.asymptotic_roles.all_roles` |
 | "Missing members keep their budgets" (`fi:318-319`), in the section on segments | true of asymptotic Bonferroni; under exact Bonferroni each row also names a family (`family_procedure`, `family_axes = segment`) with no size, rate or selection | ran: `segments.views_and_corrections.exact` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed). Numbers 1 to 14 of `pilot/evidence/sequential/reports/reference.md` are not repeated. Found while proving this note:
+**Behaviour that looks like a defect** (reproduced, not fixed). Found while proving this note:
 
 1. **A set in two pieces becomes a bare point in `result.effects` of a segment or as-of view**: no ends, no level, no reason, no `disconnected` (`int:1808-1868` finds the retained result only on a whole-window row). The readout row beside it is right. ran: `route.segments.asymptotic`.
 2. **A cell with no segment data can be a typo.** With a pandas nullable Boolean column the labels are `True` and `False`, so declared `true` and `false` stay empty for ever, silently. ran: `segments.label_kinds.nullable_boolean`.
@@ -126,7 +126,7 @@ Each arm has a Beta(a, b) prior: Beta(1, 1), or `baseline_rate = p` gives Beta(1
 
 `status`: `abstained` when an arm has no unit (the set is `[0, ∞)`), else `unresolved` if an end is, else `full-domain` for `[0, ∞)`, else `interval`. An `abstained` or `unresolved` row that does not reject decides nothing (`res:3140-3152`); one that rejects does.
 
-**Precision.** Today refines each logarithm until its enclosure is narrower than 1e-10, 1e-20, then 1e-40 (`si:47`, `sl:550-575`). The script instead evaluates at 70 digits and calls a gap below 1e-50 a tie; every probe decision, bracket and end agrees. ran at an exact tie and 1e-40 to either side of it: `directed.exact_evidence_ties`.
+**Precision.** 0.1 refines each logarithm until its enclosure is narrower than 1e-10, 1e-20, then 1e-40 (`si:47`, `sl:550-575`). The script instead evaluates at 70 digits and calls a gap below 1e-50 a tie; every probe decision, bracket and end agrees. ran at an exact tie and 1e-40 to either side of it: `directed.exact_evidence_ties`.
 
 ## 3. The metric kinds
 
@@ -273,7 +273,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | an adjustment for no metric (`so:706-710`); fewer than 2 expected units; no metric (`so:712-715`) | A | `source.invalid` | H | `auto.predeclared_adjustment.unknown_metric`, `refuse.declarations.uptake_only_asymptotic` |
 | a prior on a metric (`pln:259`) | U | `route.unsupported` | V | `refuse.declarations.prior_on_metric` |
 | `margin_abs` on a guardrail | U | `decision.absolute_arm.procedures_fixed_inference`, `InvalidRequestError` | V | `option.guardrail_margin` |
-| any margin with an encouragement (`pln:697-705`) | U | `plan.encouragement.margin`, `UnsupportedRequestError` | V | run by `two_faults.py`, not saved |
+| any margin with an encouragement (`pln:697-705`) | U | `plan.encouragement.margin`, `UnsupportedRequestError` | V | run, not saved |
 | BH on asymptotic views (`so:380-385`) | U | `route.unsupported` | V | `directed.two_metric_segments.asymptotic_bh` |
 | BH or Bonferroni on an encouragement's segments (`pln:386`) | U | `plan.corrected_encouragement_breakout`, `UnsupportedRequestError` | V | `directed.two_metric_segments.segments_with_uptake_bonferroni` |
 | uptake policy on a randomized design; a metric named `uptake` (`so:475-486`) | A | `source.invalid` | H | `refuse.declarations.compliance_on_randomized`, `directed.declaration_edges.outcome_named_uptake` |
@@ -286,7 +286,7 @@ Codes without a dot-prefix below are `sequential.<code>`, class `CapabilityError
 | summary frame: no exposure column | A | `source.frame.sequential_exposure_date`, `InvalidRequestError` | V | `refuse.columns_and_roles.no_exposure_role` |
 | switchback; triggered view of a dataframe | U | `source.frame.switchback.plan`; `facade.analysis.trigger_unsupported`, `CapabilityError` | V | `route.switchback_refused`, `route.triggered.frame_panel` |
 
-**Which wins** (`so:836-892`, `so:672-730`; pairs of faults run by `two_faults.py`, not saved): uptake family beside segments, design, scheme, allocation and arms, metric type, cap, covariate, the view's correction. All of these come before the frame's exposure column and before any value is looked at: a blocked scheme wins over a missing exposure column and over a null outcome. Plain §7.1's checks of values come after.
+**Which wins** (`so:836-892`, `so:672-730`; pairs of faults run, not saved): uptake family beside segments, design, scheme, allocation and arms, metric type, cap, covariate, the view's correction. All of these come before the frame's exposure column and before any value is looked at: a blocked scheme wins over a missing exposure column and over a null outcome. Plain §7.1's checks of values come after.
 
 ### 7.3 Taking a look
 
@@ -352,7 +352,7 @@ One advisory, `estimation.cuped.covariate_imbalance`, per adjusted cell whose se
 
 ## 11. Numerical care that changes outputs
 
-The script does one step in plain floats at a time (`floats.py`), over 146 saved calls:
+The script does one step in plain floats at a time, over 146 saved calls:
 
 | Step in floats | What moves |
 |---|---|
@@ -419,13 +419,13 @@ Compared for every saved row, with every field of the retained result (`sequenti
 | `counts.py` | `Q`, `L`, the exact set | 150 |
 | `look.py` | `check`, `needs`, `look`, `load`: order, digests, comparison with `previous`, family, rows | 330 |
 
-About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: the proof scripts `core.py` and `rows.py` hold §2-§4 in 904 lines, float variants included]. The private Gaussian laws, written registrations, their digests, the chain of ancestors, the wire formats and the second population go.
+About 710, against 10,301 in 0.1's eighteen files of this scope [INFERENCE: the scripts of the proof hold §2-§4 in 904 lines, float variants included]. The private Gaussian laws, written registrations, their digests, the chain of ancestors, the wire formats and the second population go.
 
 **Flow.** `look(reading, spec, previous) -> (rows, state)`. `Reading.units` gives ids, arms and exposure order; `Reading.values(metric, None)` the per-unit columns with missing values, `cap` and `floor` applied; `needs` answers `Needs(values=True)`, and with an encouragement also its uptake column.
 
 **The state** (kind `look`): `spec` as `Spec.to_dict()`, `release`, `last` (latest exposure), `units` (count), `marks` (16 hex digits per unit: the start of SHA-256 over id, arm, segment and the exact values), `whole` (SHA-256 over them all), `shares` seen per arm. Every look receives every unit, so sums are recomputed: saving states, ancestors and fractions buys nothing. The next look checks the spec, that `last` has not gone back, and that its first `units` marks are the same; the first that differs gives its position, never the id. The value text is `float.hex()`, or the integer, so the rule is "the same number", as now.
 
-**What the core has**: `quadratic_set` (`numerics.py`) returns float ends and is enough, as nothing else needs the fractions, but it raises when two pieces touch where today says everything; `up`, `down`, `nearest`, `exact`; `Moments` (rounding once moves shown numbers by less than 1e-12, §11); the slope in `compare.py`; `select`, roles, margins and `decide` in `plan.py`; `Sequential` with `method`, `expected_units`, `baseline_rate`, `segments`, `looks`.
+**What the core has**: `quadratic_set` (`numerics.py`) returns float ends and is enough, as nothing else needs the fractions, but it raises when two pieces touch where 0.1 says everything; `up`, `down`, `nearest`, `exact`; `Moments` (rounding once moves shown numbers by less than 1e-12, §11); the slope in `compare.py`; `select`, roles, margins and `decide` in `plan.py`; `Sequential` with `method`, `expected_units`, `baseline_rate`, `segments`, `looks`.
 
 **What it lacks**, exactly:
 
@@ -437,22 +437,22 @@ About 710, against 10,301 in today's eighteen files of this scope [INFERENCE: th
 6. `cells.NEVER_MEMBER` takes an arm without units, or with one, out of its family. Here both stay in and are never selected.
 7. `REASONS` has `no_units`, `too_few_units`, `zero_variance`, `zero_denominator`, `nonpositive_denominator`, `disconnected_interval`; missing are `denominator_near_zero`, `constant_covariate`, `interval_not_found`.
 8. `Row.extra` gets `log_evidence`, `family_size`, `family_threshold`, and `pieces` as text for a set in two.
-9. `Table.arrival` sorts ids by their own type, today by their text; `Reading.values` gives floats, today an integer above 2^53 stays exact. Two listed differences.
+9. `Table.arrival` sorts ids by their own type, in 0.1 by their text; `Reading.values` gives floats, in 0.1 an integer above 2^53 stays exact. Two listed differences.
 10. `spec._check_sequential` lacks: a quantile or custom metric, `prior`, `cluster`, `trend`, `missing="skip"`, `margin_diff`, two treatment arms under `"asymptotic"`, a mean, ratio or covariate under `"exact"`. They go in this unit's `check(spec)`.
 
-**One listed departure from today** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with today.
+**One listed departure from 0.1** (decided after this note was proven): the large-sample method gives no verdict and no interval before 20 units in each arm; the row keeps its estimate, with the reason `too_few_units`. Looking after every unit from 2 units per arm raises false alarms up to 18% instead of 5%. It is a separate piece of code, off for the comparison with 0.1.
 
-**CORE.md's open points, settled.**
+**The core's open points, settled.**
 
-- *Which module leads under an encouragement*: this one. The effect of assignment is an ordinary sequential cell; uptake is a 0/1 metric that is always tested by the exact method, `apart` as the core has it (whole `alpha`, two-sided, decides nothing). The effect on takers has no sequential method: its row is left out and a note `late_not_sequential` says so. This unit reads only `design.uptake`; it imports nothing of the encouragement unit. Today's uptake policy (its own level, null, side, or a place in the family) has no option on the API page: listed as lost.
+- *Which module leads under an encouragement*: this one. The effect of assignment is an ordinary sequential cell; uptake is a 0/1 metric that is always tested by the exact method, `apart` as the core has it (whole `alpha`, two-sided, decides nothing). The effect on takers has no sequential method: its row is left out and a note `late_not_sequential` says so. This unit reads only `design.uptake`; it imports nothing of the encouragement unit. 0.1's uptake policy (its own level, null, side, or a place in the family) has no option on the API page: listed as lost.
 - *Format of the saved state*: above.
-- *An adjustment fitted before the data*: no option. Today stores exactly `Y - θ(X - x0)`; a user who subtracts it in float64 and passes the column gets the same lift and ends to 3.6e-14 in 20 draws (`adjusted_column.py`). `x0` cancels at a null of 0 but shifts the lift when it is not the experiment's mean, which the user now sees. Fitting `θ` is the plain slope on earlier data.
+- *An adjustment fitted before the data*: no option. 0.1 stores exactly `Y - θ(X - x0)`; a user who subtracts it in float64 and passes the column gets the same lift and ends to 3.6e-14 in 20 draws. `x0` cancels at a null of 0 but shifts the lift when it is not the experiment's mean, which the user now sees. Fitting `θ` is the plain slope on earlier data.
 
 **Also not on the API page, so lost unless added**: freezing a metric, reading assigned and triggered users in one call (two calls, two looks), as-of history of looks.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
-Tests that hold a number against something other than this code. The new unit needs their like; paths under `tests/`.
+Tests that hold a number against something other than this code. 0.2 needs their like; paths under `tests/` in 0.1.
 
 | Check | Test |
 |---|---|

@@ -36,226 +36,122 @@ When working a kata-tracked issue, keep its `work.*` metadata truthful:
 
 # Contributor guidelines
 
-Increment turns experiment data into decisions. Six public builder routes load
-data (`from_frame(shape="summary")`, `from_frame(shape="panel")`,
-`from_switchback_frame`, `from_definitions`, `from_unit_day_artifact`,
-`from_moments`), each returning an experiment and its reader; `run(experiment,
-reader)` executes them; one evidence layer answers typed requests; estimators
-compute from data; readouts assemble results. A new method should touch an
-estimator, the evidence request it needs, the reference cases that rule 5 of
-the engineering standard asks for and a guide — not every loader.
+Increment turns the data of an experiment into a decision: `incr.analyze(df, ...)`
+compares the arms, says what was found and gives a verdict. Everything else sizes
+an experiment, checks it, assigns users or shows the result. `docs/api.md` has
+every call.
 
-## Rebuilding on the small core
+## Where things are
 
-- Today's package, `increment/`, takes bug fixes and performance fixes only.
-  It gets no new features.
-- The rebuilt package is `pilot/incr/`. It stands beside `increment/`, is
-  written to the engineering standard (`docs/development/engineering-standard.md`),
-  is not shipped, and replaces today's package in one switch-over. Its rules
-  are in `pilot/CORE.md`: the core never imports a unit, a unit never imports
-  another unit, and `make lint` checks both.
-- The reference for today's results is the tag `answer-key-2026-12-25`. The
-  saved answers and the comparisons with them are on the branch `pilot/core`
-  (`make test-pilot-today` there). A fix in `increment/` is made in
-  `pilot/incr/` as well, or shown not to be needed there.
-- New and rewritten code follows the engineering standard, except where
-  reproducing today's results requires otherwise. Where the standard and a
-  rule below disagree, the standard wins for new and rewritten code.
-- A change in `pilot/incr/` that alters a number, an interval or a verdict is
-  made on its own and listed in `pilot/DIFFERENCES.md`; what is still to be
-  improved is in `pilot/LATER.md`.
+| Path | Holds |
+|---|---|
+| `increment/` | the package: a core, and one unit per feature |
+| `tests/` | its tests; those marked `tooling` test the repository |
+| `docs/` | the pages for users; `docs/development/` is for us |
+| `docs/development/core.md` | the layers, the shared types, how a unit attaches, the rulings |
+| `docs/development/methods/` | one note per unit: its formulas and their derivation |
+| `docs/development/engineering-standard.md` | what evidence, range, errors and tests a change needs |
+| `docs/development/later.md` | improvements that would change a number |
+| `examples/` | notebooks |
+| `sdks/`, `integration/` | the assignment SDK for JavaScript, and its check against Python |
+| `packages/metric-definitions/` | `increment-metrics`, a package with its own version |
 
 ## Layers
 
-| Layer | Owns | Must not |
-|---|---|---|
-| `increment/semantics/` | Pydantic declarations of experiments, metrics, designs, plans | import Ibis or SQLGlot (`loader.py` may import SQLGlot lazily to validate SQL) |
-| `increment/query/` | Warehouse relations, SQL builders, Ibis sessions, artifacts | hold statistical logic |
-| `increment/frame.py`, `increment/_frame_*.py` | Narwhals dataframe loaders and reducers | import Ibis or `increment.query` |
-| Evidence layer: `increment/_evidence_types.py` (leaf request/result types), `increment/_source_types.py` (declarations and provider protocol), `increment/_evidence_refusals.py` (declaration validation), and acquisition in `increment/readouts/_evidence.py` plus `increment/_evidence_loaders.py` (when present) | Typed evidence requests, loader capability declarations, refusals, digests | compute estimates |
-| `increment/estimation/` | Estimators and inference on data values | call a source, construct a query, or branch on loader kind |
-| `increment/readouts/` (except `readouts/_evidence.py` and the lower `increment/_evidence_loaders.py` acquisition layer), `increment/breakout/`, `increment/_day_axis.py` | Assemble results from evidence | call source methods or probe a source with `isinstance`/`getattr`/`hasattr` |
-| `increment/power/` | Sample size, power and MDE solvers | access a warehouse |
-| `calibration/` | Certification campaigns | be collected by a bare `pytest` |
-
-- Statistics code receives data (rows, moments, fitted evidence), never a source object. Evidence acquisition lives only in `increment/readouts/_evidence.py` and `increment/_evidence_loaders.py` when present. The public builders and `run` (`builders.py`, `_run.py`), the `workflows`, `query`, `artifacts` and `dashboard` functions, `cate.py::estimate_cate`, and the named estimation facades validate and delegate; they do not introduce a second acquisition path. Custom sources MUST declare `EvidenceCapabilities` or implement the public `EvidenceProvider` before reads. The boundary is enforced by `tests/test_evidence_boundary.py`.
-- Each built-in loader declares what it can answer once through `evidence`; legacy plain attributes are private or derived from that declaration. Refusals are validated against declaration data before any read. `tests/test_evidence_capabilities.py` pins the declaration contract. One hazard has one code on every constructor: `tests/test_refusal_uniqueness.py::test_each_evidence_hazard_has_one_code_on_every_constructor` fails on a per-loader variant, so raise the registered `RefusalSpec`. Refusal codes in new and rewritten code follow rule 7 of the engineering standard.
-- `tach check` enforces module dependencies; add one only where the table allows.
-- Any Ibis SQL backend is supported; DuckDB, PostgreSQL, Snowflake and BigQuery
-  are verified by the execution suites under `integration/warehouse_execution/`.
-  A branch on the backend name sits beside a portable Ibis default on the same
-  path. A refusal on backend name alone is allowed only where a guarantee
-  cannot be established on an unverified backend (today: in-warehouse artifact
-  digests). `tests/test_backend_portability.py` pins which dialects translate
-  the analysis SQL.
-
-## Planning a feature
-
-Put a scope table just below the plan's goal, before architecture or tasks.
-If the plan already has a scope table, extend it rather than adding a second one.
-
-| What would an analyst try? | What works today? | What will this plan do? | Why, or how will we check? |
-|---|---|---|---|
-| Name the feature combination and data source | Cite the capability matrix, guide or test | Add, change, keep, defer, or leave open | Name the check, reason for deferral, or decision needed |
-
-Cover the requested path and nearby combinations an analyst would reasonably
-expect, not every permutation. For a switchback schedule, distinguish a new
-time split from comparing more than two versions; check dataframe and warehouse
-support separately. Give existing behavior its own row when it must keep
-working. Link deferred work to an existing issue if there is one. A row makes
-a decision visible; it does not authorize extra work.
+- A unit is a folder of `increment/` or a file that `increment/_units.py` names;
+  every other file is the core. The core never imports a unit. A unit imports the
+  core and itself, never another unit.
+- `_units.py` maps a user's word to the unit that serves it, and imports it when
+  the word is used. A new unit gets its line there and in `tach.toml`.
+- `import increment` stays light: no NumPy, no unit. Ibis is imported by the
+  warehouse files alone, and a user without the extra is told what to install.
+- An estimator is reached from a dataframe, from saved totals and from a
+  warehouse with the same numbers. A new way in ends in a `Reading`; it does not
+  bring its own arithmetic.
+- `make lint` and `tests/test_boundaries.py` check the imports.
 
 ## Making a change
 
-- Find the owner first: estimators in `estimation/`, loaders in `frame.py`,
-  `query/` and `sources.py`, assembly in `readouts/`. Editing all three usually
-  means a value is being threaded through layers; pass a typed object instead
-  of adding parameters.
-- Whether a method is supported or experimental, and the evidence that
-  decides it, follow rule 5 of the engineering standard. Today's capability
-  pages are rendered from the parity matrix (`tests/parity_harness/matrix.py`)
-  and the recorded consumer contracts; after changing either, regenerate the
-  pages (see Documentation).
-- Under sequential inference a transform, threshold or coefficient is admissible
-  only when it is fixed before each observation arrives or an established
-  construction accounts for its estimation.
-- From 1.0.0, clean cutovers apply only to private code. Changes to promised
-  public contracts require a deprecation warning and a removal release in the
-  next major version; record both in release notes.
-- Removing a capability removes it everywhere it is produced, planned,
-  validated, serialized or documented, in one change.
-
-## Public API, outputs and refusals
-
-- Public inputs describe experiments, metrics and decisions; they do not expose
-  proof obligations or tuning knobs. Derive defaults; keep assumptions and the
-  strength of guarantees explicit.
-- In today's package, until it is replaced, an unsupported request raises the
-  designated `CodedError` subclass with a stable code before data is read, and
-  refusals survive pickle and deepcopy. Exception: `increment/_compile_gaps.py`
-  raises `query.backend.operation_unsupported` where an untranslatable query
-  is reached, which may be after earlier reads. In new and rewritten code,
-  errors and refusals follow rule 7 of the engineering standard.
-- Every requested cell is a result or an unavailable row that keeps its
-  identity and exact reason. `assigned` and `triggered` populations and
-  multiplicity status stay distinct through filtering. Priors never change
-  sampling inference.
-- User-facing strings — refusal templates, reprs, warnings, README, guides —
-  are written for an analyst who has not read the guides; internal vocabulary
-  stays internal; a term is allowed only where a guide defines it.
-  `tests/test_consumer_standard.py` checks today's package against
-  `tests/public_exports.txt`, `tests/public_parameters.txt`,
-  `tests/consumer_jargon.txt` and `tests/consumer_jargon_baseline.txt`: a
-  changed export or parameter updates its file, and jargon counts may fall but
-  not grow. The promised surface of new and rewritten code follows rule 10 of
-  the engineering standard.
-- Dashboards and rendered reports show values, labels and short statuses.
-  A number cell holds only the number and its interval; the column heading,
-  or the row label when rows differ, names the unit once. Source, inventory
-  and version identifiers, digests and raw timestamps appear only in the
-  provenance disclosure; method and adjustment explanations appear only in
-  the methods disclosure or a guide. Instants render as `YYYY-MM-DD HH:MM UTC`.
-  `tests/test_dashboard_interaction_tables.py` and
-  `tests/js/dashboard_interaction_discovery.test.mjs` enforce this on rendered
-  interaction output; extend them when adding a rendered view.
-
-## Numbers
-
-- The operating range, tolerances and arithmetic follow rules 3 and 4 of the
-  engineering standard.
-- When planning and runtime, or dataframe and query paths, derive the same
-  quantity independently, an equivalence test at matched inputs pins them.
-- An unavailable number travels as a numeric null with its exact reason through
-  schemas, serialization and fixtures.
-- What identifies a result follows rule 8 of the engineering standard.
-- Read-only SQL is parsed in the executing dialect and rejected when safety
-  cannot be established.
-- A change that can move a published number cites the pinned baseline
-  (`tests/fixtures/parity_baseline.json`) and the contract it verifies.
+- Read the unit's method note before its code, and find the owner first: a rule
+  that every metric shares is in the core (`plan.py`, `compare.py`,
+  `unit_table.py`), a rule of one feature in its unit.
+- **A change of a number, an interval or a verdict** is made on its own. It needs
+  a line in `docs/reference/release-history.md` that says who is affected, the
+  changed formula in the method note, and a test that fails without it. An
+  improvement that waits goes in `docs/development/later.md` with what was
+  measured.
+- A new method follows rule 5 of the engineering standard and says how it
+  combines with covariates, ratios, clusters, segments, looks and caps: it works,
+  or it is refused with a route. "What combines" in `docs/api.md` is held to that
+  by a test.
+- With `sequential=`, a threshold, weight or coefficient must be fixed before the
+  users it is applied to arrive, or the method must account for estimating it.
+- Public names describe experiments, metrics and decisions. Derive a default
+  before adding an option; keep the assumptions visible.
+- A refusal goes through `errors.refuse` with a code of `CODES` and a `route`
+  that works, before data is read where it can be. One hazard has one code on
+  every way in.
+- A row that cannot be estimated stays in the result, with its reason. One metric,
+  arm or segment never costs the others theirs.
+- Every reason, note and finding a user can read is one plain sentence in
+  `words.py` or in the unit's `REASONS`.
+- Delete before you add. A removed feature goes everywhere at once: code, pages,
+  tests, saved values, and a row in `docs/moving.md` if 0.1 had it.
+- Name no other A/B-testing package anywhere: no comparison, no credit.
 
 ## Tests
 
-- What to test, and how much, follows rule 12 of the engineering standard.
-- Markers: unmarked tests are unit tests (no DuckDB, processes or sockets;
-  `tests/_unit_boundary.py` enforces this); `integration` marks component,
-  query, UI and subprocess boundaries; `slow` marks expensive work;
-  `parameter_recovery`, `numerical_certification`, `exhaustive` (its own gate,
-  `make test-exhaustive`) and `examples` tests are always also `slow`. A
-  `parametrize` past twelve items becomes boundary cases plus a Hypothesis
-  property or carries `@pytest.mark.grid("<reason>")`
-  (`tests/test_test_hygiene.py` fails otherwise). Every other marker and the
-  job that runs it is listed in `CONTRIBUTING.md` › Test categories and
-  runtime expectations.
-- Tests are independent under xdist; modules that touch a shared path use
-  `pytest.mark.xdist_group("<name>")`. Unit tests never use the network or a
-  live warehouse; live checks live under `integration/warehouse_execution/`.
-- A new test is shown failing first (a one-line break in the code under test or
-  a detached worktree at the base, never `git stash`). Expected values come
-  from the specification, not from running the implementation.
-- Commands: `make test TESTS=<nodeid>` while editing; before committing,
-  `make lint`, `uv run ty check` and the test modules the change touches
-  (`make test TESTS=<paths>`). CI is the gate: every PR runs the fast tier,
-  and the slow tier once the `ready-to-merge` label is added; `ci-ok` fails
-  until a slow tier the change needs has passed, so add the label when the
-  fast tier is green. Work kept local with no CI runs
-  `make test-affected BASE=<base-sha>` and the same with `TIER=slow` once on
-  its integrated head, never in each parallel worktree. `make check` (full
-  fast and slow tiers) runs at most once per pushed head, never again on an
-  unchanged tree. Mutation evidence comes from `scripts/mutation_campaign.py`,
-  nightly or on demand, never per push.
-- The affected selection misses two checks. When imports reachable from
-  warehouse compilation change, regenerate the record with
-  `scripts/trace_compile_dependencies.py` and run
-  `tests/test_warehouse_compile_registry.py::test_recorded_compile_dependencies_are_current`;
-  when README or docs change, run `make test-doc-snippets`.
-- A change to a refusal's code, context or stage regenerates
-  `tests/parity_harness/preflight_hazards.json` with
-  `scripts/record_preflight_hazards.py` and passes
-  `tests/test_parity_matrix.py::test_runnable_preserves_preflight_refusals`
-  in the full scope (`INCREMENT_PARITY_MATRIX=full make test TESTS=<that node ID>`),
-  run once per integrated head.
-- Tests never pass `examples/definitions` to a builder: builders write a
-  catalog file beside the definitions and `tests/conftest.py` then fails the
-  session. Use the `example_definitions` fixture.
-- A new module gets an entry in both `tach.toml` and `tests/layer_map.toml`.
-- Tests pin today's experiment canonical JSON and hashes: an executor
-  signature change leaves `analysis_context["operation_parameters"]`
-  unchanged; compare a builder's `experiment.to_json()` before and after.
-- A failure under contention is rerun alone before it is called a flake
-  (`uv run --no-sync python -m scripts.test_slots -- make test TESTS=<nodeid>`).
+- `make test TESTS=tests/test_x.py::test_y` while editing, then the files your
+  change touches. `make check` (lint, typecheck, test) before you push. CI runs
+  everything on every pull request, slow tests too.
+- What to test follows rule 12 of the engineering standard: what a user sees, at
+  a tolerance. Not wording, private structure or exact bits.
+- A new test is seen to fail first: break the code by one line, or use a second
+  worktree at the base. Never `git stash`. Expected values come from a closed
+  form, another tool or the note, not from running the code.
+- `slow` is for a test over 1 second, or over 5 if it is `integration` too.
+  `integration` is for one that opens a warehouse, a process or a browser; the
+  fixtures for folders and warehouses give the mark by themselves.
+- Tests do not depend on each other or on their order, and use no network. Tests
+  that open a warehouse get it from `tests/warehouse_support.py`, so that they
+  run on PostgreSQL as well.
+- A comparison between two ways in (table, totals, warehouse, planning against
+  analysis) is a test, not a promise in a page.
 
-## Documentation
+## Pages
 
-- Generated pages are regenerated, never edited: the capability page
-  (`scripts/render_capability_table.py`), the compatibility reference
-  (`scripts/render_compatibility.py`) and the error-code page
-  (`scripts/render_error_codes.py`); CI runs the first and last with
-  `--check`. `nox -s docs` builds the site and checks the second;
-  `scripts/check_doc_references.py --check` verifies references.
-- Guides explain what a result means and what was assumed. Limitations record
-  only what is inherent to a source, a construction or statistical validity;
-  missing implementation goes in the issue tracker.
-- Comments and docstrings stay short and evergreen: keep derivations and
-  assumptions, drop narration (`make audit-verbosity`). `make fmt` formats;
-  `make lint` runs ruff, tach, pydoclint and vulture.
+- Write for someone who has not read the others: short sentences, outcome first,
+  `import increment as incr` in every example.
+- Tests run every example of `docs/api.md` and `docs/guides/` and compare what it
+  prints. A new public call must be on a page.
+- `docs/limitations.md` holds what a method cannot do. Work not done yet goes in
+  the issue tracker.
+- Comments and docstrings are short and say why; derivations go in the method
+  note. `make lint` checks their length.
+
+## Planning a feature
+
+Put a scope table just below the goal of the plan, before architecture or tasks:
+
+| What would an analyst try? | What works today? | What will this plan do? | Why, or how will we check? |
+|---|---|---|---|
+| the combination of features and data | the page or test that shows it | add, change, keep, defer or leave open | the check, the reason, or the decision needed |
+
+Cover the requested path and the combinations next to it, not every permutation.
+A row makes a decision visible; it does not authorize extra work.
 
 ## Working with others
 
-- Work in a worktree on a branch. Record its absolute path, base commit and
-  verification commands in the issue ledger; use absolute paths in every
-  command. Do not overwrite another writer's dirty work; one writer per shared
-  schema or wire format.
-- A relative path resolves against the session's directory, which may be a
-  different worktree; edit and run commands with absolute paths only.
-- Planning and report directories such as `.superpowers/` are gitignored;
-  never force-add them.
-- If the pre-push hook passes but git exits 141, push the identical head again
-  with `--no-verify` and confirm it with `git ls-remote`.
-- Avoid stacking pull requests that edit the same files (`tach.toml`,
-  `docs/api.md`, shared test helpers); each merge forces a rebase and a fresh
-  CI run of the next one.
-- Every PR gets a human diff read. Statistical, numerical and wire-format
-  changes get domain review; security-sensitive boundaries get a security
-  review. Review tooling and handoff mechanics are in `CONTRIBUTING.md`.
-- Commit messages, code and documentation describe the change in product
-  terms.
+- Work in a worktree on a branch, and use absolute paths: a relative one resolves
+  against the session's directory, which may be another worktree. Record the
+  path, the base commit and the checks in the issue. One writer per file; do not
+  overwrite another's uncommitted work.
+- `.superpowers/` and other planning folders are ignored by git; never force-add
+  them.
+- If the pre-push hook passes but git exits 141, push the same head again with
+  `--no-verify` and confirm it with `git ls-remote`.
+- Avoid stacked pull requests that edit the same files.
+- Every pull request gets a human read of the diff. Statistics, numbers and saved
+  formats get a review by someone who knows them; security boundaries get a
+  security review. How: `CONTRIBUTING.md`, "Review and handoffs".
+- Commit messages, code and pages describe the change in terms of the product.

@@ -1,6 +1,6 @@
 # Effect models and targeting: the method
 
-How `incr.targeting` models what the effect varies with, checks the model on units it never saw, and turns it into a rule that says whom to treat and what that gains. The first version of this note stated today's package (`increment/`, tag `answer-key-2026-12-25`), and the code was shown to match it (`pilot/evidence/core/reports/targeting.md`, sections 1 to 8). A review then found that its `confirmed` was read as "act on it" when it was not (`pilot/evidence/core/reports/review-targeting.md`). This version states the method since; §9 says what today does otherwise and §10 what is wrong in today's.
+How `incr.targeting` models what the effect varies with, checks the model on units it never saw, and turns it into a rule that says whom to treat and what that gains. The first version of this note stated 0.1 (tag `answer-key-2026-12-25`), and the code was shown to match it. A review then found that its `confirmed` was read as "act on it" when it was not. This version states the method since; §9 says what 0.1 does otherwise and §10 what is wrong in 0.1's.
 
 **Notation.** `n` units, `y` the outcome, `d` 1 for treatment and 0 for control, `s` the predicted effect. Every number is in the metric's own units; nothing here is a lift.
 
@@ -120,7 +120,7 @@ From a list of shares, and nobody. On the half to learn from: models from the ot
 
 ## 8. Measured
 
-By `pilot/evidence/core/code/targeting2/truth.py`; ± is one Monte Carlo error. About half of the units are held out.
+Simulated experiments with a known effect; ± is one Monte Carlo error. About half of the units are held out.
 
 **No effect on anybody, at 5%** (800 experiments each; the values lean on the covariate, up in half of them and down in the other half)
 
@@ -181,9 +181,9 @@ In no experiment of the table was a treatment that harms those it treats called 
 
 **Seconds, a million units:** `fit` 1.9, `validate` 2.6, `rule` 2.2, choosing among three shares 3.1, units that chose 4.8, 400 clusters 1.1. A thousand: 0.05 to 0.1.
 
-## 9. What today's package does otherwise
+## 9. What 0.1 does otherwise
 
-| Today | Here |
+| 0.1 | Here |
 |---|---|
 | a bootstrap and a deletion of each cluster, the wider of the two | the arms drawn again; one interval |
 | a Normal approximation without clusters | the same |
@@ -193,9 +193,9 @@ In no experiment of the table was a treatment that harms those it treats called 
 | whole clusters by a share of each new batch | by the cut |
 | models of the choice fitted on the other half for clusters | within the held-out half |
 | `gain` without an interval | the effects on the treated and on the others, with intervals |
-| `knots`, equal weights for clusters, treating the units of drawn clusters one by one, folds, draws, Qini | gone; the report has the routes |
+| `knots`, equal weights for clusters, treating the units of drawn clusters one by one, folds, draws, Qini | gone |
 
-## 10. Defects of today's package
+## 10. Defects of 0.1
 
 1. A rule is `target` although it harms those it treats, costs more than it gains, or leaves out units that gain.
 2. A share of 40% treats everybody when enough units have the same prediction.

@@ -1,8 +1,8 @@
 # Switchbacks read from a warehouse: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) does when a switchback is declared in definitions and its roster, assignment log, events and forecasts are warehouse tables. The statistics are those of `docs/development/methods/switchback.md` (cited as **SB §**); this note covers what comes before them: how rows become exact period values, how the schedule and its source are checked, time zones and calendars, and every refusal. It is proven: a script that follows this note and SB recomputes `pilot/cases/sb_warehouse_old.json.xz` from the raw tables (`pilot/evidence/sb_warehouse/method/recompute.py`, with `declared.py`, `events.py` and `standin.py`; report `pilot/evidence/sb_warehouse/reports/method.md`). Every compared number is bit-identical, also on 500 random warehouses. "Ran" means today's package was run on DuckDB 1.5.5 with one thread through ibis 12.0.0; call names are those of the saved file.
+What 0.1 (tag `answer-key-2026-12-25`) does when a switchback is declared in definitions and its roster, assignment log, events and forecasts are warehouse tables. The statistics are those of `docs/development/methods/switchback.md` (cited as **SB §**); this note covers what comes before them: how rows become exact period values, how the schedule and its source are checked, time zones and calendars, and every refusal. It is proven: a script that follows this note and SB recomputes every saved call from the raw tables. Every compared number is bit-identical, also on 500 random warehouses. "Ran" means 0.1 was run on DuckDB 1.5.5 with one thread through ibis 12.0.0; call names are those of the saved file.
 
-**File keys.** Under `increment/`: `swh` query/switchback_source.py · `swc` query/_switchback_calendar.py · `ts` query/_timestamps.py · `rr` query/_relation_resolver.py · `ses` query/session.py · `sm` semantics/models.py · `asg` semantics/assignment.py · `ld` semantics/loader.py · `des` semantics/design.py · `adm` _switchback_metric_admission.py · `rf` _switchback_refusals.py · `prc` _switchback_procedures.py · `study` _study.py · `dec` decision.py · `bld` builders.py · `bind` _binding.py · `con` estimation/contrast.py · `sb` switchback.py · `fv` _frame_validation.py · `led` _assignment_ledger_contract.py · `evs` _evidence_scopes.py · `dig` readouts/_source_digest.py · `scope` readouts/_contrast_scope.py. Under `docs/`: `gsb` guides/switchback.md · `rsb` reference/switchback-inference.md. Tests are cited by path in the last part but one.
+**File keys.** In 0.1, under `increment/`: `swh` query/switchback_source.py · `swc` query/_switchback_calendar.py · `ts` query/_timestamps.py · `rr` query/_relation_resolver.py · `ses` query/session.py · `sm` semantics/models.py · `asg` semantics/assignment.py · `ld` semantics/loader.py · `des` semantics/design.py · `adm` _switchback_metric_admission.py · `rf` _switchback_refusals.py · `prc` _switchback_procedures.py · `study` _study.py · `dec` decision.py · `bld` builders.py · `bind` _binding.py · `con` estimation/contrast.py · `sb` switchback.py · `fv` _frame_validation.py · `led` _assignment_ledger_contract.py · `evs` _evidence_scopes.py · `dig` readouts/_source_digest.py · `scope` readouts/_contrast_scope.py. Under `docs/`: `gsb` guides/switchback.md · `rsb` reference/switchback-inference.md. Tests are cited by path in the last part but one.
 
 **Where the line is drawn.** In scope: the `design:` block of a switchback, its four relations, the calendar, the checks on all of them, the period values, and what a run adds to a row. Other units: every estimator, interval, p-value and lift, admission formulas, the draw and the diagnostic's fields (SB §2 to §4, §8, §9); the level split (SB §4.4); definitions files in general, the saved catalog and `run()`'s shared options (`warehouse_defs`); health checks and decisions built from finished rows (`srm_health`, `decisions`).
 
@@ -31,7 +31,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) does when a swi
 | one unit, several arms, every unadjusted pair unavailable | unavailable rows | `s.units` |
 | the law | the declaration as written, never compared with the log's draw (`gsb:1498-1502`) | a drawn schedule must match its declaration |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; ran unless marked). Numbers 1 to 9 are in the reference lane's report too; causes are added here.
+**Behaviour that looks like a defect** (reproduced, not fixed; ran unless marked). Numbers 1 to 9 were found when the calls were saved; causes were added while proving this note.
 
 1. **NULL labels are read as NaN.** A NULL roster unit is reported as an unrecorded assignment of unit `nan`, a NULL arm as `non_string_label`, a NULL log unit as `unit_not_text` (`swh:970`). One NULL in the log's cycle or period column turns the whole column into floats, so the refusal names the first row's valid value, `0.0` (`directed.null_labels`).
 2. **The snapshot id does not say which responses were read.** It leaves floats out of what it hashes (`dig:14-17`), so for a mean or a conversion it stays the same when the responses and the estimate change; for a ratio and an adjusted mean, whose statistics hold exact numbers, it does change (`directed.snapshot_id_by_metric`).
@@ -209,7 +209,7 @@ The bound experiment stores the declaration, with the derived allocation filled 
 
 ### 5.2 The snapshot id
 
-`source_snapshot_id` is a digest of canonical JSON of the evidence behind the rows, with every float replaced by null (`dig:14-58`, `dig:94-101`). It is recorded, not recomputed: its text depends on today's internal containers. What it can tell is defect 2. The new design should hash the exact period values (§14).
+`source_snapshot_id` is a digest of canonical JSON of the evidence behind the rows, with every float replaced by null (`dig:14-58`, `dig:94-101`). It is recorded, not recomputed: its text depends on 0.1's internal containers. What it can tell is defect 2. The new design should hash the exact period values (§14).
 
 ## 6. Unavailable results
 
@@ -217,7 +217,7 @@ Those of SB §5, with two facts filled as §3.1 says. The forecast row names the
 
 ## 7. Refusals
 
-Kind: **A** wrong argument, **D** bad data, **U** unsupported. **V** protects validity, **H** is input hygiene. Class today: `InvalidRequestError` for A and D, `CapabilityError` for U; what the loader raises becomes `DefinitionError`, except U (`ld:381-411`). Every row ran unless marked *read*.
+Kind: **A** wrong argument, **D** bad data, **U** unsupported. **V** protects validity, **H** is input hygiene. Class in 0.1: `InvalidRequestError` for A and D, `CapabilityError` for U; what the loader raises becomes `DefinitionError`, except U (`ld:381-411`). Every row ran unless marked *read*.
 
 ### 7.1 Loading the definitions, in the order checked
 
@@ -317,7 +317,7 @@ The one earlier in the tables above; within a relation's rows, stored order for 
 | a text or date fact: conversion; mean or ratio | `IbisTypeError`; `AttributeError`, both after the checks on event keys |
 | a fact on a role column off a calendar, or on the calendar's `cycle` or `period`; a ratio of two facts on one column | `IbisInputError` |
 
-The new unit should refuse each with a code.
+0.2 should refuse each with a code.
 
 ### 7.7 Never raised on DuckDB (*read, not run*)
 
@@ -359,7 +359,7 @@ Each exact step was replaced by floats, one at a time; "moves" counts changed fi
 
 Off those calls nothing in a row moves by a bit: SB rounds only at the end. The last digits of rows depend on what SB §10 names; reading depends on no numerical library, only on the database's integer and decimal sums.
 
-**Saved values that are rounding noise around zero:** only the 43 non-zero values of `agreement.largest_relative_gap_within_1e-9`, between 2e-16 and 8.3e-14: the distance between today's two routes, which exists because the dataframe holds floats. A rewrite should be held to "at most 1e-9", not to the digits; the counts beside them (`unequal.*`) are of the same kind. The small lifts of `numeric.large_integers` and `numeric.decimals_and_offsets` (4e-16, 2e-15) and the small p-values are true values and must reproduce.
+**Saved values that are rounding noise around zero:** only the 43 non-zero values of `agreement.largest_relative_gap_within_1e-9`, between 2e-16 and 8.3e-14: the distance between 0.1's two routes, which exists because the dataframe holds floats. A rewrite should be held to "at most 1e-9", not to the digits; the counts beside them (`unequal.*`) are of the same kind. The small lifts of `numeric.large_integers` and `numeric.decimals_and_offsets` (4e-16, 2e-15) and the small p-values are true values and must reproduce.
 
 ## 12. Published procedures
 
@@ -382,7 +382,7 @@ The fields are SB §11, computed from the declaration instead of a frame. What t
 
 *The proposal from before the unit was built. The unit stands in `increment/switchback/warehouse.py`. File names and line counts below are the proposal's.*
 
-**Recommendation.** One new file, `increment/switchback/warehouse.py`, that turns tables into the `Panel` the rebuilt unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
+**Recommendation.** One new file, `increment/switchback/warehouse.py`, that turns tables into the `Panel` the switchback unit already analyses. It runs one aggregating query instead of copying rows to a TEMP table.
 
 ```python
 design = incr.switchback.Schedule(
@@ -397,7 +397,7 @@ design = incr.switchback.Schedule(
 incr.analyze(con.table("orders"), design=design, metrics=[incr.mean("fee", missing="zero")])
 ```
 
-`read(data, spec, needs)` of the switchback unit is called for a dataframe and for a table alike (CORE.md: a design's own `read` comes before a data source's). For a table it does, in this order:
+`read(data, spec, needs)` of the switchback unit is called for a dataframe and for a table alike (`docs/development/core.md`: a design's own `read` comes before a data source's). For a table it does, in this order:
 
 1. **Check types from the schemas**: columns, whole-number keys, timestamp, exact facts, forecast clocks. No row read.
 2. **One statement**: a tagged `UNION ALL` of five small aggregates, so all are from one moment, with no TEMP privilege and no `capture_required`:
@@ -417,28 +417,28 @@ The structure passed on is `Panel` (SB §12), as `Reading.payload`. Its `Measure
 | File | Holds | Lines (estimate) |
 |---|---|---|
 | `switchback/warehouse.py` | schema checks 60, the statement with calendar and sums 130, rows to `Panel` 110 | 300 |
-| `switchback/panel.py` | split so that log, quota and forecast checks take plain rows; today they take a dataframe | +30 |
+| `switchback/panel.py` | split so that log, quota and forecast checks take plain rows; in 0.1 they take a dataframe | +30 |
 | `switchback/declare.py` | a `Schedule` whose log and roster are tables, saved as relation names | +40 |
 
-Anchor: `events.py`, the recomputation of the same steps with raw rows, is 530 lines with every refusal of §7.3 and §7.4 and the float variants. The finished switchback unit came to 1.8 times its estimate; expect 370 to 650.
+Anchor: the recomputation of the same steps with raw rows, is 530 lines with every refusal of §7.3 and §7.4 and the float variants. The finished switchback unit came to 1.8 times its estimate; expect 370 to 650.
 
-**Alone, without the warehouse unit**: everything above. It needs only Ibis tables. **Asked of the warehouse unit** (`increment/warehouse/`): the zone conversion of §2.1 as one shared function (`_instant` in the pilot's `warehouse.py` is the start); loading YAML into this `Schedule` and spec, with §7.1; the test that all tables share one connection; reopening a table from its saved name.
+**Alone, without the warehouse unit**: everything above. It needs only Ibis tables. **Asked of the warehouse unit** (`increment/warehouse/`): the zone conversion of §2.1 as one shared function; loading YAML into this `Schedule` and spec, with §7.1; the test that all tables share one connection; reopening a table from its saved name.
 
 **What the contract files lack for this unit**
 
 | File | Lacks |
 |---|---|
-| `design.py`, API.md | a schedule whose log and roster are tables. `units=` and `cycles=` must be given: a log cannot show what it lacks |
+| `design.py`, `docs/api.md` | a schedule whose log and roster are tables. `units=` and `cycles=` must be given: a log cannot show what it lacks |
 | `cells.py` | `Reading.source` is there, but nothing says what to hash: hash the periods branch, so that changed responses change the id |
 | `errors.py` | nothing: `details` holds the cell. But unit ids are hidden, and §7.4 names them: refuse with cycle, period, step and a count, and the unit's position |
-| `metrics.py` | nothing: `missing="zero"` replaces `complete_event_metrics`. It must stay refused on a ratio. Counting events needs a metric over rows; today it is a fact without a column |
+| `metrics.py` | nothing: `missing="zero"` replaces `complete_event_metrics`. It must stay refused on a ratio. Counting events needs a metric over rows; in 0.1 it is a fact without a column |
 | `_units.py` | who leads for `incr.measure` sources under a schedule. Proposed: a schedule takes tables only, and refuses an `Exposures` |
 
 **Kept, and changed later as listed changes**: every defect above that changes an answer. Not worth carrying: 5, 7, 11 and the uncoded errors, which the comparison can translate, and the limits of 3 and 4, which come from the TEMP copy and Ibis' sum type.
 
-**Where today's lines go**: `swh` 1,571, `swc` 124, `rr` 45 and `ts` 116 lines become the 300 above and the shared zone function. In `swh`, 272 lines are refusal calls with their wording, 168 check the schedule, 177 the forecasts, 322 reduce one metric, 89 make the copy, and 50 give assignment evidence that no public call reaches (these overlap). `query/ledger.py` and `query/_assignment_identity.py` (436) belong to assignment and are never imported here.
+**Where 0.1's lines go**: `swh` 1,571, `swc` 124, `rr` 45 and `ts` 116 lines become the 300 above and the shared zone function. In `swh`, 272 lines are refusal calls with their wording, 168 check the schedule, 177 the forecasts, 322 reduce one metric, 89 make the copy, and 50 give assignment evidence that no public call reaches (these overlap). `query/ledger.py` and `query/_assignment_identity.py` (436) belong to assignment and are never imported here.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
 Read, not run. "Oracle" means a value known without the package.
 
@@ -454,4 +454,4 @@ Read, not run. "Oracle" means a value known without the package.
 | Recovery of a planted effect over drawn schedules | simulation | `tests/test_frame_switchback_schedule.py:437` |
 | Coverage of each law's interval | simulation | `calibration/switchback_windows.py`, `calibration/switchback_multiple_arms.py`, `calibration/switchback_percent_lift.py`, `calibration/switchback_duration_validation.py` |
 
-None starts from raw events and a known effect: a check that plants an effect in timed events and recovers it through the calendar is missing today.
+None starts from raw events and a known effect: a check that plants an effect in timed events and recovers it through the calendar is missing in 0.1.

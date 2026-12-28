@@ -1,8 +1,8 @@
 # Sitewide impact: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a measured effect is scaled to a gain in the whole site's total: `estimators.sitewide(experiment, reader, metric, arm=, alpha=, population=)`. How events become a value per unit is the note `warehouse_reader`; this one adds the site's total and everything from the arms' sums to the published numbers.
+What 0.1 (tag `answer-key-2026-12-25`) computes when a measured effect is scaled to a gain in the whole site's total: `estimators.sitewide(experiment, reader, metric, arm=, alpha=, population=)`. How events become a value per unit is the note `warehouse_reader`; this one adds the site's total and everything from the arms' sums to the published numbers.
 
-**File keys**, under `increment/`: `est` estimation/sitewide.py · `fac` _sitewide.py · `nat` query/native_source.py · `bld` query/builders.py · `src` query/source.py · `eng` estimation/engine.py · `arm` estimation/armstats.py. "Ran" names a saved call of `pilot/cases/sitewide_old.json.xz`.
+**File keys**, in 0.1 under `increment/`: `est` estimation/sitewide.py · `fac` _sitewide.py · `nat` query/native_source.py · `bld` query/builders.py · `src` query/source.py · `eng` estimation/engine.py · `arm` estimation/armstats.py. "Ran" names a saved call.
 
 **Notation.** Arms `C` (control) and `i = 1..k`; `T` is the arm asked about. `n_i` enrolled units, `m_i` clusters. Columns `j`: 0 the outcome, 1 a ratio's denominator. `x_ij` an arm's mean per unit, `d_ij = x_ij - x_Cj`. `V_j` the whole site's total. `N = n_C + Σ n_i`.
 
@@ -42,7 +42,7 @@ What the answer takes for granted (`est:26-34`):
 
 As `warehouse_reader` §2 gives them, with these differences:
 
-| | Rule | Today |
+| | Rule | 0.1 |
 |---|---|---|
 | Outcome | the sum, or count of rows, of the events after the unit's first exposure (strictly) through `H` | `nat:4877-4899` |
 | `H` | the day of `end`, also when the observation goes on longer; without `end` as in the reader | `nat:4876` |
@@ -108,7 +108,7 @@ The result is marked as unadjusted: no correction for other metrics, arms or loo
 
 ## 4. When a number is missing
 
-Today every fault below refuses the call.
+In 0.1 every fault below refuses the call.
 
 | Fault | Test | Protects | Ran |
 |---|---|---|---|
@@ -123,13 +123,13 @@ Arms without any spread give an error of 0 and an interval of one point (ran: `u
 
 ## 5. Refusals that need no data
 
-In today's order (`fac:246-300`): `alpha` outside (0, 1); a design that is not randomized; a source without raw events; an unknown metric; a metric with limits (winsorized); a kind other than mean and ratio; a window of days, or an aggregation other than sum and count; for triggered units a cluster, a plan of looks, no `end`. After the data: no control, no treatment arm, several arms and none named, an unknown one.
+In 0.1's order (`fac:246-300`): `alpha` outside (0, 1); a design that is not randomized; a source without raw events; an unknown metric; a metric with limits (winsorized); a kind other than mean and ratio; a window of days, or an aggregation other than sum and count; for triggered units a cluster, a plan of looks, no `end`. After the data: no control, no treatment arm, several arms and none named, an unknown one.
 
 Validity: the design, the kind, the window and the limits, because a sum over units is comparable with a sum over events only when both add up the same rows. The rest is hygiene, or not built.
 
 ## 6. Cautions
 
-| Caution | When | Code today |
+| Caution | When | Code in 0.1 |
 |---|---|---|
 | few clusters | fewer than 40 in all enrolled arms (`eng:184`, `eng:353`) | `estimation.engine.small_total_clusters` |
 | people of a treated cluster who never enrolled | always with clusters | `estimation.sitewide.cluster_baseline_assumption` |
@@ -148,7 +148,7 @@ No random procedure. The delta method and Satterthwaite's degrees of freedom (*B
 
 ## 8. Result fields
 
-| Today | New |
+| 0.1 | New |
 |---|---|
 | `treatment_group`; `n_control`, `n_treatment`, `n_enrolled`, `scaled_units`; `n_clusters` | `arm`; `n_control`, `n_treatment`, `n_enrolled` (a whole number); `clusters` |
 | `site_total_volume`, `baseline_volume`; `baseline_ratio`, `shipped_ratio` | `site_total`, `baseline`, `shipped`, on the metric's scale for either kind |
@@ -160,19 +160,19 @@ No random procedure. The delta method and Satterthwaite's degrees of freedom (*B
 | `unobserved_members` | the note `units_left_out` |
 | `allocation_balance` | `sample_ratio` |
 
-## 9. What the new package does otherwise
+## 9. What 0.2 does otherwise
 
-- **One row for each treatment arm** in place of `arm=`. A row has a `reason` where today a call refuses for the numbers alone (§4): a baseline at or below zero keeps `diff`, and one arm's fault leaves the others.
+- **One row for each treatment arm** in place of `arm=`. A row has a `reason` where in 0.1 a call refuses for the numbers alone (§4): a baseline at or below zero keeps `diff`, and one arm's fault leaves the others.
 - **No spread at all**: the point, no interval, `zero_variance`, as everywhere in the core.
 - **Level**: the spec's `alpha`.
-- **Student's t without clusters too**, by the formula of §3.4 with `m = n`. Today's Normal quantile covers 87% in place of 95% at 3 units per arm and 91% at 100 against 10. For a mean the gain's interval is then that of `incr.analyze`'s difference times `N`.
+- **Student's t without clusters too**, by the formula of §3.4 with `m = n`. 0.1's Normal quantile covers 87% in place of 95% at 3 units per arm and 91% at 100 against 10. For a mean the gain's interval is then that of `incr.analyze`'s difference times `N`.
 - **One last day for a ratio**: when one of its two events tables stops before the other, both totals and all outcomes end with the earlier. How far a table counts is the reader's rule: the day before its last row, unless it goes on past `observed_through`.
-- **A plan of looks is refused**: the interval is for one reading. Today refuses it for triggered units only.
+- **A plan of looks is refused**: the interval is for one reading. 0.1 refuses it for triggered units only.
 - **A total given that is less than what the enrolled units had** comes with a note, `site_total_too_small`. It is no refusal, because a column below zero outside the experiment can make both true.
 - **Triggered units**: chosen by the data, as for `incr.analyze`: an `Exposures` with `trigger=` is read for its triggered units, and `dataclasses.replace(exposures, trigger=None)` for all. Clusters and an open `end` are served for them too: nothing in §3 differs.
 - **The test of arm sizes** is the core's, which holds at every look (note `srm_health`): of all assigned units, then of those a trigger picked, as `incr.analyze` checks them. It is not Pearson's.
 - **An arm that never triggers** refuses the call, and so does an enrolled arm the allocation leaves out, as `incr.analyze` does.
-- **A trigger after the last day of observation**: `incr.warehouse.load` ends `observed_through` at the experiment's own last day, so triggers after it are not seen there. An `Exposures` with a later `observed_through` counts them, as today.
+- **A trigger after the last day of observation**: `incr.warehouse.load` ends `observed_through` at the experiment's own last day, so triggers after it are not seen there. An `Exposures` with a later `observed_through` counts them, as in 0.1.
 - **Without a warehouse**: the same arithmetic on the sums of a table or a `Summary`, or for two arms of a mean on the row of a `Result`, with the site's total as a number.
 
 Not carried: `delta_cov` and the total number of clusters less two (steps of the calculation), `snapshot_id` and `membership_cutoff` (the reader has no snapshots; the user's own `observed_through` says it), reading from an artifact (artifacts are retired), saving a result as JSON (`to_frame()`).

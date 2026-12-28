@@ -1,6 +1,6 @@
 # The core
 
-What every feature shares, who may import what, and how a feature attaches. It rests on part 14 of the units' notes, first the plain one (`docs/development/methods/plain.md`). The calls a user writes are in [API.md](../api.md); the units' methods are in `pilot/features/<unit>/method.md`. What those notes cite under `pilot/cases/` (the saved answers of today's package) and `pilot/evidence/` (reports and reviews; the scripts are inside its `scripts.tar.xz`, under the same paths) is on the branch `pilot/core`.
+What every feature shares, who may import what, and how a feature attaches. A *unit* is one feature's code: a folder of `increment/`, or a file that `_units.py` names. Every other file is the core. The calls a user writes are in [api.md](../api.md); how each unit computes is in its [method note](#the-method-notes).
 
 ## In one paragraph
 
@@ -100,7 +100,7 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 ## Who may import what
 
 1. No core file imports a unit. `_units.py`, and `__init__.py` for its lazy public names, alone may call `importlib`, each on names in its own table. A test loads every entry.
-2. A unit imports the core and itself. The dashboard imports `incr` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `increment/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
+2. A unit imports the core and itself. The dashboard imports `increment` as a user does, and only its public names. `increment_metrics`, which not every install has, is imported by `increment/warehouse/shared.py` alone, and only for a definitions file with `metric_definitions:`.
 3. What two units need goes one of three ways: it becomes a core file; it is handed over as an argument by the core or the user; or the two are one unit in one folder.
 
 4. A class name means one thing in the whole package. A unit's own kind of a core word says whose it is: `PeriodValues`, `GroupWeights`, `SwitchbackEstimate`. The one exception is a public word, `Baseline`, which a switchback has of its own under `incr.switchback`.
@@ -111,10 +111,10 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 | Unit | Needed from another | Settled as |
 |---|---|---|
-| `sbplan`, `sb_warehouse` (`sbplan_sim` is retired) | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `increment/switchback/` |
+| `sbplan`, `sb_warehouse` | `switchback`: laws, draw, arithmetic, when a schedule cannot be analysed | one unit, `increment/switchback/` |
 | `sequential_sizing` | `sequential`: the boundary | one unit, `increment/sequential/` |
 | `cate-targeting` | `observational`: covariate encoding, models, cross-fitting | one unit, `increment/observational/`, with `incr.targeting` as a namespace |
-| `warehouse_defs`, `warehouse_reader` (`artifacts` is retired) | each other | one unit, `increment/warehouse/`, producing a `Reading`; the pilot's `warehouse.py` moves there |
+| `warehouse_defs`, `warehouse_reader` | each other | one unit, `increment/warehouse/`, producing a `Reading`; its files read definitions, events and exposures |
 | CUPED, sequential and switchbacks in the warehouse | the warehouse | it collects what `needs` names; the estimator is the one a dataframe reaches |
 | `encouragement`, `sequential` | the CUPED slope for a pair of arms | one covariate is in `compare.py`; several and categorical ones stay in the CUPED unit |
 | `encouragement`, `observational`, `heterogeneity`, sizing of conversions | the exact conversion test | a core file, `exact.py` |
@@ -129,16 +129,30 @@ The core knows the word; `_units.py` maps the word to a module and imports it wh
 
 ## Rulings
 
-- **Same behaviour first.** The core accepts what today accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
-- **A metric with no role** is tested on the call's side (with a margin, on its better side), reported unadjusted and decides nothing, in every call. That is today's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. Today's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with today translates it.
-- **A margin may sit on any metric that says which way is better**, as today: the null moves and the test is one-sided, for not being worse. One listed difference: under a one-sided plan today keeps the plan's side for a secondary with a margin, so it can test for harm and report it as a discovery (decisions note, defect 3). So a migration can ask "is it no worse?" as its primary question. A guardrail must have one. A one-sided `alternative` against a primary's better side is refused, margin or not.
-- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as today.
-- **One segment never refuses a call.** Today a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; the comparison lists these calls.
-- **One metric never refuses the others** when its trouble shows only in the outcomes: a metric with too few units or without a known spread, or a CUPED denominator that adjusts to zero or below, gives its own row a reason. A secondary like that still counts in its family and is never selected, which can only make the selection stricter. Today the whole call is refused; the comparison lists these calls.
-- **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. Today they differ between libraries.
-- **A selected one-sided secondary** shows one end, as today.
-- **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. Today shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
-- **Whole numbers above 2**53** are read as floats in every library, as today.
-- **A row whose lift is withheld** is on `scale="diff"`; what today leaves empty stays empty, with its reason.
+Made while 0.2 was written to give the numbers of 0.1. "Listed" means that [differences.md](../differences.md) says so.
+
+- **Same behaviour first.** The core accepts what 0.1 accepts, including levels outside the engineering standard's range. Narrowing it is a listed change later.
+- **A metric with no role** is tested on the call's side (with a margin, on its better side), reported unadjusted and decides nothing, in every call. That is 0.1's `exploratory_metrics`, except that those stay two-sided under a one-sided plan. 0.1's dataframe route makes metrics the plan does not name secondaries: that is spelled `role="secondary"`, and the comparison with 0.1 translated it.
+- **A margin may sit on any metric that says which way is better**, as in 0.1: the null moves and the test is one-sided, for not being worse. One listed difference: under a one-sided plan 0.1 keeps the plan's side for a secondary with a margin, so it can test for harm and report it as a discovery (decisions note, defect 3). So a migration can ask "is it no worse?" as its primary question. A guardrail must have one. A one-sided `alternative` against a primary's better side is refused, margin or not.
+- **Rows by segment use the whole level**: `by=` splits it over neither primaries nor arms. Under `"fdr"` the segments of all metrics form one family; under `"bonferroni"` each metric forms its own; metrics with no role form a further one. A sequential plan splits a primary's level over primaries and arms by segment too. All as in 0.1.
+- **One segment never refuses a call.** In 0.1 a single one-unit arm, or a covariate that is constant within one segment, refuses every segment under some corrections, and a sensitivity row without a lift vanishes. Here that row reads its reason and the others stand; these calls are listed.
+- **One metric never refuses the others** when its trouble shows only in the outcomes: a metric with too few units or without a known spread, or a CUPED denominator that adjusts to zero or below, gives its own row a reason. A secondary like that still counts in its family and is never selected, which can only make the selection stricter. In 0.1 the whole call is refused; these calls are listed.
+- **One rule for labels** of arms and segments, whatever the dataframe library: `true` and `false`, whole floats without `.0`, numbers in numeric order. In 0.1 they differ between libraries.
+- **A selected one-sided secondary** shows one end, as in 0.1.
+- **Clusters with a control mean at or below zero** are treated as without clusters: no lift, reason `nonpositive_mean`, the difference shown. 0.1 shows a lift over a negative base, whose sign contradicts the arm values. A listed difference.
+- **Whole numbers above 2**53** are read as floats in every library, as in 0.1.
+- **A row whose lift is withheld** is on `scale="diff"`; what 0.1 leaves empty stays empty, with its reason.
 - **A confidence set in two pieces** has the reason `disconnected_interval`.
-- **Improvements that change a number** wait in [LATER.md](later.md). Defects in today's behaviour are fixed after the comparison with today ends, one listed change at a time.
+- **Improvements that change a number** wait in [later.md](later.md), and are made one at a time, each with a line in the [release history](../reference/release-history.md).
+
+## The method notes
+
+[methods/](methods/) has one note for each unit: the formulas, the published procedure behind them, every refusal, and what was measured. A change of a formula changes its note.
+
+Most were written to state what release 0.1 computed, because 0.2 had to give the same numbers first. They stay because the derivations and the limits still hold. To read one:
+
+- **0.1** is the package before 0.2, at the tag `answer-key-2026-12-25`. File keys, `file:line`, and the tests, pages and campaigns a note names without `increment/` in front are files of 0.1: `git show answer-key-2026-12-25:increment/frame.py`.
+- **A saved call** is one of the calls that were run on 0.1 and kept with their answers. A name such as `directed.small_alpha` is one of them. A script that follows only the note gave the same numbers from the raw inputs. Neither the calls nor the scripts are in the repository.
+- **What 0.2 does otherwise** is in the note, and for a user in [differences.md](../differences.md).
+- **"A proposed clean design"** is the plan from before the unit was built. Its first line says where the unit stands.
+- "plain §4" is section 4 of `methods/plain.md`, and so for every note.

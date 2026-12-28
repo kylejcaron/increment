@@ -1,8 +1,8 @@
 # Plain arm comparisons: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it compares each arm with control on a mean, a ratio or a conversion rate, once, at the end of the experiment; written so that it can be implemented without reading that code. This unit becomes the core that every other unit is built on, so §14 says which pieces are the core's. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/plain_old.json.xz` from raw inputs with a script that follows this note only (`pilot/evidence/plain/method/recompute.py` with `notebased.py`, `reading.py`, `lowlevel.py`; report `pilot/evidence/plain/reports/method.md`). "Ran" means today's package was run on that exact case (the saved call is named); "read" means the code was read and no saved call reaches it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it compares each arm with control on a mean, a ratio or a conversion rate, once, at the end of the experiment; written so that it can be implemented without reading that code. This unit is the core that every other unit is built on, so §14 says which pieces are the core's. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note only. "Ran" means 0.1 was run on that exact case (the saved call is named); "read" means the code was read and no saved call reaches it.
 
-**File keys.** Under `increment/`: `eng` estimation/engine.py · `arm` estimation/armstats.py · `inf` estimation/inference.py · `var` estimation/variance.py · `tq` estimation/_student_t.py · `tails` estimation/_tails.py · `fh` estimation/_fixed_horizon.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `ac` estimation/arm_contract.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `diag` estimation/diagnostics.py · `bern` _bernoulli_moments.py · `fm` _frame_moments.py · `mp` _moment_plan.py · `fv` _frame_validation.py · `ms` _metric_specs.py · `fr` frame.py · `bld` builders.py · `dec` decision.py · `pa` _policy_alpha.py · `comp` compatibility.py · `sm` semantics/models.py · `des` semantics/design.py · `run` readouts/_run.py · `bind` _binding.py · `cfg` _analysis_config.py · `pln` plan.py · `xpl` _exploratory.py · `pas` readouts/_passes.py · `rnd` readouts/_randomized.py · `rsc` readouts/_randomized_scope.py · `dsc` readouts/_design_scope.py · `com` readouts/_common.py · `interp` _interpretation.py · `src` sources.py · `sumr` summaries.py · `imp` impute.py. Documents: `gqs` docs/guides/quickstart.md · `gmt` docs/guides/metric-types.md · `grr` docs/guides/reading-results.md · `gref` docs/guides/refusals.md · `drf` docs/reference/result-fields.md. Today's checks, cited in §15 only: `tcc` tests/estimation/test_cluster_coverage.py · `tcr` tests/estimation/test_cluster_ratio_coverage.py · `tfcr` tests/estimation/test_fcr_one_sided.py · `tfam` tests/estimation/test_family_coverage.py · `tabs` tests/estimation/test_abs_scale.py · `twit` tests/estimation/test_i13_independent_witnesses.py · `crp` calibration/ratio_precision.py · `crs` calibration/ratio_skew.py.
+**File keys.** In 0.1, under `increment/`: `eng` estimation/engine.py · `arm` estimation/armstats.py · `inf` estimation/inference.py · `var` estimation/variance.py · `tq` estimation/_student_t.py · `tails` estimation/_tails.py · `fh` estimation/_fixed_horizon.py · `res` estimation/results.py · `route` estimation/conversion_route.py · `ac` estimation/arm_contract.py · `fam` estimation/family.py · `mult` estimation/multiplicity.py · `diag` estimation/diagnostics.py · `bern` _bernoulli_moments.py · `fm` _frame_moments.py · `mp` _moment_plan.py · `fv` _frame_validation.py · `ms` _metric_specs.py · `fr` frame.py · `bld` builders.py · `dec` decision.py · `pa` _policy_alpha.py · `comp` compatibility.py · `sm` semantics/models.py · `des` semantics/design.py · `run` readouts/_run.py · `bind` _binding.py · `cfg` _analysis_config.py · `pln` plan.py · `xpl` _exploratory.py · `pas` readouts/_passes.py · `rnd` readouts/_randomized.py · `rsc` readouts/_randomized_scope.py · `dsc` readouts/_design_scope.py · `com` readouts/_common.py · `interp` _interpretation.py · `src` sources.py · `sumr` summaries.py · `imp` impute.py. Documents: `gqs` docs/guides/quickstart.md · `gmt` docs/guides/metric-types.md · `grr` docs/guides/reading-results.md · `gref` docs/guides/refusals.md · `drf` docs/reference/result-fields.md. 0.1's checks, cited in §15 only: `tcc` tests/estimation/test_cluster_coverage.py · `tcr` tests/estimation/test_cluster_ratio_coverage.py · `tfcr` tests/estimation/test_fcr_one_sided.py · `tfam` tests/estimation/test_family_coverage.py · `tabs` tests/estimation/test_abs_scale.py · `twit` tests/estimation/test_i13_independent_witnesses.py · `crp` calibration/ratio_precision.py · `crs` calibration/ratio_skew.py.
 
 **Where the line is drawn.** In scope: one row per unit from a dataframe; per-arm summaries and exported moment rows of the same units; clustered units; triggered populations as far as the plain path accepts them; the roles, levels, margins and selection that a plain row depends on. Belonging to other units and described only where a plain row depends on them: the finite-sample conversion test (`conversion-exact`; plain adds the rule that chooses it, §3.3), the program verdict and the saved plan (`decisions`; plain adds §4.5), the assignment check (`srm-health`), covariates, caps, priors, quantiles, segments, day axes and sequential plans. How the warehouse builds its per-unit panel belongs to `warehouse_defs`; the rows it then gives were compared with §2 to §4 applied to the same units.
 
@@ -19,7 +19,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 | The recovered-guardrail example ends with "the guardrail's test rejects" and says no more (`drf:1352-1356`) | The program verdict of that example is `not_evaluated`, because its primary declares no direction | ran: `doc.result_fields_guardrail_recovered` |
 | `level` is "the central equivalent"; a selected secondary "keeps its open side at a different `level`" (`drf:980-985`) | A selected one-sided bound is cut at the family level `f`; the row says `level = 1 - f` when unclustered and `1 - 2f` when clustered (§4.4) | ran: `directed.secondaries_reissued.greater`, `.greater_clustered` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package). The first twelve were found by the reference lane and are described in its report; they are named here so that this list is complete.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1). The first twelve were found when the calls were saved, the others while proving this note.
 
 1. A ratio that is the same in every unit of an arm gets a standard error of about 4e-9 and a p-value of 5e-300 (`unavailable.ratio.constant_ratio_both_arms`; cause in §11). Mended in `incr`: §11 has its rule.
 2. A moments file with edited numbers is read without complaint (`state.moments_edited`). The only consistency test is that no sum contradicts another (§5.2).
@@ -157,7 +157,7 @@ Every refusal of the additive SE is raised as `estimation.engine.ratio.negative_
 
 ### 3.3 Conversion
 
-A conversion is a mean of zeros and ones. The arm is rebuilt from its integer counts, so no stored rounding survives (`arm:1754-1788`, `bern:9-15`): `ref = x/n`, `c1 = rnd(x - n·F(ref))`, `c2 = rnd(x(n-x)/n) + (c1/√n)²`. Then §3.1.
+A conversion is a mean of zeros and ones. The arm is formed from its integer counts, so no stored rounding survives (`arm:1754-1788`, `bern:9-15`): `ref = x/n`, `c1 = rnd(x - n·F(ref))`, `c2 = rnd(x(n-x)/n) + (c1/√n)²`. Then §3.1.
 
 **Which test** (`route:161-190`, `eng:3579-3636`): `need(p) = max(9, 412, ceil(145·Z(p)^4))` at the one-sided tail `p = alpha_eff/2`. If all of `x_c, n_c - x_c, x_t, n_t - x_t` are at least `need(p)` the row is a delta-method row by §3.1; otherwise, or with `conversion_inference="finite_sample"`, it belongs to `conversion-exact`. At `alpha = 0.05` two-sided `need` is 2,140. **The route depends on the level the row is tested at**, so a metric can change test when the plan splits its level or its family reissues it. The one row not routed at `alpha_eff/2` is a selected one-sided secondary: §4.4 step 3.
 
@@ -441,9 +441,9 @@ Each exact step was replaced by plain float64, one at a time, over every recompu
 | Exact rational variance of a ratio (§3.2) | float quadratic | `unavailable.ratio`, `numeric.scales` | a constant ratio's bounds move by 2e-9 and its p-value from 5e-300 to 4e-295; at outcomes near 1e-160 and at subnormal ones a row becomes a refusal or an error; elsewhere under 1e-12 |
 | Log-form SE of the log mean | `√(var/(n·mean²))` | `unavailable.delta_method`, `numeric.scales`, `lowlevel.variance_functions` | the guard at exactly 0.5 flips, and with it the whole row; 5e-9 at outcomes near 1e-160; 0 at larger and smaller scales |
 | Near-flat update (§4.1) | none | `lowlevel.infer_lift.large_increase` only | 1.7e-12; elsewhere last bits, below 5e-14 |
-| Conversion arm rebuilt from counts | float products | `summaries.refused_rows` (all successes, one unit) | the published moments of those summary rows only |
+| Conversion arm formed from counts | float products | `summaries.refused_rows` (all successes, one unit) | the published moments of those summary rows only |
 | Exact set endpoints (§4.2) | the float of the 80-digit root | none | last bits |
-| Student-t quantile (§12.1) | `scipy.stats.t.isf` | `lowlevel.student_t_tails` | up to 9e-4 at tails near 1e-320; a number where today refuses |
+| Student-t quantile (§12.1) | `scipy.stats.t.isf` | `lowlevel.student_t_tails` | up to 9e-4 at tails near 1e-320; a number where 0.1 refuses |
 | Upper-tail quantile | `ppf(1 - p)` | `plan.alpha_values`, `directed.tiny_alpha_small_arms`, `lowlevel.student_t_tails` | 8e-5 at a level of 1e-12, 7e-7 at 1e-9; at a level one float below 1 a row becomes a refusal |
 
 **Why a constant ratio gets an SE** (defect 1): the float means and products of units with `y = 2w` leave `Vy·w̄² - 2·C·ȳ·w̄ + Vw·ȳ²` about 1e-17 above 0. The exact arithmetic keeps that remainder; the clamp of §3.2 step 3 acts only on negative values. 
@@ -524,7 +524,7 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 
 ## 14. A proposed clean design
 
-*The proposal from before the unit was built. The unit stands in `increment/compare.py`, and the core files that [CORE.md](../core.md) lists. File names and line counts below are the proposal's.*
+*The proposal from before the unit was built. The unit stands in `increment/compare.py`, and the core files that [core.md](../core.md) lists. File names and line counts below are the proposal's.*
 
 **Recommendation.** Core files own every declared word and the plan; units only turn data into *cells*; one core file, `_units.py`, is the only place that names units.
 
@@ -532,7 +532,7 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 
 **The structure passed from units to the plan**, `Cell`: `metric, arm, segment, date, estimand` and `cut(test) -> Row`. `Test` = `level, alternative, null_lift, null_diff`. The plan makes the tests, cuts every cell, selects, and cuts selected cells again (§4.4). Nothing else needs to know about levels.
 
-| Core file | Holds | Lines (est.) | Today |
+| Core file | Holds | Lines (est.) | 0.1 |
 |---|---|---|---|
 | `metrics.py`, `design.py`, `spec.py` | every option of the API page as inert values; checks without data; save and load | 550 | `ms`, `des`, parts of `sm`, kernel |
 | `errors.py` | the five refusals | 100 | `errors.py` |
@@ -544,7 +544,7 @@ The readout frame has 145 columns; a plain row fills these. `=` marks a column r
 | `segments.py`, `days.py`, `planning.py` | their units; `planning` holds the solvers' search | own notes | own notes |
 | `result.py`, `analysis.py`, `_units.py` | rows to frames, print, save; the one entry; the table below | 500 | `interp`, `result_envelope.py`, `run` |
 
-Measured: the script that follows this note is 3,595 lines with its comparisons, of which the method itself (`notebased.py`, `reading.py`) is 2,058 including all float variants. What `pilot/incr` has today and what must change: `Moments` sums in float, has no third moment, no counts, no clusters; `estimate_pair` lacks the guards, the additive p-value convention, one-sided central intervals, clusters and the dense rule; there is no plan; `errors.py`, `Metric`, `Result` and the frame checks are the right shape and can grow.
+Measured: the script that follows this note is 3,595 lines with its comparisons, of which the method itself is 2,058 including all float variants. What the first version of 0.2 had and what had to change: `Moments` sums in float, has no third moment, no counts, no clusters; `estimate_pair` lacks the guards, the additive p-value convention, one-sided central intervals, clusters and the dense rule; there is no plan; `errors.py`, `Metric`, `Result` and the frame checks are the right shape and can grow.
 
 **How a unit attaches.** Two ways were compared.
 
@@ -569,16 +569,16 @@ Take (a). The rule for the boundary test: no file under `increment/` imports a u
 
 `needs(metric)` in each entry says whether moments suffice or values are wanted, so the reader and the warehouse collect once. Extra full-detail columns go in `Row.extra`; their names and types are declared in `result.py`, so a saved result reads back without its unit. A unit that needs another's estimator (encouragement with a covariate) is given it as an argument by the core. Submodules a user calls directly (`health`, `heterogeneity`, `targeting`, `logged_policy`, `assignment`, `sitewide`, `overlap`, `dashboard`) import the core and are not in the table.
 
-**Settled by the coordinator.**
+**Settled.**
 
-1. The API page has one rule: a metric with no role is tested on the call's side, reported unadjusted and decides nothing. In a two-sided call that is today's `exploratory_metrics` (§4.3); under a one-sided plan those stay two-sided (ran: `directed.metrics_added_without_a_role.greater`), so there the new row is a one-sided primary's row (§4.1) without a decision. Today's dataframe route, which makes unnamed metrics secondaries and selects them together, one-sided or not, is spelled `role="secondary"`, and the comparison with today translates it so (defect 13).
-2. A selected one-sided secondary shows one end (§4.4), as today. The API page is corrected.
-3. A row whose lift is withheld reads `scale="diff"`. What today leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `docs/differences.md`).
+1. The API page has one rule: a metric with no role is tested on the call's side, reported unadjusted and decides nothing. In a two-sided call that is 0.1's `exploratory_metrics` (§4.3); under a one-sided plan those stay two-sided (ran: `directed.metrics_added_without_a_role.greater`), so there the new row is a one-sided primary's row (§4.1) without a decision. 0.1's dataframe route, which makes unnamed metrics secondaries and selects them together, one-sided or not, is spelled `role="secondary"`, and the comparison with 0.1 translated it so (defect 13).
+2. A selected one-sided secondary shows one end (§4.4), as in 0.1. The API page is corrected.
+3. A row whose lift is withheld reads `scale="diff"`. What 0.1 leaves null stays null with its reason, except the arm values and counts, which are kept (defect 14; `docs/differences.md`).
 4. A disconnected set reads `reason="disconnected_interval"`.
-5. Defects are fixed after the comparison with today ends, one listed change at a time.
-6. Three rules of today were changed since, each listed in `docs/differences.md`; the comparison switches them back (`tests/plain_support.py`, `todays_rules`). A one-sided p-value over clusters is 1 today when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
+5. Defects are fixed after the comparison with 0.1 ends, one listed change at a time.
+6. Three rules of 0.1 were changed since, each listed in `docs/differences.md`; the comparison with 0.1 switched them back. A one-sided p-value over clusters is 1 in 0.1 when the estimate lies in the null; it is now that of the statistic at the null's end. The confidence beside a single end is one minus the chance beyond that end. A conversion without an event in control, tested against no margin, has a difference without an interval.
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
 | Check | What it knows | Where |
 |---|---|---|
@@ -591,4 +591,4 @@ Take (a). The rule for the boundary test: no file under `increment/` imports a u
 | Coverage of small arms, and the dense-count rule | exact binomial sums; simulation | `calibration/small_arm_intervals.py`, `calibration/conversion_route.py` |
 | Clustered coverage by number of clusters | simulation | `calibration/cluster_diagnostics.py` |
 
-They were read, not run. The data generators are `increment/simulate/dgp.py` and `cluster_dgp.py`.
+They were read, not run. The data generators are `simulate/dgp.py` and `simulate/cluster_dgp.py`, in 0.1 under `increment/`.

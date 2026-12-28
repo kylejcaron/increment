@@ -1,12 +1,12 @@
 # The exact conversion test: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a conversion or retention has too few events for the large-sample comparison, or when the finite-sample test is asked for; and how it plans sizes for rates from their counts. Written to be implemented without reading that code. Proven by `method/recompute.py`, which imports nothing of `increment`; results in the lane's report.
+What 0.1 (tag `answer-key-2026-12-25`) computes when a conversion or retention has too few events for the large-sample comparison, or when the finite-sample test is asked for; and how it plans sizes for rates from their counts. Written to be implemented without reading that code. Checked by recomputing the saved calls with a script that follows this note and imports nothing of 0.1.
 
-**File keys.** Under `increment/`: `brr` estimation/binomial_rr.py · `fh` estimation/_fixed_horizon.py · `sup` estimation/_binomial_support.py · `rd` estimation/risk_difference.py · `route` estimation/conversion_route.py · `eng` estimation/engine.py · `res` estimation/results.py · `rnd` readouts/_randomized.py · `bp` power/_binomial.py · `pc` power/core.py. Under `docs/`: `lim` limitations.md · `drf` reference/result-fields.md · `pmd` reference/planning-methods.md · `api` api.md. Tests: `tbr` tests/estimation/test_binomial_rr.py · `tbg` tests/estimation/test_binomial_grid_calibration.py · `tba` tests/estimation/test_binomial_abs_sidecar.py · `tcc` tests/estimation/test_conversion_composite.py · `tcr` tests/estimation/test_conversion_route_calibration.py · `tbp` tests/power/test_binomial_planning.py · `tcp` tests/power/test_conversion_route_planning.py. "Plain §x" is `docs/development/methods/plain.md`, "planning §x" `docs/development/methods/planning.md`.
+**File keys.** In 0.1, under `increment/`: `brr` estimation/binomial_rr.py · `fh` estimation/_fixed_horizon.py · `sup` estimation/_binomial_support.py · `rd` estimation/risk_difference.py · `route` estimation/conversion_route.py · `eng` estimation/engine.py · `res` estimation/results.py · `rnd` readouts/_randomized.py · `bp` power/_binomial.py · `pc` power/core.py. Under `docs/`: `lim` limitations.md · `drf` reference/result-fields.md · `pmd` reference/planning-methods.md · `api` api.md. Tests: `tbr` tests/estimation/test_binomial_rr.py · `tbg` tests/estimation/test_binomial_grid_calibration.py · `tba` tests/estimation/test_binomial_abs_sidecar.py · `tcc` tests/estimation/test_conversion_composite.py · `tcr` tests/estimation/test_conversion_route_calibration.py · `tbp` tests/power/test_binomial_planning.py · `tcp` tests/power/test_conversion_route_planning.py. "Plain §x" is `docs/development/methods/plain.md`, "planning §x" `docs/development/methods/planning.md`.
 
 **Where the line is drawn.** In scope: everything computed from the four counts of one control and one treatment arm; the p-value a family reads from a large-sample row's counts; the second cut of a selected row; enumerated power, size and smallest effect of a rate. Elsewhere: reading data, the count rule, levels, selection (plain); the baseline, the plan's level, the closed form (planning); segments, days, encouragement, observational, posteriors, sequential tests, the store. Their saved rows in this unit's calls were still checked from the counts each row carries.
 
-**Notation.** `x_c` of `n_c` control units and `x_t` of `n_t` treatment units converted; `q` and `p` are the true rates, `R = p/q`, lift `R - 1`. `K = n_c·X_t - n_t·X_c`, observed `k`. `eps = 2^-52`. `α` is the level the row is tested at, `u` the level of one tail: `α/2` two-sided, `α` one-sided. `beta` is the nuisance budget. `z(p)` is the upper Normal quantile, except in §2.6. `up` and `down` move one float. "Float order" means the operations are done in float64 in the order written; the last digits depend on it. "Ran" means a saved call shows it on today's package.
+**Notation.** `x_c` of `n_c` control units and `x_t` of `n_t` treatment units converted; `q` and `p` are the true rates, `R = p/q`, lift `R - 1`. `K = n_c·X_t - n_t·X_c`, observed `k`. `eps = 2^-52`. `α` is the level the row is tested at, `u` the level of one tail: `α/2` two-sided, `α` one-sided. `beta` is the nuisance budget. `z(p)` is the upper Normal quantile, except in §2.6. `up` and `down` move one float. "Float order" means the operations are done in float64 in the order written; the last digits depend on it. "Ran" means a saved call shows it on 0.1.
 
 **Where the documents and the code disagree** (code and saved outputs win):
 
@@ -18,9 +18,9 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 | "Finite-sample metric-type and CUPED refusals raise `InvalidRequestError`" (`api:2033`) | Written in a definitions file they raise `DefinitionError`, with the same code | ran: `directed.definition_file_option` |
 | A stored set refuses a null "exactly where a fresh inversion of these counts at this null and level is" (docstring, `res:447-450`) | It checks the float margin only: it answers for arms above 1e9 (0.155 at 2e9) and for a null of NaN | ran: `set.null_p_value.edges` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; all ran on today's package):
+**Behaviour that looks like a defect** (reproduced, not fixed; all ran on 0.1):
 
-1. **The planned size depends on where its search starts** (§2.12). At treatment share 0.8 (`plan.design.allocation`) today says 223 per arm; 218 and 221 reach the target too, 224 and 227 do not. Of 59 random small plans, 7 change size when the search starts at the closed form's size.
+1. **The planned size depends on where its search starts** (§2.12). At treatment share 0.8 (`plan.design.allocation`) 0.1 says 223 per arm; 218 and 221 reach the target too, 224 and 227 do not. Of 59 random small plans, 7 change size when the search starts at the closed form's size.
 2. **An `auto` size whose level the exact test refuses jumps to where counts turn dense**, with power 1.0 and nothing said: 688,692 and 1,019,622 per arm, and 1.08e12 (`plan.option.alpha`, `plan.refusal.tail_level`).
 3. An exact row cannot be cut again by hand: `reintervalize` and `reissue` refuse with `estimation.winsor.reinversion_required`, a code of another feature, though the family does exactly that (`state.row.retested`).
 4. A two-sided large-sample row reintervalized to one side keeps its two-sided `dense_level`; saved, it cannot be read back (`directed.delta_row_on_another_side`).
@@ -48,7 +48,7 @@ All ways give the same row bit for bit, except that sources that sum in SQL diff
 
 ## 2. The test
 
-This is today's test, kept as the record of what the saved numbers come from. `incr` does not use it any more: its own is in §17.
+This is 0.1's test, kept as the record of what the saved numbers come from. `incr` does not use it any more: its own is in §17.
 
 ### 2.1 What it is
 
@@ -61,7 +61,7 @@ Two independent binomial counts. The null `R = r` leaves `q` unknown, so the tai
 
 `beta = min(1e-6, α/32)`, fixed by the level alone (`brr:196-201`).
 
-**Every number is an upper bound, and the digits are those of the search.** The supremum is found by a search that stops early, and the ends of the set by a second search that stops at a log width between `2^-40` and `2^-11`. An end can lie up to 0.05% outside the ideal one, so **another search gives other digits**: to match today, follow §2.4 to §2.7 step by step. Done so, every saved set reproduces to the last bit.
+**Every number is an upper bound, and the digits are those of the search.** The supremum is found by a search that stops early, and the ends of the set by a second search that stops at a log width between `2^-40` and `2^-11`. An end can lie up to 0.05% outside the ideal one, so **another search gives other digits**: to match 0.1, follow §2.4 to §2.7 step by step. Done so, every saved set reproduces to the last bit.
 
 ### 2.2 The interval for the control rate (`brr:277-352`)
 
@@ -148,7 +148,7 @@ The difference `D = x_t/n_t - x_c/n_c` is rounded once from the exact fraction. 
 
 Planning's §3.3 says which rate plans are decided from counts and when the closed form replaces the sum below. Everything here is for the rest.
 
-The plan's test at whole analysed sizes `(n_c, n_t)` rejects or not at each pair `(x_c, x_t)`: under `auto` a pair whose four counts are at least `M = max(412, ⌈145·z(u)⁴⌉)` is **routed** to the delta method (plain §4.1, rebuilt from the counts), every other pair to the exact test; `finite_sample` routes none. `u` is the plan's one tail (planning §4.1), `beta = min(1e-6, α/32)` from the plan's own level `α`. An exact pair rejects upward when `p₊(r) < u` and downward when `p₋(r) < u`, each by §2.4 with rule 3; a delta pair rejects when its interval lies strictly beyond the null. The composite p-value of §3.3 is **not** used: a secondary is planned by the test of its count pair at `q/m` (`pmd:95-98` says so).
+The plan's test at whole analysed sizes `(n_c, n_t)` rejects or not at each pair `(x_c, x_t)`: under `auto` a pair whose four counts are at least `M = max(412, ⌈145·z(u)⁴⌉)` is **routed** to the delta method (plain §4.1, formed from the counts), every other pair to the exact test; `finite_sample` routes none. `u` is the plan's one tail (planning §4.1), `beta = min(1e-6, α/32)` from the plan's own level `α`. An exact pair rejects upward when `p₊(r) < u` and downward when `p₋(r) < u`, each by §2.4 with rule 3; a delta pair rejects when its interval lies strictly beyond the null. The composite p-value of §3.3 is **not** used: a secondary is planned by the test of its count pair at `q/m` (`pmd:95-98` says so).
 
 **Which control counts the exact test answers.** `decided_from = 0` normally. When an arm exceeds 1e9 or `beta < 1e-9` (with `n_c > 1`): none. When `u - beta <= (A(n_c) + A(n_t) + 1)·eps` (§2.5): from the smallest `x_c` at which control alone rejects the null (§2.5, "structural"; found by bisection, only for two-sided and `less`), else none. This last case never decides a plan: a null rate above 1 is refused first (`power.bounded_metric.rate_above_one`), so `1/r >= p_c`, and the control window always holds counts below `decided_from`. Its code need not be written.
 
@@ -163,11 +163,11 @@ At true rates `(p_c, p_t)`, `p_t = min(1, exp(ln p_c + θ))`:
 5. **Sums**, in float order: `P₁ = w_c·R₊·w_t`, `P₂ = w_c·(R₋ and not R₊)·w_t`; `power = P₁ + P₂`. With `g = G(e_c, e_t, γ(rows), γ(columns), ulp/2)`, `γ(k) = k·2^-53/(1 - k·2^-53)`: `lower = max(0, down(power/g))`, `upper = min(1, up(up(up(power·g) + up(lost·g)) + omitted))`, `lost` the mass of undecided pairs.
 6. **What is stated.** `error = up(max(power - lower, upper - power))`. At most 1e-6: `power`, basis `exact`. Else `lower`, basis `lower_bound`.
 
-**A pair's decision need not be found by its own search.** `P(K >= k)` rises and falls with the treatment count, so a pair decided with room to spare (its bound clear of `u` by `2^-14·u + 4·noise`) decides every pair beyond it in the same control row, and only the few pairs in the narrow band between are searched one by one. The proof does this; every saved power, 120 per arm to 15,597, comes out bit-equal. Today searches each pair, after settling those its first bound decides (`bp:1184-1320`).
+**A pair's decision need not be found by its own search.** `P(K >= k)` rises and falls with the treatment count, so a pair decided with room to spare (its bound clear of `u` by `2^-14·u + 4·noise`) decides every pair beyond it in the same control row, and only the few pairs in the narrow band between are searched one by one. The proof does this; every saved power, 120 per arm to 15,597, comes out bit-equal. 0.1 searches each pair, after settling those its first bound decides (`bp:1184-1320`).
 
 ### 2.11 The smallest effect (`pc:3224-3735`)
 
-**This is today's search; the core has another.** Where the closed form plans the counts, its answer stands, as here. Elsewhere the core starts beside that answer and halves between a lift without the power and one with it, until they are within `1e-10·(1 + |lift|)`; the upper one is the answer. There are no bounds, no budget and no `numerical_resolution`. Today's search refused where the pairs left undecided moved the power by about 1e-7 between neighbouring lifts, such as at 12,600 per arm and a rate of 6%, though the power at those sizes is given. Where both answer, all saved lifts agree within 6e-8. The core's lift can be the later of two that lie so close: it is one with the power, beside one without. The rest of this section, and `pairs.most` in §14, describe today.
+**This is 0.1's search; the core has another.** Where the closed form plans the counts, its answer stands, as here. Elsewhere the core starts beside that answer and halves between a lift without the power and one with it, until they are within `1e-10·(1 + |lift|)`; the upper one is the answer. There are no bounds, no budget and no `numerical_resolution`. 0.1's search refused where the pairs left undecided moved the power by about 1e-7 between neighbouring lifts, such as at 12,600 per arm and a rate of 6%, though the power at those sizes is given. Where both answer, all saved lifts agree within 6e-8. The core's lift can be the later of two that lie so close: it is one with the power, beside one without. The rest of this section, and `pairs.most` in §14, describe 0.1.
 
 Effects `m` are measured from the null as in planning §2.3, with its nearest and farthest effects. When every effect from the null to the closed form's answer is planned by the closed form, that answer stands.
 
@@ -191,7 +191,7 @@ Under partial uptake a shifted null divided by the uptake can pass every float (
 
 ### 2.12 The sample size (`pc:3899-4295`)
 
-Power is not monotone in `n`, so **the path decides the answer**: the size is the upper of two neighbouring sizes of which only the upper reaches the target, not the smallest that does. At share 0.8 of treatment (saved in `plan.design.allocation`) today answers 223; the same search started from the closed form's size answers 228.
+Power is not monotone in `n`, so **the path decides the answer**: the size is the upper of two neighbouring sizes of which only the upper reaches the target, not the smallest that does. At share 0.8 of treatment (saved in `plan.design.allocation`) 0.1 answers 223; the same search started from the closed form's size answers 228.
 
 1. **Start** `S`: the closed form's size (planning §2.2) with plug-in odds at the two rates and the Normal distance at the target.
 2. **Ceiling.** Under `auto`, from `S` upward by doubling and then bisecting, the first size at which the counts are dense (planning §3.3). If there is one below arms of 2^50, the ceiling is that of 2^50. Else the largest size whose arms stay within 1e9 and whose exact test is not dominated (§2.5); and when its cells at either rate exceed 10,000,000, the size bisection finds for that limit less its 1/128. A plan the exact test does not answer even at the least size refuses.
@@ -284,7 +284,7 @@ Kind: **V** protects validity, **H** is input hygiene. All rows were run unless 
 
 ### 7.1 Analysis
 
-| Condition | Kind | Today | Ran by |
+| Condition | Kind | 0.1 | Ran by |
 |---|---|---|---|
 | exact route and an arm above 1,000,000,000 (`brr:1336`, `brr:1458`) | out of range, V (whole-number thresholds need 63 bits; also cost) | failed cell `estimation.binomial.finite_sample_arm_ceiling_exceeded` | `counts.arm_ceiling` |
 | the same with an arm above 2^53 | defect 5 | uncoded pydantic `ValidationError`, the run ends | `counts.beyond_2_53` |
@@ -316,7 +316,7 @@ Kind: **V** protects validity, **H** is input hygiene. All rows were run unless 
 
 ### 7.2 Planning
 
-| Condition | Kind | Today | Ran by |
+| Condition | Kind | 0.1 | Ran by |
 |---|---|---|---|
 | power, or effect under `finite_sample`, with an arm above 1e9 on the exact route | out of range, V | `power.binomial_arm_ceiling_exceeded` | `plan.refusal.arm_ceiling` |
 | the same for a level the exact test does not answer (§2.10 step 2) | out of range, V | `power.binomial_tail_level_unrepresentable`, context `cause` (`solver_floor` or `float_margin`), `scope`, `decided_from` | `plan.refusal.tail_level` |
@@ -380,13 +380,13 @@ About 80% of a cut is SciPy's binomial pmf, cdf and sf: 0.48 of 0.60 s for 2,500
 
 **What can be kept between cuts of the same counts, without changing a digit:**
 
-1. *Vectors*, by rate and window. Today keeps 24 MiB of each kind for the whole process.
+1. *Vectors*, by rate and window. 0.1 keeps 24 MiB of each kind for the whole process.
 2. *Searches.* The order of splits does not depend on the question (§2.4), so a search kept with the bounds after every split is read again under another level, `beta`, ceiling or purpose, and goes on from where it stopped. Its key is the side, `r`, `a` and `b`. `beta` is 1e-6 for every `α >= 3.2e-5`, so `[a, b]` is the same in all ordinary second cuts.
 3. *The p-value.* It is found by the cut; asked again, it need not be searched.
 
 *Not* shareable: the probe points of §2.6 (they follow the scores against the level), so a warm start from the first cut's ends gives other digits.
 
-Measured: a second cut at half the level, best of three; the results were identical in all six cases (`timing2.py`).
+Measured: a second cut at half the level, best of three; the results were identical in all six cases.
 
 | Counts, two-sided | First cut | Second, nothing kept | Vectors kept | Searches kept too | Splits, second cut |
 |---|---|---|---|---|---|
@@ -397,13 +397,13 @@ Measured: a second cut at half the level, best of three; the results were identi
 | 400/4,000,000, 470/4,000,000 | 0.05 | 0.07 | 0.05 | 0.03 | 423 → 319 |
 | 30/100,000, 52/100,000 | 0.01 | 0.014 | 0.008 | 0.008 | 278 → 226 |
 
-So keep the vectors (today does); keeping searches as well removes a fifth to three quarters of the splits and almost no time, because their vectors were kept. The machine was loaded: read the ratios, not the seconds.
+So keep the vectors (0.1 does); keeping searches as well removes a fifth to three quarters of the splits and almost no time, because their vectors were kept. The machine was loaded: read the ratios, not the seconds.
 
 ## 12. Published procedures
 
 ### 12.1 The test
 
-Berger and Boos (1994, JASA 89:1012-1016): `sup` over a `1 - beta` region of the nuisance parameter, plus `beta`. Region: Clopper and Pearson (1934). Test statistic: the unscaled difference of the rates, whatever `r`; a statistic that follows `r` (Miettinen-Nurminen or a likelihood ratio) gives shorter sets and is not what today does.
+Berger and Boos (1994, JASA 89:1012-1016): `sup` over a `1 - beta` region of the nuisance parameter, plus `beta`. Region: Clopper and Pearson (1934). Test statistic: the unscaled difference of the rates, whatever `r`; a statistic that follows `r` (Miettinen-Nurminen or a likelihood ratio) gives shorter sets and is not what 0.1 does.
 
 ### 12.2 The support window (`sup:43-167`)
 
@@ -454,7 +454,7 @@ What the plain row has is in plain §13; here, what an exact row puts there.
 
 *The proposal from before the unit was built. The unit stands in `increment/exact.py`, sizes in `increment/exact_power.py`. File names and line counts below are the proposal's.*
 
-`exact.py` already stands in the core (538 lines, written from §2 by another lane and bit-equal to today on 2,500 random cuts too) and follows §2.1 to §2.8 and §11.2: `Conversions(counts).cut(level, side, null) -> Lift`, `.p_value(...)`, `difference(counts, spent)`, `difference_p_value(...)`. `compare.py` holds the route (§3.2), the family's p-value (§3.3) and the row. What is missing is planning.
+`exact.py` already stands in the core (538 lines, written from §2 independently and bit-equal to 0.1 on 2,500 random cuts too) and follows §2.1 to §2.8 and §11.2: `Conversions(counts).cut(level, side, null) -> Lift`, `.p_value(...)`, `difference(counts, spent)`, `difference_p_value(...)`. `compare.py` holds the route (§3.2), the family's p-value (§3.3) and the row. What is missing is planning.
 
 **One new file**, `exact_power.py`, imported by `planning.py` only when a rate is decided from counts, so an analysis never loads it:
 
@@ -466,7 +466,7 @@ pairs.most(rate_control, rate_from, rate_to) -> float       §2.11, the bound
 solve(question, baseline, shape, lift, test) -> Plan        planning §14's signature; §2.11, §2.12
 ```
 
-`Pairs` is the one structure: a row of it is one number per side (where the rejections begin) plus the few counts the search left out of order, instead of today's three arrays of up to 10,000,000 cells. It finds a row's edge by the certified extension of §2.10.
+`Pairs` is the one structure: a row of it is one number per side (where the rejections begin) plus the few counts the search left out of order, instead of 0.1's three arrays of up to 10,000,000 cells. It finds a row's edge by the certified extension of §2.10.
 
 | Piece | Holds | Lines (estimate) |
 |---|---|---|
@@ -476,7 +476,7 @@ solve(question, baseline, shape, lift, test) -> Plan        planning §14's sign
 | proposal and size | §2.12 | 190 |
 | refusals | §7.2 | 60 |
 
-About **670 lines** beside the 538, against 5,055 today in the six files that are this unit's own, about 1,700 lines of `pc`, and its share of `res` and `eng`. The proof's `counts.py` and `solvers.py` are 1,117 lines, with today's refusal contexts.
+About **670 lines** beside the 538, against 5,055 in 0.1 in the six files that are this unit's own, about 1,700 lines of `pc`, and its share of `res` and `eng`. The proof's `counts.py` and `solvers.py` are 1,117 lines, with 0.1's refusal contexts.
 
 **From the core:** `Test`, `Row`, `Cell`, `REASONS` (`beyond_exact_test`), `numerics.critical`, `errors.refuse`; planning's `Baseline`, `Shape`, `Plan`. They fit: `metrics.py` checks `method="exact"` against a covariate, `spec.py` against clusters and `Sequential`.
 
@@ -492,15 +492,15 @@ About **670 lines** beside the 538, against 5,055 today in the six files that ar
 
 **Needs a ruling**
 
-- *Sizes.* To give today's numbers, the start and the path of §2.12 are part of the method. The alternative is a rule one can state: the smallest size from which every larger one, up to some count, reaches the target; or the smallest that does. Both change today's sizes by a few units. Recommended after the comparison ends (defect 1).
+- *Sizes.* To give 0.1's numbers, the start and the path of §2.12 are part of the method. The alternative is a rule one can state: the smallest size from which every larger one, up to some count, reaches the target; or the smallest that does. Both change 0.1's sizes by a few units. Recommended after the comparison ends (defect 1).
 - *An `auto` size whose exact route refuses the level* (defect 2): refuse, or say so in `Plan.reason`.
-- *The exact p-value of a selected row* (defect 8): `docs/development/core.md` says the second cut's stands; it is today's.
+- *The exact p-value of a selected row* (defect 8): `docs/development/core.md` says the second cut's stands; it is 0.1's.
 
 **Not carried:** `reintervalize`, `reissue`, `null_p_value` on a stored set, `model_copy` at another null, the saved-set checks of §5 (a saved result keeps the numbers), `numerical_qualification`, `delta_evidence`, the notes' wording. A user who wants another null calls `analyze` again.
 
 **Speed.** `exact.py` keeps both vectors and searches (§11.2). The vectors are what costs. A shorter window (the omitted mass at 5e-13 is far below `beta`) or evaluating the binomial once per window by recurrence would save more, and both change digits: after the comparison.
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |
 |---|---|
@@ -530,7 +530,7 @@ One: `cy1` of an exported moment row, 2.2e-16 (`state.moments.chain`): what roun
 
 ## 17. The test `incr` uses instead
 
-Written after the comparison with today; the evidence is in `pilot/evidence/core/reports/sharper.md` and `review-sharper.md`. Code: `exact.py`, planning `exact_power.py`. It replaces §2.1 to §2.12, on both scales, with and without a margin, so also the approximate score interval of §2.8.
+Written after the comparison with 0.1. Code: `exact.py`, planning `exact_power.py`. It replaces §2.1 to §2.12, on both scales, with and without a margin, so also the approximate score interval of §2.8.
 
 **Why.** §2.1 orders the tables by the plain difference of the rates, whatever their noise. The worst control rate is then the highest one the data allow, far from the true one, and false alarms are 0.5 to 2% where 5% are allowed.
 

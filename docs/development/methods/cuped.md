@@ -1,10 +1,10 @@
 # Adjusting for covariates (CUPED): the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a metric is adjusted for values known before the experiment: one number, several numbers, categories, or a mixture. Written so that it can be implemented without reading that code. The rules were checked by recomputing the saved calls of `pilot/cases/cuped_old.json.xz` from raw inputs with scripts that follow this note only, in `pilot/evidence/cuped/method/`: `scalar.py` (§3.1, §3.2), `mixed.py` (§3.3 to §3.5), `cells.py` (§3.6), `absorb.py` (§3.7), `rows.py` (§4), `evidence.py` and `export.py` (§5.2), driven by `recompute.py` (readings), `direct.py` (estimator calls) and `extras.py` (what the saved calls cannot show). "Ran" means today's package gave the outcome in the saved call named; "read" means the code says so and no call shows it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when a metric is adjusted for values known before the experiment: one number, several numbers, categories, or a mixture. Written so that it can be implemented without reading that code. The rules were checked by recomputing the saved calls from raw inputs with scripts that follow this note only. "Ran" means 0.1 gave the outcome in the saved call named; "read" means the code says so and no call shows it.
 
 `plain` followed by a section means `docs/development/methods/plain.md`. Its rules are used, not repeated: exact sums and centred moments (plain §1.4), the ratio's error (plain §3.2), the unclustered row (plain §4.1), levels and margins (plain §4.3), selection (plain §4.4), row order (plain §4.6), the t quantile (plain §12.1).
 
-**File keys.** Under `increment/`: `cup` estimation/cuped/scalar.py · `enc` estimation/cuped/encoding.py · `mc` estimation/cuped/multicovariate.py · `ci` estimation/cuped/inference.py · `cc` estimation/cuped/cells.py · `ct` estimation/cuped/types.py · `cev` _cuped_evidence.py · `eng` estimation/engine.py · `var` estimation/variance.py · `arm` estimation/armstats.py · `diag` estimation/diagnostics.py · `res` estimation/results.py · `abs` estimation/absorption.py · `abf` absorption.py · `fm` _frame_moments.py · `fv` _frame_validation.py · `fr` frame.py · `src` sources.py · `cfg` _analysis_config.py · `can` _canonical.py · `sm` semantics/models.py · `pas` readouts/_passes.py. Documents: `gcu` docs/guides/cuped.md · `gcp` docs/guides/cupac.md · `rvr` docs/reference/variance-reduction.md. Tests: §15.
+**File keys.** In 0.1, under `increment/`: `cup` estimation/cuped/scalar.py · `enc` estimation/cuped/encoding.py · `mc` estimation/cuped/multicovariate.py · `ci` estimation/cuped/inference.py · `cc` estimation/cuped/cells.py · `ct` estimation/cuped/types.py · `cev` _cuped_evidence.py · `eng` estimation/engine.py · `var` estimation/variance.py · `arm` estimation/armstats.py · `diag` estimation/diagnostics.py · `res` estimation/results.py · `abs` estimation/absorption.py · `abf` absorption.py · `fm` _frame_moments.py · `fv` _frame_validation.py · `fr` frame.py · `src` sources.py · `cfg` _analysis_config.py · `can` _canonical.py · `sm` semantics/models.py · `pas` readouts/_passes.py. Documents: `gcu` docs/guides/cuped.md · `gcp` docs/guides/cupac.md · `rvr` docs/reference/variance-reduction.md. Tests: §15.
 
 **Where the line is drawn.** In scope: summary and panel dataframes, exported moments, fixed horizon, randomized arms. Other units, named only where a rule here feeds them: the same fits computed inside a warehouse (`warehouse_reader`); looks over time (`sequential`; it refits §3.1's slope at each look); effects on compliers (`encouragement` §2.4); planning's correlation (`planning` §1.3); segment selection (`segments`; §5.1 here says how a segment is fitted); posteriors (`bayes`; no mixed row has one); the balance test's use as a health check (`srm_health` §2.5, §2.6); the exact conversion test (`conversion_exact`; a conversion with a covariate never takes it).
 
@@ -21,17 +21,17 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 | A request without evidence refuses with `facade.analysis_config.cuped_linear_moments` for mixed CUPED (`rvr:1255-1258`) | Only when binding. The same request at `run` gives `facade.analysis_config.cuped_linear_covariates`, also when the evidence is there and only the label differs (`pas:53-67`, `cfg:365-407`) | ran: `evidence.replay_methods.format_13.mixed_other_label` |
 | The embedded plan "supplies the decision and sensitivity methods" on replay (`rvr:1287-1290`) | Not when a new plan is passed: every method is then dropped and the rows are unadjusted, without a word | ran: `evidence.replay_options.alpha_and_alternative` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed). The reference lane's report lists the first findings (uncoded errors for wrong argument types, codes that do not name a bad covariate value, unprotected evidence, confusing advisories); these are the ones that touch the method.
+**Behaviour that looks like a defect** (reproduced, not fixed). Not listed: uncoded errors for wrong argument types, codes that do not name a bad covariate value, unprotected evidence, confusing advisories. These are the ones that touch the method.
 
 1. **A mixed ratio's degrees of freedom depend on the unit of the numerator.** The approximation adds the numerator's and denominator's parts as if both had the same variance (§3.5), so revenue in cents and in dollars give different intervals: `dof` 37.76, 36.49, 33.95 and p 0.0709, 0.0712, 0.0718 for a scale of 0.01, 1, 100. Estimate and error are unchanged (ran: `directed.ratio_screens.numerator_unit`).
 2. **An adjusted denominator at or below zero stops the whole run** under one covariate (`estimation.variance.metric_group_log`), while the same data under several give a failed cell (ran: `directed.adjusted_means_that_cross_zero.denominator`, `.denominator_one_method`).
 3. **A covariate with one observed value and gaps** fails `rank_deficiency` when the value is 4 and fits when it is 0, because the gaps are filled with 0 and the column repeats its indicator (ran: `directed.constant_covariates_with_missing_values.four:impute-indicator`, `.zero:impute-indicator`).
-4. **The 0-fill loses digits** for a covariate far from zero: at an offset of 1e6 today's standard error is off by 1.7e-11 relative; a fill with the mean loses nothing (`extras.py`).
+4. **The 0-fill loses digits** for a covariate far from zero: at an offset of 1e6 0.1's standard error is off by 1.7e-11 relative; a fill with the mean loses nothing.
 5. **Edited evidence replays silently** (§5.3).
 6. **A file the package wrote cannot be read back** when a slope in it is infinite: `artifact.digest.nonfinite` (ran: `directed.export_edges.covariate_subnormal`).
 7. **Mixed rows show no counts and no arm means** (`n_control`, `n_treat`, `mean_control`, `mean_treat` are null, §4.2), though a segment's row shows the counts.
 8. **One covariate and a list of one covariate differ with three arms.** `cuped` fits each treatment against control, the mixed method all arms together (§3.1, §3.4), and their errors and degrees of freedom differ even with two arms.
-9. **A covariance is rounded where the variances beside it are exact** (§3.2 step 4). When numerator and denominator are both almost lines in the covariate, the printed error is rounding: 6.6e-7, where the last bit of one product moves it to 1.2e-6 (ran: `directed.ratio_screens.both_follow_the_covariate_nearly`). Near this case 250 of 6,000 made-up ratios refuse the whole run, `estimation.engine.ratio.negative_variance`, though nothing is wrong with the data (`bound_search.py`, on this note's rules).
+9. **A covariance is rounded where the variances beside it are exact** (§3.2 step 4). When numerator and denominator are both almost lines in the covariate, the printed error is rounding: 6.6e-7, where the last bit of one product moves it to 1.2e-6 (ran: `directed.ratio_screens.both_follow_the_covariate_nearly`). Near this case 250 of 6,000 made-up ratios refuse the whole run, `estimation.engine.ratio.negative_variance`, though nothing is wrong with the data (found by a search on this note's rules).
 10. **A sensitivity cell stopped by a guard loses its reason**: `readout.cell.unsupported_request`, `no_estimate_returned`, where the decision cell says `estimation.engine.lift_guard`; it also loses its notes (ran: `unavailable.constant_covariate.outcome_is_constant`).
 11. **`unavailable_cell_count` counts every failed cell of the arm** while `required_cell_count` and `available_cell_count` count decision cells, so 1 available and 2 unavailable make 2 required (ran: `scalar.missing_policy_per_method`).
 12. **Outcomes with both signs near the float limit** give NaN in a mixed fit where the numbers exist (ran: `directed.mixed_extremes.outcome_cancelling_extremes`).
@@ -170,7 +170,7 @@ With categories only, units with the same categories in the same arm share a des
 - `lambda_g = m_g b² / (s² + m_g b²)` (`partial`), 1 (`hard`) or 0 (`none`);
 - least squares of `y` on an intercept and treatment after removing the share `lambda_g` of each level's mean, error clustered by level with factor `k/(k - 1)`, interval `T(alpha/2, k - 2)`.
 
-The rebuild replaces it with the factor as a categorical covariate. They answer the same question with the same estimate when arms are balanced within levels, and different errors: the absorbed one lets the effect vary between levels and treats levels as a sample, the covariate treats levels as fixed and units as independent. Effects may still differ between these levels: the covariate's answer is about these stores, not about stores in general. The absorbed error is smaller in the table only because it is estimated from few levels: both methods return the same estimate, so both have the same true error, `√(2/n)` per arm here (0.0745, 0.0913, 0.1291), which the covariate's error is close to. From `directed.absorbed_factor_beside_a_categorical_covariate` (true effect 0.6, additive):
+0.2 replaces it with the factor as a categorical covariate. They answer the same question with the same estimate when arms are balanced within levels, and different errors: the absorbed one lets the effect vary between levels and treats levels as a sample, the covariate treats levels as fixed and units as independent. Effects may still differ between these levels: the covariate's answer is about these stores, not about stores in general. The absorbed error is smaller in the table only because it is estimated from few levels: both methods return the same estimate, so both have the same true error, `√(2/n)` per arm here (0.0745, 0.0913, 0.1291), which the covariate's error is close to. From `directed.absorbed_factor_beside_a_categorical_covariate` (true effect 0.6, additive):
 
 | Levels × units per arm | Effect: absorbed, covariate | Error: absorbed, covariate, unadjusted | Reference: absorbed, covariate |
 |---|---|---|---|
@@ -184,7 +184,7 @@ The rebuild replaces it with the factor as a categorical covariate. They answer 
 
 Two things are lost: an error that allows the effect to vary by level (the design's `cluster=` is not the same thing: treatment is assigned within levels here), and dropping a level that lacks an arm instead of failing.
 
-### 3.8 What the rebuild does otherwise
+### 3.8 What 0.2 does otherwise
 
 **Rare gaps.** An indicator of one or two units gives one of them a leverage of about 1/2 or 1 and is never made. Of the others one is left out when a unit has a leverage above 0.45 and more of it from the indicators than from the covariates themselves: the indicator that raises that unit's leverage the most by itself (the square of its row in the column less what the other columns explain of it, over the sum of these squares). Then the regression is fitted again. An outlier that also has a gap is therefore `high_leverage` and costs no indicator. The units stay: a number has the mean of the values in the fit, a category its most common level (the first by name on a tie). A category's gaps are one more indicator, shared with the numbers missing for the same units, and not a level that needs 2 units in every arm. The note `covariate_gap_filled` names the covariates whose gaps lost their indicator; `covariate_filled` counts the gaps, whatever became of them.
 
@@ -255,7 +255,7 @@ A fit's projections cover all ordered pairs of arms: the difference, the log rat
 
 ### 5.3 What a saved result must carry to refuse an edit
 
-Checked today: shapes and types; arms and counts against the ordinary rows; that evidence names the same source, method and arms as its envelope. A digest of each payload is computed when it is read and compared with nothing (`cev:708`, `cev:805`). So these edits replay without a word:
+Checked in 0.1: shapes and types; arms and counts against the ordinary rows; that evidence names the same source, method and arms as its envelope. A digest of each payload is computed when it is read and compared with nothing (`cev:708`, `cev:805`). So these edits replay without a word:
 
 | Edit | Standard error |
 |---|---|
@@ -392,7 +392,7 @@ In the readout frame every row of an arm lists the notes of all its metrics and 
 
 ## 11. Numerical care that changes outputs
 
-Each step was replaced by plain floats, one at a time, over all saved calls (`variants.sh`; a value "moves" when it leaves 1e-12 relative):
+Each step was replaced by plain floats, one at a time, over all saved calls (a value "moves" when it leaves 1e-12 relative):
 
 | Step made plain float | Values that move | Where |
 |---|---|---|
@@ -407,7 +407,7 @@ Each step was replaced by plain floats, one at a time, over all saved calls (`va
 | outcomes not centred on a value of their arm before averaging | 81 in 8 | `directed.export_edges` 27, `edge.large_offsets` 24 |
 | the imputation mean from a running sum | 5 in 1 | `directed.export_edges` |
 | the near-flat update (plain §4.1) | 1 in 1 | `unavailable.constant_covariate` |
-| outcomes not scaled by a power of two | 0 | needed only at the edge of the floats (`extras.py`) |
+| outcomes not scaled by a power of two | 0 | needed only at the edge of the floats |
 | scipy's t quantile in place of plain §12.1's | 0 | needed for tails this unit's calls do not reach |
 | `se_log` from a plain quotient | 0 | the same |
 
@@ -417,10 +417,10 @@ Not float-replaceable, and needed: orthogonal factorization in §3.4 (inverting 
 
 ## 12. Published procedures
 
-- **CUPED**: Deng, Xu, Kohavi and Walker (2013). Today's slope weights by `1/n_a`, not by `n_a - 1`; the two agree with equal arms or equal slopes per arm.
+- **CUPED**: Deng, Xu, Kohavi and Walker (2013). 0.1's slope weights by `1/n_a`, not by `n_a - 1`; the two agree with equal arms or equal slopes per arm.
 - **HC2**: MacKinnon and White (1985). **Degrees of freedom**: Bell and McCaffrey (2002), as in Imbens and Kolesár (2016), with a working model of independent, equal variances, here for the weighted fit and stacked over a ratio's two outcomes.
 - **Welch-Satterthwaite**: plain §12.2. **Hotelling's T²**: textbook form, §10.2.
-- **Bounds** 203, 200, 0.20, 0.45, 0.15 of §3.4: the region today's certification campaign covered (`ccl`), not theory.
+- **Bounds** 203, 200, 0.20, 0.45, 0.15 of §3.4: the region 0.1's certification campaign covered (`ccl`), not theory.
 
 ## 13. Result fields
 
@@ -432,7 +432,7 @@ Plain §13 covers every column. This unit fills or empties: `method` (the label)
 
 One unit, `increment/covariates.py`, for the word `covariate` beyond one number. One number, a ratio included, stays the core's (`compare.py`), because looks and compliers use its slope too.
 
-**The word a user needs.** Today's API page can say everything here except `impute-indicator`. The smallest addition is a fourth value: **`covariate_missing="indicator"`**, "keep the units, and let a gap have an effect of its own". It serves one number (which then has two columns and goes to this unit), a list, and a category (a gap is a level). A policy per covariate is not needed: an indicator that marks nobody adds no column, so `"indicator"` and `"refuse"` give the same answer for a column without gaps. What is lost is refusing gaps in one column while marking them in another. For a list or a category, `"zero"` and `"mean"` fill numbers as they do for one; a category under either is a conflict to refuse. `covariate=["pre_revenue", "plan"]` and `covariate="plan"` need no other word: the data say what is a category (text, Boolean, category columns), so "a number stored as a category" is written by casting the column.
+**The word a user needs.** 0.1's API page can say everything here except `impute-indicator`. The smallest addition is a fourth value: **`covariate_missing="indicator"`**, "keep the units, and let a gap have an effect of its own". It serves one number (which then has two columns and goes to this unit), a list, and a category (a gap is a level). A policy per covariate is not needed: an indicator that marks nobody adds no column, so `"indicator"` and `"refuse"` give the same answer for a column without gaps. What is lost is refusing gaps in one column while marking them in another. For a list or a category, `"zero"` and `"mean"` fill numbers as they do for one; a category under either is a conflict to refuse. `covariate=["pre_revenue", "plan"]` and `covariate="plan"` need no other word: the data say what is a category (text, Boolean, category columns), so "a number stored as a category" is written by casting the column.
 
 **What the unit defines**
 
@@ -453,18 +453,18 @@ cut(diff, log, moments) -> Callable[[Test], Row]                # §4.2 from two
 
 A row needs only the two `Estimate`s, so the saved result needs six numbers per cell and no fit: the evidence format (§5.2), its reductions, its layout, the 1,303 lines that write and check it, and the compact cell table disappear with moments files that carry fits. Edits are refused by the file: `spec.write_file` gains a `sha256` of the body's text and `read_file` compares it before using anything (`stale_artifact`); a saved `Summary` goes the same way (§5.3).
 
-**What the core must have for its own one-covariate rows** (asked of `compare.py`, which has `slope`, `adjusted_difference`, `balance_note` and refuses the rest): the per-arm slopes of the log ratio (§3.1 step 4), the ratio's two slopes and its projections (§3.2), the adjusted denominator's precision (§10.1), and a residual variance that takes a slope per arm. `adjusted_difference` gives §3.1 step 3. Its variance forgives a deficit up to the ratio's noise floor where today's refuses past `(4 + √n) eps`; with it every saved value and refusal here stays the same. The bound `B` must stay: the stored moments are rounded already, so an exact covariance does not replace it (of 6,000 made-up ratios close to defect 9's case, today accepts 5,750 and an exact covariance without `B` refuses 3,705 of those).
+**What the core must have for its own one-covariate rows** (asked of `compare.py`, which has `slope`, `adjusted_difference`, `balance_note` and refuses the rest): the per-arm slopes of the log ratio (§3.1 step 4), the ratio's two slopes and its projections (§3.2), the adjusted denominator's precision (§10.1), and a residual variance that takes a slope per arm. `adjusted_difference` gives §3.1 step 3. Its variance forgives a deficit up to the ratio's noise floor where 0.1's refuses past `(4 + √n) eps`; with it every saved value and refusal here stays the same. The bound `B` must stay: the stored moments are rounded already, so an exact covariance does not replace it (of 6,000 made-up ratios close to defect 9's case, 0.1 accepts 5,750 and an exact covariance without `B` refuses 3,705 of those).
 
 **What the contract files lack**
 
-- `cells.REASONS`: `constant_covariate`, `missing_covariate`, `too_many_covariates` (support, degrees of freedom, leverage), `redundant_covariates` (rank), `rare_category` (level support), `lift_beyond_floats`. All but the last are known before a test is cut, and belong with `NEVER_SELECTED`: a failed decision cell stays in its family today.
+- `cells.REASONS`: `constant_covariate`, `missing_covariate`, `too_many_covariates` (support, degrees of freedom, leverage), `redundant_covariates` (rank), `rare_category` (level support), `lift_beyond_floats`. All but the last are known before a test is cut, and belong with `NEVER_SELECTED`: a failed decision cell stays in its family in 0.1.
 - `metrics.COVARIATE_MISSING`: the word `"indicator"`. `words` sends one covariate to the core; with `"indicator"`, or a category in the schema, it must send it here.
 - `Reading.values`: how a missing category reads. Text arrays have no gap; `None` is needed, and `reading.py` must not refuse it under `"indicator"`.
 - `Reading`: the fill of `"mean"` comes from the whole table (§5.1), which `reading.py` does; nothing to add.
 - `Note` details hold numbers and names already: `covariate_imbalance` gets a list of names for several covariates; the fit's numbers go to `Row.extra` (`leverage`, `columns`), not to a warning on every row.
 - `numerics`: nothing. Factorizations come from numpy and scipy.
 
-**Changes from today to decide**
+**Changes from 0.1 to decide**
 
 1. The dof of an adjusted ratio of several covariates in units that do not depend on the numerator's (defect 1). Taking each outcome relative to its own control mean before adding makes it invariant; it changes saved `dof` by a few units and intervals in the third digit.
 2. Gaps filled with the mean, not 0: same estimates; a constant column with gaps then fits (defects 3, 4).
@@ -472,13 +472,13 @@ A row needs only the two `Estimate`s, so the saved result needs six numbers per 
 4. Counts and arm averages on every row (defect 7).
 5. `covariate=["x"]` equals `covariate="x"` (defect 8): one numeric covariate without `"indicator"` always goes to the core.
 6. Absorbing a factor (§3.7) has no call of its own; the page should say that a store or country passed as a covariate treats stores as fixed, and that a level needs 2 units in every arm.
-7. `scalar beside mixed` becomes two metrics with names, as API.md already shows for the unadjusted one.
+7. `scalar beside mixed` becomes two metrics with names, as `docs/api.md` already shows for the unadjusted one.
 
-**Size.** The note's own fit, projections, degrees of freedom, cells and rows take about 550 lines; the unit should take 350 to 400, the core's one-covariate rows about 150, against 5,855 lines today (dataframe half, evidence included).
+**Size.** The note's own fit, projections, degrees of freedom, cells and rows take about 550 lines; the unit should take 350 to 400, the core's one-covariate rows about 150, against 5,855 lines in 0.1 (dataframe half, evidence included).
 
-## 15. Today's known-truth checks
+## 15. Known-truth checks in 0.1
 
-Keys: `tcup` tests/estimation/test_cuped.py · `tlin` tests/estimation/test_cuped_linear.py · `tcmp` tests/estimation/test_cuped_compact.py · `tbm` tests/estimation/test_cuped_paired_bm.py · `tthe` tests/calibration/test_cuped_theta_uncertainty.py · `tcpc` tests/test_cupac.py · `tabc` tests/test_absorption_calibration.py · `ccl` calibration/cuped_linear.py · `cmc` calibration/comparative_cuped.py. None was run by this lane.
+Keys: `tcup` tests/estimation/test_cuped.py · `tlin` tests/estimation/test_cuped_linear.py · `tcmp` tests/estimation/test_cuped_compact.py · `tbm` tests/estimation/test_cuped_paired_bm.py · `tthe` tests/calibration/test_cuped_theta_uncertainty.py · `tcpc` tests/test_cupac.py · `tabc` tests/test_absorption_calibration.py · `ccl` calibration/cuped_linear.py · `cmc` calibration/comparative_cuped.py. None was run for this note.
 
 **Simulated against a known truth**
 
@@ -511,4 +511,4 @@ Keys: `tcup` tests/estimation/test_cuped.py · `tlin` tests/estimation/test_cupe
 | `tcmp:692-760` | joint cells equal per-unit rows, every projection | 1e-10 |
 | `tbm:105-150` | degrees of freedom from dense matrices, unit order and scale | 1e-9 |
 
-The constant-denominator check passes over defect 1: with a constant denominator its part of the sum is 0. A check that the new unit needs and today lacks: the dof of a ratio under a change of the numerator's unit.
+The constant-denominator check passes over defect 1: with a constant denominator its part of the sum is 0. A check that 0.2 needs and 0.1 lacks: the dof of a ratio under a change of the numerator's unit.

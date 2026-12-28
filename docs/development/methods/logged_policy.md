@@ -1,8 +1,8 @@
 # Logged-policy evaluation: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it compares two decision policies offline from decisions logged under one fixed policy, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call of `pilot/cases/logged_policy_old.json.xz` from raw inputs with a script that follows this note only (`pilot/evidence/logged_policy/method/recompute.py` with `notebased.py`; report `pilot/evidence/logged_policy/reports/method.md`). "Ran" below means today's package was run on that exact case; "read" means the code was read and no case reaches it.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it compares two decision policies offline from decisions logged under one fixed policy, written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing every saved call from raw inputs with a script that follows this note only. "Ran" below means 0.1 was run on that exact case; "read" means the code was read and no case reaches it.
 
-**File keys.** Under `increment/`: `est` logged_policy/estimator.py · `tr` logged_policy/trace.py · `pol` logged_policy/policy.py · `rf` logged_policy/_refusals.py · `init` logged_policy/__init__.py · `idn` _identity.py · `tails` estimation/_tails.py · `tq` estimation/_student_t.py · `err` errors.py · `comp` compatibility.py · `sim` simulate/bandit_loggers.py. Documents: `guide` docs/guides/logged-policy.md · `refdoc` docs/reference/causal-methods.md · `cap` docs/reference/capabilities-by-entry-point.md. Today's tests, cited in §15 only: `tcal` tests/logged_policy/test_calibration.py · `test` tests/logged_policy/test_estimator.py · `tadp` tests/calibration/test_logged_policy_adaptive.py · `tess` tests/calibration/test_logged_policy_ess_floor.py.
+**File keys.** In 0.1, under `increment/`: `est` logged_policy/estimator.py · `tr` logged_policy/trace.py · `pol` logged_policy/policy.py · `rf` logged_policy/_refusals.py · `init` logged_policy/__init__.py · `idn` _identity.py · `tails` estimation/_tails.py · `tq` estimation/_student_t.py · `err` errors.py · `comp` compatibility.py · `sim` simulate/bandit_loggers.py. Documents: `guide` docs/guides/logged-policy.md · `refdoc` docs/reference/causal-methods.md · `cap` docs/reference/capabilities-by-entry-point.md. 0.1's tests, cited in §15 only: `tcal` tests/logged_policy/test_calibration.py · `test` tests/logged_policy/test_estimator.py · `tadp` tests/calibration/test_logged_policy_adaptive.py · `tess` tests/calibration/test_logged_policy_ess_floor.py.
 
 **Where the line is drawn.** In scope: the five files of `logged_policy/` (1,576 lines). Described only as far as this feature's results depend on them, because they belong to shared code or another unit: the unit-id text rule (`idn`), the critical value and interval helpers (`tails`, `tq`), the translation of a bad field value into a coded refusal (`err`), and the simulators that make the guide's data (`sim`, the `simulate` unit; §9).
 
@@ -19,7 +19,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 | A trace instance "is always ordered ..., has exactly `horizon` closed rewards per unit" because "the model validator re-checks every structural admission rule" (`tr:399-402`) | `model_copy(update=...)` skips the validator; such a copy reaches the estimator and fails there with NumPy's `ValueError` (§6) | ran: saved `state.trace_saved_and_read_back.copy_with_shorter_horizon`, `.copy_with_fewer_records` |
 | NumPy "bool, integer, half and single float, datetime, timedelta and void scalars normalize to Python values" in a context (`pol:58-60`) | Every NumPy scalar whose `.item()` is not a NumPy scalar is replaced by that item and judged again: NumPy text becomes text, a complex scalar becomes a Python `complex` and is refused under that name | ran: saved `refuse.declarations.context.numpy_scalars`, `.numpy_complex` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran on today's package):
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran on 0.1):
 
 1. **A logger that always plays one action cannot be admitted.** First row of the table above.
 2. **The same missing reward gets two codes by column type.** `None` in an object column or a polars null is `open_reward`; in a pandas float column it arrives as NaN and is `reward_nonfinite` (saved `refuse.columns.cells.reward_none_object`, `.reward_none_float_column`).
@@ -65,7 +65,7 @@ Twelve fields, read in this order (`tr:155-166`). A record may be given as a map
 | `reward_observation_boundary` | time | required | `tr:165` |
 | `reward` | number or null | default null ("still open") | `tr:166` |
 
-Any other field name is a fault (§7.3). Today the fields are read by pydantic in its lax mode; what each kind accepts was run (probe `probes/coercion.py`, saved `directed.lax_field_values`, `refuse.declarations.record`, `threshold.boundary_time`):
+Any other field name is a fault (§7.3). In 0.1 the fields are read by pydantic in its lax mode; what each kind accepts was run (saved `directed.lax_field_values`, `refuse.declarations.record`, `threshold.boundary_time`):
 
 | Kind | Accepted and how it is stored | Fault (§7.3) |
 |---|---|---|
@@ -472,11 +472,11 @@ Shared code; stated for the cases this feature reaches (`nu = n-1 >= 19`, `0 < t
    - start at `v = log z + 0.5` inside `[log z - 8U*max(1, |log z|), min(lead + 8U*max(1, |lead|), log(largest float))]`; with `target = log(tail)` and the bounds `lo, hi` at `v`, at each step set the bracket's upper end to `v` when `hi < target - U|target|`, else its lower end to `v` when `lo > target + U|target|`, else cut both ends to `v +- radius` (`radius = (max(target - lo, hi - target) + U|target|) / slope_floor`, `slope_floor = nu * exp(-softplus(log nu - 2*lower))` at the lower end before this step); stop when the bracket is narrower than `max(8U*max(1, |v|), 4*(hi - lo + 2U|target|)/slope_floor)` and return `E(midpoint)`; else take the Newton step from the midpoint of the bounds, or bisect when it leaves the bracket or moves less than one unit in the last place; at most 128 steps.
    - Its own tolerance is therefore about `8 * 2^-53 * |log t|` on `log t`, a few units in the last place of `t`.
 
-Which branch, measured on today's function for `nu` from 19 to 999: step 2 for every normal `alpha`; for subnormal `alpha`, step 4 at `nu <= 39`, step 4 or 5 depending on `alpha` at 40 and 41, and step 5 at 45 and above. Saved calls reach step 4 at `nu = 23` and step 5 at `nu = 63, 127, 128, 199` (`directed.subnormal_alpha`, `option.alpha.accepted.1e-323`), so both forms of `lnB` are checked.
+Which branch, measured on 0.1's function for `nu` from 19 to 999: step 2 for every normal `alpha`; for subnormal `alpha`, step 4 at `nu <= 39`, step 4 or 5 depending on `alpha` at 40 and 41, and step 5 at 45 and above. Saved calls reach step 4 at `nu = 23` and step 5 at `nu = 63, 127, 128, 199` (`directed.subnormal_alpha`, `option.alpha.accepted.1e-323`), so both forms of `lnB` are checked.
 
 ### 12.3 The exact mean
 
-§2.6 needs only that the sum of `2T` floats and the division by `T` are done in exact rational arithmetic and rounded once, to nearest even. Today's code keeps one integer numerator at a common power-of-two exponent (`est:230-243`); rational arithmetic gives the same bits (checked on every saved call).
+§2.6 needs only that the sum of `2T` floats and the division by `T` are done in exact rational arithmetic and rounded once, to nearest even. 0.1's code keeps one integer numerator at a common power-of-two exponent (`est:230-243`); rational arithmetic gives the same bits (checked on every saved call).
 
 ## 13. Result fields
 
@@ -534,18 +534,18 @@ Trace                     frozen; built only by the two readers (§1.5, §1.7)
 | `__init__.py` | the public names, following `docs/api.md` | 30 |
 | **Total** | | **about 740** |
 
-The estimate is anchored: the recomputation module (`notebased.py`) reproduces every compared field in 842 statements: 153 for the field kinds of §1.1 written out by hand (today pydantic does them), 153 for the sums and the t quantile (shared, below), 151 for the estimator, 333 for contexts, policies and admission, and the rest for refusals, constants and imports. The line counts above are a judgement from those, not a measurement. Today's five files hold 570 statements in 1,576 lines, so the code that computes is already small; the lines that go are text and plumbing, not arithmetic.
+The estimate is anchored: the script of the proof reproduces every compared field in 842 statements: 153 for the field kinds of §1.1 written out by hand (in 0.1 pydantic does them), 153 for the sums and the t quantile (shared, below), 151 for the estimator, 333 for contexts, policies and admission, and the rest for refusals, constants and imports. The line counts above are a judgement from those, not a measurement. 0.1's five files hold 570 statements in 1,576 lines, so the code that computes is already small; the lines that go are text and plumbing, not arithmetic.
 
 **What the core (`increment/*.py`) offers and what this feature would ask of it.**
 
-- `increment/errors.py`: four refusal classes with `code, field, value, allowed, route, reason`. §7.1's Kind column maps onto them (argument: `InvalidArgument`; data: `InvalidData`; unsupported: `Unsupported`; range: `OutOfRange`). *Ask:* today's refusals carry several named values (the record's unit and decision, per-decision diagnostics); the core has one `value`. Either a mapping is accepted as `value`, or the class gains a context mapping.
-- `check_alpha` accepts any real number in `[1e-6, 0.5]`. Today this feature accepts only a float, anywhere in `(0, 1)`. *Ask:* a ruling. Under the core's range a user loses intervals at `alpha` below `1e-6` or above `0.5` (saved: `option.alpha.accepted.1e-12`, `.1e-300`, `.1e-323`, `.0.999999`, `.below_one`, `missing.unrepresentable.*_small_alpha`, `directed.subnormal_alpha`, `directed.alpha_ends.below_one`) and gains integer and `Decimal` alphas; steps 3 to 5 of §12.2 are then never needed.
+- `increment/errors.py`: four refusal classes with `code, field, value, allowed, route, reason`. §7.1's Kind column maps onto them (argument: `InvalidArgument`; data: `InvalidData`; unsupported: `Unsupported`; range: `OutOfRange`). *Ask:* 0.1's refusals carry several named values (the record's unit and decision, per-decision diagnostics); the core has one `value`. Either a mapping is accepted as `value`, or the class gains a context mapping.
+- `check_alpha` accepts any real number in `[1e-6, 0.5]`. In 0.1 this feature accepts only a float, anywhere in `(0, 1)`. *Ask:* a ruling. Under the core's range a user loses intervals at `alpha` below `1e-6` or above `0.5` (saved: `option.alpha.accepted.1e-12`, `.1e-300`, `.1e-323`, `.0.999999`, `.below_one`, `missing.unrepresentable.*_small_alpha`, `directed.subnormal_alpha`, `directed.alpha_ends.below_one`) and gains integer and `Decimal` alphas; steps 3 to 5 of §12.2 are then never needed.
 - The t quantile by the survival side: `increment/switchback/numeric.py:90` has steps 1 and 2 of §12.2 inside another unit. *Ask:* move it to the core (shared-to-be); this unit must not import the switchback folder.
-- `increment/frame.py` reads a dataframe through narwhals for arm-against-control analysis; its reader `_read` is private. *Ask:* a public "any eager frame to named rows" reader and the unit-id text rule of §1.7 step 3, which today's package shares between sources (`idn`); until then both are private to `read.py` and named shared-to-be.
+- `increment/frame.py` reads a dataframe through narwhals for arm-against-control analysis; its reader `_read` is private. *Ask:* a public "any eager frame to named rows" reader and the unit-id text rule of §1.7 step 3, which 0.1 shares between sources (`idn`); until then both are private to `read.py` and named shared-to-be.
 - `increment/estimate.py` and `increment/result.py` describe a treatment arm against control (`n_control`, `lift`, ...). This feature's result has no arms and has per-decision tuples; it keeps its own result type and could reuse `Interval`.
 - The pairwise sum is NumPy's; nothing to ask. By §11.3, once the engineering standard's operating range applies, the exact mean, the scaled squares and the deep-tail quantile can go; the centring and the weights relative to their maximum stay.
 
-**Where today's 1,576 lines go** (line ranges, rounded; categories overlap at the edges):
+**Where 0.1's 1,576 lines go** (line ranges, rounded; categories overlap at the edges):
 
 | Lines | What | Essential to the method? |
 |---|---|---|
@@ -556,7 +556,7 @@ The estimate is anchored: the recomputation module (`notebased.py`) reproduces e
 | ~310 | the estimator (`est:82-404`) | yes; about a third is comments on the numerical care of §11 |
 | ~130 | module docstrings, imports, exports, type aliases | no |
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 Recipe rule 12 asks for them. All compare the estimate or its interval with `true_policy_value` (`sim:119-146`), the closed-form value of a context-only policy under the simulator's two-state Markov chain; the simulator is the `simulate` unit's.
 

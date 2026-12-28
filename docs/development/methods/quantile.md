@@ -1,8 +1,8 @@
 # Comparing arms at a quantile: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a metric is a quantile of the outcome over units, such as the 0.9 quantile of latency; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by a script that follows only this note, replays every call of `pilot/cases/quantile_old.json.xz` from raw inputs with stand-ins for every `increment` name, and compares every recorded field: 99 calls, 263 result rows, 6,840 floats, none off by more than 7.4e-16 relative (that one is a planning answer; every sampling number of a readout is bit-identical). "Ran" names the saved call that shows a rule; "read, not run" says no saved call does.
+What 0.1 (tag `answer-key-2026-12-25`) computes when a metric is a quantile of the outcome over units, such as the 0.9 quantile of latency; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by a script that follows only this note, replays every saved call from raw inputs with stand-ins for every `increment` name, and compares every recorded field: 99 calls, 263 result rows, 6,840 floats, none off by more than 7.4e-16 relative (that one is a planning answer; every sampling number of a readout is bit-identical). "Ran" names the saved call that shows a rule; "read, not run" says no saved call does.
 
-**File keys.** Under `increment/`: `q` estimation/quantile.py · `cert` estimation/_certified.py · `inf` estimation/inference.py · `fh` estimation/_fixed_horizon.py · `tails` estimation/_tails.py · `var` estimation/variance.py · `res` estimation/results.py · `eng` estimation/engine.py · `rref` estimation/_readout_refusals.py · `ac` estimation/arm_contract.py · `fcr` estimation/_fcr_reinterval.py · `pas` readouts/_passes.py · `mrow` readouts/_metric_rows.py · `rnd` readouts/_randomized.py · `com` readouts/_common.py · `ms` _metric_specs.py · `fv` _frame_validation.py · `fm` _frame_moments.py · `fr` frame.py · `src` sources.py · `req` _readout_request.py · `run` _runnability.py · `seq` sequential_state.py · `sem` semantics/models.py · `bre` breakout/estimates.py · `pb` _planning_baseline.py · `bld` query/builders.py · `ard` query/artifact_reader.py · `nat` query/native_source.py. Documents and tests: `gq` docs/guides/quantile-metrics.md · `lim` docs/limitations.md · `trec` tests/estimation/test_quantile_recovery.py · `tq` tests/estimation/test_quantile.py · `tora` tests/oracles/test_quantile_oracle.py · `tpow` tests/power/test_quantile_power_recovery.py · `tcore` tests/power/test_core.py
+**File keys.** In 0.1, under `increment/`: `q` estimation/quantile.py · `cert` estimation/_certified.py · `inf` estimation/inference.py · `fh` estimation/_fixed_horizon.py · `tails` estimation/_tails.py · `var` estimation/variance.py · `res` estimation/results.py · `eng` estimation/engine.py · `rref` estimation/_readout_refusals.py · `ac` estimation/arm_contract.py · `fcr` estimation/_fcr_reinterval.py · `pas` readouts/_passes.py · `mrow` readouts/_metric_rows.py · `rnd` readouts/_randomized.py · `com` readouts/_common.py · `ms` _metric_specs.py · `fv` _frame_validation.py · `fm` _frame_moments.py · `fr` frame.py · `src` sources.py · `req` _readout_request.py · `run` _runnability.py · `seq` sequential_state.py · `sem` semantics/models.py · `bre` breakout/estimates.py · `pb` _planning_baseline.py · `bld` query/builders.py · `ard` query/artifact_reader.py · `nat` query/native_source.py. Documents and tests: `gq` docs/guides/quantile-metrics.md · `lim` docs/limitations.md · `trec` tests/estimation/test_quantile_recovery.py · `tq` tests/estimation/test_quantile.py · `tora` tests/oracles/test_quantile_oracle.py · `tpow` tests/power/test_quantile_power_recovery.py · `tcore` tests/power/test_core.py
 
 **Where the line is drawn.** In scope: the per-unit values, the interval, the p-value, the row, and what is refused. Owned elsewhere and only cited: reading a table, missing values, the near-flat update (`docs/development/methods/plain.md`, here "plain"); roles, levels, families, verdict (`docs/development/methods/decisions.md`, "decisions"); sample size, power and smallest effect (`docs/development/methods/planning.md` §3.4, "planning"); the posterior (unit `bayes`); warehouse collection.
 
@@ -22,7 +22,7 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when a
 | "Increment reports `n`, `q`, `level`, and the required `n_min`" (`gq:79`) | In a readout the error's own context has `metric`, `arm`, `error` (prose); the numbers are only on the hidden cause | ran: `option.quantile.feasibility_floor` |
 | "sampling floor … twenty for a quantile" (`lim:97`, `lim:178`) | A floor of planning only. A readout of six units per arm gives a median | ran: `option.quantile.feasibility_floor` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first twelve were found by the reference lane, whose report describes them.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first twelve were found when the calls were saved.
 
 1. A saved baseline without its `metric_type` comes back as a plain mean's (`state.baseline.edited_file`).
 2. A window works through definitions and refuses through the artifact made from them.
@@ -72,7 +72,7 @@ Ranks `(A, B)` at level `α` (`q:308-339`), 1-based, the comparison `<=` exact:
 
 - `A` is the largest rank with `P(Bin(n, q) <= A-1) <= t`;
 - `B = n - K + 1`, with `K` the largest with `P(Bin(n, q) >= n-K+1) <= t`. The second tail is read with `q` itself, not with a rounded `1-q`.
-- `A < 1` or `K < 1`: there is no bracket. `B <= A` is checked today and cannot happen: the two tails would sum past `α`.
+- `A < 1` or `K < 1`: there is no bracket. `B <= A` is checked in 0.1 and cannot happen: the two tails would sum past `α`.
 
 `low = y_A`, `high = y_B`. **Tied** means that two equal values lie at neighbouring ranks within `A..B` (`q:480-502`). The smallest `n` with a bracket: `n_min`, the smallest `n` with `max(q, 1-q)^n <= t` (`q:273-292`). At `α = 0.05`: 6 for the median, 36 for 0.1 and 0.9, 368 for 0.01 and 0.99.
 
@@ -231,7 +231,7 @@ A row whose reported width is not the classical one says so in `note` (`q:102-11
 
 Each step was replaced by plain floats, one at a time, over all 99 calls.
 
-| Step | Today | Plain floats | Largest effect on saved values |
+| Step | 0.1 | Plain floats | Largest effect on saved values |
 |---|---|---|---|
 | binomial tails | enclosed in rational bounds, exact sum when undecided (`q:147-270`, `cert:299`) | SciPy `bdtr`, `bdtrc` | 1 call: the guide's p-value by 1.0e-12 (n = 1,012 and 988); no rank, no tie at a level |
 | ranks | seeded by the inverse, then checked against the tail | the inverse alone (`binom.ppf`) | **wrong**: ranks off at exact ties (`directed.alpha_at_a_binomial_tail`, `directed.level_of_its_own_p_value`); at tails of 1e-271 and 1e-300 nonsense (p 0.0011 for 2e-271) |
@@ -288,23 +288,23 @@ solve(...)                     planning §3.4, §2.2
 | `check`, `needs` | §7 | 35 |
 | `solve`, `baseline` | planning §3.4 | 200 (planning's estimate) |
 
-About **230 lines** without sizing. The proof script's rules for the same parts are 424 lines with their exact-arithmetic and "plain float" switches. Today: `estimation/quantile.py` 930, about 115 of `_certified.py` used for it, and refusals named in 21 files.
+About **230 lines** without sizing. The proof script's rules for the same parts are 424 lines with their exact-arithmetic and "plain float" switches. 0.1: `estimation/quantile.py` 930, about 115 of `_certified.py` used for it, and refusals named in 21 files.
 
 **Drop the certified logarithms.** `docs/development/core.md` settles "`quantile` needs exact bounds on a logarithm" as a function in `numerics.py`. It is no longer needed: with SciPy's tails no saved rank, tie, selection or verdict changes (§11). Done: that row is gone, and §11 here is the evidence.
 
 **What the core lacks, by name**
 
-1. `cells.REASONS` has no words for this unit's three refusals. Proposed: `too_few_for_quantile` ("too few units to bound this quantile at this level"), `nonpositive_quantile` ("the quantile, or the lower end of its bounds, is zero or below"), and today's `zero_variance` for no spread. The first two must stay **out of** `NEVER_SELECTED`: a family then refuses for an incomplete member, as today. `unreliable_lift` speaks of "an arm's mean"; say "an arm's value".
+1. `cells.REASONS` has no words for this unit's three refusals. Proposed: `too_few_for_quantile` ("too few units to bound this quantile at this level"), `nonpositive_quantile` ("the quantile, or the lower end of its bounds, is zero or below"), and 0.1's `zero_variance` for no spread. The first two must stay **out of** `NEVER_SELECTED`: a family then refuses for an incomplete member, as in 0.1. `unreliable_lift` speaks of "an arm's mean"; say "an arm's value".
 2. **`Cell.reason` cannot carry them**: it is for reasons that counts alone settle for every cut, and `too_few_for_quantile` depends on `test.level`. It must come from `cut`.
 3. **`plan._cut_again` gives a withheld row a p-value.** It copies the first cut's `p_value` onto whatever the second cut returns. When the guard withholds a selected quantile at `f`, the row reads `reason="unreliable_lift"`, `selected=None` and `p_value=0.001` (I ran `settle` on such a cell). Copy it only onto a row with an effect. No other unit's second cut can lose its effect, so only this one shows it.
-4. `Metric` takes `prior` for a mean, and `metrics.KINDS["quantile"]` has no such option; `docs/api.md` allows `name, role, better, missing` only. Today a prior on a quantile works on five ways in. It costs nothing: `bayes.add` reads the row's own point and error. **Needs a ruling**: add the option, or list the loss.
+4. `Metric` takes `prior` for a mean, and `metrics.KINDS["quantile"]` has no such option; `docs/api.md` allows `name, role, better, missing` only. In 0.1 a prior on a quantile works on five ways in. It costs nothing: `bayes.add` reads the row's own point and error. **Needs a ruling**: add the option, or list the loss.
 5. `_units.FUNCTIONS["solve"]` is `None`; `planning.Baseline` has no place for a pilot's values (planning §14, points 1 and 2).
 
 Present and sufficient: `Reading.values(metric, None)`, `Units.arm`, `numerics.lift_interval` and `near_flat` with infinite degrees of freedom, `Row.extra`, `Cell.notes`, `reading._check_summed`, `spec._check_clusters`. `Units.arm` holds labels as objects; comparing them once per arm is this unit's only pass over all rows besides the sort.
 
-**The row.** `method="order_statistic"`, `scale="lift"`, `df=None`, `diff=None`; `control` and `treatment` are the arms' quantiles (**new**: null today; needs a ruling, and I recommend it); `extra={"widened": R}`, null when classical, since it changes with the cut and a `Note` may not.
+**The row.** `method="order_statistic"`, `scale="lift"`, `df=None`, `diff=None`; `control` and `treatment` are the arms' quantiles (**new**: null in 0.1; needs a ruling, and I recommend it); `extra={"widened": R}`, null when classical, since it changes with the cut and a `Note` may not.
 
-**Differences from today to list**
+**Differences from 0.1 to list**
 
 - An arm that is too small, not positive or without spread costs its own rows, not the run (defects 14, 15); `docs/api.md` rules that thin data never raises. As a member of a family without segments it still refuses the call, like any member with no p-value.
 - p-values are exact, up to 9e-14 lower, and a tie with the level is selected (defect 13).
@@ -312,9 +312,9 @@ Present and sufficient: `Reading.values(metric, None)`, `Units.arm`, `numerics.l
 - One refusal, one code: `unsupported` with `field` naming the option, on every way in (defects 2 to 5, 9).
 - A withheld row keeps its counts (16). The prose of `note` becomes a number.
 
-**Not carried:** quantiles with `days=` (definitions only today; the API's quantile has no such option), and `quantile_p_value` as a second name of the p-value.
+**Not carried:** quantiles with `days=` (definitions only in 0.1; the API's quantile has no such option), and `quantile_p_value` as a second name of the p-value.
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |
 |---|---|
@@ -331,4 +331,4 @@ Present and sufficient: `Reading.values(metric, None)`, `Units.arm`, `numerics.l
 | `tpow:98`, `tpow:120` (slow); `tpow:140` smoke | the planned power against the share of simulated experiments that detect |
 | `tcore:5735` | planning and readout give the same error at the pilot's own size |
 
-Nothing today checks the two-arm error rate on continuous data, for extreme quantiles, or for arms of unequal size. The new unit should: simulate both arms from one log-normal at n just above `n_min`, at 0.5 and 0.99, and with 1:9 arms.
+Nothing in 0.1 checks the two-arm error rate on continuous data, for extreme quantiles, or for arms of unequal size. A test in 0.2 should: simulate both arms from one log-normal at n just above `n_min`, at 0.5 and 0.99, and with 1:9 arms.

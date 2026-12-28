@@ -1,10 +1,10 @@
 # Planning before launch: the method
 
-What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when it finds a sample size, a power or a smallest detectable effect by formula, and when it reads a baseline from a pilot; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls of `pilot/cases/planning_old.json.xz` from raw inputs with a script that follows this note only and never imports today's package (`pilot/evidence/planning/method/recompute.py` with `plan.py`, `pilot.py`, `quantiles.py`, `numerics.py`, `model.py`; report `pilot/evidence/planning/reports/method.md`). "Ran" means today's package was run on that case; "read" means it was not. `plain §n` is `docs/development/methods/plain.md`.
+What 0.1 (tag `answer-key-2026-12-25`) computes when it finds a sample size, a power or a smallest detectable effect by formula, and when it reads a baseline from a pilot; written so that it can be implemented without reading that code. Every rule cites `file:line`. The rules were checked by recomputing the saved calls from raw inputs with a script that follows this note only. "Ran" means 0.1 was run on that case; "read" means it was not. `plain §n` is `docs/development/methods/plain.md`.
 
-**File keys.** Under `increment/`: `core` power/core.py · `nt` power/_noncentral_t.py · `sh` power/_shared.py · `srch` power/_search.py · `cur` power/curve.py · `pb` _planning_baseline.py · `ac` estimation/arm_contract.py · `comp` compatibility.py · `route` estimation/conversion_route.py · `bin` power/_binomial.py · `quant` estimation/quantile.py · `cup` estimation/cuped/scalar.py · `tails` estimation/_tails.py · `trig` _trigger_integrity.py · `pub` query/artifact_publish.py · `lit` _literals.py. Documents: `gpa` docs/guides/power-analysis.md · `rpm` docs/reference/planning-methods.md. Tests: `tcal` tests/power/test_calibration.py · `tclu` tests/power/test_cluster_design_effect.py · `tabk` tests/power/test_absorption_knob.py · `tqpr` tests/power/test_quantile_power_recovery.py · `tcor` tests/power/test_core.py · `tpb` tests/test_analysis_planning_baseline.py.
+**File keys.** In 0.1, under `increment/`: `core` power/core.py · `nt` power/_noncentral_t.py · `sh` power/_shared.py · `srch` power/_search.py · `cur` power/curve.py · `pb` _planning_baseline.py · `ac` estimation/arm_contract.py · `comp` compatibility.py · `route` estimation/conversion_route.py · `bin` power/_binomial.py · `quant` estimation/quantile.py · `cup` estimation/cuped/scalar.py · `tails` estimation/_tails.py · `trig` _trigger_integrity.py · `pub` query/artifact_publish.py · `lit` _literals.py. Documents: `gpa` docs/guides/power-analysis.md · `rpm` docs/reference/planning-methods.md. Tests: `tcal` tests/power/test_calibration.py · `tclu` tests/power/test_cluster_design_effect.py · `tabk` tests/power/test_absorption_knob.py · `tqpr` tests/power/test_quantile_power_recovery.py · `tcor` tests/power/test_core.py · `tpb` tests/test_analysis_planning_baseline.py.
 
-**Where the line is drawn.** In scope: a mean, a ratio, and a rate planned by the closed form; roles and levels; clusters, triggers, uptake, CUPED and absorbed factors as fields of a baseline; curves; baselines read from a pilot. Also written down and proved here, because today's code for them sits in this unit's file: quantile sizing with its search grid (§3.4) and Cochran's Q power (§3.5). Belonging to other units: a rate whose decision is enumerated over counts (`conversion-exact`; this note gives the rule that sends a plan there, §3.3), sequential plans (`sequential`), switchbacks (`switchback-planning`), segment contrasts (`heterogeneity`), and how a frame or a warehouse is read (plain §1, `warehouse`).
+**Where the line is drawn.** In scope: a mean, a ratio, and a rate planned by the closed form; roles and levels; clusters, triggers, uptake, CUPED and absorbed factors as fields of a baseline; curves; baselines read from a pilot. Also written down and proved here, because 0.1's code for them sits in this unit's file: quantile sizing with its search grid (§3.4) and Cochran's Q power (§3.5). Belonging to other units: a rate whose decision is enumerated over counts (`conversion-exact`; this note gives the rule that sends a plan there, §3.3), sequential plans (`sequential`), switchbacks (`switchback-planning`), segment contrasts (`heterogeneity`), and how a frame or a warehouse is read (plain §1, `warehouse`).
 
 **Notation.** `v` effective variance per unit, `m0` control mean, `c` compliance, `q` trigger rate, `a` treatment share; `n_t`, `n_c` assigned units; `N_t`, `N_c` analysed units; `L` a supplied lift, `L0` the null lift; `θ` a log ratio; `d` a signed log distance from the null; `S²` the variance of the log ratio. `Φ`, `z(p)` the Normal distribution and its upper-tail quantile, `T(p, ν)` the Student one (plain §12.1). `down(x/k)` is the largest float not above the exact quotient. `dec(x)` is the exact value of a float's shortest decimal text, so `dec(0.1)` is 1/10. `LMAX = ln(1.797e308)`. "Two-sided", "greater", "less" are the three sides.
 
@@ -15,10 +15,10 @@ What today's package (`increment/`, tag `answer-key-2026-12-25`) computes when i
 | "A sensitivity-only CUPED result earns no credit for an unadjusted decision" (`gpa:240-241`) | True of a procedure the user builds. A baseline **read from a pilot** takes the credit from a sensitivity method too (`pb:216-218`), and the procedure the solvers then choose turns CUPED into the decision (`sh:134-147`) | ran: `directed.pilot_cuped_fit`: 236 per arm by default, 605 when CUPED is declared as a sensitivity |
 | Every conversion and retention variance is raised to its 80% upper bound, "so a small pilot plans for more variance than it measured" (`rpm:64-69`) | It is raised, but a rate planned from its counts never reads the variance, so the allowance has no effect there | ran: `combination.conversion_counts.declared_variance_is_not_read` |
 | An artifact published without `trigger_population` and `assignment_counts` refuses (`rpm:45-47`) | Leaving out `trigger_population` alone does not refuse: publishing the trigger measure statistics adds it back (`pub:443-452`) | ran: `ingress.trigger.artifact_without:trigger_population` |
-| The noncentral-t series omits at most 2^-53 of the tail (`nt:612-613`) | True of the terms it leaves out, not of the value: the incomplete-beta routine under it is off by 1e-12 at 3e5 degrees of freedom, 1.6e-11 at 6e6 and 9e-11 at 1e7. The integral branch is not | ran: `tkern.py`, 1,500 random requests |
+| The noncentral-t series omits at most 2^-53 of the tail (`nt:612-613`) | True of the terms it leaves out, not of the value: the incomplete-beta routine under it is off by 1e-12 at 3e5 degrees of freedom, 1.6e-11 at 6e6 and 9e-11 at 1e7. The integral branch is not | ran: 1,500 random requests |
 | `cuped_rho` is an absolute correlation (`core:480-482`) | Any value in (-1, 1) is accepted and the sign is ignored | ran: `options.baseline_cuped_rho` |
 
-**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first changes answers by a factor; it is known (`p1gc`, repair P01) and still in today's package. When it is fixed there, the difference is listed for the comparison.
+**Behaviour that looks like a defect** (reproduced, not fixed; each ran). The first changes answers by a factor; it was known and is still in 0.1.
 
 1. **A pilot metric with CUPED only as a sensitivity method is sized as if CUPED were the decision** (first row above). The experiment is 2.6 times too small for the test it will run.
 2. A pilot's uncertainty is dropped for rates planned from counts (second row above).
@@ -309,7 +309,7 @@ From other units' solvers, saved here once: `power.binomial_arm_ceiling_exceeded
 
 Solver order (`core:4504-4542`, `core:4809-4831`): default procedure from the baseline · procedure type · its own fields · relative decision · several covariates · baseline fields · quantile baseline under another kind · CUPED with `finite_sample` · §7.4's unsupported pairs (trigger with sequential, percentile caps, baseline fields, cluster pairs, sequential pairs, quantile pairs) · quantile side · `finite_sample` · design · looks · baseline and null rate · **size** · **lift** (finite, above -1, rate) · side and null · clusters. A curve checks: one of lift and target · procedures and looks · design · sizes · `units_per_week` · `max_workers` · lifts or targets are not empty · then row by row. Ran: `directed.two_faults`, 19 pairs.
 
-Uncoded today (class only): a mapping or `None` as baseline without a procedure (`AttributeError`); a number or `SummaryStats` as baseline, a number or text as design, malformed JSON, a fractional `comparisons` (`ValidationError`); a lift that is text, `None`, a list or a `Decimal`, `comparisons` as text (`TypeError`); sizes past the float range (`OverflowError`); `to_frame("numpy")` (`ValueError`).
+Uncoded in 0.1 (class only): a mapping or `None` as baseline without a procedure (`AttributeError`); a number or `SummaryStats` as baseline, a number or text as design, malformed JSON, a fractional `comparisons` (`ValidationError`); a lift that is text, `None`, a list or a `Decimal`, `comparisons` as text (`TypeError`); sizes past the float range (`OverflowError`); `to_frame("numpy")` (`ValueError`).
 
 ## 8. Missing data
 
@@ -354,7 +354,7 @@ Each step was replaced by its plain form, one at a time, over every recomputed c
 
 ### 12.1 Noncentral-t tail
 
-`T' = (Z + λ)/W`, `W = √(χ²_ν/ν)`. With `u = ln W`: `P(T' > t) = ∫ f(u)·Φ(λ - t·e^u) du`, `ln f = k - (ν/2)(e^{2u} - 1 - 2u)`, `k = ½ ln(ν/π) - [lnΓ(ν/2) - (ν/2 - ½)ln(ν/2) + ν/2 - ½ ln 2π]` (Stirling's series for the bracket from `ν/2 = 10`; the series of `e^x - 1 - x` below ½). The integrand is log-concave: find its top, go out on each side to `e^-50` of it, and sum 4,000 equal steps. For `λ > t` compute the chance of missing and subtract. A hundred lines; every saved clustered power reproduces to 1.7e-13 or better, against 752 lines today (panels, a series by Gil, Segura and Temme (2023), fallbacks). `scipy.stats.nct` agrees to 4e-10 or better over 4,000 random plans with power above 1e-5 (`nctscan.py`) and is enough at the engineering standard's 1e-9.
+`T' = (Z + λ)/W`, `W = √(χ²_ν/ν)`. With `u = ln W`: `P(T' > t) = ∫ f(u)·Φ(λ - t·e^u) du`, `ln f = k - (ν/2)(e^{2u} - 1 - 2u)`, `k = ½ ln(ν/π) - [lnΓ(ν/2) - (ν/2 - ½)ln(ν/2) + ν/2 - ½ ln 2π]` (Stirling's series for the bracket from `ν/2 = 10`; the series of `e^x - 1 - x` below ½). The integrand is log-concave: find its top, go out on each side to `e^-50` of it, and sum 4,000 equal steps. For `λ > t` compute the chance of missing and subtract. A hundred lines; every saved clustered power reproduces to 1.7e-13 or better, against 752 lines in 0.1 (panels, a series by Gil, Segura and Temme (2023), fallbacks). `scipy.stats.nct` agrees to 4e-10 or better over 4,000 random plans with power above 1e-5 and is enough at the engineering standard's 1e-9.
 
 ### 12.2 The rest
 
@@ -416,7 +416,7 @@ Plan       n_control, n_treatment, n_total, lift, power, alpha, alternative;
 | the role's test, dispatch | §4.1, §4.2, §7.5 | 110 |
 | in `numerics.py`: noncentral t | §12.1 | 10 with SciPy's, 100 without |
 
-About **870 lines** (the proof script's parts, plus docstrings) against 7,446 today, without the quantile (200, to the quantile unit) and the enumeration. Of today's `core`, about 2,260 lines are other units' searches; docstrings, comments and blank lines outside those are 1,500 across the unit; the noncentral t is 752; curves (450) become a loop over `incr.power`.
+About **870 lines** (the proof script's parts, plus docstrings) against 7,446 in 0.1, without the quantile (200, to the quantile unit) and the enumeration. Of 0.1's `core`, about 2,260 lines are other units' searches; docstrings, comments and blank lines outside those are 1,500 across the unit; the noncentral t is 752; curves (450) become a loop over `incr.power`.
 
 **From the core** (`docs/development/core.md`): `Test` (level, side, null); `numerics` (the t quantile, `down`, exact sums); `compare.py`'s covariate slope and its small-counts rule; `reading`'s `Reading`; `errors`.
 
@@ -432,8 +432,8 @@ About **870 lines** (the proof script's parts, plus docstrings) against 7,446 to
 **Where `docs/development/core.md` and `docs/api.md` do not fit**
 
 - `docs/development/core.md` gives `planning.py` "the solvers' search" and no owner for `Baseline` and `Plan`. They belong here; `Baseline` must not sit in `design.py`, since `solve` units extend it.
-- `Plan.lift` is an absolute lift; today's `mde_relative` is relative to the null. The new value is `A(m)` of §2.3 and the comparison converts. This also removes step 6's puzzle from the user's sight.
-- `docs/api.md` sizes by `n_control`; today derives **control from treatment**, rounding up. Equal shares agree. With unequal shares `n_control=25_000` and today's rule differ by a unit; accept `n_treatment=` too, and size by treatment as today until the comparison ends.
+- `Plan.lift` is an absolute lift; 0.1's `mde_relative` is relative to the null. The new value is `A(m)` of §2.3 and the comparison converts. This also removes step 6's puzzle from the user's sight.
+- `docs/api.md` sizes by `n_control`; 0.1 derives **control from treatment**, rounding up. Equal shares agree. With unequal shares `n_control=25_000` and 0.1's rule differ by a unit; accept `n_treatment=` too, and size by treatment as in 0.1 until the comparison ends.
 - `Baseline.mean(mean, sd, rho=)` has no place for uptake, an eligible share, an absorbed factor or clusters. Proposed keywords: `uptake=`, `eligible=`, `absorbed=`, `cluster=incr.Clusters(size, icc, cv, taking_part)`, or only through `from_data` with a `design`; **needs a ruling**.
 - `from_data(df, metric)` needs `control=` or `design=` to know the control arm; "a table of past users" with no arm is the plain case and has none.
 - Reasons stay the five of §6; `Plan.reason` names one and `lift` is null.
@@ -442,7 +442,7 @@ About **870 lines** (the proof script's parts, plus docstrings) against 7,446 to
 
 **Fix after the comparison ends:** defect 1 first (credit only the decision's covariate; the API has one covariate per metric, so it disappears if `from_data` ignores sensitivities), then 2, 3 and 4.
 
-## 15. Today's known-truth checks (read, not run)
+## 15. Known-truth checks in 0.1 (read, not run)
 
 | Check | What it knows independently |
 |---|---|
