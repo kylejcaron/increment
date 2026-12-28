@@ -1,6 +1,4 @@
-"""Run the protocol corpus against an installed wheel outside the checkout."""
-
-from __future__ import annotations
+"""Run the protocol's vectors against an installed wheel, outside the checkout."""
 
 import inspect
 import json
@@ -9,28 +7,45 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-from increment import assignment, errors
+import increment as incr
+
+# A refusal of the protocol, by the code and the field of Python's. A faulty configuration
+# names the place of the fault, which is not part of the protocol.
+ARGUMENTS = {
+    "target": "allocation.invalid_target",
+    "holdout": "allocation.invalid_target",
+    "unit": "allocation.invalid_unit",
+}
+
+
+def protocol_code(refused: incr.IncrementError) -> str | None:
+    """The protocol's code for what Python raised."""
+    if refused.code == "invalid_definition":
+        return "allocation.invalid_config"
+    return ARGUMENTS.get(refused.field) if refused.code == "invalid_option" else None
 
 
 def main() -> None:
-    """Check complete records or stable refusals from the wheel's public API."""
-    module = Path(inspect.getfile(assignment)).resolve()
+    """Compare each record, or the kind of refusal."""
+    module = Path(inspect.getfile(incr.assignment)).resolve()
     assert module.is_relative_to(Path(sys.prefix).resolve()), module
     vectors = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     for case in vectors["cases"]:
         try:
-            evaluator = assignment.compile_allocation(vectors["configs"][case["config"]])
+            compiled = incr.assignment.compile(vectors["configs"][case["config"]])
             match case["op"]:
                 case "decide":
-                    result = evaluator.decide(case["target"], case["unit_id"])
+                    result = compiled.assign(case["target"], case["unit_id"])
                 case "membership":
-                    result = evaluator.holdout_membership(case["target"], case["unit_id"])
+                    result = compiled.holdout(case["target"], case["unit_id"])
                 case other:
                     raise AssertionError(f"Unexpected successful operation {other!r}: {case['id']}")
-        except errors.InvalidRequestError as exc:
-            assert exc.code == case.get("error"), (case["id"], exc.code, case.get("error"))
+        except incr.IncrementError as refused:
+            code = protocol_code(refused)
+            assert code == case.get("error"), (case["id"], code, refused)
         else:
-            actual = json.dumps(result, sort_keys=True)
+            assert "expected" in case, (case["id"], case["error"], result)
+            actual = json.dumps(result.to_dict(), sort_keys=True)
             expected = json.dumps(case["expected"], sort_keys=True)
             assert actual == expected, (case["id"], actual, expected)
     print(

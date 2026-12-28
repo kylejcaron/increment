@@ -1,6 +1,6 @@
 # Assignment protocol v1
 
-Use this reference to reproduce a decision from an archived configuration or to check a v1 implementation against the [conformance vectors](assignment-v1-vectors.json). This protocol is not the `AssignmentSpec` ledger protocol: its version, byte encoding, and partition rules are separate. Do not use the legacy verifier to certify these decisions.
+Use this reference to reproduce a decision from an archived configuration or to check a v1 implementation against the [conformance vectors](assignment-v1-vectors.json).
 
 ## Configuration
 
@@ -68,5 +68,7 @@ The record does not include the unit ID or delivery metadata. Assignment is not 
 | `allocation.invalid_config` | Input violates a configuration rule above |
 | `allocation.invalid_target` | Target is not a valid string of the required kind or is unknown; includes a direct decision request for a layered experiment |
 | `allocation.invalid_unit` | Unit ID is not a valid string for this protocol |
+
+These are the codes of the vectors and of the JavaScript SDK. Python has its own: `invalid_definition` for a configuration, and `invalid_option` for a target, a holdout or a unit ID, with `field` naming which.
 
 Errors must not include raw unit IDs. If several fields are invalid, the order or wording of refusals is not part of the protocol. The [vectors](assignment-v1-vectors.json) include exact frames and digests, expected JSON decisions and membership records, and stable error codes. In a checkout, run `python3 scripts/check_assignment_vectors.py` to verify the successful records against the underlying draws without importing an SDK.
