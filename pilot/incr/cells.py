@@ -119,6 +119,8 @@ NOTES = {
     "unchecked_denominator": "the skew of a ratio's denominator could not be checked",
     "covariate_imbalance": "a covariate differs between the arms by more than chance explains",
     "covariate_filled": "units without a value of a covariate were given one",
+    "covariate_gaps_differ_by_arm": "a covariate is missing more often in one arm than another, and "
+    "its gaps were filled with a number",
     "covariate_gap_filled": "too few units lack a covariate for the gap to have an effect of its own",
     "covariate_widens": "adjusting for the covariate made the interval wider",
     "adjusted_small_arm": "adjusting with so few units in an arm makes intervals too narrow",
@@ -167,6 +169,7 @@ NOTES = {
     "unplanned_segments": "units in segments the plan of looks does not name",
     "skewed_for_looks": "skewed values in unequal arms: a look compares a part of the larger arm",
     "arms_off_plan": "the arms do not have, or once did not have, the planned shares",
+    "trigger_off_plan": "the treatment changes for whom the trigger fires",
     "entry_not_dated": "the arm sizes were checked in all, as no day of entry could be read",
     "tied_values": "repeated values make a percentile's interval wider than usual",
     "no_spread": "an arm's units all have one value, and the other arm's spread stands in for theirs",
@@ -195,6 +198,7 @@ DECISION_REASONS = {
     "guardrail_inconclusive": "a guardrail is not shown to stay within its margin",
     "guardrail_worse": "a guardrail is shown to lose more than its margin allows",
     "allocation_mismatch": "the arm sizes do not fit the planned shares",
+    "trigger_mismatch": "all users fit the planned shares, and those the trigger picked do not",
     "allocation_not_declared": "the design does not say which shares were planned",
     "allocation_not_checked": "the arm sizes cannot be checked with this design or source",
 }
@@ -247,8 +251,8 @@ class Arms:
     shares: Mapping[str, float] | None = None  # arm -> planned weight as declared, any positive sum
     scheme: str | None = None  # how units were drawn, as declared
     unchecked: str | None = None
-    # why the arm sizes cannot be tested, whatever was planned: "triggered" (a trigger comes after
-    # assignment), "observational" (nothing was assigned), "fixed_by_design" (a schedule fixes them)
+    # why the arm sizes cannot be tested, whatever was planned: "observational"
+    # (nothing was assigned), "fixed_by_design" (a schedule fixes them)
     # or "not_counted" (`units` is the largest n of any metric, not an enrolment count); None: they can
     entered: Mapping[tuple[float, str], int] | None = None
     # (day as a number, arm) -> how many of `units` entered on it; empty: the column of when they

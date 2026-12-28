@@ -60,6 +60,9 @@ def straddled(sizes: object) -> bool:
 
 def misfit(sizes: object) -> str:
     """What to do about arm sizes that do not fit, and when they did not if the totals now do."""
+    if sizes.reason == "triggered":
+        means = "The arms of the users the trigger picked do not fit the planned shares."
+        return f"{means} {incr.explain('trigger_mismatch')}"
     when = f" They did not at one time: {sizes.plainest}." if sizes.then else ""
     return incr.explain("mismatch") + when
 

@@ -19,7 +19,7 @@ import numpy as np
 from narwhals.dependencies import is_ibis_table
 from scipy import special
 
-from incr.cells import Arms, Decision, Key, Needs, Note, Row, Slice
+from incr.cells import Arms, Decision, Key, Needs, Note, Row, Slice, Verdict
 from incr.columns import open_table, read_labels
 from incr.design import Randomized, label
 from incr.errors import SHOWN, OutOfRange, check_choice, check_count, check_text, refuse
@@ -31,7 +31,7 @@ from incr.reading import read, summary_of
 from incr.result import rows_with
 from incr.sample_ratio import SampleRatio, check_arms
 from incr.spec import Spec
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text, as_told
 
 __all__ = ["Overlap", "Simulation", "analyze", "scan", "simulate"]
 
@@ -49,6 +49,7 @@ INTERACTION, BOTH = "interaction", "both"
 _LAUNCH = ("primary", "guardrail")  # the roles a launch decision is about
 _NO_LAUNCH = Decision("not_evaluated", ("incomplete_scope",))
 DELIVERED = "delivered_other_arm"
+ONE_BETTER, ONE_LOOKS_BETTER = "one_alone_better", "one_alone_looks_better"
 REASONS = {
     "no_units": "no unit is in one of the groups",
     "no_values": "no unit of one of the groups has a value",
@@ -60,6 +61,9 @@ REASONS = {
     "few_conversions": f"a group has fewer than {SPARSE} conversions or misses: read the interval as rough",
     # Of the decision alone.
     DELIVERED: "units got another arm than the one assigned",
+    ONE_BETTER: "launching one of the two alone is better than launching both",
+    ONE_LOOKS_BETTER: "one of the two alone has the better average, which may be chance: both are "
+    "shown to be better than neither, not than that one",
     # Of a lift alone.
     "nonpositive_mean": "the average it is relative to is zero or below",
     "unreliable_lift": "the average it is relative to is too close to zero for its noise",
@@ -124,7 +128,7 @@ class DeliveredRow:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Overlap:
+class Overlap(Printed):
     """The comparisons, the groups behind them, and whether all experiments can launch together."""
 
     rows: tuple[OverlapRow, ...]
@@ -158,7 +162,14 @@ class Overlap:
         other: str | None = None,
         comparison: str | None = None,
     ) -> OverlapRow:
-        """The one row with these keys; one may be left out when every row it leaves shares it."""
+        """The one row with these keys; one may be left out when every row it leaves shares it.
+
+        A pair's interaction, which a scan lists once, is found by its experiments in either order.
+        """
+        pairs = {(row.experiment, row.other) for row in self.rows if row.comparison == comparison}
+        turned = other, experiment
+        if comparison == INTERACTION and turned in pairs and turned[::-1] not in pairs:
+            experiment, other = turned
         given = {"metric": metric, "experiment": experiment, "other": other}
         found = rows_with(self.rows, "result.row", **given, comparison=comparison)
         for name in (*given, "comparison"):
@@ -177,9 +188,9 @@ class Overlap:
             names = [name for name in names if not scanned or name not in ("on", "p_value")]
         return [name for name in names if scanned or name not in ("experiment", "other")]
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """The rows, what an interaction not shown may still be, and what else a reader must know."""
-        lines = aligned(as_text(self.rows, self._names()))
+        lines = as_told(self.rows, self._names())
         lines += _not_shown(self.rows)
         if any(
             row.comparison == BOTH and row.role in _LAUNCH and row.finding != "not_tested"
@@ -187,6 +198,10 @@ class Overlap:
         ):
             because = f" ({', '.join(self.decision.reasons)})" if self.decision.reasons else ""
             lines.append(f"launching both: {self.decision.verdict}{because}")
+        lines += map(str, self.notes)
+        pairs = {(row.experiment, row.other) for row in self.rows if row.experiment}
+        if any(pair[::-1] in pairs for pair in pairs):
+            lines.append("an interaction is the same from either side: each pair has it once")
         got = Counter()
         for row in self.delivered:
             got[row.experiment] += row.other_arm
@@ -201,9 +216,8 @@ class Overlap:
             lines.append(
                 f"{self.left_out:,} units are in too few of the experiments and are left out"
             )
-        lines += map(str, self.notes)
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
-        return "\n".join([*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)])
+        return [*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)]
 
 
 def _not_shown(rows: Iterable[OverlapRow]) -> list[str]:
@@ -246,6 +260,10 @@ def analyze(
     or a guardrail; with three experiments or more, everything, about the first one's effect.
     `delivered` has a column per experiment with the arm the unit really got.
 
+    Launching both passes when it is better than launching neither on every primary, and neither
+    change is shown to harm one beside the other. That is looked at also where `compare` does not
+    name it, and leaves the chance of any wrong conclusion at `alpha`.
+
     A small group that by chance missed the rare large values looks too sure of its average. So none
     counts as less spread than all groups do on average, which finds a little less.
     """
@@ -261,21 +279,24 @@ def analyze(
     frame, left_out = _joined(frame, sides, least=len(sides))
     held = _GroupSums.of(frame, spec, names)
     test = _SharedTest.of(alpha, sum(map(len, tested.values())))
-    rows, groups = [], []
+    rows, groups, alone = [], [], []
     for metric in spec.metrics:
         found = [held.group(metric, dict(enumerate(bits))) for bits in places]
         groups += [
             _shown(metric, _group_name(names, bits), one)
             for bits, one in zip(places, found, strict=True)
         ]
-        rows += _rows(metric, contrasts, _least_spread(found), test, tested[metric.name])
+        found = _least_spread(found)
+        rows += _rows(metric, contrasts, found, test, tested[metric.name])
+        alone += _one_alone(metric, contrasts, found, test, rows)
     got = _delivered(frame, sides, delivered)
     sizes = check_arms(held.arms)
     # The launch decision needs a both row of a primary or guardrail; without one the scope is incomplete.
     launch = any(BOTH in tested[one.name] for one in spec.metrics if one.role in _LAUNCH)
-    decision = _decision(spec, rows, sizes) if launch else _NO_LAUNCH
+    decision = _decision(spec, rows, sizes, alone) if launch else _NO_LAUNCH
     if any(row.other_arm for row in got):
-        decision = Decision("not_evaluated", tuple(sorted({*decision.reasons, DELIVERED})))
+        reasons = tuple(sorted({*decision.reasons, DELIVERED}))
+        decision = Decision("not_evaluated", reasons, decision.metrics)
     return Overlap(
         rows=tuple(rows),
         groups=tuple(groups),
@@ -283,7 +304,7 @@ def analyze(
         decision=decision,
         sample_ratio=sizes,
         left_out=left_out,
-        notes=held.notes,
+        notes=(*held.notes, *(one.note(names, tested[one.row.metric]) for one in alone)),
         backend=held.backend,
     )
 
@@ -301,9 +322,10 @@ def scan(
     """Which of many experiments change each other's effect: every pair, on the units in both.
 
     The table and `unit` are those of `analyze`. Each experiment's effect is compared with each other
-    one off and on, and all these tests share `alpha`; with `experiment`, only what changes that
-    one's effect is looked at. Name every experiment you would have looked at, also one with few
-    units.
+    one off and on. The difference between the two, the interaction, is the same from either side,
+    so each pair has it once. All these tests share `alpha`; with `experiment`, only what changes
+    that one's effect is looked at. Name every experiment you would have looked at, also one with
+    few units.
     """
     names, sides, frame = _sides(data, arms, controls, None)
     spec = _declared(metrics, alpha, unit, names, scanned=True)
@@ -319,13 +341,16 @@ def scan(
     contrasts = _pair_contrasts()
     asked = [contrast.name for contrast in contrasts]
     places = [_bits(place, 2) for place in range(4)]
-    test = _SharedTest.of(alpha, len(contrasts) * len(pairs) * len(spec.metrics))
+    # Two effects for each order of a pair, and one interaction, which both orders share.
+    count = 2 * len(pairs) + len({frozenset(pair) for pair in pairs})
+    test = _SharedTest.of(alpha, count * len(spec.metrics))
     rows, groups = [], []
     for metric in spec.metrics:
         known: dict[tuple[int, int], list[GroupValues]] = {}
         for one, other in pairs:
             keys = {"experiment": names[one], "other": names[other]}
-            if (other, one) in known:  # the same groups, named the other way round
+            turned = (other, one) in known  # the same groups, named the other way round
+            if turned:
                 found = [known[other, one][at] for at in (0, 2, 1, 3)]
             else:
                 found = [held.group(metric, {one: a, other: b}) for a, b in places]
@@ -335,7 +360,7 @@ def scan(
                     for bits, group in zip(places, found, strict=True)
                 ]
                 found = known[one, other] = _least_spread(found)
-            rows += _rows(metric, contrasts, found, test, asked, keys)
+            rows += _rows(metric, contrasts[:2] if turned else contrasts, found, test, asked, keys)
     return Overlap(
         rows=tuple(rows),
         groups=tuple(groups),
@@ -365,7 +390,7 @@ class Chance:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Simulation:
+class Simulation(Printed):
     """What to expect of a run of this size, if the outcomes are as imagined."""
 
     rows: tuple[Chance, ...]
@@ -380,13 +405,13 @@ class Simulation:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
         return as_frame(self.rows, list(Chance.__dataclass_fields__), backend or self.backend)
 
-    def __repr__(self) -> str:
-        lines = aligned(as_text(self.rows, list(Chance.__dataclass_fields__)))
+    def _parts(self) -> list[Piece]:
+        lines: list[Piece] = [as_text(self.rows, list(Chance.__dataclass_fields__))]
         sizes = ", ".join(f"{group}: {size:,.0f}" for group, size in self.expected.items())
         lines.append(f"units expected: {sizes}")
         if self.launches is not None:
             lines.append(f"launching both passes in {self.launches:.1%} of runs")
-        return "\n".join(lines)
+        return lines
 
 
 def simulate(
@@ -440,7 +465,13 @@ def simulate(
         for place, (row, (_, metric, contrast)) in enumerate(zip(rows, asked, strict=True)):
             ready[place] += row.effect_lower is not None and row.reason is None
             found[place] += row.finding in _sought(metric, contrast)
-        launched += _decision(spec, rows, SampleRatio({}, None, "consistent")).verdict == "pass"
+        alone = [
+            one
+            for metric, groups in zip(spec.metrics, by_metric, strict=True)
+            for one in _one_alone(metric, contrasts, groups, test, rows)
+        ]
+        sizes = SampleRatio({}, None, "consistent")
+        launched += _decision(spec, rows, sizes, alone).verdict == "pass"
     whole = [_repeated(spec.metrics, *one) for one in imagined]
     decides = any(BOTH in tested[one.name] for one in spec.metrics if one.role == "primary")
     return Simulation(
@@ -866,8 +897,62 @@ def _with_lift_change(row: OverlapRow, off: OverlapRow, on: OverlapRow) -> Overl
     )
 
 
-def _decision(spec: Spec, rows: Iterable[OverlapRow], sizes: SampleRatio) -> Decision:
-    """The core's verdict on launching all together, from the rows that compare it (§3)."""
+class _OneAlone(NamedTuple):
+    """A primary on which one change alone is better than both, or looks it."""
+
+    code: str  # which of the two
+    place: int  # of that change's experiment
+    row: OverlapRow  # the other change's effect beside it: both, less the one alone
+
+    def note(self, names: Sequence[str], tested: Collection[str]) -> Note:
+        """What a reader of the verdict must know, and the comparison that has its interval."""
+        row, shown = self.row, self.code == ONE_BETTER
+        message = f"{names[self.place]} alone {'is' if shown else 'looks'} better than both, "
+        message += f"{row.off:.4g} against {row.on:.4g} per unit"
+        message += ": do not launch both. " if shown else ", which may be chance. "
+        if row.comparison in tested:
+            message += f"See {row.comparison!r}"
+        else:
+            message += f"For the interval, ask for compare={[*tested, row.comparison]}"
+        return Note(self.code, message, row.metric)
+
+
+def _one_alone(
+    metric: Metric,
+    contrasts: Sequence[GroupWeights],
+    groups: Sequence[GroupValues],
+    test: _SharedTest,
+    rows: Iterable[OverlapRow],
+) -> list[_OneAlone]:
+    """The change that does best without the other, if both together pass and it beats them.
+
+    Tested whether asked for or not: once `both` is concluded, its share of `alpha` pays for the
+    lower ends of these two intervals (§3.3).
+    """
+    if metric.role != "primary" or not any(
+        (row.metric, row.comparison) == (metric.name, BOTH)
+        and row.finding in ("better", "no_worse")
+        for row in rows
+    ):
+        return []
+    found, good = [], 1.0 if metric.better == "higher" else -1.0
+    for contrast in contrasts:
+        if contrast.name == BOTH or contrast.on != (0.0, 0.0, 0.0, 1.0):
+            continue
+        row = _row(metric, contrast, groups, test)
+        if row.effect is not None and good * (row.effect - _null(metric, contrast)) < 0.0:
+            code = ONE_BETTER if row.finding == "worse" else ONE_LOOKS_BETTER
+            place = _bits(contrast.off.index(1.0), 2).index(1)
+            found.append((code == ONE_LOOKS_BETTER, good * row.effect, _OneAlone(code, place, row)))
+    return [min(found, key=lambda one: one[:2])[2]] if found else []
+
+
+def _decision(
+    spec: Spec, rows: Iterable[OverlapRow], sizes: SampleRatio, alone: Iterable[_OneAlone]
+) -> Decision:
+    """The core's verdict on launching all together, from the rows that compare it (§3), which one
+    change alone can turn into a block (§3.3).
+    """
     metrics, judged = {metric.name: metric for metric in spec.metrics}, []
     for row in rows:
         if row.comparison != BOTH:
@@ -883,7 +968,20 @@ def _decision(spec: Spec, rows: Iterable[OverlapRow], sizes: SampleRatio) -> Dec
                 direction=good if row.finding in ("better", "no_worse") else side,
             )
         )
-    return decide(spec, judged, sizes)
+    decision = decide(spec, judged, sizes)
+    by_code: dict[str, tuple[str, ...]] = {}
+    for one in alone:
+        by_code[one.code] = (*by_code.get(one.code, ()), one.row.metric)
+    if not by_code:
+        return decision
+    # As `primary_worse` does, it blocks unless a primary has no test at all.
+    stops = ONE_BETTER in by_code and "primary_unavailable" not in decision.reasons
+    verdict = "block" if stops else decision.verdict
+    if verdict == "block":  # what only looks better is no reason for one; its note stays
+        by_code.pop(ONE_LOOKS_BETTER, None)
+    reasons = tuple(sorted({*decision.reasons, *by_code}))
+    whole = Verdict(verdict, reasons, {**decision.metrics, **by_code})
+    return Decision(whole.verdict, whole.reasons, whole.metrics, {BOTH: whole})
 
 
 def _shown(metric: Metric, name: str, group: GroupValues) -> GroupRow:

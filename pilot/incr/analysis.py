@@ -12,7 +12,7 @@ from incr.metrics import Kinded, Metric
 from incr.plan import decide, settle
 from incr.reading import read, schema, summary_of
 from incr.result import Result, result_row
-from incr.sample_ratio import check_arms, notes_on
+from incr.sample_ratio import check_all, notes_on
 from incr.segments import many_segments, skewed_segments, small_groups
 from incr.spec import Spec, Unsplit, check_names, now
 from incr.summary import Summary
@@ -82,7 +82,7 @@ def analyze(  # noqa: PLR0913
     spec = _declared(data, spec, **given) if previous is None else _planned(previous, spec, **given)
     _check_kinds(spec)
     reading = read(data, spec, needs_of(data, spec))
-    sizes = check_arms(reading.arms)
+    sizes = check_all(reading.arms, reading.trigger)
     if spec.sequential is None:
         (rows, notes), state = _rows(reading, spec), None
     else:

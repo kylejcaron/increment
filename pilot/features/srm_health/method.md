@@ -204,6 +204,8 @@ What `run` records and `health_check` consults. `α = 0.001`, always-valid. The 
 
 **Switchbacks** (`csc:225-253`). Fixed counts: `not_applicable`; context `randomization_law: fixed_count`, `treated_periods` and `treatment_probability` (count over periods; per arm if declared so), `periods_per_cycle`, `order_draws` (unit-cycles, or cycles when shared) (`ai:44-77`). One coin per window: §2.1 on the windows of §1.6 against `{control: 1 - p, treatment: p}`; context `randomization_law: bernoulli_window` and the three counts above (`ai:80-82`, `ai:210-231`). Several arms: one result per treated arm in label order, each on that pair's windows with `p = p_a/(p_a + p_0)`, `p_0 = 1 - Σ p` (`swb:1230-1234`).
 
+**Here a trigger leaves the check standing** (`incr/sample_ratio.py`, `check_all`). It cannot change who was assigned, so all assigned units are tested as without it. Where they fit, the units it picked are tested by the same rule, on their total and at the same `α`: a mismatch among these alone blocks with a reason of its own, `trigger_mismatch`. Two checks may fail a sound experiment in up to 2 of 1,000.
+
 ### 2.9 A trigger must fire in every arm
 
 `run` on the triggered population and `planning_baseline` refuse when any arm's rate is exactly 0, naming the silent arms and all rates rounded to 4 decimals: a trigger that fires in one arm only is the treatment (`ti:14-31`). `srm` and `health_check` do not apply this rule.

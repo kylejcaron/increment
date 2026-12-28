@@ -274,11 +274,11 @@ def _check_gaps(table: UnitTable, metric: Metric, spec: Spec, *, summed: bool) -
 
 
 def gap_routes(metric: Metric, spec: Spec, *, category: bool, summed: bool = False) -> str:
-    """The ways to say what a covariate's gap means that work beside the rest of a call; `summed`
-    if only sums per arm are kept.
+    """The ways to say what a covariate's gap means that work beside the rest of a call, the one that
+    also holds where the arms differ in their gaps first; `summed` if only sums per arm are kept.
     """
     words = (
-        ("mean", "zero") if summed or spec.design.kind != "randomized" else ("mean", "indicator")
+        ("mean", "zero") if summed or spec.design.kind != "randomized" else ("indicator", "mean")
     )
     if spec.sequential is not None:  # beside `previous` the metrics stay as they were declared
         gaps = " and ".join(metric.covariates)

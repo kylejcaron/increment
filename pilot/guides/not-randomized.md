@@ -37,9 +37,10 @@ result = incr.analyze(
 result
 ```
 ```text
-metric   arm       control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue  opted_in  31.0931  32.8688    0.0571  0.0453        0.0689        lift   0.95        1.32e-21  higher   null
-renewed  opted_in  0.2381   0.3444     0.4465  0.2771        0.6287        lift   0.95        5.43e-08  higher   null
+metric   arm       control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue  opted_in  31.0931  32.8688    0.0571  0.0453        0.0689        1.32e-21  higher
+renewed  opted_in  0.2381   0.3444     0.4465  0.2771        0.6287        5.43e-08  higher
+effects are lifts, relative to control; 95% intervals
 note: this is not an experiment: units chose their arm, and a difference is the arm's effect only if 'tenure_days', 'plan' explain every reason for the choice that also moves the outcome
 note: opted_in: its weights are worth 689 of its 993 units: some count for many, and intervals can be too narrow
 ```
@@ -52,8 +53,8 @@ note: opted_in: its weights are worth 689 of its 993 units: some count for many,
 incr.observational.sensitivity(result)
 ```
 ```text
-metric   arm       lift    strength  nearest  strength_nearest  reason
-renewed  opted_in  0.4465  1.6964    0.2771   1.5135            null
+metric   arm       lift    strength  nearest  strength_nearest
+renewed  opted_in  0.4465  1.6964    0.2771   1.5135
 renewed, opted_in: behind the lift of 44.6% there could be no effect, if a cause nobody measured made both choosing 'opted_in' and the outcome 1.70 times as likely; a weaker cause is not enough. From 1.51 times on, the interval could hold no effect
 revenue: no conversion, so no bound; analyze again without the strongest column of adjust=, and see how far its lift moves
 ```

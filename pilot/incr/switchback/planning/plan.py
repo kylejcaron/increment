@@ -6,6 +6,7 @@ from datetime import timedelta
 
 from incr.cells import Note
 from incr.errors import percent
+from incr.tables import as_call
 
 # Why a number of a plan is missing: the words of `SwitchbackPlan.reason`.
 REASONS = {
@@ -62,7 +63,7 @@ class SwitchbackPlan:
         rests = {"pilot_units": self.pilot_units, "pilot_cycles": self.pilot_cycles}
         texts += [f"{name}={count}" for name, count in rests.items() if count is not None]
         texts += [f"notes={[note.code for note in self.notes]}"] if self.notes else []
-        return f"SwitchbackPlan({', '.join(texts)})"
+        return as_call("SwitchbackPlan", texts)
 
 
 def _time(lasts: timedelta) -> str:

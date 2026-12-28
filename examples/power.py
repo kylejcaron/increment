@@ -192,8 +192,8 @@ def _(mo, needed, several):
     ## To show that nothing got worse
 
     Sometimes a change need not help, it only must not hurt. Say you accept a loss of up to
-    2.5%. That limit is the **margin**, and the metric is a **guardrail**. You plan for a
-    true lift of zero:
+    2.5%. That limit is the **margin**, and the metric is a **guardrail**. Leave
+    out `lift=`, and the plan is for a change that has no effect:
     """)
     return
 
@@ -206,7 +206,7 @@ def _(five_arms, incr, revenue):
     guardrail = two_arms.replace(
         metrics=[incr.mean("revenue", role="guardrail", better="higher", margin_lift=0.025)]
     )
-    harmless = incr.sample_size(revenue, guardrail, metric="revenue", lift=0)
+    harmless = incr.sample_size(revenue, guardrail, metric="revenue")
     harmless
     return harmless, two_arms
 

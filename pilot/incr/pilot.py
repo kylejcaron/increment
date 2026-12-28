@@ -463,7 +463,7 @@ def _unclustered(
         x, every = len(weights), list(arms.values())
         _check_enough(metric, min(one.n for one in every), "units", "every arm", least=2)
         if any(math.isnan(mean(one, x)) for one in every):
-            ways = [f"covariate_missing={way!r}" for way in ("mean", "indicator")]
+            ways = [f"covariate_missing={way!r}" for way in ("indicator", "mean")]
             route = " or ".join(f"metric={written(metric, way)}" for way in ways)
             value = metric.covariates[0]
             refuse("missing_values", field="covariate", value=value, route=route)

@@ -20,7 +20,7 @@ from incr.observational.covariates import Covariates, covariates
 from incr.observational.models import by_hash, deal
 from incr.observational.targeting.model import Known, Predictor, Recipe
 from incr.reading import read, schema
-from incr.sample_ratio import SampleRatio, check_arms, notes_on
+from incr.sample_ratio import SampleRatio, check_all, notes_on
 from incr.spec import Spec
 
 
@@ -100,7 +100,7 @@ def asked(data: object, spec: Spec, recipe: Recipe) -> Question:
         given = {"field": "arm", "value": len(others)}
         refuse("unsupported", **given, route=route, reason=reason, details=details)
     sample = _sample(reading, others[0], metric, recipe, design)
-    arms, sizes = (reading.control, others[0]), check_arms(reading.arms)
+    arms, sizes = (reading.control, others[0]), check_all(reading.arms, reading.trigger)
     notes = (*reading.notes, *notes_on(sizes, reading.arms, spec.exposed))
     own = metric, arms, design, spec.alpha, reading.backend, notes, sizes
     return Question(sample, recipe, *own)

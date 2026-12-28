@@ -49,8 +49,9 @@ trace = incr.logged_policy.read(
 incr.logged_policy.compare(trace, target=new, reference=old)
 ```
 ```text
-target  reference  diff    diff_lower  diff_upper  confidence  p_value  finding  reason
-0.4814  0.4167     0.0648  0.0244      0.1051      0.95        0.0018   better   null
+target  reference  diff    diff_lower  diff_upper  p_value  finding
+0.4814  0.4167     0.0648  0.0244      0.1051      0.0018   better
+95% intervals
 ```
 
 The log has one row per decision. A keyword names each column; `context=` names what else a policy may look at. Say `closed=`, `logger=` and `version=` too if you logged when a reward was final and which policy decided: `read` then checks both. `target` and `reference` are the average reward per decision under each policy, `diff` the gain.

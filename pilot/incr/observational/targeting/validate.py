@@ -26,7 +26,7 @@ from incr.observational.targeting.sample import Question, Sample, asked
 from incr.sample_ratio import SampleRatio
 from incr.segments import FEW
 from incr.spec import Spec
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text, as_told
 
 REASONS = {
     "empty_group": "nobody is in the group: many units have the same prediction",
@@ -54,7 +54,7 @@ class Profile:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Validation:
+class Validation(Printed):
     """What the units held out say of a ranking by a model fitted on the others."""
 
     metric: str
@@ -97,17 +97,16 @@ class Validation:
         rows = getattr(self, table)
         return as_frame(rows, _names(rows), backend or self.backend)
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         shown = [group.group for group in self.groups if group.n]
-        lines = [
+        return [
             f"does a ranking by the predicted effect of {self.treatment!r} on {self.metric!r} hold?",
             *self.evidence(),
             *table_of((*self.groups, self.average)),
             f"who they are: means in group {shown[-1]}, the highest, and in group {shown[0]}",
-            *aligned(as_text(self.profile, _names(self.profile))),
+            as_text(self.profile, _names(self.profile)),
             *self.cautions(),
         ]
-        return "\n".join(lines)
 
     def evidence(self) -> list[str]:
         """On whom the ranking was checked, and what came of it."""
@@ -148,11 +147,11 @@ def _names(rows: Sequence[object]) -> list[str]:
     return [name for name in names if any(getattr(row, name) is not None for row in rows)]
 
 
-def table_of(rows: Sequence[HeldGroup]) -> list[str]:
-    """Effects as lines of a table, and what the reasons in it mean."""
+def table_of(rows: Sequence[HeldGroup]) -> list[Piece]:
+    """Effects as a table, and what the reasons in it mean."""
     found = {row.reason for row in rows}
     lines = [f"{reason}: {REASONS[reason]}" for reason in REASONS if reason in found]
-    return [*aligned(as_text(rows, _names(rows))), *lines]
+    return [*as_told(rows, _names(rows)), *lines]
 
 
 def validate(

@@ -27,7 +27,7 @@ from incr.observational.targeting.sample import Question, asked, named, scores_o
 from incr.observational.targeting.validate import Validation, checked, halves, table_of
 from incr.result import as_plain, from_plain
 from incr.spec import Spec, write_file
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text
 
 HOLDS = "targeting_rule"  # what a saved file says it holds
 
@@ -43,7 +43,7 @@ class Share:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Rule:
+class Rule(Printed):
     """Whom to treat, and the evidence: the effect on them, on the others and on everybody."""
 
     fraction: float  # the share asked for, never exceeded
@@ -120,11 +120,11 @@ class Rule:
         rows = [self.treated, self.others, self.everybody]
         return as_frame(rows, names, backend or self.validation.backend)
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         what = "those" if self.cluster is None else f"the whole clusters of {self.cluster!r}"
         head = f"treat at most {100 * self.fraction:.4g}% of units: {what} with the highest"
         about = self.validation
-        lines = [
+        lines: list[Piece] = [
             f"{head} predicted effect of {about.treatment!r} on {about.metric!r}",
             f"{self.finding}: {self._verdict()}",
             *about.evidence(),
@@ -134,8 +134,8 @@ class Rule:
         if self.shares:
             cost = f" at a cost of {self.cost:.4g} a unit" if self.cost else ""
             lines.append(f"the share was chosen on {self.chosen_on} other units{cost}:")
-            lines += aligned(as_text(self.shares, list(Share.__dataclass_fields__)))
-        return "\n".join([*lines, *about.cautions()])
+            lines.append(as_text(self.shares, list(Share.__dataclass_fields__)))
+        return [*lines, *about.cautions()]
 
     def _verdict(self) -> str:
         """The finding in words."""

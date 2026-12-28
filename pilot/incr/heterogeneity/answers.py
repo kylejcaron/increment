@@ -24,7 +24,7 @@ from incr.numerics import critical
 from incr.result import Result, ResultRow
 from incr.segments import FEW, FEW_CLUSTERS
 from incr.spec import DEFAULTS
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text
 
 SCALES = ("lift", "diff")
 PRIOR = 0.30  # typical spread between segments, as a share of control's mean, before looking (§4)
@@ -150,7 +150,7 @@ class RolloutSegment:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Answer:
+class Answer(Printed):
     """What `test` or `rollout` found, for every metric and treatment arm, and by segment."""
 
     rows: tuple[Difference, ...] | tuple[Rollout, ...]
@@ -171,14 +171,13 @@ class Answer:
         rows = getattr(self, of)
         return as_frame(rows, _columns(rows, detail), backend or self.backend)
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """The answer in words, then both tables."""
-        parts = [list(self.summary)]
+        parts: list[Piece] = [*self.summary]
         for rows in (self.rows, self.segments):
             cells = as_text(rows, _columns(rows))
-            parts.append(aligned([[_plain(one) for one in line] for line in cells]))
-        parts.append([*map(str, self.notes)])
-        return "\n\n".join("\n".join(lines) for lines in parts if lines)
+            parts += ["", [[_plain(one) for one in line] for line in cells]]
+        return [*parts, *([""] if self.notes else []), *map(str, self.notes)]
 
 
 def _columns(rows: Sequence[object], detail: str = "default") -> list[str]:
@@ -632,7 +631,7 @@ def _in_words(rows: Sequence[Difference]) -> str:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Contrast:
+class Contrast(Printed):
     """The effect in one segment against the effect in another.
 
     On the scale "lift", `effect` is the ratio of the two changes less one: +10% in one and 0% in
@@ -651,7 +650,7 @@ class Contrast:
     confidence: float
     notes: tuple[Note, ...] = ()
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """What the comparison says and its numbers on one line, then the notes."""
         about = _about((self.metric, self.estimand, self.arm))
         one, other = _plain(self.segment), _plain(self.against)
@@ -663,7 +662,7 @@ class Contrast:
             said = f"the effect in {one} is not shown to differ from that in {other}"
         ends = f"{self.effect_lower:.3g} to {self.effect_upper:.3g}"
         numbers = f"{self.scale} {self.effect:.3g} ({ends}, confidence {self.confidence:.4g})"
-        return "\n".join([f"{about}: {said}, {numbers}", *map(str, self.notes)])
+        return [f"{about}: {said}, {numbers}", *map(str, self.notes)]
 
 
 def contrast(

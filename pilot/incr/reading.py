@@ -103,7 +103,7 @@ def read(data: object, spec: Spec, needs: Mapping[str, Needs] | None = None) -> 
         units=units,
         values=values,
         notes=(
-            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units),
+            *_notes(table.metrics, arms, left, table.fills(), sums, arms.units, spec),
             *(() if by is None else _segments_by_arm(counted, arms)),
             *(() if by is None else _without_value(spec.by, by.labels)),
             *table.day_notes(spec.trend),
@@ -244,7 +244,7 @@ def _of_summary(summary: Summary, spec: Spec, needs: Mapping[str, Needs]) -> Rea
         notes=told_once(
             (
                 *(note for note in summary.notes if _is_shown(note, spec)),
-                *_notes(metrics, arms, left, summary.fills, held, told.units),
+                *_notes(metrics, arms, left, summary.fills, held, told.units, spec),
                 *moved,
                 *_without_value(spec.by, segments),
             ),
@@ -359,6 +359,7 @@ def _notes(
     fills: Mapping[tuple[str, str, str], int],
     sums: Mapping[Slice, Moments],
     whole: Mapping[str, int],
+    spec: Spec,
 ) -> tuple[Note, ...]:
     """What the reader should know of missing and limited values; `left` has the units a metric
     leaves out, of the `whole` number it could have counted.
@@ -376,12 +377,33 @@ def _notes(
             clustered = arms.clusters is not None
             notes.append(_skipped(metric.name, gone, whole, clustered=clustered))
         for name in metric.covariates:
-            filled = {arm: fills.get((metric.name, name, arm), 0) for arm in arms.units}
-            if any(filled.values()) and filled != arms.units:  # without any value there is no row
-                message = f"units without a value of {name!r} {FILLED[metric.covariate_missing]}"
-                details = {"covariate": name, "filled": filled, "units": dict(arms.units)}
-                notes.append(Note("covariate_filled", message, metric.name, details=details))
+            filled = {arm: fills.get((metric.name, name, arm), 0) for arm in whole}
+            if any(filled.values()) and filled != whole:  # without any value there is no row
+                notes.append(_gaps(metric, name, filled, whole, spec))
     return tuple(notes)
+
+
+def _gaps(
+    metric: Metric, name: str, filled: Mapping[str, int], whole: Mapping[str, int], spec: Spec
+) -> Note:
+    """What became of a covariate's gaps, with a warning when a number fills more of them in one arm:
+    the units of that arm are then taken for others than they were, and the difference for an effect.
+    """
+    code, rule = "covariate_filled", metric.covariate_missing
+    message = f"units without a value of {name!r} {FILLED[rule]}"
+    there = {arm: n for arm, n in filled.items() if whole[arm]}
+    p = _differing(there, whole)
+    if rule != "indicator" and p is not None and p < DIFFERS:
+        code = "covariate_gaps_differ_by_arm"
+        counts = ", ".join(f"{n:,} of {whole[arm]:,} in {arm!r}" for arm, n in there.items())
+        marked = spec.design.kind == "randomized" and spec.sequential is None
+        way = "use covariate_missing='indicator', or leave" if marked else "leave"
+        message = (
+            f"values of {name!r} are missing more often in one arm than another ({counts}) and "
+        )
+        message += f"{FILLED[rule]}, which can make a large false effect: {way} out covariate="
+    details = {"covariate": name, "filled": dict(filled), "units": dict(whole), "p_value": p}
+    return Note(code, message, metric.name, details=details)
 
 
 def _is_shown(note: Note, spec: Spec) -> bool:

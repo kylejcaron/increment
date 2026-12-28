@@ -14,9 +14,10 @@ incr.analyze(
 )
 ```
 ```text
-metric     arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue    treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher   null
-revenue_2  treatment  16.2405  17.1514    0.0648  0.0393        0.0910        lift   0.95        4.03e-07  higher   null
+metric     arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue    treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
+revenue_2  treatment  16.2405  17.1514    0.0648  0.0393        0.0910        4.03e-07  higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 A text column is a category; a number or true/false is a number. Cast a store number to text to make it a category. A model's prediction of the metric is a covariate like any other, if the model saw only data from before.
@@ -31,9 +32,11 @@ A text column is a category; a number or true/false is a number. Cast a store nu
 
 | `covariate_missing=` | The user stays, and |
 |---|---|
-| `"mean"` | gets the average of the others |
-| `"zero"` | gets 0: right when no row means no spend |
-| `"indicator"` | gets the average, and "was missing" becomes a covariate of its own: safest when gaps are common |
+| `"indicator"` | gets the average, and "was missing" becomes a covariate of its own: the safest |
+| `"mean"` | gets the average of the others: only when gaps are as common in every arm |
+| `"zero"` | gets 0: only when no row means no spend, in every arm |
+
+**Gaps in one arm** turn a filled-in number into a false effect. In 200 simulated experiments with a true effect of 1, only treated users had gaps, big spenders most often. `"mean"` found 4.2 on average and `"zero"` 8, and no interval held the truth; `"indicator"` found 1.0, and 93% did. When one arm has more gaps than chance explains, the note `covariate_gaps_differ_by_arm` says so. A summary holds no row per user, so it takes `"mean"` or `"zero"` only.
 
 `"indicator"` is safe with few gaps, too. If only one or two users have a gap, or one user of a small arm, "was missing" would be about that user alone. They then keep the average, or the most common level of a category, and a note says so.
 

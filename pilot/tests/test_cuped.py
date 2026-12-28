@@ -5,6 +5,7 @@ against the dense matrices of the weighted regression.
 """
 
 import math
+import re
 from itertools import product
 
 import incr
@@ -371,11 +372,31 @@ LOOKS = {
 REMINDED = {"design": incr.Encouragement(uptake="won")}
 
 
+@pytest.mark.parametrize("rule", ["mean", "zero"])
+def test_gaps_of_one_arm_that_are_filled_with_a_number_are_warned_of(rule):
+    """A true effect of 1 read 4.2 with the mean of the others, in 200 of 200 such experiments."""
+    data = TABLE.with_columns(gap=pl.when((pl.col("arm") != "a") | (pl.col("z") < 0.0)).then("x"))
+    metric = incr.mean("y", covariate="gap", covariate_missing=rule)
+    summary = incr.summarize(data, metrics=[metric], arm="arm", control="c")
+    clicked = {"design": incr.Encouragement(uptake="won")}  # it takes no 'indicator'
+    for table, given, named in (
+        (data, {}, True),
+        (summary, {"arm": None}, True),
+        (data, clicked, False),
+    ):
+        result = analyze(metric, data=table, **given)
+        (note,) = [note for note in result.notes if "gap" in note.code or "filled" in note.code]
+        assert note.code == "covariate_gaps_differ_by_arm" and note.details["p_value"] < 0.001
+        gone = note.details["filled"]["a"]
+        assert f"{gone} of 60 in 'a'" in note.message and "0 of 100 in 'c'" in note.message
+        assert ("covariate_missing='indicator'" in note.message) == named
+
+
 @pytest.mark.parametrize(
     ("covariate", "given", "ways"),
     [
-        ("gap", {}, ("mean", "indicator")),
-        (["z", "gap"], {}, ("mean", "indicator")),
+        ("gap", {}, ("indicator", "mean")),
+        (["z", "gap"], {}, ("indicator", "mean")),
         ("hole", {}, ("indicator",)),
         ("gap", LOOKS, ("zero",)),
         ("gap", REMINDED, ("mean", "zero")),
@@ -390,9 +411,7 @@ def test_a_gap_without_a_rule_refuses_the_call_and_each_way_out_works(covariate,
     error = raised.value
     assert (error.code, error.field, error.value) == ("missing_values", "covariate", column)
     assert error.details == {"rows": int((Z[ARM != "b"] > 1.2).sum())}
-    assert [word for word in ("mean", "zero", "indicator") if repr(word) in error.route] == sorted(
-        ways, key=("mean", "zero", "indicator").index
-    )
+    assert tuple(re.findall(r"covariate_missing='(\w+)'", error.route)) == ways  # the safest first
     for way in ways:
         metric = incr.mean("y", covariate=covariate, covariate_missing=way)
         assert any(row.effect is not None for row in analyze(metric, data=data, **given).rows)
@@ -791,7 +810,7 @@ def test_a_conversion_whose_exact_test_the_covariate_takes_away_is_noted(counts,
         assert len(found) == (plain.method == "exact")
         assert result.rows[0].successes_control == counts[0]
         for note in found:
-            assert "incr.conversion('won')" in note.message and "method='exact'" in note.message
+            assert "incr.conversion('won')" in note.message
 
 
 @pytest.mark.parametrize("margin", [{}, {"better": "higher", "margin_diff": 0.1}])

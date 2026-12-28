@@ -26,7 +26,12 @@ ROLES = {
     "secondary": "Secondary metrics",
     None: "Other metrics, which decide nothing",
 }
-HARM = {"primary_worse", "guardrail_worse", "allocation_mismatch"}  # not merely unsettled
+HARM = {
+    "primary_worse",
+    "guardrail_worse",
+    "allocation_mismatch",
+    "trigger_mismatch",
+}  # not merely unsettled
 # Who, how "pass" and "do" end for them, whom no decision is for, and whether a look may follow.
 VERDICTS = {
     "pass": "{0} pass{1} the plan.",

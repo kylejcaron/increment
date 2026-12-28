@@ -327,6 +327,42 @@ def test_launching_both():
     assert result.decision.verdict == "pass" and result.delivered[0].nothing == 60
 
 
+@pytest.mark.parametrize(
+    ("means", "option", "compare", "verdict", "reasons", "says"),
+    [
+        ((10, 11, 11, 14), {}, None, "pass", (), None),
+        (
+            *((10, 14, 13, 12), {}, None, "block", ("one_alone_better",)),
+            "checkout alone is better than both",
+        ),
+        (
+            *((10, 14, 13, 12), {}, ["both", "banner with checkout on"], "block"),
+            *(("one_alone_better",), "do not launch both"),
+        ),
+        (
+            *((10, 6, 7, 8), {"better": "lower"}, None, "block", ("one_alone_better",)),
+            "checkout alone is better than both",
+        ),
+        (
+            *((10, 11, 12.3, 12), {}, None, "pass", ("one_alone_looks_better",)),
+            "compare=['both', 'interaction', 'checkout with banner on']",
+        ),
+        # What a margin allows to lose is no reason against both.
+        ((10, 11.5, 10, 10), {"margin_diff": 3.0}, None, "pass", (), None),
+    ],
+)
+def test_launching_both_has_to_stand_beside_each_change_alone(
+    means, option, compare, verdict, reasons, says
+):
+    table = units({g: spread(60, at) for g, at in zip(GROUPS, means, strict=True)})
+    metric = incr.mean("orders", **({"role": "primary", "better": "higher"} | option))
+    even = [{"old": 1, "new": 1}, {False: 1, True: 1}]
+    result = analyze(table, [metric], allocations=even, compare=compare)
+    assert result.row(comparison="both").finding in ("better", "no_worse")
+    assert (result.decision.verdict, result.decision.reasons) == (verdict, reasons)
+    assert says in repr(result) if says else " alone " not in repr(result)
+
+
 def test_no_launch_decision_without_both():
     # Three experiments have no comparison of all on against all off, so there is nothing to launch.
     mean = {bits: 10.0 + 2 * bits[0] for bits in product((0, 1), repeat=3)}
@@ -428,8 +464,9 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
     table = table.with_columns(c=pl.when(pl.Series(inside)).then("c"), d=pl.lit(None, pl.String))
     given = {"metrics": [incr.mean("y")]}
     result = overlap.scan(table, arms=list("abcd"), controls=["off"] * 4, **given)
-    assert len(result.rows) == 3 * 12
-    assert {row.confidence for row in result.rows if row.p_value} == {1 - 0.05 / 36}
+    # Each effect beside each other experiment, off and on, and each pair's interaction once.
+    assert len(result.rows) == 2 * 12 + 6
+    assert {row.confidence for row in result.rows if row.p_value} == {1 - 0.05 / 30}
     for one, other in (("a", "b"), ("c", "a")):
         both = table.filter(~pl.col(one).is_null() & ~pl.col(other).is_null())
         four = [
@@ -448,14 +485,14 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
             effect = np.dot(w, [y.mean() for y in four])
             part = np.array(w) ** 2 * noise
             half = math.sqrt(part.sum()) * stats.t.isf(
-                0.05 / 72, part.sum() ** 2 / (part**2 / free).sum()
+                0.05 / 60, part.sum() ** 2 / (part**2 / free).sum()
             )
             have = row.effect, row.effect_lower, row.effect_upper
             assert have == pytest.approx((effect, effect - half, effect + half), rel=1e-9)
             assert row.n == sum(len(y) for y, x in zip(four, w, strict=True) if x)
             if word != "interaction":
                 off, on = (y for y, x in zip(four, w, strict=True) if x)
-                ends = lift_ends(off, on, 0.05 / 36, least)
+                ends = lift_ends(off, on, 0.05 / 30, least)
                 assert (row.lift_lower, row.lift_upper) == pytest.approx(ends, rel=1e-9)
     assert {row.reason for row in result.rows if "d" in (row.experiment, row.other)} == {"no_units"}
     shown = [
@@ -463,7 +500,7 @@ def test_a_scan_is_every_pair_on_the_units_in_both():
         for row in result.rows
         if row.comparison == "interaction" and row.finding == "lower"
     ]
-    assert shown == [("a", "b"), ("b", "a")]
+    assert shown == [("a", "b")]
     hidden = [
         max(abs(row.effect_lower), abs(row.effect_upper))
         for row in result.rows
@@ -545,9 +582,9 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
     }
     found = overlap.simulate(IMAGINED, units=240, seed=5, runs=1500, **(PLANNED | given))
     both, other = (next(r for r in found.rows if r.comparison == name) for name in given["compare"])
-    assert found.launches == both.chance and both.chance_of == "power"
+    assert both.chance_of == "power"
     assert (other.chance_of, other.true_effect) == ("false_alarm", -1.0) and other.chance < 0.02
-    draws, hits = np.random.default_rng(9), 0
+    draws, hits, passes = np.random.default_rng(9), 0, 0
     for _ in range(300):
         a, b = draws.random(240) < 0.5, draws.random(240) < 1 / 3
         mean = np.array([10.0, 11.0, 13.0, 12.0])[a + 2 * b]
@@ -557,11 +594,11 @@ def test_planning_agrees_with_analyzing_drawn_experiments():
                 for g in GROUPS
             }
         )
-        hits += (
-            analyze(table, metrics, compare=given["compare"]).row(comparison="both").finding
-            == "better"
-        )
-    assert hits / 300 == pytest.approx(both.chance, abs=4 * math.sqrt(0.25 / 300 + 0.25 / 1500))
+        one = analyze(table, metrics, compare=given["compare"], allocations=shares)
+        hits += one.row(comparison="both").finding == "better"
+        passes += one.decision.verdict == "pass"
+    for share, chance in ((hits, both.chance), (passes, found.launches)):
+        assert share / 300 == pytest.approx(chance, abs=4 * math.sqrt(0.25 / 300 + 0.25 / 1500))
 
 
 @pytest.mark.parametrize("role", ["primary", "guardrail"])

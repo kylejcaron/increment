@@ -67,10 +67,11 @@ incr.analyze(
 )
 ```
 ```text
-metric          arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding       reason
-revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862        lift   0.95        0.000139  higher        null
-revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        lift   0.95        0.416     inconclusive  null
-purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
+metric          arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue         treatment  16.2405  17.1514    0.0561  0.0268        0.0862        0.000139  higher
+revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
+purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 One row per metric. A `lift` is relative to control: revenue rose 5.6%, and any lift from 2.7% to 8.6% fits the data. `finding` is the conclusion in one word; `inconclusive` means not settled, not "no effect". Below about 2,100 conversions per arm a conversion is [tested exactly](guides/small-samples.md), so its `p_value` can differ from the textbook one, which is that of `incr.mean("purchased")`.
@@ -91,9 +92,10 @@ incr.analyze(
 )
 ```
 ```text
-metric            arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        lift   0.95        0.000139  higher   null
-revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher   null
+metric            arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue           treatment  16.2405  17.1514    0.0561  0.0268        0.0862        0.000139  higher
+revenue_adjusted  treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 The arm averages stay; the interval of the effect is 13% narrower, from the same users. Choose beforehand which of the two rows you will act on. A category such as `country`, or a list of columns, works too: [covariates](guides/covariates.md).
@@ -114,10 +116,11 @@ by_country
 incr.heterogeneity.contrast(by_country, "apac", "us")
 ```
 ```text
-metric   segment  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
-revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        lift   0.95        0.03     better   null
-revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        lift   0.95        0.0464   better   null
-revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift   0.95        0.0132   better   null
+metric   segment  arm        control  effect  effect_lower  effect_upper  p_value  finding
+revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        0.03     better
+revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        0.0464   better
+revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132   better
+effects are lifts, relative to control; 95% intervals
 revenue, treatment: the effect in apac is not shown to differ from that in us, lift 0.0189 (-0.0534 to 0.0966, confidence 0.95)
 ```
 
@@ -145,10 +148,10 @@ result = incr.analyze(df, incr.load("plan.spec"))  # when the experiment is over
 result
 ```
 ```text
-metric     arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding   reason
-revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        lift   0.95        0.000139  better    null
-refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         5.9e-06   no_worse  null
-purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0201    better    null
+metric     arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding
+revenue    treatment  16.2405  17.1514    0.0561   0.0268        0.0862        lift   0.95        0.000139  better
+refunded   treatment  0.0317   0.0309     -0.0009  -0.0049       0.0032        diff   0.9         5.9e-06   no_worse
+purchased  treatment  0.6992   0.7142     0.0214   0.0033        0.0398        lift   0.95        0.0201    better
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
@@ -176,8 +179,9 @@ look = incr.analyze(
 )  # any later look: the plan comes with it
 ```
 ```text
-metric   arm        effect  effect_lower  effect_upper  scale  confidence  finding  reason
-revenue  treatment  0.0765  0.0112        0.1462        lift   0.95        better   null
+metric   arm        effect  effect_lower  effect_upper  finding
+revenue  treatment  0.0765  0.0112        0.1462        better
+effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```
@@ -193,9 +197,12 @@ incr.mde(revenue, n_control=10_000)  # the smallest lift 10,000 per arm detects
 incr.power(incr.Baseline.conversion(0.10), lift=0.10, n_control=10_000)  # a 10% rate, from memory
 ```
 ```text
-Plan(n_control=18570, n_treatment=18570, n_total=37140, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
-Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.0411 (+4.11%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
-Plan(n_control=10000, n_treatment=10000, n_total=20000, lift=0.1 (+10%), power=0.6349, alpha=0.05, alternative='two-sided')
+Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=20000)
+Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.0411 (+4.11%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=20000)
+Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0.6349, alpha=0.05,
+     alternative='two-sided')
 ```
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
@@ -261,10 +268,11 @@ incr.analyze(
 )
 ```
 ```text
-metric          arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding       reason
-revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910        lift   0.95        4.11e-07  higher        null
-revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        lift   0.95        0.416     inconclusive  null
-purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher        null
+metric          arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue         treatment  16.2405  17.1514    0.0648  0.0392        0.0910        4.11e-07  higher
+revenue/orders  treatment  13.5079  13.6649    0.0116  -0.0161       0.0402        0.416     inconclusive
+purchased       treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 The numbers are those of journeys 1 and 2. `days=14` is the day of exposure and the 13 after it; a user whose 14 days are not over by `observed_through`, the last day your events are complete, is left out and counted. [Warehouse](guides/warehouse.md) has the other measures, definitions kept in YAML, and results by day.
@@ -310,8 +318,9 @@ hours = hours.with_columns(orders=rng.poisson(usual + 1.5 * (hours["arm"] == "tr
 incr.analyze(hours, design=schedule, metrics=[incr.mean("orders", better="higher")])
 ```
 ```text
-metric  arm        control   effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
-orders  treatment  110.6333  2.9792  0.8099        5.1485        diff   0.95        0.0116   better   null
+metric  arm        control   effect  effect_lower  effect_upper  p_value  finding
+orders  treatment  110.6333  2.9792  0.8099        5.1485        0.0116   better
+effects are differences, in the metric's units; 95% intervals
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
@@ -419,7 +428,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `margin_lift`, `margin_diff` | the loss you accept, as a fraction of control or in the metric's units. A guardrail needs one of them; any other metric with one is tested for being no worse, too, instead of for a change | |
 | `covariate` | a column known before the experiment, or a list | |
 | `missing` | an empty value `"refuse"`s the call, counts as `"zero"`, or the unit is left out: `"skip"`, and a note counts them | `"refuse"` |
-| `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"zero"`, `"mean"`, `"indicator"` ([which one](guides/covariates.md)) | `"refuse"` |
+| `covariate_missing` | an empty covariate `"refuse"`s the call, or is filled: `"indicator"`, `"mean"`, `"zero"` ([which one](guides/covariates.md)) | `"refuse"` |
 | `cap`, `floor` | limits on a unit's value, for a mean | |
 | `days` | count only so many days, the day of exposure first. In a warehouse the measure has this option | every day |
 | `method` | `"exact"`: a conversion is always tested exactly | exact below about 2,100 conversions per arm |
@@ -465,10 +474,12 @@ Some options exclude each other: `method="exact"` takes no covariate, prior or c
 
 ## The words in a result
 
+What all rows share is printed once, under the table: the `scale` and the `confidence`. `reason` is printed when a row has one. `result.to_frame()` always has these columns.
+
 | Word | Means |
 |---|---|
 | `control`, `treatment` | each arm's plain average, ratio or rate; where people chose for themselves, the averages after adjustment, with the plain ones as `unadjusted_control` and `unadjusted_treatment` in full detail |
-| `effect` | the estimate, on the scale beside it |
+| `effect` | the estimate, on the scale named beside it or under the table |
 | `effect_lower`, `effect_upper` | the ends of the interval: every effect between them still fits the data |
 | `scale` | what the effect is: `lift`, `diff`, or `own` for a statistic of your own |
 | `lift` | treatment over control minus one, so 0.05 is 5% more |

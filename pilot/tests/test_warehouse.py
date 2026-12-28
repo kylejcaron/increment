@@ -1034,6 +1034,7 @@ def test_what_events_and_their_days_do_to_units_is_told(con, logs):
         "last_event": "2025-03-06",
         "last_day": "2025-03-05",
     }
+    assert "where=" in early.message
     assert late.details == {"table": "by_date", "events": 1} and whole.details["table"] == "by_date"
     (before,) = found["exposed_before_start"]
     first = LOG.group_by("user").agg(pl.col("at").min())
@@ -1732,6 +1733,7 @@ def test_a_dimension_holds_from_one_day_to_the_next(tmp_path, con):
     properties: [{name: plan, column: plan, dtype: string, as_of: pre_exposure}]""",
     ).replace("control_group: a", "control_group: a\n    breakouts: [{property: plan}]")
     held = incr.warehouse.load(written(tmp_path, text), con)
+    assert "by='plan'" in repr(held)  # no call reads a breakout unasked
     rows = held.exposures().units().to_polars()
     for user, day, plan in rows.select("user", "exposed_day", "plan").iter_rows():
         assert first[user].date() == day
@@ -1839,7 +1841,60 @@ def test_the_arms_of_triggered_units_are_checked_by_their_own_counts(con):
     assert (site.counts, site.finding, site.then) == ({"a": 450, "b": 50}, "consistent", None)
     # Of all the units it is the same rollout as without a trigger, and is told so.
     whole = incr.health.check(replace(log, trigger=None), **given).rows[0]
-    assert whole.finding == "mismatch"
+    assert whole.finding == "mismatch" and checks[0].details == whole.details
+    decided = incr.analyze(log, **given | {"metrics": [incr.mean("n", role="primary")]})
+    assert (decided.sample_ratio.finding, decided.sample_ratio.reason) == ("mismatch", None)
+    assert "allocation_mismatch" in decided.decision.reasons
+
+
+@pytest.mark.parametrize(
+    ("fires", "verdict", "reasons"),
+    [(10, "pass", ()), (7, "block", ("trigger_mismatch",))],
+    ids=["alike", "less in b"],
+)
+def test_a_trigger_that_fires_alike_in_the_arms_gets_a_verdict_and_another_blocks(
+    fires, verdict, reasons, con
+):
+    """All 4,000 users are split in half. Those the trigger picked, as a dataframe, say the same."""
+    users = pl.DataFrame({"id": range(4000)}).with_columns(
+        arm=pl.when(pl.col("id") % 2 == 0).then(pl.lit("a")).otherwise(pl.lit("b")),
+        at=pl.lit(datetime(2025, 3, 1, 9)),
+        n=1.0 + pl.col("id") % 7 + pl.col("id") % 2,
+    )
+    picked = users.filter((pl.col("arm") == "a") | (pl.col("id") // 2 % 10 < fires))
+    last = pl.DataFrame({"id": [-1], "at": [datetime(2025, 3, 20)], "n": [0.0]})
+    # The first event of a user is what fires, and the amount comes with the second.
+    events = [picked.select("id", pl.col("at") + pl.duration(hours=at), "n") for at in (1, 2)]
+    con.create_table("halved", users.to_arrow(), overwrite=True)
+    con.create_table("halved_events", pl.concat([*events, last]).to_arrow(), overwrite=True)
+    seen = measure.Events(con.table("halved_events"), time="at")
+    log = incr.Exposures(
+        con.table("halved"),
+        unit="id",
+        arm="arm",
+        exposed="at",
+        start="2025-03-01",
+        observed_through="2025-03-15",
+        measures={"n": measure.total(seen, "n")},
+        trigger=measure.occurred(seen),
+    )
+    spec = incr.Spec(
+        control="a",
+        metrics=[incr.mean("n", role="primary", better="higher")],
+        design=incr.Randomized(allocation={"a": 1, "b": 1}),
+    )
+    assert incr.analyze(picked, spec, arm="arm").decision.verdict == verdict
+    for data in (log, incr.summarize(log, spec)):
+        found = incr.analyze(data, spec)
+        assert (found.decision.verdict, found.decision.reasons) == (verdict, reasons)
+        assert found.sample_ratio.counts == {"a": 2000, "b": 2000}
+        assert found.sample_ratio.picked == {"a": 2000, "b": 200 * fires}
+        told = {note.code for note in found.notes} & {"trigger_off_plan", "arms_off_plan"}
+        assert told == ({"trigger_off_plan"} if reasons else set())
+    looks = spec.replace(sequential=incr.Sequential(method="asymptotic", expected_units=4000))
+    log = replace(log, measures={"n": measure.total(seen, "n", days=3)})
+    look = incr.analyze(log, looks)
+    assert ("trigger_mismatch" in look.decision.reasons) == bool(reasons)
 
 
 @pytest.mark.parametrize("method", ["exact", "asymptotic"])

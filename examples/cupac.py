@@ -219,9 +219,9 @@ def _(filled, mo):
     mo.md(f"""
     Filling with the average reports {_lift["mean"]:+.1%} where the truth is +3%: the best
     treated customers now look like average ones who spent a lot. `"indicator"` also
-    takes into account who had a gap, and lands at {_lift["indicator"]:+.1%}. Both rows carry a
-    warning, and neither can be trusted, since only one arm has gaps. Repair the scores,
-    or use the row without a covariate.
+    takes into account who had a gap, and lands at {_lift["indicator"]:+.1%}. That is the safer
+    way, and the notes say so. But gaps in one arm alone mean that something broke: repair
+    the scores, or use the row without a covariate.
 
     ## Before you rely on it
 

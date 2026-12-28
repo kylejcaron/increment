@@ -299,12 +299,12 @@ LINES = (
     ),
     ("not_evaluated", {"direction_unspecified"}),
     ("not_evaluated", {"guardrail_unavailable"}),
-    ("block", {"guardrail_inconclusive", "allocation_mismatch"}),
+    ("block", {"guardrail_inconclusive", "allocation_mismatch", "trigger_mismatch"}),
     ("not_evaluated", {"allocation_not_checked", "allocation_not_declared"}),
 )
 # These are named whatever the line.
 ALWAYS = {
-    *("guardrail_worse", "allocation_mismatch"),
+    *("guardrail_worse", "allocation_mismatch", "trigger_mismatch"),
     *("allocation_not_checked", "allocation_not_declared"),
 }
 
@@ -392,6 +392,6 @@ def _arm_reasons(sizes: SampleRatio) -> set[str]:
     if sizes.finding == "consistent":
         return set()
     if sizes.finding == "mismatch":
-        return {"allocation_mismatch"}
+        return {"trigger_mismatch" if sizes.reason == "triggered" else "allocation_mismatch"}
     declared = sizes.reason != "allocation_not_declared"
     return {"allocation_not_checked" if declared else "allocation_not_declared"}

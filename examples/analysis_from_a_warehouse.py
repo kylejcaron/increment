@@ -223,8 +223,8 @@ def _(mo, result):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **How many shoppers would settle it?** Size the guardrail for the case that nothing
-    changes, `lift=0`, starting from the share that came back in this test:
+    **How many shoppers would settle it?** Without `lift=`, a guardrail is sized for the
+    case that nothing changes. Start from the share that came back in this test:
     """)
     return
 
@@ -232,7 +232,7 @@ def _(mo):
 @app.cell
 def _(incr, plan, result):
     came_back = incr.Baseline.conversion(result.row(metric="came_back").control)
-    size = incr.sample_size(came_back, plan, metric="came_back", lift=0.0)
+    size = incr.sample_size(came_back, plan, metric="came_back")
     size
     return (size,)
 

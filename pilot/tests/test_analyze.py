@@ -206,12 +206,31 @@ def test_roles_decide_and_the_table_says_so():
     assert result.sample_ratio.finding == "consistent"
     assert result.sample_ratio.counts == {"a": 1500, "b": 1499}
     lines = repr(result).splitlines()
-    assert lines[0].split() == DEFAULT and len(lines[1].split()) == 12
+    assert (
+        lines[0].split() == [*DEFAULT[:-1]] and len(lines[1].split()) == 11
+    )  # no reason: no column
     assert (
         "decision: pass" in lines
         and "arm sizes: consistent with each unit drawn on its own at these shares" in lines
     )
     assert "decision" not in repr(usual())
+
+
+def test_what_every_row_shares_is_said_once_and_not_in_columns():
+    """The frame keeps every column; a row of another scale or level brings the column back."""
+    alike = analyze(metrics=METRICS[:1], data=pl.DataFrame(USERS).filter(pl.col("variant") != "c"))
+    lifts, level = "effects are lifts, relative to control", "95% intervals"
+    kept = [name for name in DEFAULT if name not in ("scale", "confidence", "reason")]
+    lines = repr(alike).splitlines()
+    assert lines[0].split() == kept and lines[2] == f"{lifts}; {level}"
+    assert f"<p>{lines[2]}</p>" in alike._repr_html_() and "confidence" not in alike._repr_html_()
+    assert columns(alike.to_frame()).keys() == set(DEFAULT)
+    levels = replace(alike, rows=(alike.rows[0], replace(alike.rows[0], confidence=0.9)))
+    assert repr(levels).splitlines()[0].split() == [*kept[:7], "confidence", *kept[7:]]
+    assert lifts in repr(levels).splitlines() and level not in repr(levels)
+    # A level so strict that it would round to 100% is written out.
+    strict = replace(alike, rows=(replace(alike.rows[0], confidence=1.0 - 1e-7),))
+    assert "99.99999% intervals" in repr(strict)
 
 
 def test_the_table_says_which_arm_passes_and_which_margin_was_broken(tmp_path):

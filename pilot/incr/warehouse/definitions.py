@@ -126,7 +126,15 @@ class Definitions:
         return tuple(self._held.metrics)
 
     def __repr__(self) -> str:
-        return f"Definitions(experiments={self.experiments}, metrics={self.metrics})"
+        """What there is by name, and the breakouts, which no call reads unasked."""
+        lines = [f"Definitions(experiments={self.experiments}, metrics={self.metrics})"]
+        for name, one in self._held.experiments.items():
+            names = self._measured(one) if one["breakouts"] else {}
+            by = [names["trait", each["property"], each["source"]] for each in one["breakouts"]]
+            if by:
+                asked = " or ".join(f"by={column!r}" for column in by)
+                lines.append(f"  breakouts of {name!r}: only with {asked} in incr.analyze")
+        return "\n".join(lines)
 
     # What an experiment is as a spec (§4)
 

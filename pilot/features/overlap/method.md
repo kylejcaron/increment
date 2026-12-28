@@ -91,7 +91,7 @@ A conversion is a mean of zeros and ones, with `S = k (n - k) / n`; no pooled or
 | `not_requested` | no primary's or guardrail's `both` is tested (three or more experiments, `compare=` without `both`, or no role) | `not_evaluated`, `incomplete_scope`; no `launching both` line is printed |
 | `not_requested` | a guardrail's `both` is tested, no primary's | `not_evaluated`, `primary_unavailable` |
 | `insufficient_evidence` | a delivery contradicts an assignment, or one of the rows has too few units (§4) or no interval | `not_evaluated` |
-| `criteria_met` | every one is `clear` | `pass` |
+| `criteria_met` | every one is `clear` | `pass`; `block`, `one_alone_better`, when one change alone is shown to be better than both (§3.3) |
 | `not_met` | otherwise | `block` |
 
 A plan that tests a primary's `both` must test every guardrail's and every other primary's (`sem:259-263`); in the new unit the missing one makes the decision `not_evaluated`. The new unit also blocks when the group sizes do not fit the planned shares, or none were declared, as every analysis of the core does.
@@ -116,12 +116,44 @@ For the experiment `A` and each other one, three rows per metric: `A with other 
 | Family | `M` |
 |---|---|
 | one experiment against each of `r` others, `K` metrics (`ssc:1373`) | `3 r K` |
-| all ordered pairs of `E` experiments, `K` metrics (`shi:1017-1027`, `ssc:1066`); a pair whose dates cannot overlap is left out | `3 E (E - 1) K` |
+| all pairs of `E` experiments, `K` metrics (`shi:1017-1027`, `ssc:1066`); today a pair whose dates cannot overlap is left out | today `3 E (E - 1) K`; new `5 E (E - 1) K / 2` |
 | sets of three to five (`ssc:1074`), a family of its own | `K` times the sum of `2^(k-1) + 3` over the sets |
 
-Unmeasured pairs count: name every experiment you would have looked at, also one no unit is in yet. In a family of all ordered pairs each interaction is counted twice, once from either side. Decisions are `detected` / `none_detected` by the interval.
+Unmeasured pairs count: name every experiment you would have looked at, also one no unit is in yet. **Departure from today:** the interaction of a pair is one number from either side, `(1, -1, -1, 1)` with the middle groups exchanged, with one interval and one p-value. Today it is listed and counted twice; here once, under the experiment named first, and `row(experiment=, other=)` finds it in either order. Four experiments have 30 tests, not 36. In 10,000 scans of four experiments without any effect, 1,600 units each, 3.0% had a false finding (2.5% when counted twice), where 5% is allowed: the tests of a scan share groups, so Bonferroni has room to spare. Only the interaction's lift differs by side; the other side's is the difference of its two effects' lifts. Decisions are `detected` / `none_detected` by the interval.
 
 **The least spread. Departure from today: it changes numbers.** Today each group has its own variance only. In a scan, in `analyze` and in `simulate` the variance of a group's values, `S_g / (n_g - 1)`, is at least that of all units compared, each about its own group's average: `sum S_g / sum (n_g - 1)` over all groups. (About their common average it would grow with the experiments' own effects, and a large effect of one would hide that of another.) It goes into `se`, `df` and the lifts; a group whose values are all the same keeps its reason, and `to_frame("groups")` shows its own spread. Why: with mostly-zero values a small group misses the rare large ones by chance, its variance is then too small, and a level of `0.05 / M` reaches far out. Without it, scans of ten experiments with 10% treated and no effect found something about half of the time, and `analyze` with one interaction 0.12 of the time, where 0.05 is promised.
+
+### 3.3 One change alone against both. Departure from today: it changes verdicts
+
+`both` compares with neither, so it can pass where one change alone is better than both. For a primary whose `both` is concluded `better` or `no_worse`, the new unit therefore looks at `A with B on` and `B with A on`, which are `both` less one alone, at the level of every other test, `alpha / M`, two-sided:
+
+| What it sees | Verdict | `reasons`, and a note with the two averages and the comparison to name in `compare=` |
+|---|---|---|
+| an interval wholly on the bad side (of the margin, if there is one) | `block` | `one_alone_better` |
+| only the average on that side | stays | `one_alone_looks_better`; not named beside a `block` |
+
+It is looked at also when `compare` does not name it; the row then stays `not_tested`.
+
+**Why it takes nothing from `alpha`.** The two are looked at only after `both` is concluded. If that conclusion is false, the error is counted already. If it is true, the test of `both` cannot err, and its `alpha / M` is free for the two harmful ends, of `alpha / (2 M)` each. So the chance of any false conclusion, these included, stays at most `alpha`: Bonferroni's gatekeeping (Dmitrienko, Offen and Westfall, *Statistics in Medicine* 22, 2003). And a stricter verdict can pass falsely no more often.
+
+**Why this rule.** The share of simulated runs that pass, with 2,400 units in four equal groups, a standard deviation of 3.5 and the default `compare`; 200,000 runs of Normal averages. "Best" says whether both are truly better than each alone.
+
+| Effect of A alone, B alone, interaction | Best | better than neither | **and no harm shown** | and no average worse | and each shown to help |
+|---|---|---|---|---|---|
+| 0.6, 0.6, 0 | yes | 1.000 | 1.000 | 0.997 | 0.642 |
+| 0.8, 0.3, 0 | yes | 0.999 | 0.999 | 0.931 | 0.225 |
+| 0.8, 0.1, 0 | yes | 0.987 | 0.984 | 0.688 | 0.040 |
+| 0.8, 0.3, -0.1 | yes | 0.997 | 0.996 | 0.837 | 0.104 |
+| 0.8, 0, 0 | as good as A | 0.957 | 0.948 | 0.494 | 0.013 |
+| 0.8, 0.3, -0.4 | no | 0.890 | 0.866 | 0.304 | 0.003 |
+| 1, 0.75, -1.25 | no | 0.590 | 0.307 | 0.004 | 0.000 |
+| 2, 1.5, -2.5 | no | 0.997 | 0.003 | 0.000 | 0.000 |
+| 4, 3, -5, the example notebook | no | 1.000 | 0.000 | 0.000 | 0.000 |
+| 0, 0, 0 | no better than neither | 0.012 | 0.012 | 0.011 | 0.001 |
+
+The last two rules turn many good launches into a `block`. The chosen one costs a good launch at most 0.003 here and stops a clear loss; a small one (0.8, 0.3, -0.4: both are 0.1 worse than A alone) still passes, and two runs in three then have the note. The note also comes by chance: in 7% of the passes of 0.8, 0.3, 0. With this unit itself, 8,000 experiments of 0.8, 0, 0 had any false conclusion in 2.9%, where 5% is allowed.
+
+A guardrail asks only whether both lose too much against neither, so it has no such look.
 
 ## 4. When a number is missing
 
@@ -195,7 +227,7 @@ Resampling: each imagined outcome table is the population of its group. This is 
 5. Then in that order, for each group, `rng.multinomial(n_g, proportions)` over its distinct rows.
 6. Rows of the run by §3 with every value observed. A run counts as *ready* when its row has an interval and no reason, and as a *finding* when it concludes `better` for an effect of a metric that says which way is good, `no_worse` for an effect with a margin, and any difference for an interaction or a metric without a good side.
 
-Reported per comparison: the true effect from the group tables; the share of **all** runs with a finding, its 95% Clopper-Pearson interval (beta quantiles, 0 and 1 at the ends); the share of ready runs. If the true effect is not in the direction a finding claims (0 for a difference, at or past the null for the others), the share is a false-alarm rate, not power. A true effect below 1e-12 of the values' spread is 0: group averages of decimals differ by rounding. Also the share of runs in which launching both passes.
+Reported per comparison: the true effect from the group tables; the share of **all** runs with a finding, its 95% Clopper-Pearson interval (beta quantiles, 0 and 1 at the ends); the share of ready runs. If the true effect is not in the direction a finding claims (0 for a difference, at or past the null for the others), the share is a false-alarm rate, not power. A true effect below 1e-12 of the values' spread is 0: group averages of decimals differ by rounding. Also the share of runs in which launching both passes, by the whole verdict (§3.3).
 
 Today's `benefit` or `difference` is chosen per claim; the rule in step 6 gives the same counts for every saved call, with today's draw of the sizes in step 4 and without the least spread. The draws assume nothing missing and nothing misdelivered. A seed repeats a run on one NumPy release: NumPy does not promise the streams of `Generator` methods across releases.
 
@@ -236,7 +268,7 @@ Today's `benefit` or `difference` is chosen per claim; the rule in step 6 gives 
 1. A p-value that underflows is null with a reason, while its row still decides `reject` (saved `missing.p_value_out_of_range`).
 2. In a pair, one interval without a float refuses the whole call; in a scan it costs its row.
 3. `alpha=5e-324` is a valid plan and then cannot be analysed.
-4. In a family of all ordered pairs each interaction is tested twice: `M` is a fifth larger than the number of different tests.
+4. In a family of all ordered pairs each interaction is tested twice: `M` is a fifth larger than the number of different tests. Mended here (§3.2).
 5. Nothing compares the group sizes with the planned shares, though a dependence between two draws shows there first.
 6. `margin_abs=1`, an integer, is taken by a field declared a strict float; `simulate_overlap` refuses an integer above 2^53 as `invalid_dataframe`; pandas columns backed by pyarrow raise `TypeError` there.
 7. Uncoded errors: `simulate_overlap(plan=None)`, `freeze_interaction_scan(inventory=None)`, `bind_interaction_scan` with a `from_frame` reader, a sealed archive without its marker table.
@@ -376,15 +408,15 @@ print(
 It prints
 
 ```text
-spend other off 4.254771 3.620080 4.889462 higher
-spend other on -1.387500 -2.054190 -0.720810 lower
-spend interaction -5.642271 -6.556371 -4.728171 lower
-purchased other off -0.060168 -0.268757 0.148422 inconclusive
-purchased other on 0.106286 -0.120663 0.333234 inconclusive
-purchased interaction 0.166453 -0.139672 0.472579 inconclusive
-pass consistent units given another arm: 0
+spend other off 4.254771 3.628789 4.880753 higher
+spend other on -1.387500 -2.045008 -0.729992 lower
+spend interaction -5.642271 -6.543960 -4.740582 lower
+purchased other off -0.060168 -0.265895 0.145560 inconclusive
+purchased other on 0.106286 -0.117538 0.330109 inconclusive
+purchased interaction 0.166453 -0.135516 0.468422 inconclusive
+block consistent units given another arm: 0
 ```
 
-The `spend` effects are those of the saved call `guide.interaction_reports`. Its intervals are the same to the last digit shown with the least spread of §3.2 switched off, 3.620080 to 4.889462, -2.035307 to -0.739693 and -6.542822 to -4.741720; with it, as printed here, the second and third are a little wider.
+The `spend` effects are those of the saved call `guide.interaction_reports`. Its intervals are the same to the last digit shown with the least spread of §3.2 switched off and each interaction counted twice: 3.620080 to 4.889462, -2.035307 to -0.739693 and -6.542822 to -4.741720. Launching both is a `block` because A alone spends more than both (§3.3).
 
-**What matches today.** Every saved call gives today's numbers, but for the differences §4, §9 and §11 name, when the two new rules are switched off: the least spread (§3.2) and the group sizes in one draw (§7, step 4). With them, intervals of `analyze` and `scan` can be wider and a seed of `simulate` gives other counts.
+**What matches today.** Every saved call gives today's numbers, but for the differences §4, §9 and §11 name, when the new rules are switched off: the least spread and the single count of an interaction (§3.2), one change alone against both (§3.3) and the group sizes in one draw (§7, step 4). With them, intervals of `analyze` and `scan` differ a little, some launches that passed are blocked, and a seed of `simulate` gives other counts.

@@ -23,9 +23,10 @@ look = incr.analyze(df, previous=incr.load("checkout-2025-03-10.look"))
 look
 ```
 ```text
-metric     arm        effect   effect_lower  effect_upper  scale  confidence  finding       reason
-purchased  treatment  0.0214   -0.0231       0.0680        lift   0.95        inconclusive  null
-refunded   treatment  -0.0275  -0.3589       0.4731        lift   0.95        inconclusive  null
+metric     arm        effect   effect_lower  effect_upper  finding
+purchased  treatment  0.0214   -0.0231       0.0680        inconclusive
+refunded   treatment  -0.0275  -0.3589       0.4731        inconclusive
+effects are lifts, relative to control; 95% intervals
 decision: block (primary_inconclusive: purchased)
 arm sizes: consistent with each unit drawn on its own at these shares
 primary_inconclusive: a primary is not shown to differ, or to stay within its margin

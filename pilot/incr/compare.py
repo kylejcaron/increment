@@ -738,10 +738,9 @@ def adjusted_notes(reading: Reading, rows: Iterable[Row]) -> list[Note]:
         message += f"{metrics[name].covariates[0]!r} then makes intervals too narrow"
         notes.append(_over_keys("adjusted_small_arm", message, found, "units"))
     for name, found in inexact.items():
-        plain = f"incr.conversion({metrics[name].outcome!r}"
         message = (
-            "counts this small are tested exactly only without a covariate, and here as large "
-            f"ones: use {plain}), or {plain}, method='exact') whatever the counts"
+            "with so few conversions this row is approximate: leave out covariate= for the exact "
+            f"test, incr.conversion({metrics[name].outcome!r})"
         )
         notes.append(_over_keys("adjusted_small_counts", message, found, "successes"))
     return notes

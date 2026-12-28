@@ -15,7 +15,7 @@ _TABLE = {
     ("control", "treatment"): "each arm's plain average, ratio or rate; where people chose for "
     "themselves, the averages after adjustment, with the plain ones as unadjusted_control and "
     "unadjusted_treatment in full detail",
-    ("effect",): "the estimate, on the scale beside it",
+    ("effect",): "the estimate, on the scale named beside it or under the table",
     ("effect_lower", "effect_upper", "lift_lower", "lift_upper", "diff_lower", "diff_upper"): "the "
     "ends of the interval: every effect between them still fits the data",
     ("scale",): "what the effect is: lift, diff, or own for a statistic of your own",
@@ -210,6 +210,8 @@ ADVICE = {
     "imprecise_denominator": _WAIT,
     "skewed_denominator": _WAIT,
     "covariate_imbalance": "Check the assignment, and that the covariate was measured before it.",
+    "covariate_gaps_differ_by_arm": "Use covariate_missing='indicator', or leave out covariate=, and "
+    "find out why: the treatment may decide who is measured.",
     "near_weak_first_stage": "Decide on the effect of the encouragement itself, the row 'itt'.",
     "covariate_widens": "Leave the covariate out next time, not after seeing this result.",
     "adjusted_small_arm": "Read a result near the edge as inconclusive.",
@@ -262,6 +264,7 @@ ADVICE = {
     "guardrail_worse": "Do not launch, unless you accept the loss that its interval shows.",
     "allocation_mismatch": "Find out why before you read a result: assignment, logging or the plan "
     "is wrong.",
+    "trigger_mismatch": "Compare all users, or take as trigger what happens before the arms can differ.",
     "allocation_not_declared": _RANDOMIZED,
     # Refusals, whose own route says more
     "missing_values": "Fill or drop such rows on purpose. For a metric, missing= can say what they "

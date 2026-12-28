@@ -6,7 +6,6 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from datetime import date as Date
 from functools import partial
-from html import escape
 from os import PathLike
 from pathlib import Path
 from types import UnionType
@@ -27,7 +26,7 @@ from incr.spec import (
     unreadable,
     write_file,
 )
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_told
 
 KEYS = ("metric", "segment", "date", "estimand", "arm")
 
@@ -98,8 +97,6 @@ DEFAULT = COLUMNS[: COLUMNS.index("reason") + 1]
 MOVED = ("treatment", "p_value")  # to full detail, one for each further key: twelve is the limit
 # The same by day, where both averages are drawn as lines and no row concludes anything.
 MOVED_BY_DAY = ("p_value", "confidence", "treatment")
-# marimo draws a cell without any space of its own, and breaks 2.4e-07 at its hyphen.
-CELL = "padding:.2em 1em .2em 0;text-align:left;white-space:nowrap"
 
 
 def result_row(row: Row, control: str) -> ResultRow:
@@ -145,7 +142,7 @@ def result_row(row: Row, control: str) -> ResultRow:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Result:
+class Result(Printed):
     """The answer of one analysis: a row per metric and treatment arm, and the decision."""
 
     rows: tuple[ResultRow, ...]
@@ -249,23 +246,11 @@ class Result:
             whys.append(f"{code}: {about}" if about else code)
         return f"{decided.verdict} ({'; '.join(whys)})" if whys else decided.verdict
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """The default frame as a table, then the decision, the arm sizes, what each reason means and
         the notes.
         """
-        return "\n".join([*aligned(as_text(self.rows, self.columns())), *self._remarks()])
-
-    def _repr_html_(self) -> str:
-        """The same for a notebook."""
-        lines = as_text(self.rows, self.columns())
-        head, *body = (
-            "".join(f'<{tag} style="{CELL}">{escape(cell)}</{tag}>' for cell in line)
-            for tag, line in zip(["th"] + ["td"] * len(self.rows), lines, strict=True)
-        )
-        rows = "".join(f"<tr>{line}</tr>" for line in body)
-        remarks = "".join(f"<p>{escape(line)}</p>" for line in self._remarks())
-        table = f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
-        return table + remarks
+        return [*as_told(self.rows, self.columns()), *self._remarks()]
 
 
 def _at_floor(p_value: float | None) -> bool:

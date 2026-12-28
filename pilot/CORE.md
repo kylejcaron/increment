@@ -48,7 +48,7 @@ data + spec
 | `errors.py` | the refusals: several named values, not one; a refused unit id is passed as its type, never itself |
 | `moments.py` | `Moments`, adding them, exact sums, and the few functions that build or read sums; it imports only `errors` |
 | `words.py` | every word a user can read: one plain sentence for each reason, note, finding and method, which `incr.explain` says |
-| `tables.py` | dataframes and text tables made from rows, for results and for units that answer with a table |
+| `tables.py` | dataframes and text tables made from rows; `Printed`, which shows an answer's tables and lines as text at a prompt and as HTML in a notebook, for results and for units |
 | `numerics.py` | exact sums, the t quantile by the survival side, the lift interval, rounding outward |
 | `reading.py` | asks the design for its own reader, or turns a dataframe into a `Reading` |
 | `table_checks.py`, `columns.py` | the checks of a table in memory, each refused with the way to mend it; one column, whichever library holds it |

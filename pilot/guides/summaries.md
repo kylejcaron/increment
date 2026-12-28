@@ -21,9 +21,10 @@ summary = incr.Summary.from_stats(
 incr.analyze(summary, control="control")
 ```
 ```text
-metric     arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue    treatment  16.2400  17.1500    0.0560  0.0267        0.0862        lift   0.95        0.000148  higher   null
-purchased  treatment  0.6992   0.7142     0.0214  0.0033        0.0398        lift   0.95        0.0201    higher   null
+metric     arm        control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue    treatment  16.2400  17.1500    0.0560  0.0267        0.0862        0.000148  higher
+purchased  treatment  0.6992   0.7142     0.0214  0.0033        0.0398        0.0201    higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 `enrolled` is how many users each arm was given, also those without a value: without it the arm sizes cannot be checked, and nothing can `pass`.
@@ -39,10 +40,11 @@ summary.save("checkout.summary")  # no user's id is in it
 incr.analyze(incr.load("checkout.summary"), spec.replace(by="country"))
 ```
 ```text
-metric   segment  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding  reason
-revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        lift   0.95        0.03     higher   null
-revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        lift   0.95        0.0464   higher   null
-revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        lift   0.95        0.0132   higher   null
+metric   segment  arm        control  effect  effect_lower  effect_upper  p_value  finding
+revenue  apac     treatment  16.1243  0.0711  0.0067        0.1397        0.03     higher
+revenue  eu       treatment  16.0687  0.0544  0.0009        0.1107        0.0464   higher
+revenue  us       treatment  16.3869  0.0513  0.0105        0.0936        0.0132   higher
+effects are lifts, relative to control; 95% intervals
 ```
 
 Summaries of different users add up: `monday + tuesday`. A percentile, a statistic of your own, several covariates and looks need every user, and a summary refuses them.

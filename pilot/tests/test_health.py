@@ -638,6 +638,38 @@ def test_the_days_of_clusters_are_not_checked():
     assert incr.analyze(data, shops).sample_ratio.then is None
 
 
+@pytest.mark.integration
+def test_a_log_of_exposures_is_counted_by_day_where_it_lies():
+    """As its users are in a dataframe: on the clock of their days, whether or not a trigger fired."""
+    con = connect()
+    stamp = pl.col("day").cast(pl.Datetime) + pl.duration(hours=pl.col("unit") % 24)
+    log = RAMP.with_columns(day=stamp)
+    con.create_table("log", log.to_arrow())
+    events = incr.measure.Events(con.table("log"), time="day")
+    exposures = incr.Exposures(
+        con.table("log"),
+        unit="unit",
+        arm="arm",
+        exposed="day",
+        start=DAY - dt.timedelta(days=1),
+        observed_through=DAY + dt.timedelta(days=20),
+        trigger=incr.measure.occurred(events, where=con.table("log")["arm"] == "treatment"),
+        utc_offset=-5,
+    )
+    there = health.by_day(exposures, design=TENTH, alpha=0.1)
+    local = log.with_columns(day=(pl.col("day") - pl.duration(hours=5)).dt.date())
+    here = health.by_day(local, arm="arm", unit="unit", exposed="day", design=TENTH, alpha=0.1)
+    assert there.rows == here.rows and there.rows[-1].finding == "mismatch"
+    for given, code in (
+        ({"count": "n"}, "conflicting_option"),
+        ({"design": incr.Randomized(cluster="segment")}, "unsupported"),
+        ({"arm": "segment"}, "conflicting_option"),
+    ):
+        with pytest.raises(IncrError) as refusal:
+            health.by_day(exposures, **given)
+        assert refusal.value.code == code
+
+
 def test_a_day_with_nobody_in_an_arm_and_a_plan_nobody_declared():
     counts = pl.DataFrame({"d": ["d2", "d10", "d2"], "arm": ["a", "b", "a"], "n": [3, 4, 0]})
     rows = health.by_day(counts, arm="arm", exposed="d", count="n").rows
@@ -671,7 +703,7 @@ def triggered(monkeypatch, trigger, treatment=100):
 def test_what_is_known_of_a_trigger(monkeypatch):
     certain = DAY + dt.timedelta(days=5)
     trigger = Trigger(
-        Arms({"control": 90, "treatment": 20}, shares=HALF, unchecked="triggered"),
+        Arms({"control": 90, "treatment": 20}, shares=HALF),
         days={"spend": (certain, DAY), "visits": (certain, None), "refunds": None},
         feeds={"orders": dt.datetime(2026, 3, 5), "clicks": None},
     )

@@ -40,8 +40,8 @@ The arms are tested for every segment together, at one false alarm in 1,000 expe
 
 | Question | Call |
 |---|---|
-| Since when? Did the share change on the way? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share. Once a day reads `mismatch`, so do those after it |
+| Since when? Did the share change on the way? | `incr.health.by_day(df, spec)`: a row per day and arm; `alpha=` sets the band around an arm's share. Once a day reads `mismatch`, so do those after it. It takes an `incr.Exposures` too, and counts its users in the warehouse |
 | I only have counts | `incr.health.arm_sizes({"control": 5120, "treatment": 4880}, {"control": 0.5, "treatment": 0.5})` |
 | I look exactly once, at a time fixed beforehand | the same with `once=True`: a test that finds smaller mismatches |
 
-Under a trigger (only users who reached the page count) its arms are checked as well. That they balance does not prove that the treatment left the trigger alone.
+Under a trigger (only users who reached the page count) two rows speak of the arms: `arm_sizes` of all users assigned, `triggered_arm_sizes` of those the trigger picked. If only the second is a `mismatch`, the treatment changes who is counted, and `incr.analyze` blocks (`trigger_mismatch`; [what to do](warehouse.md)). That they balance does not prove that the treatment left the trigger alone.

@@ -27,7 +27,7 @@ from incr.result import Result, ResultRow
 from incr.sample_ratio import SampleRatio, check_arms, notes_on
 from incr.spec import Given, Spec
 from incr.summary import Summary
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_told
 
 __all__ = ["Impact", "impact"]
 
@@ -106,7 +106,7 @@ class Part:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Impact:
+class Impact(Printed):
     """The gain by treatment arm, and what it takes for granted."""
 
     rows: tuple[SitewideRow, ...]
@@ -147,9 +147,9 @@ class Impact:
         names = list(SitewideRow.__dataclass_fields__)
         return names if detail == "full" else names[: names.index("reason") + 1]
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """The rows, and under them what a reader must grant before using them."""
-        lines, units = aligned(as_text(self.rows, self._names())), self.rows[0].n_enrolled
+        lines, units = as_told(self.rows, self._names()), self.rows[0].n_enrolled
         days = "on the days site_total= covers, which must be those of the units' values"
         if self.first_day is not None:
             days = f"from {self.first_day} to {self.last_day}"
@@ -168,7 +168,7 @@ class Impact:
             lines.append(f"arm sizes: {self.sample_ratio.said}")
         lines += [f"note: {note.message}" for note in self.notes]
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
-        return "\n".join([*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)])
+        return [*lines, *(f"{reason}: {REASONS[reason]}" for reason in said)]
 
 
 def impact(
@@ -438,7 +438,7 @@ def _of_result(result: Result, metric: Metric) -> _Found:
         row.control_arm: _Arm(one, one, df, (base,), ((variance,),)),
         row.arm: _Arm(other, other, df, (base + change,), ((Fraction(0),),)),
     }
-    triggered, notes = sizes.reason == "triggered", _told(result.notes, metric)
+    triggered, notes = sizes.picked is not None, _told(result.notes, metric)
     if sizes.counts and not triggered:
         notes += _left_out(metric, arms, Arms(sizes.counts))
     return _Found(row.control_arm, arms, False, triggered, sizes, tuple(notes), result.backend)
@@ -535,7 +535,7 @@ def _scaled(
     arm: str,
     alpha: float,
     clusters: int | None,
-) -> tuple[SitewideRow, list[Part]]:
+) -> tuple[SitewideRow, list[Piece]]:
     """One arm given to all units of `arms`, which are control and every arm with a value."""
     now, target = _of_site(site), arms.get(arm)
     row = SitewideRow(

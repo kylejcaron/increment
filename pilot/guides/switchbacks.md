@@ -45,8 +45,9 @@ events = pl.DataFrame(
 incr.analyze(events, design=schedule, metrics=[incr.mean("orders", missing="zero")])
 ```
 ```text
-metric  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding       reason
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        diff   0.95        0.37     inconclusive  null
+metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
+orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+effects are differences, in the metric's units; 95% intervals
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
@@ -79,8 +80,9 @@ FROM order_log GROUP BY store, cycle, period, step, arm
 incr.analyze(con.table("steps"), design=numbered, metrics=[incr.mean("orders", missing="zero")])
 ```
 ```text
-metric  arm        control  effect  effect_lower  effect_upper  scale  confidence  p_value  finding       reason
-orders  treatment  93.3792  0.7250  -0.9808       2.4308        diff   0.95        0.37     inconclusive  null
+metric  arm        control  effect  effect_lower  effect_upper  p_value  finding
+orders  treatment  93.3792  0.7250  -0.9808       2.4308        0.37     inconclusive
+effects are differences, in the metric's units; 95% intervals
 note: tests are t approximations on 12 independent units: so few that intervals can be too narrow and false alarms too frequent
 ```
 
@@ -94,8 +96,10 @@ incr.sample_size(pilot, diff=2.0, cycles=20)  # how many stores, at 20 cycles ea
 incr.sample_size(pilot, lift=0.02, units=12)  # how many cycles, with these 12 stores
 ```
 ```text
-SwitchbackPlan(units=17, cycles=20 (6.667 days), diff=2, power=0.822, alpha=0.05, alternative='two-sided', unusable=6.899e-07, lift=0.02142 (+2.142%), pilot_units=12)
-SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.05, alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%), pilot_units=12)
+SwitchbackPlan(units=17, cycles=20 (6.667 days), diff=2, power=0.822, alpha=0.05,
+               alternative='two-sided', unusable=6.899e-07, lift=0.02142 (+2.142%), pilot_units=12)
+SwitchbackPlan(units=12, cycles=48 (16 days), diff=1.868, power=0.804, alpha=0.05,
+               alternative='two-sided', unusable=6.507e-07, lift=0.02 (+2%), pilot_units=12)
 ```
 
 `unusable` is the chance that a drawn schedule cannot be analysed (`incr.switchback.unusable_chance` gives it for any size); `draw` never returns such a one. Without a pilot, type one:

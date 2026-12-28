@@ -42,8 +42,9 @@ incr.analyze(
 )
 ```
 ```text
-metric   arm        control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value  finding       reason
-revenue  treatment  16.8324  16.5517    -0.0167  -0.0508       0.0180        lift   0.95        0.318    inconclusive  null
+metric   arm        control  treatment  effect   effect_lower  effect_upper  p_value  finding
+revenue  treatment  16.8324  16.5517    -0.0167  -0.0508       0.0180        0.318    inconclusive
+effects are lifts, relative to control; 95% intervals
 note: revenue treatment: with 30 clusters in both arms, intervals can be too narrow
 ```
 

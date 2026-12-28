@@ -584,7 +584,6 @@ def test_a_mismatch_is_called_from_one_in_a_thousand_on():
 @pytest.mark.parametrize(
     ("given", "reason"),
     [
-        ({"unchecked": "triggered"}, "triggered"),
         ({"unchecked": "observational"}, "observational"),
         ({"unchecked": "not_counted"}, "not_counted"),
         ({"scheme": "blocked", "unchecked": "not_counted"}, "scheme_not_independent"),

@@ -7,7 +7,7 @@ from typing import Any
 from incr.errors import check_number, refuse
 from incr.metrics import written
 from incr.result import Result, ResultRow
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text
 
 WITHOUT_BOUND = (
     "analyze again without the strongest column of adjust=, and see how far its lift moves"
@@ -51,7 +51,7 @@ DEFAULT = ("metric", "arm", "lift", "strength", "nearest", "strength_nearest", "
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Sensitivity:
+class Sensitivity(Printed):
     """How strong an unmeasured cause must be: a row for each conversion and arm."""
 
     rows: tuple[SensitivityRow, ...]
@@ -62,12 +62,12 @@ class Sensitivity:
         """The rows as a dataframe, in the data's own library unless `backend` names another."""
         return as_frame(self.rows, (*DEFAULT, "to"), backend or self.backend)
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         """The table, then every row in words."""
-        lines = [*aligned(as_text(self.rows, DEFAULT)), *map(str, self.rows)]
+        lines: list[Piece] = [as_text(self.rows, DEFAULT), *map(str, self.rows)]
         if self.without:
             lines.append(f"{', '.join(self.without)}: no conversion, so no bound; {WITHOUT_BOUND}")
-        return "\n".join(lines)
+        return lines
 
 
 def sensitivity(result: Result, *, lift: float = 0.0) -> Sensitivity:

@@ -618,10 +618,11 @@ treat at most 40% of units: those with the highest predicted effect of 'new' on 
 target: those it treats gain more than the cost of 0.5
 fitted on 1002 units, measured on 1001 others
 confirmed: units ranked higher do gain more (p = 0.0002, tested at 0.05)
-group      n     share   predicted  effect  effect_lower  effect_upper  confidence
-treated    400   0.3996  2.4276     2.6436  2.3579        2.9294        0.95
-others     601   0.6004  -0.0025    0.0778  -0.1832       0.3388        0.95
-everybody  1001  1.0000  0.9686     1.1485  0.8774        1.4195        0.95
+group      n     share   predicted  effect  effect_lower  effect_upper
+treated    400   0.3996  2.4276     2.6436  2.3579        2.9294
+others     601   0.6004  -0.0025    0.0778  -0.1832       0.3388
+everybody  1001  1.0000  0.9686     1.1485  0.8774        1.4195
+95% intervals
 the others gain less than the cost: treating them as well loses
 a confirmed ranking looks better than it is: in a small experiment the treated can seem to gain \
 two or three times as much above the average as they do. A new experiment on them settles it

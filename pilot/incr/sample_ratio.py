@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
-from incr.cells import Arms, Note
+from incr.cells import Arms, Note, Trigger
 from incr.errors import refuse
 
 if TYPE_CHECKING:
@@ -26,11 +26,11 @@ SURE = tuple(16.0**at for at in range(7))
 ONE_ARM = 0.1
 FINDINGS = ("consistent", "mismatch", "unavailable")
 
-# Why the check was not made: the words of `SampleRatio.reason`.
+# Why the check was not made, or with "triggered" whom it failed: the words of `SampleRatio.reason`.
 REASONS = {
     "observational": "units chose their arm, so no share was planned",
     "fixed_by_design": "the schedule fixes how often each arm occurs, so the counts test nothing",
-    "triggered": "the units were picked after assignment, which the treatment can change",
+    "triggered": "the units a trigger picked are off the planned shares, and all units together are not",
     "scheme_not_independent": "units were not drawn one by one, which the test needs",
     "allocation_not_declared": "the design does not say which shares were planned",
     "not_counted": "the source does not say how many units each arm enrolled",
@@ -44,13 +44,15 @@ class SampleRatio:
     counts: Mapping[str, int]  # units in each arm, or clusters; empty when nobody counted them
     expected: Mapping[str, float] | None  # each arm's planned share, adding up to 1; None: no plan
     finding: str  # one of FINDINGS, "unavailable" when the check was not made
-    reason: str | None = None  # why it was not made, a word of REASONS
+    reason: str | None = None  # why it was not made, or "triggered" where the trigger fails it
     clusters: bool = False  # whether `counts` are of clusters, which were then what was drawn
     log_e_value: float | None = None  # evidence against the plan; a mismatch from -ln(ALPHA) on
     unassigned: int | None = None  # units without an arm, left out; None: the source cannot say
     mixed: int | None = None  # units seen in more than one arm; None: the source cannot say
     then: Mapping[str, int] | None = None
     # of a mismatch, the units each arm had on the day it was plainest; None: these are `counts`
+    picked: Mapping[str, int] | None = None
+    # the units, or clusters, of each arm that a trigger picked, which alone are compared; None: no trigger
 
     @property
     def said(self) -> str:
@@ -59,21 +61,46 @@ class SampleRatio:
             return self.finding
         drawn = "cluster" if self.clusters else "unit"
         said = f"{self.finding} with each {drawn} drawn on its own at these shares"
-        return said if self.then is None else f"{said}: {self.plainest}"
+        plain = self.then is None and self.reason is None
+        return said if plain else f"{said}: {self.plainest}"
+
+    @property
+    def tested(self) -> Mapping[str, int]:
+        """The counts behind the finding: of all units, or of those a trigger picked."""
+        return self.then or (self.picked if self.reason == "triggered" else self.counts)
 
     @property
     def plainest(self) -> str:
         """Where the arms lay furthest from the plan, and when."""
-        held = self.then or self.counts
+        held = self.tested
         total = sum(held.values())
         arm = max(held, key=lambda one: abs(held[one] / total / self.expected[one] - 1.0))
         share, planned = 100.0 * held[arm] / total, 100.0 * self.expected[arm]
-        return f"of the first {total:,} {share:.3g}% were {arm!r}, planned {planned:.3g}%"
+        whom = (
+            f"the {total:,} the trigger picked"
+            if self.reason == "triggered"
+            else f"the first {total:,}"
+        )
+        return f"of {whom} {share:.3g}% were {arm!r}, planned {planned:.3g}%"
 
     @property
     def p_value(self) -> float | None:
         """The p-value that holds however often the arms were looked at."""
         return None if self.log_e_value is None else math.exp(min(0.0, -self.log_e_value))
+
+
+def check_all(arms: Arms, trigger: Trigger | None) -> SampleRatio:
+    """The check on every unit assigned, which no trigger can change; where it holds, the same check on
+    the units a trigger picked. If only these are off, the treatment decides who is compared.
+    """
+    sizes = check_arms(arms)
+    if trigger is None:
+        return sizes
+    found = check_arms(replace(trigger.arms, scheme="independent"))
+    sizes = replace(sizes, picked=found.counts)
+    if sizes.finding != "consistent" or found.finding != "mismatch":
+        return sizes
+    return replace(sizes, finding="mismatch", reason="triggered", log_e_value=found.log_e_value)
 
 
 def check_arms(arms: Arms) -> SampleRatio:
@@ -109,8 +136,8 @@ def check_arms(arms: Arms) -> SampleRatio:
 
 
 def worst(now: SampleRatio, before: Mapping[str, Any]) -> SampleRatio:
-    """The check at a look, or what an earlier one found if that is worse: its `evidence` and the
-    `units` of each arm then. A look that blocked never passes later.
+    """The check at a look, or what an earlier one found if that is worse: its `evidence`, the `units`
+    of each arm then and whether these are a trigger's. A look that blocked never passes later.
     """
     evidence, units = before["evidence"], before["units"]
     if evidence is None or evidence <= (now.log_e_value or -math.inf):
@@ -118,8 +145,10 @@ def worst(now: SampleRatio, before: Mapping[str, Any]) -> SampleRatio:
     finding = found_at(evidence)
     if now.log_e_value is None and finding != "mismatch":
         return now
-    then = dict(units) if finding == "mismatch" and units != now.counts else None
-    return replace(now, finding=finding, reason=None, log_e_value=evidence, then=then)
+    failed = finding == "mismatch"
+    reason = before.get("reason") if failed else None
+    kept = replace(now, finding=finding, reason=reason, log_e_value=evidence, then=None)
+    return replace(kept, then=dict(units)) if failed and units != kept.tested else kept
 
 
 def notes_on(
@@ -129,7 +158,9 @@ def notes_on(
     reason for a mismatch, and of the day of entry, from the column `exposed`, that no one could read.
     """
     found = []
-    if sizes.finding == "mismatch" and (looks or arms.entered is not None or sizes.then):
+    if sizes.reason == "triggered" and sizes.finding == "mismatch":
+        found.append(_trigger_off_plan(sizes))
+    elif sizes.finding == "mismatch" and (looks or arms.entered is not None or sizes.then):
         found.append(_off_plan(sizes, looks=looks))
     if arms.entered == {} and sizes.log_e_value is not None:
         found.append(_undated(exposed))
@@ -150,7 +181,17 @@ def _off_plan(sizes: SampleRatio, *, looks: bool) -> Note:
             "before it (previous=). If one arm is always written on a later date than the other, begin "
             "again on tables cut at the end of the writing job's own day (utc_offset= of an Exposures)"
         )
-    return Note("arms_off_plan", message, details={"units": dict(sizes.then or sizes.counts)})
+    return Note("arms_off_plan", message, details={"units": dict(sizes.tested)})
+
+
+def _trigger_off_plan(sizes: SampleRatio) -> Note:
+    """That the treatment decides who is compared, and whom to compare instead."""
+    message = (
+        "no row can be trusted, whatever its interval says, as the treatment changes for whom the "
+        f"trigger fires: {sizes.plainest}, while all users together fit the plan. Compare all users "
+        "(without trigger=), or take as trigger what happens before anyone can tell the arms apart"
+    )
+    return Note("trigger_off_plan", message, details={"units": dict(sizes.tested)})
 
 
 def _undated(column: str | None) -> Note:

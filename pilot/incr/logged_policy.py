@@ -19,7 +19,7 @@ import numpy as np
 from incr.columns import missing, open_table
 from incr.errors import check_alpha, check_count, check_text, keep, refuse
 from incr.numerics import interval, p_value
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_told
 
 __all__ = ["Comparison", "Table", "Trace", "compare", "read"]
 
@@ -144,7 +144,7 @@ class Step:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Comparison:
+class Comparison(Printed):
     """The mean reward per decision of the target policy minus the reference's."""
 
     diff: float | None = None
@@ -169,13 +169,13 @@ class Comparison:
         """The decisions as rows: both values, and what their weights leave of the units."""
         return as_frame(self.steps, list(Step.__dataclass_fields__), backend)
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         shown = ("target", "reference", "diff", "diff_lower", "diff_upper", "confidence")
         shown = (*shown, "p_value", "finding", "reason")
-        lines = aligned(as_text([self], shown))
+        lines = as_told([self], shown)
         if self.reason:
             lines.append(f"{self.reason}: {REASONS[self.reason]}")
-        return "\n".join(lines)
+        return lines
 
 
 def read(  # noqa: PLR0913

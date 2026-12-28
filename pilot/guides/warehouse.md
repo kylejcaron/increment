@@ -48,9 +48,10 @@ plan = incr.Spec(
 incr.analyze(data, plan)
 ```
 ```text
-metric      arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding       reason
-spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        lift   0.95        2.33e-13  higher        null
-paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        lift   0.95        0.982     inconclusive  null
+metric      arm  control  treatment  effect   effect_lower  effect_upper  p_value   finding
+spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
+paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
+effects are lifts, relative to control; 95% intervals
 ```
 
 | Measure | A user's value |
@@ -66,9 +67,12 @@ paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        lift  
 
 - `start` and `end`: users first exposed on these days, both included. A user seen before `start` is left out, and a note counts them.
 - `observed_through`: the last day for which the events are complete, usually yesterday. A table that stops earlier counts up to the day before its last event, and a note says so. `"latest_event"` reads every table that way: its last day may be a part of one.
+- **Rare events:** an `Events` of refunds alone ends at the last refund, perhaps days before the log does. The days after it do not count as complete, and users whose days end on them are left out (`events_end_early`). Give all measures one `Events` of the whole log and pick the kind on each: `incr.measure.occurred(log, days=7, where=ibis._.kind == "refund")`. How far the log goes is then read from all of it. In a definitions file every fact ends at its own last event: make one fact of the whole log, with the kind among its `properties:`, and pick it with `filters:` in the metric.
 - Days are UTC days; `utc_offset=-5` counts them on another clock. A date without a time stays the day it is, and then the whole day of exposure counts as after it.
 
-**A user in two arms** refuses the call; `conflicting="skip"` drops such users and a note counts them. **Only users who could react:** `trigger=incr.measure.occurred(views)` counts users from the first such event on.
+**A user in two arms** refuses the call; `conflicting="skip"` drops such users and a note counts them.
+
+**Only users who could react.** `trigger=incr.measure.occurred(views)` counts users from the first such event on. The verdict then rests on two checks of the arm sizes, with the planned shares in the design: of all users assigned, and of those the trigger picked. If only the second fails, the treatment changes for whom the trigger fires, and the verdict is `block` (`trigger_mismatch`). Then compare all users, without `trigger=`, or take an event from before anyone can tell the arms apart, such as opening the page and not using what is new on it. That both fit does not prove that the treatment left the trigger alone.
 
 **Read once, look several times.** One query can serve the overall reading, segments and days:
 
@@ -77,9 +81,10 @@ summary = incr.summarize(data, plan, by=["country"])
 incr.analyze(summary, plan.replace(by="country", metrics=[incr.conversion("paid_later")]))
 ```
 ```text
-metric      segment  arm  control  effect   effect_lower  effect_upper  scale  confidence  p_value  finding       reason
-paid_later  eu       new  0.8935   0.0017   -0.0243       0.0284        lift   0.95        0.924    inconclusive  null
-paid_later  us       new  0.8951   -0.0050  -0.0418       0.0331        lift   0.95        0.815    inconclusive  null
+metric      segment  arm  control  effect   effect_lower  effect_upper  p_value  finding
+paid_later  eu       new  0.8935   0.0017   -0.0243       0.0284        0.924    inconclusive
+paid_later  us       new  0.8951   -0.0050  -0.0418       0.0331        0.815    inconclusive
+effects are lifts, relative to control; 95% intervals
 ```
 
 **Day by day** needs no more than `trend="cumulative"` in the call; the exposures know the days ([what the rows mean](days.md)).
@@ -94,16 +99,17 @@ saved = pl.read_parquet("units.parquet")
 incr.analyze(saved, plan, arm="arm", unit="user_id")  # the same answer, without the events
 ```
 ```text
-metric      arm  control  treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding       reason
-spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        lift   0.95        2.33e-13  higher        null
-paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        lift   0.95        0.982     inconclusive  null
+metric      arm  control  treatment  effect   effect_lower  effect_upper  p_value   finding
+spend       new  52.6350  59.9330    0.1242   0.0896        0.1598        2.33e-13  higher
+paid_later  new  0.8940   0.8935     -0.0006  -0.0218       0.0211        0.982     inconclusive
+effects are lifts, relative to control; 95% intervals
 ```
 
 A user whose days are not over is empty in that table, not zero. If there are any, give the metric `missing="skip"`, never `"zero"`; `"skip"` is what the warehouse does by itself. Written into the plan, `arm="arm"` and `missing="skip"` let the one plan read both.
 
 `incr.warehouse.sql(data, plan)` is the query as text.
 
-**Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place.
+**Definitions in files.** Tables, metrics and experiments can live in YAML: `definitions = incr.warehouse.load("definitions/", con)`, then `incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))`. A mistake is refused at `load`, with its place. An experiment's `breakouts:` are checked and named when you print `definitions`, but no call reads them unasked: `incr.analyze(..., by="country")`, one at a time.
 
 DuckDB and PostgreSQL are tested. For Snowflake and BigQuery the query was written out and never run. `incr` sends queries that only read; for SQL in definition files, PostgreSQL makes a temporary view and drops it. That SQL is refused if it would change anything, but it can read whatever your connection may read, so a file from someone you do not trust needs a connection that may read little.
 
@@ -156,8 +162,9 @@ definitions = incr.warehouse.load("definitions", con)
 incr.analyze(definitions.exposures("checkout"), definitions.spec("checkout"))
 ```
 ```text
-metric               arm  control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-revenue_per_payment  new  26.9854  30.7428    0.1392  0.1095        0.1698        lift   0.95        7.32e-22  better   null
+metric               arm  control  treatment  effect  effect_lower  effect_upper  p_value   finding
+revenue_per_payment  new  26.9854  30.7428    0.1392  0.1095        0.1698        7.32e-22  better
+effects are lifts, relative to control; 95% intervals
 decision: pass
 arm sizes: consistent with each unit drawn on its own at these shares
 ```

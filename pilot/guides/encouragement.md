@@ -31,10 +31,11 @@ incr.analyze(
 )
 ```
 ```text
-metric  estimand  arm    control  effect  effect_lower  effect_upper  scale  confidence  p_value    finding  reason
-null    uptake    email  0.1147   0.3718  0.3416        0.4019        diff   0.95        2.83e-116  higher   null
-spend   itt       email  5.5610   0.1243  0.0899        0.1598        lift   0.95        1.74e-13   better   null
-spend   late      email  5.0543   1.8595  1.4318        2.2872        diff   0.95        1.58e-17   better   null
+metric  estimand  arm    control  effect  effect_lower  effect_upper  scale  p_value    finding
+null    uptake    email  0.1147   0.3718  0.3416        0.4019        diff   2.83e-116  higher
+spend   itt       email  5.5610   0.1243  0.0899        0.1598        lift   1.74e-13   better
+spend   late      email  5.0543   1.8595  1.4318        2.2872        diff   1.58e-17   better
+95% intervals
 ```
 
 | `estimand` | The effect of | On |

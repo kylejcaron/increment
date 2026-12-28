@@ -25,9 +25,10 @@ incr.analyze(
 )
 ```
 ```text
-metric       arm        control  treatment  effect  effect_lower  effect_upper  scale  confidence  p_value   finding   reason
-orders       treatment  1.2023   1.2551     0.0440  0.0183        0.0703        lift   0.95        0.000719  higher    null
-more_orders  treatment  null     null       0.5127  null          null          own    null        0.00116   reported  not_stated
+metric       arm        control  treatment  effect  effect_lower  effect_upper  scale  p_value   finding   reason
+orders       treatment  1.2023   1.2551     0.0440  0.0183        0.0703        lift   0.000719  higher    null
+more_orders  treatment  null     null       0.5127  null          null          own    0.00116   reported  not_stated
+95% intervals
 not_stated: your statistic gives no interval, or no estimate
 ```
 

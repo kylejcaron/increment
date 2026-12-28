@@ -33,10 +33,11 @@ treat at most 40% of units: those with the highest predicted effect of 'treatmen
 target: those it treats gain
 fitted on 4000 units, measured on 4000 others
 confirmed: units ranked higher do gain more (p = 0.0002, tested at 0.05)
-group      n     share   predicted  effect   effect_lower  effect_upper  confidence
-treated    1460  0.3650  2.6012     3.0723   2.2085        3.9361        0.95
-others     2540  0.6350  -1.9820    -1.8451  -2.4951       -1.1951       0.95
-everybody  4000  1.0000  -0.3091    0.0329   -0.5538       0.6196        0.95
+group      n     share   predicted  effect   effect_lower  effect_upper
+treated    1460  0.3650  2.6012     3.0723   2.2085        3.9361
+others     2540  0.6350  -1.9820    -1.8451  -2.4951       -1.1951
+everybody  4000  1.0000  -0.3091    0.0329   -0.5538       0.6196
+95% intervals
 it treats 36.5% and not 40%: the next ones all have the same prediction
 the treatment harms the others
 a confirmed ranking looks better than it is: in a small experiment the treated can seem to gain two or three times as much above the average as they do. A new experiment on them settles it

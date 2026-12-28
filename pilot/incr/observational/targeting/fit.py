@@ -19,7 +19,7 @@ from incr.observational.targeting.sample import asked, scores_of
 from incr.observational.targeting.validate import moved, skewed, told
 from incr.sample_ratio import SampleRatio
 from incr.spec import Spec
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_told
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -37,7 +37,7 @@ class Change:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
-class Fit:
+class Fit(Printed):
     """A model of the effect."""
 
     rows: tuple[Change, ...]
@@ -101,21 +101,19 @@ class Fit:
         names = ["column", "change", "change_lower", "change_upper", "confidence", "se", "per"]
         return [*names, *(["reason"] if any(row.reason for row in self.rows) else [])]
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         n = self.n_control + self.n_treatment
         over = "" if self.clusters is None else f" in {self.clusters} clusters"
         head = f"how the effect of {self.treatment!r} on {self.metric!r} varies, on {n} units{over}"
         said = "differs between units" if self.varies_p < self._alpha else "is not shown to differ"
-        return "\n".join(
-            [
-                head,
-                *aligned(as_text(self.rows, self._names())),
-                f"the effect {said} by these columns taken together: p = {self.varies_p:.3g}",
-                "a number's change is per standard deviation (per), a level's against the commonest",
-                "not a ranking to act on: incr.targeting.validate checks it on units it never saw",
-                *told(self.arm_sizes, self.notes),
-            ]
-        )
+        return [
+            head,
+            *as_told(self.rows, self._names()),
+            f"the effect {said} by these columns taken together: p = {self.varies_p:.3g}",
+            "a number's change is per standard deviation (per), a level's against the commonest",
+            "not a ranking to act on: incr.targeting.validate checks it on units it never saw",
+            *told(self.arm_sizes, self.notes),
+        ]
 
 
 def fit(

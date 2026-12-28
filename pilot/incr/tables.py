@@ -1,10 +1,15 @@
-"""Rows of any kind as a dataframe or as lines of text: attributes become columns."""
+"""Rows of any kind as a dataframe, as lines of text or as a table in a notebook: attributes become
+columns.
+"""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import fields
 from datetime import date as Date
 from datetime import datetime
+from html import escape
 from importlib.util import find_spec
+from itertools import chain
+from textwrap import wrap
 from typing import get_args
 
 import narwhals as nw
@@ -14,6 +19,16 @@ from incr.errors import check_choice
 BACKENDS = ("polars", "pandas", "pyarrow")
 KINDS = {str: nw.String, float: nw.Float64, int: nw.Int64, bool: nw.Boolean, Date: nw.Date}
 KINDS |= {datetime: nw.Datetime("us", "UTC")}
+WIDE = 100  # characters of a line that a reader need not scroll for
+# marimo draws a cell without any space of its own, and breaks 2.4e-07 at its hyphen.
+CELL = "padding:.2em 1em .2em 0;text-align:left;white-space:nowrap"
+SCALED = {  # what every effect of a table is, said once under it
+    "lift": "effects are lifts, relative to control",
+    "diff": "effects are differences, in the metric's units",
+    "own": "effects are statistics of your own",
+}
+Table = list[list[str]]  # cells by line, the names of the columns first
+Piece = str | Table  # of what is shown: a line of text, or a table
 
 
 def as_frame(
@@ -54,9 +69,78 @@ def _kind(declared: object, values: Iterable[object]) -> type:
     return float if held <= {int, float, bool} else str
 
 
-def as_text(rows: Sequence[object], names: Sequence[str]) -> list[list[str]]:
-    """Attributes of rows as text for people, the names first."""
+def as_text(rows: Sequence[object], names: Sequence[str]) -> Table:
+    """Attributes of rows as text for people, the names first; no column of reasons without one."""
+    if all(getattr(row, "reason", None) is None for row in rows):
+        names = [name for name in names if name != "reason"]
     return [list(names), *([_text(name, getattr(row, name)) for name in names] for row in rows)]
+
+
+def as_told(rows: Sequence[object], names: Sequence[str]) -> list[Piece]:
+    """`as_text`, with the scale and the confidence that every row shares in a line below it."""
+    said = []
+    for name, words in (("scale", SCALED.__getitem__), ("confidence", _level)):
+        held = {getattr(row, name, None) for row in rows} - {None}
+        if len(held) == 1:
+            names = [one for one in names if one != name]
+            said.append(words(held.pop()))
+    return [as_text(rows, names), *(["; ".join(said)] if said else [])]
+
+
+def _level(confidence: float) -> str:
+    """A confidence in words, never rounded up to 100%."""
+    share = 100.0 * confidence
+    digits = next((n for n in range(4, 17) if float(f"{share:.{n}g}") < 100.0), 17)
+    return f"{share:.{digits}g}% intervals"
+
+
+class Printed:
+    """An answer that is printed as text at a prompt, and in a notebook as the same tables and lines."""
+
+    __slots__ = ()
+
+    def _parts(self) -> Iterable[Piece]:
+        """What is shown, from top to bottom; "" is an empty line."""
+        raise NotImplementedError
+
+    def __repr__(self) -> str:
+        lines = ([part] if isinstance(part, str) else aligned(part) for part in self._parts())
+        return "\n".join(chain.from_iterable(lines))
+
+    def _repr_html_(self) -> str:
+        return as_html(self._parts())
+
+
+def as_html(parts: Iterable[Piece]) -> str:
+    """Tables, and lines of text that a notebook wraps to its width."""
+    found = []
+    for part in parts:
+        if isinstance(part, str):
+            found.append(f"<p>{escape(part)}</p>" if part else "<br>")
+        else:
+            found.append(_html_table(part))
+    return "".join(found)
+
+
+def _html_table(table: Table) -> str:
+    head, *body = (
+        "".join(f'<{tag} style="{CELL}">{escape(cell)}</{tag}>' for cell in line)
+        for tag, line in zip(["th"] + ["td"] * (len(table) - 1), table, strict=True)
+    )
+    rows = "".join(f"<tr>{line}</tr>" for line in body)
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
+
+
+def as_call(name: str, texts: Sequence[str]) -> str:
+    """`name(one, another)` on lines that need no scrolling, broken between its parts."""
+    begin, lines = f"{name}(", [""]
+    for text in [*(f"{one}," for one in texts[:-1]), f"{texts[-1]})"]:
+        joined = f"{lines[-1]} {text}".lstrip()
+        if len(begin) + len(joined) <= WIDE:
+            lines[-1] = joined
+        else:  # one part may itself be longer than a line
+            lines += wrap(text, WIDE - len(begin), break_on_hyphens=False)
+    return begin + f"\n{' ' * len(begin)}".join(filter(None, lines))
 
 
 def aligned(cells: Sequence[Sequence[str]]) -> list[str]:

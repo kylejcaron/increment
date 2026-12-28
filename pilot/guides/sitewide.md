@@ -9,8 +9,9 @@ incr.sitewide.impact(
 )  # the site's revenue over the same days
 ```
 ```text
-metric   arm        site_total  baseline  diff     diff_lower  diff_upper  lift    lift_lower  lift_upper  confidence  reason
-revenue  treatment  5000000     4990968   18216.9  8851.7077   27582.1     0.0036  0.0018      0.0055      0.95        null
+metric   arm        site_total  baseline  diff     diff_lower  diff_upper  lift    lift_lower  lift_upper
+revenue  treatment  5000000     4990968   18216.9  8851.7077   27582.1     0.0036  0.0018      0.0055
+95% intervals
 diff: the gain had all 20,000 enrolled units had the arm, on the days site_total= covers, which must be those of the units' values
 lift: that gain as a share of the baseline, in which nobody was treated
 the enrolled units had 6.7% of the site's revenue

@@ -14,8 +14,9 @@ incr.analyze(
 )
 ```
 ```text
-metric      arm        control   treatment  effect   effect_lower  effect_upper  scale  confidence  p_value   finding  reason
-latency_ms  treatment  525.4805  497.1171   -0.0540  -0.0789       -0.0284       lift   0.95        3.68e-05  better   null
+metric      arm        control   treatment  effect   effect_lower  effect_upper  p_value   finding
+latency_ms  treatment  525.4805  497.1171   -0.0540  -0.0789       -0.0284       3.68e-05  better
+effects are lifts, relative to control; 95% intervals
 ```
 
 `control` and `treatment` are the arms' own quantiles. The row is one value per user: reduce several page loads of a user to one number first, or the interval is too narrow.

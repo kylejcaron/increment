@@ -1023,19 +1023,22 @@ def test_what_an_earlier_look_found_of_the_arms_stands_whatever_this_one_can_say
     plan = {"shares": {"a": 0.5, "b": 0.5}, "scheme": "independent"}
     bad = {"evidence": 20.0, "units": {"a": 90, "b": 10}}
     even = check_arms(Arms({"a": 100, "b": 100}, **plan))
-    triggered = check_arms(Arms({"a": 100, "b": 100}, **plan, unchecked="triggered"))
-    for now in (even, triggered):  # the second is not tested at all
+    chosen = check_arms(Arms({"a": 100, "b": 100}, **plan, unchecked="observational"))
+    for now in (even, chosen):  # the second is not tested at all
         kept = worst(now, bad)
         assert (kept.finding, kept.reason, kept.then) == ("mismatch", None, bad["units"])
         assert kept.counts == now.counts and kept.log_e_value == 20.0
     # Nothing is kept of a sound look but a number, and no look without a test gets one.
     sound = {"evidence": -1.0, "units": {"a": 50, "b": 50}}
     assert worst(even, sound).finding == "consistent" and worst(even, sound).then is None
-    assert worst(triggered, sound) == triggered
+    assert worst(chosen, sound) == chosen
     assert worst(even, {"evidence": None, "units": {}}) == even
     # Where nobody came since, the units then are those of now.
     again = check_arms(Arms({"a": 90, "b": 10}, **plan))
     assert worst(again, bad | {"evidence": again.log_e_value + 1.0}).then is None
+    # Whom an earlier look failed, all users or those of a trigger, is still said.
+    picked = worst(replace(even, picked={"a": 60, "b": 60}), bad | {"reason": "triggered"})
+    assert (picked.reason, picked.tested) == ("triggered", bad["units"])
 
 
 def test_the_larger_arm_keeps_as_many_as_the_smaller_and_as_a_verdict_needs():

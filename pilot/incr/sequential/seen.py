@@ -55,7 +55,7 @@ class Seen(NamedTuple):
     def state(self, frozen: Mapping[str, int], sizes: SampleRatio) -> dict[str, object]:
         """What to save with a look: plain data, and nothing of a single unit."""
         units = len(self.ids)
-        arms = {"evidence": sizes.log_e_value, "units": dict(sizes.then or sizes.counts)}
+        arms = {"evidence": sizes.log_e_value, "units": dict(sizes.tested), "reason": sizes.reason}
         return self._sealed(units, dict(frozen), self._blocks(units), arms)
 
     def check(self, before: Mapping[str, object]) -> None:

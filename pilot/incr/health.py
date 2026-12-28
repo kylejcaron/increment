@@ -7,6 +7,7 @@ asked from besides an analysis. Section numbers are those of pilot/features/srm_
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Unpack
 
 import narwhals as nw
@@ -16,17 +17,17 @@ from scipy import special
 from incr import _units
 from incr.cells import Arms, Day, Needs, Reading, Trigger
 from incr.columns import absent, behind, missing, open_table, spelling_route
-from incr.days import day_labels, entry_line
+from incr.days import EPOCH, day_labels, entry_line
 from incr.design import Randomized, in_order, label
 from incr.errors import check_alpha, refuse
-from incr.reading import read, source_of
+from incr.reading import read, source_of, summary_of
 from incr.sample_ratio import ALPHA, check_arms, evidence_by_day, found_at
 from incr.sample_ratio import REASONS as UNTESTED
 from incr.segments import split
 from incr.spec import Given, Spec, unmeasured
 from incr.summary import Summary
 from incr.table_checks import check_table
-from incr.tables import aligned, as_frame, as_text
+from incr.tables import Piece, Printed, as_frame, as_text
 from incr.words import ELSEWHERE, FINDINGS
 
 __all__ = ["Check", "Health", "arm_sizes", "by_day", "check"]
@@ -97,7 +98,7 @@ class DayRow:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Health:
+class Health(Printed):
     """The answers, as rows."""
 
     rows: tuple[Check, ...] | tuple[DayRow, ...]
@@ -114,13 +115,11 @@ class Health:
         used = [name for name in about if any(getattr(row, name) for row in self.rows)]
         return ["check", *used, "finding", "p_value", "reason"]
 
-    def __repr__(self) -> str:
+    def _parts(self) -> list[Piece]:
         said = dict.fromkeys(row.reason for row in self.rows if row.reason)
         remarks = [f"{reason}: {REASONS[reason]}" for reason in said]
         counts = [_counted(row) for row in self.rows if isinstance(row, Check)]
-        return "\n".join(
-            [*aligned(as_text(self.rows, self._names())), *filter(None, counts), *remarks]
-        )
+        return [as_text(self.rows, self._names()), *filter(None, counts), *remarks]
 
 
 def _counted(row: Check) -> str | None:
@@ -240,11 +239,16 @@ def by_day(
 
     `data` has a row per unit, or per unit and day with `unit=`, and `exposed` names the column of
     when a unit entered. A table of counts has a row per day and arm, and `count` names the
-    column of that day's new units. Once a day fails, so do those after it. The interval of a share describes one day and tests nothing;
+    column of that day's new units. An `incr.Exposures` names its own columns: its users are counted
+    in the warehouse, all that were assigned, whatever its trigger. Once a day fails, so do those after it. The interval of a share describes one day and tests nothing;
     it misses the share at a rate of `alpha`, 0.05 unless you say another.
     """
     spec = (spec or Spec()).adding(**given)
     tail = spec.alpha / 2.0
+    _check_units_drawn(spec)
+    logged = source_of(data) == "exposures"
+    if logged:
+        data, spec, count = _counted_there(data, spec, count)
     frame = _enrolled(data, spec, count)
     line = entry_line(frame[spec.exposed])
     days, day = np.unique(line.number, return_inverse=True)
@@ -267,7 +271,7 @@ def by_day(
         shares = check_arms(replace(drawn, units=dict.fromkeys(labels, 1))).expected
         by_arm = new[:, [labels.index(arm) for arm in shares]].T
         most = np.maximum.accumulate(evidence_by_day(by_arm, shares, days)).tolist()
-    for at, date in enumerate(day_labels(line, days)):
+    for at, shown in enumerate(day_labels(line, days)):
         held = dict(zip(labels, so_far[at].tolist(), strict=True))
         tested = check_arms(replace(drawn, units=held))
         if tested.reason is None:  # as in `incr.analyze`, a day that failed is not taken back
@@ -276,7 +280,7 @@ def by_day(
             some = bool(total[at, 0])
             rows.append(
                 DayRow(
-                    date,
+                    shown,
                     name,
                     int(new[at, arm]),
                     held[name],
@@ -290,7 +294,7 @@ def by_day(
                     tested.reason,
                 )
             )
-    return Health(tuple(rows), str(frame.implementation))
+    return Health(tuple(rows), None if logged else str(frame.implementation))
 
 
 def _tested(
@@ -411,13 +415,37 @@ def _check_planned(arms: object, planned: Mapping[str, float] | None) -> None:
             refuse("undeclared_arm", field="allocation", value=arm, allowed=allowed, route=route)
 
 
-def _enrolled(data: object, spec: Spec, count: str | None) -> nw.DataFrame:
-    """The arm and first exposure of every unit once, or the counts of every day and arm."""
+def _check_units_drawn(spec: Spec) -> None:
     if getattr(spec.design, "cluster", None) is not None:
         route = "data=<a table with a row per cluster>, with the design without cluster="
         reason = "whole clusters were drawn, and they enter over many days"
         value = spec.design.cluster
         refuse("unsupported", field="cluster", value=value, route=route, reason=reason)
+
+
+def _counted_there(data: Any, spec: Spec, count: str | None) -> tuple[object, Spec, str]:
+    """The units of an `incr.Exposures` by day of exposure and arm, as a table of counts, the spec
+    that reads it, and its column of counts.
+    """
+    if count is not None:
+        route = "without count=, or a table of counts as data="
+        reason = "the exposures are a log, whose users are counted"
+        refuse("conflicting_option", field="count", value=count, route=route, reason=reason)
+    named = {name: getattr(spec, name) for name in ("arm", "unit", "exposed", "date")}
+    named = {name: one for name, one in named.items() if one is not None}
+    asked = unmeasured(Spec(control="(any)", **named))  # nothing is compared with it
+    entered = summary_of(replace(data, trigger=None), asked).arms.entered
+    table = {
+        "exposed": [date.fromordinal(EPOCH + int(day)) for day, _ in entered],
+        "arm": [arm for _, arm in entered],
+        "units": [*entered.values()],
+    }
+    spec = spec.replace(arm="arm", exposed="exposed", unit=None)
+    return nw.from_dict(table, backend="pyarrow").to_native(), spec, "units"
+
+
+def _enrolled(data: object, spec: Spec, count: str | None) -> nw.DataFrame:
+    """The arm and first exposure of every unit once, or the counts of every day and arm."""
     frame = open_table(data)
     named = {"arm": spec.arm, "exposed": spec.exposed}
     named |= {"unit": spec.unit} if count is None and spec.unit else {}

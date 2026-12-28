@@ -32,6 +32,7 @@ from incr.numerics import UNIT
 from incr.pilot import Pilot, fields_of, refuse_other, small_pilot
 from incr.plan import planned_test
 from incr.spec import Spec
+from incr.tables import as_call
 
 # The words this module serves; any other names a unit with a `solve` and a `baseline`.
 SERVED = ("randomized", "encouragement", "mean", "ratio", "conversion")
@@ -176,7 +177,7 @@ class Baseline:
             if (value := getattr(self, one.name)) != one.default:
                 texts.append(f"{one.name}={value:.6g}")
         texts += [f"{name}={count}" for name, count in _rests_on(self.pilot).items()]
-        return f"Baseline({', '.join(texts)})"
+        return as_call("Baseline", texts)
 
     @property
     def analysed_size(self) -> float:
@@ -332,8 +333,8 @@ class Plan:
         return self.n_control + self.n_treatment + sum(self.other_arms.values())
 
     def __repr__(self) -> str:
-        """The plan, with the other arms, the clusters and whatever else there is."""
-        names = ["n_control", "n_treatment", "arm", "other_arms", "n_total", "n_expected", "lift"]
+        """The units of the whole experiment, then those of its arms and whatever else there is."""
+        names = ["n_total", "n_expected", "n_control", "n_treatment", "arm", "other_arms", "lift"]
         names += ["margin_lift", "power", "alpha", "alternative"]
         names += ["clusters_control", "clusters_treatment", "eligible_control"]
         names += ["eligible_treatment", "sequential", "set_by", "pilot_units", "pilot_clusters"]
@@ -343,13 +344,15 @@ class Plan:
             for name, value in held.items()
             if value not in (None, {})
         }
-        texts["lift"] += f" ({percent(self.lift)})"  # a 5 typed for 5% is seen at once
+        no_effect = self.margin_lift is not None and not self.lift
+        # A 5 typed for 5% is seen at once.
+        texts["lift"] += f" ({'no true effect' if no_effect else percent(self.lift)})"
         if self.n_expected is not None:  # an experiment with looks can stop before its last unit
             texts["n_total"] += " at most"
             texts["n_expected"] += " on average"
         if self.notes:
             texts["notes"] = f"notes={[note.code for note in self.notes]}"
-        return f"Plan({', '.join(texts.values())})"
+        return as_call("Plan", [*texts.values()])
 
 
 def _text(value: object) -> str:
@@ -400,6 +403,8 @@ def sample_size(
     """The units needed to find a lift with the power asked for.
 
     With a `spec`, the metric is sized for its role there: its share of `alpha`, its side and margin.
+    For one with a margin `lift` may be left out: it is then sized to be shown no worse when there
+    is no effect.
     `allocation` is {"control": 0.3, "treatment": 0.7}; equal shares when left out. In place of
     `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
     For a switchback, `cycles=20` finds the units and `units=10` finds the cycles, and `diff` may
@@ -408,7 +413,7 @@ def sample_size(
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     power = check_fraction("power", power, 0.8)
     sizes = _periods(baseline, allocation, units=units, cycles=cycles)
-    effect = _effect(baseline, lift, diff)
+    effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
     return _answer(Request(question="size", power=power, **asked, **sizes, **effect))
 
 
@@ -431,13 +436,15 @@ def power(  # noqa: PLR0913
     """The chance that arms of these sizes find a lift; the arm not given follows `allocation`.
 
     `n_total`, the units of the whole experiment, is divided among all its arms. In place of `lift`, `diff` gives the effect in the metric's units; the plan shows the lift it is.
+    For a metric with a margin both may be left out, and there is then no effect.
     `units`, `cycles` and a `diff` by treatment arm are for a switchback.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
     arms = {"n_control": n_control, "n_treatment": n_treatment, "n_total": n_total}
     sizes = _periods(baseline, allocation, **arms, units=units, cycles=cycles)
     sizes = sizes or _sizes(asked, allocation, **arms)
-    return _answer(Request(question="power", **asked, **sizes, **_effect(baseline, lift, diff)))
+    effect = _effect(baseline, lift, diff, margin=bool(asked["test"].null))
+    return _answer(Request(question="power", **asked, **sizes, **effect))
 
 
 def mde(
@@ -458,7 +465,8 @@ def mde(
     """The smallest lift that arms of these sizes find with the power asked for.
 
     Give `n_control`, or `n_total` for all arms together, which `allocation` or the spec's design
-    divides. The lift is an increase, unless the test looks for a decrease. `units` and `cycles` are for a
+    divides. The lift is an increase, unless the test looks for a decrease; for a metric with a margin
+    it is the true effect from which on it is shown no worse. `units` and `cycles` are for a
     switchback.
     """
     asked = _asked(baseline, spec, metric, alpha, alternative, allocation)
@@ -592,9 +600,15 @@ def _periods(baseline: object, allocation: object, **given: object) -> dict[str,
 
 
 def _effect(
-    baseline: object, lift: float | None, diff: float | Mapping[str, float] | None
+    baseline: object,
+    lift: float | None,
+    diff: float | Mapping[str, float] | None,
+    *,
+    margin: bool,
 ) -> dict[str, object]:
-    """The effect asked about, on one scale."""
+    """The effect asked about, on one scale; none at all where a margin is tested and it is not said."""
+    if margin and lift is None and diff is None:
+        return {"lift": 0.0}
     given = {name: one for name, one in (("lift", lift), ("diff", diff)) if one is not None}
     if len(given) != 1:
         code = "conflicting_option" if given else "missing_option"

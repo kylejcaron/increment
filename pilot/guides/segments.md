@@ -34,17 +34,17 @@ incr.heterogeneity.test(by_country)
 ```text
 revenue, treatment: the effect differs between segments (p = 2.1e-06 on lift and 1.28e-06 on diff)
 
-metric   arm        scale  segments  finding  p_value   spread  pooled  pooled_lower  pooled_upper  reason
-revenue  treatment  lift   3         differs  2.1e-06   0.0566  0.0375  -0.1021       0.1989        null
-revenue  treatment  diff   3         differs  1.28e-06  1.1685  0.7654  -2.2501       3.7810        null
+metric   arm        scale  segments  finding  p_value   spread  pooled  pooled_lower  pooled_upper
+revenue  treatment  lift   3         differs  2.1e-06   0.0566  0.0375  -0.1021       0.1989
+revenue  treatment  diff   3         differs  1.28e-06  1.1685  0.7654  -2.2501       3.7810
 
-metric   arm        segment  scale  effect   effect_lower  effect_upper  confidence  shrunk   shrunk_lower  shrunk_upper  reason
-revenue  treatment  apac     lift   -0.0087  -0.0425       0.0264        0.95        -0.0059  -0.0397       0.0290        null
-revenue  treatment  eu       lift   0.0162   -0.0149       0.0483        0.95        0.0173   -0.0134       0.0489        null
-revenue  treatment  us       lift   0.1075   0.0718        0.1444        0.9667      0.1041   0.0709        0.1383        null
-revenue  treatment  apac     diff   -0.1716  -0.8559       0.5128        0.95        -0.1204  -0.8017       0.5610        null
-revenue  treatment  eu       diff   0.3231   -0.3016       0.9477        0.95        0.3437   -0.2727       0.9601        null
-revenue  treatment  us       diff   2.1342   1.4478        2.8207        0.9667      2.0694   1.4299        2.7089        null
+metric   arm        segment  scale  effect   effect_lower  effect_upper  confidence  shrunk   shrunk_lower  shrunk_upper
+revenue  treatment  apac     lift   -0.0087  -0.0425       0.0264        0.95        -0.0059  -0.0397       0.0290
+revenue  treatment  eu       lift   0.0162   -0.0149       0.0483        0.95        0.0173   -0.0134       0.0489
+revenue  treatment  us       lift   0.1075   0.0718        0.1444        0.9667      0.1041   0.0709        0.1383
+revenue  treatment  apac     diff   -0.1716  -0.8559       0.5128        0.95        -0.1204  -0.8017       0.5610
+revenue  treatment  eu       diff   0.3231   -0.3016       0.9477        0.95        0.3437   -0.2727       0.9601
+revenue  treatment  us       diff   2.1342   1.4478        2.8207        0.9667      2.0694   1.4299        2.7089
 
 note: the intervals of effect hold at `confidence`, as analysed, and those of shrunk at 0.95: do not compare their widths
 ```
@@ -59,13 +59,13 @@ incr.heterogeneity.rollout(by_country, cost_diff=0.60)  # it costs 60 cents a us
 revenue, treatment: the effect is higher in us than in eu, lift 0.0898 (0.0437 to 0.138, confidence 0.95)
 revenue, treatment, cost 0.6 per unit (3.02% of control): gains in us (chance 99%)
 
-metric   arm        scale  verdict  cost    segments  chosen  value   value_uncorrected  selection_bias  reason
-revenue  treatment  diff   gains    0.6000  3         1       1.4231  1.5342             0.1112          null
+metric   arm        scale  verdict  cost    segments  chosen  value   value_uncorrected  selection_bias
+revenue  treatment  diff   gains    0.6000  3         1       1.4231  1.5342             0.1112
 
-metric   arm        segment  scale  effect   chosen  chance  reason
-revenue  treatment  apac     diff   -0.1716  False   0.0189  null
-revenue  treatment  eu       diff   0.3231   False   0.2076  null
-revenue  treatment  us       diff   2.1342   True    1.0000  null
+metric   arm        segment  scale  effect   chosen  chance
+revenue  treatment  apac     diff   -0.1716  False   0.0189
+revenue  treatment  eu       diff   0.3231   False   0.2076
+revenue  treatment  us       diff   2.1342   True    1.0000
 ```
 
 **What to know**

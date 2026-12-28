@@ -19,12 +19,15 @@ incr.sample_size(
 )
 ```
 ```text
-Plan(n_control=18570, n_treatment=18570, n_total=37140, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
-Plan(n_control=13899, n_treatment=13899, n_total=27798, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', pilot_units=20000)
-Plan(n_control=22384, n_treatment=5596, n_total=27980, lift=0.05 (+5%), power=0.9, alpha=0.05, alternative='two-sided')
+Plan(n_total=37140, n_control=18570, n_treatment=18570, lift=0.03 (+3%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=20000)
+Plan(n_total=27798, n_control=13899, n_treatment=13899, lift=0.03 (+3%), power=0.8, alpha=0.05,
+     alternative='two-sided', pilot_units=20000)
+Plan(n_total=27980, n_control=22384, n_treatment=5596, lift=0.05 (+5%), power=0.9, alpha=0.05,
+     alternative='two-sided')
 ```
 
-`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone.
+`n_total` counts every arm. `sample_size` takes `lift=`, or `diff=` in the metric's units; `power` takes that and `n_control=`, or `n_total=` for all arms together; `mde` takes a size alone. A metric with a margin needs no `lift=`: without one, the plan is for a change that has no effect, to be shown no worse.
 
 **What a plan rests on.** An increase is planned as one that multiplies every value, so that the spread grows with it; a decrease keeps today's spread. Read from data, the spread of a mean is raised a little for what a pilot cannot know, and a rate is taken as measured. A plan prints how many users it rests on (`pilot_units=`). It carries the note `small_pilot` when they are too few, or when a few of them hold most of the value, and `plan.notes` says between which sizes the right one lies. With `missing="skip"` a plan counts everyone you enroll, and `eligible_control=` those with a value.
 
@@ -45,13 +48,13 @@ spec = incr.Spec(
 incr.sample_size(
     incr.Baseline.from_data(df, incr.mean("revenue")), spec, metric="revenue", lift=0.03
 )  # shares alpha
-incr.sample_size(
-    incr.Baseline.conversion(0.031), spec, metric="refunded", lift=0.0
-)  # to show it is no worse
+incr.sample_size(incr.Baseline.conversion(0.031), spec, metric="refunded")  # to show it is no worse
 ```
 ```text
-Plan(n_control=22488, n_treatment=22488, n_total=44976, lift=0.03 (+3%), power=0.8, alpha=0.025, alternative='two-sided', pilot_units=20000)
-Plan(n_control=5673, n_treatment=5673, n_total=11346, lift=0.0 (0%), margin_lift=0.3, power=0.8001, alpha=0.05, alternative='less')
+Plan(n_total=44976, n_control=22488, n_treatment=22488, lift=0.03 (+3%), power=0.8, alpha=0.025,
+     alternative='two-sided', pilot_units=20000)
+Plan(n_total=11346, n_control=5673, n_treatment=5673, lift=0.0 (no true effect), margin_lift=0.3,
+     power=0.8001, alpha=0.05, alternative='less')
 ```
 
 **Whole stores.** When stores are assigned, name the arms and the cluster, so that the pilot shows how much stores differ:
@@ -71,8 +74,11 @@ pilot
 incr.sample_size(pilot, lift=0.05)
 ```
 ```text
-Baseline(mean=20.5639, sd=20.2205 (17.1801 measured), cluster_size=500, icc=0.0195124, pilot_clusters=20)
-Plan(n_control=69427, n_treatment=69427, n_total=138854, lift=0.05 (+5%), power=0.8, alpha=0.05, alternative='two-sided', clusters_control=139, clusters_treatment=139, pilot_clusters=20, notes=['small_pilot'])
+Baseline(mean=20.5639, sd=20.2205 (17.1801 measured), cluster_size=500, icc=0.0195124,
+         pilot_clusters=20)
+Plan(n_total=138854, n_control=69427, n_treatment=69427, lift=0.05 (+5%), power=0.8, alpha=0.05,
+     alternative='two-sided', clusters_control=139, clusters_treatment=139, pilot_clusters=20,
+     notes=['small_pilot'])
 ```
 
 `icc` says how alike the users of one store are; what counts is the number of stores, more than of users. With few stores in the pilot the answer is rough. It more often asks for too many than for too few, because the spread is raised for what a small pilot cannot know. A plan from fewer than 30 stores carries the note `small_pilot`, and `plan.notes` says how far off it can be.
@@ -95,7 +101,10 @@ sized
 monitored = monitored.replace(sequential=sized.sequential)  # tuned to that size: declare this one
 ```
 ```text
-Plan(n_control=32675, n_treatment=32675, n_total=65350 at most, n_expected=43138 on average, lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided', sequential=incr.Sequential(method='asymptotic', expected_units=65350, looks=14), pilot_units=20000)
+Plan(n_total=65350 at most, n_expected=43138 on average, n_control=32675, n_treatment=32675,
+     lift=0.03 (+3%), power=0.8, alpha=0.05, alternative='two-sided',
+     sequential=incr.Sequential(method='asymptotic', expected_units=65350, looks=14),
+     pilot_units=20000)
 ```
 
 Without looks the same question took 37,140 users: monitoring costs three quarters more at worst, and a sixth on average. That average holds if the lift is the one you asked about; without any lift you run almost to the end. In simulated experiments, plans for 80% power had 79 to 81% when the lift multiplies every value. Plans are larger than needed when an increase adds the same to everyone (they had 85% at +10%, 92% at +30%) or a decrease multiplies (85% at -10%).

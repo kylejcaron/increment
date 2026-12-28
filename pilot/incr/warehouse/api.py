@@ -746,9 +746,8 @@ class _Exposed(_UnitStatement):
         fact = self.fact
         found = super().arms(word)
         if word == "assigned":
-            unchecked = "triggered" if self.data.trigger is not None else None
             counts = {name: int(fact[name] or 0) for name in ("mixed", "unassigned")}
-            return replace(found, unchecked=unchecked, **counts)
+            return replace(found, **counts)
         return found
 
     def shown(self, day: date) -> bool:
@@ -872,7 +871,12 @@ class _Exposed(_UnitStatement):
                 message = (
                     f"the last event in {name!r} is of {last}, so its days count up to {edge} "
                 )
-                message += f"and not to {said.observed_through}"
+                message += (
+                    f"and not to {said.observed_through}, and users whose days end later are left out. "
+                    "If it holds one kind of event of a longer log, give all measures one "
+                    "incr.measure.Events of the whole log, and pick the kind with where=: the days "
+                    "are then complete as far as the log goes"
+                )
                 details = {"table": name, "last_event": str(last), "last_day": str(edge)}
                 found.append(Note("events_end_early", message, details=details))
             if outcomes and (self.found.dated[at] or self.found.dated_start):
@@ -917,7 +921,7 @@ class _Exposed(_UnitStatement):
         planned = found.arms
         arms = replace(self.arms(), shares=planned.shares, scheme=planned.scheme)
         units = {arm: arms.units.get(arm, 0) for arm in planned.units}
-        arms = replace(arms, units=units, unchecked=arms.unchecked or planned.unchecked)
+        arms = replace(arms, units=units, unchecked=planned.unchecked)
         return replace(
             found,
             arms=arms,

@@ -481,7 +481,7 @@ def test_a_metric_is_sized_for_its_role():
         rest = {"t": math.ceil(1.5 * alone.n_treatment)}
         assert plan == replace(alone, arm="s", other_arms=rest)
         assert plan.n_total == plan.n_control + plan.n_treatment + rest["t"]
-        assert f"arm='s', other_arms={rest}, n_total={plan.n_total}" in repr(plan)
+        assert f"arm='s', other_arms={rest}" in repr(plan)
     guard = incr.sample_size(SPEND, spec, metric="b", lift=0.0)
     assert (guard.alpha, guard.alternative, guard.margin_lift) == (0.05, "greater", 0.05)
     assert "margin_lift=0.05" in repr(guard)
@@ -1454,12 +1454,39 @@ def test_refusals_name_the_field_and_a_way_on(call, error, field, route):
     assert route in copy.route
 
 
-def test_a_rate_may_reach_one_and_a_plan_prints_as_one_line():
+def test_a_metric_with_a_margin_is_planned_for_no_effect_unless_one_is_given():
+    guard = incr.mean("a", better="higher", margin_lift=0.05)
+    spec, sizes = incr.Spec(metrics=[guard, incr.mean("b")]), {"n_control": 900}
+    for solve, given in ((incr.sample_size, {}), (incr.power, sizes)):
+        plan = solve(SPEND, spec, metric="a", **given)
+        assert plan == solve(SPEND, spec, metric="a", lift=0.0, **given)
+        assert "lift=0.0 (no true effect), margin_lift=0.05" in repr(plan)
+        with pytest.raises(incr.InvalidArgument) as raised_:
+            solve(SPEND, spec, metric="b", **given)
+        assert (raised_.value.code, raised_.value.field) == ("missing_option", "lift")
+
+
+def test_a_plan_prints_its_units_first_and_no_line_too_long_to_read():
+    shares = {f"a treatment arm with a long name {at}": 1 for at in range(4)}
+    spec = incr.Spec(
+        control="c",
+        design=incr.Randomized(allocation={"c": 1, **shares}),
+        metrics=[incr.mean("a", role="primary")],
+    )
+    plan = incr.sample_size(SPEND, spec, lift=0.05)
+    lines = repr(plan).splitlines()
+    assert lines[0].startswith(f"Plan(n_total={plan.n_total}, n_control={plan.n_control}")
+    assert max(map(len, lines)) <= 100 and len(lines) > 2
+    said = " ".join(line.strip() for line in lines)
+    assert f"other_arms={plan.other_arms}" in said and said.endswith("alternative='two-sided')")
+
+
+def test_a_rate_may_reach_one_and_a_plan_prints_what_it_is_for():
     assert size(RATE, lift=0.25).power >= 0.8
     text = repr(incr.power(SPEND, lift=0.02, n_control=25_000))
     assert text == (
-        "Plan(n_control=25000, n_treatment=25000, n_total=50000, lift=0.02 (+2%), power=0.6003, "
-        "alpha=0.05, alternative='two-sided')"
+        "Plan(n_total=50000, n_control=25000, n_treatment=25000, lift=0.02 (+2%), power=0.6003, alpha=0.05,\n"
+        "     alternative='two-sided')"
     )
     assert "lift=5.0 (+500%)" in repr(size(lift=5))  # typed for 5%
     assert isinstance(size(), Plan)

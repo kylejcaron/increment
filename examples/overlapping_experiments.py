@@ -55,7 +55,8 @@ def _(mo):
     `compare` names what to test. Choose it before you look, because these tests share the
     5% chance of a false alarm.
 
-    - `both`: launch both, against neither.
+    - `both`: launch both, against neither. To pass, both must win here, and neither change
+      may be shown to do harm beside the other.
     - `promotion with checkout on`: add the promotion once the checkout is there.
     - `interaction`: how much the effect of the checkout changes beside the promotion.
     """)
@@ -84,15 +85,16 @@ def _(mo, together):
     _add = together.row(comparison="promotion with checkout on")
     _inter = together.row(comparison="interaction")
     mo.md(f"""
-    - **Launching both beats launching neither,** by {_both.effect:.1f} orders per account,
-      so the print says `{together.decision.verdict}`.
-    - **But do not launch both.** With the checkout on, the promotion changes orders by
-      {_add.effect:.1f}. The checkout alone is better.
+    - **Do not launch both:** the print says `{together.decision.verdict}`. With the checkout
+      on, the promotion changes orders by {_add.effect:.1f}. The checkout alone is better.
+    - **Both still beat neither,** by {_both.effect:.1f} orders per account. Had you looked at
+      that row alone, you would have launched the worse of two good choices.
     - **The reason is the interaction.** The checkout adds {_inter.off:.1f} orders without
       the promotion and changes them by {_inter.on:.1f} beside it, a difference of
       {_inter.effect:.1f}.
 
-    `pass` answers the question about both against neither, and no other.
+    Leave out `compare`, and the verdict is the same: it looks at each change alone anyway,
+    and tells you which comparison to ask for.
     """)
     return
 

@@ -22,6 +22,7 @@ from incr.metrics import Metric, written
 from incr.moments import bernoulli
 from incr.result import Result, ResultRow, result_row
 from incr.spec import Spec
+from incr.tables import as_html
 
 __all__ = ["Mixture", "Normal", "Posterior", "StudentT", "posterior"]
 
@@ -265,11 +266,25 @@ class Posterior:
         return float(np.maximum(weights @ parts, 0.0))
 
     def __repr__(self) -> str:
+        middle, low, high = self._ends()
+        said, chance = self._said()
+        return f"Posterior({self.scale}: median {middle}, 95% between {low} and {high}, {said} {chance:.3f})"
+
+    def _repr_html_(self) -> str:
+        """The same for a notebook, as a table."""
+        said, chance = self._said()
+        names = ["scale", "median", "lower", "upper", said]
+        return as_html([[names, [self.scale, *self._ends(), f"{chance:.3f}"]], "95% interval"])
+
+    def _ends(self) -> list[str]:
+        """The median and the ends of the 95% interval as text."""
         ends = map(self.quantile, (0.5, 0.025, 0.975))
-        middle, low, high = ("none" if one is None else f"{one:.4g}" for one in ends)
+        return ["none" if one is None else f"{one:.4g}" for one in ends]
+
+    def _said(self) -> tuple[str, float]:
+        """The chance that says most, in words and as a number."""
         chance = self.below(0.0) if self.better == "lower" else self.above(0.0)
-        said = f"chance {'higher' if self.better is None else 'better'} {chance:.3f}"
-        return f"Posterior({self.scale}: median {middle}, 95% between {low} and {high}, {said})"
+        return f"chance {'higher' if self.better is None else 'better'}", chance
 
     def _at(self, value: float) -> float:
         """A value on the scale of the parts; no lift is below -1."""
